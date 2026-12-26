@@ -100,11 +100,11 @@ struct CalendarPair: Codable, Equatable {
         run { [self] in
             if !allowed {
                 let given = reminders ? try await store.requestFullAccessToReminders() : try await store.requestFullAccessToEvents()
-                guard given else { throw Failure(reminders ? "リマインダーへのアクセスを許可してください" : "カレンダーへのアクセスを許可してください") }
+                guard given else { throw Failure(reminders ? tr("リマインダーへのアクセスを許可してください") : tr("カレンダーへのアクセスを許可してください")) }
                 store = EKEventStore()
             }
             try await look()
-            if calendars.isEmpty { throw Failure(reminders ? "リマインダーのリストがありません" : "カレンダーがありません") }
+            if calendars.isEmpty { throw Failure(reminders ? tr("リマインダーのリストがありません") : tr("カレンダーがありません")) }
             guard let next = free.first(where: \.allowsContentModifications) ?? free.first else { return }
             keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, space: "")])
         }
@@ -183,7 +183,10 @@ struct CalendarPair: Codable, Equatable {
                 added += made.added
                 updated += made.updated
             }
-            m.say(added + updated == 0 ? "変更なし" : [added > 0 ? "追加 \(added) 件" : "", updated > 0 ? "更新 \(updated) 件" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+            var told: [String] = []
+            if added > 0 { told.append(tr("追加 {n} 件", ["n": added])) }
+            if updated > 0 { told.append(tr("更新 {n} 件", ["n": updated])) }
+            m.say(told.isEmpty ? tr("変更なし") : told.joined(separator: " · "))
         }
     }
 
@@ -227,7 +230,7 @@ struct CalendarPair: Codable, Equatable {
     }
 
     private func event(_ entry: Record, _ old: EKEvent?, _ place: EKCalendar, _ rings: [Int]) throws -> String {
-        guard let start = parsedDate(entry.text("start")), let end = parsedDate(entry.text("due")) else { throw Failure("「\(entry.text("title"))」の日時を読めませんでした") }
+        guard let start = parsedDate(entry.text("start")), let end = parsedDate(entry.text("due")) else { throw Failure(tr("「{title}」の日時を読めませんでした", ["title": entry.text("title")])) }
         let day = entry.text("start").count == 10
         let made = old ?? EKEvent(eventStore: store)
         made.calendar = place
@@ -267,7 +270,7 @@ struct CalendarSetting: View {
     }
 
     private var tag: String { kind == .reminder ? "reminders" : "calendar" }
-    private var name: String { kind == .reminder ? "リスト" : "カレンダー" }
+    private var name: String { kind == .reminder ? tr("リスト") : tr("カレンダー") }
     private var icon: String { kind == .reminder ? "list-todo" : "calendar" }
 
     var body: some View {
@@ -275,9 +278,9 @@ struct CalendarSetting: View {
             ForEach(plan.pairs, id: \.calendar) { pair in row(pair) }
             Wrap {
                 if !plan.pairs.isEmpty {
-                    Btn("同期する", "refresh-cw", size: .s, tag: "\(tag)-sync", enabled: plan.ready, busy: plan.busy) { plan.sync() }
+                    Btn(tr("同期する"), "refresh-cw", size: .s, tag: "\(tag)-sync", enabled: plan.ready, busy: plan.busy) { plan.sync() }
                 }
-                Btn(plan.pairs.isEmpty ? "連携" : "追加", plan.pairs.isEmpty ? "calendar-sync" : "plus", fill: plan.pairs.isEmpty ? .framed : .ghost, size: .s, tag: "\(tag)-start", enabled: !plan.busy && (plan.calendars.isEmpty || !plan.free.isEmpty)) { plan.add() }
+                Btn(plan.pairs.isEmpty ? tr("連携", of: "button") : tr("追加"), plan.pairs.isEmpty ? "calendar-sync" : "plus", fill: plan.pairs.isEmpty ? .framed : .ghost, size: .s, tag: "\(tag)-start", enabled: !plan.busy && (plan.calendars.isEmpty || !plan.free.isEmpty)) { plan.add() }
             }
             if !plan.fault.isEmpty { Txt(plan.fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
         }
@@ -288,7 +291,7 @@ struct CalendarSetting: View {
     }
 
     private func row(_ pair: CalendarPair) -> some View {
-        let shown = plan.calendar(pair)?.title ?? "未選択"
+        let shown = plan.calendar(pair)?.title ?? tr("未選択")
         let space = plan.space(pair)
         return VStack(alignment: .leading, spacing: s(1.5)) {
             HStack(spacing: s(2)) {
@@ -299,11 +302,11 @@ struct CalendarSetting: View {
                     })
                 })
                 Spacer(minLength: 0)
-                Btn(icon: "trash", fill: .ghost, size: .xs, tip: "連携を外す", tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, shown) }
+                Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("連携を外す"), tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, shown) }
             }
             HStack(spacing: s(2)) {
                 Icon("arrow-up-down", size: rem(0.875), tint: C.mutedText)
-                Select(space.isEmpty ? "ワークスペース" : space, tag: "\(tag)-space:\(pair.calendar)", tip: "ワークスペース", icon: "folder", small: true, enabled: !plan.busy, open: { rect in
+                Select(space.isEmpty ? tr("ワークスペース") : space, tag: "\(tag)-space:\(pair.calendar)", tip: tr("ワークスペース"), icon: "folder", small: true, enabled: !plan.busy, open: { rect in
                     m.layers.menu(rect, plan.places.map { one in Choice(one.text("name"), "", one.selfID == pair.space) { plan.put(pair, space: one.selfID) } })
                 })
             }
@@ -311,11 +314,16 @@ struct CalendarSetting: View {
     }
 
     private func leave(_ pair: CalendarPair, _ shown: String) {
-        m.layers.dialog("連携を外す", width: 440) { layer in
-            Quiet("「\(shown)」の連携を外していいですか？\(kind == .reminder ? "タスクとリマインダー" : "タスクと予定")は残ります。", size: Size.SM)
+        m.layers.dialog(tr("連携を外す"), width: 440) { layer in
+            Quiet(
+                kind == .reminder
+                    ? tr("「{name}」の連携を外していいですか？タスクとリマインダーは残ります。", ["name": shown])
+                    : tr("「{name}」の連携を外していいですか？タスクと予定は残ります。", ["name": shown]),
+                size: Size.SM
+            )
             Foot {
-                Btn("いいえ", fill: .ghost, tag: "\(tag)-no") { m.layers.close(layer) }
-                Btn("はい", fill: .danger, tag: "confirm") {
+                Btn(tr("いいえ"), fill: .ghost, tag: "\(tag)-no") { m.layers.close(layer) }
+                Btn(tr("はい"), fill: .danger, tag: "confirm") {
                     m.layers.close(layer)
                     plan.remove(pair)
                 }

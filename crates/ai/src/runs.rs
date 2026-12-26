@@ -1,5 +1,6 @@
 use malakt_core::catch::CatchJob;
 use malakt_core::{lock, new_id, now_ms, Result, Store};
+use malakt_words::say;
 use serde_json::{json, Value};
 
 const SAVED: &str = "ai.runs";
@@ -7,11 +8,11 @@ const HELD: &str = "ai.runs.held";
 
 pub fn title(kind: &str, tasks: &[&str]) -> String {
     let label = match kind {
-        "track" => "コメントからの更新",
-        "watch" => "定期チェック",
-        "repeat" => "定期実行",
-        "catch" => "外部通知",
-        _ => "タスクの整理",
+        "track" => say!("コメントからの更新"),
+        "watch" => say!("定期チェック"),
+        "repeat" => say!("定期実行"),
+        "catch" => say!("外部通知"),
+        _ => say!("タスクの整理"),
     };
     match tasks {
         [] => label.to_owned(),
@@ -122,7 +123,7 @@ pub fn repeat(
         Ok(_) => s.finish_repeat_ai(&job.task_id)?,
         Err(_) => s.fail_repeat_ai(&job.task_id, &job.prompt)?,
     }
-    let end = end.map_err(|why| format!("「{}」の定期実行: {why}", job.title));
+    let end = end.map_err(|why| say!("「{title}」の定期実行: {why}", title = job.title, why));
     let tasks = [json!({"id": job.task_id, "title": job.title})];
     record(s, "repeat", &tasks, end)?;
     Ok(true)

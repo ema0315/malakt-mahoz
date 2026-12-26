@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
     static func confirm(_ reason: String, _ fail: (String) -> Void) async -> Bool {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            fail("端末に画面ロックが設定されていません")
+            fail(tr("端末に画面ロックが設定されていません"))
             return false
         }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
@@ -45,9 +45,9 @@ import UniformTypeIdentifiers
     static func photo(_ m: Mobile, _ done: @escaping (Data, String) -> Void) {
         let keeper = Picker()
         keeper.photo = { item in
-            let name = item.suggestedName ?? "画像"
+            let name = item.suggestedName ?? tr("画像")
             _ = item.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                Task { @MainActor in if let data { done(data, name) } else { m.fail("画像を開けませんでした") } }
+                Task { @MainActor in if let data { done(data, name) } else { m.fail(tr("画像を開けませんでした")) } }
             }
         }
         var setup = PHPickerConfiguration()
@@ -64,10 +64,10 @@ import UniformTypeIdentifiers
         keeper.photo = { item in
             let type = item.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true } ?? UTType.image.identifier
             let end = UTType(type)?.preferredFilenameExtension.map { ".\($0)" } ?? ""
-            let name = (item.suggestedName ?? "画像") + end
+            let name = (item.suggestedName ?? tr("画像")) + end
             _ = item.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
                 let small = data.flatMap { UTType(type)?.conforms(to: .heic) == true ? UIImage(data: $0)?.jpegData(compressionQuality: 0.9) : $0 }
-                Task { @MainActor in if let small { done(small, name) } else { m.fail("画像を開けませんでした") } }
+                Task { @MainActor in if let small { done(small, name) } else { m.fail(tr("画像を開けませんでした")) } }
             }
         }
         var setup = PHPickerConfiguration()

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::{json, Value};
 
 use crate::model::*;
@@ -28,8 +29,8 @@ impl When {
 
     pub fn label(self) -> &'static str {
         match self {
-            When::Each => "1 人ずつ",
-            When::Finished => "タスクが完了したとき",
+            When::Each => say!("1 人ずつ"),
+            When::Finished => say!("タスクが完了したとき"),
         }
     }
 }
@@ -166,7 +167,7 @@ impl Store {
         dedupe(&mut notices.muted_workspaces);
         if notices.roles.is_empty() {
             return Err(crate::Error::Invalid(
-                "知らせる役を 1 つ以上選んでください".into(),
+                say!("知らせる役を 1 つ以上選んでください").into(),
             ));
         }
         let people = self.people()?;
@@ -175,7 +176,7 @@ impl Store {
             .iter()
             .find(|id| !people.iter().any(|p| &p.id == *id))
         {
-            return Err(crate::Error::NotFound(format!("担当者 {id}")));
+            return Err(crate::Error::NotFound(say!("担当者 {id}", id)));
         }
         let workspaces = self.workspaces()?;
         if let Some(id) = notices
@@ -183,7 +184,7 @@ impl Store {
             .iter()
             .find(|id| !workspaces.iter().any(|w| &w.id == *id))
         {
-            return Err(crate::Error::NotFound(format!("ワークスペース {id}")));
+            return Err(crate::Error::NotFound(say!("ワークスペース {id}", id)));
         }
         if notices.is_standard() {
             self.set_setting(KEY, None)

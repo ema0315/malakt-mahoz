@@ -51,23 +51,23 @@ private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
                     }
                     if (told.isNotEmpty()) SyncMark(m.signal, rem(1))
                     if (here) Icon("check", size = rem(.875f), tint = C.mutedText)
-                    if (mirrors(key)) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "デバイス間同期", tag = "profile-more:$key") {
+                    if (mirrors(key)) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("デバイス間同期"), tag = "profile-more:$key") {
                         m.layers.close(layer)
                         m.syncSheet(key)
                     } else {
-                        if (here) Btn(icon = "monitor-up", fill = Fill.Ghost, size = Big.XS, tip = "PC に移譲", tag = "profile-hand:$key") {
+                        if (here) Btn(icon = "monitor-up", fill = Fill.Ghost, size = Big.XS, tip = tr("PC に移譲"), tag = "profile-hand:$key") {
                             m.layers.close(layer)
                             m.handSheet()
                         }
-                        Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "名前を変更", tag = "profile-rename:$key") { rename(key, name) }
+                        Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = tr("名前を変更"), tag = "profile-rename:$key") { rename(key, name) }
                     }
                 }
             }
         }
         Box(Modifier.fillMaxWidth().padding(s(1)).height(1.dp).background(C.border))
         if (naming == "") NameField("plus", text, { text = it }, save)
-        else PanelLink("profile-add", "plus", "プロファイルを追加") { rename("", "") }
-        PanelLink("profile-sync", "refresh-cw", "デバイス間同期") {
+        else PanelLink("profile-add", "plus", tr("プロファイルを追加")) { rename("", "") }
+        PanelLink("profile-sync", "refresh-cw", tr("デバイス間同期")) {
             m.layers.close(layer)
             m.addPc()
         }
@@ -90,6 +90,6 @@ private fun NameField(icon: String, text: String, change: (String) -> Unit, save
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
         Icon(icon, size = rem(1), tint = if (icon == "plus") C.mutedText else C.accentText)
-        Entry(text, change, Modifier.weight(1f), tip = "プロファイルの名前", tag = "profile-name", small = true, focus = focus, all = true, leave = save, done = save)
+        Entry(text, change, Modifier.weight(1f), tip = tr("プロファイルの名前"), tag = "profile-name", small = true, focus = focus, all = true, leave = save, done = save)
     }
 }

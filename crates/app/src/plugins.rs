@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::base::{Disableable, TestSupportExt};
@@ -71,7 +72,7 @@ pub fn mcp_call(
     let plugins = load(store);
     let failed = |text: String| Some(Err(McpRefused::Failed(text)));
     let Some((found, tool)) = plugins.tool(name) else {
-        return failed(format!("{name} というツールはありません"));
+        return failed(say!("{name} というツールはありません", name));
     };
     let approved = match plugins.approved_hash(found) {
         Ok(hash) => hash,
@@ -119,7 +120,7 @@ impl MainView {
         refresh(cx);
         let plugin = get(cx)
             .plugin(id)
-            .ok_or_else(|| format!("プラグイン {id} が見つかりません"))?;
+            .ok_or_else(|| say!("プラグイン {id} が見つかりません", id))?;
         self.plugin_approving = Some((id.to_owned(), plugin.hash.clone()));
         self.sub_modal = Some(SubModal::EnablePlugin);
         cx.notify();
@@ -135,7 +136,7 @@ impl MainView {
                 .map(|p| p.manifest.name.clone())
                 .unwrap_or_default();
             self.with_passkey(
-                &format!("プラグイン「{name}」を有効にする"),
+                &say!("プラグイン「{name}」を有効にする", name),
                 window,
                 cx,
                 |this, cx| this.approve_plugin(cx),
@@ -152,13 +153,13 @@ impl MainView {
         refresh(cx);
         let plugins = get(cx);
         let Some(plugin) = plugins.plugin(&id) else {
-            self.error = Some(format!("プラグイン {id} が見つかりません。").into());
+            self.error = Some(say!("プラグイン {id} が見つかりません。", id).into());
             cx.notify();
             return;
         };
         if plugin.hash != hash {
             self.error = Some(
-                "承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。"
+                say!("承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。")
                     .into(),
             );
             self.plugin_approving = None;
@@ -172,7 +173,7 @@ impl MainView {
         if self.write(cx, |s| save_approved(s, &approved)).is_some() {
             self.plugin_approving = None;
             self.sub_modal = None;
-            self.show_notice(format!("プラグイン「{name}」を有効にしました。").into());
+            self.show_notice(say!("プラグイン「{name}」を有効にしました。", name).into());
         }
         self.plugins_changed(cx);
     }
@@ -270,7 +271,7 @@ impl MainView {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("プラグインのフォルダーにする".into()),
+            prompt: Some(say!("プラグインのフォルダーにする").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match chosen.await {
@@ -278,7 +279,8 @@ impl MainView {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.error = Some(format!("フォルダーを選べませんでした: {error}").into());
+                        this.error =
+                            Some(say!("フォルダーを選べませんでした: {error}", error).into());
                         cx.notify();
                     });
                     return;
@@ -293,9 +295,10 @@ impl MainView {
         if folder.from == Source::Default {
             if let Err(error) = std::fs::create_dir_all(&folder.path) {
                 self.error = Some(
-                    format!(
-                        "フォルダー {} を作れませんでした: {error}",
-                        folder.path.display()
+                    say!(
+                        "フォルダー {path} を作れませんでした: {error}",
+                        path = folder.path.display(),
+                        error
                     )
                     .into(),
                 );
@@ -314,12 +317,12 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Result<async_channel::Receiver<Result<String, String>>, String> {
         if !self.unlocked(cx) {
-            return Err("アプリがロックされています".into());
+            return Err(say!("アプリがロックされています").into());
         }
         let plugins = get(cx);
         let plugin = plugins
             .plugin(plugin_id)
-            .ok_or_else(|| format!("プラグイン {plugin_id} が見つかりません"))?
+            .ok_or_else(|| say!("プラグイン {plugin_id} が見つかりません", plugin_id))?
             .clone();
         let name = plugin.manifest.name.clone();
         let approved = plugins.approved_hash(&plugin)?;
@@ -343,7 +346,9 @@ impl MainView {
                             .update(cx, |this, cx| {
                                 this.plugin_tool(&name, &permissions, &tool, &args, cx)
                             })
-                            .unwrap_or_else(|_| Err("アプリのウィンドウが閉じられました".into()));
+                            .unwrap_or_else(|_| {
+                                Err(say!("アプリのウィンドウが閉じられました").into())
+                            });
                         let _ = reply.send(result);
                     }
                     Asked::Done(result) => {
@@ -352,7 +357,8 @@ impl MainView {
                     }
                 }
             }
-            let result = done.unwrap_or_else(|| Err(malakt_plugins::run::STOPPED.into()));
+            let result = done
+                .unwrap_or_else(|| Err(malakt_words::tell(malakt_plugins::run::STOPPED).into()));
             let _ = answer.send(result).await;
         })
         .detach();
@@ -362,7 +368,7 @@ impl MainView {
     pub(crate) fn plugin_settings_of(&self, plugin_id: &str, cx: &App) -> Result<Value, String> {
         let plugin = get(cx)
             .plugin(plugin_id)
-            .ok_or_else(|| format!("プラグイン {plugin_id} が見つかりません"))?;
+            .ok_or_else(|| say!("プラグイン {plugin_id} が見つかりません", plugin_id))?;
         values(&self.db.read(cx).store, plugin)
     }
 
@@ -376,7 +382,7 @@ impl MainView {
     ) -> Result<async_channel::Receiver<Result<Outcome, String>>, String> {
         let plugin = get(cx)
             .plugin(plugin_id)
-            .ok_or_else(|| format!("プラグイン {plugin_id} が見つかりません"))?
+            .ok_or_else(|| say!("プラグイン {plugin_id} が見つかりません", plugin_id))?
             .clone();
         let name = plugin.manifest.name.clone();
         let command = plugin
@@ -384,7 +390,13 @@ impl MainView {
             .commands
             .iter()
             .find(|c| c.id == command_id)
-            .ok_or_else(|| format!("プラグイン「{name}」にコマンド {command_id} はありません"))?
+            .ok_or_else(|| {
+                say!(
+                    "プラグイン「{name}」にコマンド {command_id} はありません",
+                    name,
+                    command_id
+                )
+            })?
             .clone();
         let settings = self.plugin_settings_of(plugin_id, cx)?;
         let request = match (&target, command.on) {
@@ -401,15 +413,15 @@ impl MainView {
                 settings,
             },
             (_, Place::Task) => {
-                return Err(format!(
-                    "コマンド「{}」には task_id が要ります",
-                    command.title
+                return Err(say!(
+                    "コマンド「{title}」には task_id が要ります",
+                    title = command.title
                 ))
             }
             (_, Place::Workspace) => {
-                return Err(format!(
-                    "コマンド「{}」には workspace_id が要ります",
-                    command.title
+                return Err(say!(
+                    "コマンド「{title}」には workspace_id が要ります",
+                    title = command.title
                 ))
             }
         };
@@ -420,7 +432,7 @@ impl MainView {
         cx.spawn(async move |this, cx| {
             let result = match ran.recv().await {
                 Ok(result) => result.and_then(|text| malakt_plugins::run::outcome(&text)),
-                Err(_) => Err(malakt_plugins::run::STOPPED.into()),
+                Err(_) => Err(malakt_words::tell(malakt_plugins::run::STOPPED).into()),
             };
             let shown = this.update(cx, |this, cx| {
                 match &result {
@@ -431,13 +443,18 @@ impl MainView {
                         let notice = outcome
                             .notice
                             .clone()
-                            .unwrap_or_else(|| format!("「{title}」を実行しました。"));
+                            .unwrap_or_else(|| say!("「{title}」を実行しました。", title));
                         this.show_notice(notice.into());
                     }
                     Err(error) if !from_ai => {
                         this.error = Some(
-                            format!("プラグイン「{name}」の「{title}」が失敗しました: {error}")
-                                .into(),
+                            say!(
+                                "プラグイン「{name}」の「{title}」が失敗しました: {error}",
+                                name,
+                                title,
+                                error
+                            )
+                            .into(),
                         );
                     }
                     Err(_) => {}
@@ -446,7 +463,7 @@ impl MainView {
             });
             let result = match shown {
                 Ok(()) => result,
-                Err(_) => result.and(Err("アプリのウィンドウが閉じられました".into())),
+                Err(_) => result.and(Err(say!("アプリのウィンドウが閉じられました").into())),
             };
             let _ = answer.send(result).await;
         })
@@ -476,7 +493,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         if !self.unlocked(cx) {
-            return Err("アプリがロックされています".into());
+            return Err(say!("アプリがロックされています").into());
         }
         self.db.update(cx, |db, cx| {
             let done = permit::call(&mut db.store, plugin, permissions, tool, args);
@@ -511,12 +528,12 @@ impl MainView {
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("{key} が必要です"))
+                .ok_or_else(|| say!("{key} が必要です", key))
         };
         let flag = |key: &str| {
             args.get(key)
                 .and_then(Value::as_bool)
-                .ok_or_else(|| format!("{key}（true か false）が必要です"))
+                .ok_or_else(|| say!("{key}（true か false）が必要です", key))
         };
         match name {
             "list_plugins" => Ok(self.plugins_json(cx)),
@@ -536,7 +553,7 @@ impl MainView {
                 } else {
                     refresh(cx);
                     if get(cx).plugin(id).is_none() && !get(cx).approved.contains_key(id) {
-                        return Err(format!("プラグイン {id} が見つかりません"));
+                        return Err(say!("プラグイン {id} が見つかりません", id));
                     }
                     if !self.disable_plugin(id, cx) {
                         return Err(self.error_text());
@@ -549,21 +566,21 @@ impl MainView {
                 let done = match text("action")? {
                     "add" => {
                         if !path.is_absolute() {
-                            return Err("path はフォルダーの絶対パスにしてください".into());
+                            return Err(say!("path はフォルダーの絶対パスにしてください").into());
                         }
                         self.add_plugin_folders(vec![path], cx)
                     }
                     "remove" => {
                         let dirs = self.extra_plugin_dirs(cx)?;
                         if !dirs.contains(&path) {
-                            return Err(format!(
-                                "{} は設定で追加したフォルダーにありません",
-                                path.display()
+                            return Err(say!(
+                                "{path} は設定で追加したフォルダーにありません",
+                                path = path.display()
                             ));
                         }
                         self.remove_plugin_folder(&path, cx)
                     }
-                    other => return Err(format!("action {other} はありません（add・remove）")),
+                    other => return Err(say!("action {other} はありません（add・remove）", other)),
                 };
                 if !done {
                     return Err(self.error_text());
@@ -575,9 +592,9 @@ impl MainView {
                 let key = text("setting_id")?;
                 refresh(cx);
                 if get(cx).plugin(id).is_none() {
-                    return Err(format!("プラグイン {id} が見つかりません"));
+                    return Err(say!("プラグイン {id} が見つかりません", id));
                 }
-                let mut value = args.get("value").cloned().ok_or("value が必要です")?;
+                let mut value = args.get("value").cloned().ok_or(say!("value が必要です"))?;
                 let toggle = get(cx).plugin(id).is_some_and(|p| {
                     p.manifest
                         .settings
@@ -600,7 +617,7 @@ impl MainView {
                 }
                 Ok(self.plugins_json(cx))
             }
-            other => Err(format!("{other} というツールはありません")),
+            other => Err(say!("{other} というツールはありません", other)),
         }
     }
 
@@ -608,7 +625,7 @@ impl MainView {
         self.error
             .as_ref()
             .map(|e| e.to_string())
-            .unwrap_or_else(|| "保存できませんでした".into())
+            .unwrap_or_else(|| say!("保存できませんでした").into())
     }
 
     pub(crate) fn plugins_editor(&self, cx: &mut Context<Self>) -> Div {
@@ -624,7 +641,10 @@ impl MainView {
                 about = format!("{}\n{about}", m.description);
             }
             for dir in &plugin.shadowed {
-                about.push_str(&format!("\n同じ ID で使っていないもの: {}", dir.display()));
+                about.push_str(&say!(
+                    "\n同じ ID で使っていないもの: {dir}",
+                    dir = dir.display()
+                ));
             }
             let about: SharedString = about.into();
             list = list.child(
@@ -666,11 +686,11 @@ impl MainView {
                                 .flex_none()
                                 .text_sm()
                                 .text_color(theme.danger)
-                                .child("変更あり")
+                                .child(say!("変更あり"))
                                 .tooltip(|window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(
+                                    gpui_kit::component::tooltip::Tooltip::new(malakt_words::tell(
                                         malakt_plugins::shelf::CHANGED,
-                                    )
+                                    ))
                                     .build(window, cx)
                                 })
                                 .test_support(),
@@ -683,7 +703,7 @@ impl MainView {
                                 .icon(app_icon("sliders-horizontal"))
                                 .ghost()
                                 .xsmall()
-                                .tooltip("設定")
+                                .tooltip(say!("設定"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Err(error) = this.open_plugin_settings(&id, window, cx) {
                                         this.error = Some(error.into());
@@ -710,7 +730,7 @@ impl MainView {
                     .px_2()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("プラグインはありません。"),
+                    .child(say!("プラグインはありません。")),
             );
         }
         let problems = plugins
@@ -753,10 +773,10 @@ impl MainView {
                     button("plugins-reload")
                         .icon(app_icon("refresh-cw"))
                         .framed(cx)
-                        .label("読み直す")
+                        .label(say!("読み直す"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.plugins_changed(cx);
-                            this.show_notice("プラグインを読み直しました".into());
+                            this.show_notice(say!("プラグインを読み直しました").into());
                         })),
                 )),
             )
@@ -775,7 +795,7 @@ impl MainView {
         let mut list = col().gap_1();
         for (ix, folder) in shown.into_iter().enumerate() {
             let label = match folder.from {
-                Source::Default => "標準",
+                Source::Default => say!("標準"),
                 Source::Setting => "",
                 Source::Env => ENV_DIRS,
             };
@@ -811,7 +831,7 @@ impl MainView {
                             .icon(app_icon("folder-open"))
                             .ghost()
                             .xsmall()
-                            .tooltip("フォルダーを開く")
+                            .tooltip(say!("フォルダーを開く"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_plugin_folder(&open, cx)
                             })),
@@ -822,7 +842,7 @@ impl MainView {
                             d.child(
                                 remove_x(
                                     "plugin-default-remove",
-                                    "外す",
+                                    say!("外す"),
                                     move |_, _, cx| {
                                         let _ = view.update(cx, |this, cx| {
                                             this.set_default_plugin_folder(false, cx);
@@ -838,7 +858,7 @@ impl MainView {
                                 .icon(app_icon("plus"))
                                 .ghost()
                                 .xsmall()
-                                .label("追加")
+                                .label(say!("追加"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.set_default_plugin_folder(true, cx);
                                 })),
@@ -847,7 +867,7 @@ impl MainView {
                             let view = cx.entity().downgrade();
                             d.child(remove_x(
                                 ("plugin-folder-remove", ix),
-                                "外す",
+                                say!("外す"),
                                 move |_, _, cx| {
                                     let _ = view.update(cx, |this, cx| {
                                         this.remove_plugin_folder(&remove, cx)
@@ -865,7 +885,7 @@ impl MainView {
                 button("plugin-folder-add")
                     .icon(app_icon("plus"))
                     .framed(cx)
-                    .label("フォルダーを追加")
+                    .label(say!("フォルダーを追加"))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.pick_plugin_folders(window, cx)),
                     ),
@@ -880,7 +900,7 @@ impl MainView {
             .as_ref()
             .and_then(|(id, _)| get(cx).plugin(id));
         let Some(plugin) = plugin else {
-            return ("プラグイン".into(), col());
+            return (say!("プラグイン").into(), col());
         };
         let m = &plugin.manifest;
         let line = |id: (&'static str, usize), icon: &'static str, text: String| {
@@ -897,7 +917,11 @@ impl MainView {
             lines = lines.child(line(
                 ("plugin-material", 0),
                 "palette",
-                format!("背景 {} 件・通知音 {} 件", m.styles.len(), m.sounds.len()),
+                say!(
+                    "背景 {styles} 件・通知音 {sounds} 件",
+                    styles = m.styles.len(),
+                    sounds = m.sounds.len()
+                ),
             ));
         }
         for (ix, permission) in m.permissions.iter().enumerate() {
@@ -913,34 +937,38 @@ impl MainView {
         }
         for (ix, command) in m.commands.iter().enumerate() {
             let place = match command.on {
-                Place::Task => "タスク",
-                Place::Workspace => "ワークスペース",
+                Place::Task => say!("タスク"),
+                Place::Workspace => say!("ワークスペース"),
             };
             lines = lines.child(line(
                 ("plugin-command", ix),
                 "mouse-pointer-click",
-                format!("{place}の右クリックに「{}」", command.title),
+                say!(
+                    "{place}の右クリックに「{title}」",
+                    place,
+                    title = command.title
+                ),
             ));
         }
         for (ix, field) in m.fields.iter().enumerate() {
             lines = lines.child(line(
                 ("plugin-field-line", ix),
                 "file-text",
-                format!("タスクの詳細に欄「{}」", field.title),
+                say!("タスクの詳細に欄「{title}」", title = field.title),
             ));
         }
         for (ix, column) in m.columns.iter().enumerate() {
             lines = lines.child(line(
                 ("plugin-column-line", ix),
                 "columns-3",
-                format!("タスクの一覧に列「{}」", column.title),
+                say!("タスクの一覧に列「{title}」", title = column.title),
             ));
         }
         for (ix, tool) in m.tools.iter().enumerate() {
             lines = lines.child(line(
                 ("plugin-tool-line", ix),
                 "wrench",
-                format!("AI と MCP にツール「{}」", tool.name),
+                say!("AI と MCP にツール「{name}」", name = tool.name),
             ));
         }
         let body = col()
@@ -962,14 +990,14 @@ impl MainView {
                     .justify_end()
                     .child(feel::gloss(
                         button("plugin-approve-cancel")
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_enable_plugin(cx))),
                     ))
                     .child(feel::gloss(
                         button("plugin-approve")
                             .icon(app_icon("puzzle"))
-                            .label("有効にする")
+                            .label(say!("有効にする"))
                             .primary()
                             .disabled(self.verifying(cx))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1018,7 +1046,7 @@ pub fn run_from_ai(
     let text = |key: &str| {
         args.get(key)
             .and_then(Value::as_str)
-            .ok_or_else(|| format!("{key} が必要です"))
+            .ok_or_else(|| say!("{key} が必要です", key))
     };
     let (plugin, command) = (
         text("plugin_id")?.to_owned(),
@@ -1031,18 +1059,19 @@ pub fn run_from_ai(
         (Some(id), None) => Target::Task(id.to_owned()),
         (None, Some(id)) => Target::Workspace(id.to_owned()),
         (Some(_), Some(_)) => {
-            return Err("task_id と workspace_id は、どちらか 1 つにしてください".into())
+            return Err(say!("task_id と workspace_id は、どちらか 1 つにしてください").into())
         }
-        (None, None) => return Err("task_id か workspace_id が必要です".into()),
+        (None, None) => return Err(say!("task_id か workspace_id が必要です").into()),
     };
-    let (window, view) = crate::ai_tools::target(cx).ok_or("タスクのウィンドウが開いていません")?;
+    let (window, view) =
+        crate::ai_tools::target(cx).ok_or(say!("タスクのウィンドウが開いていません"))?;
     window
         .update(cx, |_, _, cx| {
             view.update(cx, |this, cx| {
                 this.start_plugin_command(&plugin, &command, target, true, cx)
             })
         })
-        .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
+        .map_err(|_| say!("タスクのウィンドウが閉じられました").to_owned())?
 }
 
 pub fn tool_defs(cx: &App) -> Vec<malakt_ai::wire::ToolDef> {
@@ -1072,8 +1101,9 @@ pub fn run_tool_from_ai(
     cx: &mut App,
 ) -> Result<async_channel::Receiver<Result<String, String>>, String> {
     let (plugin, tool, _) =
-        plugin_tool(name, cx).ok_or_else(|| format!("{name} というツールはありません"))?;
-    let (window, view) = crate::ai_tools::target(cx).ok_or("タスクのウィンドウが開いていません")?;
+        plugin_tool(name, cx).ok_or_else(|| say!("{name} というツールはありません", name))?;
+    let (window, view) =
+        crate::ai_tools::target(cx).ok_or(say!("タスクのウィンドウが開いていません"))?;
     let args = args.clone();
     window
         .update(cx, |_, _, cx| {
@@ -1083,7 +1113,7 @@ pub fn run_tool_from_ai(
                 this.launch_plugin(&plugin, malakt_plugins::EXPORT_TOOL, input, cx)
             })
         })
-        .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
+        .map_err(|_| say!("タスクのウィンドウが閉じられました").to_owned())?
 }
 
 pub fn outcome_json(outcome: &Outcome) -> String {

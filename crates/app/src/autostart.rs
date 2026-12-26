@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -52,21 +53,22 @@ pub fn forget(id: &str) -> Result<(), String> {
         id: &app_id,
         ..entry.app()
     })
-    .map_err(|e| format!("スタートアップの登録を外せませんでした: {e}"))
+    .map_err(|e| say!("スタートアップの登録を外せませんでした: {e}", e))
 }
 
-const UNAVAILABLE: &str = "この OS ではスタートアップに登録できません";
+const UNAVAILABLE: &str = mark!("この OS ではスタートアップに登録できません");
 
 fn current_exe() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
-        .map_err(|e| format!("動いているアプリの場所がわかりません: {e}"))?;
+        .map_err(|e| say!("動いているアプリの場所がわかりません: {e}", e))?;
     if cfg!(windows) {
         return Ok(exe);
     }
     exe.canonicalize().map_err(|e| {
-        format!(
-            "動いているアプリの場所（{}）を読めません: {e}",
-            exe.display()
+        say!(
+            "動いているアプリの場所（{exe}）を読めません: {e}",
+            exe = exe.display(),
+            e
         )
     })
 }
@@ -77,7 +79,7 @@ fn registrable(exe: &Path) -> Result<(), String> {
         .any(|c| c.as_os_str() == "AppTranslocation")
     {
         return Err(
-            "ダウンロードしたフォルダーから動かしているので、スタートアップに登録できません。「アプリケーション」フォルダーへ移してから、もう一度オンにしてください。"
+            say!("ダウンロードしたフォルダーから動かしているので、スタートアップに登録できません。「アプリケーション」フォルダーへ移してから、もう一度オンにしてください。")
                 .into(),
         );
     }
@@ -89,7 +91,7 @@ impl Launcher {
         Self {
             available: false,
             read: Arc::new(|| Ok(false)),
-            write: Arc::new(|_| Err(UNAVAILABLE.into())),
+            write: Arc::new(|_| Err(tell(UNAVAILABLE).into())),
         }
     }
 
@@ -102,17 +104,17 @@ impl Launcher {
             read: Arc::new(|| {
                 malakt_autostart::registered(Entry::current().app())
                     .map(|target| target.is_some())
-                    .map_err(|e| format!("スタートアップの登録を読めませんでした: {e}"))
+                    .map_err(|e| say!("スタートアップの登録を読めませんでした: {e}", e))
             }),
             write: Arc::new(|on| {
                 if !on {
                     return malakt_autostart::disable(Entry::current().app())
-                        .map_err(|e| format!("スタートアップから外せませんでした: {e}"));
+                        .map_err(|e| say!("スタートアップから外せませんでした: {e}", e));
                 }
                 let exe = current_exe()?;
                 registrable(&exe)?;
                 malakt_autostart::enable(Entry::current().app(), &exe)
-                    .map_err(|e| format!("スタートアップに登録できませんでした: {e}"))
+                    .map_err(|e| say!("スタートアップに登録できませんでした: {e}", e))
             }),
         }
     }
@@ -143,7 +145,7 @@ pub fn connect_system(cx: &mut App) -> Result<(), String> {
     }
     let entry = Entry::current();
     let Some(target) = malakt_autostart::registered(entry.app())
-        .map_err(|e| format!("スタートアップの登録を読めませんでした: {e}"))?
+        .map_err(|e| say!("スタートアップの登録を読めませんでした: {e}", e))?
     else {
         return Ok(());
     };
@@ -153,9 +155,10 @@ pub fn connect_system(cx: &mut App) -> Result<(), String> {
     let exe = current_exe()?;
     registrable(&exe)?;
     malakt_autostart::enable(entry.app(), &exe).map_err(|e| {
-        format!(
-            "スタートアップの登録を、動かしたアプリの場所（{}）に直せませんでした: {e}",
-            exe.display()
+        say!(
+            "スタートアップの登録を、動かしたアプリの場所（{exe}）に直せませんでした: {e}",
+            exe = exe.display(),
+            e
         )
     })
 }
@@ -172,7 +175,7 @@ pub fn enabled(cx: &App) -> bool {
 pub fn set_enabled(on: bool, cx: &App) -> Result<(), String> {
     let launcher = cx.global::<Launcher>();
     if !launcher.available {
-        return Err(UNAVAILABLE.into());
+        return Err(tell(UNAVAILABLE).into());
     }
     (launcher.write)(on)
 }
@@ -180,7 +183,7 @@ pub fn set_enabled(on: bool, cx: &App) -> Result<(), String> {
 pub fn toggle(cx: &App) -> Result<(), String> {
     let launcher = cx.global::<Launcher>();
     if !launcher.available {
-        return Err(UNAVAILABLE.into());
+        return Err(tell(UNAVAILABLE).into());
     }
     let on = (launcher.read)()?;
     (launcher.write)(!on)

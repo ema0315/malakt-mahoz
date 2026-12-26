@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -86,7 +87,7 @@ pub fn token() -> String {
 }
 
 fn lost(error: impl std::fmt::Display) -> Failure {
-    Failure::Os(format!("通知を読むプロセスとつながりません: {error}"))
+    Failure::Os(say!("通知を読むプロセスとつながりません: {error}", error))
 }
 
 fn send(stream: &Mutex<TcpStream>, line: &Line) -> std::io::Result<()> {
@@ -128,7 +129,7 @@ fn accept(
         }
         if Instant::now() >= deadline {
             return Err(Failure::Os(
-                "通知を読むプロセスが起動しませんでした".to_owned(),
+                say!("通知を読むプロセスが起動しませんでした").to_owned(),
             ));
         }
         std::thread::sleep(STEP);
@@ -161,7 +162,7 @@ fn open(
             Some(Line::Hello { .. }) => {}
             None => {
                 return Err(Failure::Os(
-                    "通知を読むプロセスが途中で終わりました".to_owned(),
+                    say!("通知を読むプロセスが途中で終わりました").to_owned(),
                 ))
             }
         }
@@ -196,7 +197,9 @@ pub fn listen_through(
                         }
                     }
                     Ok(Some(_)) => {}
-                    Ok(None) => break Failure::Os("通知を読むプロセスが終わりました".to_owned()),
+                    Ok(None) => {
+                        break Failure::Os(say!("通知を読むプロセスが終わりました").to_owned())
+                    }
                     Err(failure) => break failure,
                 }
             };

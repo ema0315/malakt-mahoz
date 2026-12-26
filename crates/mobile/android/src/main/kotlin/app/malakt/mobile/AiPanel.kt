@@ -79,10 +79,10 @@ fun Ticked(label: String, on: Boolean, tag: String, run: () -> Unit) = Row(
 @Composable
 private fun Coordinator(m: Mobile, row: JSONObject, served: Served) {
     val now = row.text("value")
-    Plain(if (now.isEmpty()) "今のモデル" else m.modelName(served.own, now), modifier = Modifier.widthIn(max = CONTROL), tag = "coordinator", tip = row.text("name"), more = true) { at ->
+    Plain(if (now.isEmpty()) tr("今のモデル") else m.modelName(served.own, now), modifier = Modifier.widthIn(max = CONTROL), tag = "coordinator", tip = row.text("name"), more = true) { at ->
         val all = m.models(served.own)
         val shown = all.filter { it.optBoolean("listed") || it.text("id") == now }.ifEmpty { all }
-        m.layers.menu(at, listOf(Choice("今のモデル", checked = now.isEmpty()) { m.put(row, "") }) + shown.map { model ->
+        m.layers.menu(at, listOf(Choice(tr("今のモデル"), checked = now.isEmpty()) { m.put(row, "") }) + shown.map { model ->
             val id = model.text("id")
             Choice(model.text("name"), checked = id == now) { m.put(row, id) }
         })
@@ -101,9 +101,9 @@ private fun CustomSetting(m: Mobile, served: Served) {
         if (next != served.own) m.keep(served.row, next)
     }
     if (removing) Wrap(Modifier.fillMaxWidth(), end = true) {
-        Txt("「${served.name}」を本当に削除していいですか？")
-        Btn("いいえ", fill = Fill.Ghost, size = Big.S) { removing = false }
-        Btn("はい", fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
+        Txt(tr("「{name}」を本当に削除していいですか？", "name" to served.name))
+        Btn(tr("いいえ"), fill = Fill.Ghost, size = Big.S) { removing = false }
+        Btn(tr("はい"), fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
             m.forget(served.row)
             m.fitting = ""
             name = ""
@@ -113,10 +113,10 @@ private fun CustomSetting(m: Mobile, served: Served) {
     }
     else Stack(Modifier.fillMaxWidth()) {
         Line(Modifier.fillMaxWidth(), s(1)) {
-            Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "custom-name", small = true, leave = save, done = save)
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
+            Entry(name, { name = it }, Modifier.weight(1f), tr("名前"), tag = "custom-name", small = true, leave = save, done = save)
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("サービスを削除"), tag = "custom-remove") { removing = true }
         }
-        Entry(url, { url = it }, Modifier.fillMaxWidth(), "https://", "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
+        Entry(url, { url = it }, Modifier.fillMaxWidth(), "https://", tr("接続先"), "custom-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
     }
 }
 
@@ -128,9 +128,9 @@ private fun CustomOnPc(m: Mobile, row: JSONObject) {
     val save = { shape: String -> m.put(row, json("name" to name.trim(), "url" to url.trim(), "shape" to shape).toString()) }
     val leave = { if (name.trim() != row.text("name") || url.trim() != row.text("url")) save(row.text("shape")) }
     if (removing) Wrap(Modifier.fillMaxWidth(), end = true) {
-        Txt("「${row.text("name")}」を本当に削除していいですか？")
-        Btn("いいえ", fill = Fill.Ghost, size = Big.S) { removing = false }
-        Btn("はい", fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
+        Txt(tr("「{name}」を本当に削除していいですか？", "name" to row.text("name")))
+        Btn(tr("いいえ"), fill = Fill.Ghost, size = Big.S) { removing = false }
+        Btn(tr("はい"), fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
             m.put(row, "")
             m.fitting = ""
         }
@@ -140,10 +140,10 @@ private fun CustomOnPc(m: Mobile, row: JSONObject) {
             for (shape in row.rows("shapes")) Ticked(shape.text("name"), shape.text("id") == row.text("shape"), "custom-shape:${shape.text("id")}") { save(shape.text("id")) }
         }
         Line(Modifier.fillMaxWidth(), s(1)) {
-            Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "custom-name", small = true, leave = leave, done = leave)
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
+            Entry(name, { name = it }, Modifier.weight(1f), tr("名前"), tag = "custom-name", small = true, leave = leave, done = leave)
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("サービスを削除"), tag = "custom-remove") { removing = true }
         }
-        Entry(url, { url = it }, Modifier.fillMaxWidth(), row.text("hint"), "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = leave, done = leave)
+        Entry(url, { url = it }, Modifier.fillMaxWidth(), row.text("hint"), tr("接続先"), "custom-url", small = true, kind = KeyboardType.Uri, leave = leave, done = leave)
     }
 }
 
@@ -189,8 +189,8 @@ private fun ServerPick(value: String, tip: String, tag: String, servers: List<JS
     val save = { if (url.trim() != value) put(url.trim()) }
     Stack(Modifier.fillMaxWidth()) {
         Line(Modifier.fillMaxWidth(), s(1)) {
-            Entry(url, { url = it }, Modifier.weight(1f), "自動で探す", tip, tag, small = true, kind = KeyboardType.Uri, leave = save, done = save)
-            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "探し直す", tag = "server-search", busy = busy, run = search)
+            Entry(url, { url = it }, Modifier.weight(1f), tr("自動で探す"), tip, tag, small = true, kind = KeyboardType.Uri, leave = save, done = save)
+            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = tr("探し直す"), tag = "server-search", busy = busy, run = search)
         }
         if (servers.isNotEmpty()) Wrap(gap = s(1)) {
             for (server in servers) {
@@ -206,14 +206,14 @@ private fun ServerPick(value: String, tip: String, tag: String, servers: List<JS
 private fun PlanSetting(plan: Plan, account: String?) {
     Line(gap = s(1)) {
         if (plan.waiting) {
-            Btn("ブラウザでサインイン中", size = Big.S, tag = "plan-waiting", busy = true) {}
-            Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "plan-cancel") { plan.cancel() }
+            Btn(tr("ブラウザでサインイン中"), size = Big.S, tag = "plan-waiting", busy = true) {}
+            Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("キャンセル"), tag = "plan-cancel") { plan.cancel() }
         } else if (account != null) {
             Icon("circle-user-round", Modifier.padding(end = s(1)), rem(1), C.mutedText)
             Txt(account, Modifier.weight(1f, false).testTag("plan-account"), lines = 1)
-            Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = "使用量", tag = "plan-usage") { plan.usage() }
-            Btn(icon = "log-out", fill = Fill.Ghost, size = Big.S, tip = "サインアウト", tag = "plan-out") { plan.signOut() }
-        } else Plain("ChatGPT で続ける", tag = "plan-in") { plan.signIn() }
+            Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("使用量"), tag = "plan-usage") { plan.usage() }
+            Btn(icon = "log-out", fill = Fill.Ghost, size = Big.S, tip = tr("サインアウト"), tag = "plan-out") { plan.signOut() }
+        } else Plain(tr("ChatGPT で続ける"), tag = "plan-in") { plan.signIn() }
     }
 }
 
@@ -232,8 +232,8 @@ private fun KeySetting(slot: String, kept: String, optional: Boolean, own: Boole
         Line(gap = s(1)) {
             Icon("key-round", Modifier.padding(end = s(1)), rem(1), C.mutedText)
             Txt(kept, Modifier.testTag("key-state"), lines = 1)
-            Btn(icon = "pen", fill = Fill.Ghost, size = Big.S, tip = "API キーを変更", tag = "key-edit") { editing = true }
-            if (own) Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "API キーを削除", tag = "key-delete", run = drop)
+            Btn(icon = "pen", fill = Fill.Ghost, size = Big.S, tip = tr("API キーを変更"), tag = "key-edit") { editing = true }
+            if (own) Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("API キーを削除"), tag = "key-delete", run = drop)
         }
         return
     }
@@ -247,9 +247,9 @@ private fun KeySetting(slot: String, kept: String, optional: Boolean, own: Boole
     }
     LaunchedEffect(editing) { if (editing) focus.requestFocus() }
     Line(Modifier.widthIn(max = CONTROL), s(1)) {
-        Entry(text, { unsent[slot] = it }, Modifier.weight(1f), if (optional) "任意" else "", tip, "key", small = true, secret = true, focus = focus, done = save)
-        Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = "API キーを保存", tag = "key-save") { if (text.isBlank()) focus.requestFocus() else save() }
-        if (kept.isNotEmpty()) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "key-cancel") {
+        Entry(text, { unsent[slot] = it }, Modifier.weight(1f), if (optional) tr("任意") else "", tip, "key", small = true, secret = true, focus = focus, done = save)
+        Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = tr("API キーを保存"), tag = "key-save") { if (text.isBlank()) focus.requestFocus() else save() }
+        if (kept.isNotEmpty()) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("キャンセル"), tag = "key-cancel") {
             unsent.remove(slot)
             editing = false
         }

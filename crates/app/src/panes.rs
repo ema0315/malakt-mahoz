@@ -5,6 +5,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId, Rect, PRESETS};
+use malakt_words::say;
 
 use crate::ai_view::{AiPane, PaneMode};
 use crate::db;
@@ -184,7 +185,7 @@ impl MainView {
                 name.to_owned()
             }
             None => (1..)
-                .map(|n| format!("配置 {n}"))
+                .map(|n| say!("配置 {n}", n))
                 .find(|name| pane_preset_name_free(&presets, name, None).is_ok())
                 .expect("使っていない番号がある"),
         };
@@ -193,7 +194,7 @@ impl MainView {
         if self.store_pane_presets(presets, cx) {
             Ok(name)
         } else {
-            Err(format!("配置「{name}」を保存できませんでした"))
+            Err(say!("配置「{name}」を保存できませんでした", name))
         }
     }
 
@@ -218,9 +219,9 @@ impl MainView {
         let at = presets
             .iter()
             .position(|(n, _)| n == name)
-            .ok_or_else(|| format!("「{name}」という保存した配置はありません"))?;
+            .ok_or_else(|| say!("「{name}」という保存した配置はありません", name))?;
         if new_name.is_empty() {
-            return Err("配置の名前が空です".into());
+            return Err(say!("配置の名前が空です").into());
         }
         if new_name == name {
             return Ok(name.to_owned());
@@ -230,7 +231,7 @@ impl MainView {
         if self.store_pane_presets(presets, cx) {
             Ok(new_name.to_owned())
         } else {
-            Err(format!("配置「{name}」の名前を変えられませんでした"))
+            Err(say!("配置「{name}」の名前を変えられませんでした", name))
         }
     }
 
@@ -278,7 +279,7 @@ impl MainView {
         let at = presets
             .iter()
             .position(|(n, _)| n == name)
-            .ok_or_else(|| format!("「{name}」という保存した配置はありません"))?;
+            .ok_or_else(|| say!("「{name}」という保存した配置はありません", name))?;
         presets.remove(at);
         if self.pane_preset_naming.as_deref() == Some(name) {
             self.pane_preset_naming = None;
@@ -286,7 +287,7 @@ impl MainView {
         if self.store_pane_presets(presets, cx) {
             Ok(())
         } else {
-            Err(format!("配置「{name}」を削除できませんでした"))
+            Err(say!("配置「{name}」を削除できませんでした", name))
         }
     }
 
@@ -542,8 +543,9 @@ impl MainView {
                     crate::term::shared(cx).update(cx, |terms, cx| terms.set_task_side(false, cx))
                 }
                 Err(error) => {
-                    self.error =
-                        Some(format!("タスクの詳細のウィンドウを開けませんでした: {error}").into());
+                    self.error = Some(
+                        say!("タスクの詳細のウィンドウを開けませんでした: {error}", error).into(),
+                    );
                     cx.notify();
                 }
             }
@@ -581,7 +583,7 @@ impl MainView {
         };
         if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
             self.error =
-                Some(format!("タスクの詳細のウィンドウを開けませんでした: {error}").into());
+                Some(say!("タスクの詳細のウィンドウを開けませんでした: {error}", error).into());
             cx.notify();
         }
     }
@@ -628,7 +630,7 @@ impl MainView {
         }
         Some(match &view.detail {
             Some(detail) => detail.task.title.clone().into(),
-            None => "タスクの詳細".into(),
+            None => say!("タスクの詳細").into(),
         })
     }
 
@@ -837,9 +839,9 @@ impl MainView {
         let mut all = Vec::new();
         if !self.own_is_chat(id) {
             all = vec![
-                Candidate::place(Nav::Home, "ホーム", "house"),
-                Candidate::place(Nav::All, "すべてのタスク", "list-todo"),
-                Candidate::place(Nav::Unfiled, "未所属", "inbox"),
+                Candidate::place(Nav::Home, say!("ホーム"), "house"),
+                Candidate::place(Nav::All, say!("すべてのタスク"), "list-todo"),
+                Candidate::place(Nav::Unfiled, say!("未所属"), "inbox"),
             ];
             all.extend(
                 self.workspace_places()
@@ -930,7 +932,7 @@ impl MainView {
             shared.update(cx, |s, cx| {
                 s.set_error(
                     Some(
-                        "このペインは閉じられませんでした。ほかのペインが、答えている途中か、同じ会話を 2 つ出しているか、ターミナルだけです。"
+                        say!("このペインは閉じられませんでした。ほかのペインが、答えている途中か、同じ会話を 2 つ出しているか、ターミナルだけです。")
                             .into(),
                     ),
                     cx,
@@ -1047,7 +1049,8 @@ impl MainView {
                 shared.update(cx, |s, cx| {
                     s.set_error(
                         Some(
-                            "答えている途中の会話は、終わってから別のウィンドウに出せます。".into(),
+                            say!("答えている途中の会話は、終わってから別のウィンドウに出せます。")
+                                .into(),
                         ),
                         cx,
                     );
@@ -1095,7 +1098,7 @@ impl MainView {
                 if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
                     crate::ai::shared(cx).update(cx, |s, cx| {
                         s.set_error(
-                            Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                            Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                             cx,
                         );
                     });
@@ -1130,7 +1133,7 @@ impl MainView {
                     if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
                         crate::ai::shared(cx).update(cx, |s, cx| {
                             s.set_error(
-                                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                                Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                                 cx,
                             );
                         });
@@ -1159,7 +1162,7 @@ impl MainView {
                 if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
                     crate::ai::shared(cx).update(cx, |s, cx| {
                         s.set_error(
-                            Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                            Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                             cx,
                         );
                     });
@@ -1313,7 +1316,7 @@ impl MainView {
 
     pub fn apply_pane_layout(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = Layout::decode(text) else {
-            self.error = Some("この配置は読めませんでした。".into());
+            self.error = Some(say!("この配置は読めませんでした。").into());
             cx.notify();
             return;
         };
@@ -1602,19 +1605,19 @@ impl MainView {
             return bot.name.into();
         }
         if self.pane_is_term(id, cx) {
-            return "ターミナル".into();
+            return say!("ターミナル").into();
         }
         if self.pane_is_chats(id, cx) {
-            return "会話の一覧".into();
+            return say!("会話の一覧").into();
         }
         if let Some(title) = self.pane_task(id, cx) {
             return title;
         }
         let title = |view: &MainView| -> SharedString {
             match &view.nav {
-                Nav::Home => "ホーム".into(),
-                Nav::All => "すべてのタスク".into(),
-                Nav::Unfiled => "未所属のタスク".into(),
+                Nav::Home => say!("ホーム").into(),
+                Nav::All => say!("すべてのタスク").into(),
+                Nav::Unfiled => say!("未所属のタスク").into(),
                 Nav::Workspace(_) => view.list_title(),
             }
         };
@@ -1672,9 +1675,9 @@ impl MainView {
             let mut places = Vec::new();
             if !self.own_is_chat(id) {
                 places = vec![
-                    (Nav::Home, SharedString::from("ホーム"), Some("house")),
-                    (Nav::All, "すべてのタスク".into(), Some("list-todo")),
-                    (Nav::Unfiled, "未所属".into(), Some("inbox")),
+                    (Nav::Home, SharedString::from(say!("ホーム")), Some("house")),
+                    (Nav::All, say!("すべてのタスク").into(), Some("list-todo")),
+                    (Nav::Unfiled, say!("未所属").into(), Some("inbox")),
                 ];
                 places.extend(self.workspace_places());
             }
@@ -1685,7 +1688,7 @@ impl MainView {
                 .ghost()
                 .xsmall()
                 .icon(app_icon("chevron-down"))
-                .tooltip("中身")
+                .tooltip(say!("中身"))
                 .pop_menu(move |mut menu, _, _| {
                     for (n, (nav, label, icon)) in places.iter().cloned().enumerate() {
                         if n == 3 {
@@ -1740,7 +1743,7 @@ impl MainView {
                     if term_here {
                         let view = view.clone();
                         menu = menu.separator().item(
-                            PopupMenuItem::new("ターミナル")
+                            PopupMenuItem::new(say!("ターミナル"))
                                 .icon(app_icon("terminal"))
                                 .checked(on_term)
                                 .on_click(move |_, window, cx| {
@@ -1863,7 +1866,7 @@ impl MainView {
                                         .icon(app_icon("x"))
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("タブを閉じる")
+                                        .tooltip(say!("タブを閉じる"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
                                             this.close_pane(tab, window, cx)
@@ -1923,7 +1926,7 @@ impl MainView {
                                 .icon(app_icon("plus"))
                                 .ghost()
                                 .xsmall()
-                                .tooltip("タブを追加")
+                                .tooltip(say!("タブを追加"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.focus_pane(id, cx);
                                     this.pane_action(Action::Tab, window, cx)
@@ -1986,15 +1989,15 @@ impl MainView {
                     }),
                 )
                 .child(feel::gloss(
-                    button("pane-split-right", "columns-2", "右に分割").on_click(cx.listener(
-                        move |this, _, window, cx| {
+                    button("pane-split-right", "columns-2", say!("右に分割")).on_click(
+                        cx.listener(move |this, _, window, cx| {
                             this.focus_pane(id, cx);
                             this.pane_action(Action::Split(Dir::Right), window, cx)
-                        },
-                    )),
+                        }),
+                    ),
                 ))
                 .child(feel::gloss(
-                    button("pane-split-down", "rows-2", "下に分割").on_click(cx.listener(
+                    button("pane-split-down", "rows-2", say!("下に分割")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.focus_pane(id, cx);
                             this.pane_action(Action::Split(Dir::Down), window, cx)
@@ -2008,9 +2011,9 @@ impl MainView {
                         "pane-zoom",
                         if zoomed { "minimize-2" } else { "maximize-2" },
                         if zoomed {
-                            "元の大きさに戻す"
+                            say!("元の大きさに戻す")
                         } else {
-                            "拡大表示"
+                            say!("拡大表示")
                         },
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2019,7 +2022,7 @@ impl MainView {
                     })),
                 ))
                 .child(feel::gloss(
-                    button("pane-pop-out", "picture-in-picture-2", "別ウィンドウ").on_click(
+                    button("pane-pop-out", "picture-in-picture-2", say!("別ウィンドウ")).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.focus_pane(id, cx);
                             this.pane_action(Action::PopOut, window, cx)
@@ -2027,7 +2030,7 @@ impl MainView {
                     ),
                 ))
                 .child(feel::gloss(
-                    button("pane-close", "x", "ペインを閉じる").on_click(
+                    button("pane-close", "x", say!("ペインを閉じる")).on_click(
                         cx.listener(move |this, _, window, cx| this.close_pane(id, window, cx)),
                     ),
                 ))
@@ -2043,54 +2046,59 @@ impl MainView {
             };
             let mut rows: Vec<(&'static str, Option<SharedString>, bool, PaneMenu)> = vec![
                 (
-                    "右に分割",
+                    say!("右に分割"),
                     hint(Action::Split(Dir::Right)),
                     false,
                     PaneMenu::Do(Action::Split(Dir::Right)),
                 ),
                 (
-                    "下に分割",
+                    say!("下に分割"),
                     hint(Action::Split(Dir::Down)),
                     false,
                     PaneMenu::Do(Action::Split(Dir::Down)),
                 ),
                 (
-                    "複製（右に）",
+                    say!("複製（右に）"),
                     hint(Action::Duplicate),
                     false,
                     PaneMenu::Do(Action::Duplicate),
                 ),
                 (
-                    "タブを追加",
+                    say!("タブを追加"),
                     hint(Action::Tab),
                     false,
                     PaneMenu::Do(Action::Tab),
                 ),
-                ("中身を変える…", None, false, PaneMenu::Replace),
+                (say!("中身を変える…"), None, false, PaneMenu::Replace),
                 (
                     if zoomed {
-                        "拡大表示をやめる"
+                        say!("拡大表示をやめる")
                     } else {
-                        "拡大表示"
+                        say!("拡大表示")
                     },
                     hint(Action::Zoom),
                     false,
                     PaneMenu::Do(Action::Zoom),
                 ),
                 (
-                    "幅を均等にする",
+                    say!("幅を均等にする"),
                     hint(Action::Even),
                     false,
                     PaneMenu::Do(Action::Even),
                 ),
             ];
             rows.push((
-                "別のウィンドウに出す",
+                say!("別のウィンドウに出す"),
                 hint(Action::PopOut),
                 false,
                 PaneMenu::Do(Action::PopOut),
             ));
-            rows.push(("閉じる", Some(close_key.into()), true, PaneMenu::Close));
+            rows.push((
+                say!("閉じる"),
+                Some(close_key.into()),
+                true,
+                PaneMenu::Close,
+            ));
             let help = hint(Action::Help);
             bar.right_menu(move |mut menu, window, cx| {
                 let row = |name: &'static str,
@@ -2137,13 +2145,13 @@ impl MainView {
                     menu = menu.item(row(name, key, danger, what));
                 }
                 let on_top = if crate::on_top::is_on(window, cx) {
-                    "最前面に表示をやめる"
+                    say!("最前面に表示をやめる")
                 } else {
-                    "常に最前面に表示"
+                    say!("常に最前面に表示")
                 };
                 menu.item(row(on_top, None, false, PaneMenu::OnTop))
                     .item(row(
-                        "キー操作の一覧",
+                        say!("キー操作の一覧"),
                         help.clone(),
                         false,
                         PaneMenu::Do(Action::Help),
@@ -2414,7 +2422,7 @@ impl MainView {
                 "dialog-keys"
             };
             return self
-                .dialog_sized(id, width, Some(height), "キー操作", body, cx)
+                .dialog_sized(id, width, Some(height), say!("キー操作"), body, cx)
                 .into_any_element();
         }
         match overlay {
@@ -2441,7 +2449,7 @@ impl MainView {
                             .child(
                                 Input::new(&self.inputs.pane_preset_name)
                                     .id("pane-preset-input")
-                                    .aria_label("配置の名前")
+                                    .aria_label(say!("配置の名前"))
                                     .small(),
                             )
                             .into_any_element()
@@ -2474,7 +2482,7 @@ impl MainView {
                                     .icon(app_icon("pencil"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("名前を変える")
+                                    .tooltip(say!("名前を変える"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.start_pane_preset_naming(&rename, window, cx)
                                     })),
@@ -2484,7 +2492,7 @@ impl MainView {
                                     .icon(app_icon("trash"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("この配置を削除")
+                                    .tooltip(say!("この配置を削除"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Err(error) = this.delete_pane_preset(&delete, cx) {
                                             this.error = Some(error.into());
@@ -2496,7 +2504,7 @@ impl MainView {
                 body = body.child(feel::gloss(
                     button("pane-preset-save")
                         .icon(app_icon("plus"))
-                        .label("今の配置を保存")
+                        .label(say!("今の配置を保存"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.save_pane_preset_and_name(window, cx)
                         })),
@@ -2506,7 +2514,7 @@ impl MainView {
         self.dialog_as(
             "dialog",
             px(460.) * crate::UI_SCALE,
-            "配置のプリセット",
+            say!("配置のプリセット"),
             body,
             cx,
         )
@@ -2521,7 +2529,7 @@ impl MainView {
         let label = if self.pane_prefix {
             "Ctrl+B"
         } else if self.pane_resize {
-            "リサイズ中"
+            say!("リサイズ中")
         } else {
             return None;
         };
@@ -2552,7 +2560,7 @@ impl MainView {
                                 div()
                                     .text_xs()
                                     .opacity(0.85)
-                                    .child("? でヘルプ　Esc でキャンセル"),
+                                    .child(say!("? でヘルプ　Esc でキャンセル")),
                             )
                         }),
                 )
@@ -2573,7 +2581,7 @@ fn pane_preset_name_free(
         .enumerate()
         .any(|(i, (n, _))| Some(i) != except && n == name);
     if builtin || taken {
-        Err(format!("「{name}」という配置はもうあります"))
+        Err(say!("「{name}」という配置はもうあります", name))
     } else {
         Ok(())
     }

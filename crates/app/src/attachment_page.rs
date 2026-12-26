@@ -1,9 +1,10 @@
 use malakt_core::Attachment;
+use malakt_words::say;
 
 pub const SCHEME: &str = "attachment";
 const PREFIX: &str = crate::artifact::ATTACHMENTS.0;
 
-pub const OPEN_IN_APP: &str = "アプリで開く";
+pub const OPEN_IN_APP: &str = malakt_words::mark!("アプリで開く");
 
 pub const OPEN_IN_APP_ICON: &str = "arrow-up-right";
 
@@ -145,10 +146,11 @@ fn message(status: u16, text: &str) -> Reply {
         content_type: "text/html; charset=utf-8",
         locked: true,
         body: format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>添付</title>\
+            "<!doctype html><meta charset=\"utf-8\"><title>{title}</title>\
              <style>:root{{color-scheme:light dark}}body{{font:15px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;opacity:.7}}</style>\
-             <p>{}</p>",
-            text.replace('&', "&amp;").replace('<', "&lt;")
+             <p>{text}</p>",
+            title = say!("添付"),
+            text = text.replace('&', "&amp;").replace('<', "&lt;")
         )
         .into_bytes(),
     }
@@ -159,12 +161,12 @@ pub fn reply(
     read: impl FnOnce(&str) -> malakt_core::Result<(Attachment, Vec<u8>)>,
 ) -> Reply {
     let Some(id) = id_in(&format!("{PREFIX}{host}/")) else {
-        return message(404, "添付が見つかりません");
+        return message(404, say!("添付が見つかりません"));
     };
     let (attachment, data) = match read(&id) {
         Ok(read) => read,
-        Err(malakt_core::Error::NotFound(_)) => return message(404, "添付が見つかりません"),
-        Err(error) => return message(500, &format!("添付を読めませんでした: {error}")),
+        Err(malakt_core::Error::NotFound(_)) => return message(404, say!("添付が見つかりません")),
+        Err(error) => return message(500, &say!("添付を読めませんでした: {error}", error)),
     };
     let text = |content_type, locked| match malakt_ai::files::decode_text(&data) {
         Some(text) => Reply {
@@ -175,7 +177,7 @@ pub fn reply(
         },
         None => message(
             415,
-            &format!("「{}」は文字として読めません", attachment.name),
+            &say!("「{name}」は文字として読めません", name = attachment.name),
         ),
     };
     match shown_as(&attachment.name) {
@@ -195,7 +197,7 @@ pub fn reply(
         Some(Shown::Text) => text("text/plain; charset=utf-8", false),
         None => message(
             415,
-            &format!("「{}」はアプリ内では開けません", attachment.name),
+            &say!("「{name}」はアプリ内では開けません", name = attachment.name),
         ),
     }
 }

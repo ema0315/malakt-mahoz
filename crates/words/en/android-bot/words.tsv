@@ -1,1 +1,98 @@
+「{name}」を本当に削除していいですか？	Delete "{name}"?
+接続先	Endpoint
+自動で探す	Detect automatically
+探し直す	Search again
+ブラウザでサインイン中	Signing in with the browser
+タスクの期限	Task due dates
+新しい通知	New notifications
+タイマーが終わりました	Timer finished
+{name} の接続を設定してください	Set up the connection to {name}
+「{title}」を削除します。元に戻せません。	"{title}" will be deleted. This can't be undone.
+読み込めませんでした	Couldn't load
+版の履歴	Version history
+今の版	Current version
+この版に戻す	Restore this version
+今の版を表示	Show current version
+保存して開く	Save and open
+例: 敬語で短く答える。タスクの期限には厳しく	e.g. Keep answers short and polite. Be strict about due dates
+「{name}」のアイコン	Icon for "{name}"
+サービス: {name}	Service: {name}
+モデル: {name}	Model: {name}
+モデル一覧を更新	Refresh models
+ページを開けませんでした	Couldn't open the page
+HTTPS の URL を入力してください	Enter an HTTPS URL
+ダウンロードできませんでした	Couldn't download
+フォルダーを作成できませんでした	Couldn't create the folder
+{name} を保存しました	Saved {name}
+ファイルを作成できませんでした	Couldn't create the file
+読み込みを止める	Stop loading
+URL を入力、または検索	Search or enter URL
+操作	Actions
+ログインを使う	Use sign-in
+もう一度開く	Reopen
+最終返信	Last reply
+チャットに戻る	Back to chat
+新しいタブで開く	Open in new tab
+会話を検索	Search chats
+会話を消す	Delete chat
+実行はまだありません	No runs yet
+並列: {text}	Parallel: {text}
+表示を消す	Dismiss
+エラーをコピーしました。	Error copied.
+書いています	Writing
+書き直す	Rewrite
+リアクションを付ける	Add reaction
+発言をコピー	Copy message
+回答をコピー	Copy answer
+一部を選択	Select text
+実行の確認	Confirm run
+{pc} で実行	Run on {pc}
+このチャットでは常に許可	Always allow in this chat
+サーバーを設定	Set up server
+エージェントを設定	Set up agent
+写真	Photos
+画像を貼り付け	Paste image
+{name} に聞く	Ask {name}
+読み込み中	Loading
+モデルはありません	No models
+使わない	Don't use
+コードをコピーしました	Code copied
+通知へのアクセスを許可	Allow notification access
+通知はありません。	No notifications.
+一覧から消す	Remove from list
+この通知元でルールを追加	Add a rule for this source
+読めません	Couldn't read
+認証情報を取得できません	Couldn't get the credentials
+サインインのページを開けませんでした	Couldn't open the sign-in page
+サインアウトしました	Signed out
+端末から削除しました。ChatGPT 側でも接続を解除してください。	Removed from this device. Disconnect it in ChatGPT too.
+画像を開けませんでした	Couldn't open the image
+あなたと {name}	You and {name}
+書きかけの文を残せませんでした	Couldn't keep the draft
+「{title}」を消します。元に戻せません。	"{title}" will be deleted. This can't be undone.
+シェルで実行	Run in shell
+今回だけ実行	Run once
+実行できませんでした	Couldn't run
+出力	Output
+分割	Split
+この端末	This device
+ペイン {n}	Pane {n}
+ターミナルを終了	End terminal
+PC の「{name}」を終了します。動いているコマンドも止まります。	"{name}" on the PC will be ended. Running commands will stop too.
+終了する@terminal	End
+画面をコピー	Copy screen
+出力をコピー	Copy output
+画面を消す	Clear screen
+{name} を閉じる	Close {name}
+前に入力したコマンド	Previous commands
+止める	Stop
+返事をコピー	Copy reply
+結果をコピー	Copy result
+エラーをコピー	Copy error
+再開のコマンドをコピー	Copy resume command
+{name} で続ける	Continue with {name}
+取り消す@edit	Cancel
+消す@chat	Delete
+終了@terminal	End
 テーマを読めませんでした	Couldn't load themes
+ダウンロード@action	Download

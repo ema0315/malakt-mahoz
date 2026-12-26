@@ -1,0 +1,7 @@
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Terminal.kt	ターミナルを追加
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Terminal.kt	前のターミナル
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Terminal.kt	次のターミナル
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Terminal.kt	ターミナルを分割
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Terminal.kt	ターミナルを閉じる
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Chat.kt	送信
+crates/mobile/android/src/main/kotlin/app/malakt/mobile/Bots.kt	bot-color:標準

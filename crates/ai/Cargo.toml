@@ -23,6 +23,7 @@ dirs = "5"
 getrandom = { version = "0.3", optional = true }
 keyring = { version = "4", optional = true }
 malakt-core.workspace = true
+malakt-words.workspace = true
 malakt-term = { workspace = true, optional = true }
 p12-keystore = { version = "0.4.2", optional = true }
 resvg = { version = "0.45", default-features = false }

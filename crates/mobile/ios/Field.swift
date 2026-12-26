@@ -169,7 +169,7 @@ private struct FieldFrame: View {
         HStack(alignment: single ? .center : .top, spacing: 0) {
             if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.foreground).padding(.trailing, s(1.5)) }
             text(single).padding(.vertical, single || bare ? 0 : s(1.5))
-            if clear && !draft.text.isEmpty { RemoveX("\(look.tip) を消す") { change(Draft("")) } }
+            if clear && !draft.text.isEmpty { RemoveX(tr("{name} を消す", ["name": look.tip])) { change(Draft("")) } }
         }
         .padding(.horizontal, side)
         .frame(minHeight: bare ? nil : max(look.least, small ? rem(1.5) : rem(2)), alignment: single ? .center : .top)

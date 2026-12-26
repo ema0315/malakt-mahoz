@@ -142,7 +142,7 @@ private struct ListBody: View {
         VStack(spacing: s(2)) {
             Quiet(list.text("empty"), size: Size.SM)
             if list.flag("filtered") {
-                Btn("絞り込みを解除", size: .s) {
+                Btn(tr("絞り込みを解除"), size: .s) {
                     window.lists[scope] = window.query(scope).filter { ["tab", "open", "sort", "descending", "quick"].contains($0.key) }
                 }
             }
@@ -183,21 +183,21 @@ private struct Head: View {
             if !crumbs.isEmpty { Crumbs(m: m, window: window, crumbs: crumbs) }
             if !list.text("date").isEmpty {
                 HStack(spacing: s(1)) {
-                    Quiet("基準日", size: Size.SM)
+                    Quiet(tr("基準日"), size: Size.SM)
                     Txt(list.text("date"), lines: 1)
                 }
             }
             Push()
             HStack(spacing: s(2)) {
                 if let space = list.maybe("space") {
-                    Btn(icon: "sliders-horizontal", tip: "タスク追加時の既定値") { m.spaceSettings(space.selfID) }
-                    Btn(icon: "download", tip: "エクスポート") { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
-                    Btn(icon: "upload", tip: "インポート") { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
-                    Btn(icon: "trash", tip: "削除") { m.deleteWorkspace(space.selfID) }
+                    Btn(icon: "sliders-horizontal", tip: tr("タスク追加時の既定値")) { m.spaceSettings(space.selfID) }
+                    Btn(icon: "download", tip: tr("エクスポート")) { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
+                    Btn(icon: "upload", tip: tr("インポート")) { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
+                    Btn(icon: "trash", tip: tr("削除")) { m.deleteWorkspace(space.selfID) }
                 }
-                Btn(icon: "chart-column", tip: "統計") { m.stats(scope) }
+                Btn(icon: "chart-column", tip: tr("統計")) { m.stats(scope) }
             }
-            if m.edits { Btn("新しいタスク", "plus", fill: .primary, run: add) }
+            if m.edits { Btn(tr("新しいタスク"), "plus", fill: .primary, run: add) }
         }
         .wide()
     }
@@ -219,7 +219,7 @@ private struct Crumbs: View {
                     if hidden.contains(index) {
                         if index == hidden.lowerBound {
                             mark
-                            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "上の階層", place: { rect in
+                            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("上の階層"), place: { rect in
                                 m.layers.menu(rect, crumbs[hidden].map { row in Choice(row.text("name")) { window.go(Place("list", row.selfID)) } })
                             })
                         }
@@ -319,10 +319,10 @@ private struct Filters: View {
         let filters = list.rows("filters")
         Flex([u(180)] + filters.map { $0.selfID == "sort" ? u(180) : u(110) }) {
             VStack(alignment: .leading, spacing: s(1)) {
-                FieldLabel("検索")
+                FieldLabel(tr("検索"))
                 HStack(spacing: s(1)) {
-                    Entry(query, hint: "キーワード", tip: "検索", tag: "list-search", icon: "search", action: .search) { window.ask(scope, ["q": $0]) }
-                    Clear(name: "検索", on: !query.isEmpty) { window.ask(scope, ["q": ""]) }
+                    Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", action: .search) { window.ask(scope, ["q": $0]) }
+                    Clear(name: tr("検索"), on: !query.isEmpty) { window.ask(scope, ["q": ""]) }
                 }
             }
             ForEach(filters, id: \.selfID) { filter in
@@ -352,7 +352,7 @@ private struct Clear: View {
     var body: some View {
         let _ = look
         Icon("x", size: s(3.5), tint: C.mutedText.opacity(on ? 1 : 0.6)).frame(width: s(6), height: s(6))
-            .press("clear:\(name)", label: "\(name) を消す", enabled: on, corner: 99, run: run)
+            .press("clear:\(name)", label: tr("{name} を消す", ["name": name]), enabled: on, corner: 99, run: run)
     }
 }
 
@@ -414,18 +414,18 @@ private struct BulkBar: View {
         let all = list.strings("visible")
         let bulk = list.obj("bulk")
         Wrap {
-            Txt("\(ids.count) 件を選択中", lines: 1)
+            Txt(tr("{count} 件を選択中", ["count": ids.count]), lines: 1)
             ForEach(bulk.rows("status"), id: \.name) { row in Chip(row.text("name"), false) { change(["status": row["value"]]) } }
             ForEach(bulk.rows("priority"), id: \.name) { row in Chip(row.text("name"), false) { change(["priority": row["value"]]) } }
-            Btn("期限", size: .s) { m.bulkDue(ids) }
-            Btn("担当", size: .s) { m.bulkPeople(ids) }
-            Btn("ラベル", size: .s) { m.bulkLabels(ids) }
-            Btn("移動", size: .s) { m.moveTasks(ids) }
-            Btn("削除", fill: .dangerFramed, size: .s) {
+            Btn(tr("期限"), size: .s) { m.bulkDue(ids) }
+            Btn(tr("担当"), size: .s) { m.bulkPeople(ids) }
+            Btn(tr("ラベル"), size: .s) { m.bulkLabels(ids) }
+            Btn(tr("移動"), size: .s) { m.moveTasks(ids) }
+            Btn(tr("削除"), fill: .dangerFramed, size: .s) {
                 m.deleteTasks(ids, shared: list.strings("linked").contains { ids.contains($0) })
             }
-            Btn("すべて選択", fill: .ghost, size: .s, tag: "pick-all", enabled: ids.count < all.count) { window.picked = all }
-            Btn("選択を解除", fill: .ghost, size: .s) { window.picked = [] }
+            Btn(tr("すべて選択"), fill: .ghost, size: .s, tag: "pick-all", enabled: ids.count < all.count) { window.picked = all }
+            Btn(tr("選択を解除"), fill: .ghost, size: .s) { window.picked = [] }
         }
         .wide().padding(s(2))
         .background(C.secondary)
@@ -453,7 +453,7 @@ private struct FolderRow: View {
         let open = row.flag("open")
         HStack(spacing: s(2)) {
             Icon(open ? "chevron-down" : "chevron-right", size: rem(0.875), tint: C.mutedText).frame(width: s(6), height: s(6))
-                .press("fold:\(id)", label: open ? "折りたたむ" : "展開", corner: Round.md, run: fold).padding(.trailing, s(1))
+                .press("fold:\(id)", label: open ? tr("折りたたむ") : tr("展開"), corner: Round.md, run: fold).padding(.trailing, s(1))
             Icon(row.text("icon"), size: u(14), tint: hue(row.text("tint"), C.foreground))
             Txt(row.text("name"), bold: true, lines: 1)
             Quiet(row.text("count"), size: Size.SM, lines: 1).layoutPriority(1)
@@ -463,7 +463,7 @@ private struct FolderRow: View {
         .frame(height: u(44) * Look.rows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
-            m.layers.menu(rect, [Choice("開く", run: go), Choice(open ? "折りたたむ" : "展開", run: fold)], .free)
+            m.layers.menu(rect, [Choice(tr("開く"), run: go), Choice(open ? tr("折りたたむ") : tr("展開"), run: fold)], .free)
         }, run: go)
         .modifier(Carded(on: card))
     }
@@ -514,7 +514,7 @@ private struct TaskRow: View {
         let id = row.selfID
         let picked = window.picked.contains(id)
         return HStack(spacing: s(3)) {
-            Check(picked, tip: "「\(row.text("title"))」を選択", tag: "pick:\(id)") {
+            Check(picked, tip: tr("「{title}」を選択", ["title": row.text("title")]), tag: "pick:\(id)") {
                 if picked { window.picked.removeAll { $0 == id } } else { window.picked.append(id) }
             }
             .frame(width: s(6), alignment: .leading)
@@ -561,7 +561,7 @@ private struct TaskRow: View {
                 Txt(cell.obj("due").text("text"), color: C.tone(cell.obj("due").text("tone")), lines: 1)
             }
         case "comments":
-            Cell("comments:\(id)", tip: "最新のコメントを開く", hold: hold, { _ in open(cell.text("comment")) }) {
+            Cell("comments:\(id)", tip: tr("最新のコメントを開く"), hold: hold, { _ in open(cell.text("comment")) }) {
                 HStack(spacing: s(1)) {
                     Icon("message-square", size: rem(0.875), tint: C.mutedText)
                     Quiet(cell.text("text"), size: Size.SM, lines: 1)
@@ -610,7 +610,7 @@ struct People: View {
 
     var body: some View {
         let _ = look
-        if people.isEmpty { Quiet("未割り当て", size: Size.SM, lines: 1) } else {
+        if people.isEmpty { Quiet(tr("未割り当て"), size: Size.SM, lines: 1) } else {
             HStack(spacing: s(2.5)) {
                 ForEach(Array(people.indices), id: \.self) { index in
                     HStack(spacing: s(1.5)) {
@@ -646,7 +646,7 @@ private struct Marks: View {
                     }
                     if linked > 0 {
                         Icon("link", size: rem(0.75), tint: C.mutedText)
-                        Quiet("同期 \(linked)", lines: 1)
+                        Quiet(tr("同期 {n}", ["n": linked]), lines: 1)
                     }
                     ForEach(columns, id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
                 }
@@ -695,8 +695,8 @@ private struct QuickAdd: View {
         let due = quick.obj("due")
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Entry(drafts[key], hint: "タスクを追加…", tip: "タスクを追加", tag: "quick-add", icon: "plus", focus: focus, done: add) { drafts[key] = $0 }
-                Btn("追加", fill: .primary, tag: "quick-submit", enabled: !drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, run: add)
+                Entry(drafts[key], hint: tr("タスクを追加…"), tip: tr("タスクを追加"), tag: "quick-add", icon: "plus", focus: focus, done: add) { drafts[key] = $0 }
+                Btn(tr("追加"), fill: .primary, tag: "quick-submit", enabled: !drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, run: add)
             }
             Wrap(gap: s(1)) {
                 Cell("quick-status", { m.setMenu($0, quick.rows("statusMenu"), set) }) { StatusBadge(quick.obj("status")) }

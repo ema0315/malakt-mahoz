@@ -1,4 +1,5 @@
 use crate::{Result, Store};
+use malakt_words::say;
 
 const KEY: &str = "lock.enabled";
 const OLD_KEY: &str = "lock.passphrase_hash";
@@ -138,7 +139,7 @@ pub fn write_while_unlocked<T>(
 ) -> Result<T> {
     write_together(store, |store| {
         if !allows_outside(store, crate::now_ms() / 1000)? {
-            return Err(crate::Error::Invalid("ロック中です".into()));
+            return Err(crate::Error::Invalid(say!("ロック中です").into()));
         }
         write(store)
     })
@@ -191,9 +192,10 @@ pub fn set_auto_after(store: &mut Store, minutes: Option<u32>) -> Result<()> {
     match minutes {
         None => store.set_setting(AUTO_KEY, None),
         Some(m) if AUTO_CHOICES.contains(&m) => store.set_setting(AUTO_KEY, Some(&m.to_string())),
-        Some(m) => Err(crate::Error::Invalid(format!(
-            "自動でロックするまでの時間は {} 分のどれかです: {m}",
-            AUTO_CHOICES.map(|c| c.to_string()).join(" / ")
+        Some(m) => Err(crate::Error::Invalid(say!(
+            "自動でロックするまでの時間は {choices} 分のどれかです: {m}",
+            choices = AUTO_CHOICES.map(|c| c.to_string()).join(" / "),
+            m
         ))),
     }
 }
@@ -225,8 +227,8 @@ impl LockedNotices {
 
     pub fn label(self) -> &'static str {
         match self {
-            LockedNotices::Title => "タイトルを出す",
-            LockedNotices::Hidden => "タイトルを出さない",
+            LockedNotices::Title => say!("タイトルを出す"),
+            LockedNotices::Hidden => say!("タイトルを出さない"),
         }
     }
 }

@@ -1,0 +1,283 @@
+返事が空でした	The reply was empty
+「{title}」のコメント	Comment on "{title}"
+{bot} が「{title}」のコメントに答えました	{bot} replied to a comment on "{title}"
+{bot} が「{title}」のコメントに答えられませんでした	{bot} couldn't reply to a comment on "{title}"
+中断しました	Interrupted
+保存した会話を読めませんでした。	Couldn't read the saved chat.
+タスクを読めませんでした: {e}	Couldn't read the task: {e}
+Slack のメッセージへのリンクとして読めません: {url}	Not a link to a Slack message: {url}
+Slack CLI が失敗しました	The Slack CLI failed
+終了コード {code}\n{output}	Exit code {code}\n{output}
+ChatGPT の設定を分けられませんでした: {e}	Couldn't separate the ChatGPT settings: {e}
+裏で動いている会話のコマンドを強制終了できませんでした: {failed}	Couldn't force quit the commands of background chats: {failed}
+AI の設定を読めませんでした: {e}	Couldn't read the AI settings: {e}
+スレッドの一覧を読めませんでした: {e}	Couldn't read the threads: {e}
+AI の会話を消せませんでした: {e}	Couldn't delete the AI chat: {e}
+API キーが設定されていません	No API key is set
+「{text}」を並列で送れませんでした{why}	Couldn't send "{text}" in parallel{why}
+会話の一覧から消えています	It's no longer in the chat list
+「{title}」はチャットで開いています	"{title}" is open in the chat
+「{title}」は裏で動いています。終わってから開けます	"{title}" is running in the background. You can open it when it finishes
+「{title}」は並列で動いています。終わってから開けます	"{title}" is running in parallel. You can open it when it finishes
+保存した中身がありません	No saved content
+会話「{title}」を開けませんでした: {why}	Couldn't open the chat "{title}": {why}
+会話が変わりました。開き直してください	The chat changed. Open it again
+スレッドを開けませんでした: {why}	Couldn't open the thread: {why}
+並列の会話を開けませんでした: {why}	Couldn't open the parallel chat: {why}
+今この会話を開いています	This chat is already open
+分けて実行: {message}	Run separately: {message}
+「{bot}」に送る: {message}	Send to "{bot}": {message}
+chat_id「{chat}」の会話を開けませんでした	Couldn't open the chat with chat_id "{chat}"
+「{bot}」に送れませんでした{why}	Couldn't send to "{bot}"{why}
+チャットが閉じられました	The chat was closed
+message が必要です	message is required
+ユーザーが、相手の bot の会話を閉じました	The user closed the other bot's chat
+並列の会話の結果を、元の会話に書けませんでした: {error}	Couldn't write the result of the parallel chat to the original chat: {error}
+「{text}」を通知に出せませんでした: {e}	Couldn't show "{text}" as a notification: {e}
+声かけの会話が見つかりません（会話の一覧から消えています）	The check-in chat wasn't found (it's no longer in the chat list)
+並列: {title} ・ {doing}	Parallel: {title} · {doing}
+並列: {title}	Parallel: {title}
+「{text}」を取り消しました	"{text}" was canceled
+外部通知の実行を読めませんでした: {e}	Couldn't read the external notification runs: {e}
+「{title}」の AI への指示は、もう残っていません	The AI instructions for "{title}" no longer exist
+「{title}」の AI への指示を読めませんでした: {e}	Couldn't read the AI instructions for "{title}": {e}
+{emoji} はリアクションの一覧にありません	{emoji} isn't in the reaction list
+発言を書き直せませんでした	Couldn't edit the message
+リアクションを付けるユーザーの発言がありません	There's no user message to react to
+AI bot を読めませんでした: {e}	Couldn't read the AI bots: {e}
+スキルを読めませんでした: {e}	Couldn't read the skills: {e}
+メインの bot を読めませんでした: {e}	Couldn't read the main bot: {e}
+AI bot {id} がありません	AI bot {id} doesn't exist
+API キーを読めませんでした: {e}	Couldn't read the API key: {e}
+ChatGPT にサインインしていないので、AI はリンクを読み込めません	The AI can't load links because you're not signed in to ChatGPT
+{service} の API キーがないので、AI はリンクを読み込めません	The AI can't load links because there's no API key for {service}
+AI がタスクを整えられませんでした: {error}	The AI couldn't organize the task: {error}
+新しいタスク {titles} を AI が整えます。	The AI will organize new tasks: {titles}.
+元に戻せませんでした: {e}	Couldn't undo: {e}
+bot に向けたコメントを探せませんでした: {e}	Couldn't look for comments to bots: {e}
+「{text}」を前の会話で送れませんでした{why}	Couldn't send "{text}" in the previous chat{why}
+コメント「{comment}」を bot に渡せませんでした	Couldn't pass the comment "{comment}" to the bot
+{text}: {why}（通知にも出せませんでした: {e}）	{text}: {why} (couldn't show a notification either: {e})
+AI がコメントからタスクを更新できませんでした: {error}	The AI couldn't update the task from the comment: {error}
+{titles} のコメントから、AI がタスクを更新します。	The AI will update tasks from comments on {titles}.
+「{name}」のアイコンを AI が選べませんでした: {error}	The AI couldn't choose an icon for "{name}": {error}
+{service} の API キーが設定されていないので、通知を渡せませんでした	Couldn't pass the notification because no API key is set for {service}
+「{rule}」の通知の実行済みの印を付けられませんでした: {e}	Couldn't mark the notification of "{rule}" as run: {e}
+「{app}」の通知を受け取りました。外部通知のルール「{rule}」の指示を実行します。	Received a notification from "{app}". Running the instructions of the external notification rule "{rule}".
+AI に頼むことを読めませんでした: {e}	Couldn't read the requests to the AI: {e}
+{service} の API キーが設定されていないので、AI への指示を実行できませんでした	Couldn't run the AI instructions because no API key is set for {service}
+「{title}」の実行済みの AI への指示を消せませんでした: {e}	Couldn't delete the finished AI instructions for "{title}": {e}
+「{title}」の定期実行: {error}	Scheduled run of "{title}": {error}
+「{title}」の AI への指示を残せませんでした: {e}	Couldn't keep the AI instructions for "{title}": {e}
+繰り返しのタスク「{title}」の回を作りました。AI が指示を実行します。	Created the next occurrence of the repeating task "{title}". The AI will run the instructions.
+定期チェックの間隔と指示を入れてください	Enter the interval and instructions for regular checks
+bot の声かけを始められませんでした: {e}	Couldn't start the bot's check-in: {e}
+ルーティンの時刻を読めませんでした: {e}	Couldn't read the routine times: {e}
+ルーティンを始められませんでした: {e}	Couldn't start the routine: {e}
+ルーティン「{name}」を始められませんでした	Couldn't start the routine "{name}"
+{time} のチェックに失敗しました: {error}	The check at {time} failed: {error}
+定期チェック: {error}	Regular check: {error}
+{service} の API キーが設定されていないので、{time} のチェックをスキップしました。	Skipped the check at {time} because no API key is set for {service}.
+ツール	Tools
+AI の設定を保存できませんでした: {e}	Couldn't save the AI settings: {e}
+会話を読めませんでした: {e}	Couldn't read the chat: {e}
+モデルの一覧を取得できませんでした: {e}	Couldn't get the model list: {e}
+モデルの名前を保存できませんでした: {e}	Couldn't save the model name: {e}
+ロックを解除したあと、「{title}」を開けませんでした: {error}	Couldn't open "{title}" after unlocking: {error}
+「{title}」はペインで開いています	"{title}" is open in a pane
+会話「{title}」を開けませんでした: {error}	Couldn't open the chat "{title}": {error}
+「{name}」を添えられませんでした: {e}	Couldn't attach "{name}": {e}
+タスク「{name}」は削除されています	The task "{name}" was deleted
+ワークスペース「{name}」は削除されています	The workspace "{name}" was deleted
+コメント「{name}」は削除されています	The comment "{name}" was deleted
+「{name}」のファイルが見つかりません	The file for "{name}" wasn't found
+「{name}」を添えられませんでした	Couldn't attach "{name}"
+送れませんでした	Couldn't send
+強制終了しました	Force quit
+強制終了できませんでした: {e}	Couldn't force quit: {e}
+コマンドを強制終了できませんでした: {e}	Couldn't force quit the command: {e}
+{url} を取得できませんでした: {error}	Couldn't get {url}: {error}
+エージェントのコマンドを強制終了できませんでした: {failed}	Couldn't force quit the agent's commands: {failed}
+cd: {target}: フォルダが見つかりません	cd: {target}: folder not found
+session_id {id} の会話が、このチャットにありません。run_agent の結果の session_id を渡してください	This chat has no conversation with session_id {id}. Pass the session_id from the run_agent result
+agent は {names} のどれかにしてください	agent must be one of {names}
+prompt が必要です	prompt is required
+session_id が会話の ID の形ではありません: {id}	session_id isn't in the form of a conversation ID: {id}
+フォルダーが見つかりません: {dir}	Folder not found: {dir}
+頼む文を {path} に書けませんでした: {e}	Couldn't write the prompt to {path}: {e}
+{program} を起動できませんでした: {e}	Couldn't start {program}: {e}
+{agent} の出力から会話の ID を読めませんでした。この会話は、ボタンからは続けられません。	Couldn't read the conversation ID from the output of {agent}. This conversation can't be continued from the button.
+{e}（途中までの {n} 件を元に戻せませんでした: {back}）	{e} (couldn't undo the {n} {n|change|changes} already made: {back})
+「{title}」: task_id {id} のタスクがありません	"{title}": no task with task_id {id}
+parent_id {id} のタスクがありません	No task with parent_id {id}
+workspace_id {id} のワークスペースがありません	No workspace with workspace_id {id}
+タスクを作れませんでした: {e}	Couldn't create the task: {e}
+「{title}」のタスクの ID を読めませんでした	Couldn't read the task ID of "{title}"
+{label} に頼みました。動いている途中です。	Asked {label}. It's still running.
+コメントの ID を読めません	Can't read the comment ID
+「{title}」の続きを開くための情報を、タスクのコメントに書けませんでした: {e}	Couldn't write the information for continuing "{title}" to the task's comments: {e}
+終了コード {code}	Exit code {code}
+シグナルで終了	Ended by a signal
+{agent} に頼んだ作業が失敗しました: {why}	The work given to {agent} failed: {why}
+結果をコメントに書けませんでした: {e}	Couldn't write the result to a comment: {e}
+作った URL をタスクの URL 欄に貼れませんでした（{urls}）: {e}	Couldn't add the created URLs to the task ({urls}): {e}
+{service} の API キーが設定されていません。「設定」で API キーを保存してください。	No API key is set for {service}. Save an API key in Settings.
+{name} （{shown}、会話 {chars} 文字）	{name} ({shown}, chat of {chars} characters)
+Cursor のモデルの一覧を取得できませんでした。{e}	Couldn't get the Cursor model list. {e}
+Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	The Cursor CLI (cursor-agent command) wasn't found. Install it by following https://cursor.com/docs/cli
+Cursor の CLI を起動できませんでした。	Couldn't start the Cursor CLI.
+Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。	No reply came from the Cursor CLI. Send the message again.
+ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	Choose a local AI model under "Model" in Settings
+コメントからの更新では、コメントが書かれたタスクの更新だけができます	An update from a comment can only change the task the comment is on
+コマンドが終わる前に、ウィンドウが閉じられました	The window was closed before the command finished
+ツールが終わる前に、ウィンドウが閉じられました	The window was closed before the tool finished
+画面のツールが終わる前に、ウィンドウが閉じられました	The window was closed before the screen tool finished
+command が必要です	command is required
+コマンドを起動できませんでした: {e}	Couldn't start the command: {e}
+GitHub のリンクとして読めません: {url}	Not a GitHub link: {url}
+GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps・Subversion のリンクとして読めません: {url}	Not a GitLab, Bitbucket, Gitea / Forgejo, Azure DevOps or Subversion link: {url}
+{failed}\nアプリ内ブラウザでも読めませんでした: {e}	{failed}\nCouldn't read it in the in-app browser either: {e}
+アプリ内ブラウザで Slack を開けませんでした	Couldn't open Slack in the in-app browser
+git の認証情報で {service} の API を読みます	Reading the {service} API with the git credentials
+git の認証情報がないので、{service} の公開の API を読みます	Reading the public {service} API because there are no git credentials
+{cli} コマンドが見つかりませんでした	The {cli} command wasn't found
+{server} に tea でログインしていないので、公開の API を読みます	Reading the public API because tea isn't logged in to {server}
+{cli} コマンドがないので、公開の API を読みます	Reading the public API because the {cli} command isn't installed
+{cli} を起動できませんでした。	Couldn't start {cli}.
+{cli} が失敗しました。	{cli} failed.
+{cli} の出力が空でした	The output of {cli} was empty
+{cli} で読めなかったので、アプリ内ブラウザで読みます	Reading it in the in-app browser because {cli} couldn't read it
+Slack CLI が {n} 秒たっても終わらなかったので止めました	Stopped the Slack CLI because it didn't finish in {n} {n|second|seconds}
+Slack CLI を起動できませんでした	Couldn't start the Slack CLI
+gh の出力が空でした	The output of gh was empty
+gh が失敗しました。	gh failed.
+gh コマンドがないので、{url} を直接読みます	Reading {url} directly because the gh command isn't installed
+gh を起動できませんでした。	Couldn't start gh.
+起動できませんでした: {e}	Couldn't start: {e}
+送れませんでした: {e}	Couldn't send: {e}
+止められませんでした: {e}	Couldn't stop: {e}
+時間内に終わりませんでした	Didn't finish in time
+{name} に渡す文章を作れませんでした	Couldn't prepare the text for {name}
+{label} はツールを使えないので、アプリを操作せずに答えます	{label} can't use tools, so it answers without operating the app
+{label} は画像を読めないので、画像は置いた場所だけを伝えます	{label} can't read images, so it's only told where they are
+ホームのフォルダが分かりません	The home folder is unknown
+定期チェック: {urls} に進展がありました。AI がタスクにコメントします。	Regular check: there's progress on {urls}. The AI will comment on the task.
+{service} の URL が入っていません。「設定」の「名前と接続先」に入れてください	No URL is set for {service}. Enter it under "Name and destination" in Settings
+モデルの一覧を読めませんでした。	Couldn't read the model list.
+OpenCode のモデルの一覧を読めませんでした。	Couldn't read the OpenCode model list.
+{path} を作れませんでした: {e}	Couldn't create {path}: {e}
+{program} {args} （会話 {chars} 文字）	{program} {args} (chat of {chars} characters)
+モデルの一覧を保存できませんでした: {e}	Couldn't save the model list: {e}
+会話を保存できませんでした: {why}	Couldn't save the chat: {why}
+会話を始められませんでした	Couldn't start the chat
+会話の一覧を読めませんでした: {why}	Couldn't read the chat list: {why}
+会話を読めませんでした: {why}	Couldn't read the chat: {why}
+ルーティンを実行できませんでした: {error}	Couldn't run the routine: {error}
+{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください	{label} can't use tools, so it can't read or write tasks. Choose a model that can use tools in Settings
+この ID を使う	Use this ID
+動いている bot を止めて送信	Stop the running bot and send
+改行	New line
+最後の発言を編集（入力欄が空のとき）	Edit last message (when the input is empty)
+止める（文字を選んでいればコピー）	Stop (copy if text is selected)
+{agent} の会話: {id}	{agent} conversation: {id}
+エージェントに並列で頼んだ作業: {n} 件	{n} parallel agent {n|task|tasks}
+貼り付けた画像.{ext}	Pasted image.{ext}
+並列の会話のウィンドウを開けませんでした: {error}	Couldn't open the parallel chats window: {error}
+会話の通知を既読にできませんでした: {error}	Couldn't mark the chat's notifications as read: {error}
+チャットのスクロール位置を読めませんでした: {e}	Couldn't read the chat's scroll position: {e}
+チャットのスクロール位置を保存できませんでした: {e}	Couldn't save the chat's scroll position: {e}
+添える	Attach
+ファイルを選べませんでした: {error}	Couldn't choose a file: {error}
+振り分け中: {text}	Routing: {text}
+続き: {text}	Follow-up: {text}
+並列にする	Run in parallel
+取り消す@queue	Cancel
+別ウィンドウで開く	Open in new window
+続きにする	Make follow-up
+会話はまだありません	No chats yet
+あなたと {bot_name}	You and {bot_name}
+絵文字を検索	Search emoji
+{name} の返事	{name}'s reply
+チャットを閉じる	Close chat
+ワークスペースを開く	Open workspace
+コメントを開く	Open comment
+拒否しました	Denied
+待ち	Waiting
+エージェント {settled} / {total}	Agents {settled} / {total}
+ブラウザで見る	View in browser
+ターミナルで見る	View in terminal
+ツール {n} 件	{n} {n|tool|tools}
+シェルを閉じる	Close shell
+シェルを表示	Show shell
+メインウィンドウに戻す	Return to main window
+タスクを外す	Remove task
+ワークスペースを外す	Remove workspace
+コメントを外す	Remove comment
+ファイルを添える	Attach file
+停止（Ctrl+C）	Stop (Ctrl+C)
+送信（Enter）	Send (Enter)
+強制終了（Ctrl+C）	Force quit (Ctrl+C)
+すべてコピー	Copy all
+クリア（Ctrl+L）	Clear (Ctrl+L)
+チャットの場所まで広げる	Expand over chat
+チャットの横に戻す	Return beside chat
+新しいターミナル（{name}）	New terminal ({name})
+新しいブラウザのタブ	New browser tab
+シェルを選ぶ	Select shell
+MCP に登録	Register with MCP
+表示@terminal	Show
+新しいグループに追加	Add to new group
+グループに追加	Add to group
+グループから外す	Remove from group
+開く@group	Expand
+畳む	Collapse
+グループを解除	Ungroup
+グループを閉じる	Close group
+スレッドで聞く	Ask in thread
+音声は32 MBまでのファイルを選んでください	Choose an audio file of up to 32 MB
+音声を開けませんでした: {e}	Couldn't open the audio: {e}
+通知音がありません。プラグインを確認してください	No notification sound. Check the plugins
+通知音を再生できませんでした: {e}	Couldn't play the notification sound: {e}
+選択	Choose
+画像ファイルを選択…	Choose image file…
+盤面の標準	Face default
+進捗の塗り	Progress fill
+再生中のジャケット	Now playing artwork
+青磁	Celadon
+瑠璃	Lapis
+藤	Wisteria
+木苺	Raspberry
+柿	Persimmon
+琥珀	Amber
+若葉	Young leaf
+銀鼠	Silver gray
+終了音	End sound
+作業終了音	Work end sound
+休憩終了音	Break end sound
+無音	Silent
+音声ファイルを選択…	Choose audio file…
+装飾を標準に戻す	Reset appearance to default
+ユーザーが、相手の bot の会話を止めました	The user stopped the other bot's chat
+未入力	Nothing entered
+スマホでアプリを開くと送れます	Open the app on your phone to send
+ファイルの読み込み中	Loading files
+API キーなし	No API key
+ChatGPT にサインインしていません	Not signed in to ChatGPT
+API キーの読み込みエラー	Error reading the API key
+API キーがありません	No API key
+を読み込めませんでした	Couldn't load
+リンクを読み込めませんでした	Couldn't load the link
+AI に接続できませんでした	Couldn't connect to the AI
+Slack の読み取りが時間切れになりました	Reading Slack timed out
+Slack CLI が見つかりません	The Slack CLI wasn't found
+Slack が断りました	Slack refused
+中止しました・{elapsed}	Canceled · {elapsed}
+裏で動いている会話の「{what}」を送れませんでした{why}	Couldn't send "{what}" in a background chat{why}
+「{what}」を送れませんでした{why}	Couldn't send "{what}"{why}
+止めて送信（⌘Enter）	Stop and send (⌘Enter)
+止めて送信（Ctrl+Enter）	Stop and send (Ctrl+Enter)
+{name}に聞く	Ask {name}
+並列の会話	Parallel chats
+「{name}」	"{name}"
+「{title}」: {e}	"{title}": {e}
+{why}（{wrote}）	{why} ({wrote})

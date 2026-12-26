@@ -1,3 +1,4 @@
+use malakt_words::{mark, tell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
@@ -7,7 +8,7 @@ use serde_json::Value;
 
 use super::open;
 
-const NOT_READ: &str = "会話を読み込んでいません";
+const NOT_READ: &str = mark!("会話を読み込んでいません");
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Listed {
@@ -126,7 +127,10 @@ impl ScreenStore {
 impl Keep for ScreenStore {
     fn chat(&self, id: &str) -> Result<Option<String>, String> {
         let held = open(&self.0);
-        held.chats.get(id).cloned().ok_or_else(|| NOT_READ.into())
+        held.chats
+            .get(id)
+            .cloned()
+            .ok_or_else(|| tell(NOT_READ).into())
     }
 
     fn threads(&self) -> Result<Vec<ThreadInfo>, String> {

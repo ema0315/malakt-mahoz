@@ -1,4 +1,5 @@
 use malakt_core::act::{self, Act};
+use malakt_words::{say, tell};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -55,11 +56,11 @@ pub fn bind(cx: &mut App) {
 
 pub fn help() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("← → ↑ ↓", "日を選ぶ"),
-        ("Home / End", "週の最初 / 最後"),
-        ("PageUp / PageDown", "前 / 次の月"),
-        ("Shift+PageUp / PageDown", "前 / 次の年"),
-        ("Enter / Space", "その日にする"),
+        ("← → ↑ ↓", say!("日を選ぶ")),
+        ("Home / End", say!("週の最初 / 最後")),
+        ("PageUp / PageDown", say!("前 / 次の月")),
+        ("Shift+PageUp / PageDown", say!("前 / 次の年")),
+        ("Enter / Space", say!("その日にする")),
     ]
 }
 
@@ -129,10 +130,10 @@ impl DateTarget {
         match self {
             DateTarget::Task {
                 which: When::Start, ..
-            } => "開始日",
-            DateTarget::BaseDate => "基準日",
-            DateTarget::KeyStarts(_) => "開始",
-            _ => "期限",
+            } => say!("開始日"),
+            DateTarget::BaseDate => say!("基準日"),
+            DateTarget::KeyStarts(_) => say!("開始"),
+            _ => say!("期限"),
         }
     }
 }
@@ -686,7 +687,7 @@ impl MainView {
             None => div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("未設定"),
+                .child(say!("未設定")),
         }
     }
 
@@ -709,7 +710,7 @@ impl MainView {
             .max_w_full()
             .py_0p5()
             .justify_start()
-            .tooltip(format!("{label}を変更"))
+            .tooltip(say!("{label}を変更", label))
             .when(open.is_some(), |b| b.bg(theme.accent.opacity(0.4)))
             .child(
                 row()
@@ -783,7 +784,7 @@ impl MainView {
                     .border_color(theme.border)
                     .child(feel::gloss(
                         button("date-clear")
-                            .label("クリア")
+                            .label(say!("クリア"))
                             .outline()
                             .small()
                             .on_click(
@@ -852,11 +853,11 @@ impl MainView {
             .items_start()
             .child(
                 field(
-                    "日付",
+                    say!("日付"),
                     div().child(
                         Input::new(&self.inputs.pick_date)
                             .id("pick-date-input")
-                            .aria_label(format!("{label}の日付"))
+                            .aria_label(say!("{label}の日付", label))
                             .small(),
                     ),
                     &date_hint,
@@ -867,11 +868,11 @@ impl MainView {
             .when(target.timed(), |d| {
                 d.child(
                     field(
-                        "時刻（任意）",
+                        say!("時刻（任意）"),
                         div().when(selected.is_none(), |d| d.opacity(0.5)).child(
                             Input::new(&self.inputs.pick_time)
                                 .id("pick-time-input")
-                                .aria_label(format!("{label}の時刻（任意）"))
+                                .aria_label(say!("{label}の時刻（任意）", label))
                                 .disabled(selected.is_none())
                                 .small(),
                         ),
@@ -994,7 +995,7 @@ impl MainView {
                                         && !pick.months,
                                 )
                             })
-                            .label("今日")
+                            .label(say!("今日"))
                             .outline()
                             .small()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1007,11 +1008,11 @@ impl MainView {
                             })),
                     ))
                     .child(feel::gloss(
-                        nav_button("date-prev", "chevron-left", "前の月")
+                        nav_button("date-prev", "chevron-left", say!("前の月"))
                             .on_click(cx.listener(|this, _, _, cx| this.move_month(-1, cx))),
                     ))
                     .child(feel::gloss(
-                        nav_button("date-next", "chevron-right", "次の月")
+                        nav_button("date-next", "chevron-right", say!("次の月"))
                             .on_click(cx.listener(|this, _, _, cx| this.move_month(1, cx))),
                     )),
             );
@@ -1189,7 +1190,7 @@ impl MainView {
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child("この月の祝日はありません")
+                .child(say!("この月の祝日はありません"))
         } else {
             let mut list = row().flex_wrap().gap_x_3().gap_y_0p5().text_xs();
             for (date, name) in holidays {
@@ -1200,18 +1201,18 @@ impl MainView {
                             div()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(sunday)
-                                .child(format!(
-                                    "{}日({})",
-                                    date.day(),
-                                    calendar::WEEKDAYS[calendar::weekday(date)]
+                                .child(say!(
+                                    "{day}日({weekday})",
+                                    day = date.day(),
+                                    weekday = tell(calendar::WEEKDAYS[calendar::weekday(date)])
                                 )),
                         )
-                        .child(name),
+                        .child(tell(name)),
                 );
             }
             list
         };
-        let range_label = other.map(|_| "開始日〜期限");
+        let range_label = other.map(|_| say!("開始日〜期限"));
         let legend = (base.is_some() || range_label.is_some()).then(|| {
             row()
                 .flex_wrap()
@@ -1223,7 +1224,7 @@ impl MainView {
                         row()
                             .gap_1()
                             .child(div().h_0p5().w_3().rounded_full().bg(theme.primary))
-                            .child("基準日"),
+                            .child(say!("基準日")),
                     )
                 })
                 .when_some(range_label, |d, text| {
@@ -1316,13 +1317,13 @@ impl MainView {
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.muted_foreground)
-                    .child("時刻"),
+                    .child(say!("時刻")),
             );
         let chips = calendar::TIME_CHIPS.iter().map(|t| Some(*t)).chain([None]);
         for (ix, chip) in chips.enumerate() {
             let text: SharedString = match chip {
                 Some(t) => t.trim_start_matches('0').to_owned().into(),
-                None => "終日".into(),
+                None => say!("終日").into(),
             };
             let active = has_date && time == chip;
             line = line.child(
@@ -1346,7 +1347,7 @@ fn hint_line(hint: &Hint, theme: &gpui_kit::component::Theme) -> Div {
         Hint::Invalid => line
             .font_weight(FontWeight::BOLD)
             .text_color(theme.danger)
-            .child("解釈できません"),
+            .child(say!("解釈できません")),
         Hint::Ok(parts) => line
             .text_color(theme.foreground)
             .children(parts.iter().map(|p| div().flex_none().child(p.clone()))),

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -26,18 +27,18 @@ pub struct Entry {
 pub fn saved(store: &Store) -> Result<Vec<Entry>, String> {
     let Some(text) = store
         .setting(SETTING)
-        .map_err(|e| format!("拡張機能の一覧を読めませんでした: {e}"))?
+        .map_err(|e| say!("拡張機能の一覧を読めませんでした: {e}", e))?
     else {
         return Ok(Vec::new());
     };
-    serde_json::from_str(&text).map_err(|e| format!("拡張機能の一覧を読めませんでした: {e}"))
+    serde_json::from_str(&text).map_err(|e| say!("拡張機能の一覧を読めませんでした: {e}", e))
 }
 
 pub fn save(store: &mut Store, entries: &[Entry]) -> Result<(), String> {
     let text = serde_json::to_string(entries).map_err(|e| e.to_string())?;
     store
         .set_setting(SETTING, (!entries.is_empty()).then_some(text.as_str()))
-        .map_err(|e| format!("拡張機能の一覧を保存できませんでした: {e}"))
+        .map_err(|e| say!("拡張機能の一覧を保存できませんでした: {e}", e))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,10 +57,20 @@ impl Manifest {
 }
 
 fn read_json(path: &Path) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("「{}」を読めませんでした: {e}", path.display()))?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("「{}」を読めませんでした: {e}", path.display()))
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        say!(
+            "「{path}」を読めませんでした: {e}",
+            path = path.display(),
+            e
+        )
+    })?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
+        say!(
+            "「{path}」を読めませんでした: {e}",
+            path = path.display(),
+            e
+        )
+    })
 }
 
 fn message(dir: &Path, default_locale: Option<&str>, key: &str) -> Option<String> {
@@ -106,7 +117,12 @@ pub fn manifest(dir: &Path) -> Result<Manifest, String> {
         .and_then(Value::as_str)
         .map(|name| text_of(dir, locale, name))
         .filter(|name| !name.trim().is_empty())
-        .ok_or_else(|| format!("「{}」の manifest.json に名前がありません", dir.display()))?;
+        .ok_or_else(|| {
+            say!(
+                "「{path}」の manifest.json に名前がありません",
+                path = dir.display()
+            )
+        })?;
     Ok(Manifest {
         name,
         version: version_of(json.get("version").and_then(Value::as_str).unwrap_or("")),
@@ -123,7 +139,7 @@ pub fn unpacked(dir: &Path) -> Result<(PathBuf, Manifest), String> {
         return Ok((dir.to_path_buf(), manifest(dir)?));
     }
     let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("「{}」を開けませんでした: {e}", dir.display()))?;
+        .map_err(|e| say!("「{path}」を開けませんでした: {e}", path = dir.display(), e))?;
     entries
         .flatten()
         .map(|entry| entry.path())
@@ -131,9 +147,9 @@ pub fn unpacked(dir: &Path) -> Result<(PathBuf, Manifest), String> {
         .filter_map(|path| manifest(&path).ok().map(|m| (path, m)))
         .max_by(|a, b| a.1.version.cmp(&b.1.version))
         .ok_or_else(|| {
-            format!(
-                "「{}」に拡張機能の manifest.json がありません",
-                dir.display()
+            say!(
+                "「{path}」に拡張機能の manifest.json がありません",
+                path = dir.display()
             )
         })
 }
@@ -299,7 +315,7 @@ fn wait<T: 'static>(
         let result = rx
             .recv()
             .await
-            .unwrap_or_else(|_| Err("ブラウザが答えを返しませんでした".to_owned()));
+            .unwrap_or_else(|_| Err(say!("ブラウザが答えを返しませんでした").to_owned()));
         cx.update(|cx| then(result, cx));
     })
     .detach();
@@ -322,7 +338,7 @@ pub fn change(store: &mut Store, change: impl FnOnce(&mut Vec<Entry>)) -> Result
         let mut list = match parsed {
             Ok(list) => list.unwrap_or_default(),
             Err(e) => {
-                wrong = Some(format!("拡張機能の一覧を読めませんでした: {e}"));
+                wrong = Some(say!("拡張機能の一覧を読めませんでした: {e}", e));
                 return now;
             }
         };
@@ -333,12 +349,12 @@ pub fn change(store: &mut Store, change: impl FnOnce(&mut Vec<Entry>)) -> Result
         match serde_json::to_string(&list) {
             Ok(text) => Some(text),
             Err(e) => {
-                wrong = Some(format!("拡張機能の一覧を保存できませんでした: {e}"));
+                wrong = Some(say!("拡張機能の一覧を保存できませんでした: {e}", e));
                 now
             }
         }
     });
-    changed.map_err(|e| format!("拡張機能の一覧を保存できませんでした: {e}"))?;
+    changed.map_err(|e| say!("拡張機能の一覧を保存できませんでした: {e}", e))?;
     wrong.map_or(Ok(()), Err)
 }
 
@@ -419,14 +435,14 @@ pub fn stage(root: &Path, dir: &Path) -> Result<(PathBuf, Manifest), String> {
         if part.exists() {
             let cleaned = std::fs::remove_dir_all(&part);
             if let Err(left) = cleaned {
-                return Err(format!(
-                    "「{}」を写せませんでした: {e}。書きかけの「{}」も消せませんでした: {left}",
-                    from.display(),
-                    part.display()
-                ));
+                return Err(say!("「{path}」を写せませんでした: {e}。書きかけの「{to}」も消せませんでした: {left}", path = from.display(), e, to = part.display(), left));
             }
         }
-        return Err(format!("「{}」を写せませんでした: {e}", from.display()));
+        return Err(say!(
+            "「{path}」を写せませんでした: {e}",
+            path = from.display(),
+            e
+        ));
     }
     Ok((to, manifest))
 }
@@ -439,8 +455,13 @@ pub fn clear_older(root: &Path, dir: &Path, keep: &Path) -> Result<(), String> {
     for entry in entries.flatten() {
         let path = entry.path();
         if path != keep {
-            std::fs::remove_dir_all(&path)
-                .map_err(|e| format!("古い写し「{}」を消せませんでした: {e}", path.display()))?;
+            std::fs::remove_dir_all(&path).map_err(|e| {
+                say!(
+                    "古い写し「{path}」を消せませんでした: {e}",
+                    path = path.display(),
+                    e
+                )
+            })?;
         }
     }
     Ok(())
@@ -451,8 +472,13 @@ pub fn clear_all(root: &Path, dir: &Path) -> Result<(), String> {
     if !folder.exists() {
         return Ok(());
     }
-    std::fs::remove_dir_all(&folder)
-        .map_err(|e| format!("写し「{}」を消せませんでした: {e}", folder.display()))
+    std::fs::remove_dir_all(&folder).map_err(|e| {
+        say!(
+            "写し「{path}」を消せませんでした: {e}",
+            path = folder.display(),
+            e
+        )
+    })
 }
 
 pub struct Staging(pub PathBuf);
@@ -484,7 +510,10 @@ fn take_back(id: String, root: PathBuf, dir: PathBuf, name: String, cx: &mut App
         move |done| host.remove(&id, done),
         move |result, cx| {
             if let Err(e) = result.and_then(|()| clear_all(&root, &dir)) {
-                fail(format!("拡張機能「{name}」を外せませんでした: {e}"), cx);
+                fail(
+                    say!("拡張機能「{name}」を外せませんでした: {e}", name, e),
+                    cx,
+                );
             }
         },
     );
@@ -500,7 +529,11 @@ fn install(entry: Entry, notice: bool, cx: &mut App) {
         Ok(staged) => staged,
         Err(e) => {
             return fail(
-                format!("拡張機能「{}」を読み込めませんでした: {e}", entry.name),
+                say!(
+                    "拡張機能「{name}」を読み込めませんでした: {e}",
+                    name = entry.name,
+                    e
+                ),
                 cx,
             )
         }
@@ -518,7 +551,12 @@ fn install(entry: Entry, notice: bool, cx: &mut App) {
         let name = manifest.name.clone();
         let id = match result {
             Ok(id) => id,
-            Err(e) => return fail(format!("拡張機能「{name}」を読み込めませんでした: {e}"), cx),
+            Err(e) => {
+                return fail(
+                    say!("拡張機能「{name}」を読み込めませんでした: {e}", name, e),
+                    cx,
+                )
+            }
         };
         let mut kept = true;
         let saved = update(cx, |list| {
@@ -539,9 +577,12 @@ fn install(entry: Entry, notice: bool, cx: &mut App) {
         }
         let cleared = saved.and_then(|()| clear_older(&root, &entry.dir, &path));
         match cleared {
-            Ok(()) if notice => tell(format!("拡張機能「{name}」を追加しました"), cx),
+            Ok(()) if notice => tell(say!("拡張機能「{name}」を追加しました", name), cx),
             Ok(()) => {}
-            Err(e) => fail(format!("拡張機能「{name}」を読み込めませんでした: {e}"), cx),
+            Err(e) => fail(
+                say!("拡張機能「{name}」を読み込めませんでした: {e}", name, e),
+                cx,
+            ),
         }
     });
 }
@@ -580,7 +621,7 @@ pub fn check(cx: &mut App) {
         move |installed, cx| {
             let installed = match installed {
                 Ok(ids) => ids,
-                Err(e) => return fail(format!("拡張機能の一覧を読めませんでした: {e}"), cx),
+                Err(e) => return fail(say!("拡張機能の一覧を読めませんでした: {e}", e), cx),
             };
             let root = staging(cx);
             for entry in list {
@@ -595,7 +636,7 @@ pub fn check(cx: &mut App) {
 pub fn add(dir: PathBuf, cx: &mut App) {
     let name = match unpacked(&dir) {
         Ok((_, manifest)) => manifest.name,
-        Err(e) => return fail(format!("拡張機能を追加できませんでした: {e}"), cx),
+        Err(e) => return fail(say!("拡張機能を追加できませんでした: {e}", e), cx),
     };
     install(
         Entry {
@@ -616,7 +657,7 @@ pub fn remove(entry: Entry, cx: &mut App) {
         let dropped = update(cx, |list| list.retain(|e| e.dir != entry.dir))
             .and_then(|()| clear_all(&root, &entry.dir));
         match dropped {
-            Ok(()) => tell(format!("拡張機能「{name}」を外しました"), cx),
+            Ok(()) => tell(say!("拡張機能「{name}」を外しました", name), cx),
             Err(e) => fail(e, cx),
         }
         cx.refresh_windows();
@@ -631,7 +672,10 @@ pub fn remove(entry: Entry, cx: &mut App) {
         move |done| host.remove(&id, done),
         move |result, cx| match result {
             Ok(()) => drop_entry(cx),
-            Err(e) => fail(format!("拡張機能「{name}」を外せませんでした: {e}"), cx),
+            Err(e) => fail(
+                say!("拡張機能「{name}」を外せませんでした: {e}", name, e),
+                cx,
+            ),
         },
     );
 }
@@ -652,11 +696,18 @@ pub fn open(entry: &Entry, window: &mut Window, cx: &mut App) {
             crate::browser_popup::open(&page_url(id, &page), Some(from), None, cx)
         }
         Ok(None) => fail(
-            format!("拡張機能「{}」には開く画面がありません", entry.name),
+            say!(
+                "拡張機能「{name}」には開く画面がありません",
+                name = entry.name
+            ),
             cx,
         ),
         Err(e) => fail(
-            format!("拡張機能「{}」を開けませんでした: {e}", entry.name),
+            say!(
+                "拡張機能「{name}」を開けませんでした: {e}",
+                name = entry.name,
+                e
+            ),
             cx,
         ),
     }
@@ -667,7 +718,7 @@ fn choose_folder(cx: &mut App) {
         files: false,
         directories: true,
         multiple: false,
-        prompt: Some("追加する".into()),
+        prompt: Some(say!("追加する").into()),
     });
     cx.spawn(async move |cx| {
         let picked = match chosen.await {
@@ -678,7 +729,7 @@ fn choose_folder(cx: &mut App) {
         };
         cx.update(|cx| match picked {
             Ok(dir) => add(dir, cx),
-            Err(e) => fail(format!("フォルダを選べませんでした: {e}"), cx),
+            Err(e) => fail(say!("フォルダを選べませんでした: {e}", e), cx),
         });
     })
     .detach();
@@ -709,7 +760,11 @@ pub fn menu(menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
         menu = menu.separator();
     }
     for found in found {
-        let label = format!("{} を {} から追加", found.name, found.browser);
+        let label = say!(
+            "{name} を {browser} から追加",
+            name = found.name,
+            browser = found.browser
+        );
         let wait = busy.contains(&found.dir);
         let dir = found.dir;
         menu = menu.item(
@@ -720,7 +775,7 @@ pub fn menu(menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
         );
     }
     menu = menu.item(
-        PopupMenuItem::new("フォルダから追加…")
+        PopupMenuItem::new(say!("フォルダから追加…"))
             .icon(app_icon("folder"))
             .on_click(|_, _, cx| choose_folder(cx)),
     );
@@ -728,7 +783,7 @@ pub fn menu(menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
         menu = menu.separator();
     }
     for entry in list {
-        let label = format!("{} を外す", entry.name);
+        let label = say!("{name} を外す", name = entry.name);
         menu = menu.item(
             PopupMenuItem::new(label)
                 .icon(app_icon("trash"))

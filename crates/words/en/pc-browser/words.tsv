@@ -1,0 +1,274 @@
+、	, 
+・	, 
+1 枚あたりのページ数	Pages per sheet
+100% に戻す	Reset to 100%
+GTK を準備できませんでした: {e}	Couldn't initialize GTK: {e}
+PDF にするページが閉じられました	The page to save as PDF was closed
+PDF にフォントを埋め込めませんでした: {fonts}	Couldn't embed fonts in the PDF: {fonts}
+PDF に保存	Save as PDF
+PDF の保存先を選ぶ画面が閉じられました	The PDF save dialog was closed
+PDF の保存先を選べませんでした: {e}	Couldn't choose where to save the PDF: {e}
+PDF は画面の処理の中でしか作れません	PDFs can only be created on the main thread
+PDF を保存できませんでした: {e}	Couldn't save the PDF: {e}
+PDF を書き込めませんでした: {e}	Couldn't write the PDF: {e}
+URL として読めません	Not a valid URL
+URL を入力、または検索	Search or enter URL
+Wayland のウィンドウには、ブラウザを置けません	The browser can't be embedded in a Wayland window
+Web のページではありません: {url}	Not a web page: {url}
+WebKitGTK の設定を読めないので、背景のグラフィックを印刷できません	Can't print background graphics because the WebKitGTK settings couldn't be read
+WebView2 が PDF を書き込めませんでした	WebView2 couldn't write the PDF
+data: の URL にカンマがありません	The data: URL has no comma
+macOS が PDF を書き込めませんでした	macOS couldn't write the PDF
+macOS の部品は、ページを選んで PDF にできません	macOS can't save selected pages as PDF
+p12 を追加	Add p12
+{e}（{path} に保存します）	{e} (saving to {path})
+{failed}（{path} を消せませんでした: {e}）	{failed} (couldn't delete {path}: {e})
+{name} を {browser} から追加	Add {name} from {browser}
+{name} を外す	Remove {name}
+{n} 枚	{n} {n|sheet|sheets}
+{origin} との通信は許可されていません	Network access to {origin} isn't allowed
+{origin} と通信	Connect to {origin}
+{path} に PDF を保存できませんでした: {e}	Couldn't save the PDF to {path}: {e}
+{path} に PDF を書き込めませんでした: {e}	Couldn't write the PDF to {path}: {e}
+{path} に保存しました。	Saved to {path}.
+{path} を URL にできません: {e}	Couldn't convert {path} to a URL: {e}
+{path} を {to} に移せませんでした: {e}	Couldn't move {path} to {to}: {e}
+{path} をドラッグで渡せませんでした: {error}	Couldn't drag {path}: {error}
+{path} をドラッグで渡せませんでした: {why}	Couldn't drag {path}: {why}
+{path} をフォルダで表示できませんでした	Couldn't show {path} in its folder
+{path} をフォルダで表示できませんでした: {e}	Couldn't show {path} in its folder: {e}
+{path} を読めません: {e}	Couldn't read {path}: {e}
+{side}の余白「{text}」を読めません	{side} margin: "{text}" isn't a valid number
+{text} をドラッグで渡せませんでした: {error}	Couldn't drag {text}: {error}
+{text} をドラッグで渡せませんでした: {why}	Couldn't drag {text}: {why}
+{url} に送れません	Can't send to {url}
+{url} は翻訳できないページです	{url} can't be translated
+{url} は読める場所ではありません	{url} isn't a readable location
+{url} をほかのウィンドウに渡せませんでした。	Couldn't pass {url} to the other window.
+{url} を小さなウィンドウで開けませんでした: {e}	Couldn't open {url} in a small window: {e}
+{url} を開いたページとつないで開けませんでした: {e}	Couldn't open {url} linked to its opener page: {e}
+{url} を開けませんでした: {error}	Couldn't open {url}: {error}
+「{name}」はアプリ内では開けません	"{name}" can't be opened in the app
+「{name}」は文字として読めません	"{name}" can't be read as text
+「{path}」に拡張機能の manifest.json がありません	"{path}" has no extension manifest.json
+「{path}」の manifest.json に名前がありません	manifest.json in "{path}" has no name
+「{path}」を写せませんでした: {e}	Couldn't copy "{path}": {e}
+「{path}」を写せませんでした: {e}。書きかけの「{to}」も消せませんでした: {left}	Couldn't copy "{path}": {e}. The partial copy "{to}" couldn't be deleted either: {left}
+「{path}」を読めませんでした: {e}	Couldn't read "{path}": {e}
+「{path}」を開けませんでした: {e}	Couldn't open "{path}": {e}
+「{url}」のページの通知を受け取れませんでした: {e}	Couldn't receive notifications from "{url}": {e}
+この OS では {path} をドラッグで渡せません	{path} can't be dragged on this OS
+この OS では {text} をドラッグで渡せません	{text} can't be dragged on this OS
+この OS では、ページが開くウィンドウを作れません	Pages can't open windows on this OS
+この OS では、ページの画像を撮れません	Pages can't be captured on this OS
+この OS では、ページの角を丸められません	Page corners can't be rounded on this OS
+この OS では、ページを PDF にできません	Pages can't be saved as PDF on this OS
+この OS では、ページを別のウィンドウへ移せません	Pages can't be moved to another window on this OS
+この OS のブラウザは拡張機能を読み込めません	The browser on this OS can't load extensions
+この WebView2 は PDF を作れません: {e}	This version of WebView2 can't create PDFs: {e}
+この WebView2 はページを選んだり並べたりできません: {e}	This version of WebView2 can't select pages or print several per sheet: {e}
+この WebView2 は印刷の設定を受け取れません: {e}	This version of WebView2 doesn't accept print settings: {e}
+この macOS では背景のグラフィックを印刷できません（macOS 13.3 以降で使えます）	Printing background graphics requires macOS 13.3 or later
+このアプリではブラウザを使えません	The browser isn't available in this app
+このウィンドウに表示	Show in this window
+このページは別のウィンドウで開いています	This page is open in another window
+この版に戻す	Restore this version
+ほかのページを開いている途中で、ブラウザを開けませんでした	Couldn't open the browser while another page was opening
+もう一度開く	Reopen
+アプリがロックされています	The app is locked
+アプリで開く	Open in app
+アーティファクト「{title}」の{parts}が、この画面を開いている間にほかの場所で書き換えられました。「読み直す」で今の中身にできます	Artifact "{title}" was changed elsewhere while this view was open: {parts}. Select "Reload" to get the current content
+アーティファクト「{title}」のファイルを読めませんでした: {e}	Couldn't read the files of artifact "{title}": {e}
+アーティファクト「{title}」の保存先を選ぶ画面が閉じられました	The save dialog for artifact "{title}" was closed
+アーティファクト「{title}」の保存先を選べませんでした: {e}	Couldn't choose where to save artifact "{title}": {e}
+アーティファクト「{title}」は、ほかの場所で削除されました	Artifact "{title}" was deleted elsewhere
+アーティファクト「{title}」を zip にできませんでした: {e}	Couldn't zip artifact "{title}": {e}
+アーティファクト「{title}」を {path} に保存できませんでした: {e}	Couldn't save artifact "{title}" to {path}: {e}
+アーティファクト「{title}」を保存できませんでした: {e}	Couldn't save artifact "{title}": {e}
+アーティファクトのページにデータを渡せませんでした: {error}	Couldn't pass data to the artifact page: {error}
+アーティファクトのページに通信の結果を渡せませんでした: {error}	Couldn't pass the network response to the artifact page: {error}
+アーティファクトの一覧を読めませんでした: {error}	Couldn't load artifacts: {error}
+アーティファクトの通信の許可を読めませんでした: {e}	Couldn't load the artifact's network permissions: {e}
+アーティファクトはまだありません。	No artifacts yet.
+アーティファクトを読み直せませんでした: {e}	Couldn't reload the artifact: {e}
+アーティファクトを読めませんでした: {error}	Couldn't load the artifact: {error}
+アーティファクトを読めませんでした: {e}	Couldn't load the artifact: {e}
+ウィンドウの番号を読めませんでした	Couldn't get the window ID
+ウィンドウの番号を読めませんでした: {e}	Couldn't get the window ID: {e}
+ウィンドウを開いていません	No window is open
+オプション	Options
+カスタム	Custom
+キーの入力先を戻せませんでした: {e}	Couldn't restore keyboard focus: {e}
+タスクの詳細の幅を保存できませんでした: {e}	Couldn't save the width of task details: {e}
+タスクの詳細の表示を保存できませんでした: {e}	Couldn't save whether task details are shown: {e}
+タスクの詳細の表示を読めませんでした: {e}	Couldn't load whether task details are shown: {e}
+タブ {id} のページを開けませんでした	Couldn't open the page in tab {id}
+タブ {id} の小さなウィンドウを開いていません	The small window for tab {id} isn't open
+タブで開く	Open in tab
+タブロイド	Tabloid
+ダウンロード@save	Download
+ダウンロードできませんでした	Couldn't download
+ダウンロードのフォルダを開く	Open downloads folder
+ダウンロードの一覧を保存できませんでした: {e}	Couldn't save the download list: {e}
+ダウンロードの一覧を読めませんでした: {e}	Couldn't load the download list: {e}
+ダウンロードの操作を、最初に起動したプロセスに送れませんでした	Couldn't send the download action to the main process
+ダウンロードの設定	Download settings
+ダウンロードの設定を保存できませんでした: {e}	Couldn't save download settings: {e}
+ダウンロードの設定を読めませんでした: {e}	Couldn't load download settings: {e}
+ダウンロードの進み具合を読めません	Couldn't read download progress
+ダウンロードの進み具合を読めません: {e}	Couldn't read download progress: {e}
+ダウンロードはまだありません。	No downloads yet.
+パスを文字にできません	The path can't be converted to text
+ファイルを選べませんでした。{error}	Couldn't choose a file. {error}
+ファイル名	File name
+フォルダから追加…	Add from folder…
+フォルダで表示	Show in folder
+フォルダを選べませんでした: {e}	Couldn't choose a folder: {e}
+ブラウザが答えを返しませんでした	The browser didn't respond
+ブラウザのタブ {id} で開く: {url}	Open in browser tab {id}: {url}
+ブラウザのタブのアイコンを保存できませんでした: {e}	Couldn't save browser tab icons: {e}
+ブラウザのタブのアイコンを読めませんでした: {e}	Couldn't load browser tab icons: {e}
+ブラウザのタブのタスクが、タブの数と合わないので読めませんでした	Couldn't load browser tab tasks because they don't match the number of tabs
+ブラウザのタブのタスクを読めませんでした: {e}	Couldn't load browser tab tasks: {e}
+ブラウザのタブを保存できませんでした: {e}	Couldn't save browser tabs: {e}
+ブラウザのタブを読めませんでした: {e}	Couldn't load browser tabs: {e}
+ブラウザのタブグループが、タブの数と合わないので読めませんでした	Couldn't load browser tab groups because they don't match the number of tabs
+ブラウザのタブグループを保存できませんでした: {e}	Couldn't save browser tab groups: {e}
+ブラウザのタブグループを読めませんでした: {e}	Couldn't load browser tab groups: {e}
+ブラウザのデータを消せませんでした: {e}	Couldn't clear browser data: {e}
+ブラウザを開けませんでした: {e}	Couldn't open the browser: {e}
+プリンター	Printer
+プレビューの PDF を読めませんでした: {e}	Couldn't read the preview PDF: {e}
+プレビューの PDF を開けませんでした: {e}	Couldn't open the preview PDF: {e}
+プレビューの画像の大きさが合いません	The preview image size doesn't match
+プレビューを描けませんでした	Couldn't render the preview
+ヘッダーとフッター	Headers and footers
+ページ@print	Pages
+ページ@file	Page
+ページがウィンドウに入っていないので、PDF にできません	The page isn't in a window, so it can't be saved as PDF
+ページが閉じるのを受け取れません	Can't detect when the page closes
+ページが閉じるのを受け取れません: {e}	Can't detect when the page closes: {e}
+ページにキーの入力先を移せませんでした: {e}	Couldn't move keyboard focus to the page: {e}
+ページのウィンドウがありません	The page has no window
+ページのスクリプトを置けません	Couldn't add the page script
+ページの中を検索できませんでした: {e}	Couldn't search the page: {e}
+ページの層がありません	The page has no layer
+ページの拡大率を変更できませんでした: {e}	Couldn't change the page zoom: {e}
+ページの文字を読めませんでした	Couldn't read the page text
+ページの画像の大きさが合いません	The page image size doesn't match
+ページの画像の形が違います	The page image format is wrong
+ページの画像の置き場所を作れませんでした: {e}	Couldn't allocate the page image: {e}
+ページの画像を TIFF にできませんでした	Couldn't convert the page image to TIFF
+ページの画像を撮れませんでした	Couldn't capture the page
+ページの画像を撮れませんでした: {e}	Couldn't capture the page: {e}
+ページの画像を読むスレッドを作れませんでした: {e}	Couldn't start the thread that reads the page image: {e}
+ページの画像を読めませんでした: {e}	Couldn't read the page image: {e}
+ページの範囲	Page range
+ページの範囲「{text}」が、ページの数（{count} ページ）を超えています	Page range "{text}" exceeds the page count ({count} {count|page|pages})
+ページの範囲「{text}」を読めません（例: 1-5, 8, 11-13）	Page range "{text}" isn't valid (e.g. 1-5, 8, 11-13)
+ページの範囲を書いてください（例: 1-5, 8, 11-13）	Enter a page range (e.g. 1-5, 8, 11-13)
+ページの角を丸められませんでした: {e}	Couldn't round the page corners: {e}
+ページの読み込みが終わりませんでした	The page didn't finish loading
+ページの通知の受け取りを切り替えられませんでした: {pages}	Couldn't change page notifications: {pages}
+ページの題名を読めませんでした: {e}	Couldn't read the page title: {e}
+ページを切り替えられませんでした: {e}	Couldn't switch pages: {e}
+ページを別のウィンドウへ移せませんでした: {e}	Couldn't move the page to another window: {e}
+ページを印刷できませんでした: {e}	Couldn't print the page: {e}
+ページを置けませんでした: {e}	Couldn't place the page: {e}
+ページを見せているかを、シェルを動かしているウィンドウに送れませんでした	Couldn't tell the window running the shell whether the page is shown
+ページを読み終わりませんでした	Couldn't finish reading the page
+ページを読む前に、タブが閉じられました	The tab was closed before the page was read
+ページを開いているウィンドウが閉じられました	The window with the page was closed
+マウスの操作が見つかりません	No mouse event found
+メニューの後ろに出すページの画像を作れませんでした: {e}	Couldn't create the page image shown behind the menu: {e}
+リンクを新しいウィンドウで開く	Open link in new window
+リンクを新しいタブで開く	Open link in new tab
+リンクを開く	Open link
+リーガル	Legal
+レター	Letter
+ロックされています。ほかのウィンドウで解除してください。	Locked. Unlock it in another window.
+一覧を消去	Clear list
+上@edge	Top
+下@edge	Bottom
+中身	Content
+余白	Margins
+余白が用紙より大きくなっています	The margins are larger than the paper
+余白は 0〜{max} mm で書いてください	Enter margins from 0 to {max} mm
+例: 1-5, 8, 11-13	e.g. 1-5, 8, 11-13
+保存した PDF を読めません: {e}	Couldn't read the saved PDF: {e}
+保存して開く	Save and open
+保存先「{path}」はフォルダの場所の全体で書いてください	Enter the full folder path for "{path}"
+保存先にする	Save here
+保存先のフォルダを選べませんでした: {e}	Couldn't choose the download folder: {e}
+保存先を選ぶ画面が閉じられました	The save dialog was closed
+保存先を選べませんでした: {e}	Couldn't choose where to save: {e}
+倍率	Scale
+倍率「{text}」を読めません	Scale "{text}" isn't a valid number
+倍率は {start}〜{end}% で書いてください	Enter a scale from {start} to {end}%
+偶数ページのみ	Even pages only
+写し「{path}」を消せませんでした: {e}	Couldn't delete the copy "{path}": {e}
+前を検索（Shift+Enter）	Find previous (Shift+Enter)
+前を検索（⇧Enter）	Find previous (⇧Enter)
+印刷するページがありません	No pages to print
+印刷の設定を渡せませんでした: {e}	Couldn't apply print settings: {e}
+古い写し「{path}」を消せませんでした: {e}	Couldn't delete the old copy "{path}": {e}
+右クリックのメニューを変えられません	Couldn't customize the context menu
+右クリックのメニューを変えられません: {e}	Couldn't customize the context menu: {e}
+名前のないフォント	Unnamed font
+奇数ページのみ	Odd pages only
+履歴	History
+履歴を読めませんでした: {e}	Couldn't load the history: {e}
+戻る操作ができませんでした: {e}	Couldn't go back: {e}
+進む操作ができませんでした: {e}	Couldn't go forward: {e}
+読み込み直しができませんでした: {e}	Couldn't reload: {e}
+読み込みの中止ができませんでした: {e}	Couldn't stop loading: {e}
+拒否@state	Denied
+許可@state	Allowed
+やめる@cancel	Cancel
+拒否にする	Deny
+許可にする	Allow
+拡張機能	Extensions
+拡張機能「{name}」には開く画面がありません	Extension "{name}" has no page to open
+拡張機能「{name}」を外しました	Extension "{name}" removed
+拡張機能「{name}」を外せませんでした: {e}	Couldn't remove extension "{name}": {e}
+拡張機能「{name}」を読み込めませんでした: {e}	Couldn't load extension "{name}": {e}
+拡張機能「{name}」を追加しました	Extension "{name}" added
+拡張機能「{name}」を開けませんでした: {e}	Couldn't open extension "{name}": {e}
+拡張機能の一覧を保存できませんでした: {e}	Couldn't save the extension list: {e}
+拡張機能の一覧を読めませんでした: {e}	Couldn't load the extension list: {e}
+拡張機能を読み込めるページがまだ開いていません	No page that can load extensions is open yet
+拡張機能を追加できませんでした: {e}	Couldn't add the extension: {e}
+日付のフォルダの形式	Date folder format
+最小	Minimum
+最新	Latest
+標準（OS のダウンロードのフォルダ）に戻す	Reset to default (system downloads folder)
+横@page	Landscape
+縦@page	Portrait
+次を検索（Enter）	Find next (Enter)
+添付が見つかりません	Attachment not found
+添付を読めませんでした: {error}	Couldn't load the attachment: {error}
+版 {n} に戻せませんでした: {error}	Couldn't restore version {n}: {error}
+用紙サイズ	Paper size
+画面の処理の外です	Not on the main thread
+編集を開けませんでした: {error}	Couldn't open the editor: {error}
+背景のグラフィック	Background graphics
+許可を取り消す	Revoke permission
+証明書: {cert}	Certificate: {cert}
+証明書を保存できませんでした: {e}	Couldn't save the certificate: {e}
+証明書を外す	Remove certificate
+証明書を外せませんでした: {e}	Couldn't remove the certificate: {e}
+証明書を読めませんでした: {e}	Couldn't read the certificate: {e}
+証明書を追加	Add certificate
+詳細設定	More settings
+詳細設定を閉じる	Fewer settings
+読み込みを止める	Stop loading
+読んでいる途中で、ウィンドウが閉じられました	The window was closed while the page was being read
+読んでいる途中で、ページが閉じられました	The page was closed while being read
+追加する	Add
+通信 {count} 件	{count} network {count|request|requests}
+通信の許可を保存できませんでした: {e}	Couldn't save the network permission: {e}
+通信の許可を取り消せませんでした: {e}	Couldn't revoke the network permission: {e}
+通信の許可を読めませんでした: {e}	Couldn't load network permissions: {e}
+選択をコピー	Copy selection
+閉じる（Esc）	Close (Esc)
+開けませんでした	Couldn't open
