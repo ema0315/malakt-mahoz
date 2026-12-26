@@ -44,17 +44,18 @@ struct StopLook: Equatable {
     var face: Record?
     var ink = C.foreground
     var turn = Art.turn
+    var grip = Look.dock
 
     static func == (a: StopLook, b: StopLook) -> Bool {
-        a.stop == b.stop && a.name == b.name && a.icon == b.icon && a.tint == b.tint && a.ink == b.ink && a.turn == b.turn && a.face.map { line($0) } == b.face.map { line($0) }
+        a.stop == b.stop && a.name == b.name && a.icon == b.icon && a.tint == b.tint && a.ink == b.ink && a.turn == b.turn && a.grip == b.grip && a.face.map { line($0) } == b.face.map { line($0) }
     }
 
     @MainActor var image: UIImage? {
         guard let face else {
-            let drawn = Art.picture(icon, 24)
+            let drawn = Art.picture(icon, 24 * grip)
             return tint.map { drawn?.withTintColor(UIColor($0), renderingMode: .alwaysOriginal) } ?? drawn
         }
-        let drawn = ImageRenderer(content: Face(face, 24, round: false))
+        let drawn = ImageRenderer(content: Face(face, 24 * grip, round: false))
         drawn.scale = UITraitCollection.current.displayScale
         return drawn.uiImage?.withRenderingMode(.alwaysOriginal)
     }
@@ -475,7 +476,7 @@ struct StopSorting: View {
 }
 
 private struct DockPill: ViewModifier {
-    static let height: CGFloat = 38
+    static let height = TOUCH
     let tag: String
     let label: String
     let tint: Color?
@@ -490,7 +491,7 @@ private struct DockPill: ViewModifier {
 }
 
 struct Dock: View {
-    static let height: CGFloat = 62
+    static var height: CGFloat { (40 + 22 * Look.dock).rounded() }
 
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -526,7 +527,7 @@ struct Dock: View {
 
     private var side: some View {
         let tip = m.addsBot(window) ? tr("bot を追加") : tr("新しいタスク")
-        return Icon(m.sorting ? "check" : "plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
+        return Icon(m.sorting ? "check" : "plus", size: rem(1.4) * Look.dock, tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
             .press(m.sorting ? "dock-done" : "fab", label: m.sorting ? tr("完了") : tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { if !m.sorting { m.layers.tip(tip, $0) } }) {
                 if m.sorting { m.endSorting() } else { m.add(window) }
             }
@@ -575,7 +576,7 @@ private struct StopFace: View {
     var body: some View {
         let _ = signature
         VStack(spacing: 2) {
-            if let face = look.face { Face(face, 22, round: false) } else { Icon(look.icon, size: 22, tint: look.tint ?? color) }
+            if let face = look.face { Face(face, 22 * Look.dock, round: false) } else { Icon(look.icon, size: 22 * Look.dock, tint: look.tint ?? color) }
             Txt(look.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1).padding(.horizontal, 3)
         }
     }

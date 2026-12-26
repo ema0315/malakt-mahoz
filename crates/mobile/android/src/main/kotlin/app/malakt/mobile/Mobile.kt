@@ -59,7 +59,10 @@ private val ASKED = setOf("repeat", "catch")
 class Mobile(app: Application) : AndroidViewModel(app) {
     companion object { private val renewal = Mutex() }
 
-    val prefs = app.getSharedPreferences("profiles", 0).also { Words.load(app) }
+    val prefs = app.getSharedPreferences("profiles", 0).also {
+        Words.load(app)
+        Buttons.load(app)
+    }
     private val files = app.filesDir
     val cache: File = app.cacheDir
     private val resolver = app.contentResolver
@@ -487,6 +490,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             if (hasAlerts) updateAlarms(true)
         }
     }
+
+    fun resize(size: Int) = Buttons.choose(getApplication(), size)
 
     fun refresh() = run {
         call(edit("sweep"), profile)

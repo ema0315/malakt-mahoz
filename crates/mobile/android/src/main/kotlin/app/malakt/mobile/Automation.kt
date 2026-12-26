@@ -310,7 +310,7 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
             }
         }
         if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
-        else Spacer(Modifier.size(rem(1.25f)))
+        else Spacer(Modifier.size(TOUCH))
     }, if (kind == "rule") 0.dp else s(1)) {
         Stack(Modifier.fillMaxWidth()) {
             for (field in row.rows("fields")) key(field.text("id")) { AutoField(m, field, "$kind-${field.text("id")}", kind == "rule") }

@@ -159,8 +159,8 @@ struct HeldFile: View {
             RemoveX(tr("ファイルを外す"), run: drop)
         }
         .padding(.vertical, picture ? s(0.5) : 0)
-        .padding(.leading, picture ? s(0.5) : s(2)).padding(.trailing, s(0.5))
-        .frame(minHeight: s(6))
+        .padding(.leading, picture ? s(0.5) : s(2))
+        .frame(minHeight: TOUCH)
         .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
     }
 }

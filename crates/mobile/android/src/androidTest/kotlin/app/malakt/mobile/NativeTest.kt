@@ -2049,6 +2049,46 @@ open class NativeTest : Screens() {
         on { Words.choose(app, before) }
     }
 
+    @Test fun theSizeOfTheButtonsIsKeptOnThePhone() {
+        on { settings("Display") }
+        val saved = m.base.obj("settings").toString()
+        for (size in listOf(160, 100)) {
+            tap("choice:ButtonSize:$size")
+            on { Buttons.load(app) }
+            assertEquals(size, Buttons.chosen)
+            assertEquals(size / 100f, Look.grip)
+        }
+        assertEquals(saved, m.base.obj("settings").toString())
+        tap("choice:ButtonSize:120")
+        assertFalse(prefs.contains("buttons"))
+    }
+
+    @Test fun theButtonsAreWideEnoughForAFingerInEverySize() {
+        val bot = namedBot()
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to true)
+        on { openChat(bot) }
+        reach("auto")
+        val bars = listOf(
+            listOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定"), listOf("会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"), listOf("ファイルを添付", "送信"),
+        )
+        var small = 0f
+        for (size in listOf(100, 120, 140, 160)) {
+            on { resize(size) }
+            ui.waitForIdle()
+            for (bar in bars) {
+                val nodes = bar.map { ui.onNodeWithTag(it).fetchSemanticsNode() }
+                for ((tag, node) in bar.zip(nodes)) with(ui.density) { assertTrue("$tag at $size: ${node.size}", node.size.width.toDp() >= 47.5.dp && node.size.height.toDp() >= 47.5.dp) }
+                nodes.zipWithNext { left, right -> assertTrue("$bar at $size", left.positionInRoot.x + left.size.width <= right.positionInRoot.x) }
+            }
+            ui.onNodeWithTag("設定").assertIsDisplayed()
+            val orb = ui.onNodeWithTag("送信").fetchSemanticsNode().size.width.toFloat()
+            assertTrue("$small, then $orb at $size", orb >= small)
+            small = orb
+        }
+        tap("配色")
+        await("menu:ダーク")
+    }
+
     @Test fun settingsStartAtTheAskedSection() {
         on { settings("AiModel") }
         await("setting:AiService")

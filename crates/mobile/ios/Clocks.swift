@@ -898,7 +898,7 @@ private struct ClockBar<Tools: View>: View {
             tools
         }
         .padding(.horizontal, s(1))
-        .frame(height: u(30) - 1)
+        .frame(height: TOUCH)
         .bottomLine()
     }
 }
@@ -1032,9 +1032,9 @@ struct TimerPage: View {
 
     private var controls: some View {
         HStack(spacing: s(3)) {
-            ZStack { Btn(icon: "rotate-ccw", fill: .ghost, tip: tr("リセット"), enabled: run != "ready") { send("reset") } }.frame(width: u(40))
+            ZStack { Btn(icon: "rotate-ccw", fill: .ghost, tip: tr("リセット"), enabled: run != "ready") { send("reset") } }.frame(width: reach(rem(2)))
             Toggler(running: clock.running) { send(clock.running ? "hold" : "start") }
-            ZStack { if countdown { Btn(icon: "plus", fill: .ghost, tip: tr("1 分追加")) { send("add") } } }.frame(width: u(40))
+            ZStack { if countdown { Btn(icon: "plus", fill: .ghost, tip: tr("1 分追加")) { send("add") } } }.frame(width: reach(rem(2)))
         }
     }
 

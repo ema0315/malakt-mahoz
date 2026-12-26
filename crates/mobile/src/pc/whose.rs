@@ -20,10 +20,12 @@ const TWINS: [(&str, &str); 7] = [
 
 pub(super) fn row(id: &str) -> Option<Whose> {
     Some(match id {
-        "Version" | "AutoUpdate" | "Language" | "NewWindow" | "Pomodoro" | "Timer"
-        | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import" | "Reminders"
-        | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow" | "LockedNotices"
-        | "Keys" | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
+        "Version" | "AutoUpdate" | "ButtonSize" | "Language" | "NewWindow" | "Pomodoro"
+        | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import"
+        | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow"
+        | "LockedNotices" | "Keys" | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => {
+            Whose::Phone
+        }
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
         | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus" | "TaskPriority"
@@ -188,6 +190,7 @@ mod tests {
         let lock = ["LockOn", "AutoLock", "LockNow", "LockedNotices"];
         let phone_only = [
             "Version",
+            "ButtonSize",
             "Language",
             "Calendar",
             "RemindersApp",

@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -164,6 +165,11 @@ private fun SpotIcon(spot: Spot, size: androidx.compose.ui.unit.Dp) {
     else if (spot.icon.isNotEmpty()) Icon(spot.icon, size = size, tint = spot.tint ?: ink())
 }
 
+private fun Modifier.sparing(room: Dp) = layout { inner, limits ->
+    val shown = inner.measure(limits.copy(maxWidth = maxOf(limits.minWidth, limits.maxWidth - room.roundToPx())))
+    layout(shown.width, shown.height) { shown.place(0, 0) }
+}
+
 @Composable
 private fun HeaderBar(m: Mobile) {
     val window = m.window
@@ -173,10 +179,10 @@ private fun HeaderBar(m: Mobile) {
         Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
             .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds) }) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .height(HEADER).bottomLine().padding(horizontal = s(2)),
+            .height(HEADER).bottomLine().padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.weight(1f), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).padding(end = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
             Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
             if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
             Txt(spot.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
@@ -184,7 +190,7 @@ private fun HeaderBar(m: Mobile) {
         val theme = Look.data.text("theme")
         val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
         val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
-        Line(gap = s(1)) {
+        Line(Modifier.sparing(118.dp).horizontalScroll(rememberScrollState(Int.MAX_VALUE)), 0.dp) {
             Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = tr("配色"), place = { at ->
                 m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)
             }) {}
@@ -192,7 +198,7 @@ private fun HeaderBar(m: Mobile) {
             Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
             Box {
                 Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = tr("通知")) { m.notices() }
-                Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), small = true)
+                Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
             }
             Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル"), place = { m.profileMenu(it) }) {}
             if (m.mirrored) SyncButton(m)
@@ -318,7 +324,7 @@ private fun Tabs(m: Mobile) {
                             ) + (if (window.place.kind in setOf("terminal", "browser") || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
                                 Choice(tr("閉じる"), "x") { m.closeWindow(index) }, Corner.Free)
                         },
-                    ) { m.select(index) }.height(rem(2.2f)).padding(start = s(3), end = s(1)),
+                    ) { m.select(index) }.height(maxOf(rem(2.2f), TOUCH)).padding(start = s(3)),
                     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
                 ) {
                     Ink(color) {
@@ -332,7 +338,7 @@ private fun Tabs(m: Mobile) {
                 }
             }
         }
-        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), tag = "tab-add", modifier = Modifier.padding(horizontal = s(1)), run = { m.pickPane() })
+        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), tag = "tab-add", run = { m.pickPane() })
     }
 }
 
@@ -520,7 +526,7 @@ private fun WindowRow(m: Mobile, window: Window, index: Int) {
             ) {
                 m.window.menu = false
                 m.select(index)
-            }.heightIn(min = 48.dp).padding(start = s(3), end = if (closes) u(36) else s(3)).padding(vertical = s(1)),
+            }.heightIn(min = 48.dp).padding(start = s(3), end = if (closes) TOUCH else s(3)).padding(vertical = s(1)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) {
             Ink(if (on) C.accentText else C.foreground) {
@@ -534,7 +540,7 @@ private fun WindowRow(m: Mobile, window: Window, index: Int) {
                 }
             }
         }
-        if (closes) Box(Modifier.padding(end = u(6))) { RemoveX(tr("{name} を閉じる", "name" to title), "window-close:$index", close) }
+        if (closes) RemoveX(tr("{name} を閉じる", "name" to title), "window-close:$index", close)
     }
 }
 
@@ -623,10 +629,10 @@ private fun TreeRow(
         Row(
             Modifier.fillMaxWidth().keep { bounds = it }
                 .press(tag, base = if (on || naming) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = { menu(bounds) }, run = go)
-                .padding(start = s(3), end = if (naming) s(3) else u(32)).padding(vertical = if (naming) tight else s(2)),
+                .heightIn(min = TOUCH).padding(start = s(3), end = if (naming) s(3) else TOUCH).padding(vertical = if (naming) tight else s(2)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) { Ink(if (on || naming) C.accentText else C.foreground) { content() } }
-        if (!naming) Btn(icon = "ellipsis", modifier = Modifier.padding(end = u(4)), fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), tag = more, place = menu) {}
+        if (!naming) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), tag = more, place = menu) {}
     }
 }
 

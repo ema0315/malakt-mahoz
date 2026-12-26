@@ -678,11 +678,11 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
 @Composable
 private fun Keys(m: Mobile, pane: GridPane, foot: Modifier) = Row(Modifier.fillMaxWidth().background(BAR).then(foot).padding(s(1.5f)).testTag("pc-keys"), Arrangement.spacedBy(s(1))) {
     @Composable fun Cap(tag: String, tip: String, icon: String = "", on: Boolean = false, run: () -> Unit) = Box(
-        Modifier.weight(1f).height(u(30)).press("key:$tag", if (icon.isEmpty()) "" else tip, base = if (on) C.primary else KEY, active = KEY_DOWN, corner = Round.md, run = run),
+        Modifier.weight(1f).height(TOUCH).press("key:$tag", if (icon.isEmpty()) "" else tip, base = if (on) C.primary else KEY, active = KEY_DOWN, corner = Round.md, run = run),
         Alignment.Center,
     ) {
         val color = if (on) C.primaryText else INK
-        if (icon.isEmpty()) Txt(tip, size = Size.XS, color = color, lines = 1) else Icon(icon, size = rem(.875f), tint = color)
+        if (icon.isEmpty()) Txt(tip, size = Size.XS, color = color, lines = 1) else Icon(icon, size = grip(rem(.875f)), tint = color)
     }
     Cap("escape", "Esc") { pane.press("escape") }
     Cap("tab", "Tab") { pane.press("tab") }

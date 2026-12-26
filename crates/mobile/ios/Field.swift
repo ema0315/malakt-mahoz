@@ -171,8 +171,8 @@ private struct FieldFrame: View {
             text(single).padding(.vertical, single || bare ? 0 : s(1.5))
             if clear && !draft.text.isEmpty { RemoveX(tr("{name} を消す", ["name": look.tip])) { change(Draft("")) } }
         }
-        .padding(.horizontal, side)
-        .frame(minHeight: bare ? nil : max(look.least, small ? rem(1.5) : rem(2)), alignment: single ? .center : .top)
+        .padding(.leading, side).padding(.trailing, clear && !draft.text.isEmpty ? 0 : side)
+        .frame(minHeight: bare ? clear ? TOUCH : nil : max(look.least, small ? rem(1.5) : rem(2), clear ? TOUCH : 0), alignment: single ? .center : .top)
         .modifier(Box(bare: bare, lit: lit) { (focus ?? own).request() })
         .opacity(look.enabled ? 1 : 0.5)
     }

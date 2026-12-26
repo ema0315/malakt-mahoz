@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-var BAR: CGFloat { max(44, rem(1.5) + 10) }
+var BAR: CGFloat { max(TOUCH, grip(rem(1.5)) + 10) }
 var HEADER: CGFloat { BAR + 12 }
 
 enum Capped {
     static let buttons: CGFloat = 10
+    static var cells: CGFloat { (BAR - TOUCH) / 2 }
 
     static func words(_ height: CGFloat) -> CGFloat { height * 0.41 }
 }
@@ -431,6 +432,7 @@ enum Big {
         case .m, .l: return 2
         }
     }
+    var margin: CGFloat { max(0, (TOUCH - grip(rem(height))) / 2) }
     var side: CGFloat {
         switch self {
         case .xs: return 0.25
@@ -509,7 +511,6 @@ struct Btn: View {
     private let wide: Bool
     private let whole: Bool
     private let run: (CGRect) -> Void
-    private var reach = EdgeInsets()
     private var held: ((CGRect) -> Void)?
     @State private var down = false
     @State private var anchor = Anchor()
@@ -574,12 +575,6 @@ struct Btn: View {
 
     private var square: Bool { label.isEmpty && !more }
 
-    func reaching(_ room: EdgeInsets) -> Btn {
-        var made = self
-        made.reach = room
-        return made
-    }
-
     func holding(_ show: @escaping (CGRect) -> Void) -> Btn {
         var made = self
         made.held = show
@@ -591,31 +586,26 @@ struct Btn: View {
         let off = !enabled && !busy
         let coat = off ? Coat(resting: fill) : Coat(fill)
         let round = corner ?? Round.md
-        let high = rem(size.height)
+        let high = grip(rem(size.height))
         let framed = fill == .framed || fill == .dangerFramed
         let floats = !glazed && !off && fill != .ghost && !Look.solid
         inside(down ? coat.activeText : off ? coat.text : tint ?? coat.text)
             .padding(.horizontal, square ? 0 : rem(size.side) + (framed ? 1 : 0))
             .padding(.vertical, square ? 0 : whole ? s(1) : (size == .xs ? 1 : 2))
             .frame(minWidth: square ? high : nil, maxWidth: wide ? .infinity : nil, minHeight: high, alignment: start ? .leading : .center)
-            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
             .background(Pressed(down: down, base: floats ? .clear : on && fill == .ghost ? C.secondary : coat.fill, active: coat.active))
             .clipShape(RoundedRectangle(cornerRadius: round, style: .circular))
             .modifier(Afloat(on: floats, corner: round, tint: framed ? nil : coat.fill, line: fill == .framed ? nil : coat.line, frame: coat.line))
             .opacity(busy ? 0.8 : 1)
-            .background {
-                if reach != EdgeInsets() {
-                    Touch(enabled: enabled && !busy, hold: hint, change: { down = $0 }) { _ in run(anchor.rect) }
-                        .padding(EdgeInsets(top: -reach.top, leading: -reach.leading, bottom: -reach.bottom, trailing: -reach.trailing))
-                        .accessibilityHidden(true)
-                }
-            }
+            .allowsHitTesting(false)
+            .frame(minWidth: TOUCH, maxWidth: wide ? .infinity : nil, minHeight: TOUCH)
+            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
             .spoken(tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil) { run(anchor.rect) }
     }
 
     private func inside(_ color: Color) -> some View {
         HStack(spacing: rem(size.gap)) {
-            if busy { Spinner(rem(size.icon), color) } else if !icon.isEmpty { Icon(icon, size: rem(size.icon), tint: color) }
+            if busy { Spinner(grip(rem(size.icon)), color) } else if !icon.isEmpty { Icon(icon, size: grip(rem(size.icon)), tint: color) }
             if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: whole ? nil : 1, leading: 1.25) }
             if start && wide && more { Spacer(minLength: 0) }
             if more { Icon("chevron-down", size: rem(0.75), tint: C.mutedText) }
@@ -1032,7 +1022,7 @@ struct RemoveX: View {
 
     var body: some View {
         let _ = look
-        Icon("x", size: rem(0.75), tint: C.mutedText).frame(width: s(6), height: s(6)).press(tag, label: tip, corner: 99, run: run)
+        Btn(icon: "x", fill: .ghost, size: .xs, tip: tip, tag: tag, corner: 99, tint: C.mutedText, run: run)
     }
 }
 
@@ -1201,11 +1191,15 @@ struct Resting: ViewModifier {
 }
 
 struct Side<Content: View>: View {
+    private let from: UnitPoint?
     private let content: Content
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    init(from: UnitPoint? = nil, @ViewBuilder content: () -> Content) {
+        self.from = from
+        self.content = content()
+    }
 
     var body: some View {
-        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()) }
+        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()).defaultScrollAnchor(from) }
     }
 }
 

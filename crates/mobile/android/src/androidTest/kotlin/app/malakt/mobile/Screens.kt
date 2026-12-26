@@ -69,6 +69,7 @@ abstract class Screens {
             keepNoTaskSnapshots()
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
             if (prefs.contains("language")) runner.runOnMainSync { Words.choose(app, "") }
+            if (prefs.contains("buttons")) runner.runOnMainSync { Buttons.choose(app, Buttons.STANDARD) }
             Main.holdHttp(true)
             Main.offersAi = false
             Look.still = true

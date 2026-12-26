@@ -417,9 +417,9 @@ private fun BoxScope.Toast(notice: Notice, layers: Layers) {
         Txt(notice.text, Modifier.weight(1f, fill = false), color = text)
         notice.undo?.let { undo ->
             Box(
-                Modifier.size(s(7)).press("undo", tr("元に戻す"), active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
+                Modifier.size(reach(s(7))).press("undo", tr("元に戻す"), active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
                 contentAlignment = Alignment.Center,
-            ) { Icon("undo-2", size = rem(1), tint = text) }
+            ) { Icon("undo-2", size = grip(rem(1)), tint = text) }
         }
     }
 }
