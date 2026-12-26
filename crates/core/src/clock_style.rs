@@ -1,4 +1,5 @@
 use crate::{face::Owner, Error, Result, Store};
+use malakt_words::{mark, say};
 use serde::{Deserialize, Serialize};
 
 pub fn plugin_key(text: &str) -> bool {
@@ -22,11 +23,11 @@ pub fn hex(text: &str) -> Option<u32> {
 }
 
 pub const FONTS: [(&str, &str); 5] = [
-    ("mono", "等幅"),
-    ("sans", "ゴシック"),
-    ("serif", "明朝"),
-    ("bold", "太字"),
-    ("light", "細字"),
+    ("mono", mark!("等幅")),
+    ("sans", mark!("ゴシック")),
+    ("serif", mark!("明朝")),
+    ("bold", mark!("太字")),
+    ("light", mark!("細字")),
 ];
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -41,10 +42,10 @@ pub struct Paint {
 impl Paint {
     pub fn apply(&mut self, css: &str) -> Result<()> {
         if css.len() > 2048 {
-            return Err(Error::Invalid("css は 2048 バイトまでです".into()));
+            return Err(Error::Invalid(say!("css は 2048 バイトまでです").into()));
         }
         for line in css.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-            let bad = || Error::Invalid(format!("使えないスタイルです: {line}"));
+            let bad = || Error::Invalid(say!("使えないスタイルです: {line}", line));
             let (key, value) = line.split_once(':').ok_or_else(bad)?;
             let value = value.trim();
             let color = || hex(value).map(Some).ok_or_else(bad);
@@ -106,8 +107,10 @@ impl Style {
                 &mut self.break_sound
             }
             _ => {
-                return Err(Error::Invalid(format!(
-                    "{name} の値を確認してください: {value}"
+                return Err(Error::Invalid(say!(
+                    "{name} の値を確認してください: {value}",
+                    name,
+                    value
                 )))
             }
         };

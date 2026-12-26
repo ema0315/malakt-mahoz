@@ -3,7 +3,7 @@ import Foundation
 enum Rust {
     static func call(_ path: String, _ request: Record) throws -> Record {
         let input = line(request)
-        guard let raw = malakt_call(path, input) else { throw Failure("データを開けません") }
+        guard let raw = malakt_call(path, input) else { throw Failure(tr("データを開けません")) }
         defer { malakt_free(raw) }
         let answer = try parsed(String(cString: raw))
         if answer.has("error") {

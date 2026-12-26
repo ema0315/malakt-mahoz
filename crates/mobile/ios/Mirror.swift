@@ -28,7 +28,7 @@ extension Mobile {
     }
 
     func dropMirror(_ key: String) {
-        layers.confirm("この端末から外す", "「\(profiles[key] ?? "")」をこの端末から外します。PC のデータは残ります。", "外す") { [self] in
+        layers.confirm(tr("この端末から外す"), tr("「{name}」をこの端末から外します。PC のデータは残ります。", ["name": profiles[key] ?? ""]), tr("外す")) { [self] in
             run { [self] in
                 if key == profile { try await goHome() }
                 _ = try await send(distant("forget"), key)
@@ -50,16 +50,16 @@ extension Mobile {
         let state = mirrored ? far.obj("ties").obj(account) : Record()
         let fault = accounts.faults[account] ?? state.text("error")
         let (signal, told): (String, String)
-        if space.flag("orphan") { (signal, told) = ("offline", "連携のアカウントがありません") }
-        else if mirrored && !far.flag("open") { (signal, told) = ("offline", "オフライン") }
-        else if accounts.syncing.contains(account) || state.flag("syncing") { (signal, told) = ("updating", "更新中") }
+        if space.flag("orphan") { (signal, told) = ("offline", tr("連携のアカウントがありません")) }
+        else if mirrored && !far.flag("open") { (signal, told) = ("offline", tr("オフライン")) }
+        else if accounts.syncing.contains(account) || state.flag("syncing") { (signal, told) = ("updating", tr("更新中")) }
         else if !fault.isEmpty { (signal, told) = ("offline", fault) }
-        else { (signal, told) = ("online", "オンライン") }
+        else { (signal, told) = ("online", tr("オンライン")) }
         return Tie(signal: signal, told: "\(space.text("synced")) · \(told)", account: space.flag("orphan") ? "" : account)
     }
 
     func syncSheet(_ key: String) {
-        layers.dialog("デバイス間同期") { [self] layer in MirrorSheet(m: self, key: key) { [self] in layers.close(layer) } }
+        layers.dialog(tr("デバイス間同期")) { [self] layer in MirrorSheet(m: self, key: key) { [self] in layers.close(layer) } }
     }
 }
 
@@ -155,7 +155,7 @@ struct SyncButton: View {
 
     var body: some View {
         let _ = look
-        let told = m.far.text("told").isEmpty ? "オフライン" : m.far.text("told")
+        let told = m.far.text("told").isEmpty ? tr("オフライン") : m.far.text("told")
         ZStack {
             Btn(icon: "", fill: .ghost, size: .s, tip: told, tag: "sync-now") { m.syncNow() }
             SyncMark(signal: m.signal, size: rem(Big.s.icon))
@@ -208,12 +208,12 @@ private struct MirrorSheet: View {
         VStack(alignment: .leading, spacing: s(3)) {
             VStack(alignment: .leading, spacing: s(1)) {
                 HStack(spacing: s(1)) {
-                    Quiet("このスマホでの名前")
+                    Quiet(tr("このスマホでの名前"))
                     Spacer(minLength: 0)
                     if saved {
                         HStack(spacing: s(1)) {
                             Icon("check", size: rem(0.875), tint: C.success)
-                            Quiet("保存済み")
+                            Quiet(tr("保存済み"))
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("mirror-saved")
@@ -221,16 +221,16 @@ private struct MirrorSheet: View {
                     }
                 }
                 .animation(quint(0.2), value: saved)
-                Entry(name, tip: "このスマホでの名前", tag: "mirror-name", enabled: !info.flag("sync"), leave: save) { name = $0 }
+                Entry(name, tip: tr("このスマホでの名前"), tag: "mirror-name", enabled: !info.flag("sync"), leave: save) { name = $0 }
             }
-            Split { Txt("名前を PC と同期") } control: {
-                Toggle(info.flag("sync"), tip: "名前を PC と同期", tag: "mirror-sync") { put(name.isEmpty ? info.text("theirs") : name, $0) }
+            Split { Txt(tr("名前を PC と同期")) } control: {
+                Toggle(info.flag("sync"), tip: tr("名前を PC と同期"), tag: "mirror-sync") { put(name.isEmpty ? info.text("theirs") : name, $0) }
             }
             Rule()
             Split { Txt("PC") } control: { Quiet(info.text("pc"), size: Size.SM, lines: 1).accessibilityIdentifier("mirror-pc") }
-            Split { Txt("権限") } control: { Quiet(info.flag("edit") ? "編集" : "閲覧のみ", size: Size.SM, lines: 1).accessibilityIdentifier("mirror-access") }
+            Split { Txt(tr("権限")) } control: { Quiet(info.flag("edit") ? tr("編集") : tr("閲覧のみ"), size: Size.SM, lines: 1).accessibilityIdentifier("mirror-access") }
             Rule()
-            Plain("この端末から外す", "trash", tag: "mirror-drop") { _ in
+            Plain(tr("この端末から外す"), "trash", tag: "mirror-drop") { _ in
                 close()
                 m.dropMirror(key)
             }

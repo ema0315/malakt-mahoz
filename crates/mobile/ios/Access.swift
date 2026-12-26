@@ -55,8 +55,8 @@ struct AccessKeys: View {
             if let key = keys.first(where: { $0.selfID == access.open }) {
                 KeyDetail(m: m, access: access, told: told, kept: key, rule: false).id(key.selfID)
             } else {
-                KeyList(keys: keys, icon: "key-round", tag: "key", none: "アクセスキーなし", open: access.show) {
-                    Btn("アクセスキーを発行", "plus", tag: "key-add", run: issue)
+                KeyList(keys: keys, icon: "key-round", tag: "key", none: tr("アクセスキーなし"), open: access.show) {
+                    Btn(tr("アクセスキーを発行"), "plus", tag: "key-add", run: issue)
                 }
             }
         }
@@ -85,8 +85,8 @@ struct Keyless: View {
             if let rule = rules.first(where: { $0.selfID == access.open }) {
                 KeyDetail(m: m, access: access, told: told, kept: rule, rule: true).id(rule.selfID)
             } else {
-                KeyList(keys: rules, icon: "plug-zap", tag: "keyless", none: "なし（アクセスキー必須）", open: access.show) {
-                    Btn("キーなしで使える時間を追加", "plus", tag: "keyless-add", whole: true) { m.access("add_rule") { access.show($0.text("made")) } }
+                KeyList(keys: rules, icon: "plug-zap", tag: "keyless", none: tr("なし（アクセスキー必須）"), open: access.show) {
+                    Btn(tr("キーなしで使える時間を追加"), "plus", tag: "keyless-add", whole: true) { m.access("add_rule") { access.show($0.text("made")) } }
                 }
             }
         }
@@ -168,7 +168,7 @@ private struct KeyDetail: View {
         let _ = look
         VStack(alignment: .leading, spacing: s(2)) {
             Btn(
-                rule ? "キーなしの接続" : "アクセスキー", "chevron-left", fill: .ghost, size: .s, tip: "一覧に戻る", tag: rule ? "keyless-back" : "key-back"
+                rule ? tr("キーなしの接続") : tr("アクセスキー"), "chevron-left", fill: .ghost, size: .s, tip: tr("一覧に戻る"), tag: rule ? "keyless-back" : "key-back"
             ) {
                 dismissKeyboard()
                 access.show("")
@@ -176,20 +176,20 @@ private struct KeyDetail: View {
             if let issued = access.issued, issued.id == id { Issued(m: m, secret: issued.secret) { access.issued = nil } }
             VStack(alignment: .leading, spacing: 0) {
                 if !rule {
-                    KeyLine("名前", first: true) { name }
-                    KeyLine("キー") {
+                    KeyLine(tr("名前"), first: true) { name }
+                    KeyLine(tr("キー")) {
                         VStack(alignment: .leading, spacing: s(0.5)) {
                             Txt(key.text("masked"), mono: true, lines: 1)
                             Quiet(key.text("issued"))
                         }
                     }
                 }
-                KeyLine("状態", first: rule) { state }
-                KeyLine("権限") { ability }
-                KeyLine("ロック中") { locked }
-                KeyLine("開始") { starts }
-                KeyLine("期限") { expires }
-                KeyLine("利用時間") { hours }
+                KeyLine(tr("状態"), first: rule) { state }
+                KeyLine(tr("権限")) { ability }
+                KeyLine(tr("ロック中", of: "access")) { locked }
+                KeyLine(tr("開始")) { starts }
+                KeyLine(tr("期限")) { expires }
+                KeyLine(tr("利用時間")) { hours }
             }
             .padding(.horizontal, s(2)).padding(1)
             .overlay(Frame(color: C.border, corner: Round.md))
@@ -206,7 +206,7 @@ private struct KeyDetail: View {
             }
             .padding(.horizontal, s(2))
             .frame(height: u(26))
-            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip("名前を変更", $0) }) {
+            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip(tr("名前を変更"), $0) }) {
                 access.wording = nil
                 access.naming = true
             }
@@ -215,13 +215,13 @@ private struct KeyDetail: View {
 
     private var state: some View {
         let usable = key.flag("usable")
-        return Txt(usable ? key.text("state") : "無効（\(key.text("state"))）", color: usable ? nil : C.danger).accessibilityIdentifier("key-state")
+        return Txt(usable ? key.text("state") : tr("無効（{state}）", ["state": key.text("state")]), color: usable ? nil : C.danger).accessibilityIdentifier("key-state")
     }
 
     private var ability: some View {
         Wrap(gap: s(1.5)) {
             ForEach([false, true], id: \.self) { only in
-                Pill(only ? "読み取りのみ" : "読み書き", key.flag("read_only") == only, tag: "key-read:\(only)") { change("read_only", ["value": String(only)]) }
+                Pill(only ? tr("読み取りのみ") : tr("読み書き"), key.flag("read_only") == only, tag: "key-read:\(only)") { change("read_only", ["value": String(only)]) }
             }
         }
     }
@@ -229,22 +229,22 @@ private struct KeyDetail: View {
     private var locked: some View {
         Wrap(gap: s(1.5)) {
             ForEach([true, false], id: \.self) { on in
-                Pill(on ? "アクセスを許可する" : "アクセスを不可能にする", key.flag("while_locked") == on, tag: "key-locked:\(on)", enabled: !asking) { allow(on) }
+                Pill(on ? tr("アクセスを許可する") : tr("アクセスを不可能にする"), key.flag("while_locked") == on, tag: "key-locked:\(on)", enabled: !asking) { allow(on) }
             }
         }
     }
 
     private var starts: some View {
         Wrap(gap: s(1)) {
-            moment("starts", "expires", rule ? "追加時" : "発行時")
-            if !key.text("starts").isEmpty { Btn("外す", fill: .ghost, size: .s, tag: "key-starts-clear") { change("starts") } }
+            moment("starts", "expires", rule ? tr("追加時") : tr("発行時"))
+            if !key.text("starts").isEmpty { Btn(tr("外す"), fill: .ghost, size: .s, tag: "key-starts-clear") { change("starts") } }
         }
     }
 
     private var expires: some View {
         Wrap(gap: s(1)) {
-            moment("expires", "starts", "なし")
-            Btn("期間", "chevron-down", fill: .ghost, size: .s, tag: "key-presets", place: { at in
+            moment("expires", "starts", tr("なし"))
+            Btn(tr("期間"), "chevron-down", fill: .ghost, size: .s, tag: "key-presets", place: { at in
                 m.layers.menu(at, told.rows("presets").map { preset in Choice(preset.text("name")) { change("expires_in", ["value": preset.selfID]) } })
             })
         }
@@ -285,7 +285,7 @@ private struct KeyDetail: View {
                 VStack(alignment: .leading, spacing: s(1)) {
                     ForEach(Array(days[day].enumerated()), id: \.offset) { slot, range in span(day, slot, range) }
                 }
-            } else { Quiet("なし", size: Size.SM).frame(height: u(28)) }
+            } else { Quiet(tr("なし"), size: Size.SM).frame(height: u(28)) }
         }
     }
 
@@ -293,7 +293,7 @@ private struct KeyDetail: View {
         Wrap(gap: s(1)) {
             clock("from", day, slot, range)
             Txt("〜")
-            if range.int("to") <= range.int("from") { Quiet("翌日", size: Size.SM) }
+            if range.int("to") <= range.int("from") { Quiet(tr("翌日"), size: Size.SM) }
             clock("to", day, slot, range)
         }
     }
@@ -303,7 +303,7 @@ private struct KeyDetail: View {
         let now = range.int(side)
         let place = day.map(String.init) ?? "all"
         let tag = "key-\(side):\(place)\(slot > 0 ? ":\(slot)" : "")"
-        return Plain(told(now), "chevron-down", tag: tag, tip: side == "from" ? "始まりの時刻" : "終わりの時刻") { at in
+        return Plain(told(now), "chevron-down", tag: tag, tip: side == "from" ? tr("始まりの時刻") : tr("終わりの時刻")) { at in
             let times = (range["\(side)s"] as? [NSNumber] ?? []).map(\.intValue)
             m.layers.menu(at, times.map { time in
                 Choice(told(time), "", time == now) {
@@ -316,16 +316,16 @@ private struct KeyDetail: View {
     }
 
     @ViewBuilder private var turns: some View {
-        Plain("ローテート", "refresh-cw", tag: "key-rotate", enabled: !asking) { at in
-            m.layers.menu(at, [Choice("新しいキーを発行する（今のキーは使えなくなります）", whole: true, run: rotate)])
+        Plain(tr("ローテート"), "refresh-cw", tag: "key-rotate", enabled: !asking) { at in
+            m.layers.menu(at, [Choice(tr("新しいキーを発行する（今のキーは使えなくなります）"), whole: true, run: rotate)])
         }
-        Btn("失効させる", "trash", fill: .dangerFramed, size: .s, tag: "key-revoke", place: { at in
-            m.layers.menu(at, [Choice("このキーを失効させる（元に戻せません）", whole: true, run: revoke)])
+        Btn(tr("失効させる"), "trash", fill: .dangerFramed, size: .s, tag: "key-revoke", place: { at in
+            m.layers.menu(at, [Choice(tr("このキーを失効させる（元に戻せません）"), whole: true, run: revoke)])
         })
     }
 
     private var removal: some View {
-        Btn("この決まりを外す", "trash", fill: .dangerFramed, size: .s, tag: "keyless-remove") { m.access("remove_rule", id) { _ in access.show("") } }
+        Btn(tr("この決まりを外す"), "trash", fill: .dangerFramed, size: .s, tag: "keyless-remove") { m.access("remove_rule", id) { _ in access.show("") } }
     }
 
     private func change(_ command: String, _ values: [String: String] = [:], daily each: Bool? = nil) {
@@ -343,15 +343,15 @@ private struct KeyDetail: View {
 
     private func allow(_ on: Bool) {
         guard key.flag("while_locked") != on else { return }
-        owned(on, rule ? "ロック中もキーなしの接続を許可する" : "ロック中もこのアクセスキーを許可する") { change("while_locked", ["value": String(on)]) }
+        owned(on, rule ? tr("ロック中もキーなしの接続を許可する") : tr("ロック中もこのアクセスキーを許可する")) { change("while_locked", ["value": String(on)]) }
     }
 
     private func rotate() {
         let name = key.text("name")
-        owned(key.flag("while_locked"), "ロック中も使えるアクセスキーをローテートする") {
+        owned(key.flag("while_locked"), tr("ロック中も使えるアクセスキーをローテートする")) {
             m.access("rotate", id) { told in
                 access.issued = Fresh(id: told.text("made"), secret: told.text("secret"))
-                m.say("アクセスキー「\(name)」をローテートしました。")
+                m.say(tr("アクセスキー「{name}」をローテートしました。", ["name": name]))
             }
         }
     }
@@ -361,7 +361,7 @@ private struct KeyDetail: View {
         m.access("revoke", id) { _ in
             access.show("")
             access.issued = nil
-            m.say("アクセスキー「\(name)」を失効させました。")
+            m.say(tr("アクセスキー「{name}」を失効させました。", ["name": name]))
         }
     }
 
@@ -386,7 +386,7 @@ private struct KeyName: View {
 
     var body: some View {
         Entry(
-            access.wording ?? name, tip: "アクセスキーの名前", tag: "key-name-input", small: true, focus: focus, all: true,
+            access.wording ?? name, tip: tr("アクセスキーの名前"), tag: "key-name-input", small: true, focus: focus, all: true,
             leave: leave, done: { dismissKeyboard() }
         ) { access.wording = $0 }
             .onAppear { focus.request() }
@@ -433,14 +433,14 @@ private struct Issued: View {
         let _ = look
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Txt("発行したキー（表示は今回のみ）").wide()
-                Btn("隠す", "x", fill: .ghost, size: .s, tag: "key-hide", run: hide)
+                Txt(tr("発行したキー（表示は今回のみ）")).wide()
+                Btn(tr("隠す"), "x", fill: .ghost, size: .s, tag: "key-hide", run: hide)
             }
             Txt(secret, mono: true).textSelection(.enabled).accessibilityIdentifier("key-secret")
             Wrap(gap: s(1.5)) {
-                Plain("キーをコピー", "copy", tag: "key-copy") { _ in m.copy(secret, "アクセスキーをコピーしました。") }
+                Plain(tr("キーをコピー"), "copy", tag: "key-copy") { _ in m.copy(secret, tr("アクセスキーをコピーしました。")) }
                 if !url.isEmpty {
-                    Plain("MCP の設定（JSON）", "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
+                    Plain(tr("MCP の設定（JSON）"), "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret), tr("MCP の設定をコピーしました。")) }
                 }
             }
         }
@@ -485,12 +485,12 @@ struct HttpSetting<Label: View>: View {
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(4)) {
                 label().wide()
-                if running { Plain("停止する", "square", tag: "http-stop", enabled: !busy) { _ in call("stop") } }
-                else { Plain("起動する", "play", tag: "http-start", enabled: ready && !busy) { _ in call("start") } }
+                if running { Plain(tr("停止する"), "square", tag: "http-stop", enabled: !busy) { _ in call("stop") } }
+                else { Plain(tr("起動する"), "play", tag: "http-start", enabled: ready && !busy) { _ in call("start") } }
             }
             HStack(spacing: s(2)) {
                 Circle().fill(running ? C.success : C.mutedText).frame(width: s(2), height: s(2))
-                Txt(running ? "受付中" : "停止中", color: running ? nil : C.mutedText, lines: 1).accessibilityIdentifier("http-state")
+                Txt(running ? tr("受付中") : tr("停止中"), color: running ? nil : C.mutedText, lines: 1).accessibilityIdentifier("http-state")
             }
             if running { address }
             place
@@ -504,9 +504,9 @@ struct HttpSetting<Label: View>: View {
         VStack(alignment: .leading, spacing: s(1)) {
             Txt(url, mono: true).textSelection(.enabled).accessibilityIdentifier("http-url")
             Wrap(gap: s(1)) {
-                Btn("URL をコピー", "copy", fill: .ghost, size: .s, tag: "http-copy") { m.copy(url, "URL をコピーしました。") }
-                Btn("MCP の設定（JSON）", "braces", fill: .ghost, size: .s, tag: "http-config") {
-                    m.copy(clientText(url, "<ACCESS_KEY>"), "MCP の設定をコピーしました。")
+                Btn(tr("URL をコピー"), "copy", fill: .ghost, size: .s, tag: "http-copy") { m.copy(url, tr("URL をコピーしました。")) }
+                Btn(tr("MCP の設定（JSON）"), "braces", fill: .ghost, size: .s, tag: "http-config") {
+                    m.copy(clientText(url, "<ACCESS_KEY>"), tr("MCP の設定をコピーしました。"))
                 }
             }
         }
@@ -514,15 +514,15 @@ struct HttpSetting<Label: View>: View {
 
     private var place: some View {
         Wrap(gap: s(3)) {
-            Quiet("ポート", size: Size.SM).frame(width: u(96), alignment: .leading)
+            Quiet(tr("ポート"), size: Size.SM).frame(width: u(96), alignment: .leading)
             HStack(spacing: s(1.5)) {
-                Pill("自動", !fixed, enabled: !running) { fixed = false }
-                Pill("固定", fixed, enabled: !running) { fixed = true }
+                Pill(tr("自動"), !fixed, enabled: !running) { fixed = false }
+                Pill(tr("固定"), fixed, enabled: !running) { fixed = true }
             }
             if fixed && !running {
-                Entry(port, tip: "ポート", tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
+                Entry(port, tip: tr("ポート"), tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
                     .frame(width: u(120))
-            } else { Quiet(fixed ? port : "\(port)（空きポートを自動で選択）", size: Size.SM) }
+            } else { Quiet(fixed ? port : tr("{port}（空きポートを自動で選択）", ["port": port]), size: Size.SM) }
         }
     }
 

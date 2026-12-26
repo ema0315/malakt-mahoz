@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::HashMap;
 
 use crate::model::{Id, Status, Task, Workspace};
@@ -36,11 +37,11 @@ impl StartBasis {
 
     pub fn label(self) -> &'static str {
         match self {
-            StartBasis::Created => "作った時",
-            StartBasis::Assigned => "担当が付いた時",
-            StartBasis::InProcess => "進行中にした時",
-            StartBasis::StartDate => "開始日",
-            StartBasis::PrOpened => "PR を作った時",
+            StartBasis::Created => say!("作った時"),
+            StartBasis::Assigned => say!("担当が付いた時"),
+            StartBasis::InProcess => say!("進行中にした時"),
+            StartBasis::StartDate => say!("開始日"),
+            StartBasis::PrOpened => say!("PR を作った時"),
         }
     }
 }
@@ -76,10 +77,10 @@ impl EndBasis {
 
     pub fn label(self) -> &'static str {
         match self {
-            EndBasis::Completed => "完了にした時",
-            EndBasis::SelfDone => "自分の分を完了にした時",
-            EndBasis::PrReviewed => "PR の 1 回目のレビュー",
-            EndBasis::PrMerged => "PR をマージした時",
+            EndBasis::Completed => say!("完了にした時"),
+            EndBasis::SelfDone => say!("自分の分を完了にした時"),
+            EndBasis::PrReviewed => say!("PR の 1 回目のレビュー"),
+            EndBasis::PrMerged => say!("PR をマージした時"),
         }
     }
 }
@@ -151,8 +152,9 @@ impl serde::Serialize for Basis {
 impl<'de> serde::Deserialize<'de> for Basis {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let text = String::deserialize(d)?;
-        Basis::parse(&text)
-            .ok_or_else(|| serde::de::Error::custom(format!("所要時間の基準が読めません: {text}")))
+        Basis::parse(&text).ok_or_else(|| {
+            serde::de::Error::custom(say!("所要時間の基準が読めません: {text}", text))
+        })
     }
 }
 
@@ -334,18 +336,19 @@ pub fn short_time(ms: i64) -> String {
 
 pub fn pr_text(task: &Task, name: &dyn Fn(&str) -> String) -> String {
     let Some(url) = pr_url(task) else {
-        return "PR のリンクなし".into();
+        return say!("PR のリンクなし").into();
     };
     let name = name(&url);
     let Some(pr) = task.pr.as_ref().filter(|pr| pr.url == url) else {
-        return format!("{name}　読み込み中");
+        return say!("{name}　読み込み中", name);
     };
     let at = |ms: Option<i64>| ms.map_or_else(|| "—".to_owned(), short_time);
-    format!(
-        "{name}　作成 {}・レビュー {}・マージ {}",
-        at(Some(pr.opened)),
-        at(pr.reviewed),
-        at(pr.merged)
+    say!(
+        "{name}　作成 {opened}・レビュー {reviewed}・マージ {merged}",
+        name,
+        opened = at(Some(pr.opened)),
+        reviewed = at(pr.reviewed),
+        merged = at(pr.merged)
     )
 }
 
@@ -599,23 +602,23 @@ pub struct Charts {
 }
 
 const SPREAD: [(i64, &str); 7] = [
-    (HOUR, "〜1時間"),
-    (4 * HOUR, "〜4時間"),
-    (DAY, "〜1日"),
-    (3 * DAY, "〜3日"),
-    (7 * DAY, "〜1週間"),
-    (30 * DAY, "〜1か月"),
-    (i64::MAX, "1か月〜"),
+    (HOUR, mark!("〜1時間")),
+    (4 * HOUR, mark!("〜4時間")),
+    (DAY, mark!("〜1日")),
+    (3 * DAY, mark!("〜3日")),
+    (7 * DAY, mark!("〜1週間")),
+    (30 * DAY, mark!("〜1か月")),
+    (i64::MAX, mark!("1か月〜")),
 ];
 
 const RATIO: [(i64, &str); 7] = [
-    (50, "〜50%"),
-    (80, "〜80%"),
-    (100, "〜100%"),
-    (125, "〜125%"),
-    (150, "〜150%"),
-    (200, "〜200%"),
-    (i64::MAX, "200%〜"),
+    (50, mark!("〜50%")),
+    (80, mark!("〜80%")),
+    (100, mark!("〜100%")),
+    (125, mark!("〜125%")),
+    (150, mark!("〜150%")),
+    (200, mark!("〜200%")),
+    (i64::MAX, mark!("200%〜")),
 ];
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -666,9 +669,9 @@ impl WeekStart {
 
     pub fn label(self) -> &'static str {
         match self {
-            WeekStart::Rolling => "直近 7 日",
-            WeekStart::Monday => "月曜",
-            WeekStart::Sunday => "日曜",
+            WeekStart::Rolling => say!("直近 7 日"),
+            WeekStart::Monday => say!("月曜"),
+            WeekStart::Sunday => say!("日曜"),
         }
     }
 
@@ -754,7 +757,7 @@ pub fn charts_with(
             n,
             Box::new(move |i| {
                 let d = week.start_of(today, today) - chrono::Days::new(((n - 1 - i) * 7) as u64);
-                format!("{}/{}〜", d.month(), d.day())
+                say!("{m}/{d}〜", m = d.month(), d = d.day())
             }),
         ),
         Step::Month(n) => (
@@ -767,7 +770,7 @@ pub fn charts_with(
                 if d.month() == 1 || i == 0 {
                     format!("{}/{}", d.year(), d.month())
                 } else {
-                    format!("{}月", d.month())
+                    crate::calendar::month_name(d.month()).to_owned()
                 }
             }),
         ),
@@ -803,14 +806,14 @@ pub fn charts_with(
     let mut spread: Vec<Bar> = SPREAD
         .iter()
         .map(|(_, l)| Bar {
-            label: (*l).into(),
+            label: tell(l).into(),
             ..Bar::default()
         })
         .collect();
     let mut ratio: Vec<Bar> = RATIO
         .iter()
         .map(|(_, l)| Bar {
-            label: (*l).into(),
+            label: tell(l).into(),
             ..Bar::default()
         })
         .collect();
@@ -857,11 +860,11 @@ impl Period {
 
     pub fn label(self) -> &'static str {
         match self {
-            Period::Week => "7 日",
-            Period::Month => "30 日",
-            Period::Quarter => "90 日",
-            Period::Year => "1 年",
-            Period::All => "すべて",
+            Period::Week => say!("7 日"),
+            Period::Month => say!("30 日"),
+            Period::Quarter => say!("90 日"),
+            Period::Year => say!("1 年"),
+            Period::All => say!("すべて"),
         }
     }
 
@@ -933,7 +936,12 @@ pub fn report<T: std::borrow::Borrow<Task>>(
         .collect();
     let people = stats_by_person(&items, me, now, since)
         .into_iter()
-        .map(|(id, stats)| (id.map_or_else(|| "担当なし".into(), |id| name(&id)), stats))
+        .map(|(id, stats)| {
+            (
+                id.map_or_else(|| say!("担当なし").into(), |id| name(&id)),
+                stats,
+            )
+        })
         .collect();
     let mut children: Vec<&Workspace> = workspaces
         .iter()
@@ -964,9 +972,9 @@ pub fn report<T: std::borrow::Borrow<Task>>(
     if !groups.is_empty() {
         if let Some(items) = grouped.get(&None) {
             let name = if scope.is_some() {
-                "このワークスペース"
+                say!("このワークスペース")
             } else {
-                "未所属"
+                say!("未所属")
             };
             groups.push((name.to_owned(), stats(items, me, now, since)));
         }

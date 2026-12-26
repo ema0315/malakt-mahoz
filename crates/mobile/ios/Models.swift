@@ -101,7 +101,7 @@ extension Mobile {
     fileprivate func servedByPc(_ key: String) -> Served {
         let mind = minds[key] ?? Mindset()
         let known = !mind.said.isEmpty
-        let row = known ? mind.said.obj("service") : ["id": "", "kind": "pc", "name": mind.fault.isEmpty ? "読み込み中" : "読めません"]
+        let row = known ? mind.said.obj("service") : ["id": "", "kind": "pc", "name": mind.fault.isEmpty ? tr("読み込み中") : tr("読めません")]
         let own = Connection(ON_PC + key, mind.said.text("model"), provider: row.selfID)
         return Served(row: row, own: own, ready: known, model: own.model, effort: mind.said.text("effort"))
     }
@@ -268,22 +268,22 @@ extension Mobile {
     func tuned(_ served: Served) -> String? {
         let depths = depths(served), knobs = knobs(served)
         if depths.isEmpty && knobs.isEmpty { return nil }
-        var parts = depths.isEmpty ? [] : [depths.first { $0.0 == served.effort }?.1 ?? "標準"]
+        var parts = depths.isEmpty ? [] : [depths.first { $0.0 == served.effort }?.1 ?? tr("標準")]
         for knob in knobs {
             let chosen = choice(knob, knob.text("value"))
             let turned = !(knob["usual"] is String) || knob.text("usual") != knob.text("value")
             if knob.flag("switch") ? chosen?.flag("on") == true : turned { parts.append(chosen?.text("name") ?? "") }
         }
         parts.removeAll { $0.isEmpty }
-        return parts.isEmpty ? "標準" : parts.joined(separator: " · ")
+        return parts.isEmpty ? tr("標準") : parts.joined(separator: " · ")
     }
 
-    func tunedTip(_ served: Served) -> String { knobs(served).isEmpty ? "考える深さ" : "モデルの設定" }
+    func tunedTip(_ served: Served) -> String { knobs(served).isEmpty ? tr("考える深さ") : tr("モデルの設定") }
 
     func tuning(_ served: Served, _ seat: Seat) -> [Choice] {
         let depths = depths(served), knobs = knobs(served)
         var items: [Choice] = []
-        if !depths.isEmpty && !knobs.isEmpty { items.append(Choice("考える深さ", kind: "heading")) }
+        if !depths.isEmpty && !knobs.isEmpty { items.append(Choice(tr("考える深さ"), kind: "heading")) }
         for row in depths { items.append(Choice(row.1, "", row.0 == served.effort) { seat.effort(row.0) }) }
         for knob in knobs where !knob.flag("switch") {
             if !items.isEmpty { items.append(Choice(kind: "line")) }
@@ -319,13 +319,13 @@ extension Mobile {
 
     func modelName(_ config: Connection, _ model: String) -> String {
         if let mind = mind(config), model == mind.said.text("model") {
-            return mind.said.isEmpty ? mind.fault.isEmpty ? "読み込み中" : "読めません" : mind.said.text("modelName")
+            return mind.said.isEmpty ? mind.fault.isEmpty ? tr("読み込み中") : tr("読めません") : mind.said.text("modelName")
         }
         switch model {
-        case "": return "未選択"
+        case "": return tr("未選択")
         case "default":
             let current = listed(config)?.current ?? ""
-            return current.isEmpty || current == "default" ? "標準のモデル" : modelName(config, current)
+            return current.isEmpty || current == "default" ? tr("標準のモデル") : modelName(config, current)
         default: return models(config).first { $0.selfID == model }?.text("name") ?? model
         }
     }

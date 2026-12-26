@@ -137,8 +137,8 @@ struct Composer<First: View>: View {
         VStack(alignment: .leading, spacing: s(2)) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .bottom, spacing: s(1)) {
-                    Sheeted(name: "書く", on: !preview, line: lit ? C.ring : strong) { preview = false }
-                    Sheeted(name: "プレビュー", on: preview, line: strong) { preview = true }
+                    Sheeted(name: tr("書く"), on: !preview, line: lit ? C.ring : strong) { preview = false }
+                    Sheeted(name: tr("プレビュー"), on: preview, line: strong) { preview = true }
                 }
                 .zIndex(1)
                 if preview { shown } else { written(lit ? C.ring : strong) }
@@ -146,7 +146,7 @@ struct Composer<First: View>: View {
             if !preview { Mentions(field: now, people: mentions, pick: put) }
             Wrap {
                 first
-                if !task.isEmpty { Btn("ファイルを添付", "paperclip", size: .xs, run: attach) }
+                if !task.isEmpty { Btn(tr("ファイルを添付"), "paperclip", size: .xs, run: attach) }
             }
         }
         .wide()
@@ -169,7 +169,7 @@ struct Composer<First: View>: View {
 
     private var shown: some View {
         ZStack(alignment: .topLeading) {
-            if now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Quiet("プレビューするものがありません", size: Size.SM) } else {
+            if now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Quiet(tr("プレビューするものがありません"), size: Size.SM) } else {
                 Reading(m, screen("prose", ["text": now.text])) { Prose(m, $0.rows("blocks")) }
             }
         }

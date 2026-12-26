@@ -17,12 +17,14 @@ import SwiftUI
 
     var conflicts: [Int] { changes.indices.filter { changes[$0].flag("conflict") } }
 
+    var told: String { ["listening": tr("接続を待っています"), "opening": tr("接続しています"), "approving": tr("相手の承認を待っています")][phase] ?? "" }
+
     func listen() {
         m.run { [self] in
             let turn = session
             let found = try await m.send(pair("addresses")).strings("addresses")
             guard turn == session else { return }
-            guard let first = found.first else { throw Failure("Wi-Fi または有線 LAN に接続していません") }
+            guard let first = found.first else { throw Failure(tr("Wi-Fi または有線 LAN に接続していません")) }
             if found.count == 1 { try await connect("\(first):0", true) } else { addresses = found }
         }
     }
@@ -33,7 +35,7 @@ import SwiftUI
         session += 1
         let turn = session
         addresses = []
-        phase = listen ? "接続を待っています" : "接続しています"
+        phase = listen ? "listening" : "opening"
         let info: Record
         do { info = try await m.send(pair("start", ["selection": part, "address": host, "listen": listen])) } catch {
             if turn == session { cancel() }
@@ -49,11 +51,11 @@ import SwiftUI
                     guard turn == session else { break }
                     if event.has("code") {
                         code = event.text("code")
-                        phase = "照合コードの確認"
+                        phase = "compare"
                     }
                     if event.has("changes") {
                         changes = event.rows("changes")
-                        phase = "受信内容の確認"
+                        phase = "check"
                         break
                     }
                 }
@@ -69,7 +71,7 @@ import SwiftUI
         m.run { [self] in
             let turn = session
             _ = try await m.send(pair("approve", ["code": code]))
-            if turn == session && phase == "照合コードの確認" { phase = "相手の承認を待っています" }
+            if turn == session && phase == "compare" { phase = "approving" }
         }
     }
 
@@ -82,7 +84,7 @@ import SwiftUI
             guard turn == session else { return }
             cancel()
             try await m.load()
-            m.say("同期しました")
+            m.say(tr("同期しました"))
         }
     }
 
