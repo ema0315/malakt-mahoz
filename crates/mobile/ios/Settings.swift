@@ -162,8 +162,9 @@ private struct SettingsFrame: View {
 
 private struct Landing: View {
     @ObservedObject var here: Here
+    let aimed: Bool
 
-    var body: some View { Color.clear.modifier(Awaited(ready: here.landed)) }
+    var body: some View { Color.clear.modifier(Awaited(ready: !aimed || here.landed)) }
 }
 
 private final class Spots {
@@ -195,7 +196,7 @@ private struct SettingsBody: View {
         let pages = m.pagesOf(shown, seat, caught)
         let rail = all.rows("pages").map { ["id": $0.selfID, "name": $0.text("name"), "icon": $0.text("icon")] as Record }
         let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find] as Record)
-        SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, about: about, close: close, find: $find, aimed: aimed).equatable()
+        SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, about: about, close: close, find: $find, targeted: !aimed.isEmpty, aimed: aimed).equatable()
             .animation(quint(0.2), value: m.stance(seat))
     }
 }
@@ -209,6 +210,7 @@ private struct SettingsList: View {
     let about: String
     let close: () -> Void
     @Binding var find: String
+    let targeted: Bool
     @State var aimed: String
     @State private var here = Here()
     @State private var spots = Spots()
@@ -233,7 +235,7 @@ private struct SettingsList: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .leftLine()
                 }
-                .background(Landing(here: here))
+                .background(Landing(here: here, aimed: targeted))
                 .task(id: slots.count) { aim(reader, slots, room.size.height) }
             }
         }

@@ -256,6 +256,12 @@ final class FingerTest: XCTestCase {
             move()
             let bars = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Vertical scroll bar'")).allElementsBoundByIndex
             say("settings \(thing("dialog-title").exists ? "open" : "closed"), bars \(bars.map { "\($0.value ?? "")" }), \(reach())")
+            if thing("setting:Themes").exists, thing("setting:Themes").frame.minY > 300 {
+                for side in [0.3, 0.9] {
+                    drag(CGVector(dx: side, dy: 0.6), CGVector(dx: side, dy: 0.3))
+                    say("settings dragged at \(side), \(reach())")
+                }
+            }
         }
         touch("page-nav:Ai")
         touch("key")

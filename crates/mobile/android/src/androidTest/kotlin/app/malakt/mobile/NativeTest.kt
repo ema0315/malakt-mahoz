@@ -3560,6 +3560,7 @@ open class NativeTest : Screens() {
         on { window.go(Place("list", "all")) }
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         await("fab")
+        until { "w8dk3r" in ask(screen("list", "scope" to "all")).toString() }
         stage("off")
         until { state("オフライン") }
         until { !m.edits && !shown("fab") }
