@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use malakt_core::remind::{Link, Outcome, Snapshot};
-use malakt_core::Status;
 pub use malakt_reminders::Target;
 
 use crate::db::{self, Db};
@@ -265,7 +264,7 @@ impl Mirror {
         cx: &mut Context<Self>,
     ) {
         self.running = false;
-        let outcome = match result {
+        let mut outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.stopped = true;
@@ -285,27 +284,14 @@ impl Mirror {
         let mut errors = outcome.errors.clone();
         let changed = self.db.update(cx, |db, cx| {
             let store = &mut db.store;
+            let (changed, unsaved) = store.take_reminder_turns(&mut outcome);
+            errors.extend(unsaved);
             match store.reminder_links() {
                 Ok(links) if links == outcome.links => {}
                 _ => {
                     if let Err(error) = store.replace_reminder_links(&outcome.links) {
                         errors.push(say!("連携の控えを保存できませんでした。{error}", error));
                     }
-                }
-            }
-            let turns = outcome
-                .completed
-                .iter()
-                .map(|id| (id, Status::Completed))
-                .chain(outcome.reopened.iter().map(|id| (id, Status::NeedsAction)));
-            let mut changed = false;
-            for (id, status) in turns {
-                match store.acting(malakt_core::Actor::Reminders, |s| {
-                    s.set_task_status(id, status)
-                }) {
-                    Ok(_) => changed = true,
-                    Err(malakt_core::Error::NotFound(_)) => {}
-                    Err(error) => errors.push(error.to_string()),
                 }
             }
             if changed {
