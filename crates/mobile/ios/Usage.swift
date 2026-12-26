@@ -86,8 +86,8 @@ struct Meter: View {
             }
         }
         .padding(.horizontal, Capped.words(u(28)))
-        .frame(height: u(28))
-        .press("usage", label: shown.text("label"), active: C.pressed, corner: u(14)) { rect in
+        .frame(height: TOUCH)
+        .press("usage", label: shown.text("label"), active: C.pressed, corner: TOUCH / 2) { rect in
             usage.look("open")
             m.layers.popup(rect, .bottomLeft) { _ in UsagePanel(m: m, usage: usage) }
         }

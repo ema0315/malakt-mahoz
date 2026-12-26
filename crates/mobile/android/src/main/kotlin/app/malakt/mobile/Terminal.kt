@@ -347,10 +347,10 @@ fun TerminalPage(m: Mobile, window: Window) {
     val scroll = rememberScrollState()
     LoadPcs(m)
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-page")) {
-        Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
+        Line(Modifier.fillMaxWidth().height(TOUCH + 4.dp).bottomLine().padding(horizontal = s(2)), 0.dp) {
             Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
                 StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
-                Box(Modifier.height(u(26)), Alignment.Center) {
+                Box(Modifier.height(TOUCH), Alignment.Center) {
                     Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
                         if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
                     }) {}
@@ -478,11 +478,11 @@ private fun PaneTab(m: Mobile, terminal: Terminal, pane: Pane, index: Int) {
     val corner = u(7)
     val lit = many && on
     Line(
-        Modifier.height(if (many) u(26) else u(30) - 1.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
+        Modifier.height(if (many) TOUCH else TOUCH + 3.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
             .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
             .keep { bounds = it }.semantics { selected = on }.press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed, hold = { m.layers.menu(bounds, terminal.strip.choices(m, pane.id), Corner.Free) }) { terminal.select(index) }
             .then(if (lit) Modifier.sheetMark(C.primary) else Modifier)
-            .padding(start = if (many) s(2) else s(1), end = s(1)),
+            .padding(start = if (many) s(2) else s(1), end = if (many) 0.dp else s(1)),
         s(1),
     ) {
         if (pane.busy) Spinner(s(3.5f)) else Icon(pane.icon, size = s(3.5f), tint = tint)

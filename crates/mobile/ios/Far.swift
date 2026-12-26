@@ -835,9 +835,9 @@ private struct FarKeys: View {
 
     private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, run: @escaping () -> Void) -> some View {
         let color = on ? C.primaryText : inkColor
-        return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: rem(0.875), tint: color) } }
+        return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: grip(rem(0.875)), tint: color) } }
             .frame(maxWidth: .infinity)
-            .frame(height: u(30))
+            .frame(height: TOUCH)
             .press("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, corner: Round.md, run: run)
     }
 }

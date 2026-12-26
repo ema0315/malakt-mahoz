@@ -181,7 +181,9 @@ enum Look {
     static var wide: CGFloat = 390
     static var tall: CGFloat = 844
     static var foot: CGFloat = 34
+    private(set) static var grip = CGFloat(Buttons.chosen) / 100
 
+    static var dock: CGFloat { min(grip, 1.25) }
     static var colors: Palette { solid ? (dark ? nightSolid : lightSolid) : dark ? night : light }
     static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * system }
     static var floating: Bool { data.flag("floating") }
@@ -194,7 +196,12 @@ enum Look {
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
-    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot).\(Art.turn)" }
+    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot).\(grip).\(Art.turn)" }
+
+    static func resize(_ size: Int) {
+        Buttons.keep(size)
+        grip = CGFloat(Buttons.chosen) / 100
+    }
 
     static func read(_ next: Record) {
         mark = next.filter { marks.contains($0.key) }
@@ -257,6 +264,28 @@ enum Fonts {
         return [stock] + (others + [stockMono]).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 }
+
+enum Buttons {
+    static let key = "buttons"
+    static let standard = 120
+    static let sizes = [100, 120, 140, 160]
+    static var chosen: Int {
+        let kept = UserDefaults.standard.integer(forKey: key)
+        return sizes.contains(kept) ? kept : standard
+    }
+    static var choices: [Record] {
+        let names = [tr("小", of: "button-size"), tr("標準"), tr("大", of: "button-size"), tr("特大", of: "button-size")]
+        return zip(sizes, names).map { ["id": String($0), "name": $1] }
+    }
+
+    static func keep(_ size: Int) {
+        if size == standard { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(size, forKey: key) }
+    }
+}
+
+let TOUCH: CGFloat = 44
+func grip(_ value: CGFloat) -> CGFloat { value * Look.grip }
+func reach(_ value: CGFloat) -> CGFloat { max(TOUCH, grip(value)) }
 
 var C: Palette { Look.colors }
 func rem(_ value: CGFloat) -> CGFloat { value * Look.rem }

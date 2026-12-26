@@ -187,7 +187,7 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
     val fault = (accounts.faults[id] ?: state.text("error").ifEmpty { null }).takeIf { !runs }
     val at = account.rows("calendars").filter { !it.isNull("synced") }.maxOfOrNull { it.optLong("synced") }
     Stack(Modifier.fillMaxWidth(), 0.dp) {
-        Line(Modifier.fillMaxWidth().height(u(32))) {
+        Line(Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
             Icon(services.firstOrNull { it.name == account.text("service") }?.icon ?: "server", size = s(4), tint = C.mutedText)
             Txt(name, Modifier.weight(1f), Size.BASE, lines = 1)
             if (fault != null) {

@@ -101,7 +101,7 @@ fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>, seat: Str
 
 @Composable
 fun HeldFile(m: Mobile, talk: Talk, file: Held, drop: () -> Unit) = Line(
-    Modifier.clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(if (file.part?.optBoolean("image") == true) .5f else 2f), end = s(.5f)).heightIn(min = s(6)), s(1),
+    Modifier.clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(if (file.part?.optBoolean("image") == true) .5f else 2f)).heightIn(min = TOUCH), s(1),
 ) {
     val part = file.part
     if (part == null) Spinner(rem(.75f)) else if (part.optBoolean("image")) SentFile(m, talk, null, part, u(44)) else Icon(part.text("icon"), size = s(3))
