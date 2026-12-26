@@ -240,9 +240,11 @@ final class FingerTest: XCTestCase {
 
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
-        up()
-        up()
-        down()
+        for move in [up, up, down] {
+            move()
+            let bars = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Vertical scroll bar'")).allElementsBoundByIndex
+            say("settings \(thing("dialog-title").exists ? "open" : "closed"), bars \(bars.map { "\($0.value ?? "")" })")
+        }
         touch("page-nav:Ai")
         touch("key")
         wait("keyboard in the settings") { keyboard.exists }

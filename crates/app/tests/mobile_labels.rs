@@ -294,7 +294,7 @@ fn phones() -> [(&'static str, BTreeSet<String>); 2] {
 fn desktop() -> BTreeSet<String> {
     let control = |call: &str| CONTROLS.contains(&call) || call.ends_with("::Tooltip::new");
     let all = said("app/src", "rs").into_iter();
-    all.filter(|(text, call)| control(call))
+    all.filter(|(_, call)| control(call))
         .map(|(text, _)| with_unnamed_blanks(&text))
         .collect()
 }

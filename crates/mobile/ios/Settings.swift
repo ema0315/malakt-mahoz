@@ -172,6 +172,8 @@ private final class Spots {
     var goal = ""
     var until = Date.distantPast
     var whole = CGRect.zero
+    var seen = ""
+    var seenTop: CGFloat = 0
     var tries = 0
     var watching = false
 
@@ -276,8 +278,12 @@ private struct SettingsList: View {
         spots.pages[slot.id] = slot.page
         guard let last = slots.last else { return }
         if !spots.goal.isEmpty { reach(reader, last, high) }
-        let ended = (spots.rects[last.id]?.maxY ?? .infinity) <= high - rem(2)
         let top = spots.rects.filter { $0.value.maxY > 8 }.min { $0.value.minY < $1.value.minY }
+        if let top, top.value.minY < high {
+            spots.seen = top.key
+            spots.seenTop = spots.whole.minY
+        }
+        let ended = (spots.rects[last.id]?.maxY ?? .infinity) <= high - rem(2)
         let next = ended ? last.page : top.flatMap { spots.pages[$0.key] } ?? 0
         if next != here.page { here.page = next }
     }
@@ -318,7 +324,7 @@ private struct SettingsList: View {
             spots.tries += 1
             guard spots.tries > 1 else { return watch(reader, slots, high) }
             let part = spots.whole.height > 0 ? min(max(-spots.whole.minY / spots.whole.height, 0), 1) : 0
-            let near = goal.isEmpty ? slots[min(Int(part * CGFloat(slots.count)), slots.count - 1)].id : goal
+            let near = goal.isEmpty ? slots[place(part, slots)].id : goal
             if spots.tries % 3 == 0 {
                 reader.scrollTo(slots[0].id, anchor: .top)
                 if !goal.isEmpty {
@@ -329,6 +335,12 @@ private struct SettingsList: View {
             DispatchQueue.main.async { reader.scrollTo(near, anchor: .top) }
             watch(reader, slots, high)
         }
+    }
+
+    private func place(_ part: CGFloat, _ slots: [Slot]) -> Int {
+        let guess = min(Int(part * CGFloat(slots.count)), slots.count - 1)
+        guard let seen = slots.firstIndex(where: { $0.id == spots.seen }) else { return guess }
+        return spots.whole.minY <= spots.seenTop ? max(guess, seen) : min(guess, seen)
     }
 
     private func aim(_ reader: ScrollViewProxy, _ slots: [Slot], _ high: CGFloat) {
