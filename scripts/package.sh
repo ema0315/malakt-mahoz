@@ -26,7 +26,8 @@ case "$name" in
     cp "$binary" "$app/MacOS/malakt-mahoz"
     cp "$terminal" "$app/MacOS/malakt"
     cp "$assets/icon/icon.icns" "$app/Resources/icon.icns"
-    sed "s/@VERSION@/$version/g" "$root/packaging/Info.plist" > "$app/Info.plist"
+    minimum=$(sed -n "s/^$name //p" "$root/packaging/minimum-os")
+    sed "s/@VERSION@/$version/g; s/@MINIMUM@/${minimum:?}/" "$root/packaging/Info.plist" > "$app/Info.plist"
     if command -v codesign >/dev/null; then
       codesign --force --deep --sign - "$out/Malakt Mahoz.app"
     fi

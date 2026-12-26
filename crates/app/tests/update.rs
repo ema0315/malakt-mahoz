@@ -39,6 +39,7 @@ fn connecting_checks_the_releases_for_a_newer_version(cx: &mut TestAppContext) {
     let source = Source {
         latest: format!("{base}/latest"),
         downloads: format!("{base}/download/"),
+        os: None,
     };
     cx.update(|cx| {
         connect(
