@@ -65,7 +65,7 @@ enum Glide {
 
     func pin(_ on: Bool) { pinned = on }
 
-    var holding: Bool { page.map { pinned && held == nil && (snapped || left($0) <= rem(8)) } ?? false }
+    var holding: Bool { pinned && held == nil }
 
     var unmoved: Bool { page.map { $0.contentOffset.y <= 1 - $0.adjustedContentInset.top } ?? false }
 
@@ -104,7 +104,10 @@ enum Glide {
             }
         }
         sizes = found.observe(\.contentSize) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.returnToEnd() }
+            MainActor.assumeIsolated {
+                self?.returnToEnd()
+                self?.resized()
+            }
         }
     }
 
@@ -127,6 +130,17 @@ enum Glide {
 
     private func left(_ page: UIScrollView) -> CGFloat {
         page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height - page.contentOffset.y
+    }
+
+    private func resized() {
+        guard holding, let page, !page.isTracking, left(page) > s(6) else { return }
+        if link == nil, left(page) > page.bounds.height {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.holding, self.link == nil, let page = self.page, !page.isTracking, self.left(page) > page.bounds.height else { return }
+                self.put(page, self.end(page))
+            }
+        }
+        moved()
     }
 
     private func returnToEnd() {
@@ -154,6 +168,7 @@ enum Glide {
             lifts += 1
             snapped = false
             lifted = Date()
+            if left(page) > rem(8) { pinned = false }
             halt()
         }
         last = page.contentOffset
@@ -255,7 +270,6 @@ enum Glide {
             return
         }
         snapped = false
-        if next { pinned = false }
         if away != next { away = next }
         guard next else {
             held = nil
