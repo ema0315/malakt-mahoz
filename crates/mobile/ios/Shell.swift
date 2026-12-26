@@ -638,17 +638,17 @@ private struct MenuPage: View {
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(1)) {
                 AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
-                Heading(name: tr("ウィンドウ"), icon: "app-window")
+                Heading(name: tr("ウィンドウ", of: "page"), icon: "app-window")
                 ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, item in WindowRow(m: m, window: item, index: index) }
                 NavLink(tr("新しいウィンドウ"), "plus", tag: "window-new", hold: pinning(.opener)) { m.pickPane() }
                 Rectangle().fill(C.border).frame(height: 1).padding(.horizontal, s(3)).padding(.vertical, s(1))
                 NavLink(tr("ホーム"), "house", place.kind == "home", hold: pinning(.place(Place()))) { window.go(Place()) }
                 NavLink(tr("通知"), "bell", count: m.shell.int("unread"), hold: pinning(.notices)) { m.notices() }
-                NavLink(tr("アーティファクト"), "panels-top-left", hold: pinning(.artifacts)) { m.artifacts() }
+                NavLink(tr("アーティファクト", of: "page"), "panels-top-left", hold: pinning(.artifacts)) { m.artifacts() }
                 if !m.drafts.left.isEmpty { NavLink(tr("書きかけ"), "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
                 NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
                 NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
-                Heading(name: tr("ワークスペース"), icon: "layers", add: tr("ワークスペースを追加"), run: { m.act("new_workspace") { m.naming = $0.selfID } })
+                Heading(name: tr("ワークスペース", of: "page"), icon: "layers", add: tr("ワークスペースを追加"), run: { m.act("new_workspace") { m.naming = $0.selfID } })
                 if !spaces.isEmpty {
                     branch { ForEach(spaces.prefix(first), id: \.selfID) { space in
                         SpaceRow(m: m, window: window, space: space, on: place == Place("list", space.selfID), folded: window.folded.contains(space.selfID))

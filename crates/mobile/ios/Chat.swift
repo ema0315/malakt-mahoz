@@ -1525,7 +1525,7 @@ private struct Caret: View {
 
     var body: some View {
         let _ = look
-        Limit(max: 220) {
+        Limit(max: 260) {
             HStack(spacing: s(1)) {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
                 if let mark { Mark(mark, named: Mark.roomy).accessibilityHidden(true) }

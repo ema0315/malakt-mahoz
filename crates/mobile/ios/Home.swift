@@ -18,7 +18,7 @@ struct HomePage: View {
                         .press("due-mine", corner: Round.md, on: window.mine) { window.mine.toggle() }
                     }
                     due(home)
-                    Txt(tr("ワークスペース"), size: Size.LG, bold: true).padding(.top, s(6))
+                    Txt(tr("ワークスペース", of: "page"), size: Size.LG, bold: true).padding(.top, s(6))
                     ForEach(home.rows("spaces"), id: \.selfID) { space in
                         SpaceCard(space: space) { window.go(Place("list", space.selfID)) }
                     }
@@ -59,7 +59,7 @@ private struct DueRow: View {
                 Txt(due.text("text"), color: C.tone(due.text("tone")), lines: 1)
             }
             .wide()
-            StatusBadge(task.obj("status"), width: u(76))
+            StatusBadge(task.obj("status"), width: u(Words.lang == "ja" ? 76 : 96))
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(1))
         .frame(minHeight: line ? ROW - 1 : ROW)
