@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 use crate::shell::Spec;
@@ -18,13 +19,13 @@ pub const AUTH_ERRORS: &[&str] = &[
 
 pub fn refusal(code: &str) -> &'static str {
     match code {
-        code if AUTH_ERRORS.contains(&code) => "Slack にサインインし直してください",
-        "channel_not_found" => "Slack のチャンネルが見つかりません",
-        "not_in_channel" => "Slack のチャンネルに参加していません",
-        "missing_scope" => "Slack のトークンにメッセージを読む権限がありません",
-        "ratelimited" => "Slack の読み取りが多すぎて断られました",
-        "thread_not_found" | "message_not_found" => "Slack のメッセージが見つかりません",
-        _ => "Slack が読み取りを断りました",
+        code if AUTH_ERRORS.contains(&code) => say!("Slack にサインインし直してください"),
+        "channel_not_found" => say!("Slack のチャンネルが見つかりません"),
+        "not_in_channel" => say!("Slack のチャンネルに参加していません"),
+        "missing_scope" => say!("Slack のトークンにメッセージを読む権限がありません"),
+        "ratelimited" => say!("Slack の読み取りが多すぎて断られました"),
+        "thread_not_found" | "message_not_found" => say!("Slack のメッセージが見つかりません"),
+        _ => say!("Slack が読み取りを断りました"),
     }
 }
 
@@ -66,18 +67,18 @@ impl Link {
     ) -> Result<String, String> {
         let json = match (output.find('{'), output.rfind('}')) {
             (Some(start), Some(end)) if start < end => &output[start..=end],
-            _ => return Err("Slack CLI の出力を読めませんでした".into()),
+            _ => return Err(say!("Slack CLI の出力を読めませんでした").into()),
         };
         let value: Value = serde_json::from_str(json)
-            .map_err(|_| "Slack CLI の出力を読めませんでした".to_owned())?;
+            .map_err(|_| say!("Slack CLI の出力を読めませんでした").to_owned())?;
         if value.get("ok").and_then(Value::as_bool) != Some(true) {
             let reason = value
                 .get("error")
                 .and_then(Value::as_str)
-                .unwrap_or("理由なし");
+                .unwrap_or(say!("理由なし"));
             return Err(crate::fault(
                 refusal(reason),
-                format!("Slack が断りました: {reason}"),
+                say!("Slack が断りました: {reason}", reason),
             ));
         }
         let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -128,7 +129,7 @@ impl Link {
         }
         let out = out.trim_end().to_owned();
         if out.is_empty() {
-            return Err("Slack のメッセージが空でした".into());
+            return Err(say!("Slack のメッセージが空でした").into());
         }
         Ok(out)
     }
@@ -293,37 +294,41 @@ impl Api {
             match crate::shell::run(&spec) {
                 Ok((Some(0), stdout, _)) => return Ok(stdout),
                 Ok((Some(127), _, _)) => {
-                    return Err("Slack CLI（slack-cli）が見つかりませんでした".into())
+                    return Err(say!("Slack CLI（slack-cli）が見つかりませんでした").into())
                 }
                 Ok((code, stdout, all)) => {
                     if stdout.contains("\"ok\"") {
                         return Ok(stdout);
                     }
-                    return Err(format!(
-                        "Slack CLI が失敗しました（終了コード {}）: {}",
-                        code.map_or("なし".to_owned(), |c| c.to_string()),
-                        all.trim().chars().take(1000).collect::<String>()
+                    return Err(say!(
+                        "Slack CLI が失敗しました（終了コード {code}）: {output}",
+                        code = code.map_or(say!("なし").to_owned(), |c| c.to_string()),
+                        output = all.trim().chars().take(1000).collect::<String>()
                     ));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(format!("Slack CLI を起動できませんでした: {e}")),
+                Err(e) => return Err(say!("Slack CLI を起動できませんでした: {e}", e)),
             }
         }
-        Err("Slack CLI（slack-cli）が見つかりませんでした".into())
+        Err(say!("Slack CLI（slack-cli）が見つかりませんでした").into())
     }
 }
 
 pub fn import_reminders() -> Result<malakt_core::intake::Batch, String> {
     use malakt_core::intake::slack;
-    let api = Api::new("reminders.list", &[]).ok_or("呼び出しを作れませんでした")?;
+    let api = Api::new("reminders.list", &[]).ok_or(say!("呼び出しを作れませんでした"))?;
     let value = slack::json_of(&api.call()?).map_err(|e| e.to_string())?;
     Ok(slack::reminders(&value))
 }
 
 pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
     use malakt_core::intake::slack;
-    let (id, host) = slack::list_target(target)
-        .ok_or_else(|| format!("「{}」は Slack リストの URL ではありません", target.trim()))?;
+    let (id, host) = slack::list_target(target).ok_or_else(|| {
+        say!(
+            "「{target}」は Slack リストの URL ではありません",
+            target = target.trim()
+        )
+    })?;
     let mut items: Vec<serde_json::Value> = Vec::new();
     let mut first: Option<serde_json::Value> = None;
     let mut cursor = String::new();
@@ -336,7 +341,8 @@ pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
         if !cursor.is_empty() {
             params.push(("cursor", cursor.as_str()));
         }
-        let api = Api::new("slackLists.items.list", &params).ok_or("呼び出しを作れませんでした")?;
+        let api =
+            Api::new("slackLists.items.list", &params).ok_or(say!("呼び出しを作れませんでした"))?;
         let value = slack::json_of(&api.call()?).map_err(|e| e.to_string())?;
         if let Some(list) = value.get("items").and_then(serde_json::Value::as_array) {
             items.extend(list.iter().cloned());
@@ -353,15 +359,13 @@ pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
             break;
         }
     }
-    let mut all = first.ok_or("Slack リストを読めませんでした")?;
+    let mut all = first.ok_or(say!("Slack リストを読めませんでした"))?;
     all["items"] = serde_json::Value::Array(items);
     let mut names = std::collections::HashMap::new();
     let mut missing = Vec::new();
     for user in slack::list_users(&all) {
         let name = Api::new("users.info", &[("user", user.as_str())])
-            .ok_or_else(|| format!("ユーザー {user}"))
-            .and_then(|api| api.call())
-            .ok()
+            .and_then(|api| api.call().ok())
             .and_then(|out| slack::json_of(&out).ok())
             .and_then(|v| slack::user_name(&v));
         match name {
@@ -372,10 +376,7 @@ pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
         }
     }
     if !missing.is_empty() {
-        return Err(format!(
-            "Slack の担当者の名前を読めませんでした（{}）。トークンに users:read の権限があるか確かめてください",
-            missing.join("・")
-        ));
+        return Err(say!("Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確かめてください", names = missing.join(say!("・"))));
     }
     let url = host.map(|h| {
         let team = target

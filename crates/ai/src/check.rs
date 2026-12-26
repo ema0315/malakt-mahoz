@@ -1,3 +1,4 @@
+use malakt_words::{mark, tell};
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
@@ -16,8 +17,9 @@ pub use commands::{me_here, read_by, read_here, Commands, Ran};
 
 pub const PLACE: &str = "定期チェック（ユーザーは画面を見ていないことがあります）";
 
-pub const NO_GH: &str =
-    "gh コマンドが見つかりませんでした。GitHub CLI を入れて、gh auth login でログインしてください";
+pub const NO_GH: &str = mark!(
+    "gh コマンドが見つかりませんでした。GitHub CLI を入れて、gh auth login でログインしてください"
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missed {
@@ -63,10 +65,10 @@ pub async fn check(desk: &mut impl Desk, last: Option<i64>) -> Result<String, St
             link => desk.read(link).await,
         };
         let read = match read {
-            Err(Missed::NoGh) if only_github => return Err(NO_GH.into()),
+            Err(Missed::NoGh) if only_github => return Err(tell(NO_GH).into()),
             Err(Missed::NoGh) => {
                 no_gh = true;
-                Err(NO_GH.to_owned())
+                Err(tell(NO_GH).to_owned())
             }
             Err(Missed::Link(error)) => Err(error),
             Ok(snapshot) => Ok(snapshot),

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::future::Future;
 use std::io::{Error, ErrorKind, Result as Io};
 
@@ -42,15 +43,24 @@ fn output(program: &str, ran: Ran) -> Result<String, String> {
     if ran.code == Some(0) {
         return Ok(ran.stdout);
     }
-    let code = ran.code.map_or("なし".to_owned(), |code| code.to_string());
+    let code = ran
+        .code
+        .map_or(say!("なし").to_owned(), |code| code.to_string());
     Err(fault(
-        &format!("{program} が失敗しました。"),
-        format!("終了コード {code}\n{}", clip_tail(ran.all.trim(), 500)),
+        &say!("{cli} が失敗しました。", cli = program),
+        say!(
+            "終了コード {code}\n{output}",
+            code,
+            output = clip_tail(ran.all.trim(), 500)
+        ),
     ))
 }
 
 fn unstarted(program: &str, error: Error) -> String {
-    fault(&format!("{program} を起動できませんでした。"), error)
+    fault(
+        &say!("{cli} を起動できませんでした。", cli = program),
+        error,
+    )
 }
 
 pub async fn read_by(by: &mut impl Commands, link: &Watched) -> Result<Snapshot, Missed> {
@@ -98,10 +108,14 @@ async fn read_forge(by: &mut impl Commands, link: &forge::Link) -> Result<Snapsh
             Err(e) if outputs.is_empty() && e.kind() == ErrorKind::NotFound => {
                 let urls = link.watch_requests();
                 if urls.is_empty() {
-                    return Err(format!("{cli} コマンドが見つかりませんでした"));
+                    return Err(say!("{cli} コマンドが見つかりませんでした", cli));
                 }
                 let bodies = by.bodies(link, urls, None).await.map_err(|e| {
-                    format!("{cli} コマンドがなく、公開の API も読めませんでした: {e}")
+                    say!(
+                        "{cli} コマンドがなく、公開の API も読めませんでした: {e}",
+                        cli,
+                        e
+                    )
                 })?;
                 return link.watch_snapshot(&bodies);
             }
