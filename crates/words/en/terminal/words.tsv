@@ -16,7 +16,6 @@ PC を確認できません	Couldn't verify the PC
 Tailscale に接続していません	Not connected to Tailscale
 Wi-Fi か有線のネットワークに接続していません	Not connected to a Wi-Fi or wired network
 bot が見つかりません	Bot not found
-macOS から答えが返りませんでした	No reply from macOS
 v{version} に更新できませんでした。{why}	Couldn't update to v{version}. {why}
 v{version} に更新できませんでした。新しい版を置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
 v{version} の {file} が {sums} と合いません。更新を取りやめました。	{file} for v{version} doesn't match {sums}. The update was canceled.
@@ -56,7 +55,6 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 アプリが閉じたので、返事が途中で終わりました	The app closed, so the reply was cut off
 アプリで開けませんでした。{e}	Couldn't open in the app. {e}
 アプリにつなげませんでした。もう一度送ってください	Couldn't connect to the app. Send it again
-エージェント	Agent
 キー@help	Keys
 キーを押す	Press a key
 コマンドプロンプト	Command Prompt
@@ -79,7 +77,6 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 パスキーを確認中	Checking passkey
 ブラウザを開けませんでした。{e}	Couldn't open the browser. {e}
 プレフィックスキー	Prefix key
-ペインのキー	Pane keys
 ホームフォルダーがわかりません（HOME がありません）	Couldn't find the home folder (HOME isn't set)
 ポート {port} を開けませんでした	Couldn't open port {port}
 メッセージ	Message
@@ -111,7 +108,6 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 待ち時間を過ぎました	Timed out
 承認の時間切れです	Approval timed out
 承認を確認できません	Couldn't verify the approval
-接続が終了しました	The connection ended
 接続の鍵を読めません	Couldn't read the connection key
 接続を確認できません	Couldn't verify the connection
 操作できる再生中のメディアがありません	No media playback to control
