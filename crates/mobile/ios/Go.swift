@@ -47,7 +47,7 @@ extension Mobile {
         rows.map { row in
             Choice(
                 row.text("name"), row.text("icon"), row.has("checked") ? row.flag("checked") : nil, kind: row.text("kind"),
-                tint: row.text("tint").isEmpty ? nil : hex(row.text("tint")), danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
+                tint: row.text("tint").isEmpty ? nil : hex(row.text("tint")), danger: row.text("name") == tr("削除"), menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
             ) { [self] in
                 if let next = row.maybe("act") { act(next) { [self] done in made(next.text("act"), done) } }
                 if let next = row.maybe("go") { go(next) }
@@ -97,7 +97,7 @@ extension Mobile {
         case "list": window.go(Place("list", to.text("scope")))
         case "arrange": window.arrange(to.obj("set"), to.isNull("mine") ? nil : to.flag("mine"))
         case "dialog": openDialog(to.text("name"), id, window)
-        case "lock": if lockEnabled { lock() } else { fail("ロックが有効ではありません") }
+        case "lock": if lockEnabled { lock() } else { fail(tr("ロックが有効ではありません")) }
         case "lock_switch": if lockEnabled != to.flag("on") { authenticate(to.flag("on")) }
         case "app_icon": wear()
         case "approve_plugin": askPlugin(id)
@@ -124,7 +124,7 @@ extension Mobile {
         case "ticket": tickets(id)
         case "history":
             let task = id.isEmpty ? window.task : id
-            if task.isEmpty { fail("変更履歴は、タスクを開いているときに出せます") } else { history(task) }
+            if task.isEmpty { fail(tr("変更履歴は、タスクを開いているときに出せます")) } else { history(task) }
         default: break
         }
     }
@@ -138,20 +138,20 @@ extension Mobile {
             for window in windows where ids.contains(window.task) { window.task = "" }
         }
         let linked = shared && !here.isEmpty
-        layers.dialog("タスクを削除") { [self] layer in
-            Quiet("\(ids.count) 件のタスクを削除します。元に戻せません。", size: Size.SM)
+        layers.dialog(tr("タスクを削除")) { [self] layer in
+            Quiet(tr("{n} 件のタスクを削除します。元に戻せません。", ["n": ids.count]), size: Size.SM)
             if linked {
-                Quiet("ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。", size: Size.SM)
+                Quiet(tr("ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。"), size: Size.SM)
             }
             Foot {
-                Btn("キャンセル") { self.layers.close(layer) }
+                Btn(tr("キャンセル")) { self.layers.close(layer) }
                 if linked {
-                    Btn("このワークスペースから外す") {
+                    Btn(tr("このワークスペースから外す")) {
                         self.layers.close(layer)
                         self.act("unlink_tasks", ["ids": ids, "workspace": here]) { _ in gone() }
                     }
                 }
-                Btn("削除する", fill: .danger, tag: "confirm") {
+                Btn(tr("削除する"), fill: .danger, tag: "confirm") {
                     self.layers.close(layer)
                     self.act("delete_tasks", ["ids": ids]) { _ in gone() }
                 }
@@ -161,19 +161,19 @@ extension Mobile {
 
     func deleteWorkspace(_ id: String) {
         guard let name = space(id)?.text("name") else { return }
-        layers.confirm("ワークスペースを削除", "「\(name)」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。", "削除する") { [self] in
+        layers.confirm(tr("ワークスペースを削除"), tr("「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。", ["name": name]), tr("削除する")) { [self] in
             act("delete_workspace", ["id": id])
         }
     }
 
     func moveWorkspace(_ id: String) {
-        layers.dialog("ワークスペースを移動") { [self] layer in
+        layers.dialog(tr("ワークスペースを移動")) { [self] layer in
             Reading(self, screen("places", ["except": [id]])) { [self] shown in
                 let parent = space(id)?.text("parent") ?? ""
                 VStack(alignment: .leading, spacing: s(0.5)) {
                     ForEach(shown.rows("rows"), id: \.selfID) { [self] place in
                         let into = place.selfID
-                        PlaceRow(place.isNull("id") ? place.with(["name": "いちばん上", "icon": "layers"]) : place, into == parent) { [self] in
+                        PlaceRow(place.isNull("id") ? place.with(["name": tr("いちばん上"), "icon": "layers"]) : place, into == parent) { [self] in
                             layers.close(layer)
                             act("place_workspace", ["id": id, "parent": into.isEmpty ? nil : into, "at": 0])
                         }

@@ -35,7 +35,7 @@ struct Comments: View {
         let rows = task.rows("timeline")
         Card {
             HStack(spacing: s(1)) {
-                Section("コメント")
+                Section(tr("コメント"))
                 Quiet(task.text("commentsText"), lines: 1)
             }
             ForEach(Array(rows.indices), id: \.self) { at in line(id, rows[at]) }
@@ -47,7 +47,7 @@ struct Comments: View {
                             Txt(bot.text("name"), lines: 1)
                             if bot.flag("main") { MainStar() }
                         }
-                        Shimmer("答えを書いています")
+                        Shimmer(tr("答えを書いています"))
                             .padding(.horizontal, s(3)).padding(.vertical, s(2))
                             .background(C.foreground.opacity(0.08))
                             .clipShape(Corners(u(4), u(14), u(14), u(14)))
@@ -77,8 +77,8 @@ private struct EventRow: View {
 
     private var lead: String {
         guard let who = row.maybe("who") else { return "" }
-        if who.flag("main") { return "が" }
-        return row.flag("san") ? "\(who.text("name")) さんが" : "\(who.text("name"))が"
+        if who.flag("main") { return tr("{name}が", ["name": ""]) }
+        return row.flag("san") ? tr("{name} さんが", ["name": who.text("name")]) : tr("{name}が", ["name": who.text("name")])
     }
 
     var body: some View {
@@ -96,7 +96,7 @@ private struct EventRow: View {
                 Told(lead: lead, text: row.text("text"))
                 if let who, !who.isNull("badge") { Badge(who.text("badge")) }
                 Quiet(row.text("time"), lines: 1)
-                if row.flag("history") { Btn("変更履歴", fill: .ghost, size: .xs) { m.history(id) } }
+                if row.flag("history") { Btn(tr("変更履歴"), fill: .ghost, size: .xs) { m.history(id) } }
             }
             .wide()
         }
@@ -158,9 +158,9 @@ private struct ThreadBox: View {
         let resolved = row.flag("resolved")
         let id = row.selfID
         return HStack(spacing: s(1)) {
-            Quiet((resolved ? "レビュー（解決済み）" : "レビュー") + (open ? "" : "　" + row.text("first")), lines: 1).wide()
-            if resolved { Btn(open ? "折りたたむ" : "開く", fill: .ghost, size: .xs, tag: "thread-fold:\(id)") { open.toggle() } }
-            Btn(resolved ? "再開する" : "解決済みにする", fill: .ghost, size: .xs, tag: "resolve:\(id)") {
+            Quiet((resolved ? tr("レビュー（解決済み）") : tr("レビュー", of: "comment")) + (open ? "" : "　" + row.text("first")), lines: 1).wide()
+            if resolved { Btn(open ? tr("折りたたむ") : tr("開く"), fill: .ghost, size: .xs, tag: "thread-fold:\(id)") { open.toggle() } }
+            Btn(resolved ? tr("再開する") : tr("解決済みにする"), fill: .ghost, size: .xs, tag: "resolve:\(id)") {
                 m.act("resolve_comment", ["id": id, "on": !resolved])
             }
         }
@@ -171,7 +171,7 @@ private struct ThreadBox: View {
         if let anchor = row.maybe("anchor") {
             VStack(alignment: .leading, spacing: 0) {
                 Quiet(anchor.text("text"), size: Size.SM)
-                if !anchor.flag("found") { Quiet("（説明のこの部分は書き換えられました）") }
+                if !anchor.flag("found") { Quiet(tr("（説明のこの部分は書き換えられました）")) }
             }
             .padding(.leading, s(2)).leftLine(2)
         }
@@ -182,7 +182,7 @@ private struct ThreadBox: View {
             }
             .padding(.leading, s(4))
         }
-        Btn("返信", fill: .ghost, size: .xs, tag: "reply:\(row.selfID)") { window.compose(task.selfID, Compose("reply", row.selfID)) }
+        Btn(tr("返信"), fill: .ghost, size: .xs, tag: "reply:\(row.selfID)") { window.compose(task.selfID, Compose("reply", row.selfID)) }
     }
 }
 
@@ -241,17 +241,17 @@ struct Bubble: View {
                 if who.flag("main") { MainStar() }
             }
             if !who.isNull("badge") { Badge(who.text("badge")) }
-            Quiet(row.text("time") + (row.flag("edited") ? "（編集済み）" : ""), lines: 1).layoutPriority(1)
+            Quiet(row.text("time") + (row.flag("edited") ? tr("（編集済み）") : ""), lines: 1).layoutPriority(1)
         }
     }
 
     private var editor: some View {
         Composer(m, "edit:\(id)", task.rows("mentions"), task.selfID, start: row.text("body"), lines: 3) {
-            Btn("保存", fill: .primary, size: .xs, tag: "edit-save") {
+            Btn(tr("保存"), fill: .primary, size: .xs, tag: "edit-save") {
                 let text = m.drafts["edit:\(id)"]
                 if text.isEmpty || text == row.text("body") { close() } else { m.act("edit_comment", ["id": id, "text": text]) { _ in close() } }
             }
-            Btn("キャンセル", size: .xs, tag: "edit-cancel", run: close)
+            Btn(tr("キャンセル"), size: .xs, tag: "edit-cancel", run: close)
         }
     }
 
@@ -282,14 +282,14 @@ struct Bubble: View {
     private func tools(_ rect: CGRect) {
         m.layers.popup(rect, .free) { layer in
             HStack(spacing: s(0.5)) {
-                tool(layer, "link", "リンク") { m.copy(row.text("url"), "リンクをコピーしました。") }
-                tool(layer, "copy", "コピー") { m.copy(row.text("body"), "コピーしました。") }
-                tool(layer, "pen", "編集") { editing = true }
+                tool(layer, "link", tr("リンク")) { m.copy(row.text("url"), tr("リンクをコピーしました。")) }
+                tool(layer, "copy", tr("コピー")) { m.copy(row.text("body"), tr("コピーしました。")) }
+                tool(layer, "pen", tr("編集")) { editing = true }
                 if !row.flag("report") {
                     let pinned = row.flag("pinned")
-                    tool(layer, pinned ? "pin-off" : "pin", pinned ? "ピン留めを外す" : "ピン留め") { m.act("pin_comment", ["id": id, "on": !pinned]) }
+                    tool(layer, pinned ? "pin-off" : "pin", pinned ? tr("ピン留めを外す") : tr("ピン留め")) { m.act("pin_comment", ["id": id, "on": !pinned]) }
                 }
-                tool(layer, "trash", "削除") { m.act("delete_comment", ["id": id]) }
+                tool(layer, "trash", tr("削除")) { m.act("delete_comment", ["id": id]) }
             }
             .padding(s(0.5))
             .background(Touch { _ in })
@@ -349,7 +349,7 @@ private struct ComposeBox: View {
         let mode = mode
         VStack(alignment: .leading, spacing: s(2)) {
             if !mode.plain { head(mode) }
-            Composer(m, mode.key(id), task.rows("mentions"), id, hint: "コメントを追加", focus: focus, lines: 5).id(mode.key(id))
+            Composer(m, mode.key(id), task.rows("mentions"), id, hint: tr("コメントを追加"), focus: focus, lines: 5).id(mode.key(id))
                 .modifier(Reporting(on: mode.mode == "report"))
             if mode.plain { ForEach(task.obj("compose").strings("notes"), id: \.self) { Quiet($0) } }
             actions(mode)
@@ -369,8 +369,8 @@ private struct ComposeBox: View {
     private func head(_ mode: Compose) -> some View {
         let report = mode.mode == "report"
         return HStack(spacing: s(2)) {
-            Quiet(mode.quote.isEmpty ? (report ? "完了報告を書く" : "スレッドに返信します") : "「\(mode.quote)」にレビューコメントを付けます", lines: 1).wide()
-            Btn("キャンセル", fill: .ghost, size: .xs, tag: "compose-cancel") { window.compose(task.selfID, Compose(), focus: false) }
+            Quiet(mode.quote.isEmpty ? (report ? tr("完了報告を書く") : tr("スレッドに返信します")) : tr("「{quote}」にレビューコメントを付けます", ["quote": mode.quote]), lines: 1).wide()
+            Btn(tr("キャンセル"), fill: .ghost, size: .xs, tag: "compose-cancel") { window.compose(task.selfID, Compose(), focus: false) }
         }
     }
 
@@ -379,9 +379,9 @@ private struct ComposeBox: View {
         let rows = task.obj("compose").obj(mode.quote.isEmpty ? mode.mode : "reply").rows(blank ? "empty" : "text")
         return Wrap {
             if !report {
-                Btn(mode.mode == "reply" ? "返信する" : "コメントする", fill: .primary, size: .s, tag: "comment-send", enabled: !blank) { send(false, nil) }
+                Btn(mode.mode == "reply" ? tr("返信する") : tr("コメントする"), fill: .primary, size: .s, tag: "comment-send", enabled: !blank) { send(false, nil) }
             }
-            if mode.plain { Btn("レビューとしてコメント", size: .s, enabled: !blank) { send(true, nil) } }
+            if mode.plain { Btn(tr("レビューとしてコメント"), size: .s, enabled: !blank) { send(true, nil) } }
             ForEach(rows, id: \.name) { action in
                 StateBtn(action.text("name"), action.obj("look"), .s, enabled: !report || !blank) { send(false, action.obj("look").selfID) }
             }
