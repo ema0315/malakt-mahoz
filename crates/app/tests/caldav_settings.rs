@@ -251,3 +251,107 @@ fn the_same_account_is_not_added_twice(cx: &mut TestAppContext) {
     );
     assert_eq!(store(cx, |s| s.caldav_accounts().unwrap().len()), 1);
 }
+
+fn serving(cx: &mut TestAppContext) -> malakt_caldav::memory::Shared {
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
+    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
+    let shared = server.clone();
+    let caldav = CalDav {
+        secrets: Arc::new(MemorySecrets::default()),
+        discover: Arc::new(|_, _, _| {
+            Ok(Discovery {
+                base: format!("{URL}dav/"),
+                addresses: Vec::new(),
+                calendars: vec![Found {
+                    href: "/dav/a/".into(),
+                    name: "h4xq7mzd".into(),
+                    read_only: false,
+                }],
+                user: None,
+            })
+        }),
+        connect: Arc::new(move |_, _, _| Box::new(shared.clone())),
+    };
+    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
+    server
+}
+
+fn ics(uid: &str, title: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\n\
+         SUMMARY:{title}\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn task_id(cx: &mut TestAppContext, title: &str) -> String {
+    store(cx, |s| {
+        s.tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == title)
+            .map(|t| t.id)
+            .expect(title)
+    })
+}
+
+fn has_title(cx: &mut TestAppContext, title: &str) -> bool {
+    store(cx, |s| {
+        s.tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+            .unwrap()
+            .iter()
+            .any(|t| t.title == title)
+    })
+}
+
+#[gpui_kit::test]
+fn a_synced_task_edited_here_is_sent_back_and_stays_after_the_account_is_removed(
+    cx: &mut TestAppContext,
+) {
+    let server = serving(cx);
+    server
+        .lock()
+        .edit("/dav/a/r7kq2vxm.ics", &ics("r7kq2vxm", "名前はまだ無い"));
+    let (window, view) = open(cx);
+    add_other(cx, window, &view);
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    assert!(has_title(cx, "名前はまだ無い"));
+
+    let first = task_id(cx, "名前はまだ無い");
+    assert!(store(cx, |s| s.sync_label_of_task(&first).unwrap()).is_some());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db.store.task(&first).unwrap();
+            let mut draft = malakt_core::TaskDraft::from(&task);
+            draft.title = "どこで生れたかとんと見当がつかぬ".into();
+            db.store.update_task(&first, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    click(cx, window, "caldav-sync");
+    assert!(server
+        .lock()
+        .ics("/dav/a/r7kq2vxm.ics")
+        .unwrap()
+        .contains("SUMMARY:どこで生れたかとんと見当がつかぬ"));
+
+    server.lock().edit(
+        "/dav/a/r3tn8yjw.ics",
+        &ics("r3tn8yjw", "ニャーニャー泣いていた"),
+    );
+    click(cx, window, "caldav-sync");
+    assert!(has_title(cx, "どこで生れたかとんと見当がつかぬ"));
+    assert!(has_title(cx, "ニャーニャー泣いていた"));
+    assert_eq!(server.lock().objects.len(), 2);
+    let second = task_id(cx, "ニャーニャー泣いていた");
+    assert!(store(cx, |s| s.sync_label_of_task(&second).unwrap()).is_some());
+
+    click(cx, window, ("caldav-remove", 0usize));
+    click(cx, window, "account-remove-yes");
+    assert!(store(cx, |s| s.caldav_accounts().unwrap().is_empty()));
+    assert!(store(cx, |s| s.sync_label_of_task(&first).unwrap()).is_none());
+    assert!(store(cx, |s| s.sync_label_of_task(&second).unwrap()).is_none());
+    assert!(has_title(cx, "どこで生れたかとんと見当がつかぬ"));
+    assert!(has_title(cx, "ニャーニャー泣いていた"));
+    assert_eq!(server.lock().objects.len(), 2);
+}

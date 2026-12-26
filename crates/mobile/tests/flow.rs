@@ -749,3 +749,419 @@ fn the_main_bot_and_the_bot_edits_chosen_on_the_phone_survive_reopening() {
         ("h8re3z", "n3sb6c")
     );
 }
+
+fn home_due(client: &mut Client) -> Vec<(String, String)> {
+    let shown: Value =
+        serde_json::from_str(&client.call(&json!({"op":"screen","view":"home"}).to_string()))
+            .unwrap();
+    assert!(shown.get("error").is_none(), "{shown}");
+    shown["due"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["title"].as_str().unwrap().to_owned(),
+                row["due"]["text"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn notice_texts(client: &mut Client) -> Vec<String> {
+    let shown: Value =
+        serde_json::from_str(&client.call(&json!({"op":"screen","view":"notices"}).to_string()))
+            .unwrap();
+    shown["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_phone_day_postpones_completes_and_adds_and_the_home_follows_each_step() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("d6vr3k");
+    let mut phone = Client::open(&path).unwrap();
+    let day = |n| malakt_core::view::add_days(&malakt_core::view::today(), n);
+    let overdue = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"どこで生れたか"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":overdue,"field":"due","value":day(-1)}),
+    );
+    let morning = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"吾輩は猫である。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":morning,"field":"due","value":day(0)}),
+    );
+    let noon = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"名前はまだ無い。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":noon,"field":"due","value":day(0)}),
+    );
+    let titles = |rows: &[(String, String)]| -> Vec<String> {
+        rows.iter().map(|(title, _)| title.clone()).collect()
+    };
+    let start = home_due(&mut phone);
+    assert_eq!(
+        titles(&start),
+        ["どこで生れたか", "吾輩は猫である。", "名前はまだ無い。"]
+    );
+
+    act(
+        &mut phone,
+        json!({"act":"date","id":morning,"field":"due","value":day(1)}),
+    );
+    let moved = home_due(&mut phone);
+    assert_eq!(
+        titles(&moved),
+        ["どこで生れたか", "名前はまだ無い。", "吾輩は猫である。"]
+    );
+    assert!(
+        start[1].1.contains("今日") && !moved[2].1.contains("今日"),
+        "{moved:?}"
+    );
+
+    act(
+        &mut phone,
+        json!({"act":"status","id":noon,"status":"completed"}),
+    );
+    let done = home_due(&mut phone);
+    assert_eq!(titles(&done), ["どこで生れたか", "吾輩は猫である。"]);
+
+    let added = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"書生という人間","quick":{"due":day(0)}}),
+    );
+    let after_add = home_due(&mut phone);
+    assert_eq!(
+        titles(&after_add),
+        ["どこで生れたか", "書生という人間", "吾輩は猫である。"]
+    );
+
+    act(&mut phone, json!({"act":"sweep"}));
+    let texts = notice_texts(&mut phone);
+    assert!(
+        texts.iter().any(|text| text.contains("書生という人間")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("吾輩は猫である。")),
+        "{texts:?}"
+    );
+    drop(phone);
+
+    let mut phone = Client::open(&path).unwrap();
+    assert_eq!(home_due(&mut phone), after_add);
+    assert_eq!(row_of(&path, &added)[3], "needs_action");
+    assert_eq!(row_of(&path, &noon)[3], "completed");
+}
+
+#[test]
+fn a_notice_opens_its_task_where_a_comment_and_a_completion_clear_the_badge() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("n4cq8j");
+    let mut phone = Client::open(&path).unwrap();
+    let today = malakt_core::view::today();
+    let task = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"吾輩は猫である。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":task,"field":"due","value":today}),
+    );
+    act(&mut phone, json!({"act":"sweep"}));
+    let unread = |client: &mut Client| -> Value {
+        let shown: Value = serde_json::from_str(
+            &client.call(&json!({"op":"screen","view":"notices"}).to_string()),
+        )
+        .unwrap();
+        json!([shown["unread"], shown["rows"].as_array().unwrap().len()])
+    };
+    assert_eq!(unread(&mut phone), json!([1, 1]));
+    let shown: Value =
+        serde_json::from_str(&phone.call(&json!({"op":"screen","view":"notices"}).to_string()))
+            .unwrap();
+    let notice = shown["rows"][0].clone();
+    assert_eq!(notice["go"]["id"], task);
+    act(&mut phone, json!({"act":"read_notice","id":notice["id"]}));
+    assert_eq!(unread(&mut phone), json!([0, 1]));
+
+    act(
+        &mut phone,
+        json!({"act":"comment","id":task,"body":"名前はまだ無い。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"status","id":task,"status":"completed"}),
+    );
+    act(&mut phone, json!({"act":"sweep"}));
+    assert_eq!(unread(&mut phone), json!([0, 1]));
+    drop(phone);
+
+    let mut phone = Client::open(&path).unwrap();
+    assert_eq!(unread(&mut phone), json!([0, 1]));
+    assert_eq!(row_of(&path, &task)[3], "completed");
+    let opened: Value = serde_json::from_str(
+        &phone.call(&json!({"op":"screen","view":"task","id":task}).to_string()),
+    )
+    .unwrap();
+    assert!(opened.to_string().contains("名前はまだ無い。"), "{opened}");
+}
+
+#[test]
+fn a_workspace_gets_its_icon_and_default_holds_moved_tasks_and_comes_back_with_undo_after_a_delete()
+{
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("w5ld2p");
+    let mut phone = Client::open(&path).unwrap();
+    let home = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":home,"text":"q3ct7s"}),
+    );
+    let trip = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":trip,"text":"k8ne4w"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"workspace_icon","id":trip,"icon":"star","color":"red"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"workspace_basis","id":trip,"value":"assigned>completed"}),
+    );
+    let started = Store::open(&path).unwrap().workspace(&trip).unwrap();
+    assert_eq!(
+        (
+            started.name.as_str(),
+            started.icon.as_deref(),
+            started.color.as_deref()
+        ),
+        ("k8ne4w", Some("star"), Some("red"))
+    );
+    let basis = started.time_basis.map(|basis| basis.code());
+
+    let ticket = made(
+        &mut phone,
+        json!({"act":"add_task","scope":trip,"title":"吾輩は猫である。"}),
+    );
+    let sub = made(
+        &mut phone,
+        json!({"act":"subtask","id":ticket,"text":"名前はまだ無い。"}),
+    );
+    let mut pair = vec![ticket.clone(), sub.clone()];
+    pair.sort();
+    assert_eq!(listed(&mut phone, json!({"scope":trip})), pair);
+    act(
+        &mut phone,
+        json!({"act":"move","ids":[ticket, sub],"workspace":home}),
+    );
+    assert_eq!(
+        listed(&mut phone, json!({"scope":trip})),
+        Vec::<String>::new()
+    );
+    assert_eq!(listed(&mut phone, json!({"scope":home})), pair);
+    assert_eq!(
+        Store::open(&path).unwrap().task(&sub).unwrap().parent_id,
+        Some(ticket.clone())
+    );
+
+    let stay = made(
+        &mut phone,
+        json!({"act":"add_task","scope":trip,"title":"どこで生れたか"}),
+    );
+    act(&mut phone, json!({"act":"delete_workspace","id":trip}));
+    assert!(Store::open(&path)
+        .unwrap()
+        .workspaces()
+        .unwrap()
+        .iter()
+        .all(|w| w.id != trip));
+    assert_eq!(listed(&mut phone, json!({"scope":home})), pair);
+    assert_eq!(act(&mut phone, json!({"act":"undo"}))["undone"], true);
+
+    drop(phone);
+    let mut phone = Client::open(&path).unwrap();
+    let back = Store::open(&path).unwrap().workspace(&trip).unwrap();
+    assert_eq!(
+        (
+            back.name.as_str(),
+            back.icon.as_deref(),
+            back.color.as_deref()
+        ),
+        ("k8ne4w", Some("star"), Some("red"))
+    );
+    assert_eq!(back.time_basis.map(|basis| basis.code()), basis);
+    assert_eq!(listed(&mut phone, json!({"scope":trip})), [stay.clone()]);
+    assert_eq!(row_of(&path, &stay)[1], "どこで生れたか");
+}
+
+#[test]
+fn a_phone_list_filtered_by_priority_and_label_is_bulk_completed_and_moved_then_undone() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("f2bk9x");
+    let mut phone = Client::open(&path).unwrap();
+    let space = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":space,"text":"v7hs3m"}),
+    );
+    let other = made(&mut phone, json!({"act":"new_workspace"}));
+    act(
+        &mut phone,
+        json!({"act":"rename_workspace","id":other,"text":"e5ju1n"}),
+    );
+    let mut tasks = Vec::new();
+    for (title, priority, label) in [
+        ("吾輩は猫である。", 1, Some("c9rk2t")),
+        ("名前はまだ無い。", 5, Some("c9rk2t")),
+        ("どこで生れたか", 1, None),
+    ] {
+        let id = made(
+            &mut phone,
+            json!({"act":"add_task","scope":space,"title":title}),
+        );
+        act(
+            &mut phone,
+            json!({"act":"priority","id":id,"value":priority}),
+        );
+        if let Some(label) = label {
+            act(&mut phone, json!({"act":"add_label","id":id,"text":label}));
+        }
+        tasks.push(id);
+    }
+    let (first, second, third) = (tasks[0].clone(), tasks[1].clone(), tasks[2].clone());
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space,"priority":1})),
+        sorted(vec![first.clone(), third.clone()])
+    );
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space,"label":"c9rk2t"})),
+        sorted(vec![first.clone(), second.clone()])
+    );
+    assert_eq!(
+        listed(
+            &mut phone,
+            json!({"scope":space,"priority":1,"label":"c9rk2t"})
+        ),
+        vec![first.clone()]
+    );
+
+    act(
+        &mut phone,
+        json!({"act":"bulk","ids":[first.clone(), third.clone()],"to":{"status":"completed"}}),
+    );
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space,"status":"completed"})),
+        sorted(vec![first.clone(), third.clone()])
+    );
+    act(
+        &mut phone,
+        json!({"act":"move","ids":[first.clone(), third.clone()],"workspace":other}),
+    );
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space})),
+        vec![second.clone()]
+    );
+    assert_eq!(
+        listed(&mut phone, json!({"scope":other,"status":"completed"})),
+        sorted(vec![first.clone(), third.clone()])
+    );
+
+    assert_eq!(act(&mut phone, json!({"act":"undo"}))["undone"], true);
+    assert_eq!(
+        listed(&mut phone, json!({"scope":other})),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space})),
+        vec![second.clone()]
+    );
+    let done_here = || sorted(vec![first.clone(), third.clone()]);
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space,"status":"completed"})),
+        done_here()
+    );
+    drop(phone);
+
+    let mut phone = Client::open(&path).unwrap();
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space,"status":"completed"})),
+        done_here()
+    );
+    assert_eq!(listed(&mut phone, json!({"scope":space})), [second]);
+}
+
+#[test]
+fn a_phone_clock_started_from_a_task_is_counted_on_the_task_screen() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("c8wm1y");
+    let mut phone = Client::open(&path).unwrap();
+    let task = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"吾輩は猫である。"}),
+    );
+    let clock = |client: &mut Client, body: Value| -> Value {
+        let mut request = body;
+        request["op"] = json!("native");
+        request["action"] = json!("clock");
+        let shown: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+        assert!(shown.get("error").is_none(), "{shown}");
+        shown
+    };
+    let selected = clock(&mut phone, json!({"command":"select","task":task}));
+    assert_eq!(selected["task"], task);
+    let started = clock(&mut phone, json!({"command":"work"}));
+    assert_eq!(started["active"], true);
+    drop(phone);
+
+    let mut pc = Store::open(&path).unwrap();
+    pc.pomodoro(
+        malakt_core::pomodoro::Op::Stop,
+        malakt_core::model::now_ms() + 10 * 60 * 1000,
+    )
+    .unwrap();
+    let (rounds, secs) = pc.work_total(&task).unwrap();
+    assert_eq!(rounds, 1);
+    assert!(secs >= 600, "{secs}");
+    drop(pc);
+
+    let mut phone = Client::open(&path).unwrap();
+    let after = clock(&mut phone, json!({"command":"stop"}));
+    assert_eq!(after["active"], false);
+    assert_eq!(
+        after["worked"],
+        format!("今日 1 回・{}", malakt_core::pomodoro::duration_label(secs))
+    );
+    let opened: Value = serde_json::from_str(
+        &phone.call(&json!({"op":"screen","view":"task","id":task}).to_string()),
+    )
+    .unwrap();
+    assert!(
+        opened.to_string().contains(&format!(
+            "{}（1 回）",
+            malakt_core::pomodoro::duration_label(secs)
+        )),
+        "{opened}"
+    );
+    assert_eq!(row_of(&path, &task)[3], "needs_action");
+}

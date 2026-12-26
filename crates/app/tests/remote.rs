@@ -5330,3 +5330,129 @@ fn a_chat_of_the_phone_that_holds_the_profile_goes_on_on_the_pc(cx: &mut TestApp
     let listed = chats::index(&lending.held).unwrap().chats;
     assert!(listed.iter().any(|chat| chat.id == "z6qp3n"));
 }
+
+fn pc_task(cx: &mut TestAppContext, id: &str) -> malakt_core::Task {
+    cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap())
+}
+
+fn completed_shows(cx: &mut TestAppContext, phone: &Synced, text: &str) -> String {
+    let closed = json!({"op":"screen","view":"list","scope":"all","tab":"closed"});
+    phone
+        .ask(cx, closed)
+        .map(|said| said.to_string())
+        .unwrap_or_default()
+        .replace(text, &format!("[{text}]"))
+}
+
+#[gpui_kit::test]
+fn a_phone_comments_and_completes_then_the_pc_edits_the_title_and_undo_comes_back_to_the_phone(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    let id = phone.ask(cx, list()).unwrap()["rows"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    phone
+        .ask(
+            cx,
+            json!({"op":"act","act":"comment","id":id,"body":"名前はまだ無い。"}),
+        )
+        .unwrap();
+    phone
+        .ask(
+            cx,
+            json!({"op":"act","act":"status","id":id,"status":"completed"}),
+        )
+        .unwrap();
+    until(cx, "PC に完了が届く", |cx| {
+        pc_task(cx, &id).status == malakt_core::Status::Completed
+    });
+    let said = cx.update(|cx| db::shared(cx).read(cx).store.comments(&id).unwrap());
+    assert!(said
+        .iter()
+        .any(|comment| comment.body == "名前はまだ無い。"));
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.undo_mark().unwrap();
+            let task = db.store.task(&id).unwrap();
+            let draft = malakt_core::TaskDraft {
+                title: "どこで生れた".into(),
+                ..malakt_core::TaskDraft::from(&task)
+            };
+            db.store.update_task(&id, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    phone.copied(cx);
+    until(cx, "PC で直した題名が出る", |cx| {
+        completed_shows(cx, &phone, "どこで生れた").contains("[どこで生れた]")
+    });
+    let read = completed_shows(cx, &phone, "どこで生れた");
+    assert!(!read.contains("吾輩は猫である"), "{read}");
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            assert!(db.store.undo().unwrap());
+            cx.notify();
+        })
+    });
+    assert_eq!(pc_task(cx, &id).title, "吾輩は猫である");
+    phone.copied(cx);
+    until(cx, "Ctrl+Z の題名が出る", |cx| {
+        completed_shows(cx, &phone, "吾輩は猫である").contains("[吾輩は猫である]")
+    });
+    assert_eq!(pc_task(cx, &id).status, malakt_core::Status::Completed);
+}
+
+#[gpui_kit::test]
+fn a_pc_change_made_while_the_phone_is_cut_arrives_on_connecting_and_the_phone_comment_goes_back(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    phone.copied(cx);
+    phone.cut(cx);
+    assert_eq!(phone.info()["can"], false);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    assert!(phone.ask(cx, add("薄暗い")).is_err());
+
+    make_task(cx, "名前はまだ無い");
+    assert!(titles(cx).contains(&"名前はまだ無い".to_owned()));
+    phone.open(cx, true);
+    until(cx, "つながったあとに PC の追加が出る", |cx| {
+        phone.sees(cx, "名前はまだ無い")
+    });
+    let id = phone.ask(cx, list()).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["title"] == "名前はまだ無い")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    phone
+        .ask(
+            cx,
+            json!({"op":"act","act":"comment","id":id,"body":"どこで生れたか"}),
+        )
+        .unwrap();
+    until(cx, "PC にスマホのコメントが届く", |cx| {
+        let said = cx.update(|cx| db::shared(cx).read(cx).store.comments(&id).unwrap());
+        said.iter().any(|comment| comment.body == "どこで生れたか")
+    });
+    assert_eq!(pc_task(cx, &id).title, "名前はまだ無い");
+}

@@ -652,3 +652,70 @@ fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext
         });
     }
 }
+
+#[gpui_kit::test]
+fn a_countdown_and_a_pomodoro_run_side_by_side_and_notify_apart(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::pomodoro::MediaSender(std::sync::Arc::new(
+            |_| Ok(()),
+        )));
+        cx.set_global(malakt_mahoz::now_playing::NowPlayingReader(
+            std::sync::Arc::new(|| Ok(None)),
+        ));
+        malakt_mahoz::init(Store::open_in_memory().unwrap(), cx)
+    });
+    let (main, view) = open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    let pomodoro_window = cx.update(|cx| malakt_mahoz::pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+
+    click(cx, window, ("timer-preset", 0usize));
+    click(cx, window, "timer-toggle");
+    assert_eq!(state(cx).run(), Run::Running);
+    click(cx, pomodoro_window, "pomodoro-toggle");
+    let pomodoro_timer = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::pomodoro::shared(cx).read(cx).timer.clone())
+    };
+    assert_eq!(
+        pomodoro_timer(cx).run(),
+        malakt_core::pomodoro::Run::Running
+    );
+    ui(cx, pomodoro_window, |window, _| {
+        assert_eq!(window.find("pomodoro-time").label(), Some("25:00"));
+    });
+
+    rewind(cx, 60_000);
+    assert_eq!(state(cx).run(), Run::Done);
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("timer-status").label(), Some("終わりました"));
+    });
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].title.as_ref(), "タイマーが終わりました");
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
+    assert_eq!(
+        pomodoro_timer(cx).run(),
+        malakt_core::pomodoro::Run::Running
+    );
+    assert_eq!(pomodoro_timer(cx).phase, malakt_core::pomodoro::Phase::Work);
+
+    click(cx, window, "timer-reset");
+    assert_eq!(
+        (state(cx).run(), time(cx, window)),
+        (Run::Ready, "01:00".into())
+    );
+    assert_eq!(
+        pomodoro_timer(cx).run(),
+        malakt_core::pomodoro::Run::Running
+    );
+    click(cx, pomodoro_window, "pomodoro-stop");
+    assert_eq!(pomodoro_timer(cx).run(), malakt_core::pomodoro::Run::Ready);
+    assert_eq!(time(cx, window), "01:00");
+    assert_eq!(cx.shown_system_notifications().len(), 1);
+    click(cx, main, "open-notices");
+    cx.update(|cx| {
+        let notices = &view.read(cx).notices;
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].headline(), "タイマーが終わりました");
+    });
+}
