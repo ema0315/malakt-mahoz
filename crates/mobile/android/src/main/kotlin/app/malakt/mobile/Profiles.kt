@@ -12,7 +12,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import java.util.UUID
 
 fun Mobile.profileMenu(at: Rect) {
     val m = this
@@ -30,7 +29,7 @@ private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
     val save = {
         val key = naming
         naming = null
-        if (key != null && text.isNotBlank()) { if (key.isEmpty()) m.selectProfile(UUID.randomUUID().toString(), text.trim()) else m.nameProfile(key, text) }
+        if (key != null && text.isNotBlank()) { if (key.isEmpty()) m.addProfile(text.trim()) else m.nameProfile(key, text) }
     }
     Popover(Modifier.width(u(280))) {
         Stack(Modifier.fillMaxWidth(), s(.5f)) {

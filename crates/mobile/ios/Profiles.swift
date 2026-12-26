@@ -102,6 +102,6 @@ private struct ProfilePanel: View {
         naming = nil
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        if key.isEmpty { m.selectProfile(UUID().uuidString, name) } else { m.nameProfile(key, name) }
+        if key.isEmpty { m.addProfile(name) } else { m.nameProfile(key, name) }
     }
 }
