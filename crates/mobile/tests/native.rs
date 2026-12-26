@@ -2610,3 +2610,114 @@ fn a_csv_imported_on_the_phone_keeps_titles_dues_and_status_through_an_archive()
         .iter()
         .any(|row| row.0 == "w6zr1c" && row.2 == Status::InProcess));
 }
+
+#[test]
+fn a_task_with_a_file_moved_to_another_workspace_keeps_the_file_and_undo_brings_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("n6sx0r")).unwrap();
+    let home = space(&mut client, "w5gd1p", None);
+    let other = space(&mut client, "k3yb8t", None);
+    let task = act(
+        &mut client,
+        json!({"act":"add_task","scope":home,"title":"c8rf4m"}),
+    )["id"]
+        .clone();
+    let source = dir.path().join("j2nq7v.txt");
+    std::fs::write(&source, "吾輩は猫である。").unwrap();
+    send(
+        &mut client,
+        json!({"action":"attach","id":task,"path":source}),
+    );
+    let sheet = view(&mut client, json!({"view":"task","id":task}));
+    assert_eq!(sheet["files"].as_array().unwrap().len(), 1);
+    assert!(listed(&mut client, &home)
+        .iter()
+        .any(|row| row["id"] == task));
+
+    act(
+        &mut client,
+        json!({"act":"move","ids":[task],"workspace":other}),
+    );
+    assert!(listed(&mut client, &home)
+        .iter()
+        .all(|row| row["id"] != task));
+    assert!(listed(&mut client, &other)
+        .iter()
+        .any(|row| row["id"] == task));
+    let moved = view(&mut client, json!({"view":"task","id":task}));
+    assert_eq!(moved["files"].as_array().unwrap().len(), 1);
+    let copy = dir.path().join("r9wp3e");
+    send(
+        &mut client,
+        json!({"action":"copy_file","id":moved["files"][0]["id"],"path":copy}),
+    );
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+
+    assert_eq!(act(&mut client, json!({"act":"undo"}))["undone"], true);
+    assert!(listed(&mut client, &home)
+        .iter()
+        .any(|row| row["id"] == task));
+    assert!(listed(&mut client, &other)
+        .iter()
+        .all(|row| row["id"] != task));
+    let back = view(&mut client, json!({"view":"task","id":task}));
+    assert_eq!(back["files"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn two_edits_of_a_task_undo_one_at_a_time_and_the_priority_order_follows_each_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m4vj1x");
+    let mut m = Client::open(&path).unwrap();
+    let ws = space(&mut m, "t6rn2c", None);
+    let first = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"q7xk2m","workspace":ws,"priority":"5"}),
+    );
+    let second = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"w8jv94","workspace":ws,"priority":"9"}),
+    );
+    let order = |m: &mut Client| -> Vec<String> {
+        let list = view(
+            m,
+            json!({"view":"list","scope":ws,"sort":1,"descending":false}),
+        );
+        list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(order(&mut m), [first.clone(), second.clone()]);
+
+    save(
+        &mut m,
+        "task",
+        Some(&second),
+        json!({"title":"e5nd7b","priority":"1","description":"吾輩は猫である。","urls":"https://q7xk2m.example","estimate":"2h"}),
+    );
+    assert_eq!(order(&mut m), [second.clone(), first.clone()]);
+
+    save(&mut m, "task", Some(&second), json!({"priority":"9"}));
+    assert_eq!(order(&mut m), [first.clone(), second.clone()]);
+
+    assert_eq!(act(&mut m, json!({"act":"undo"}))["undone"], true);
+    assert_eq!(order(&mut m), [second.clone(), first.clone()]);
+    assert_eq!(act(&mut m, json!({"act":"undo"}))["undone"], true);
+    assert_eq!(order(&mut m), [first.clone(), second.clone()]);
+
+    drop(m);
+    let task = Store::open(&path).unwrap().task(&second).unwrap();
+    assert_eq!(task.title, "w8jv94");
+    assert_eq!(task.priority, 9);
+    assert!(task.urls.is_empty());
+}

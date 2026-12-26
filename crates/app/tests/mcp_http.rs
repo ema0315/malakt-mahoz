@@ -651,3 +651,165 @@ fn undo_in_the_app_takes_back_only_the_apps_own_changes_after_an_agent_wrote() {
     assert_eq!(app.comments(&agent_task).unwrap()[0].body, "書生という人間");
     drop(http);
 }
+
+#[test]
+fn an_agent_adds_a_subtask_and_the_saved_view_follows_its_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    app.ensure_self().unwrap();
+    let rule = app.keyless_rules().unwrap().remove(0);
+    app.remove_keyless_rule(&rule.id).unwrap();
+    let issued = app.issue_access_key("j5rq8tgc", false, false).unwrap();
+    let http = Http::start(path.clone(), 0).unwrap();
+    let port = http.port();
+    let (_, headers, _) = post(
+        port,
+        "",
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18",
+                           "clientInfo": {"name": "j5rq8tgc", "version": "1"}}}),
+    );
+    let auth = format!(
+        "Mcp-Session-Id: {}\r\nAuthorization: Bearer {}\r\n",
+        header(&headers, "mcp-session-id").unwrap(),
+        issued.secret
+    );
+    let result = |body: &str| -> Value {
+        let reply: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(reply["result"]["isError"], false, "{body}");
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("create_workspace", json!({"name": "m2jx5ws8"})),
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["result"]["isError"],
+        false
+    );
+    let ws = app
+        .workspaces()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.name == "m2jx5ws8")
+        .unwrap()
+        .id;
+
+    let add = |title: &str, status: &str, parent: Option<&str>| -> String {
+        let mut args = json!({"title": title, "workspace_id": ws, "status": status});
+        if let Some(parent) = parent {
+            args["parent_id"] = json!(parent);
+        }
+        let (_, _, body) = post(port, &auth, &call("create_task", args));
+        result(&body)["id"].as_str().unwrap().to_owned()
+    };
+    let first = add("f6ng1ls5", "needs_action", None);
+    add("d3wm6yx8", "in_process", None);
+    let third = add("c9rt4hz1", "needs_action", None);
+    let sub = add("h8sv2ub0", "needs_action", Some(&first));
+
+    let everything = malakt_core::TaskFilter {
+        include_descendants: true,
+        ..Default::default()
+    };
+    let shown = |app: &Store, query: &malakt_core::view::ListQuery| -> Vec<String> {
+        let tasks = app
+            .tasks(malakt_core::Scope::Workspace(&ws), &everything)
+            .unwrap();
+        malakt_core::view::apply(&tasks, query, None)
+            .into_iter()
+            .map(|i| tasks[i].title.clone())
+            .collect()
+    };
+    let saved = malakt_core::view::ListQuery {
+        sort: malakt_core::view::Sort::Title,
+        status: Some(malakt_core::Status::NeedsAction),
+        ..Default::default()
+    };
+    assert_eq!(shown(&app, &saved), ["c9rt4hz1", "f6ng1ls5", "h8sv2ub0"]);
+    let sub_of = app
+        .tasks(malakt_core::Scope::Workspace(&ws), &everything)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == sub)
+        .unwrap();
+    assert_eq!(sub_of.parent_id.as_deref(), Some(first.as_str()));
+
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("update_task", json!({"id": third, "status": "completed"})),
+    );
+    assert_eq!(result(&body)["status"], "completed");
+
+    assert_eq!(shown(&app, &saved), ["f6ng1ls5", "h8sv2ub0"]);
+    let closed = malakt_core::view::ListQuery {
+        tab: malakt_core::view::Tab::Closed,
+        ..Default::default()
+    };
+    assert_eq!(shown(&app, &closed), ["c9rt4hz1"]);
+    drop(http);
+}
+
+#[test]
+fn a_key_past_its_period_is_refused_until_the_period_is_extended_on_the_same_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    app.ensure_self().unwrap();
+    let rule = app.keyless_rules().unwrap().remove(0);
+    app.remove_keyless_rule(&rule.id).unwrap();
+    let issued = app.issue_access_key("t3dq6ncw", false, false).unwrap();
+    let period = |expires: &str| malakt_core::access::KeyPatch {
+        expires: Some(Some(expires.to_owned())),
+        ..Default::default()
+    };
+    app.update_access_key(&issued.key.id, &period("2000-01-01"))
+        .unwrap();
+    let http = Http::start(path.clone(), 0).unwrap();
+    let port = http.port();
+    let (_, headers, _) = post(
+        port,
+        "",
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18",
+                           "clientInfo": {"name": "t3dq6ncw", "version": "1"}}}),
+    );
+    let auth = format!(
+        "Mcp-Session-Id: {}\r\nAuthorization: Bearer {}\r\n",
+        header(&headers, "mcp-session-id").unwrap(),
+        issued.secret
+    );
+    let reply = |body: &str| -> Value { serde_json::from_str(body).unwrap() };
+
+    let (_, _, body) = post(port, &auth, &call("list_tasks", json!({})));
+    let refused = reply(&body);
+    assert_eq!(refused["result"]["isError"], true, "{body}");
+    assert!(
+        refused["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("t3dq6ncw"),
+        "{body}"
+    );
+
+    app.update_access_key(&issued.key.id, &period("2099-12-31"))
+        .unwrap();
+    let (_, _, body) = post(
+        port,
+        &auth,
+        &call("create_task", json!({"title": "w9hb4kzr"})),
+    );
+    assert_eq!(reply(&body)["result"]["isError"], false, "{body}");
+    let titles: Vec<String> = app
+        .tasks(malakt_core::Scope::All, &Default::default())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, vec!["w9hb4kzr".to_owned()]);
+    drop(http);
+}

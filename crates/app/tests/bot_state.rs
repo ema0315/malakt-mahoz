@@ -13737,3 +13737,94 @@ fn a_pane_in_another_process_saves_only_the_field_changed_while_setting_up(
     let (_, here) = two_places(cx, &world, Spot::Child);
     only_the_field_changed_in_a_chat_is_saved(cx, &world, &here, Field::Model);
 }
+
+fn main_id(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id)
+}
+
+#[gpui_kit::test]
+fn a_memory_the_bot_saved_and_the_user_forgot_is_not_sent_to_the_next_request(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    set_bot(cx, &world.a.id);
+    world.reply(tool_reply(
+        "t1",
+        "remember_for_bot",
+        json!({"bot_id": world.a.id, "fact": "獰悪な種族"}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "remember_for_bot",
+        json!({"bot_id": world.a.id, "fact": "ニャーニャー泣"}),
+    ));
+    world.say_back("名前はまだ無い。");
+    send(cx, "書生という人間");
+    wait(cx, "しかしその当時", |s| !s.busy);
+    let saved = bot(cx, &world.a.id);
+    assert!(saved.memories().any(|m| m == "獰悪な種族"));
+    assert!(saved.memories().any(|m| m == "ニャーニャー泣"));
+
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 1);
+    let settings = settings_of(cx, &view, Place::Customize);
+    ui(cx, window, |_, cx| {
+        settings.update(cx, |s, cx| s.forget(&world.a.id, "獰悪な種族", cx))
+    });
+    ui(cx, window, |_, _| {});
+    let after = bot(cx, &world.a.id);
+    let kept: Vec<&str> = after.memories().collect();
+    assert!(!kept.contains(&"獰悪な種族"), "{kept:?}");
+    assert!(kept.contains(&"ニャーニャー泣"), "{kept:?}");
+
+    set_bot(cx, &world.a.id);
+    let before = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    send(cx, "ここで始めて人間");
+    wait(cx, "書生という", |s| !s.busy);
+    let request = world.sent.lock().unwrap()[before].to_string();
+    assert!(request.contains("- ニャーニャー泣"), "{request}");
+    assert!(!request.contains("- 獰悪な種族"), "{request}");
+
+    set_bot(cx, &world.b.id);
+    let before = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    send(cx, "じめじめした所");
+    wait(cx, "ニャーニャー泣いて", |s| !s.busy);
+    let request = world.sent.lock().unwrap()[before].to_string();
+    assert!(request.contains("- 吾輩はここで始め"), "{request}");
+    assert!(!request.contains("- ニャーニャー泣"), "{request}");
+    assert!(!request.contains("- 獰悪な種族"), "{request}");
+}
+
+#[gpui_kit::test]
+fn deleting_the_main_bot_hands_main_to_the_first_bot_left(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let seeded = three_bots(&mut store);
+    store.set_main_ai_bot(&seeded.1.id).unwrap();
+    let world = start_with(cx, store, seeded);
+    assert_eq!(main_id(cx), world.a.id);
+    let (window, view) = open(cx);
+    set_bot(cx, &world.a.id);
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 1);
+    let settings = settings_of(cx, &view, Place::Customize);
+    ui(cx, window, |_, cx| {
+        settings.update(cx, |s, cx| s.delete_bot(&world.a.id, cx))
+    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        bots(cx).into_iter().map(|b| b.id).collect::<Vec<_>>(),
+        vec![world.first.id.clone(), world.b.id.clone()]
+    );
+    assert_eq!(main_id(cx), world.first.id);
+
+    let before = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    send(cx, "見当がつかぬ");
+    wait(cx, "ここで始めて人間", |s| !s.busy);
+    assert_eq!(current_bot(cx), world.first.id);
+    let system = world.system(before);
+    assert!(!system.contains(&world.a.instructions), "{system}");
+}

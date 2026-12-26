@@ -2401,3 +2401,299 @@ fn two_urls_and_three_description_edits_keep_who_changed_what_and_undo_redo_walk
     assert_eq!(s.task(&task.id).unwrap(), now);
     assert!(!s.redo().unwrap());
 }
+
+#[test]
+fn a_label_swapped_on_two_tasks_then_removed_from_all_comes_back_only_where_it_was() {
+    use malakt_core::bulk::BulkOp;
+
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "猫である").unwrap();
+    let mut first = draft("どこで生れたか");
+    first.categories = vec!["b3lw9ztd".into(), "q7xk2mvp".into()];
+    let first = s.create_task(Some(&ws.id), &first).unwrap();
+    let mut second = draft("とんと見当がつかぬ");
+    second.categories = vec!["b3lw9ztd".into(), "r5nc8hay".into()];
+    let second = s.create_task(Some(&ws.id), &second).unwrap();
+    let mut third = draft("薄暗いじめじめした所");
+    third.categories = vec!["r5nc8hay".into()];
+    let third = s.create_task(Some(&ws.id), &third).unwrap();
+    let plain = s
+        .create_task(Some(&ws.id), &draft("名前はまだ無い"))
+        .unwrap();
+    let plain_before = s.task(&plain.id).unwrap();
+
+    assert_eq!(
+        s.categories(&ws.id).unwrap(),
+        ["b3lw9ztd", "q7xk2mvp", "r5nc8hay"]
+    );
+    let labelled = |s: &Store, label: &str| -> Vec<String> {
+        let mut ids: Vec<String> = s
+            .tasks(
+                &ws.id,
+                &TaskFilter {
+                    query: Some(label.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let mut both = vec![first.id.clone(), second.id.clone()];
+    both.sort();
+    assert_eq!(labelled(&s, "b3lw9ztd"), both);
+    assert_eq!(labelled(&s, "r5nc8hay"), {
+        let mut v = vec![second.id.clone(), third.id.clone()];
+        v.sort();
+        v
+    });
+
+    s.undo_mark().unwrap();
+    let on_old = [first.id.clone(), second.id.clone()];
+    assert_eq!(
+        s.bulk_apply(
+            &on_old,
+            &BulkOp::Categories {
+                add: true,
+                values: vec!["m8fd2kqo".into()],
+            },
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        s.bulk_apply(
+            &on_old,
+            &BulkOp::Categories {
+                add: false,
+                values: vec!["b3lw9ztd".into()],
+            },
+        )
+        .unwrap(),
+        2
+    );
+    s.undo_mark().unwrap();
+    assert_eq!(
+        s.categories(&ws.id).unwrap(),
+        ["m8fd2kqo", "q7xk2mvp", "r5nc8hay"]
+    );
+    assert_eq!(labelled(&s, "m8fd2kqo"), both);
+    assert!(labelled(&s, "b3lw9ztd").is_empty());
+    assert_eq!(
+        s.task(&first.id).unwrap().categories,
+        ["m8fd2kqo", "q7xk2mvp"]
+    );
+
+    let all: Vec<String> = s
+        .tasks(&ws.id, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    s.undo_mark().unwrap();
+    assert_eq!(
+        s.bulk_apply(
+            &all,
+            &BulkOp::Categories {
+                add: false,
+                values: vec!["r5nc8hay".into()],
+            },
+        )
+        .unwrap(),
+        2
+    );
+    s.undo_mark().unwrap();
+    assert_eq!(s.categories(&ws.id).unwrap(), ["m8fd2kqo", "q7xk2mvp"]);
+    assert!(labelled(&s, "r5nc8hay").is_empty());
+    assert_eq!(s.task(&third.id).unwrap().categories, Vec::<String>::new());
+    assert_eq!(s.task(&plain.id).unwrap(), plain_before);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(
+        s.categories(&ws.id).unwrap(),
+        ["m8fd2kqo", "q7xk2mvp", "r5nc8hay"]
+    );
+    assert_eq!(labelled(&s, "r5nc8hay"), {
+        let mut v = vec![second.id.clone(), third.id.clone()];
+        v.sort();
+        v
+    });
+    assert_eq!(s.task(&third.id).unwrap().categories, ["r5nc8hay"]);
+    assert_eq!(s.task(&plain.id).unwrap(), plain_before);
+    assert_eq!(labelled(&s, "m8fd2kqo"), both);
+}
+
+#[test]
+fn a_composed_page_follows_its_part_and_frame_edits_and_a_part_restore_and_undo_of_a_task_delete() {
+    use malakt_core::artifact::{Kind, Patch};
+
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "猫である").unwrap();
+    let task = s
+        .create_task(Some(&ws.id), &draft("どこで生れたか"))
+        .unwrap();
+    let frame = s
+        .create_artifact(
+            None,
+            "q7xk2mvp",
+            Kind::Html,
+            "<!doctype html><html><head><title>q7xk2mvp</title></head><body>\
+             <header>b3lw9ztd</header><article><malakt-slot></malakt-slot></article></body></html>",
+        )
+        .unwrap();
+    let part = s
+        .create_artifact(
+            Some(&task.id),
+            "m8fd2kqo",
+            Kind::Markdown,
+            "吾輩は猫である。\n",
+        )
+        .unwrap();
+    let body = serde_json::json!({
+        "frame": frame.id,
+        "parts": [{ "slot": "main", "id": part.id }],
+    })
+    .to_string();
+    let composed = s
+        .create_artifact(Some(&task.id), "k4xw7vzt", Kind::Composed, &body)
+        .unwrap();
+
+    let first_page = s.artifact_page(&composed.id).unwrap();
+    assert!(first_page.contains("<header>b3lw9ztd</header>"));
+    assert!(first_page.contains("吾輩は猫である。"));
+    assert_eq!(s.artifact_parts(&composed.id).unwrap().len(), 1);
+    assert_eq!(s.task_artifacts(&task.id).unwrap().len(), 2);
+
+    s.update_artifact(
+        &part.id,
+        &Patch {
+            body: Some("名前はまだ無い。\n".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let edited = s.artifact_page(&composed.id).unwrap();
+    assert!(edited.contains("名前はまだ無い。"));
+    assert!(!edited.contains("吾輩は猫である。"));
+    assert_eq!(s.artifact(&composed.id).unwrap().body, composed.body);
+
+    s.update_artifact(
+        &frame.id,
+        &Patch {
+            body: Some(
+                "<!doctype html><html><head><title>q7xk2mvp</title></head><body>\
+                 <header>r5nc8hay</header><article><malakt-slot></malakt-slot></article></body></html>"
+                    .into(),
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reframed = s.artifact_page(&composed.id).unwrap();
+    assert!(reframed.contains("<header>r5nc8hay</header>"));
+    assert!(reframed.contains("名前はまだ無い。"));
+
+    let restored = s.restore_artifact(&part.id, 1).unwrap();
+    assert_eq!(restored.body, "吾輩は猫である。\n");
+    let back = s.artifact_page(&composed.id).unwrap();
+    assert!(back.contains("吾輩は猫である。"));
+    assert!(!back.contains("名前はまだ無い。"));
+    assert!(back.contains("<header>r5nc8hay</header>"));
+    assert_eq!(
+        s.artifact_parts(&composed.id)
+            .unwrap()
+            .iter()
+            .map(|(slot, p)| (slot.clone(), p.body.clone()))
+            .collect::<Vec<_>>(),
+        [("main".to_owned(), "吾輩は猫である。\n".to_owned())]
+    );
+
+    s.undo_mark().unwrap();
+    s.delete_task(&task.id).unwrap();
+    assert!(s.artifact(&part.id).is_err());
+    assert!(s.artifact(&composed.id).is_err());
+    assert_eq!(
+        s.artifacts()
+            .unwrap()
+            .iter()
+            .map(|i| i.id.clone())
+            .collect::<Vec<_>>(),
+        [frame.id.clone()]
+    );
+    assert!(s.artifact_page(&frame.id).unwrap().contains("r5nc8hay"));
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.artifact_page(&composed.id).unwrap(), back);
+    assert_eq!(s.task_artifacts(&task.id).unwrap().len(), 2);
+    assert_eq!(s.artifact(&part.id).unwrap().body, "吾輩は猫である。\n");
+}
+
+#[test]
+fn a_task_under_a_deleted_subtask_stays_without_a_parent_until_undo_restores_the_chain() {
+    let mut s = Store::open_in_memory().unwrap();
+    let ws = s.create_workspace(None, "猫である").unwrap();
+    let parent = s
+        .create_task(Some(&ws.id), &draft("どこで生れたか"))
+        .unwrap();
+    let mut child_draft = draft("とんと見当がつかぬ");
+    child_draft.parent_id = Some(parent.id.clone());
+    let child = s.create_task(Some(&ws.id), &child_draft).unwrap();
+    let mut grand_draft = draft("薄暗いじめじめした所");
+    grand_draft.parent_id = Some(child.id.clone());
+    let grand = s.create_task(Some(&ws.id), &grand_draft).unwrap();
+
+    let open = |s: &Store| -> Vec<String> {
+        let mut ids: Vec<String> = s
+            .tasks(
+                &ws.id,
+                &TaskFilter {
+                    include_descendants: true,
+                    open_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        s.subtasks(&parent.id).unwrap(),
+        [s.task(&child.id).unwrap()]
+    );
+    assert_eq!(s.subtasks(&child.id).unwrap(), [s.task(&grand.id).unwrap()]);
+    assert_eq!(open(&s).len(), 3);
+
+    s.set_task_status(&parent.id, Status::Completed).unwrap();
+    assert_eq!(s.task(&parent.id).unwrap().status, Status::Completed);
+    assert_eq!(s.task(&child.id).unwrap().status, Status::NeedsAction);
+    assert_eq!(open(&s).len(), 2);
+
+    s.set_task_status(&child.id, Status::Completed).unwrap();
+    s.set_task_status(&grand.id, Status::Completed).unwrap();
+    assert_eq!(s.task(&parent.id).unwrap().status, Status::Completed);
+    assert!(open(&s).is_empty());
+
+    s.undo_mark().unwrap();
+    s.delete_task(&child.id).unwrap();
+    s.undo_mark().unwrap();
+    assert!(s.subtasks(&parent.id).unwrap().is_empty());
+    assert_eq!(s.task(&grand.id).unwrap().parent_id, None);
+    assert_eq!(s.task(&grand.id).unwrap().title, "薄暗いじめじめした所");
+
+    assert!(s.undo().unwrap());
+    assert_eq!(
+        s.subtasks(&parent.id).unwrap(),
+        [s.task(&child.id).unwrap()]
+    );
+    assert_eq!(s.subtasks(&child.id).unwrap(), [s.task(&grand.id).unwrap()]);
+    assert_eq!(s.task(&child.id).unwrap().status, Status::Completed);
+    assert_eq!(s.task(&grand.id).unwrap().status, Status::Completed);
+    assert!(open(&s).is_empty());
+    assert_eq!(s.task(&parent.id).unwrap().status, Status::Completed);
+}

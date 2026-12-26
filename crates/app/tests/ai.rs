@@ -19022,3 +19022,177 @@ fn a_subtask_finished_by_the_user_is_told_to_the_bot_in_the_next_comment(cx: &mu
     assert_eq!(seen[0]["status"], "completed");
     assert_eq!(seen[1]["status"], "needs_action");
 }
+
+#[gpui_kit::test]
+fn a_file_the_bot_attaches_to_a_task_shows_in_its_detail_and_after_reopening_the_chat(
+    cx: &mut TestAppContext,
+) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let task = new_task(cx, "食うという話で");
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let memo = dir.path().join("ニャーニャー泣.txt");
+    std::fs::write(&memo, "獰悪な種族").unwrap();
+
+    drop_files(cx, window, vec![memo.clone()]);
+    wait(cx, "いうものを見た", |s| {
+        s.files.len() == 1 && !s.files_loading()
+    });
+    world.reply(tool_reply(
+        "t1",
+        "add_attachment",
+        json!({"task_id": task, "path": memo.display().to_string()}),
+    ));
+    world.reply(text_reply(&format!(
+        "[名前はまだ無い。](malakt-mahoz://task/{task}) 吾輩は猫である。"
+    )));
+    say(cx, window, &pane, "なかったから別段恐しい");
+    wait(cx, "かしその当", |s| !s.busy && !s.runs.is_empty());
+
+    let stored = cx.update(|cx| db::shared(cx).read(cx).store.attachments(&task).unwrap());
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].name, "ニャーニャー泣.txt");
+
+    click(cx, window, ("task-chip", 0usize));
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str()));
+        assert_eq!(view.read(cx).detail.as_ref().unwrap().attachments.len(), 1);
+    });
+
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| {
+        s.clear(cx);
+        s.open_chat(&chat, cx);
+    });
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.iter().any(
+        |i| matches!(i, Item::Files(files) if files[0].name.as_ref() == "ニャーニャー泣.txt")
+    ));
+    cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().attachments.len(), 1));
+}
+
+#[gpui_kit::test]
+fn each_catch_rule_runs_the_bot_for_its_own_notifications_and_a_disabled_rule_stops(
+    cx: &mut TestAppContext,
+) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let first = catch_rule(cx, "^r4tn$", "吾輩は猫である");
+    catch_rule(cx, "^m7bq$", "名前はまだ無い");
+    world.tool("t1", "create_task", json!({"title": "食うという話で"}));
+    world.reply(text_reply("吾輩は猫である。"));
+    world.tool("t2", "create_task", json!({"title": "ここで始めて人間"}));
+    world.reply(text_reply("名前はまだ無い。"));
+    world.reply(text_reply("名前はまだ無い。"));
+
+    hear(cx, "r4tn", "w8dz", "c6ni");
+    wait(cx, "どこで生れたか", |s| {
+        !s.busy && s.runs.iter().any(|r| r.kind == RunKind::Catch)
+    });
+    assert_eq!(world.sent().len(), 2);
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("指示: 吾輩は猫である"), "{message}");
+    assert_eq!(all_tasks(cx).len(), 1);
+
+    hear(cx, "m7bq", "w8dz", "c6ni");
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && s.runs.iter().filter(|r| r.kind == RunKind::Catch).count() == 2
+    });
+    assert_eq!(world.sent().len(), 4);
+    let message = world.sent()[2].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("指示: 名前はまだ無い"), "{message}");
+    assert!(message.contains("通知元: m7bq"), "{message}");
+    let titles: Vec<String> = all_tasks(cx).into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["食うという話で", "ここで始めて人間"]);
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .update_catch_rule(
+                    &first.id,
+                    &malakt_core::catch::CatchPatch {
+                        enabled: Some(false),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        })
+    });
+    let rules = catch_rules(cx);
+    assert!(!rules.iter().find(|r| r.id == first.id).unwrap().enabled);
+    assert_eq!(rules.iter().filter(|r| r.enabled).count(), 1);
+
+    hear(cx, "r4tn", "w8dz", "c6ni");
+    assert_eq!(world.sent().len(), 4);
+    assert!(catch_jobs(cx).is_empty());
+    assert!(catch_recent(cx)
+        .iter()
+        .any(|r| r.caught.app == "r4tn" && r.rule.is_none()));
+
+    hear(cx, "m7bq", "w8dz", "c6ni");
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && s.runs.iter().filter(|r| r.kind == RunKind::Catch).count() == 3
+    });
+    assert_eq!(world.sent().len(), 5);
+    assert_eq!(all_tasks(cx).len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_task_chip_of_a_reply_opens_the_task_and_a_task_completed_there_is_read_by_the_bot(
+    cx: &mut TestAppContext,
+) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let first = new_task(cx, "食うという話で");
+    let second = new_task(cx, "ここで始めて人間");
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let text = format!(
+        "[名前はまだ無い。](malakt-mahoz://task/{first}) と [吾輩は猫である。](malakt-mahoz://task/{second}) "
+    );
+    let second_at = format!("[名前はまだ無い。](malakt-mahoz://task/{first}) と ").len();
+    world.reply(text_reply(&text));
+    say(cx, window, &pane, "書生という人間");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
+    ui(cx, window, |window, _| {
+        assert!(window.find(("task-chip", 0usize)).visible());
+        assert!(window.find(("task-chip", second_at)).visible());
+    });
+
+    click(cx, window, ("task-chip", second_at));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(second.as_str())));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .set_status_as(&second, malakt_core::model::Status::Completed, None)
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let status = cx.update(|cx| db::shared(cx).read(cx).store.task(&second).unwrap().status);
+    assert_eq!(status, malakt_core::model::Status::Completed);
+
+    world.tool("t3", "get_task", json!({"id": second}));
+    world.reply(text_reply("名前はまだ無い。"));
+    let before = world.sent().len();
+    say(cx, window, &pane, "ニャーニャー泣いていた事");
+    wait(cx, "しかしその当時", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), before + 2);
+    let messages = sent.last().unwrap().2["messages"].as_array().unwrap();
+    let result = messages.last().unwrap()["content"][0]["content"]
+        .as_str()
+        .unwrap();
+    let read_back: Value = serde_json::from_str(result).unwrap();
+    assert_eq!(read_back["id"].as_str(), Some(second.as_str()), "{result}");
+    assert_eq!(read_back["status"].as_str(), Some("completed"), "{result}");
+    ui(cx, window, |window, _| {
+        assert!(window.find(("task-chip", 0usize)).visible());
+    });
+}

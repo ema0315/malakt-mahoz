@@ -1165,3 +1165,83 @@ fn a_phone_clock_started_from_a_task_is_counted_on_the_task_screen() {
     );
     assert_eq!(row_of(&path, &task)[3], "needs_action");
 }
+
+#[test]
+fn a_parent_with_three_subtasks_is_reordered_completed_and_one_leaves_it_found_by_search() {
+    let root = tempfile::tempdir().unwrap();
+    let mut phone = Client::open(root.path().join("v5dq8n")).unwrap();
+    let space = made(&mut phone, json!({"act":"new_workspace"}));
+    let parent = made(
+        &mut phone,
+        json!({"act":"add_task","scope":space,"title":"h7sw2e"}),
+    );
+    let first = made(
+        &mut phone,
+        json!({"act":"subtask","id":parent,"text":"t4cy7p"}),
+    );
+    let second = made(
+        &mut phone,
+        json!({"act":"subtask","id":parent,"text":"r6xe1u"}),
+    );
+    let third = made(
+        &mut phone,
+        json!({"act":"subtask","id":parent,"text":"k9mq2b"}),
+    );
+    let sheet = |phone: &mut Client| {
+        let shown: Value = serde_json::from_str(
+            &phone.call(&json!({"op":"screen","view":"task","id":parent}).to_string()),
+        )
+        .unwrap();
+        assert!(shown.get("error").is_none(), "{shown}");
+        shown["subtasks"].clone()
+    };
+    let order = |phone: &mut Client| -> Vec<String> {
+        sheet(phone)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(sheet(&mut phone)["text"], "（0/3 件が完了）");
+    assert_eq!(
+        order(&mut phone),
+        [first.clone(), second.clone(), third.clone()]
+    );
+
+    act(
+        &mut phone,
+        json!({"act":"task_order","ids":[third.clone(), first.clone(), second.clone()]}),
+    );
+    assert_eq!(
+        order(&mut phone),
+        [third.clone(), first.clone(), second.clone()]
+    );
+
+    act(
+        &mut phone,
+        json!({"act":"status","id":first,"status":"completed"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"status","id":third,"status":"completed"}),
+    );
+    assert_eq!(sheet(&mut phone)["text"], "（2/3 件が完了）");
+    assert_eq!(
+        order(&mut phone),
+        [third.clone(), first.clone(), second.clone()]
+    );
+
+    act(
+        &mut phone,
+        json!({"act":"parent","id":second,"parent":null}),
+    );
+    assert_eq!(sheet(&mut phone)["text"], "（2/2 件が完了）");
+    assert_eq!(order(&mut phone), [third.clone(), first.clone()]);
+    assert_eq!(
+        listed(&mut phone, json!({"scope":space,"q":"r6xe1u"})),
+        [second.clone()]
+    );
+    let all = listed(&mut phone, json!({"scope":space}));
+    assert!(all.contains(&parent) && all.contains(&second));
+}
