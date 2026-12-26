@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde_json::Value;
 
 pub use crate::cli::{resume_of, talks_note, Cli, RUN_KEY};
@@ -563,18 +564,20 @@ pub fn resume_line(
 
 pub fn exit_text(code: Option<i32>) -> String {
     let Some(code) = code else {
-        return "強制終了".to_owned();
+        return say!("強制終了").to_owned();
     };
     let why = match code {
-        129 => "CLI を動かしていたシェルか端末が閉じられました（SIGHUP）",
-        130 => "CLI が中断の合図（SIGINT）を受けて終わりました",
+        129 => say!("CLI を動かしていたシェルか端末が閉じられました（SIGHUP）"),
+        130 => say!("CLI が中断の合図（SIGINT）を受けて終わりました"),
         137 => {
-            "CLI が OS かほかのプログラムに強制終了されました（SIGKILL）。メモリー不足でも起きます"
+            say!("CLI が OS かほかのプログラムに強制終了されました（SIGKILL）。メモリー不足でも起きます")
         }
-        143 => "CLI がこのアプリ以外のプログラムから終了の合図（SIGTERM）を受けて終わりました",
-        _ => return format!("終了コード {code}"),
+        143 => {
+            say!("CLI がこのアプリ以外のプログラムから終了の合図（SIGTERM）を受けて終わりました")
+        }
+        _ => return say!("終了コード {code}", code),
     };
-    format!("終了コード {code}: {why}")
+    say!("終了コード {code}: {why}", code, why)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -609,8 +612,8 @@ fn agy_text(v: &Value) -> Option<String> {
         return body;
     };
     let head = match status {
-        "INTERRUPTED" => "Antigravity の作業が途中で止まりました。同じ会話をほかの agy で開くと、Antigravity はこちらの作業を止めます。".to_owned(),
-        _ => format!("Antigravity の作業が {status} で終わりました。"),
+        "INTERRUPTED" => say!("Antigravity の作業が途中で止まりました。同じ会話をほかの agy で開くと、Antigravity はこちらの作業を止めます。").to_owned(),
+        _ => say!("Antigravity の作業が {status} で終わりました。", status),
     };
     Some(match body {
         Some(body) => format!("{head}\n{body}"),

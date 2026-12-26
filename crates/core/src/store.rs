@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell, within, Lang};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -44,7 +45,7 @@ const COMMENT_SUMMARY: &str = "SELECT id, task_id, author_id, actor, body, creat
      FROM comments";
 const LAST_COMMENT_COLUMNS: &str = "count, author_id, actor, body, created_at, id";
 
-const SELF_NAME: &str = "自分";
+const SELF_NAME: &str = mark!("自分");
 const COMMENTS_IMPORTED: &str = "comments.imported";
 
 pub(crate) fn writing(conn: &mut Connection) -> Result<rusqlite::Savepoint<'_>> {
@@ -182,7 +183,7 @@ impl Store {
         parent_id: Option<&str>,
         name: &str,
     ) -> Result<Workspace> {
-        let name = required_line(name, "ワークスペース名")?;
+        let name = required_line(name, say!("ワークスペース名"))?;
         if let Some(p) = parent_id {
             self.workspace(p)?;
         }
@@ -217,7 +218,7 @@ impl Store {
             )?
             .query_row(params![id], workspace_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("ワークスペース {id}")))
+            .ok_or_else(|| Error::NotFound(say!("ワークスペース {id}", id)))
     }
 
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
@@ -230,12 +231,12 @@ impl Store {
     }
 
     pub fn rename_workspace(&mut self, id: &str, name: &str) -> Result<()> {
-        let name = required_line(name, "ワークスペース名")?;
+        let name = required_line(name, say!("ワークスペース名"))?;
         let n = self.conn.execute(
             "UPDATE workspaces SET name = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, name, now_ms()],
         )?;
-        found(n, "ワークスペース", id)
+        found(n, say!("ワークスペース"; "in"), id)
     }
 
     pub fn move_workspace(&mut self, id: &str, new_parent_id: Option<&str>) -> Result<()> {
@@ -325,7 +326,7 @@ impl Store {
             params![id],
         )?;
         let n = tx.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
-        found(n, "ワークスペース", id)?;
+        found(n, say!("ワークスペース"; "in"), id)?;
         tx.commit()?;
         Ok(())
     }
@@ -361,7 +362,7 @@ impl Store {
         let rows = stmt.query_map(params![id], workspace_from_row)?;
         let path: Vec<Workspace> = rows.collect::<rusqlite::Result<_>>()?;
         if path.is_empty() {
-            return Err(Error::NotFound(format!("ワークスペース {id}")));
+            return Err(Error::NotFound(say!("ワークスペース {id}", id)));
         }
         Ok(path)
     }
@@ -393,29 +394,31 @@ impl Store {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
             if !ok {
-                return Err(Error::Invalid(format!(
-                    "アイコンの名前が正しくありません: {icon}"
+                return Err(Error::Invalid(say!(
+                    "アイコンの名前が正しくありません: {icon}",
+                    icon
                 )));
             }
             if icon.starts_with(crate::icon::CUSTOM_PREFIX)
                 && crate::icon::get(&self.conn, icon)?.is_none()
             {
-                return Err(Error::Invalid(format!(
-                    "アイコンの画像がありません: {icon}"
+                return Err(Error::Invalid(say!(
+                    "アイコンの画像がありません: {icon}",
+                    icon
                 )));
             }
         }
         let color = color.map(str::trim).filter(|c| !c.is_empty());
         if let Some(color) = color {
             if !crate::model::WORKSPACE_COLORS.contains(&color) {
-                return Err(Error::Invalid(format!("色が正しくありません: {color}")));
+                return Err(Error::Invalid(say!("色が正しくありません: {color}", color)));
             }
         }
         let n = self.conn.execute(
             "UPDATE workspaces SET icon = ?2, color = ?3, updated_at = ?4 WHERE id = ?1",
             params![id, icon, color, now_ms()],
         )?;
-        found(n, "ワークスペース", id)?;
+        found(n, say!("ワークスペース"; "in"), id)?;
         self.workspace(id)
     }
 
@@ -426,13 +429,13 @@ impl Store {
             |r| r.get(0),
         )?;
         if !has_self {
-            self.create_person(SELF_NAME, true)?;
+            self.create_person(tell(SELF_NAME), true)?;
         }
         Ok(())
     }
 
     pub fn create_person(&mut self, name: &str, is_self: bool) -> Result<Person> {
-        let name = required_line(name, "名前")?;
+        let name = required_line(name, say!("名前"))?;
         let now = now_ms();
         let person = Person {
             id: new_id(),
@@ -453,7 +456,7 @@ impl Store {
     }
 
     pub fn create_local_person(&mut self, name: &str, workspace_id: &str) -> Result<Person> {
-        let name = required_line(name, "名前")?;
+        let name = required_line(name, say!("名前"))?;
         let root = self.workspace_root(workspace_id)?;
         let now = now_ms();
         let person = Person {
@@ -489,10 +492,10 @@ impl Store {
             )
             .optional()?;
         match is_self {
-            None => return Err(Error::NotFound(format!("担当者 {id}"))),
+            None => return Err(Error::NotFound(say!("担当者 {id}", id))),
             Some(true) if !roots.is_empty() => {
                 return Err(Error::Invalid(
-                    "「自分」は、すべてのワークスペースで使います".into(),
+                    say!("「自分」は、すべてのワークスペースで使います").into(),
                 ));
             }
             Some(_) => {}
@@ -528,7 +531,7 @@ impl Store {
                 params![id],
                 |r| r.get(0),
             )?;
-            return found(usize::from(exists), "担当者", id);
+            return found(usize::from(exists), say!("担当者"; "in"), id);
         }
         ids.push(root);
         self.set_person_workspaces(id, &ids)
@@ -555,18 +558,18 @@ impl Store {
     }
 
     pub fn update_person(&mut self, id: &str, name: &str, note: &str) -> Result<()> {
-        let name = required_line(name, "名前")?;
+        let name = required_line(name, say!("名前"))?;
         let n = self.conn.execute(
             "UPDATE people SET name = ?2, note = ?3, updated_at = ?4 WHERE id = ?1",
             params![id, name, normalize(note), now_ms()],
         )?;
-        found(n, "担当者", id)
+        found(n, say!("担当者"; "in"), id)
     }
 
     pub fn delete_person(&mut self, id: &str) -> Result<()> {
         let tx = writing(&mut self.conn)?;
         let n = tx.execute("DELETE FROM people WHERE id = ?1", params![id])?;
-        found(n, "担当者", id)?;
+        found(n, say!("担当者"; "in"), id)?;
         tx.execute(
             "UPDATE tasks SET assigned_at = NULL WHERE assigned_at IS NOT NULL \
              AND NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = tasks.id)",
@@ -648,7 +651,7 @@ impl Store {
         )?;
         self.undo_skip()?;
         if changed == 0 {
-            return Err(Error::NotFound(format!("タスク {id}")));
+            return Err(Error::NotFound(say!("タスク {id}", id)));
         }
         Ok(())
     }
@@ -660,7 +663,7 @@ impl Store {
             .prepare_cached(&sql)?
             .query_row(params![id], task_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("タスク {id}")))?;
+            .ok_or_else(|| Error::NotFound(say!("タスク {id}", id)))?;
         let mut stmt = self.conn.prepare_cached(
             "SELECT person_id, roles, completed_at FROM task_assignees \
              WHERE task_id = ?1 ORDER BY person_id",
@@ -1128,7 +1131,7 @@ impl Store {
         )?;
         if inside {
             return Err(Error::Invalid(
-                "自分自身やサブタスクを親タスクにはできません".into(),
+                say!("自分自身やサブタスクを親タスクにはできません").into(),
             ));
         }
         Ok(())
@@ -1144,11 +1147,11 @@ impl Store {
         let old = self.task(id)?;
         let Some(current) = old.roles_of(person_id) else {
             return Err(Error::Invalid(
-                "担当者ではない人の役は変えられません".into(),
+                say!("担当者ではない人の役は変えられません").into(),
             ));
         };
         if roles.is_empty() {
-            return Err(Error::Invalid("役は 1 つ以上必要です".into()));
+            return Err(Error::Invalid(say!("役は 1 つ以上必要です").into()));
         }
         if roles == current {
             return Ok(old);
@@ -1195,7 +1198,7 @@ impl Store {
         let old = self.task(id)?;
         if old.roles_of(person_id).is_none() {
             return Err(Error::Invalid(
-                "担当者ではない人の分は完了にできません".into(),
+                say!("担当者ではない人の分は完了にできません").into(),
             ));
         }
         if old.is_done_by(person_id) == done {
@@ -1318,7 +1321,7 @@ impl Store {
         let n = self
             .conn
             .execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
-        found(n, "タスク", id)
+        found(n, say!("タスク"; "in"), id)
     }
 
     pub fn changes(&self, task_id: &str) -> Result<Vec<Change>> {
@@ -1373,7 +1376,7 @@ impl Store {
     ) -> Result<Comment> {
         let body = normalize(&new.body).trim().to_owned();
         if body.is_empty() {
-            return Err(Error::Invalid("コメントが空です".into()));
+            return Err(Error::Invalid(say!("コメントが空です").into()));
         }
         let review = new.review || new.anchor.is_some();
         let kinds = usize::from(review)
@@ -1381,14 +1384,14 @@ impl Store {
             + usize::from(new.status.is_some());
         if kinds > 1 {
             return Err(Error::Invalid(
-                "レビューコメント、返信、状態の変更は同時に指定できません".into(),
+                say!("レビューコメント、返信、状態の変更は同時に指定できません").into(),
             ));
         }
         let anchor = match &new.anchor {
             Some(a) => {
                 let exact = normalize(&a.exact);
                 if exact.trim().is_empty() {
-                    return Err(Error::Invalid("選択範囲が空です".into()));
+                    return Err(Error::Invalid(say!("選択範囲が空です").into()));
                 }
                 Some(Anchor {
                     exact,
@@ -1403,7 +1406,7 @@ impl Store {
             let root = self.comment(root_id)?;
             if root.task_id != task_id || !root.is_thread_root() {
                 return Err(Error::Invalid(
-                    "返信できるのは、同じタスクのレビューコメントだけです".into(),
+                    say!("返信できるのは、同じタスクのレビューコメントだけです").into(),
                 ));
             }
         }
@@ -1495,7 +1498,7 @@ impl Store {
             .prepare_cached(&sql)?
             .query_row(params![id], comment_from_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("コメント {id}")))
+            .ok_or_else(|| Error::NotFound(say!("コメント {id}", id)))
     }
 
     pub fn comments(&self, task_id: &str) -> Result<Vec<Comment>> {
@@ -1574,7 +1577,7 @@ impl Store {
     pub fn update_comment(&mut self, id: &str, body: &str) -> Result<Comment> {
         let body = normalize(body).trim().to_owned();
         if body.is_empty() {
-            return Err(Error::Invalid("コメントが空です".into()));
+            return Err(Error::Invalid(say!("コメントが空です").into()));
         }
         let old = self.comment(id)?;
         if old.body == body {
@@ -1595,7 +1598,7 @@ impl Store {
         }
         if pinned {
             if comment.is_completion_report() {
-                return Err(Error::Invalid("完了報告はピン留めできません".into()));
+                return Err(Error::Invalid(say!("完了報告はピン留めできません").into()));
             }
             let count: usize = self.conn.query_row(
                 "SELECT COUNT(*) FROM comments WHERE task_id = ?1 AND pinned = 1",
@@ -1603,8 +1606,9 @@ impl Store {
                 |r| r.get(0),
             )?;
             if count >= MAX_PINNED_COMMENTS {
-                return Err(Error::Invalid(format!(
-                    "ピン留めできるのは {MAX_PINNED_COMMENTS} 件までです"
+                return Err(Error::Invalid(say!(
+                    "ピン留めできるのは {n} 件までです",
+                    n = MAX_PINNED_COMMENTS
                 )));
             }
         }
@@ -1619,7 +1623,7 @@ impl Store {
         let comment = self.comment(id)?;
         if !comment.is_thread_root() {
             return Err(Error::Invalid(
-                "解決済みにできるのはレビューコメントだけです".into(),
+                say!("解決済みにできるのはレビューコメントだけです").into(),
             ));
         }
         if comment.resolved_at.is_some() == resolved {
@@ -1636,7 +1640,7 @@ impl Store {
         let n = self
             .conn
             .execute("DELETE FROM comments WHERE id = ?1", params![id])?;
-        found(n, "コメント", id)
+        found(n, say!("コメント"; "in"), id)
     }
 
     pub fn file_path(&self) -> Option<std::path::PathBuf> {
@@ -1782,14 +1786,14 @@ impl Store {
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         if let Some(theirs) = data.people.iter().find(|p| p.is_self) {
             tx.execute(
-                "DELETE FROM people WHERE is_self = 1 AND id <> ?1 AND name = ?2 \
+                "DELETE FROM people WHERE is_self = 1 AND id <> ?1 AND name IN (?2, ?3) \
                  AND note = '' AND created_at = updated_at \
                  AND (SELECT COUNT(*) FROM people) = 1 \
                  AND NOT EXISTS(SELECT 1 FROM task_assignees WHERE person_id = people.id) \
                  AND NOT EXISTS(SELECT 1 FROM comments WHERE author_id = people.id) \
                  AND NOT EXISTS(SELECT 1 FROM attachments WHERE author_id = people.id) \
                  AND NOT EXISTS(SELECT 1 FROM tickets WHERE person_id = people.id)",
-                params![theirs.id, SELF_NAME],
+                params![theirs.id, SELF_NAME, within(Lang::En, || tell(SELF_NAME))],
             )?;
         }
         let had_self: bool = tx.query_row(
@@ -1886,9 +1890,9 @@ impl Store {
             if !known {
                 let bytes = fetch(&a.hash)?;
                 if bytes.len() as u64 != a.size || crate::attachment::hash_of(&bytes) != a.hash {
-                    return Err(Error::Invalid(format!(
-                        "添付「{}」の中身が壊れています",
-                        a.name
+                    return Err(Error::Invalid(say!(
+                        "添付「{name}」の中身が壊れています",
+                        name = a.name
                     )));
                 }
                 crate::attachment::put_blob(&tx, &a.hash, &bytes)?;
@@ -1902,9 +1906,9 @@ impl Store {
             if !known {
                 let bytes = fetch(&f.hash)?;
                 if bytes.len() as u64 != f.size || crate::attachment::hash_of(&bytes) != f.hash {
-                    return Err(Error::Invalid(format!(
-                        "定時タスクの添付「{}」の中身が壊れています",
-                        f.name
+                    return Err(Error::Invalid(say!(
+                        "定時タスクの添付「{name}」の中身が壊れています",
+                        name = f.name
                     )));
                 }
                 crate::attachment::put_blob(&tx, &f.hash, &bytes)?;
@@ -1952,7 +1956,7 @@ impl Store {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
             {
-                Error::Invalid("存在しないデータを参照しています".into())
+                Error::Invalid(say!("存在しないデータを参照しています").into())
             }
             e => Error::Db(e),
         })
@@ -2009,7 +2013,7 @@ fn imported_ranges(value: Option<&str>) -> Vec<(String, i64, i64)> {
 pub(crate) fn required_line(input: &str, what: &str) -> Result<String> {
     let s = normalize_line(input);
     if s.is_empty() {
-        return Err(Error::Invalid(format!("{what}が空です")));
+        return Err(Error::Invalid(say!("{what}が空です", what)));
     }
     Ok(s)
 }
@@ -2022,22 +2026,22 @@ fn found(affected: usize, what: &str, id: &str) -> Result<()> {
 }
 
 pub(crate) fn clean_draft(draft: &TaskDraft) -> Result<TaskDraft> {
-    let title = required_line(&draft.title, "タイトル")?;
+    let title = required_line(&draft.title, say!("タイトル"))?;
     if draft.priority > 9 {
-        return Err(Error::Invalid("優先度は 0 から 9 です".into()));
+        return Err(Error::Invalid(say!("優先度は 0 から 9 です").into()));
     }
     let due = match draft.due.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(d) if is_valid_when(d) => Some(d.to_owned()),
-        Some(d) => return Err(Error::Invalid(format!("期限が正しくありません: {d}"))),
+        Some(d) => return Err(Error::Invalid(say!("期限が正しくありません: {d}", d))),
     };
     let start = match draft.start.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(d) if is_valid_when(d) => Some(d.to_owned()),
-        Some(d) => return Err(Error::Invalid(format!("開始日が正しくありません: {d}"))),
+        Some(d) => return Err(Error::Invalid(say!("開始日が正しくありません: {d}", d))),
     };
     if draft.percent > 100 {
-        return Err(Error::Invalid("進捗は 0 から 100 です".into()));
+        return Err(Error::Invalid(say!("進捗は 0 から 100 です").into()));
     }
     let mut assignee_ids = draft.assignee_ids.clone();
     assignee_ids.sort_unstable();
@@ -2750,6 +2754,21 @@ mod tests {
         zip.set_position(0);
         crate::archive::import(&mut other, &mut zip).unwrap();
         assert_eq!(other.people().unwrap(), s.people().unwrap());
+    }
+
+    #[test]
+    fn an_untouched_me_gives_way_to_the_imported_one_in_both_languages() {
+        let mut old = store();
+        old.ensure_self().unwrap();
+        assert_eq!(old.people().unwrap()[0].name, "自分");
+        for lang in [Lang::Ja, Lang::En] {
+            let mut zip = std::io::Cursor::new(Vec::new());
+            crate::archive::export(&old, &mut zip).unwrap();
+            let mut new = store();
+            within(lang, || new.ensure_self()).unwrap();
+            crate::archive::import(&mut new, &mut zip).unwrap();
+            assert_eq!(new.people().unwrap(), old.people().unwrap());
+        }
     }
 
     #[test]

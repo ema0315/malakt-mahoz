@@ -1,4 +1,5 @@
 use malakt_core::act::Act;
+use malakt_words::say;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -377,7 +378,7 @@ impl MainView {
             if !crate::far_drag::drop(far, screen, &carried, None, cx) {
                 let name = self.workspace_name(Some(&drag.id));
                 self.error =
-                    Some(format!("「{name}」をほかのウィンドウに移せませんでした。").into());
+                    Some(say!("「{name}」をほかのウィンドウに移せませんでした。", name).into());
             }
             return;
         }
@@ -389,8 +390,9 @@ impl MainView {
             });
             if added.is_err() {
                 self.error = Some(
-                    format!(
-                        "「{name}」を AI bot に添えられませんでした。bot の画面が閉じています。"
+                    say!(
+                        "「{name}」を AI bot に添えられませんでした。bot の画面が閉じています。",
+                        name
                     )
                     .into(),
                 );

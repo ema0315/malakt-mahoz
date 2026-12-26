@@ -736,3 +736,13 @@ fn chosen_calendars_get_workspaces_under_one_named_after_the_account() {
     assert_ne!(place(&s, "m9sk4c"), before);
     assert_eq!(names(&s).len(), 4);
 }
+
+#[test]
+fn a_nameless_person_is_known_in_both_languages() {
+    let uri = "urn:uuid:q7xk2mvp";
+    for lang in [Lang::Ja, Lang::En] {
+        let name = within(lang, || name_from_uri(uri));
+        assert!(is_name_from_uri(&name, uri));
+    }
+    assert!(!is_name_from_uri("吾輩は猫", uri));
+}

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
@@ -100,8 +101,9 @@ fn collect(bytes: &[u8], depth: usize, files: &mut Files) -> Result<()> {
             continue;
         }
         if entry.size() > MAX_ENTRY {
-            return Err(Error::Invalid(format!(
-                "zip の中の「{name}」が大きすぎます"
+            return Err(Error::Invalid(say!(
+                "zip の中の「{name}」が大きすぎます",
+                name
             )));
         }
         let mut data = Vec::new();
@@ -113,7 +115,8 @@ fn collect(bytes: &[u8], depth: usize, files: &mut Files) -> Result<()> {
         } else if lower.ends_with(".csv") {
             files.csvs.push((name, data));
         } else if let Some((title, id)) = split_name(&name) {
-            let text = csv::decode(&data).map_err(|e| Error::Invalid(format!("「{name}」{e}")))?;
+            let text =
+                csv::decode(&data).map_err(|e| Error::Invalid(say!("「{name}」{e}", name, e)))?;
             files.pages.push(Page {
                 title,
                 id,
@@ -129,8 +132,13 @@ pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
         csvs: Vec::new(),
         pages: Vec::new(),
     };
-    collect(bytes, 0, &mut files)
-        .map_err(|e| Error::Invalid(format!("「{name}」を zip として読めませんでした: {e}")))?;
+    collect(bytes, 0, &mut files).map_err(|e| {
+        Error::Invalid(say!(
+            "「{name}」を zip として読めませんでした: {e}",
+            name,
+            e
+        ))
+    })?;
     let all: Vec<String> = files
         .csvs
         .iter()
@@ -139,13 +147,15 @@ pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
     files.csvs.retain(|(n, _)| !all.contains(n));
     if files.csvs.is_empty() {
         if files.pages.is_empty() {
-            return Err(Error::Invalid(format!(
+            return Err(Error::Invalid(say!(
                 "「{name}」に、Notion のデータベースの CSV がありません。\
-                 Notion で「Markdown & CSV」を選んで書き出してください"
+                 Notion で「Markdown & CSV」を選んで書き出してください",
+                name
             )));
         }
-        return Err(Error::Invalid(format!(
-            "「{name}」はページだけのエクスポートです。データベースを開いて書き出してください"
+        return Err(Error::Invalid(say!(
+            "「{name}」はページだけのエクスポートです。データベースを開いて書き出してください",
+            name
         )));
     }
     let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
@@ -162,7 +172,7 @@ pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
         let text = match csv::decode(data) {
             Ok(t) => t,
             Err(e) => {
-                problems.push(format!("「{csv_name}」{e}"));
+                problems.push(say!("「{name}」{e}", name = csv_name, e));
                 continue;
             }
         };

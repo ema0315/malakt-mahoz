@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::base::TestSupportExt;
@@ -22,9 +23,9 @@ pub const NAME: &str = "path-chip";
 
 const MAX_WIDTH: f32 = 480.;
 
-pub const SHOW: &str = "フォルダで表示";
-pub const OPEN: &str = "開く";
-pub const COPY: &str = "パスをコピー";
+pub const SHOW: &str = mark!("フォルダで表示");
+pub const OPEN: &str = mark!("開く");
+pub const COPY: &str = mark!("パスをコピー");
 
 #[derive(Clone, Copy)]
 pub struct PathOs {
@@ -85,7 +86,7 @@ pub fn open(written: &str, window: &mut Window, cx: &mut App) {
 
 fn act(written: &str, open_file: bool, window: &mut Window, cx: &mut App) {
     let Some(path) = local(written, cx) else {
-        return fail(format!("{written} を開けませんでした"), window, cx);
+        return fail(say!("{written} を開けませんでした", written), window, cx);
     };
     let os = *cx.default_global::<PathOs>();
     let written = written.to_owned();
@@ -98,7 +99,7 @@ fn act(written: &str, open_file: bool, window: &mut Window, cx: &mut App) {
             let folder = match checked.await {
                 Ok(folder) => folder,
                 Err(_) => {
-                    let missing = format!("{written} が見つかりません");
+                    let missing = say!("{written} が見つかりません", written);
                     let _ = cx.update(|window, cx| fail(missing, window, cx));
                     return;
                 }
@@ -118,17 +119,17 @@ fn act(written: &str, open_file: bool, window: &mut Window, cx: &mut App) {
 pub fn menu(menu: PopupMenu, written: SharedString) -> PopupMenu {
     let (opened, shown) = (written.clone(), written.clone());
     menu.item(
-        PopupMenuItem::new(OPEN)
+        PopupMenuItem::new(tell(OPEN))
             .icon(app_icon("external-link"))
             .on_click(move |_, window, cx| open(&opened, window, cx)),
     )
     .item(
-        PopupMenuItem::new(SHOW)
+        PopupMenuItem::new(tell(SHOW))
             .icon(app_icon("folder-open"))
             .on_click(move |_, window, cx| show(&shown, window, cx)),
     )
     .item(
-        PopupMenuItem::new(COPY)
+        PopupMenuItem::new(tell(COPY))
             .icon(app_icon("copy"))
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(written.to_string()))
@@ -165,9 +166,9 @@ impl MarkdownPlugin for PathChip {
         let written: SharedString = node.data::<String>()?.clone().into();
         let folder = localpath::is_folder(&written);
         let (icon, tip) = if folder {
-            ("folder", OPEN)
+            ("folder", tell(OPEN))
         } else {
-            ("file", SHOW)
+            ("file", tell(SHOW))
         };
         let at = node.source_range().map_or(0, |range| range.start);
         let clicked = written.clone();

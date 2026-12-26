@@ -1,10 +1,12 @@
+use malakt_words::mark;
+
 pub const GROUPS: &[(&str, &[&str])] = &[
     (
-        "よく使う",
+        mark!("よく使う"),
         &["👍", "❤️", "😂", "🎉", "🙏", "👀", "✅", "🔥", "💯", "😊"],
     ),
     (
-        "顔",
+        mark!("顔"),
         &[
             "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "🙂", "🙃", "😉", "😇", "🥰", "😍", "🤩",
             "😘", "😋", "😛", "😜", "🤪", "😝", "🤗", "🤭", "🤫", "🤔", "🤐", "🤨", "😐", "😑",
@@ -15,7 +17,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "手",
+        mark!("手"),
         &[
             "👎", "👌", "✌️", "🤞", "🤟", "🤘", "🤙", "👈", "👉", "👆", "👇", "☝️", "✋", "🤚",
             "🖐️", "🖖", "👋", "👏", "🙌", "👐", "🤲", "🤝", "✊", "👊", "🤛", "🤜", "💪", "✍️",
@@ -23,14 +25,14 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "ハート",
+        mark!("ハート"),
         &[
             "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔", "❣️", "💕", "💞", "💓", "💗",
             "💖", "💘", "💝",
         ],
     ),
     (
-        "記号",
+        mark!("記号"),
         &[
             "✔️", "☑️", "❌", "❎", "⭕", "❗", "❓", "‼️", "⁉️", "⚠️", "🚫", "⛔", "💤", "💢",
             "💥", "💦", "💨", "💫", "💬", "💭", "✨", "⭐", "🌟", "⚡", "🆗", "🆕", "🆙", "🔝",
@@ -38,7 +40,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "もの",
+        mark!("もの"),
         &[
             "🎊", "🎈", "🎁", "🏆", "🥇", "🎯", "🚀", "💡", "📌", "📎", "📝", "📅", "⏰", "⌛",
             "🔔", "🔑", "🔒", "💰", "📈", "📉", "🛠️", "⚙️", "🧠", "👑", "💎", "📣", "🍀", "🌈",
@@ -46,7 +48,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "食べ物と動物",
+        mark!("食べ物と動物"),
         &[
             "☕", "🍵", "🍺", "🍻", "🍰", "🍣", "🍜", "🍙", "🍎", "🍓", "🐶", "🐱", "🐼", "🐧",
             "🐸", "🐢", "🦄", "🐝", "🌸", "🌻",
@@ -375,8 +377,9 @@ pub fn search(query: &str) -> Vec<&'static str> {
                 continue;
             }
             let text = crate::glyph::katakana(&format!(
-                "{} {group}",
-                name(emoji).unwrap_or_default().to_lowercase()
+                "{} {group} {}",
+                name(emoji).unwrap_or_default().to_lowercase(),
+                malakt_words::tell(group).to_lowercase()
             ));
             let starts_a_token = |word: &String| {
                 text.split_whitespace()
@@ -458,6 +461,31 @@ mod tests {
         assert!(search("泣").contains(&"😭"));
         assert_eq!(search("up")[0], "👍");
         assert!(search("q7xk2mvp").is_empty());
+    }
+
+    #[test]
+    fn in_english_reactions_are_found_by_japanese_and_by_the_english_group() {
+        for query in ["猫", "ねこ", "cat", "ハート", "泣"] {
+            let found = malakt_words::within(malakt_words::Lang::En, || search(query));
+            assert_eq!(found, search(query), "{query}");
+        }
+        for (group, list) in GROUPS {
+            malakt_words::within(malakt_words::Lang::En, || {
+                let title = malakt_words::tell(group);
+                assert!(title.is_ascii(), "{title}");
+                let found = search(title);
+                assert!(list.iter().all(|emoji| found.contains(emoji)), "{title}");
+            });
+        }
+    }
+
+    #[test]
+    fn every_reaction_has_japanese_and_english_search_words() {
+        for (emoji, words) in NAMES {
+            let english = |word: &str| word.bytes().any(|b| b.is_ascii_lowercase());
+            assert!(words.split(' ').any(english), "{emoji}");
+            assert!(words.split(' ').any(|word| !word.is_ascii()), "{emoji}");
+        }
     }
 
     #[test]

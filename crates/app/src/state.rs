@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -79,7 +80,7 @@ pub use malakt_core::act::NEW_PERSON as NEW_PERSON_NAME;
 
 pub use malakt_core::act::NEW_WORKSPACE as NEW_WORKSPACE_NAME;
 
-pub const NEW_PRESET_NAME: &str = "マイテーマ";
+pub const NEW_PRESET_NAME: &str = mark!("マイテーマ");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitField {
@@ -89,7 +90,7 @@ pub enum LimitField {
 impl LimitField {
     pub fn label(self) -> &'static str {
         match self {
-            LimitField::Port => "ポート",
+            LimitField::Port => say!("ポート"),
         }
     }
 }
@@ -126,17 +127,17 @@ impl SettingsPage {
 
     pub fn label(self) -> &'static str {
         match self {
-            SettingsPage::General => "一般",
-            SettingsPage::Appearance => "見た目",
-            SettingsPage::Tasks => "タスク",
-            SettingsPage::Workspaces => "ワークスペース",
+            SettingsPage::General => say!("一般"),
+            SettingsPage::Appearance => say!("見た目"),
+            SettingsPage::Tasks => say!("タスク"; "page"),
+            SettingsPage::Workspaces => say!("ワークスペース"; "page"),
             SettingsPage::Ai => "AI",
-            SettingsPage::Notices => "通知",
-            SettingsPage::People => "担当者",
-            SettingsPage::Sync => "連携と同期",
-            SettingsPage::Security => "セキュリティ",
-            SettingsPage::Keys => "キー操作",
-            SettingsPage::Plugins => "プラグイン",
+            SettingsPage::Notices => say!("通知"),
+            SettingsPage::People => say!("担当者"; "page"),
+            SettingsPage::Sync => say!("連携と同期"),
+            SettingsPage::Security => say!("セキュリティ"),
+            SettingsPage::Keys => say!("キー操作"),
+            SettingsPage::Plugins => say!("プラグイン"; "page"),
         }
     }
 
@@ -247,18 +248,18 @@ impl CustomizeSection {
 
     pub fn label(self) -> &'static str {
         match self {
-            CustomizeSection::Theme => "テーマ",
-            CustomizeSection::Layout => "レイアウト",
-            CustomizeSection::Backdrop => "背景",
-            CustomizeSection::Look => "色と書体",
-            CustomizeSection::Display => "表示",
-            CustomizeSection::App => "アプリ",
-            CustomizeSection::NewTask => "新しいタスク",
-            CustomizeSection::TaskDone => "完了",
-            CustomizeSection::TaskList => "一覧",
-            CustomizeSection::Stats => "統計",
-            CustomizeSection::NewWorkspace => "新しいワークスペース",
-            CustomizeSection::EachWorkspace => "ワークスペースごと",
+            CustomizeSection::Theme => say!("テーマ"),
+            CustomizeSection::Layout => say!("レイアウト"),
+            CustomizeSection::Backdrop => say!("背景"),
+            CustomizeSection::Look => say!("色と書体"),
+            CustomizeSection::Display => say!("表示"),
+            CustomizeSection::App => say!("アプリ"),
+            CustomizeSection::NewTask => say!("新しいタスク"),
+            CustomizeSection::TaskDone => say!("完了"),
+            CustomizeSection::TaskList => say!("一覧"),
+            CustomizeSection::Stats => say!("統計"),
+            CustomizeSection::NewWorkspace => say!("新しいワークスペース"),
+            CustomizeSection::EachWorkspace => say!("ワークスペースごと"),
             CustomizeSection::AiBots => crate::ai_settings::AiGroup::Bots.label(),
             CustomizeSection::AiModel => crate::ai_settings::AiGroup::Model.label(),
             CustomizeSection::AiBehavior => crate::ai_settings::AiGroup::Behavior.label(),
@@ -267,21 +268,21 @@ impl CustomizeSection {
             CustomizeSection::AiSchedules => crate::ai_settings::AiGroup::Schedules.label(),
             CustomizeSection::AiGithub => crate::ai_settings::AiGroup::Github.label(),
             CustomizeSection::AiCatch => crate::ai_settings::AiGroup::Catch.label(),
-            CustomizeSection::Lock => "ロック",
-            CustomizeSection::AccessKeys => "アクセスキー",
-            CustomizeSection::McpConnection => "MCP の接続",
-            CustomizeSection::Notices => "期限",
-            CustomizeSection::DoneNotices => "ほかの人の完了",
-            CustomizeSection::Startup => "スタートアップ",
-            CustomizeSection::Update => "アップデート",
-            CustomizeSection::People => "担当者",
-            CustomizeSection::Sync => "連携と同期",
-            CustomizeSection::Remote => "リモート接続",
-            CustomizeSection::Keys => "キー操作",
-            CustomizeSection::Window => "ウィンドウ",
-            CustomizeSection::Browser => "ブラウザ",
-            CustomizeSection::Plugins => "プラグイン",
-            CustomizeSection::Data => "データ",
+            CustomizeSection::Lock => say!("ロック"),
+            CustomizeSection::AccessKeys => say!("アクセスキー"),
+            CustomizeSection::McpConnection => say!("MCP の接続"),
+            CustomizeSection::Notices => say!("期限"; "notices"),
+            CustomizeSection::DoneNotices => say!("ほかの人の完了"),
+            CustomizeSection::Startup => say!("スタートアップ"),
+            CustomizeSection::Update => say!("アップデート"),
+            CustomizeSection::People => say!("担当者"; "page"),
+            CustomizeSection::Sync => say!("連携と同期"),
+            CustomizeSection::Remote => say!("リモート接続"),
+            CustomizeSection::Keys => say!("キー操作"),
+            CustomizeSection::Window => say!("ウィンドウ"),
+            CustomizeSection::Browser => say!("ブラウザ"),
+            CustomizeSection::Plugins => say!("プラグイン"; "page"),
+            CustomizeSection::Data => say!("データ"),
         }
     }
 
@@ -855,54 +856,55 @@ impl MainView {
             })
         };
         let inputs = Inputs {
-            quick_add: input(window, cx, "タスクを追加…"),
-            search: input(window, cx, "キーワード"),
-            icon_search: input(window, cx, "アイコンを検索"),
+            quick_add: input(window, cx, say!("タスクを追加…")),
+            search: input(window, cx, say!("キーワード")),
+            icon_search: input(window, cx, say!("アイコンを検索")),
             app_name: input(window, cx, crate::APP_NAME),
-            workspace_name: input(window, cx, "ワークスペース名"),
-            bot_name: input(window, cx, "bot の名前"),
-            font_search: input(window, cx, "フォントを検索"),
-            customize_search: input(window, cx, "設定を検索"),
-            preset_name: input(window, cx, "テーマの名前"),
-            pane_preset_name: input(window, cx, "配置の名前"),
-            artifact_title: input(window, cx, "題名"),
+            workspace_name: input(window, cx, say!("ワークスペース名")),
+            bot_name: input(window, cx, say!("bot の名前")),
+            font_search: input(window, cx, say!("フォントを検索")),
+            customize_search: input(window, cx, say!("設定を検索")),
+            preset_name: input(window, cx, say!("テーマの名前")),
+            pane_preset_name: input(window, cx, say!("配置の名前")),
+            artifact_title: input(window, cx, say!("題名")),
             artifact_body: cx.new(|cx| {
                 gpui_kit::component::input::EditorState::new(window, cx)
                     .language("html")
                     .line_number(true)
             }),
-            name: input(window, cx, "名前"),
-            key_name: input(window, cx, "名前"),
-            profile_name: input(window, cx, "名前"),
+            name: input(window, cx, say!("名前")),
+            key_name: input(window, cx, say!("名前")),
+            profile_name: input(window, cx, say!("名前")),
             key_limit: input(window, cx, "12/31 18:00"),
-            title: input(window, cx, "タイトル"),
+            title: input(window, cx, say!("タイトル")),
             url: input(window, cx, "https://"),
             repeat_ai: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
                     .auto_grow(1, 8)
-                    .placeholder("AI への指示")
+                    .placeholder(say!("AI への指示"))
             }),
-            subtask: input(window, cx, "サブタスクを追加…"),
-            pick_date: input(window, cx, "11/30、明日、金曜"),
-            pick_time: input(window, cx, "18:30、18時"),
-            estimate: input(window, cx, "1日3時間、90分、1.5h"),
-            category: input(window, cx, "ラベルを追加して Enter"),
-            description: area(window, cx, "説明", Compose::Description),
-            comment: area(window, cx, "コメントを追加", Compose::Comment),
+            subtask: input(window, cx, say!("サブタスクを追加…")),
+            pick_date: input(window, cx, say!("11/30、明日、金曜")),
+            pick_time: input(window, cx, say!("18:30、18時")),
+            estimate: input(window, cx, say!("1日3時間、90分、1.5h")),
+            category: input(window, cx, say!("ラベルを追加して Enter")),
+            description: area(window, cx, say!("説明"), Compose::Description),
+            comment: area(window, cx, say!("コメントを追加"), Compose::Comment),
             comment_edit: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(Compose::Edit.rows(), Compose::Edit.max_rows())
             }),
-            status_comment: area(window, cx, "コメントを追加", Compose::Status),
+            status_comment: area(window, cx, say!("コメントを追加"), Compose::Status),
             ws_date: input(window, cx, "YYYY-MM-DD"),
             ws_term_dir: input(window, cx, "~/work/project"),
-            def_days: input(window, cx, "例: -7（7 日前）"),
+            def_days: input(window, cx, say!("例: -7（7 日前）")),
             def_date: input(window, cx, "YYYY-MM-DD"),
-            def_time: input(window, cx, "HH:MM（空なら日付だけ）"),
-            def_categories: input(window, cx, "「、」で区切って入力"),
-            def_description: cx.new(|cx| TextareaState::new(window, cx).placeholder("説明の雛形")),
-            bulk_categories: input(window, cx, "「、」で区切って入力"),
+            def_time: input(window, cx, say!("HH:MM（空なら日付だけ）")),
+            def_categories: input(window, cx, say!("「、」で区切って入力")),
+            def_description: cx
+                .new(|cx| TextareaState::new(window, cx).placeholder(say!("説明の雛形"))),
+            bulk_categories: input(window, cx, say!("「、」で区切って入力")),
         };
 
         let ai_session = ai::shared(cx);
@@ -1208,7 +1210,7 @@ impl MainView {
             |this, _, event: &SliderEvent, _, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 if let Err(error) = crate::theme::set_clear(value.end() as u8, cx) {
-                    this.error = Some(format!("透明度を保存できませんでした。{error}").into());
+                    this.error = Some(say!("透明度を保存できませんでした。{error}", error).into());
                 }
                 cx.notify();
             },
@@ -1609,7 +1611,7 @@ impl MainView {
                         }
                         (Ok(Some(handle)), _) => s.put_shell(ShellPlace::Window(handle), None, cx),
                         (Err(e), _) => s.set_error(
-                            Some(format!("ウィンドウを開けませんでした: {e}").into()),
+                            Some(say!("ウィンドウを開けませんでした: {e}", e).into()),
                             cx,
                         ),
                     });
@@ -1956,7 +1958,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("アイコンにする".into()),
+            prompt: Some(say!("アイコンにする").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -2077,7 +2079,7 @@ impl MainView {
     pub fn workspace_name(&self, id: Option<&str>) -> SharedString {
         match id.and_then(|id| self.workspaces.iter().find(|w| w.id == id)) {
             Some(w) => w.name.clone().into(),
-            None => "未所属".into(),
+            None => say!("未所属").into(),
         }
     }
 
@@ -2120,7 +2122,7 @@ impl MainView {
         ids.iter()
             .map(|id| self.person_name(id))
             .collect::<Vec<_>>()
-            .join("、")
+            .join(say!("、"))
             .into()
     }
 
@@ -2460,7 +2462,8 @@ impl MainView {
             return;
         };
         if current.contains(role) && current.without(role).is_empty() {
-            self.error = Some("役は 1 つ以上必要です。別の役を付けてから外してください。".into());
+            self.error =
+                Some(say!("役は 1 つ以上必要です。別の役を付けてから外してください。").into());
             cx.notify();
             return;
         }
@@ -2657,9 +2660,9 @@ impl MainView {
 
     fn leave_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_mode = CommentMode::New;
-        self.inputs
-            .comment
-            .update(cx, |s, cx| s.set_placeholder("コメントを追加", window, cx));
+        self.inputs.comment.update(cx, |s, cx| {
+            s.set_placeholder(say!("コメントを追加"), window, cx)
+        });
         cx.notify();
     }
 
@@ -2678,7 +2681,7 @@ impl MainView {
             .filter(|r| r.start < r.end && r.end <= source.len())
             .filter(|r| source.is_char_boundary(r.start) && source.is_char_boundary(r.end));
         let Some(range) = range else {
-            self.error = Some("説明の文章を選択してください。".into());
+            self.error = Some(say!("説明の文章を選択してください。").into());
             cx.notify();
             return;
         };
@@ -3372,7 +3375,11 @@ impl MainView {
             };
             if !crate::far_drag::drop(far, screen, &carried, None, cx) {
                 self.error = Some(
-                    format!("「{}」をほかのウィンドウに移せませんでした。", drag.title).into(),
+                    say!(
+                        "「{title}」をほかのウィンドウに移せませんでした。",
+                        title = drag.title
+                    )
+                    .into(),
                 );
             }
             self.dropped = true;
@@ -3414,7 +3421,8 @@ impl MainView {
         let old = match self.db.read(cx).store.task(id) {
             Ok(task) => task,
             Err(error) => {
-                self.error = Some(format!("「{title}」を移せませんでした。{error}").into());
+                self.error =
+                    Some(say!("「{title}」を移せませんでした。{error}", title, error).into());
                 cx.notify();
                 return;
             }
@@ -3424,7 +3432,7 @@ impl MainView {
                 let added = pane.update(cx, |pane, cx| pane.attach_task(id, title.clone(), cx));
                 if added.is_err() {
                     self.error =
-                        Some(format!("「{title}」を AI bot に添えられませんでした。bot の画面が閉じています。").into());
+                        Some(say!("「{title}」を AI bot に添えられませんでした。bot の画面が閉じています。", title).into());
                     cx.notify();
                 }
             }
@@ -3439,7 +3447,9 @@ impl MainView {
                 let done = self.act(act, cx);
                 if done.is_some() {
                     let name = self.workspace_name(workspace.as_deref());
-                    self.show_notice(format!("「{title}」を「{name}」に移しました。").into());
+                    self.show_notice(
+                        say!("「{title}」を「{name}」に移しました。", title, name).into(),
+                    );
                     cx.notify();
                 }
             }
@@ -3480,7 +3490,9 @@ impl MainView {
                 if done.is_some() {
                     if let Some(workspace) = target.filter(|_| from.is_none()) {
                         let name = self.workspace_name(workspace.as_deref());
-                        self.show_notice(format!("「{title}」を「{name}」に移しました。").into());
+                        self.show_notice(
+                            say!("「{title}」を「{name}」に移しました。", title, name).into(),
+                        );
                     }
                     self.query.sort = view::Sort::Manual;
                     self.query.descending = false;
@@ -3560,7 +3572,7 @@ impl MainView {
                 }
                 Some(value) => Some(value),
                 None => {
-                    self.error = Some("期限を選んでください。".into());
+                    self.error = Some(say!("期限を選んでください。").into());
                     cx.notify();
                     return;
                 }
@@ -3579,7 +3591,7 @@ impl MainView {
 
     pub fn submit_bulk_assignees(&mut self, cx: &mut Context<Self>) {
         if self.bulk_people.is_empty() && self.bulk_mode != ListMode::Set {
-            self.error = Some("担当者を選んでください。".into());
+            self.error = Some(say!("担当者を選んでください。").into());
             cx.notify();
             return;
         }
@@ -3595,7 +3607,7 @@ impl MainView {
     pub fn submit_bulk_categories(&mut self, cx: &mut Context<Self>) {
         let values = split_list(self.inputs.bulk_categories.read(cx).value().as_ref());
         if values.is_empty() {
-            self.error = Some("ラベルを入力してください。".into());
+            self.error = Some(say!("ラベルを入力してください。").into());
             cx.notify();
             return;
         }
@@ -3953,7 +3965,7 @@ impl MainView {
         self.sub_modal = None;
         let cleared = crate::term::shared(cx).update(cx, |terms, cx| terms.clear_browser_data(cx));
         match cleared {
-            Ok(()) => self.show_notice("ブラウザのデータを消しました。".into()),
+            Ok(()) => self.show_notice(say!("ブラウザのデータを消しました。").into()),
             Err(error) => self.error = Some(error.into()),
         }
         crate::browser::count_usage(cx);
@@ -4011,7 +4023,9 @@ impl MainView {
     pub fn set_density(&mut self, density: crate::theme::Density, cx: &mut Context<Self>) {
         match crate::theme::set_density(density, cx) {
             Ok(()) => self.error = None,
-            Err(error) => self.error = Some(format!("密度を保存できませんでした。{error}").into()),
+            Err(error) => {
+                self.error = Some(say!("密度を保存できませんでした。{error}", error).into())
+            }
         }
         cx.notify();
     }
@@ -4020,7 +4034,7 @@ impl MainView {
         match crate::theme::set_text_zoom(zoom, cx) {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(format!("文字の大きさを保存できませんでした。{error}").into())
+                self.error = Some(say!("文字の大きさを保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4030,7 +4044,7 @@ impl MainView {
         match crate::theme::set_due_format(format, cx) {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(format!("期限の表示を保存できませんでした。{error}").into())
+                self.error = Some(say!("期限の表示を保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4040,7 +4054,7 @@ impl MainView {
         match crate::theme::set_feel(feel, cx) {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(format!("ホバーの設定を保存できませんでした。{error}").into())
+                self.error = Some(say!("ホバーの設定を保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4151,9 +4165,10 @@ impl MainView {
             Ok(()) => self.error = None,
             Err(error) => {
                 self.error = Some(
-                    format!(
-                        "レイアウト「{}」を保存できませんでした。{error}",
-                        layout.name
+                    say!(
+                        "レイアウト「{name}」を保存できませんでした。{error}",
+                        name = layout.name,
+                        error
                     )
                     .into(),
                 )
@@ -4173,7 +4188,7 @@ impl MainView {
         let mut made = crate::theme::current("", cx);
         let saved = self.change_presets(cx, |presets| {
             made.name = (1..)
-                .map(|n| format!("{NEW_PRESET_NAME} {n}"))
+                .map(|n| format!("{} {n}", tell(NEW_PRESET_NAME)))
                 .find(|name| presets.iter().all(|p| &p.name != name))
                 .expect("使っていない番号がある");
             presets.push(made);
@@ -4298,7 +4313,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("背景の画像".into()),
+            prompt: Some(say!("背景の画像").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -4318,7 +4333,8 @@ impl MainView {
         match crate::theme::set_floating(on, cx) {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(format!("パネルの出し方を保存できませんでした。{error}").into())
+                self.error =
+                    Some(say!("パネルの出し方を保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4329,7 +4345,7 @@ impl MainView {
             Ok(()) => self.error = None,
             Err(error) => {
                 self.error =
-                    Some(format!("一覧の表示のしかたを保存できませんでした。{error}").into())
+                    Some(say!("一覧の表示のしかたを保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4374,7 +4390,7 @@ impl MainView {
         match saved {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(format!("フォントを保存できませんでした。{error}").into())
+                self.error = Some(say!("フォントを保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4421,7 +4437,7 @@ impl MainView {
         match saved {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(format!("フォントを保存できませんでした。{error}").into())
+                self.error = Some(say!("フォントを保存できませんでした。{error}", error).into())
             }
         }
         cx.notify();
@@ -4456,8 +4472,14 @@ impl MainView {
         match crate::theme::set_color(slot, color, cx) {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error =
-                    Some(format!("{}の色を保存できませんでした。{error}", slot.label()).into())
+                self.error = Some(
+                    say!(
+                        "{name}の色を保存できませんでした。{error}",
+                        name = slot.label(),
+                        error
+                    )
+                    .into(),
+                )
             }
         }
         self.sync_color_pickers(window, cx);
@@ -4561,13 +4583,13 @@ impl MainView {
 
     pub fn copy_task_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::tasklink::url(id)));
-        self.show_notice("リンクをコピーしました。".into());
+        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
     pub fn copy_comment_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::commentlink::url(id)));
-        self.show_notice("リンクをコピーしました。".into());
+        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
@@ -4575,7 +4597,7 @@ impl MainView {
         let comment = match self.db.read(cx).store.comment(id) {
             Ok(comment) => comment,
             Err(error) => {
-                self.error = Some(format!("コメントを開けませんでした: {error}").into());
+                self.error = Some(say!("コメントを開けませんでした: {error}", error).into());
                 cx.notify();
                 return;
             }
@@ -4607,7 +4629,7 @@ impl MainView {
 
     pub fn copy_workspace_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::wslink::url(id)));
-        self.show_notice("リンクをコピーしました。".into());
+        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
@@ -4781,8 +4803,10 @@ impl MainView {
         let view = cx.entity().downgrade();
         let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
             menu = menu.scrollable(true);
-            for (text, descending) in [("昇順で並べ替え", false), ("降順で並べ替え", true)]
-            {
+            for (text, descending) in [
+                (say!("昇順で並べ替え"), false),
+                (say!("降順で並べ替え"), true),
+            ] {
                 let view = view.clone();
                 menu = menu.item(
                     PopupMenuItem::new(text)
@@ -4801,7 +4825,7 @@ impl MainView {
                 let view = view.clone();
                 menu = menu
                     .item(
-                        PopupMenuItem::new("この列を隠す").on_click(move |_, _, cx| {
+                        PopupMenuItem::new(say!("この列を隠す")).on_click(move |_, _, cx| {
                             let _ = view.update(cx, |this, cx| this.toggle_column(column, cx));
                         }),
                     )
@@ -4898,18 +4922,23 @@ impl MainView {
         if self.unlocked(cx) {
             return;
         }
-        self.with_passkey("ロックを解除", window, cx, |_, cx| {
+        self.with_passkey(say!("ロックを解除"), window, cx, |_, cx| {
             crate::db::unlock(cx)
         });
     }
 
     pub fn enable_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.with_passkey("ロックを有効にする", window, cx, |this, cx| {
-            if this.write(cx, lock::enable).is_some() {
-                crate::db::sync_open_mark(cx);
-                this.show_notice("ロックを有効にしました。".into());
-            }
-        });
+        self.with_passkey(
+            say!("ロックを有効にする"),
+            window,
+            cx,
+            |this, cx| {
+                if this.write(cx, lock::enable).is_some() {
+                    crate::db::sync_open_mark(cx);
+                    this.show_notice(say!("ロックを有効にしました。").into());
+                }
+            },
+        );
     }
 
     pub fn open_lock_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5084,12 +5113,17 @@ impl MainView {
     }
 
     pub fn disable_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.with_passkey("ロックを無効にする", window, cx, |this, cx| {
-            if this.write(cx, lock::disable).is_some() {
-                crate::db::sync_open_mark(cx);
-                this.show_notice("ロックを無効にしました。".into());
-            }
-        });
+        self.with_passkey(
+            say!("ロックを無効にする"),
+            window,
+            cx,
+            |this, cx| {
+                if this.write(cx, lock::disable).is_some() {
+                    crate::db::sync_open_mark(cx);
+                    this.show_notice(say!("ロックを無効にしました。").into());
+                }
+            },
+        );
     }
 
     pub fn open_ticket_dialog(&mut self, task_id: &str, cx: &mut Context<Self>) {
@@ -5111,7 +5145,7 @@ impl MainView {
     pub fn copy_ticket(&mut self, cx: &mut Context<Self>) {
         if let Some(ticket) = &self.issued_ticket {
             cx.write_to_clipboard(ClipboardItem::new_string(ticket.secret.clone()));
-            self.show_notice("完了チケットをコピーしました。".into());
+            self.show_notice(say!("完了チケットをコピーしました。").into());
             cx.notify();
         }
     }
@@ -5122,7 +5156,7 @@ impl MainView {
         };
         if let Some(count) = self.write(cx, |s| s.revoke_tickets(&task_id)) {
             self.issued_ticket = None;
-            self.show_notice(format!("{count} 枚の完了チケットを取り消しました。").into());
+            self.show_notice(say!("{count} 枚の完了チケットを取り消しました。", count).into());
         }
     }
 
@@ -5138,7 +5172,9 @@ impl MainView {
         let on = !crate::reminders::enabled(cx);
         match crate::reminders::set_enabled(on, cx) {
             Ok(()) => self.error = None,
-            Err(error) => self.error = Some(format!("設定を保存できませんでした。{error}").into()),
+            Err(error) => {
+                self.error = Some(say!("設定を保存できませんでした。{error}", error).into())
+            }
         }
         cx.notify();
     }
@@ -5383,7 +5419,7 @@ impl MainView {
                     crate::db::mark_read(&self.db, cx, |s| s.mark_task_bot_notices_read(&id))
                 {
                     self.error =
-                        Some(format!("タスクの通知を既読にできませんでした: {error}").into());
+                        Some(say!("タスクの通知を既読にできませんでした: {error}", error).into());
                 }
             }
             return;
@@ -5393,14 +5429,14 @@ impl MainView {
             return;
         };
         if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_task_notices_read(&id)) {
-            self.error = Some(format!("タスクの通知を既読にできませんでした: {error}").into());
+            self.error = Some(say!("タスクの通知を既読にできませんでした: {error}", error).into());
         }
     }
 
     pub fn open_notices(&mut self, cx: &mut Context<Self>) {
         self.modal = Modal::Notices;
         if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_bot_notices_read()) {
-            self.error = Some(format!("bot の通知を既読にできませんでした: {error}").into());
+            self.error = Some(say!("bot の通知を既読にできませんでした: {error}", error).into());
         }
         cx.notify();
     }
@@ -5699,7 +5735,7 @@ impl MainView {
         let term_dir = Some(read(&self.inputs.ws_term_dir)).filter(|dir| *dir != opened.term_dir);
         if let Some(dir) = term_dir.as_deref().filter(|dir| !dir.is_empty()) {
             if !crate::term::expand_dir(dir).is_dir() {
-                self.error = Some(format!("フォルダーが見つかりません: {dir}").into());
+                self.error = Some(say!("フォルダーが見つかりません: {dir}", dir).into());
                 cx.notify();
                 return;
             }
@@ -5726,7 +5762,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添付".into()),
+            prompt: Some(say!("添付").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -5834,7 +5870,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添付".into()),
+            prompt: Some(say!("添付").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -5968,7 +6004,7 @@ impl MainView {
         match result {
             Ok(()) => {
                 self.error = None;
-                self.show_notice(format!("{} に保存しました。", path.display()).into());
+                self.show_notice(say!("{path} に保存しました。", path = path.display()).into());
             }
             Err(error) => self.error = Some(error.to_string().into()),
         }
@@ -5995,10 +6031,10 @@ impl MainView {
             Ok(manifest) => {
                 self.error = None;
                 self.show_notice(
-                    format!(
-                        "{} 件のタスクを {} に書き出しました。",
-                        manifest.counts.tasks,
-                        path.display()
+                    say!(
+                        "{n} 件のタスクを {path} に書き出しました。",
+                        n = manifest.counts.tasks,
+                        path = path.display()
                     )
                     .into(),
                 );
@@ -6013,7 +6049,7 @@ impl MainView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("インポート".into()),
+            prompt: Some(say!("インポート").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -6030,8 +6066,13 @@ impl MainView {
     pub fn import_from(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         if archive::is_export(path) {
             if let Some(manifest) = self.write(cx, |s| archive::import_from_path(s, path)) {
-                self.notice =
-                    Some(format!("{} 件のタスクを取り込みました。", manifest.counts.tasks).into());
+                self.notice = Some(
+                    say!(
+                        "{n} 件のタスクを取り込みました。",
+                        n = manifest.counts.tasks
+                    )
+                    .into(),
+                );
             }
             return;
         }
@@ -6055,7 +6096,7 @@ impl MainView {
         let title = match self.db.read(cx).store.task(id) {
             Ok(task) => task.title,
             Err(e) => {
-                self.error = Some(format!("タスクを読めませんでした: {e}").into());
+                self.error = Some(say!("タスクを読めませんでした: {e}", e).into());
                 cx.notify();
                 return;
             }
@@ -6074,7 +6115,7 @@ impl MainView {
         let name = match self.db.read(cx).store.workspace(id) {
             Ok(ws) => ws.name,
             Err(e) => {
-                self.error = Some(format!("ワークスペースを読めませんでした: {e}").into());
+                self.error = Some(say!("ワークスペースを読めませんでした: {e}", e).into());
                 cx.notify();
                 return;
             }
@@ -6123,7 +6164,7 @@ impl MainView {
                 let (task, dir) = match loaded {
                     Ok(loaded) => loaded,
                     Err(e) => {
-                        self.error = Some(format!("タスクを読めませんでした: {e}").into());
+                        self.error = Some(say!("タスクを読めませんでした: {e}", e).into());
                         cx.notify();
                         return;
                     }
@@ -6191,7 +6232,7 @@ impl MainView {
                     Ok(None) => {}
                     Ok(Some(handle)) => s.set_chat_window(Some(handle), cx),
                     Err(e) => s.set_error(
-                        Some(format!("ウィンドウを開けませんでした: {e}").into()),
+                        Some(say!("ウィンドウを開けませんでした: {e}", e).into()),
                         cx,
                     ),
                 });
@@ -6273,7 +6314,7 @@ impl MainView {
             Ok(value) => value.as_deref() == Some("1"),
             Err(e) => {
                 self.ai_promo_waiting = false;
-                self.error = Some(format!("AI のおすすめの設定を読めませんでした: {e}").into());
+                self.error = Some(say!("AI のおすすめの設定を読めませんでした: {e}", e).into());
                 cx.notify();
                 return;
             }
@@ -6317,7 +6358,7 @@ impl MainView {
         });
         match result {
             Ok(()) => self.modal = Modal::None,
-            Err(e) => self.error = Some(format!("設定を保存できませんでした: {e}").into()),
+            Err(e) => self.error = Some(say!("設定を保存できませんでした: {e}", e).into()),
         }
         cx.notify();
     }
@@ -6677,8 +6718,8 @@ pub(crate) fn due_format_items(
     for format in view::DueFormat::ALL {
         let view = view.clone();
         let label = match format {
-            view::DueFormat::Date => "日付で表示",
-            view::DueFormat::Relative => "相対で表示",
+            view::DueFormat::Date => say!("日付で表示"),
+            view::DueFormat::Relative => say!("相対で表示"),
         };
         menu = menu.item(
             PopupMenuItem::new(label)
@@ -6770,7 +6811,7 @@ impl WorkspaceForm {
     }
 
     fn labels_text(&self) -> String {
-        self.settings.defaults.categories.join("、")
+        self.settings.defaults.categories.join(say!("、"))
     }
 }
 

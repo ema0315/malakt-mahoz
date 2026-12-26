@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::notification::Notification;
@@ -42,17 +43,20 @@ impl Kind {
             .into_iter()
             .find(|kind| kind.key() == key)
             .ok_or_else(|| {
-                format!("window は task / pomodoro / timer / chat / shell のどれかです: {key}")
+                say!(
+                    "window は task / pomodoro / timer / chat / shell のどれかです: {key}",
+                    key
+                )
             })
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Task => "タスクのウィンドウ",
-            Kind::Pomodoro => "ポモドーロのウィンドウ",
-            Kind::Timer => "タイマーのウィンドウ",
-            Kind::Chat => "bots のウィンドウ",
-            Kind::Shell => "シェルのウィンドウ",
+            Kind::Task => say!("タスクのウィンドウ"),
+            Kind::Pomodoro => say!("ポモドーロのウィンドウ"),
+            Kind::Timer => say!("タイマーのウィンドウ"),
+            Kind::Chat => say!("bots のウィンドウ"),
+            Kind::Shell => say!("シェルのウィンドウ"),
         }
     }
 }
@@ -117,14 +121,14 @@ pub(crate) fn pin(
             .icon(crate::render::app_icon("pin").text_color(primary))
             .ghost()
             .with_size(size)
-            .tooltip("最前面の表示を解除")
+            .tooltip(say!("最前面の表示を解除"))
             .tooltip_placement(Placement::Bottom)
             .on_click(|_, window, cx| toggle(window, cx)),
     ))
 }
 
 fn fail(window: &mut Window, error: String, cx: &mut App) {
-    window.push_notification(Notification::error(error).title("最前面の表示"), cx);
+    window.push_notification(Notification::error(error).title(say!("最前面の表示")), cx);
 }
 
 pub fn opened(handle: AnyWindowHandle, kind: Kind, on: Option<bool>, cx: &mut App) {
@@ -168,9 +172,10 @@ fn save_kind(store: &mut Store, kind: Kind, on: bool) -> Result<(), String> {
     store
         .set_setting(SETTING, Some(&Value::Object(map).to_string()))
         .map_err(|e| {
-            format!(
-                "{}を最前面に出すかを保存できませんでした: {e}",
-                kind.label()
+            say!(
+                "{window}を最前面に出すかを保存できませんでした: {e}",
+                window = kind.label(),
+                e
             )
         })
 }
@@ -206,7 +211,13 @@ pub fn ask(store: &mut Store, kind: Kind, on: bool) -> Result<(), String> {
             &format!("{ASK_PREFIX}{}", kind.key()),
             Some(if on { "1" } else { "0" }),
         )
-        .map_err(|e| format!("{}の切り替えを頼めませんでした: {e}", kind.label()))
+        .map_err(|e| {
+            say!(
+                "{window}の切り替えを頼めませんでした: {e}",
+                window = kind.label(),
+                e
+            )
+        })
 }
 
 pub fn find(kind: Kind, cx: &App) -> Option<AnyWindowHandle> {
@@ -236,8 +247,8 @@ pub fn set_kind(
     match target.or_else(|| find(kind, cx)) {
         Some(handle) => handle
             .update(cx, |_, window, cx| set(window, on, cx))
-            .map_err(|_| format!("{}は閉じられました", kind.label()))?,
-        None if kind == Kind::Task => Err("タスクのウィンドウが開いていません".into()),
+            .map_err(|_| say!("{window}は閉じられました", window = kind.label()))?,
+        None if kind == Kind::Task => Err(say!("タスクのウィンドウが開いていません").into()),
         None => remember(kind, on, cx),
     }
 }
@@ -270,8 +281,9 @@ pub fn answer_asks(cx: &mut App) {
     });
     let mut failed: Vec<String> = Vec::new();
     if let Err(e) = result {
-        failed.push(format!(
-            "MCP からの最前面の表示の切り替えを読めませんでした: {e}"
+        failed.push(say!(
+            "MCP からの最前面の表示の切り替えを読めませんでした: {e}",
+            e
         ));
     }
     for (kind, on) in asks {
@@ -293,7 +305,7 @@ fn native(window: &Window, on: bool) -> Result<(), String> {
     let raw = match HasWindowHandle::window_handle(window) {
         Ok(handle) => handle.as_raw(),
         Err(HandleError::NotSupported) => return Ok(()),
-        Err(e) => return Err(format!("ウィンドウの番号を読めませんでした: {e}")),
+        Err(e) => return Err(say!("ウィンドウの番号を読めませんでした: {e}", e)),
     };
     match raw {
         #[cfg(target_os = "windows")]
@@ -305,10 +317,11 @@ fn native(window: &Window, on: bool) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         RawWindowHandle::Xlib(handle) => x11(handle.window as u32, on),
         #[cfg(target_os = "linux")]
-        RawWindowHandle::Wayland(_) => Err(
-            "Wayland では、ウィンドウを最前面に表示できません（X11 のセッションで使えます）".into(),
-        ),
-        _ => Err("この OS では、ウィンドウを最前面に表示できません".into()),
+        RawWindowHandle::Wayland(_) => Err(say!(
+            "Wayland では、ウィンドウを最前面に表示できません（X11 のセッションで使えます）"
+        )
+        .into()),
+        _ => Err(say!("この OS では、ウィンドウを最前面に表示できません").into()),
     }
 }
 
@@ -330,7 +343,7 @@ fn windows(hwnd: isize, on: bool) -> Result<(), String> {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )
     }
-    .map_err(|e| format!("ウィンドウを最前面に表示できませんでした: {e}"))
+    .map_err(|e| say!("ウィンドウを最前面に表示できませんでした: {e}", e))
 }
 
 #[cfg(target_os = "macos")]
@@ -341,9 +354,10 @@ fn macos(view: *mut core::ffi::c_void, on: bool) -> Result<(), String> {
     unsafe {
         let native: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
         if native.is_null() {
-            return Err(
-                "ウィンドウを最前面に表示できませんでした: ウィンドウが見つかりません".into(),
-            );
+            return Err(say!(
+                "ウィンドウを最前面に表示できませんでした: ウィンドウが見つかりません"
+            )
+            .into());
         }
         let level = if on { FLOATING } else { NORMAL };
         let _: () = objc2::msg_send![native, setLevel: level];
@@ -356,7 +370,7 @@ fn x11(window: u32, on: bool) -> Result<(), String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
     let failed =
-        |e: &dyn std::fmt::Display| format!("ウィンドウを最前面に表示できませんでした: {e}");
+        |e: &dyn std::fmt::Display| say!("ウィンドウを最前面に表示できませんでした: {e}", e);
     let (conn, screen) = x11rb::connect(None).map_err(|e| failed(&e))?;
     let root = conn.setup().roots[screen].root;
     let atom = |name: &[u8]| -> Result<u32, String> {

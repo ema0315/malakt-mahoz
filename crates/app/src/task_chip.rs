@@ -7,6 +7,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     div, px, App, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
 };
+use malakt_words::say;
 
 use crate::feel;
 use crate::render::app_icon;
@@ -83,9 +84,9 @@ impl MarkdownPlugin for TaskChip {
         let written = if !written.trim().is_empty() {
             written
         } else if matches!(linked, Linked::Comment(_)) {
-            "コメント".to_owned()
+            say!("コメント").to_owned()
         } else {
-            "タスク".to_owned()
+            say!("タスク").to_owned()
         };
         Some(MarkdownNode::new(NAME, linked).text(written))
     }
@@ -101,13 +102,17 @@ impl MarkdownPlugin for TaskChip {
         let (title, icon, tip) = {
             let store = &crate::db::shared(cx).read(cx).store;
             match linked {
-                Linked::Task(id) => (store.task(id).ok()?.title, "list-todo", "タスクを開く"),
+                Linked::Task(id) => (
+                    store.task(id).ok()?.title,
+                    "list-todo",
+                    say!("タスクを開く"),
+                ),
                 Linked::Comment(id) => {
                     let task = store.comment(id).ok()?.task_id;
                     (
                         store.task(&task).ok()?.title,
                         "message-square",
-                        "コメントを開く",
+                        say!("コメントを開く"),
                     )
                 }
             }

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 
 pub use crate::WORKSPACE_COLORS as COLORS;
@@ -13,15 +14,15 @@ pub struct TabGroup<T = u64> {
 
 pub fn color_name(color: &str) -> &'static str {
     match color {
-        "red" => "赤",
-        "orange" => "オレンジ",
-        "yellow" => "黄",
-        "green" => "緑",
-        "teal" => "青緑",
-        "blue" => "青",
-        "purple" => "紫",
-        "pink" => "ピンク",
-        _ => "灰",
+        "red" => say!("赤"),
+        "orange" => say!("オレンジ"),
+        "yellow" => say!("黄"),
+        "green" => say!("緑"),
+        "teal" => say!("青緑"),
+        "blue" => say!("青"),
+        "purple" => say!("紫"),
+        "pink" => say!("ピンク"),
+        _ => say!("灰"),
     }
 }
 
@@ -63,7 +64,7 @@ fn next_color<T>(groups: &[TabGroup<T>]) -> String {
 
 fn default_name<T>(groups: &[TabGroup<T>]) -> String {
     (1..)
-        .map(|n| format!("グループ {n}"))
+        .map(|n| say!("グループ {n}", n))
         .find(|name| named(groups, name).is_none())
         .unwrap_or_default()
 }

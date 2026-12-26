@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -10,11 +11,11 @@ use crate::ai::{self, Decision, Glance, Item, Session, TextChanged, ToolState, W
 
 const EVERY: Duration = Duration::from_millis(120);
 const HEARD: Duration = Duration::from_millis(200);
-const PHONE: &str = "スマホ";
-const TERMINAL: &str = "ターミナル";
-const GONE: &str = "確認は終わっています";
-const MOVED: &str = "この発言は送信済みです";
-const CHANGED: &str = "会話が変更されました。履歴を開き直してください";
+const PHONE: &str = mark!("スマホ");
+const TERMINAL: &str = mark!("ターミナル");
+const GONE: &str = mark!("確認は終わっています");
+const MOVED: &str = mark!("この発言は送信済みです");
+const CHANGED: &str = mark!("会話が変更されました。履歴を開き直してください");
 
 pub(super) struct Talking {
     line: Line,
@@ -53,20 +54,20 @@ fn act(id: &str, icon: &str, name: &str) -> Value {
 fn waits(waiting: &Waiting, session: &Session) -> Value {
     let parallel = session.can_parallel();
     let (icon, text, acts) = match waiting {
-        Waiting::Routing => ("", "振り分け中".to_owned(), vec![]),
-        Waiting::Unread => ("circle-alert", "未送信".to_owned(), vec![]),
+        Waiting::Routing => ("", say!("振り分け中").to_owned(), vec![]),
+        Waiting::Unread => ("circle-alert", say!("未送信").to_owned(), vec![]),
         Waiting::Queued(_) => {
-            let mut acts = vec![act("now", "zap", "止めて送信")];
+            let mut acts = vec![act("now", "zap", say!("止めて送信"))];
             if parallel {
-                acts.push(act("parallel", "split", "並列にする"));
+                acts.push(act("parallel", "split", say!("並列にする")));
             }
-            acts.push(act("cancel", "x", "取り消す"));
-            ("clock", "送信待ち".to_owned(), acts)
+            acts.push(act("cancel", "x", say!("取り消す"; "queue")));
+            ("clock", say!("送信待ち").to_owned(), acts)
         }
         Waiting::Parallel { title, movable, .. } => {
-            let back = (*movable && parallel).then(|| act("back", "merge", "続きにする"));
+            let back = (*movable && parallel).then(|| act("back", "merge", say!("続きにする")));
             let acts = back.into_iter().collect();
-            ("messages-square", format!("並列: {title}"), acts)
+            ("messages-square", say!("並列: {title}", title), acts)
         }
     };
     json!({"icon": icon, "text": text, "acts": acts})
@@ -218,7 +219,7 @@ impl Remote {
         let mut talks = self.talks.iter().filter(|talk| talk.chat == chat);
         let first = talks.clone().next();
         let own = talks.find(|talk| talk.line.id == line.id);
-        let talking = own.or(first).ok_or(GONE)?;
+        let talking = own.or(first).ok_or(tell(GONE))?;
         let session = talking.session.clone();
         if what == "stop_chat" {
             session.update(cx, |session, cx| {
@@ -236,7 +237,7 @@ impl Remote {
                     Some(Item::Files(_)) => ask["text"] == "" && seen.files_alone(at),
                     _ => false,
                 });
-            (seen == Some(true)).then_some(()).ok_or(MOVED)?;
+            (seen == Some(true)).then_some(()).ok_or(tell(MOVED))?;
             let act = ask["act"].as_str().unwrap_or_default();
             session.update(cx, |session, cx| {
                 session.reached_afar(chat, cx, |session, cx| match act {
@@ -249,7 +250,7 @@ impl Remote {
             return Ok(Value::Null);
         }
         let same = talking.asked.is_some() && ask["ask"] == talking.asks;
-        same.then_some(()).ok_or(GONE)?;
+        same.then_some(()).ok_or(tell(GONE))?;
         let decision = match ask["answer"].as_str() {
             Some("allow") => Decision::Allow,
             Some("always") => Decision::AllowAlways,
@@ -319,7 +320,11 @@ impl Remote {
             .as_str()
             .filter(|id| !id.is_empty() && *id != "unfiled")
             .map(str::to_owned);
-        let place = if line.from.is_some() { PHONE } else { TERMINAL };
+        let place = if line.from.is_some() {
+            tell(PHONE)
+        } else {
+            tell(TERMINAL)
+        };
         let counts = |session: &Entity<Session>, cx: &App| {
             let session = session.read(cx);
             let seen = session.glance(chat);
@@ -337,7 +342,7 @@ impl Remote {
             true => send(session, cx),
             false => session
                 .reached_afar(chat, cx, send)
-                .unwrap_or_else(|| Err(GONE.into())),
+                .unwrap_or_else(|| Err(tell(GONE).into())),
         });
         if let Err(why) = sent {
             if guest {
@@ -393,7 +398,7 @@ impl Remote {
 
     pub(super) fn react(&mut self, ask: &Value, cx: &mut Context<Self>) -> Result<Value, String> {
         let chat = ask["id"].as_str().unwrap_or_default();
-        let at = ask["at"].as_u64().ok_or(CHANGED)? as usize;
+        let at = ask["at"].as_u64().ok_or(tell(CHANGED))? as usize;
         let emoji = ask["emoji"].as_str().unwrap_or_default();
         let seat = self.seat(&json!({"chat": chat, "bot": ask["bot"]}), cx)?;
         let session = seat.session.clone();
@@ -428,10 +433,10 @@ impl Remote {
                 .chats
                 .iter()
                 .any(|chat| chat.id == id && ask["updated"] == chat.updated);
-            same.then_some(()).ok_or(CHANGED)?;
+            same.then_some(()).ok_or(tell(CHANGED))?;
             shared.delete_chat(id, cx);
             match shared.chats.iter().any(|chat| chat.id == id) {
-                true => Err("会話を削除できませんでした".into()),
+                true => Err(say!("会話を削除できませんでした").into()),
                 false => Ok(json!({})),
             }
         })

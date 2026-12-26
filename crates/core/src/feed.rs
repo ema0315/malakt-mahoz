@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
@@ -332,7 +333,7 @@ pub fn take(path: &Path, packed: &[u8]) -> Result<()> {
         }
         if part.name == "settings" {
             let at = part.columns.iter().position(|name| name == "key");
-            let at = at.ok_or_else(|| Error::Invalid("設定の形が違います".into()))?;
+            let at = at.ok_or_else(|| Error::Invalid(say!("設定の形が違います").into()))?;
             part.rows
                 .retain(|row| row[at].as_str().is_some_and(|key| !own(key)));
             part.gone.retain(|id| !stays(&setting_of(id)));

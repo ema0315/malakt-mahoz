@@ -1,4 +1,5 @@
 use crate::{commentlink, tasklink, wslink, Id, Store};
+use malakt_words::say;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -10,9 +11,9 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Task => "タスク",
-            Kind::Workspace => "ワークスペース",
-            Kind::Comment => "コメント",
+            Kind::Task => say!("タスク"),
+            Kind::Workspace => say!("ワークスペース"),
+            Kind::Comment => say!("コメント"),
         }
     }
 }

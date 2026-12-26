@@ -1,3 +1,4 @@
+use malakt_words::{mark, say, tell, within, Lang};
 use std::collections::{HashMap, HashSet};
 
 pub use malakt_caldav::http::Found;
@@ -27,7 +28,11 @@ impl Account {
         if self.name.trim().is_empty()
             && matches!(self.kind(), Kind::Notion | Kind::ClickUp | Kind::Slack)
         {
-            format!("{}（{}）", self.kind().name(), self.username)
+            say!(
+                "{name}（{of}）",
+                name = self.kind().name(),
+                of = self.username
+            )
         } else if self.name.trim().is_empty() {
             format!("{}@{}", self.username, self.host())
         } else {
@@ -91,13 +96,13 @@ fn name_from_uri(uri: &str) -> String {
         .map(|m| normalize_line(m.split('@').next().unwrap_or(m)))
         .unwrap_or_default();
     if name.is_empty() {
-        NAMELESS.into()
+        tell(NAMELESS).into()
     } else {
         name
     }
 }
 
-const NAMELESS: &str = "名前のない担当者";
+const NAMELESS: &str = mark!("名前のない担当者");
 
 fn is_name_from_uri(name: &str, uri: &str) -> bool {
     let tail = uri
@@ -109,7 +114,10 @@ fn is_name_from_uri(name: &str, uri: &str) -> bool {
                 .next()
                 .unwrap_or(uri)
         });
-    name == NAMELESS || name == "担当者" || name == normalize_line(tail)
+    let nameless = [Lang::Ja, Lang::En]
+        .into_iter()
+        .any(|lang| within(lang, || name == tell(NAMELESS)));
+    nameless || name == "担当者" || name == normalize_line(tail)
 }
 
 pub fn normalize_fields(f: &mut Fields) {
@@ -277,8 +285,9 @@ fn calendar_row(r: &rusqlite::Row) -> rusqlite::Result<Calendar> {
 }
 
 const NO_ACCOUNT: &str =
-    "連携サービスのアカウント。「設定」の「連携」でアカウントを追加し直してください";
-const NO_CALENDAR: &str = "同期するカレンダー。「設定」の「連携」で同期先を選び直してください";
+    mark!("連携サービスのアカウント。「設定」の「連携」でアカウントを追加し直してください");
+const NO_CALENDAR: &str =
+    mark!("同期するカレンダー。「設定」の「連携」で同期先を選び直してください");
 const CALENDAR_COLUMNS: &str = "id, account_id, href, name, read_only, workspace_id, synced_at";
 
 impl Store {
@@ -299,7 +308,7 @@ impl Store {
                 account_row,
             )
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Error::NotFound(NO_ACCOUNT.into()),
+                rusqlite::Error::QueryReturnedNoRows => Error::NotFound(tell(NO_ACCOUNT).into()),
                 e => e.into(),
             })
     }
@@ -474,16 +483,16 @@ impl Store {
 
     fn sync_label(&self, calendar: &Calendar) -> Result<String> {
         let account = match self.caldav_account(&calendar.account_id) {
-            Err(Error::NotFound(_)) => return Ok(format!("「{}」", calendar.name)),
+            Err(Error::NotFound(_)) => return Ok(say!("「{name}」", name = calendar.name)),
             account => account?,
         };
         let (service, label) = (account.kind().name(), account.label());
         let who = if label.starts_with(service) {
             label
         } else {
-            format!("{service}（{label}）")
+            say!("{name}（{of}）", name = service, of = label)
         };
-        Ok(format!("{who}「{}」", calendar.name))
+        Ok(say!("{who}「{name}」", who, name = calendar.name))
     }
 
     pub fn link_caldav_calendar(
@@ -502,8 +511,9 @@ impl Store {
                 )
                 .ok();
             if let Some(name) = other {
-                return Err(Error::Invalid(format!(
-                    "このワークスペースは、もうカレンダー「{name}」とつないでいます"
+                return Err(Error::Invalid(say!(
+                    "このワークスペースは、もうカレンダー「{name}」とつないでいます",
+                    name
                 )));
             }
         }
@@ -521,7 +531,7 @@ impl Store {
             params![calendar_id, workspace_id],
         )?;
         if n == 0 {
-            return Err(Error::NotFound(NO_CALENDAR.into()));
+            return Err(Error::NotFound(tell(NO_CALENDAR).into()));
         }
         tx.commit()?;
         Ok(())
@@ -895,7 +905,7 @@ impl Store {
                         .people()?
                         .into_iter()
                         .find(|p| p.is_self)
-                        .ok_or_else(|| Error::NotFound("自分".into()))?;
+                        .ok_or_else(|| Error::NotFound(say!("自分").into()))?;
                     maps.names.insert(me.id.clone(), me.name);
                     maps.self_id = Some(me.id.clone());
                     me.id
@@ -1009,7 +1019,7 @@ impl Store {
         };
         let draft = TaskDraft {
             title: if fields.summary.is_empty() {
-                "（タイトルなし）".into()
+                say!("（タイトルなし）").into()
             } else {
                 fields.summary.clone()
             },
@@ -1106,9 +1116,10 @@ impl Store {
                     created.push((id, item.base.clone()));
                     applied.changed = true;
                 }
-                Err(e) => applied.errors.push(format!(
-                    "サーバーのタスク「{}」を入れられませんでした。{e}",
-                    item.base.summary
+                Err(e) => applied.errors.push(say!(
+                    "サーバーのタスク「{title}」を入れられませんでした。{e}",
+                    title = item.base.summary,
+                    e
                 )),
             }
         }
@@ -1118,9 +1129,10 @@ impl Store {
                     let mut draft = TaskDraft::from(&self.task(id)?);
                     draft.parent_id = Some(parent.clone());
                     if let Err(e) = self.update_task(id, &draft) {
-                        applied.errors.push(format!(
-                            "「{}」の親タスクをつなげませんでした。{e}",
-                            fields.summary
+                        applied.errors.push(say!(
+                            "「{title}」の親タスクをつなげませんでした。{e}",
+                            title = fields.summary,
+                            e
                         ));
                     }
                 }
@@ -1155,9 +1167,10 @@ impl Store {
                 Ok(()) => applied.changed = true,
                 Err(e) => {
                     stale.insert(u.key.clone(), u.expected.clone());
-                    applied.errors.push(format!(
-                        "サーバーの変更を「{}」に入れられませんでした。{e}",
-                        task.title
+                    applied.errors.push(say!(
+                        "サーバーの変更を「{title}」に入れられませんでした。{e}",
+                        title = task.title,
+                        e
                     ));
                 }
             }
@@ -1176,9 +1189,10 @@ impl Store {
             }
             match self.delete_task(&d.key) {
                 Ok(()) => applied.changed = true,
-                Err(e) => applied.errors.push(format!(
-                    "サーバーで消された「{}」を消せませんでした。{e}",
-                    task.title
+                Err(e) => applied.errors.push(say!(
+                    "サーバーで消された「{title}」を消せませんでした。{e}",
+                    title = task.title,
+                    e
                 )),
             }
         }
