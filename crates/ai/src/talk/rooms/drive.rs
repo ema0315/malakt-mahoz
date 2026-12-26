@@ -1,3 +1,4 @@
+use malakt_words::{mark, tell};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -19,10 +20,10 @@ use crate::talk::{Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools, REA
 use crate::wire::{Media, ToolCall, Turn};
 use crate::{permit, tools};
 
-const BROKEN: &str = "処理が途中で止まりました";
-const STOPPED: &str = "中止しました";
-const NO_REPLY: &str = "返事が空でした";
-const NOTHING_TO_REACT: &str = "リアクションを付けるユーザーの発言がありません";
+const BROKEN: &str = mark!("処理が途中で止まりました");
+const STOPPED: &str = mark!("中止しました");
+const NO_REPLY: &str = mark!("返事が空でした");
+const NOTHING_TO_REACT: &str = mark!("リアクションを付けるユーザーの発言がありません");
 
 const LOOK: Duration = Duration::from_millis(150);
 
@@ -98,7 +99,9 @@ impl Stop {
                 drop(tell.send(Event::Text(text.to_owned())));
             };
             let done = catch_unwind(AssertUnwindSafe(|| work(&write)));
-            drop(tell.send(Event::Done(done.unwrap_or_else(|_| Err(BROKEN.into())))));
+            drop(tell.send(Event::Done(
+                done.unwrap_or_else(|_| Err(malakt_words::tell(BROKEN).into())),
+            )));
         });
         let done = loop {
             match events.recv() {
@@ -255,7 +258,7 @@ pub(super) fn coordinate(
         });
         match (done, heard.into_inner()) {
             (Err(Halt::Failed(why)), _) | (Ok(_), (_, Some(why))) => Err(why),
-            (Err(Halt::Stopped), _) => Err(BROKEN.into()),
+            (Err(Halt::Stopped), _) => Err(malakt_words::tell(BROKEN).into()),
             (Ok(_), (answer, None)) => Ok(Route::read(&answer)),
         }
     })
@@ -382,7 +385,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
         Err(Halt::Failed(why)) => room.items.push(json!({"k": "error", "t": brief(why)})),
         Err(Halt::Stopped) => {
             for item in &mut room.items {
-                super::end_jobs(item, STOPPED, Some(now_ms()));
+                super::end_jobs(item, tell(STOPPED), Some(now_ms()));
             }
             let text = match malakt_core::view::chat_elapsed_label(now_ms() - since) {
                 Some(elapsed) => format!("中止しました・{elapsed}"),
@@ -399,7 +402,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
             let ended = match &done {
                 Ok(()) => Ok(()),
                 Err(Halt::Failed(why)) => Err(why.clone()),
-                Err(Halt::Stopped) => Err(STOPPED.to_owned()),
+                Err(Halt::Stopped) => Err(tell(STOPPED).to_owned()),
             };
             inner.host.ended(chat, ended);
         }
@@ -435,7 +438,7 @@ fn result(room: &Room, chat: &str, ms: i64) -> Value {
     let made = &room.items[user.map_or(0, |at| at + 1)..];
     let reply = made.iter().rev().find(|item| item["k"] == "assistant");
     let reply = reply.and_then(|item| item["t"].as_str());
-    let error = room.failure().or(reply.is_none().then_some(NO_REPLY));
+    let error = room.failure().or(reply.is_none().then_some(tell(NO_REPLY)));
     json!({
         "k": "thread", "chat": chat, "reply": reply.unwrap_or_default(), "e": error,
         "ms": ms, "told": false,
@@ -640,7 +643,7 @@ impl Seat {
             chats::with_reactions(item, |list| chats::react_as_bot(list, emoji));
             Some(())
         });
-        reacted.flatten().ok_or(NOTHING_TO_REACT)?;
+        reacted.flatten().ok_or(tell(NOTHING_TO_REACT))?;
         Ok(json!({"reacted": emoji}).to_string())
     }
 }

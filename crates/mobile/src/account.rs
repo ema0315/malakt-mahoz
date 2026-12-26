@@ -91,7 +91,7 @@ fn renew(session: &Session, form: &FormFn) -> anyhow::Result<Value> {
     let secret = session.read(ENTRY, WHAT).map_err(fail)?;
     match token {
         Ok(token) => Ok(json!({"token":token,"secret":secret})),
-        Err(why) if why == SIGNED_OUT && secret.is_some() => {
+        Err(why) if why == malakt_words::tell(SIGNED_OUT) && secret.is_some() => {
             Ok(json!({"signedOut":why,"secret":secret}))
         }
         Err(why) => Err(fail(why)),
@@ -162,7 +162,7 @@ pub(super) fn handle(
             let event = match p.received.try_recv() {
                 Ok(event) => event,
                 Err(mpsc::TryRecvError::Empty) => return Ok(json!({"pending":true})),
-                Err(_) => Err(CANCELED.into()),
+                Err(_) => Err(malakt_words::tell(CANCELED).into()),
             };
             *guard = None;
             drop(guard);
