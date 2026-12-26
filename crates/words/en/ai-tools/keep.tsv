@@ -1,0 +1,20 @@
+crates/ai/src/tools.rs	*
+crates/ai/src/route.rs	*
+crates/ai/src/settings_patch.rs	watch_instruction が空です
+crates/ai/src/settings_patch.rs	watch_minutes は 60 / 180 / 360 / 720 / 1440 のどれかです: {v}
+crates/ai/src/toolbox.rs	names に読むツールの名前を渡してください
+crates/ai/src/toolbox.rs	次のツールはありません: {}
+crates/ai/src/view_args.rs	assignee が正しくありません: {other}
+crates/ai/src/view_args.rs	category が正しくありません: {other}
+crates/ai/src/view_args.rs	column が必要です
+crates/ai/src/view_args.rs	columns が正しくありません
+crates/ai/src/view_args.rs	order が正しくありません
+crates/ai/src/view_args.rs	priority が正しくありません: {other}
+crates/ai/src/view_args.rs	status が正しくありません: {other}
+crates/ai/src/view_args.rs	status が正しくありません: {s}
+crates/ai/src/view_args.rs	tab は open / closed / others のどれかです: {other}
+crates/ai/src/view_args.rs	time が正しくありません: {other}
+crates/ai/src/view_args.rs	{key} が正しくありません: {other}
+crates/ai/src/view_args.rs	{key} が正しくありません: {v}
+crates/ai/src/view_args.rs	{key} は {min}〜{max} です: {n}
+crates/ai/src/view_args.rs	{what} は {} のどれかです: {key}
