@@ -172,11 +172,15 @@ fn start(db: &Path) -> Result<(TcpStream, Door), String> {
         }
     }
     let log = std::fs::read_to_string(db.with_extension("tui.log")).unwrap_or_default();
-    Err(say!("本体を起動できませんでした。{log}", log = log.trim()))
+    Err(say!(
+        "ターミナル版を起動できませんでした。{log}",
+        log = log.trim()
+    ))
 }
 
 pub fn stop(db: &Path) -> Result<(), String> {
-    let (mut stream, Door { token, .. }) = connect(db).ok_or(say!("本体は動いていません"))?;
+    let (mut stream, Door { token, .. }) =
+        connect(db).ok_or(say!("ターミナル版は起動していません"))?;
     door::say(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
 }
 

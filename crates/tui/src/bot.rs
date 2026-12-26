@@ -160,7 +160,7 @@ impl Chat {
     pub fn left_by_app(&mut self) {
         if self.far.take().is_some() {
             self.writing.clear();
-            self.state = State::Failed(say!("アプリが閉じたので、返事が途中で終わりました").into());
+            self.state = State::Failed(say!("アプリが終了したため、返事が中断されました").into());
         }
     }
 
@@ -409,7 +409,7 @@ impl Host for Mind {
     }
 
     fn coordinator(&self, _: &str, _: &str) -> Result<Coordinator, String> {
-        Err(say!("ターミナル版は並列の会話を始めません").into())
+        Err(say!("ターミナル版では並列の会話を使えません").into())
     }
 
     fn splits(&self, _: &str, _: &str) -> bool {

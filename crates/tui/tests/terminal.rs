@@ -352,13 +352,13 @@ fn the_prefix_key_is_the_one_pressed_in_the_settings() {
     wait(&terminal, "画面が出る", |s| s.contains("設定"));
     click(&terminal, place(&terminal, "設定"));
     wait(&terminal, "設定が開く", |s| {
-        s.contains("ターミナル版") && s.contains("共通")
+        s.contains("ターミナル版") && s.contains("アプリと共通")
     });
     click(&terminal, place(&terminal, "プレフィックスキー"));
-    wait(&terminal, "キーを待つ", |s| s.contains("キーを押す"));
+    wait(&terminal, "キーを待つ", |s| s.contains("新しいキー"));
     press(&terminal, &["\x11"]);
     wait(&terminal, "閉じるキーは選べない", |s| {
-        s.contains("別の働きがあります")
+        s.contains("別の操作に使われています")
     });
     press(&terminal, &["\x07"]);
     wait(&terminal, "すぐ変わる", |s| {
@@ -526,15 +526,15 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
     click(&terminal, place(&terminal, "設定"));
     let shown = format!("k3v8x1 · {}", bot.name);
+    let heading = format!("{} の AI", bot.name);
     wait(&terminal, "bot のモデルが出る", |s| {
-        s.contains(&shown)
+        s.contains("k3v8x1") && s.contains(&heading)
     });
     click(&terminal, place(&terminal, "k3v8x1"));
-    let shown = format!("m9z4q · {}", bot.name);
     let erase = "\x7f".repeat(6);
     let keys = [erase.as_str(), "m9z4q", "\r"];
     press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
-        s.contains(&shown)
+        s.contains("m9z4q") && s.contains(&heading)
     });
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
@@ -611,7 +611,9 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     });
     click(&terminal, place(&terminal, "ターミナル版"));
     let last = "閉じると最後の bot に替わる";
-    press_and_wait(&terminal, &["\r"], last, |s| s.contains("h3vz8n · w5t2n6"));
+    press_and_wait(&terminal, &["\r"], last, |s| {
+        s.contains("h3vz8n") && s.contains("w5t2n6 の AI")
+    });
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&first.id]["model"], "k3v8x1m9z4q");
@@ -916,11 +918,11 @@ fn a_comment_typed_in_the_detail_is_kept_by_its_task_and_esc_only_drops_the_typi
         s.contains("未着手")
     });
     press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
-        s.contains("Esc やめる")
+        s.contains("Esc キャンセル")
     });
     press(&terminal, &["y7b3t"]);
     press_and_wait(&terminal, &["\x1b"], "書きかけが消える", |s| {
-        !s.contains("Esc やめる") && !s.contains("y7b3t") && s.contains("未着手")
+        !s.contains("Esc キャンセル") && !s.contains("y7b3t") && s.contains("未着手")
     });
     let store = Store::open(desk.db()).unwrap();
     let task = |title: &str| {
@@ -935,7 +937,7 @@ fn a_comment_typed_in_the_detail_is_kept_by_its_task_and_esc_only_drops_the_typi
 
     press(&terminal, &["c", "h3vz8n"]);
     press_and_wait(&terminal, &["\r"], "コメントが詳細に出る", |s| {
-        s.contains("h3vz8n") && !s.contains("Esc やめる")
+        s.contains("h3vz8n") && !s.contains("Esc キャンセル")
     });
     let me = store
         .people()
@@ -1073,21 +1075,21 @@ fn tasks_added_in_each_workspace_and_unfiled_land_there_and_the_command_agrees()
         &terminal,
         &["a", "g6p1s4", "\r"],
         "親に追加したタスクが出る",
-        |s| s.contains("g6p1s4") && !s.contains("Enter 決定"),
+        |s| s.contains("g6p1s4") && !s.contains("Enter 追加"),
     );
     click(&terminal, sidebar_row(&terminal, "w5r8k"));
     press_and_wait(
         &terminal,
         &["a", "z4m9c", "\r"],
         "子に追加したタスクが出る",
-        |s| s.contains("z4m9c") && !s.contains("Enter 決定"),
+        |s| s.contains("z4m9c") && !s.contains("Enter 追加"),
     );
     click(&terminal, sidebar_row(&terminal, "未所属"));
     press_and_wait(
         &terminal,
         &["a", "y7b3t", "\r"],
         "未所属に追加したタスクが出る",
-        |s| s.contains("y7b3t") && !s.contains("z4m9c") && !s.contains("Enter 決定"),
+        |s| s.contains("y7b3t") && !s.contains("z4m9c") && !s.contains("Enter 追加"),
     );
     let tasks = store.tasks(Scope::All, &TaskFilter::default()).unwrap();
     let scope_of = |title: &str| {
@@ -1180,7 +1182,7 @@ fn a_bot_answer_then_a_tasks_pane_beside_it_completes_and_the_panes_swap_and_clo
         &terminal,
         &[PREFIX, "x"],
         "閉じたペインが消える",
-        |s| !s.contains("w5t2n6") && s.contains("Space 完了"),
+        |s| !s.contains("w5t2n6") && s.contains("a 追加"),
     );
 
     press(&terminal, &["\x11"]);
@@ -1217,13 +1219,13 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
         |s| !s.contains("k3v8x1") && s.contains("メッセージ"),
     );
     click(&terminal, place(&terminal, "設定"));
-    wait(&terminal, "設定が出る", |s| s.contains("k3v8x1 · "));
+    wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
     click(&terminal, place(&terminal, "k3v8x1"));
     let erase = "\x7f".repeat(6);
     let keys = [erase.as_str(), "m9z4q", "\r"];
-    let shown = format!("m9z4q · {}", bot.name);
+    let heading = format!("{} の AI", bot.name);
     press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
-        s.contains(&shown)
+        s.contains("m9z4q") && s.contains(&heading)
     });
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
@@ -1243,7 +1245,7 @@ fn a_title_typed_when_the_app_locks_is_still_there_after_the_unlock_and_is_added
     let terminal = on.desk.open();
     wait(&terminal, "一覧が出る", task_shown);
     press_and_wait(&terminal, &["a", "w5t2n6"], "入力が始まる", |s| {
-        s.contains("Enter 決定") && s.contains("w5t2n6")
+        s.contains("Enter 追加") && s.contains("w5t2n6")
     });
     on.gate.lock(&mut on.store).unwrap();
     wait(&terminal, "ロックで閉じる", |s| {
@@ -1251,10 +1253,10 @@ fn a_title_typed_when_the_app_locks_is_still_there_after_the_unlock_and_is_added
     });
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "解除で入力の途中が戻る", |s| {
-        task_shown(s) && s.contains("w5t2n6") && s.contains("Enter 決定")
+        task_shown(s) && s.contains("w5t2n6") && s.contains("Enter 追加")
     });
     press_and_wait(&terminal, &["\r"], "追加したタスクが出る", |s| {
-        s.contains("w5t2n6") && !s.contains("Enter 決定")
+        s.contains("w5t2n6") && !s.contains("Enter 追加")
     });
     let titles = |on: &LockedDesk| -> Vec<String> {
         Store::open(on.desk.db())
@@ -1357,13 +1359,13 @@ fn a_filter_and_a_commented_row_stay_when_another_pane_opens_beside_them() {
         s.contains("未着手")
     });
     press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
-        s.contains("Esc やめる")
+        s.contains("Esc キャンセル")
     });
     press_and_wait(
         &terminal,
         &["m4x7v2", "\r"],
         "コメントが詳細に出る",
-        |s| s.contains("m4x7v2") && !s.contains("Esc やめる"),
+        |s| s.contains("m4x7v2") && !s.contains("Esc キャンセル"),
     );
     press_and_wait(&terminal, &["\x1b"], "詳細が閉じる", |s| {
         s.contains("Enter 詳細")
@@ -1409,7 +1411,7 @@ fn a_task_added_in_a_workspace_inside_a_workspace_counts_in_the_parent_and_compl
         &terminal,
         &["a", "g6p1s4", "\r"],
         "親に追加したタスクが出る",
-        |s| s.contains("g6p1s4") && !s.contains("Enter 決定"),
+        |s| s.contains("g6p1s4") && !s.contains("Enter 追加"),
     );
     assert!(!screen(&terminal).contains("w5r8k  1"));
     click(&terminal, sidebar_row(&terminal, "w5r8k"));
@@ -1417,7 +1419,7 @@ fn a_task_added_in_a_workspace_inside_a_workspace_counts_in_the_parent_and_compl
         &terminal,
         &["a", "z4m9c", "\r"],
         "子に追加したタスクが出る",
-        |s| s.contains("z4m9c") && !s.contains("Enter 決定"),
+        |s| s.contains("z4m9c") && !s.contains("Enter 追加"),
     );
     click(&terminal, sidebar_row(&terminal, "k7n3p"));
     wait(&terminal, "親の一覧に子の数が出る", |s| {
@@ -1462,7 +1464,7 @@ fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside
         s.contains("未着手")
     });
     press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
-        s.contains("Esc やめる")
+        s.contains("Esc キャンセル")
     });
     press(&terminal, &["g6p1s4"]);
 
@@ -1486,12 +1488,12 @@ fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside
     );
 
     let shown = screen(&terminal);
-    assert!(shown.contains("Esc やめる"));
+    assert!(shown.contains("Esc キャンセル"));
     assert!(shown.contains("g6p1s4"));
     assert!(shown.contains(lower) && shown.contains("未着手"));
 
     press_and_wait(&terminal, &["\r"], "コメントが詳細に出る", |s| {
-        s.contains("g6p1s4") && !s.contains("Esc やめる")
+        s.contains("g6p1s4") && !s.contains("Esc キャンセル")
     });
     let lower_id = store
         .tasks(Scope::All, &TaskFilter::default())
