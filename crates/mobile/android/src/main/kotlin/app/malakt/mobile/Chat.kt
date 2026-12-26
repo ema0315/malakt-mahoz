@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDoc
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -15,6 +16,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -465,12 +467,12 @@ private fun Failed(text: String, close: () -> Unit) = Row(
 private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modifier: Modifier) {
     val rows = talk.history
     val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
-    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) +
+    val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.working) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asker != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
     val scroll = rememberLazyListState()
     val spot = remember { Perch(m, scroll) }
-    val key = listOf(talk.id, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
-    LaunchedEffect(key) { if (rows.size + extra > 0) spot.follow(talk.id, talk.running) else spot.leave() }
+    val key = listOf(talk.id, talk.working, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
+    LaunchedEffect(key) { if (rows.size + extra > 0) spot.follow(talk.id, talk.running, talk.working, talk.later.size) else spot.leave() }
     LaunchedEffect(spot) { spot.watch() }
     LaunchedEffect(spot) { spot.pin() }
     LaunchedEffect(talk.editing) {
@@ -484,7 +486,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val mine = bubble(sides?.optJSONObject("me"), C.primary, C.primaryText)
     val theirs = bubble(sides?.optJSONObject("bot"), glass(C.secondary), C.foreground)
     Box(modifier.fillMaxWidth()) {
-    LazyColumn(Modifier.fillMaxSize().fadingBar(scroll).testTag("history"), scroll, PaddingValues(s(3)), verticalArrangement = Arrangement.spacedBy(s(2))) {
+    LazyColumn(Modifier.fillMaxSize().fadingBar(scroll).testTag("history"), scroll, PaddingValues(start = s(3), top = s(3), end = s(3), bottom = s(1)), verticalArrangement = Arrangement.spacedBy(s(2))) {
         itemsIndexed(rows, key = { index, _ -> index }) { _, row ->
             when (row.text("kind")) {
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)
@@ -512,11 +514,16 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         }
         for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text, "files" to one.files), json("icon" to "clock", "text" to tr("送信待ち")), mine) }
         talk.asker?.let { asker -> asker.asks?.let { asks -> item { PcAsk(asker, asks) } } }
-        if (talk.running) item {
-            Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
-                Face(bot, u(24), busy = true)
-                Shimmer(if (talk.busy) tr("コマンドを実行中") else if (talk.writing.isNotEmpty()) tr("書いています") else tr("考え中"))
-                Elapsed(talk.since)
+        item(key = "working") {
+            var doing by remember { mutableStateOf("") }
+            if (talk.working) doing = if (talk.busy) tr("コマンドを実行中") else if (talk.writing.isNotEmpty()) tr("書いています") else tr("考え中")
+            val time = Look.span(200)
+            AnimatedVisibility(talk.working, enter = EnterTransition.None, exit = shrinkVertically(tween(time, easing = Quint), Alignment.Top) + fadeOut(tween(time, easing = Quint))) {
+                Line(Modifier.padding(start = s(1), top = s(1), end = s(1), bottom = s(3)), s(3)) {
+                    Face(bot, u(24), busy = true)
+                    Shimmer(doing)
+                    Elapsed(talk.since)
+                }
             }
         }
     }
