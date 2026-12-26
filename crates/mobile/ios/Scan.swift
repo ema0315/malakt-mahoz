@@ -25,7 +25,7 @@ struct CodeScanner: View {
 
     private func prepare() async {
         guard AVCaptureDevice.default(for: .video) != nil else {
-            fault = "カメラを使えません"
+            fault = tr("カメラを使えません")
             return
         }
         if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { allowed = await AVCaptureDevice.requestAccess(for: .video) }
@@ -34,7 +34,7 @@ struct CodeScanner: View {
     @ViewBuilder private var inside: some View {
         if !fault.isEmpty { Txt(fault, color: Look.solid ? .white : C.foreground).padding(s(4)) }
         else if allowed {
-            Camera(found: found) { fault = "カメラを使えません" }
+            Camera(found: found) { fault = tr("カメラを使えません") }
             GeometryReader { room in
                 RoundedRectangle(cornerRadius: s(5), style: .circular).strokeBorder(Color.white, lineWidth: 3)
                     .frame(width: room.size.width * 0.62, height: room.size.height * 0.62)
@@ -42,7 +42,7 @@ struct CodeScanner: View {
             }
             .allowsHitTesting(false)
         } else {
-            Btn("カメラを許可", "camera", tag: "camera-allow") {
+            Btn(tr("カメラを許可"), "camera", tag: "camera-allow") {
                 if let place = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(place) }
             }
         }

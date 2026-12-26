@@ -212,7 +212,7 @@ struct Choice {
         dialog(title) { layer in
             if !body.isEmpty { Quiet(body, size: Size.SM) }
             Foot {
-                Btn("キャンセル") { self.close(layer) }
+                Btn(tr("キャンセル")) { self.close(layer) }
                 Btn(action, fill: danger ? .danger : .primary, tag: "confirm") {
                     self.close(layer)
                     run()
@@ -340,7 +340,7 @@ private struct Sheetlike: View {
     private var head: some View {
         HStack(spacing: s(2)) {
             Txt(layer.title, size: Size.LG, lines: 1).wide().accessibilityAddTraits(.isHeader).accessibilityIdentifier("dialog-title")
-            Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "dialog-close") { layers.leave(layer) }
+            Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "dialog-close") { layers.leave(layer) }
         }
         .padding(.horizontal, s(4))
     }
@@ -517,7 +517,7 @@ private struct Toast: View {
                 Txt(notice.text, color: text)
                 if let undo = notice.undo {
                     Icon("undo-2", size: rem(1), tint: text).frame(width: s(7), height: s(7))
-                        .press("undo", label: "元に戻す", active: text.opacity(0.2), corner: Round.md) {
+                        .press("undo", label: tr("元に戻す"), active: text.opacity(0.2), corner: Round.md) {
                             layers.hush()
                             undo()
                         }

@@ -77,7 +77,7 @@ struct Themes: View {
                 Tile(false, "theme-save", u(124), run: save) {
                     ZStack { Icon("plus", size: rem(1), tint: C.mutedText) }
                         .frame(maxWidth: .infinity).frame(height: u(56)).dashed(C.border, Round.md, inset: false)
-                    Txt("今のテーマを保存", lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
+                    Txt(tr("今のテーマを保存"), lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
                 }
             }
         }
@@ -96,8 +96,8 @@ struct Themes: View {
         }
         .overlay(alignment: .topTrailing) {
             if choice.flag("own") {
-                Btn(icon: "trash", size: .xs, tip: "削除", tag: "theme-remove:\(id)") {
-                    m.layers.confirm("テーマを削除", "「\(name)」を削除します。元に戻せません。", "削除する") { put("remove.\(id)", name) }
+                Btn(icon: "trash", size: .xs, tip: tr("削除"), tag: "theme-remove:\(id)") {
+                    m.layers.confirm(tr("テーマを削除"), tr("「{name}」を削除します。元に戻せません。", ["name": name]), tr("削除する")) { put("remove.\(id)", name) }
                 }
                 .padding(6)
             }
@@ -112,10 +112,10 @@ struct Themes: View {
 
     private func save() {
         let names = Set(row.rows("choices").map { $0.text("name") })
-        var name = "新しいテーマ"
+        var name = tr("新しいテーマ")
         var count = 2
         while names.contains(name) {
-            name = "新しいテーマ \(count)"
+            name = tr("新しいテーマ {n}", ["n": count])
             count += 1
         }
         put("presetName", name) { _ in
@@ -233,14 +233,14 @@ private struct LayoutPicture: View {
 }
 
 extension Mobile {
-    func pickScene(_ row: Record) { layers.dialog("背景の画像") { [self] _ in Scenes(m: self, row: row) } }
+    func pickScene(_ row: Record) { layers.dialog(tr("背景の画像")) { [self] _ in Scenes(m: self, row: row) } }
 
     func keepPhoto(_ data: Data, _ name: String) async throws -> String {
         let path = "scenes/\(UUID().uuidString)/\(safeName(name)).jpg"
         let file = Folder.support.appendingPathComponent(path)
         try await Task.detached {
-            guard let image = Shrink.image(data, PHOTO) else { throw Failure("画像を読めませんでした") }
-            guard let made = image.jpegData(compressionQuality: 0.9) else { throw Failure("画像を保存できませんでした") }
+            guard let image = Shrink.image(data, PHOTO) else { throw Failure(tr("画像を読めませんでした")) }
+            guard let made = image.jpegData(compressionQuality: 0.9) else { throw Failure(tr("画像を保存できませんでした")) }
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try made.write(to: file, options: .atomic)
         }.value
@@ -288,7 +288,7 @@ extension Mobile {
     func pickSpace(_ name: String) {
         layers.dialog(name) { [self] layer in
             let spaces = shell.rows("workspaces")
-            if spaces.isEmpty { Quiet("ワークスペースはありません。", size: Size.SM) }
+            if spaces.isEmpty { Quiet(tr("ワークスペースはありません。"), size: Size.SM) }
             VStack(spacing: s(0.5)) {
                 ForEach(spaces, id: \.selfID) { space in
                     SpaceChoice(place: space, on: false, trail: "chevron-right") { [self] in
@@ -302,11 +302,11 @@ extension Mobile {
 
     func pickExcept(_ id: String) {
         let people = id == "DonePeople"
-        layers.dialog(people ? "知らせる担当者" : "知らせるワークスペース") { [self] _ in
+        layers.dialog(people ? tr("知らせる担当者") : tr("知らせるワークスペース")) { [self] _ in
             Reading(self, screen("settings", ["q": ""])) { [self] shown in
                 let choices = settingRow(shown, id)?.rows("choices") ?? []
                 VStack(alignment: .leading, spacing: s(0.5)) {
-                    if choices.isEmpty { Quiet(people ? "ほかの担当者はいません。" : "ワークスペースはありません。", size: Size.SM) }
+                    if choices.isEmpty { Quiet(people ? tr("ほかの担当者はいません。") : tr("ワークスペースはありません。"), size: Size.SM) }
                     ForEach(choices, id: \.selfID) { choice in
                         Excepted(choice: choice) { [self] in act(people ? "except_person" : "except_workspace", ["id": choice.selfID]) }
                     }
@@ -330,7 +330,7 @@ private struct Scenes: View {
                 let id = choice.selfID
                 tile(id == now, "scene:\(id)", choice.text("name"), id.isEmpty ? "x" : "", id) { put(id) }
             }
-            tile(own, "scene:file", own ? now.split(separator: "/").last.map(String.init) ?? "" : "画像を選ぶ", own ? "" : "upload", now, run: choose)
+            tile(own, "scene:file", own ? now.split(separator: "/").last.map(String.init) ?? "" : tr("画像を選ぶ"), own ? "" : "upload", now, run: choose)
         }
     }
 
@@ -381,12 +381,12 @@ private struct FontPicker: View {
                 }
             }
             Rule()
-            Entry(find, hint: "フォントを検索", icon: "search", clear: true) { find = $0 }
+            Entry(find, hint: tr("フォントを検索"), icon: "search", clear: true) { find = $0 }
             Scroll(fill: true) {
                 LazyVStack(alignment: .leading, spacing: 0) { ForEach(shown, id: \.self) { choice($0) } }
             }
             .frame(height: u(300))
-            .overlay(alignment: .topLeading) { if shown.isEmpty && !key.isEmpty { Quiet("見つかりません。", size: Size.SM) } }
+            .overlay(alignment: .topLeading) { if shown.isEmpty && !key.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM) } }
         }
         .onAppear { names = Fonts.names() }
         .onChange(of: kept) { if saving == 0 { chain = $0 } }
@@ -398,11 +398,11 @@ private struct FontPicker: View {
         return HStack(spacing: s(2)) {
             face(ix, name)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: Fonts.find(name, rem(1)) == nil ? "\(ix + 1) \(name)、この端末にありません" : "\(ix + 1) \(name)"))
+                .accessibilityLabel(Text(verbatim: Fonts.find(name, rem(1)) == nil ? tr("{n} {name}、この端末にありません", ["n": ix + 1, "name": name]) : "\(ix + 1) \(name)"))
                 .accessibilityIdentifier("font-row:\(ix)")
-                .accessibilityAction(named: Text(verbatim: "上へ")) { if ix > 0 { move(ix, ix - 1) } }
-                .accessibilityAction(named: Text(verbatim: "下へ")) { if ix < last { move(ix, ix + 1) } }
-            if last > 0 { RemoveX("外す", tag: "font-remove:\(ix)") { drop(name) } }
+                .accessibilityAction(named: Text(verbatim: tr("上へ"))) { if ix > 0 { move(ix, ix - 1) } }
+                .accessibilityAction(named: Text(verbatim: tr("下へ"))) { if ix < last { move(ix, ix + 1) } }
+            if last > 0 { RemoveX(tr("外す"), tag: "font-remove:\(ix)") { drop(name) } }
         }
         .padding(.leading, s(2) + 1).padding(.trailing, s(1) + 1)
         .frame(height: u(40))
@@ -428,7 +428,7 @@ private struct FontPicker: View {
             lettered(name, missing).wide()
             if missing {
                 Icon("triangle-exclamation-point", size: rem(0.875), tint: C.warning)
-                    .background(Touch { m.layers.tip("この端末にありません", $0) })
+                    .background(Touch { m.layers.tip(tr("この端末にありません"), $0) })
             }
         }
     }
@@ -546,12 +546,12 @@ private struct AppIcons: View {
             let names = found.strings("own") + Array(found.strings("icons").filter { !$0.hasPrefix("emoji-") }.prefix(160))
             VStack(alignment: .leading, spacing: s(3)) {
                 Wrap(gap: s(1)) {
-                    dot(NAVY, "", "標準")
+                    dot(NAVY, "", tr("標準"))
                     ForEach(found.rows("colors"), id: \.name) { row in dot(hex(row.text("tint")), row.text("name"), row.text("name")) }
                 }
                 HStack(spacing: s(2)) {
-                    Entry(find, hint: "アイコンを検索", tag: "icon-search", icon: "search", clear: true) { find = $0 }
-                    Btn(icon: "image-plus", fill: .ghost, tip: "画像を追加", run: photo)
+                    Entry(find, hint: tr("アイコンを検索"), tag: "icon-search", icon: "search", clear: true) { find = $0 }
+                    Btn(icon: "image-plus", fill: .ghost, tip: tr("画像を追加"), run: photo)
                 }
                 tiles(names, Set(found.strings("home")))
             }
@@ -570,13 +570,13 @@ private struct AppIcons: View {
         let inside = ready.filter { !home.contains($0) }
         return Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(2)) {
-                if names.isEmpty { Quiet("見つかりません。", size: Size.SM) }
+                if names.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM) }
                 if find.isEmpty || !outside.isEmpty {
-                    Quiet("ホーム画面とアプリの中", size: Size.SM)
+                    Quiet(tr("ホーム画面とアプリの中"), size: Size.SM)
                     grid(outside, standard: find.isEmpty)
                 }
                 if !inside.isEmpty {
-                    Quiet("アプリの中だけ", size: Size.SM)
+                    Quiet(tr("アプリの中だけ"), size: Size.SM)
                     grid(inside, standard: false)
                 }
             }
@@ -592,7 +592,7 @@ private struct AppIcons: View {
     private func grid(_ names: [String], standard: Bool) -> some View {
         let tint = drawn ? palette.first { $0.0 == color }?.1 ?? "" : ""
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: u(52), maximum: u(52)), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
-            if standard { cell("", "標準", "") { put("", "") } }
+            if standard { cell("", tr("標準"), "") { put("", "") } }
             ForEach(names, id: \.self) { name in cell(name, name, tint) { put(name, name.hasPrefix("custom") || !drawn ? "" : color) } }
         }
     }
@@ -612,7 +612,7 @@ private struct AppIcons: View {
     private func photo() {
         Picker.photo(m) { data, _ in
             m.run {
-                guard let image = Shrink.image(data, 512)?.pngData() else { throw Failure("画像を読み込めませんでした") }
+                guard let image = Shrink.image(data, 512)?.pngData() else { throw Failure(tr("画像を読み込めませんでした")) }
                 let folder = try Folder.fresh()
                 defer { Folder.remove(folder) }
                 let file = folder.appendingPathComponent("icon.png")
@@ -889,8 +889,8 @@ private struct ColorPicker: View {
                 sliders
                 HStack(spacing: s(2)) {
                     Color.clear.frame(width: s(6), height: s(6)).panel(paint.color, C.border, Round.md, inset: false)
-                    Entry(code, hint: "#rrggbb", tip: "色のコード", tag: "color-code", small: true, mono: true, done: typed) { code = $0 }
-                    Btn(icon: "check", fill: .primary, size: .s, tip: "決定", tag: "color-done", enabled: fresh != nil, run: typed)
+                    Entry(code, hint: "#rrggbb", tip: tr("色のコード"), tag: "color-code", small: true, mono: true, done: typed) { code = $0 }
+                    Btn(icon: "check", fill: .primary, size: .s, tip: tr("決定"), tag: "color-done", enabled: fresh != nil, run: typed)
                 }
             }
         }
@@ -911,15 +911,15 @@ private struct ColorPicker: View {
     }
 
     @ViewBuilder private var sliders: some View {
-        Slider(Int(paint.hue.rounded()), 0...360, tip: "色相", track: (0...6).map { Paint(Double($0) * 60, 1, 0.5).color }, live: true) {
+        Slider(Int(paint.hue.rounded()), 0...360, tip: tr("色相"), track: (0...6).map { Paint(Double($0) * 60, 1, 0.5).color }, live: true) {
             slide(Paint(Double($0), paint.saturation, paint.light))
         }
         Slider(
-            Int((paint.saturation * 100).rounded()), 0...100, tip: "彩度",
+            Int((paint.saturation * 100).rounded()), 0...100, tip: tr("彩度"),
             track: [Paint(paint.hue, 0, paint.light).color, Paint(paint.hue, 1, paint.light).color], live: true
         ) { slide(Paint(paint.hue, Double($0) / 100, paint.light)) }
         Slider(
-            Int((paint.light * 100).rounded()), 0...100, tip: "明るさ", track: [.black, Paint(paint.hue, paint.saturation, 0.5).color, .white], live: true
+            Int((paint.light * 100).rounded()), 0...100, tip: tr("明るさ"), track: [.black, Paint(paint.hue, paint.saturation, 0.5).color, .white], live: true
         ) { slide(Paint(paint.hue, paint.saturation, Double($0) / 100)) }
     }
 

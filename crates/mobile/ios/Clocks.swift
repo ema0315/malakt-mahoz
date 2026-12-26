@@ -783,7 +783,7 @@ struct ClockFace: View {
                     else { Circle().strokeBorder(C.border, lineWidth: 1).frame(width: u(7), height: u(7)) }
                 }
             }
-            .tap("rounds", label: "\(rounds.done) / \(rounds.all) 回　\(rounds.worked)", hold: { layers?.tip(rounds.worked, $0) }, at: { layers?.tip(rounds.worked, $0) })
+            .tap("rounds", label: tr("{done} / {all} 回　{worked}", ["done": rounds.done, "all": rounds.all, "worked": rounds.worked]), hold: { layers?.tip(rounds.worked, $0) }, at: { layers?.tip(rounds.worked, $0) })
         }
     }
 
@@ -893,7 +893,7 @@ private struct ClockBar<Tools: View>: View {
 
     var body: some View {
         HStack(spacing: s(0.5)) {
-            if let back { Btn(icon: "arrow-left", fill: .ghost, size: .xs, tip: "戻る", run: back) }
+            if let back { Btn(icon: "arrow-left", fill: .ghost, size: .xs, tip: tr("戻る"), run: back) }
             Txt(title, size: Size.SM, lines: 1).padding(.horizontal, s(1)).wide()
             tools
         }
@@ -923,7 +923,7 @@ private extension Mobile {
         case "background":
             Picker.photo(self) { [self] data, _ in
                 run { [self] in
-                    guard let image = Shrink.image(data, 2_048)?.jpegData(compressionQuality: 0.9) else { throw Failure("画像を読み込めませんでした") }
+                    guard let image = Shrink.image(data, 2_048)?.jpegData(compressionQuality: 0.9) else { throw Failure(tr("画像を読み込めませんでした")) }
                     let folder = try Folder.fresh()
                     defer { Folder.remove(folder) }
                     let file = folder.appendingPathComponent("background.jpg")
@@ -953,7 +953,7 @@ private struct Toggler: View {
     let run: () -> Void
 
     var body: some View {
-        Btn(icon: running ? "pause" : "play", size: .l, tip: running ? "一時停止" : "開始", tag: "clock-toggle", corner: 99, run: run)
+        Btn(icon: running ? "pause" : "play", size: .l, tip: running ? tr("一時停止") : tr("開始"), tag: "clock-toggle", corner: 99, run: run)
     }
 }
 
@@ -976,9 +976,9 @@ struct TimerPage: View {
         let _ = look
         VStack(spacing: 0) {
             ClockBar {
-                Btn(icon: "hourglass", fill: .ghost, size: .xs, tip: "カウントダウン", tag: "countdown", on: countdown) { send("countdown") }
-                Btn(icon: "timer", fill: .ghost, size: .xs, tip: "ストップウォッチ", tag: "stopwatch", on: !countdown) { send("stopwatch") }
-                Btn(icon: "palette", fill: .ghost, size: .xs, tip: "表示テーマ", place: { m.pickFace($0, clock, "face") })
+                Btn(icon: "hourglass", fill: .ghost, size: .xs, tip: tr("カウントダウン"), tag: "countdown", on: countdown) { send("countdown") }
+                Btn(icon: "timer", fill: .ghost, size: .xs, tip: tr("ストップウォッチ"), tag: "stopwatch", on: !countdown) { send("stopwatch") }
+                Btn(icon: "palette", fill: .ghost, size: .xs, tip: tr("表示テーマ"), place: { m.pickFace($0, clock, "face") })
             }
             VStack(spacing: s(3)) {
                 if state.has("face") { shown } else { Spacer(minLength: 0) }
@@ -1012,7 +1012,7 @@ struct TimerPage: View {
 
     private func field(_ style: TimeStyle) -> some View {
         Entry(
-            draft, tip: "時間", tag: "timer-input", focus: focus, all: true, kind: .numbersAndPunctuation, size: min(style.font, u(40)) / Look.rem,
+            draft, tip: tr("時間"), tag: "timer-input", focus: focus, all: true, kind: .numbersAndPunctuation, size: min(style.font, u(40)) / Look.rem,
             align: .center, leave: { editing = false }, done: commit
         ) { draft = $0 }
         .frame(width: u(176))
@@ -1022,7 +1022,7 @@ struct TimerPage: View {
         HStack(spacing: s(1)) {
             if countdown && !clock.running {
                 ForEach(PRESETS, id: \.self) { length in
-                    Chip("\(length / 60) 分", run == "ready" && state.int("length") == length, tag: "preset:\(length)") {
+                    Chip(tr("{n} 分", ["n": length / 60]), run == "ready" && state.int("length") == length, tag: "preset:\(length)") {
                         clock.tick(m, "length", nil, length)
                     }
                 }
@@ -1032,9 +1032,9 @@ struct TimerPage: View {
 
     private var controls: some View {
         HStack(spacing: s(3)) {
-            ZStack { Btn(icon: "rotate-ccw", fill: .ghost, tip: "リセット", enabled: run != "ready") { send("reset") } }.frame(width: u(40))
+            ZStack { Btn(icon: "rotate-ccw", fill: .ghost, tip: tr("リセット"), enabled: run != "ready") { send("reset") } }.frame(width: u(40))
             Toggler(running: clock.running) { send(clock.running ? "hold" : "start") }
-            ZStack { if countdown { Btn(icon: "plus", fill: .ghost, tip: "1 分追加") { send("add") } } }.frame(width: u(40))
+            ZStack { if countdown { Btn(icon: "plus", fill: .ghost, tip: tr("1 分追加")) { send("add") } } }.frame(width: u(40))
         }
     }
 
@@ -1065,7 +1065,7 @@ struct PomodoroPage: View {
 
     private var state: Record { clock.state }
     private var run: String { state.text("focusRun") }
-    private var rest: Bool { state.text("phase") != "作業" }
+    private var rest: Bool { state.text("phase") != tr("作業") }
     private var dress: ClockDress { ClockDress(state.obj("focusStyle")) }
     private var color: Color { dress.accent ?? (rest ? C.success : C.primary) }
 
@@ -1073,18 +1073,18 @@ struct PomodoroPage: View {
         let _ = look
         VStack(spacing: 0) {
             if page == "tasks" {
-                ClockBar("タスクを選ぶ", back: { page = "" }) { EmptyView() }
+                ClockBar(tr("タスクを選ぶ"), back: { page = "" }) { EmptyView() }
                 FocusTasks(m: m, now: state.text("task")) { id in
                     clock.tick(m, "select", id)
                     page = ""
                 }
             } else if page == "settings" {
-                ClockBar("ポモドーロの設定", back: { page = "" }) { EmptyView() }
+                ClockBar(tr("ポモドーロの設定"), back: { page = "" }) { EmptyView() }
                 FocusSettings(m: m)
             } else {
                 ClockBar {
-                    Btn(icon: "palette", fill: .ghost, size: .xs, tip: "表示テーマ", place: { m.pickFace($0, clock, "focusFace") })
-                    Btn(icon: "settings", fill: .ghost, size: .xs, tip: "設定", tag: "pomodoro-settings") { page = "settings" }
+                    Btn(icon: "palette", fill: .ghost, size: .xs, tip: tr("表示テーマ"), place: { m.pickFace($0, clock, "focusFace") })
+                    Btn(icon: "settings", fill: .ghost, size: .xs, tip: tr("設定"), tag: "pomodoro-settings") { page = "settings" }
                 }
                 main
             }
@@ -1105,7 +1105,7 @@ struct PomodoroPage: View {
         VStack(spacing: s(3)) {
             if state.has("focusFace") {
                 ClockFace(
-                    face: state.text("focusFace"), base: moment, status: state.text("phase") + (run == "paused" ? "（一時停止中）" : ""),
+                    face: state.text("focusFace"), base: moment, status: state.text("phase") + (run == "paused" ? tr("（一時停止中）") : ""),
                     rounds: Rounds(done: min(state.int("done"), state.int("rounds")), all: state.int("rounds"), worked: state.text("worked")), flash: clock.flash, art: music.art
                 )
             } else { Spacer(minLength: 0) }
@@ -1122,9 +1122,9 @@ struct PomodoroPage: View {
     private var controls: some View {
         let fresh = run == "ready" && !rest && state.int("done") == 0
         return HStack(spacing: s(3)) {
-            Btn(icon: "square", fill: .ghost, tip: "停止", enabled: !fresh) { clock.tick(m, "stop") }
+            Btn(icon: "square", fill: .ghost, tip: tr("停止"), enabled: !fresh) { clock.tick(m, "stop") }
             Toggler(running: clock.running) { clock.tick(m, clock.running ? "pause" : "work") }
-            Btn(icon: "skip-forward", fill: .ghost, tip: "次の段へ") { clock.tick(m, "skip") }
+            Btn(icon: "skip-forward", fill: .ghost, tip: tr("次の段へ")) { clock.tick(m, "skip") }
         }
     }
 }
@@ -1135,7 +1135,7 @@ private struct FocusTask: View {
     let run: () -> Void
 
     var body: some View {
-        if id.isEmpty { button("タスクなし") } else { Reading(m, screen("task", ["id": id])) { button($0.text("title")) } }
+        if id.isEmpty { button(tr("タスクなし")) } else { Reading(m, screen("task", ["id": id])) { button($0.text("title")) } }
     }
 
     private func button(_ title: String) -> some View { Btn(title, "list-todo", fill: .ghost, size: .s, tag: "pomodoro-task", run: run) }
@@ -1149,11 +1149,11 @@ private struct FocusTasks: View {
 
     var body: some View {
         VStack(spacing: s(2)) {
-            Entry(query, hint: "タスクを検索", icon: "search", small: true, clear: true) { query = $0 }
+            Entry(query, hint: tr("タスクを検索"), icon: "search", small: true, clear: true) { query = $0 }
             Scroll(fill: true) {
                 Reading(m, screen("list", ["scope": "all", "q": query, "limit": 200])) { list in
                     VStack(alignment: .leading, spacing: s(0.5)) {
-                        row("", "タスクなし", true)
+                        row("", tr("タスクなし"), true)
                         ForEach(list.rows("rows"), id: \.selfID) { row($0.selfID, $0.text("title"), false) }
                     }
                     .wide()
@@ -1181,17 +1181,17 @@ private struct FocusSettings: View {
         Scroll(fill: true) {
             VStack(spacing: s(2)) {
                 if !values.isEmpty {
-                    minutes("作業", "work", "work")
-                    minutes("休憩", "short", "short_break")
-                    minutes("長い休憩", "long", "long_break")
-                    line("長い休憩までの回数") { stepper("rounds", "rounds", "回", 12) }
-                    line("休憩を自動で始める") {
-                        Toggle(values.flag("auto"), tip: "休憩を自動で始める", tag: "auto_break") { put("auto", "auto_break", $0) }
+                    minutes(tr("作業"), "work", "work")
+                    minutes(tr("休憩"), "short", "short_break")
+                    minutes(tr("長い休憩"), "long", "long_break")
+                    line(tr("長い休憩までの回数")) { stepper("rounds", "rounds", 12) }
+                    line(tr("休憩を自動で始める")) {
+                        Toggle(values.flag("auto"), tip: tr("休憩を自動で始める"), tag: "auto_break") { put("auto", "auto_break", $0) }
                     }
                     if values.has("work_media") {
                         Rule()
-                        music("作業を始めたときの音楽", "work_media")
-                        music("休憩を始めたときの音楽", "break_media")
+                        music(tr("作業を始めたときの音楽"), "work_media")
+                        music(tr("休憩を始めたときの音楽"), "break_media")
                     }
                 }
             }
@@ -1214,7 +1214,7 @@ private struct FocusSettings: View {
         VStack(alignment: .leading, spacing: s(1)) {
             Txt(label)
             Wrap(gap: s(1)) {
-                ForEach([("none", "なし"), ("play", "再生"), ("pause", "一時停止")], id: \.0) { value, name in
+                ForEach([("none", tr("なし")), ("play", tr("再生")), ("pause", tr("一時停止"))], id: \.0) { value, name in
                     Chip(name, values.text(key) == value) { put(key, key, value) }
                 }
             }
@@ -1222,16 +1222,17 @@ private struct FocusSettings: View {
         .wide()
     }
 
-    private func minutes(_ label: String, _ key: String, _ name: String) -> some View { line(label) { stepper(key, name, "分", 180) } }
+    private func minutes(_ label: String, _ key: String, _ name: String) -> some View { line(label) { stepper(key, name, 180) } }
 
-    private func stepper(_ key: String, _ name: String, _ unit: String, _ most: Int) -> some View {
+    private func stepper(_ key: String, _ name: String, _ most: Int) -> some View {
+        let rounds = key == "rounds"
         let value = values.int(key)
-        let less = max(1, value - (unit == "回" || value <= 5 ? 1 : 5))
-        let more = min(most, value + (unit == "回" || value < 5 ? 1 : 5))
+        let less = max(1, value - (rounds || value <= 5 ? 1 : 5))
+        let more = min(most, value + (rounds || value < 5 ? 1 : 5))
         return HStack(spacing: s(1)) {
-            Btn(icon: "minus", fill: .ghost, size: .xs, tip: "減らす", tag: "\(name)-down", enabled: value > 1) { put(key, name, less) }
-            Txt("\(value) \(unit)", lines: 1, align: .center).frame(width: u(52))
-            Btn(icon: "plus", fill: .ghost, size: .xs, tip: "増やす", tag: "\(name)-up", enabled: value < most) { put(key, name, more) }
+            Btn(icon: "minus", fill: .ghost, size: .xs, tip: tr("減らす"), tag: "\(name)-down", enabled: value > 1) { put(key, name, less) }
+            Txt(rounds ? tr("{n} 回", ["n": value]) : tr("{n} 分", ["n": value]), lines: 1, align: .center).frame(width: u(52))
+            Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("増やす"), tag: "\(name)-up", enabled: value < most) { put(key, name, more) }
         }
     }
 
@@ -1296,7 +1297,7 @@ private struct FocusSettings: View {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 if Task.isCancelled { return }
             }
-            m.fail("再生中の音楽がありません")
+            m.fail(tr("再生中の音楽がありません"))
         }
     }
 }
@@ -1328,12 +1329,12 @@ private struct MusicRow: View {
 
     private var buttons: some View {
         HStack(spacing: s(1)) {
-            Btn(icon: "skip-back", fill: .ghost, size: .xs, tip: "前の曲", tag: "music-previous", tint: C.mutedText) { music.previous(m) }
+            Btn(icon: "skip-back", fill: .ghost, size: .xs, tip: tr("前の曲"), tag: "music-previous", tint: C.mutedText) { music.previous(m) }
             Btn(
                 icon: music.title.isEmpty ? "music" : music.playing ? "pause" : "play", fill: .ghost, size: .xs,
-                tip: music.playing ? "再生中の音楽を一時停止" : "再生中の音楽を再生", tag: "music-toggle", tint: C.mutedText
+                tip: music.playing ? tr("再生中の音楽を一時停止") : tr("再生中の音楽を再生"), tag: "music-toggle", tint: C.mutedText
             ) { music.toggle(m) }
-            Btn(icon: "skip-forward", fill: .ghost, size: .xs, tip: "次の曲", tag: "music-next", tint: C.mutedText) { music.next(m) }
+            Btn(icon: "skip-forward", fill: .ghost, size: .xs, tip: tr("次の曲"), tag: "music-next", tint: C.mutedText) { music.next(m) }
         }
     }
 }
