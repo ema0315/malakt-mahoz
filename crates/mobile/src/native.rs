@@ -32,6 +32,10 @@ impl malakt_screens::own::Own for OnThisPhone {
         chat::host::delete(chat)
     }
 
+    fn reread(&self, chat: &str) -> anyhow::Result<()> {
+        chat::host::reread(chat)
+    }
+
     fn reached(&self, id: &str) -> bool {
         pc::reached(id)
     }

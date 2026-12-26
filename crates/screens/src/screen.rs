@@ -27,7 +27,7 @@ use malakt_core::{
     view::{self, DueFormat, DueTone, Priority},
     Actor, Id, Person, Status, Store, Task, Workspace,
 };
-use malakt_words::say;
+use malakt_words::{say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -279,6 +279,10 @@ impl<'a> Ctx<'a> {
             "tint":bot.color.as_deref().and_then(palette::tint),
             "main":bot.id == self.main,"motion":bot.motion.as_str()
         })
+    }
+
+    pub fn gone_bot_face(&self) -> Value {
+        json!({"id":"","name":tell(crate::native::talk::BOT_GONE),"icon":"bot-off","main":false})
     }
 
     pub fn due(&self, task: &Task) -> Value {

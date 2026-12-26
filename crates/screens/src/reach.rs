@@ -59,8 +59,8 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "agenda" | "clock" | "save" | "attach" | "detach" | "add_asset" | "restore"
-            | "delete_chat" | "react" | "chat_attach" | "run_seen" | "run_again" | "let_go"
-            | "handed" => Some(Kind::Write),
+            | "delete_chat" | "choose_bot" | "react" | "chat_attach" | "run_seen" | "run_again"
+            | "let_go" | "handed" => Some(Kind::Write),
             _ => None,
         },
         _ => None,

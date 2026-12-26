@@ -30,7 +30,8 @@ pub(super) mod usage;
 pub(crate) mod work;
 
 use malakt_screens::native::talk::{
-    heard, history, items_now, open, remember, saved_chat, thread_note, CHANGED,
+    ensure_answered, heard, history, items_now, open, owner, remember, saved_chat, thread_note,
+    CHANGED,
 };
 
 const PLACE: &str = "スマホ";
@@ -268,6 +269,9 @@ pub(crate) fn ask(
     v: Values,
     agent: &ureq::Agent,
 ) -> Result<Value> {
+    if original["follow"] != true {
+        ensure_answered(s, &original)?;
+    }
     hold_thread(s, &mut original)?;
     hold_edit(s, &mut original)?;
     if let Some(answered) = host::ask(s, &original, &v, agent)? {
@@ -341,6 +345,7 @@ fn respond_with(
     talks: Option<&peers::Talks>,
     reach: &dyn hands::Reach,
 ) -> Result<Value> {
+    ensure_answered(s, &original)?;
     if let Some(id) = original["id"].as_str().filter(|id| work::speaks(id)) {
         let (id, text) = (id.to_owned(), v.get("message").cloned().unwrap_or_default());
         let bot = original["bot"].as_str().unwrap_or_default().to_owned();
@@ -1538,6 +1543,39 @@ mod tests {
         .unwrap();
         assert_eq!(turn, 2);
         assert_eq!(saved(&s, &id)["sq"], 2);
+    }
+
+    #[test]
+    fn no_bot_answers_in_a_chat_of_a_deleted_bot_until_another_is_chosen() {
+        let (_dir, mut s, chat, mut values) = talking("どこで生れたか");
+        values.insert("include".into(), "true".into());
+        let old = chat["bot"].as_str().unwrap().to_owned();
+        let main = s.main_ai_bot().unwrap().id;
+        let next = s.create_ai_bot("t4hz9w", "").unwrap().id;
+        let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        s.delete_ai_bot(&old).unwrap();
+
+        let listed = open(&s, &main, Some(id.clone()), None, None).unwrap();
+        let mut thread = open(&s, &main, None, None, None).unwrap();
+        thread["thread"] = json!({"chat": id, "at": 0});
+        for asked in [chat, listed, thread] {
+            let sent = respond(&mut s, asked, values.clone(), |_, _| {
+                panic!("削除された bot の会話に返事をした")
+            });
+            assert_eq!(sent.unwrap_err().to_string(), "bot が削除されました");
+        }
+        assert_eq!(history(&s, &id, &main).unwrap().len(), 2);
+
+        malakt_screens::native::talk::choose_bot(&mut s, &id, &next).unwrap();
+        let chat = open(&s, &next, Some(id.clone()), None, None).unwrap();
+        let chat = respond(&mut s, chat, values, |_, body| {
+            assert!(body["messages"].to_string().contains("t4hz9w"));
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+        assert_eq!(words(&chat).len(), 4);
+        assert_eq!(saved(&s, &id)["bot"], next);
     }
 
     #[test]

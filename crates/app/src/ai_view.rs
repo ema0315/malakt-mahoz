@@ -1315,10 +1315,7 @@ impl AiPane {
     pub fn open_branch(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (of, bot) = {
             let s = self.session.read(cx);
-            (
-                ai::ThreadOf::new(s.chat_id(), at),
-                s.current_bot(cx).ok().map(|b| b.id),
-            )
+            (ai::ThreadOf::new(s.chat_id(), at), s.draft_owner(cx))
         };
         let shown = self.branch().is_some_and(|b| {
             ai::shared(cx)
