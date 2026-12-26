@@ -193,7 +193,6 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 添付の中身が壊れています	The attachment content is damaged
 漢数字	Kanji numerals
 灰	Gray
-理由なし	no reason given
 画像 {n} 件	{n} {n|image|images}
 画像が PNG・JPEG・SVG のどれでもありません	The image isn't a PNG, JPEG or SVG
 砂時計	Hourglass
