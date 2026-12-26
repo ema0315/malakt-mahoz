@@ -41,3 +41,15 @@ fn a_text_without_an_english_for_its_place_uses_the_common_one() {
         assert_eq!(say!("保存"; "q7xk2mvp"), "Save");
     });
 }
+
+#[test]
+fn a_line_is_matched_with_the_english_texts_around_its_blanks() {
+    let text = "{n} {n|cat|cats} found in \"{name}\".";
+    assert!(fits(text, "2 cats found in \"q7xk2mvp\"."));
+    assert!(!fits(text, "2 cats found in \"q7xk2mvp\""));
+    assert!(!fits("{a}: {b}", "invalid type: null"));
+    assert!(fits("Locked", "Locked"));
+    assert!(!fits("Locked", "Locked by q7xk2mvp"));
+    assert!(is_english_text("Not found."));
+    assert!(!is_english_text("invalid type: null"));
+}
