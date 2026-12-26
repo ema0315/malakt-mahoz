@@ -13158,7 +13158,7 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
     let world = start(cx);
     agents_only_in_wsl(cx, &world, &["acp-codex"]);
     let shared = session(cx);
-    let url = "http://p7ycm3xs.example:1337";
+    let url = "http://p7yc.example";
     let models = vec!["y9fz3wqd".to_owned()];
     let mut lists = world.model_lists.lock().unwrap();
     lists.insert(format!("{url}/v1/models"), models);
@@ -13186,7 +13186,7 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
     let before = read(cx, |s| s.bot_choice(&world.a.id));
     let pick = |cx: &mut TestAppContext| {
         let label = read(cx, |s| named(s).full_label());
-        reveal_settings(cx, window, "ai-bot-service", -120.);
+        reveal_settings(cx, window, "ai-bot-service", -360.);
         click(cx, window, "ai-bot-service");
         pick_menu_item(cx, window, &label);
         cx.run_until_parked();
@@ -13197,7 +13197,7 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
     let settings = settings_of(cx, &view, Place::Customize);
     match kind {
         Kind::Key => {
-            reveal_settings(cx, window, "ai-key-input", -120.);
+            reveal_settings(cx, window, "ai-key-input", -360.);
             click(cx, window, "ai-key-input");
             input(cx, window, "sk-proj-q7xk2mvp");
             click(cx, window, "ai-key-save");
@@ -13211,17 +13211,17 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
             cx.update(|cx| picked.update(cx, |s, cx| s.refresh_key(cx)));
         }
         Kind::Agent => {
-            reveal_settings(cx, window, "agent-shell-choice", -120.);
+            reveal_settings(cx, window, "agent-shell-choice", -360.);
             click(cx, window, "agent-shell-choice");
             pick_menu_item(cx, window, "h3nd8wzr");
         }
         Kind::Local => {
-            reveal_settings(cx, window, "ai-local-url", -120.);
+            reveal_settings(cx, window, "ai-local-url", -360.);
             retype(cx, window, "ai-local-url", url);
             press(cx, window, "enter");
         }
         Kind::Own => {
-            reveal_settings(cx, window, "ai-custom-url", -120.);
+            reveal_settings(cx, window, "ai-custom-url", -360.);
             retype(cx, window, "ai-custom-url", url);
             press(cx, window, "enter");
         }

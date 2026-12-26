@@ -114,7 +114,7 @@ enum Glide {
     private func lifted() {
         guard let page else { return }
         let before = last.y
-        if gliding, !moving, !page.isTracking, Glide.clamped(from: before, to: page.contentOffset.y, end: end(page), room: page.bounds.height) {
+        if link != nil, !moving, !page.isTracking, Glide.clamped(from: before, to: page.contentOffset.y, end: end(page), room: page.bounds.height) {
             return put(page, before)
         }
         if !moving, page.contentSize.height == high, page.contentOffset.y < before - 1, left(page) > s(6) {
@@ -125,7 +125,7 @@ enum Glide {
         high = page.contentSize.height
     }
 
-    var gliding: Bool { link != nil }
+    var gliding: Bool { link != nil && !returning }
 
     var pulled: Bool {
         guard let page, fromEnd else { return false }
@@ -183,7 +183,7 @@ enum Glide {
             waited += passed
             guard waited > 0.05 else { return }
             returning = false
-            guard left(page) <= Fling.far else { return halt() }
+            guard left(page) <= s(6) else { return halt() }
         }
         let now = page.contentOffset.y
         let next = Look.still ? end(page) : Glide.next(from: now, to: end(page), after: passed)
