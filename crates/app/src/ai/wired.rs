@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
@@ -15,7 +16,7 @@ use super::reports::Reports;
 use super::turn_said::TurnSaid;
 use super::*;
 
-const CLOSED: &str = "チャットが閉じられました";
+const CLOSED: &str = mark!("チャットが閉じられました");
 const NO_CHAT: &str = "";
 
 type Work = Pin<Box<dyn Future<Output = ()>>>;
@@ -187,7 +188,7 @@ impl Bridge {
                     open(&self.asking).texts -= 1;
                 }
                 Ok(Heard::Done(done)) => break done,
-                Err(_) => break Err(CLOSED.to_owned()),
+                Err(_) => break Err(malakt_words::tell(CLOSED).to_owned()),
             }
         }
     }
@@ -655,9 +656,7 @@ impl Line for Wired {
                 live.read_with(cx, |s, _| s.model_label(&model))
                     .map_err(gone)
             })?;
-            return Err(format!(
-                "{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください"
-            ));
+            return Err(say!("{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください", label));
         }
         let ticket = match crate::warm::key(&endpoint.url, body) {
             Some(key) => self.ask(async move |_, config, cx| {
