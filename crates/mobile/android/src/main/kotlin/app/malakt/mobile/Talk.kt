@@ -708,7 +708,7 @@ fun Mobile.chooseBot(talk: Talk, bot: String) {
         if (left.isEmpty()) talks.values.filter { it.id == chat || it.thread?.chat == chat }.forEach { it.load() }
         else {
             openChat(bot, chat)
-            val next = talk(bot, chat = chat)
+            val next = this@chooseBot.talk(bot, chat = chat)
             for (old in left) {
                 old.handFiles(next)
                 old.open("")
