@@ -66,7 +66,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val connections = Connections(prefs)
     val layers by lazy { Layers(CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)) }
 
-    var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).let { if (it.has("data") || prefs.getBoolean("passed.data", false)) it else it.put("data", "デフォルト") })
+    var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).let { if (it.has("data") || prefs.getBoolean("passed.data", false)) it else it.put("data", tr("デフォルト")) })
         private set
     var profile by mutableStateOf(prefs.getString("current", "data")!!)
         private set
@@ -181,7 +181,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     private fun open() {
-        try { drafts.load(profile) } catch (_: Exception) { fail("書きかけの文を開けませんでした") }
+        try { drafts.load(profile) } catch (_: Exception) { fail(tr("書きかけの文を開けませんでした")) }
         if (mirrored) follow() else refresh()
     }
 
@@ -289,7 +289,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private suspend fun renewed(target: String): String = renewal.withLock {
         check(!locked && profile == target)
-        val saved = connections.plan(target) ?: error("ChatGPT にサインインしていません")
+        val saved = connections.plan(target) ?: error(tr("ChatGPT にサインインしていません"))
         val next = call(native("account", "command" to "token", "secret" to saved.token), target)
         connections.savePlan(target, next)
         check(next.text("signedOut").isEmpty()) { next.text("signedOut") }
@@ -323,11 +323,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun runUncounted(block: suspend () -> Unit): Job = scope.launch {
         try { block() }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { fail(failure, "操作できませんでした") }
+        catch (failure: Exception) { fail(failure, tr("操作できませんでした")) }
     }
 
     fun attempt(block: () -> Unit) {
-        try { block() } catch (failure: Exception) { fail(failure, "操作できませんでした") }
+        try { block() } catch (failure: Exception) { fail(failure, tr("操作できませんでした")) }
     }
 
     fun feed() {
@@ -593,7 +593,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!ok || request.first != profile) return
         request.second?.let {
             if (!prefs.edit().putBoolean("lock.$profile", it).commit()) {
-                fail("ロックの変更を保存できませんでした")
+                fail(tr("ロックの変更を保存できませんでした"))
                 return
             }
             lockEnabled = it
@@ -670,7 +670,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun keep() {
         saveWindows()
-        if (!locked) try { drafts.save() } catch (_: Exception) { fail("書きかけの文を残せませんでした") }
+        if (!locked) try { drafts.save() } catch (_: Exception) { fail(tr("書きかけの文を残せませんでした")) }
     }
 
     override fun onCleared() {
@@ -764,7 +764,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         why = ""
         if (command == "watch") checking = true
         if (command in ASKED) waiting(command)?.let { autos[command] = it }
-        if (command == "watch" && !mirrored) autos[command] = json("title" to "定期チェック")
+        if (command == "watch" && !mirrored) autos[command] = json("title" to tr("定期チェック"))
         try {
             val asks = command in ASKED + setOf("watch", "routine", "icon", "daily", "pr")
             val values = if (asks) standing()?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
@@ -800,7 +800,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             send(native("run_failed", "kind" to kind, "tasks" to tasks, "why" to why), target)
             if (!locked && profile == target) load()
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { fail(failure, "実行の記録を残せませんでした") }
+        catch (failure: Exception) { fail(failure, tr("実行の記録を残せませんでした")) }
     }
 
     fun forgive(id: String) = run {
@@ -848,26 +848,26 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!base.optBoolean(kind) || arranging[id]?.optBoolean("busy") == true) return
         val target = profile
         arranging[id] = json("kind" to kind, "busy" to true)
-        val label = if (comment) "コメントからの更新" else "タスクの整理"
+        val label = if (comment) tr("コメントからの更新") else tr("タスクの整理")
         scope.launch {
             val title = runCatching { read(screen("task", "id" to id)).text("title") }.getOrDefault("")
             autos[id] = json("title" to "$label: $title", "task" to id)
             try {
                 val served = Seat(this@Mobile).served()
-                val connection = served.config ?: error("${served.name} の接続を設定してください")
+                val connection = served.config ?: error(tr("{name} の接続を設定してください", "name" to served.name))
                 val values = connection.json().with("pcSecret" to pcSecret())
                 if (!comment) github.values(target).forEach { (name, value) -> values.put(name, value) }
                 val result = send(native("arrange", "id" to id, "comment" to comment, "values" to values), target)
                 arranging.remove(id)
                 if (target == profile && !locked) {
-                    if (result.optBoolean("changed")) say(result.text("bot") + "がタスクを更新しました")
+                    if (result.optBoolean("changed")) say(tr("{name}がタスクを更新しました", "name" to result.text("bot")))
                     load()
                 }
             } catch (cancelled: CancellationException) {
                 arranging.remove(id)
                 throw cancelled
             } catch (failure: Exception) {
-                val why = failure.message ?: "整えられませんでした"
+                val why = failure.message ?: tr("整えられませんでした")
                 arranging[id] = json("kind" to kind, "why" to why)
                 if (target == profile) note(kind, listOf(id), why, target)
             } finally {
@@ -988,12 +988,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     suspend fun goHome() {
         val key = profiles.keys().asSequence().filterNot(::mirrors).minByOrNull { it != "data" }
-        change(key ?: UUID.randomUUID().toString(), if (key == null) "デフォルト" else profiles.text(key))
+        change(key ?: UUID.randomUUID().toString(), if (key == null) tr("デフォルト") else profiles.text(key))
     }
 
     fun addProfile() {
         val names = profiles.keys().asSequence().map { profiles.text(it) }.toSet()
-        val name = generateSequence(1) { it + 1 }.map { if (it == 1) "新しいプロファイル" else "新しいプロファイル $it" }.first { it !in names }
+        val name = generateSequence(1) { it + 1 }.map { if (it == 1) tr("新しいプロファイル") else tr("新しいプロファイル {n}", "n" to it) }.first { it !in names }
         selectProfile(UUID.randomUUID().toString(), name)
     }
 
@@ -1099,7 +1099,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun export(uri: Uri, request: JSONObject) = run {
         copied(request) { file, done ->
             withContext(Dispatchers.IO) { file.inputStream().use { from -> checkNotNull(resolver.openOutputStream(uri, "wt")).use { from.copyTo(it) } } }
-            say(done.text("notice").ifEmpty { "保存しました。" })
+            say(done.text("notice").ifEmpty { tr("保存しました。") })
         }
     }
 
@@ -1115,6 +1115,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun browse(url: String) {
         try {
             getApplication<Application>().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) { fail("リンクを開けるアプリがありません") }
+        } catch (_: Exception) { fail(tr("リンクを開けるアプリがありません")) }
     }
 }

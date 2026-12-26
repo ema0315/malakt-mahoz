@@ -23,13 +23,13 @@ fun HomePage(m: Mobile, window: Window) {
         Arrangement.spacedBy(s(3)),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3)), Alignment.CenterVertically) {
-            Txt("期限が近いタスク", Modifier.weight(1f), Size.LG, bold = true, lines = 1)
+            Txt(tr("期限が近いタスク"), Modifier.weight(1f), Size.LG, bold = true, lines = 1)
             Row(
                 Modifier.press("due-mine", corner = Round.md) { window.mine = !window.mine }.heightIn(min = 32.dp),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
                 Tick(window.mine)
-                Txt("自分の担当だけ", lines = 1)
+                Txt(tr("自分の担当だけ"), lines = 1)
             }
         }
         val due = home.rows("due")
@@ -42,7 +42,7 @@ fun HomePage(m: Mobile, window: Window) {
                     .then(if (due.size > 8) Modifier.height(ROW * 8).fadingBar(list).verticalScroll(list) else Modifier),
             ) { due.forEachIndexed { index, task -> DueRow(m, window, task, index < due.lastIndex) } }
         }
-        Txt("ワークスペース", Modifier.padding(top = s(6)), Size.LG, bold = true)
+        Txt(tr("ワークスペース"), Modifier.padding(top = s(6)), Size.LG, bold = true)
         for (space in home.rows("spaces")) SpaceCard(space) { window.go(Place("list", space.text("id"))) }
     }
 }
