@@ -2,8 +2,11 @@ package app.malakt.mobile
 
 import android.app.Application
 import android.app.Instrumentation
+import android.content.ComponentName
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -67,6 +70,7 @@ abstract class Screens {
             Main.offersAi = false
             Look.still = true
             startFromANewProfile()
+            wearTheStandardIcon()
         }
     }
 
@@ -74,6 +78,17 @@ abstract class Screens {
         val made = File(app.filesDir, "$newProfile.sqlite3")
         if (!made.exists()) Main.call(made.path, edit("sweep").toString())
         for (part in listOf("", "-wal")) File(made.path + part).takeIf { it.exists() }?.copyTo(File(app.filesDir, "$mine.sqlite3$part"))
+    }
+
+    private fun wearTheStandardIcon() {
+        val doors = app.packageManager
+        val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+        val worn = doors.queryIntentActivities(front, 0).map { it.activityInfo.name }
+        if (worn == listOf("app.malakt.mobile.Home")) return
+        for (name in listOf("app.malakt.mobile.Home") + worn) {
+            val state = if (name == "app.malakt.mobile.Home") PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            doors.setComponentEnabledSetting(ComponentName(app.packageName, name), state, PackageManager.DONT_KILL_APP)
+        }
     }
 
     private val took = object : ExternalResource() {
