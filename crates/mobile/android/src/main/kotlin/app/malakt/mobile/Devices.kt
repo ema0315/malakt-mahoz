@@ -26,6 +26,7 @@ fun Devices(m: Mobile, label: @Composable () -> Unit) {
     val profile = remember { m.profile }
     LaunchedEffect(m.profile) { if (m.profile != profile) sync.cancel() }
     val focus = remember { FocusRequester() }
+    val lan = rememberLan()
     fun start() { sync.endpoint.trim().takeIf { it.isNotEmpty() }?.let { sync.start(it, false) } ?: focus.requestFocus() }
     @Composable fun Stop() = Btn(tr("中止", "button"), fill = Fill.Ghost, size = Big.S, tag = "peer-stop") { sync.cancel() }
     Stack(Modifier.fillMaxWidth().testTag("devices")) {
@@ -36,9 +37,9 @@ fun Devices(m: Mobile, label: @Composable () -> Unit) {
         }, below = s(1))
         when {
             idle -> Line(Modifier.fillMaxWidth()) {
-                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), tr("アドレス", "peer"), tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = ::start)
-                Btn(tr("接続"), size = Big.S, tag = "peer-connect") { start() }
-                Plain(tr("待機", "listen"), tag = "peer-listen") { sync.listen() }
+                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), tr("アドレス", "peer"), tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = { lan(::start) })
+                Btn(tr("接続"), size = Big.S, tag = "peer-connect") { lan(::start) }
+                Plain(tr("待機", "listen"), tag = "peer-listen") { lan { sync.listen() } }
             }
             sync.addresses.isNotEmpty() -> Wrap {
                 for (host in sync.addresses) Plain(host, tag = "peer-host:$host") { sync.start("$host:0", true) }

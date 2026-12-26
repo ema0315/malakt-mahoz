@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
@@ -131,6 +132,32 @@ open class NativeTest : Screens() {
         arrival.left = 0
         Snapshot.sendApplyNotifications()
         withTimeout(2_000) { opened.join() }
+    }
+
+    @Test fun theLocalNetworkIsToldFromTheInternet() {
+        for (host in listOf("10.7.3.9", "100.64.7.3", "100.127.7.3", "169.254.7.3", "172.16.7.3", "172.31.7.3", "192.168.7.3", "[fd7a:7::3]", "[fe80::7]", "q7xk2mvp", "q7xk2mvp.local", "q7xk2mvp.ts.net")) {
+            assertTrue(host, onLan("http://$host:4173/v1"))
+        }
+        for (host in listOf("localhost", "127.0.0.1", "[::1]", "100.63.7.3", "100.128.7.3", "172.15.7.3", "172.32.7.3", "192.167.7.3", "q7xk2mvp.example")) {
+            assertFalse(host, onLan("http://$host:4173/v1"))
+        }
+        assertFalse(onLan(planEndpoint))
+        assertFalse(onLan(pcAgent))
+    }
+
+    @Test fun aNameThatPointsToTheLocalNetworkIsOnIt() {
+        assertTrue(reachesLan("https://q7xk2mvp.example") { listOf("192.168.7.3") })
+        assertTrue(reachesLan("https://q7xk2mvp.example") { listOf("fd7a:7::3") })
+        assertFalse(reachesLan("https://q7xk2mvp.example") { listOf("203.0.113.7") })
+    }
+
+    @Test fun savedServicesAreListedByEndpoint() {
+        val kept = Connections(app.getSharedPreferences("r5mt28", Context.MODE_PRIVATE))
+        kept.write("option.local.q7xk2mvp", Connection("https://r5mt28.local:4173", "xn3v7k", provider = "local"))
+        assertEquals(listOf("https://r5mt28.local:4173"), kept.endpoints)
+        kept.write("option.local.q7xk2mvp", null)
+        assertEquals(emptyList<String>(), kept.endpoints)
+        assertFalse(kept.paired)
     }
 
     @Test fun aRemovedRowStaysInItsPlaceWhileItFolds() {
@@ -3050,6 +3077,35 @@ open class NativeTest : Screens() {
         capture("pc-needs-lock")
         locks(true)
         await("scanner")
+    }
+
+    private fun beforeTheLanIsAllowed(work: () -> Unit): Int {
+        val real = Main.usesLan
+        var asked = 0
+        Main.usesLan = {
+            asked += 1
+            false
+        }
+        try { work() } finally { Main.usesLan = real }
+        return asked
+    }
+
+    @Test fun aPcIsAddedAfterTheLanIsAsked() {
+        assertTrue(beforeTheLanIsAllowed(::standBeforeThePc) > 0)
+    }
+
+    @Test fun anAccountOnTheLanIsLookedForAfterTheLanIsAsked() {
+        val asked = beforeTheLanIsAllowed {
+            open("Sync", "caldav-add")
+            tap("caldav-add")
+            tap("caldav-pick:caldav")
+            type("caldav-url", "q7xk2mvp.local")
+            type("caldav-user", "t8mz4q")
+            type("caldav-password", "h4q9xw")
+            tap("caldav-connect")
+            await("caldav-fault")
+        }
+        assertTrue(asked > 1)
     }
 
     private fun havePc() {

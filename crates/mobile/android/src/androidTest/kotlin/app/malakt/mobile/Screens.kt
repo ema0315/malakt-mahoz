@@ -66,6 +66,7 @@ abstract class Screens {
     protected val mine = UUID.randomUUID().toString()
     protected val fresh = object : ExternalResource() {
         override fun before() {
+            keepNoTaskSnapshots()
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
             if (prefs.contains("language")) runner.runOnMainSync { Words.choose(app, "") }
             Main.holdHttp(true)
@@ -74,6 +75,11 @@ abstract class Screens {
             startFromANewProfile()
             wearTheStandardIcon()
         }
+    }
+
+    private fun keepNoTaskSnapshots() {
+        val windows = checkNotNull(Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null))
+        windows.javaClass.getMethod("setTaskSnapshotEnabled", Boolean::class.javaPrimitiveType).invoke(windows, false)
     }
 
     private fun startFromANewProfile() {

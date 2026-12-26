@@ -112,6 +112,7 @@ class Browsing(app: Context) {
     var busy by mutableStateOf(false)
     var finding by mutableStateOf(false)
     private var asked = ""
+    val aim get() = page ?: asked
     var watched = ""
         private set
     private var script: ScriptHandler? = null
@@ -190,8 +191,7 @@ class Browsing(app: Context) {
     }
 
     fun again() {
-        val url = page ?: asked
-        if (url.isNotEmpty()) show(url)
+        if (aim.isNotEmpty()) show(aim)
     }
 
     fun print(activity: Context) {
@@ -274,6 +274,10 @@ fun BrowserPage(m: Mobile, window: Window) {
     val manager = LocalFocusManager.current
     var typing by remember(window) { mutableStateOf<String?>(null) }
     LaunchedEffect(browsing.title) { window.entitle(Place("browser"), browsing.title) }
+    val lan = rememberLan()
+    LaunchedEffect(browsing, browsing.fault) {
+        if (browsing.fault.isNotEmpty() && context.needsLan(listOf(browsing.aim))) lan { if (context.mayUseLan()) browsing.again() }
+    }
     val notices = m.base.obj("jobs").text("notices")
     LaunchedEffect(browsing, notices) {
         browsing.heard = m::hear
