@@ -1,4 +1,4 @@
-use malakt_words::{mark, tell};
+use malakt_words::{mark, say, tell};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -388,8 +388,8 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
                 super::end_jobs(item, tell(STOPPED), Some(now_ms()));
             }
             let text = match malakt_core::view::chat_elapsed_label(now_ms() - since) {
-                Some(elapsed) => format!("中止しました・{elapsed}"),
-                None => "中止しました。".into(),
+                Some(elapsed) => say!("中止しました・{elapsed}", elapsed),
+                None => say!("中止しました。").into(),
             };
             room.items.push(json!({"k": "notice", "t": text}));
         }

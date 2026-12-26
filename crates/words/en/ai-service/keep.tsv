@@ -38,8 +38,6 @@ crates/ai/src/talk/fitting.rs	ここより前の {point} 件のやり取りを�
 crates/ai/src/talk/rooms.rs	ユーザーが、前に送った発言「{}」を「{}」に書き直しました。
 crates/ai/src/talk/rooms.rs	並列の別の会話「{title}」が失敗しました: {}
 crates/ai/src/talk/rooms.rs	並列の別の会話「{title}」が終わりました。ユーザーは結果をこの会話で見ています。結果:\n{}
-crates/ai/src/talk/rooms/drive.rs	中止しました。
-crates/ai/src/talk/rooms/drive.rs	中止しました・{elapsed}
 crates/ai/src/talk/using.rs	options が必要です
 crates/ai/src/talk/using.rs	options は文字の配列です
 crates/ai/src/talk/using.rs	ユーザーが中止しました
