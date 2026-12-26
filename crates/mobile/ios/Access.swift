@@ -295,7 +295,7 @@ private struct KeyDetail: View {
                 Toggle(on, enabled: !last, tip: name, tag: "key-day:\(day)") { _ in change("day", ["day": String(day)], daily: true) }
                 Txt(name, lines: 1)
             }
-            .frame(width: u(64), height: u(28), alignment: .leading)
+            .frame(width: u(Words.lang == "ja" ? 64 : 80), height: u(28), alignment: .leading)
             if on {
                 VStack(alignment: .leading, spacing: s(1)) {
                     ForEach(Array(days[day].enumerated()), id: \.offset) { slot, range in span(day, slot, range) }
@@ -307,7 +307,7 @@ private struct KeyDetail: View {
     private func span(_ day: Int?, _ slot: Int, _ range: Record) -> some View {
         Wrap(gap: s(1)) {
             clock("from", day, slot, range)
-            Txt("〜")
+            Txt(Words.lang == "ja" ? "〜" : "–")
             if range.int("to") <= range.int("from") { Quiet(tr("翌日"), size: Size.SM) }
             clock("to", day, slot, range)
         }
