@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -227,7 +228,7 @@ impl Downloads {
         match saved {
             Ok(rules) => self.rules = rules,
             Err(e) => {
-                self.error = Some(format!("ダウンロードの設定を読めませんでした: {e}").into())
+                self.error = Some(say!("ダウンロードの設定を読めませんでした: {e}", e).into())
             }
         }
         download_rules::set_current(&self.rules);
@@ -242,12 +243,12 @@ impl Downloads {
             return self.send(Cmd::SetRules { rules }, cx);
         }
         let value = serde_json::to_string(&rules)
-            .map_err(|e| format!("ダウンロードの設定を保存できませんでした: {e}"))?;
+            .map_err(|e| say!("ダウンロードの設定を保存できませんでした: {e}", e))?;
         self.db
             .update(cx, |db, _| {
                 db.store.set_setting(download_rules::SETTING, Some(&value))
             })
-            .map_err(|e| format!("ダウンロードの設定を保存できませんでした: {e}"))?;
+            .map_err(|e| say!("ダウンロードの設定を保存できませんでした: {e}", e))?;
         download_rules::set_current(&rules);
         self.rules = rules;
         cx.notify();
@@ -258,7 +259,7 @@ impl Downloads {
         let saved = match self.db.read(cx).store.setting(SETTING) {
             Ok(saved) => saved,
             Err(e) => {
-                self.error = Some(format!("ダウンロードの一覧を読めませんでした: {e}").into());
+                self.error = Some(say!("ダウンロードの一覧を読めませんでした: {e}", e).into());
                 return;
             }
         };
@@ -278,7 +279,7 @@ impl Downloads {
                     + 1;
             }
             Err(e) => {
-                self.error = Some(format!("ダウンロードの一覧を読めませんでした: {e}").into())
+                self.error = Some(say!("ダウンロードの一覧を読めませんでした: {e}", e).into())
             }
         }
     }
@@ -287,7 +288,7 @@ impl Downloads {
         if crate::ipc::call(KEY, &cmd, cx) {
             Ok(())
         } else {
-            Err("ダウンロードの操作を、最初に起動したプロセスに送れませんでした".to_owned())
+            Err(say!("ダウンロードの操作を、最初に起動したプロセスに送れませんでした").to_owned())
         }
     }
 
@@ -306,7 +307,7 @@ impl Downloads {
         let value = match serde_json::to_string(&self.items) {
             Ok(value) => value,
             Err(e) => {
-                self.error = Some(format!("ダウンロードの一覧を保存できませんでした: {e}").into());
+                self.error = Some(say!("ダウンロードの一覧を保存できませんでした: {e}", e).into());
                 return;
             }
         };
@@ -315,7 +316,7 @@ impl Downloads {
             .db
             .update(cx, |db, _| db.store.set_setting(SETTING, value.as_deref()));
         if let Err(e) = saved {
-            self.error = Some(format!("ダウンロードの一覧を保存できませんでした: {e}").into());
+            self.error = Some(say!("ダウンロードの一覧を保存できませんでした: {e}", e).into());
         }
     }
 
@@ -428,7 +429,7 @@ impl Downloads {
                     }
                 } else {
                     item.state = State::Failed {
-                        reason: "ダウンロードできませんでした".to_owned(),
+                        reason: say!("ダウンロードできませんでした").to_owned(),
                     };
                 }
                 self.save(cx);
@@ -457,8 +458,8 @@ impl Downloads {
         cx.spawn(async move |this, cx| {
             let choice = match chosen.await {
                 Ok(Ok(choice)) => Ok(choice),
-                Ok(Err(e)) => Err(format!("保存先を選べませんでした: {e}")),
-                Err(_) => Err("保存先を選ぶ画面が閉じられました".to_owned()),
+                Ok(Err(e)) => Err(say!("保存先を選べませんでした: {e}", e)),
+                Err(_) => Err(say!("保存先を選ぶ画面が閉じられました").to_owned()),
             };
             let _ = this.update(cx, |this, cx| this.chose(id, choice, cx));
         })
@@ -478,8 +479,9 @@ impl Downloads {
                 self.asking.remove(&id);
                 if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
                     item.waiting = false;
-                    self.error =
-                        Some(format!("{e}（{} に保存します）", item.path.display()).into());
+                    self.error = Some(
+                        say!("{e}（{path} に保存します）", e, path = item.path.display()).into(),
+                    );
                 }
                 cx.notify();
             }
@@ -579,7 +581,7 @@ impl Downloads {
             }
             Err(e) => {
                 item.state = State::Failed {
-                    reason: format!("PDF を保存できませんでした: {e}"),
+                    reason: say!("PDF を保存できませんでした: {e}", e),
                 }
             }
         }
@@ -943,7 +945,7 @@ pub fn file_name(title: &str, extension: &str) -> String {
         .collect();
     name = name.trim().trim_end_matches(['.', ' ']).trim().to_owned();
     if name.is_empty() {
-        name = "ページ".to_owned();
+        name = say!("ページ"; "file").to_owned();
     }
     let dotted = format!(".{extension}");
     if !name.to_lowercase().ends_with(&dotted) {
@@ -960,10 +962,11 @@ fn leave_hold(file: &Path) {
 
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| {
-        format!(
-            "{} を {} に移せませんでした: {e}",
-            from.display(),
-            to.display()
+        say!(
+            "{path} を {to} に移せませんでした: {e}",
+            path = from.display(),
+            to = to.display(),
+            e
         )
     };
     if std::fs::rename(from, to).is_ok() {
@@ -974,8 +977,13 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 pub fn reveal(path: &Path) -> Result<(), String> {
-    let failed =
-        |e: std::io::Error| format!("{} をフォルダで表示できませんでした: {e}", path.display());
+    let failed = |e: std::io::Error| {
+        say!(
+            "{path} をフォルダで表示できませんでした: {e}",
+            path = path.display(),
+            e
+        )
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -996,9 +1004,9 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         if status.success() {
             Ok(())
         } else {
-            Err(format!(
-                "{} をフォルダで表示できませんでした",
-                path.display()
+            Err(say!(
+                "{path} をフォルダで表示できませんでした",
+                path = path.display()
             ))
         }
     }
@@ -1031,9 +1039,9 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         if status.success() {
             Ok(())
         } else {
-            Err(format!(
-                "{} をフォルダで表示できませんでした",
-                path.display()
+            Err(say!(
+                "{path} をフォルダで表示できませんでした",
+                path = path.display()
             ))
         }
     }
