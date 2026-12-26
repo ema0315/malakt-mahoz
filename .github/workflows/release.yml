@@ -146,3 +146,16 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS)
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+
+  next:
+    name: 割り当てられなかったジョブを確かめる
+    needs: [check, build]
+    if: always() && needs.check.outputs.release == 'true' && needs.build.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/stack.yml/dispatches" -f ref=main -f "inputs[after]=$GITHUB_RUN_ID"

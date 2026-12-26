@@ -11,7 +11,7 @@
 - iPhone のテストは、最近の 10 回の実行で落ちたテスト、変更に関係するテスト、指のテスト、残りの画面操作の順に実行し、落ちても最後まで続ける。落ちそうな組が落ちたら、実行の途中で成果物 `ios-first` に記録が入る。時々落ちるテストは、main 以外のブランチで `ios.yml` に `only`（`;` 区切りのテストの名前）と `times` を付けて繰り返す（[docs/phone-tests.md](docs/phone-tests.md)）。
 - main の CI の macOS のテストと iPhone のジョブは、手元の Mac のランナー（`[self-hosted, macOS]`）で 1 件ずつ走る。Mac が寝ている間は待ち、24 時間で打ち切られる。リリースのビルドは GitHub の Mac で走る。
 - 手元の Mac で走るジョブは、`scripts/mac-runner.sh` が要るものを先に確かめ、足りなければ止まる。Rust・Go・Node・ビルドはランナーのフォルダの中だけに置く。Mac の設定・ほかのアプリ・自分のシミュレーターを変えるコマンドを書かない。シミュレーターは `malakt-ci-<iOS のバージョン>` と、同時に使うときの 2 台目以降の `malakt-ci-<iOS のバージョン>-<番号>` だけを使う。CI の記録は公開されるので、Mac のほかのプロセスやクラッシュの記録を出さない。
-- main の CI と iPhone の最新の実行で、GitHub の Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がそのジョブだけをやり直す（`scripts/mac-retry.sh`）。落ちたジョブと、手元の Mac を待つジョブはやり直さない。
+- main の CI・iPhone・リリースの最新の実行で、GitHub の Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がそのジョブだけをやり直す（`scripts/mac-retry.sh`）。落ちたジョブと、手元の Mac を待つジョブはやり直さない。
 - コミットの前に、変えた Rust のファイルの書式（`.githooks/format`）と、クレートの本体の `cargo check`（`.githooks/compile`。前の確認から変わった分だけ）がフックで走る。リント・単体テスト・`crates/*/tests` のコンパイルは手元で走らせない。スタックの CI が落ちたら、ほかの作業より先に直す。
 - ビルドのキャッシュは main の CI だけが保存し、スタックの CI は読むだけにする。main のブランチのキャッシュはどのブランチからも戻せる。スタックのブランチで保存した分は、次のスタックから戻せない。スタックの CI にビルドのコマンドを足したら、main の CI の「スタックの CI で使うビルドもキャッシュに入れる」にも足す。
 - キャッシュには外部のクレートと `vendor/` のクレートを残す。`crates/` のクレートは毎回ビルドする。`.github/actions/setup` の `workspaces` は、1 行目が残すクレートを決め、2 行目が `Cargo.lock` をキーに入れる。`vendor/` の中身が変わったクレートは `scripts/vendor-cache.sh` がビルドし直す。`vendor/` の中身は、rust-cache がキーに混ぜる `rust-toolchain` という名前のファイル（`target/vendor-key/`）に書き、変わったら main が新しく保存する。
