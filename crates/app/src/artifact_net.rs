@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -36,7 +37,7 @@ impl Terms {
                 }
             }
             (Err(e), _) | (_, Err(e)) => self.fail(
-                format!("アーティファクトの通信の許可を読めませんでした: {e}"),
+                say!("アーティファクトの通信の許可を読めませんでした: {e}", e),
                 cx,
             ),
         }
@@ -55,10 +56,20 @@ impl Terms {
             Err(error) => return self.net_reply(page, call, &Err(error), cx),
         };
         if !self.db.read(cx).unlocked {
-            return self.net_reply(page, call, &Err("アプリがロックされています".into()), cx);
+            return self.net_reply(
+                page,
+                call,
+                &Err(say!("アプリがロックされています").into()),
+                cx,
+            );
         }
         let Some(origin) = origin_of(&asked.url) else {
-            return self.net_reply(page, call, &Err(format!("{} に送れません", asked.url)), cx);
+            return self.net_reply(
+                page,
+                call,
+                &Err(say!("{url} に送れません", url = asked.url)),
+                cx,
+            );
         };
         self.net.next += 1;
         let n = self.net.next;
@@ -104,7 +115,7 @@ impl Terms {
                 n,
                 page,
                 call,
-                format!("通信の許可を読めませんでした: {e}"),
+                say!("通信の許可を読めませんでした: {e}", e),
                 cx,
             ),
         }
@@ -133,7 +144,7 @@ impl Terms {
         let host = match saved {
             Ok(host) => host,
             Err(e) => {
-                self.net.error = Some(format!("通信の許可を保存できませんでした: {e}"));
+                self.net.error = Some(say!("通信の許可を保存できませんでした: {e}", e));
                 cx.notify();
                 return;
             }
@@ -176,7 +187,7 @@ impl Terms {
             .update(cx, |db, _| db.store.forget_artifact_host(artifact, origin));
         self.net.error = done
             .err()
-            .map(|e| format!("通信の許可を取り消せませんでした: {e}"));
+            .map(|e| say!("通信の許可を取り消せませんでした: {e}", e));
         self.reload_net(cx);
         cx.notify();
     }
@@ -203,7 +214,7 @@ impl Terms {
             .and_then(|()| {
                 self.db
                     .update(cx, |db, _| db.store.add_client_cert(Some(id), name, path))
-                    .map_err(|e| format!("証明書を保存できませんでした: {e}"))
+                    .map_err(|e| say!("証明書を保存できませんでした: {e}", e))
             });
         self.net.error = saved.err();
         self.reload_net(cx);
@@ -219,7 +230,7 @@ impl Terms {
         let removed = self
             .db
             .update(cx, |db, _| db.store.remove_client_cert(id))
-            .map_err(|e| format!("証明書を外せませんでした: {e}"))
+            .map_err(|e| say!("証明書を外せませんでした: {e}", e))
             .and_then(|()| keys(cx).remove(&password_name(id), PASSWORD_WHAT));
         self.net.error = removed.err();
         self.reload_net(cx);
@@ -239,7 +250,7 @@ impl Terms {
             None => None,
             Some(Ok(cert)) => Some(cert),
             Some(Err(e)) => {
-                return self.net_failed(n, page, call, format!("証明書を読めませんでした: {e}"), cx)
+                return self.net_failed(n, page, call, say!("証明書を読めませんでした: {e}", e), cx)
             }
         };
         if let Some(sent) = self.net.sent_mut(n) {
@@ -303,7 +314,7 @@ impl Terms {
             sent.state = State::Refused;
         }
         cx.notify();
-        let error = format!("{origin} との通信は許可されていません");
+        let error = say!("{origin} との通信は許可されていません", origin);
         self.net_reply(page, call, &Err(error), cx);
     }
 
@@ -329,7 +340,10 @@ impl Terms {
         };
         if let Err(error) = engine.eval(&reply(call, answer), Box::new(|_| {})) {
             self.fail(
-                format!("アーティファクトのページに通信の結果を渡せませんでした: {error}"),
+                say!(
+                    "アーティファクトのページに通信の結果を渡せませんでした: {error}",
+                    error
+                ),
                 cx,
             );
         }
