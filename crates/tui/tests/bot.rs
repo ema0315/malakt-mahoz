@@ -10,6 +10,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::catch::{CatchPatch, Caught, Source};
 use malakt_core::settings::WATCH;
 use malakt_core::{chats, Store, TaskDraft};
+use malakt_core::{Scope, Status, TaskFilter};
 use malakt_tui::bot::{runs_here, Chat, Minds, State};
 use malakt_tui::errand::{Errands, Eyes};
 use malakt_tui::Msg;
@@ -365,4 +366,48 @@ fn a_caught_notification_is_given_to_the_main_bot_which_cannot_delete() {
     assert!(asked[1].to_string().contains("外部通知からの実行では"));
     assert!(table.room.store.catch_jobs().unwrap().is_empty());
     assert_eq!(runs::all(&table.room.store).unwrap()[0]["kind"], "catch");
+}
+
+#[test]
+fn a_task_the_bot_adds_waits_for_the_user_and_the_kept_chat_goes_on_when_loaded_again() {
+    let mut desk = Desk::new();
+    let (url, served) = service(vec![
+        calls("create_task", json!({"title": "m3vd8wpa"})),
+        says("k5"),
+        says("k7"),
+    ]);
+    let bot = seat(&mut desk, &url);
+    let (out, inbox) = channel();
+    let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+    let mut chat = Chat::new("c4", &bot.id);
+    minds.say("c4", &mut chat, "k3").unwrap();
+    until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+    let made = desk
+        .store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].title, "m3vd8wpa");
+    assert!(made[0].status.is_open());
+
+    desk.store
+        .set_status_as(&made[0].id, Status::Completed, None)
+        .unwrap();
+    let saved = chats::load(&desk.store, "c4").unwrap().unwrap();
+    let (out, inbox) = channel();
+    let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+    let mut chat = Chat::load(&bot.id, saved);
+    minds.say("c4", &mut chat, "w5t2").unwrap();
+    until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+
+    let asked = served.join().unwrap();
+    assert!(asked[2].to_string().contains("m3vd8wpa"));
+    assert!(asked[2].to_string().contains("k5"));
+    let said: Vec<_> = chat
+        .items()
+        .iter()
+        .filter(|item| item["k"] == "assistant" || item["k"] == "user")
+        .map(|item| item["t"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["k3", "k5", "w5t2", "k7"]);
 }

@@ -2845,3 +2845,73 @@ fn the_ime_text_stays_inside_the_screen_at_the_right_edge(cx: &mut TestAppContex
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn a_task_terminal_keeps_its_task_and_group_when_switching_tabs_back(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let (first, second) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "吾輩は猫である").unwrap();
+            let a = db
+                .store
+                .create_task(Some(&workspace.id), &TaskDraft::titled("名前はまだ無い"))
+                .unwrap();
+            let b = db
+                .store
+                .create_task(Some(&workspace.id), &TaskDraft::titled("どこで生れたか"))
+                .unwrap();
+            cx.notify();
+            (a.id, b.id)
+        })
+    });
+    let open_task = |cx: &mut TestAppContext, task: &str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |view, cx| view.open_panel(task, window, cx));
+        });
+        click(cx, window, "task-terminal");
+    };
+    open_task(cx, &first);
+    wait_text(cx, "$");
+    run(cx, window, "echo q7xk2mvp-$((1+1))");
+    wait_text(cx, "q7xk2mvp-2\n");
+    open_task(cx, &second);
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq-$((2+2))");
+    wait_text(cx, "z3r8wq-4\n");
+    let labels = |cx: &mut TestAppContext| {
+        terms(cx, |t| {
+            t.tabs
+                .iter()
+                .map(|tab| tab.label().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(labels(cx), vec!["名前はまだ無い", "どこで生れたか"]);
+
+    let first_tab = terms(cx, |t| t.tabs[0].id as usize);
+    pick_from_menu(cx, window, ("term-tab", first_tab), "新しいグループに追加");
+    wait(cx, "ニャーニャー泣いていた", |t| {
+        t.groups.len() == 1
+    });
+    press_keys(cx, window, &["escape"]);
+    let group = terms(cx, |t| t.groups[0].id);
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| t.rename_group(group, "吾輩".to_owned(), cx))
+    });
+    wait(cx, "吾輩", |t| t.groups[0].name == "吾輩");
+
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", first_tab), cx);
+        window.click(("term-tab", first_tab), cx)
+    });
+    run(cx, window, "echo \"[$MALAKT_TASK_ID]\"");
+    wait_text(cx, &format!("[{first}]"));
+    let back = tab_text(cx, 0);
+    assert!(
+        back.contains("q7xk2mvp-2") && !back.contains("z3r8wq"),
+        "{back}"
+    );
+    assert_eq!(labels(cx), vec!["名前はまだ無い", "どこで生れたか"]);
+    assert_eq!(terms(cx, |t| t.groups[0].name.clone()), "吾輩");
+    assert_eq!(terms(cx, |t| t.groups[0].tabs.len()), 1);
+}

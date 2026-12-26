@@ -2452,3 +2452,53 @@ fn a_stopped_talk_does_not_wait_for_the_reply_of_the_service() {
     drop(user.join().unwrap());
     assert!(ended.contains("中止しました"), "{ended}");
 }
+
+#[test]
+fn an_artifact_made_from_its_task_is_restored_to_its_first_version_and_still_opened_from_the_task()
+{
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("a7rq2d");
+    let mut m = Client::open(&path).unwrap();
+    let task = save(&mut m, "task", None, json!({"title":"t3hn6w"}));
+    let id = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"p9xk4c","task":task,"body":"# 吾輩は猫である。"}),
+    );
+    let shown = view(&mut m, json!({"view":"task","id":task}));
+    assert!(shown.to_string().contains("p9xk4c"), "{shown}");
+    let first = send(&mut m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone();
+    save(
+        &mut m,
+        "artifact",
+        Some(&id),
+        json!({"format":"html","body":"<b>名前はまだ無い。</b>"}),
+    );
+    let edited = send(&mut m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone();
+    let page = send(&mut m, json!({"action":"preview","id":id,"values":edited}));
+    assert!(page["html"]
+        .as_str()
+        .unwrap()
+        .contains("<b>名前はまだ無い。</b>"));
+    send(
+        &mut m,
+        json!({"action":"restore","id":id,"n":1,"stamp":edited["stamp"]}),
+    );
+    let back = send(&mut m, json!({"action":"preview","id":id,"values":first}));
+    assert!(back["html"]
+        .as_str()
+        .unwrap()
+        .contains("<h1>吾輩は猫である。</h1>"));
+    drop(m);
+
+    let mut m = Client::open(&path).unwrap();
+    let opened = view(&mut m, json!({"view":"task","id":task}));
+    assert!(opened.to_string().contains("p9xk4c"), "{opened}");
+    let kept = send(&mut m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone();
+    let again = send(&mut m, json!({"action":"preview","id":id,"values":kept}));
+    assert!(again["html"]
+        .as_str()
+        .unwrap()
+        .contains("<h1>吾輩は猫である。</h1>"));
+}

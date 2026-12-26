@@ -220,3 +220,48 @@ fn a_remote_edit_keeps_the_local_parent_and_estimate() {
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(child.estimate, malakt_core::estimate::parse("1日"));
 }
+
+#[test]
+fn a_task_finished_and_given_a_subtask_here_while_the_server_renames_it_keeps_both_sides() {
+    let (mut s, account, w) = setup();
+    let t = s
+        .create_task(Some(&w.id), &TaskDraft::titled("t1gh"))
+        .unwrap();
+    let mut server = Memory::new();
+    sync(&mut s, &account, &mut server);
+
+    let mut draft = malakt_core::TaskDraft::from(&s.task(&t.id).unwrap());
+    draft.status = Status::Completed;
+    draft.due = Some("2026-12-22".into());
+    s.update_task(&t.id, &draft).unwrap();
+    let child = s
+        .create_task(
+            Some(&w.id),
+            &TaskDraft {
+                title: "v4bx".into(),
+                parent_id: Some(t.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let (href, ics) = server
+        .objects
+        .iter()
+        .find(|(_, (_, ics))| ics.contains("SUMMARY:t1gh"))
+        .map(|(href, (_, ics))| (href.clone(), ics.clone()))
+        .unwrap();
+    server.edit(&href, &ics.replace("SUMMARY:t1gh", "SUMMARY:a8ke"));
+    sync(&mut s, &account, &mut server);
+
+    let parent = find(&s, &w, "a8ke");
+    assert_eq!(parent.id, t.id);
+    assert_eq!(parent.status, Status::Completed);
+    assert_eq!(parent.due.as_deref(), Some("2026-12-22"));
+    let kept = find(&s, &w, "v4bx");
+    assert_eq!(kept.id, child.id);
+    assert_eq!(kept.parent_id.as_deref(), Some(t.id.as_str()));
+    assert!(server.objects[&href].1.contains("STATUS:COMPLETED"));
+    assert!(server.objects[&href].1.contains("SUMMARY:a8ke"));
+    assert!(server.objects[&href].1.contains("DUE;VALUE=DATE:20261222"));
+}

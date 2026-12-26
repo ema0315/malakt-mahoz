@@ -21991,3 +21991,435 @@ fn a_task_due_today_opened_from_home_and_moved_to_tomorrow_shows_the_new_day_at_
         assert_eq!(listed[0].due.as_deref(), Some(tomorrow.as_str()));
     });
 }
+
+#[gpui_kit::test]
+fn two_panes_move_rows_between_the_lists_and_undo_brings_them_back(cx: &mut TestAppContext) {
+    start(cx);
+    let panes = two_task_panes(cx, &["じめじめした所", "書生という人間"]);
+    let id_of = |cx: &mut TestAppContext, title: &str| {
+        all_tasks(cx)
+            .into_iter()
+            .find(|t| t.title == title)
+            .unwrap()
+            .id
+    };
+    let first = id_of(cx, "じめじめした所");
+    let second = id_of(cx, "書生という人間");
+
+    panes.click(cx, false, ("select", 1usize));
+    cx.update(|cx| assert_eq!(panes.left.read(cx).selected.len(), 1));
+
+    let row_on_right = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| {
+            let v = panes.right.read(cx);
+            v.visible.iter().position(|&i| v.tasks[i].id == id).unwrap()
+        })
+    };
+    let row = row_on_right(cx, &first);
+    panes.click(cx, true, ("title", row));
+    panes.click(cx, true, "to-completed");
+    assert_eq!(panes.both(cx, |v| v.visible.len()), (1, 1));
+    assert_eq!(panes.both(cx, |v| v.counts.closed), (1, 1));
+    cx.update(|cx| assert_eq!(panes.left.read(cx).selected.len(), 1));
+
+    panes.click(cx, true, "close-panel");
+    let row = row_on_right(cx, &second);
+    panes.click(cx, true, ("title", row));
+    cx.update(|cx| assert_eq!(panes.right.read(cx).panel.as_deref(), Some(second.as_str())));
+    panes.click(cx, true, "to-cancelled");
+    assert_eq!(
+        store(cx, |s| s.task(&second).unwrap().status),
+        Status::Cancelled
+    );
+    assert_eq!(panes.both(cx, |v| v.visible.len()), (0, 0));
+    assert_eq!(panes.both(cx, |v| v.counts.closed), (2, 2));
+    cx.update(|cx| assert_eq!(panes.left.read(cx).selected.len(), 0));
+
+    press(cx, panes.window, "secondary-z");
+    assert_eq!(
+        store(cx, |s| s.task(&second).unwrap().status),
+        Status::NeedsAction
+    );
+    assert_eq!(panes.both(cx, |v| v.visible.len()), (1, 1));
+    assert_eq!(panes.both(cx, |v| v.counts.closed), (1, 1));
+
+    press(cx, panes.window, "secondary-z");
+    assert_eq!(
+        store(cx, |s| s.task(&first).unwrap().status),
+        Status::NeedsAction
+    );
+    assert_eq!(panes.both(cx, |v| v.visible.len()), (2, 2));
+    assert_eq!(panes.both(cx, |v| v.counts.closed), (0, 0));
+}
+
+#[gpui_kit::test]
+fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut TestAppContext) {
+    start(cx);
+    let today = malakt_core::view::today();
+    let ids = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let me = db.store.create_person("q7xk2mvp", true).unwrap();
+            ["じめじめした所", "書生という人間"].map(|title| {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    due: Some(today.clone()),
+                    assignee_ids: vec![me.id.clone()],
+                    ..Default::default()
+                };
+                db.store.create_task(None, &draft).unwrap().id
+            })
+        })
+    });
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 2));
+
+    click(cx, window, "open-notices");
+    click(cx, window, ("notice", 0usize));
+    let opened = cx.update(|cx| view.read(cx).panel.clone()).unwrap();
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::None);
+        assert_eq!(v.unread_notices, 1);
+    });
+
+    click(cx, window, "due-value");
+    ui(cx, window, |window, cx| {
+        tap(window, "pick-date-input", cx);
+        strike(window, "secondary-a", cx);
+        strike(window, "backspace", cx);
+        type_text(window, "2099-12-28", cx);
+        strike(window, "enter", cx);
+    });
+    assert_eq!(
+        store(cx, |s| s.task(&opened).unwrap().due),
+        Some("2099-12-28".to_owned())
+    );
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
+
+    click(cx, window, "to-completed");
+    assert_eq!(
+        store(cx, |s| s.task(&opened).unwrap().status),
+        Status::Completed
+    );
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::None);
+        assert_eq!(v.unread_notices, 1);
+    });
+
+    click(cx, window, "close-panel");
+    click(cx, window, "open-notices");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::Notices);
+        assert_eq!(v.unread_notices, 1);
+    });
+    let other = ids.iter().find(|id| **id != opened).unwrap().clone();
+    click(cx, window, ("notice-done", 1usize));
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 0));
+    assert_eq!(
+        store(cx, |s| (
+            s.task(&opened).unwrap().status,
+            s.task(&other).unwrap().status
+        )),
+        (Status::Completed, Status::Completed)
+    );
+}
+
+#[gpui_kit::test]
+fn a_changed_default_priority_leaves_the_earlier_quick_adds_alone_and_bulk_undo_restores_them(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let ws = write_in(cx, &view, |s| {
+        Ok(s.create_workspace(None, "吾輩は猫である")?.id)
+    })
+    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
+    cx.run_until_parked();
+
+    click(cx, window, "ws-settings");
+    click(cx, window, ("def-prio", 1usize));
+    click(cx, window, "ws-settings-save");
+    let first_default = store(cx, |s| s.task_defaults(&ws).unwrap().priority).unwrap();
+    for title in ["じめじめした所", "書生という人間"] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    let priorities = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.tasks(&ws, &TaskFilter::default())
+                .unwrap()
+                .iter()
+                .map(|t| (t.title.clone(), t.priority))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        })
+    };
+    assert_eq!(priorities(cx).len(), 2);
+    assert!(priorities(cx).values().all(|&p| p == first_default));
+
+    click(cx, window, "ws-settings");
+    click(cx, window, ("def-prio", 3usize));
+    click(cx, window, "ws-settings-save");
+    let changed = store(cx, |s| s.task_defaults(&ws).unwrap().priority).unwrap();
+    assert_ne!(changed, first_default);
+    click_input_press(cx, window, "quick-add", "一番獰悪な種族", "enter");
+    let after = priorities(cx);
+    assert_eq!(after.len(), 3);
+    assert_eq!(after["一番獰悪な種族"], changed);
+    assert_eq!(after["じめじめした所"], first_default);
+    assert_eq!(after["書生という人間"], first_default);
+
+    for row in 0..2usize {
+        click(cx, window, ("select", row));
+    }
+    click(cx, window, ("bulk-prio", 2usize));
+    let bulked = priorities(cx);
+    assert_eq!(bulked["じめじめした所"], 5);
+    assert_eq!(bulked["書生という人間"], 5);
+    assert_eq!(bulked["一番獰悪な種族"], changed);
+
+    press(cx, window, "secondary-z");
+    assert_eq!(priorities(cx), after);
+}
+
+#[gpui_kit::test]
+fn a_workspace_and_its_tasks_come_back_as_exported_after_a_delete_and_a_change(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.zip");
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    click(cx, window, "add-workspace");
+    ui(cx, window, |window, cx| {
+        type_text(window, "吾輩は猫である", cx);
+        strike(window, "enter", cx);
+    });
+    let ws = store(cx, |s| s.workspaces().unwrap()).remove(0).id;
+    for title in ["じめじめした所", "書生という人間"] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    let exported_ids: Vec<String> = all_tasks(cx).iter().map(|t| t.id.clone()).collect();
+    assert_eq!(exported_ids.len(), 2);
+    cx.update(|cx| view.update(cx, |v, cx| v.export_to(&path, cx)));
+    assert!(path.exists());
+    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
+
+    let row_of = |cx: &mut TestAppContext, title: &str| {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            v.visible
+                .iter()
+                .position(|&i| v.tasks[i].title == title)
+                .unwrap()
+        })
+    };
+    let row = row_of(cx, "じめじめした所");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-completed");
+    cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
+    let gone = all_tasks(cx)
+        .into_iter()
+        .find(|t| t.title == "書生という人間")
+        .unwrap()
+        .id;
+    let row = row_of(cx, "書生という人間");
+    click(cx, window, ("select", row));
+    press(cx, window, "delete");
+    click(cx, window, "confirm-delete-tasks");
+    assert_eq!(all_tasks(cx).len(), 1);
+    assert_eq!(
+        store(cx, |s| s.task(&exported_ids[0]).unwrap().status),
+        Status::Completed
+    );
+
+    cx.update(|cx| view.update(cx, |v, cx| v.import_from(&path, cx)));
+    cx.run_until_parked();
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().any(|t| t.id == gone));
+    assert!(tasks
+        .iter()
+        .all(|t| t.workspace_id.as_deref() == Some(ws.as_str())));
+    assert_eq!(
+        store(cx, |s| s.task(&exported_ids[0]).unwrap().status),
+        Status::NeedsAction
+    );
+    assert_eq!(store(cx, |s| s.workspaces().unwrap()).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_subtask_taken_out_of_its_parent_moves_the_progress_and_undo_puts_it_back(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    quick_add(cx, window, "じめじめした所");
+    click(cx, window, ("title", 0usize));
+    let parent = cx.update(|cx| view.read(cx).panel.clone()).unwrap();
+    click_input_press(cx, window, "subtask-input", "書生という人間", "enter");
+    click_input_press(cx, window, "subtask-input", "一番獰悪な種族", "enter");
+    let children = store(cx, |s| s.subtasks(&parent).unwrap());
+    assert_eq!(children.len(), 2);
+    let (done, lone) = (children[0].id.clone(), children[1].id.clone());
+    let finished = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.subtasks(&parent)
+                .unwrap()
+                .iter()
+                .filter(|t| t.status == Status::Completed)
+                .count()
+        })
+    };
+    assert_eq!(finished(cx), 0);
+
+    click(cx, window, ("subtask", 0usize));
+    click(cx, window, "to-completed");
+    assert_eq!(
+        store(cx, |s| s.task(&done).unwrap().status),
+        Status::Completed
+    );
+    assert_eq!(finished(cx), 1);
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(done.as_str())));
+
+    click(cx, window, "parent-open");
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(parent.as_str())));
+    click(cx, window, ("subtask", 1usize));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(lone.as_str())));
+    click(cx, window, "parent-clear");
+    assert_eq!(store(cx, |s| s.task(&lone).unwrap().parent_id), None);
+    assert_eq!(store(cx, |s| s.subtasks(&parent).unwrap().len()), 1);
+    assert_eq!(finished(cx), 1);
+
+    assert!(found(cx, window, "notice-undo"));
+    click(cx, window, "notice-undo");
+    assert_eq!(
+        store(cx, |s| s.task(&lone).unwrap().parent_id),
+        Some(parent.clone())
+    );
+    assert_eq!(store(cx, |s| s.subtasks(&parent).unwrap().len()), 2);
+    assert_eq!(finished(cx), 1);
+}
+
+#[gpui_kit::test]
+fn due_order_follows_a_due_edit_and_a_new_task_and_survives_a_reopen(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let dated = |title: &str, due: &str| malakt_core::TaskDraft {
+                title: title.into(),
+                due: Some(due.into()),
+                ..Default::default()
+            };
+            db.store
+                .create_task(None, &dated("書生という人間", "2099-01-20"))
+                .unwrap();
+            db.store
+                .create_task(None, &dated("じめじめした所", "2099-01-10"))
+                .unwrap();
+            db.store
+                .create_task(None, &malakt_core::TaskDraft::titled("一番獰悪な種族"))
+                .unwrap();
+        })
+    });
+    click(cx, window, "nav-all");
+    let titles = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            v.visible
+                .iter()
+                .map(|&i| v.tasks[i].title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        titles(cx),
+        ["じめじめした所", "書生という人間", "一番獰悪な種族"]
+    );
+
+    quick_add(cx, window, "ニャーニャー泣いて");
+    let after_add = titles(cx);
+    assert_eq!(after_add.len(), 4);
+    assert_eq!(after_add[..2], ["じめじめした所", "書生という人間"]);
+    assert_eq!(after_add.last().unwrap(), "ニャーニャー泣いて");
+
+    let row = after_add
+        .iter()
+        .position(|t| t == "書生という人間")
+        .unwrap();
+    click(cx, window, ("title", row));
+    click(cx, window, "due-value");
+    ui(cx, window, |window, cx| {
+        tap(window, "pick-date-input", cx);
+        strike(window, "secondary-a", cx);
+        strike(window, "backspace", cx);
+        type_text(window, "2099-01-05", cx);
+        strike(window, "enter", cx);
+    });
+    click(cx, window, "close-panel");
+    let moved = titles(cx);
+    assert_eq!(moved[0], "書生という人間");
+    assert_eq!(moved[1], "じめじめした所");
+    assert_eq!(moved.len(), 4);
+
+    let saved = cx.update(|cx| view.read(cx).session_state(cx));
+    let (window, back) = open(cx, wide());
+    let state = saved.clone();
+    let restored = back.clone();
+    ui(cx, window, move |window, cx| {
+        restored.update(cx, |v, cx| v.restore_session(&state, window, cx))
+    });
+    let again = cx.update(|cx| {
+        let v = back.read(cx);
+        v.visible
+            .iter()
+            .map(|&i| v.tasks[i].title.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(again, moved);
+    cx.update(|cx| assert_eq!(back.read(cx).session_state(cx), saved));
+}
+
+#[gpui_kit::test]
+fn a_dropped_file_is_removed_from_the_detail_and_undo_brings_it_back(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    quick_add(cx, window, "吾輩は猫である");
+    click(cx, window, ("title", 0usize));
+    let id = all_tasks(cx).remove(0).id;
+
+    let dir = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("q7xk2mvp.txt");
+    std::fs::write(&notes, "何でも薄暗い\n".repeat(20)).unwrap();
+    let shot = dir.path().join("q7xk2mvp.png");
+    std::fs::write(&shot, tiny_png()).unwrap();
+    drop_on(
+        cx,
+        window,
+        "detail-panel",
+        vec![notes.clone(), shot.clone()],
+    );
+    cx.run_until_parked();
+    let names = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.attachments(&id)
+                .unwrap()
+                .iter()
+                .map(|a| a.name.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(names(cx), ["q7xk2mvp.txt", "q7xk2mvp.png"]);
+    cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().attachments.len(), 2));
+
+    click(cx, window, ("att-del", 0usize));
+    assert_eq!(names(cx), ["q7xk2mvp.png"]);
+    cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().attachments.len(), 1));
+
+    press(cx, window, "secondary-z");
+    assert_eq!(names(cx), ["q7xk2mvp.txt", "q7xk2mvp.png"]);
+    cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().attachments.len(), 2));
+}
