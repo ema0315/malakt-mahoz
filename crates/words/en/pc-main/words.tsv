@@ -130,7 +130,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 並べ方	Arrangement
 乗せたとき・押したときの見え方	Look on hover and press
 人	People
-今のテーマを保存	Save current theme
+今のテーマを保存	Save theme
 作業時間	Work time
 使い方: malakt-mahoz redeem <チケット> --message "完了報告"　（{until} まで有効）	Usage: malakt-mahoz redeem <ticket> --message "completion report" (valid until {until})
 使う@count	in use
@@ -154,7 +154,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 壁紙	Wallpaper
 夕暮れ	Dusk
 大きさ	Size
-完了にした人の役	Role of who completed it
+完了にした人の役	Role of the person who completed it
 完了にする担当者	Assignee to mark as done
 完了を知らせる	Notify of completion
 完了報告はまだありません	No completion report yet
@@ -219,3 +219,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 （{done}/{all} 件が完了）	({done}/{all} done)
 （未解決のレビュー {n} 件）	({n} unresolved {n|review|reviews})
 （説明のこの部分は書き換えられました）	(This part of the description has changed)
+アーティファクト@page	Artifacts
+スキル@page	Skills
+ルーティン@page	Routines
+定時タスク@page	Scheduled tasks

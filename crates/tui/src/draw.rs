@@ -219,7 +219,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         String::new(),
         Some(Go::Tasks(Place::Unfiled)),
     ));
-    head(&mut rows, say!("ワークスペース"));
+    head(&mut rows, say!("ワークスペース"; "page"));
     let mut tree = Vec::new();
     branch(app, None, 0, &mut tree);
     for (depth, id, name) in tree {

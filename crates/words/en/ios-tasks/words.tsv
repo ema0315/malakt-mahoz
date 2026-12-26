@@ -9,7 +9,7 @@
 連携を外す	Disconnect
 「{name}」の連携を外していいですか？タスクとリマインダーは残ります。	Disconnect "{name}"? Tasks and reminders are kept.
 「{name}」の連携を外していいですか？タスクと予定は残ります。	Disconnect "{name}"? Tasks and events are kept.
-今のテーマを保存	Save current theme
+今のテーマを保存	Save theme
 テーマを削除	Delete theme
 「{name}」を削除します。元に戻せません。	Delete "{name}"? This can't be undone.
 新しいテーマ	New theme

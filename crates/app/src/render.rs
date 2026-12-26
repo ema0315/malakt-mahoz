@@ -1701,15 +1701,17 @@ impl MainView {
             .item(item(say!("設定"), |this, id, window, cx| {
                 this.open_workspace_settings(&id, window, cx)
             }))
-            .item(item(say!("スキル"), |this, id, window, cx| {
+            .item(item(say!("スキル"; "page"), |this, id, window, cx| {
                 this.open_workspace_skills(&id, window, cx)
             }))
-            .item(item(say!("ルーティン"), |this, id, window, cx| {
-                this.open_workspace_routines(&id, window, cx)
-            }))
-            .item(item(say!("定時タスク"), |this, id, window, cx| {
-                this.open_workspace_schedules(&id, window, cx)
-            }))
+            .item(item(
+                say!("ルーティン"; "page"),
+                |this, id, window, cx| this.open_workspace_routines(&id, window, cx),
+            ))
+            .item(item(
+                say!("定時タスク"; "page"),
+                |this, id, window, cx| this.open_workspace_schedules(&id, window, cx),
+            ))
             .separator()
             .item(item(say!("AI bot に添える"), |this, id, window, cx| {
                 this.attach_workspace_to_chat(&id, window, cx)
@@ -2164,7 +2166,7 @@ impl MainView {
                         app_icon(crate::artifact_chip::ICON)
                             .size(NAV_ICON_SIZE)
                             .flex_none(),
-                        say!("アーティファクト"),
+                        say!("アーティファクト"; "page"),
                         matches!(self.modal, Modal::Artifacts | Modal::ArtifactEdit),
                         cx,
                     )
@@ -2198,7 +2200,12 @@ impl MainView {
                     .gap_2()
                     .text_color(theme.muted_foreground)
                     .child(app_icon("layers").xsmall().flex_none())
-                    .child(div().flex_1().text_xs().child(say!("ワークスペース")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .child(say!("ワークスペース"; "page")),
+                    )
                     .child(feel::gloss(
                         button("add-workspace")
                             .icon(app_icon("plus"))
@@ -2370,7 +2377,7 @@ impl MainView {
                     app_icon(crate::artifact_chip::ICON)
                         .size(RAIL_ICON_SIZE)
                         .into_any_element(),
-                    say!("アーティファクト"),
+                    say!("アーティファクト"; "page"),
                     matches!(self.modal, Modal::Artifacts | Modal::ArtifactEdit),
                     cx,
                 )
@@ -3064,7 +3071,7 @@ impl MainView {
                     ))
                     .vertical_scrollbar(&self.due_scroll)
             })
-            .child(div().mt_6().child(heading(say!("ワークスペース"))))
+            .child(div().mt_6().child(heading(say!("ワークスペース"; "page"))))
             .child(row().flex_wrap().items_start().gap_3().children(
                 roots.into_iter().enumerate().map(|(ix, ws)| {
                     let id = ws.id.clone();
@@ -3223,7 +3230,15 @@ impl MainView {
                 )
             })
             .children(due)
-            .child(status_badge(task.status, cx).w(px(76.)).flex_none())
+            .child(
+                status_badge(task.status, cx)
+                    .w(px(if malakt_words::lang() == malakt_words::Lang::En {
+                        100.
+                    } else {
+                        76.
+                    }))
+                    .flex_none(),
+            )
             .when(roomy, |d| {
                 d.child(
                     div()
@@ -11902,7 +11917,7 @@ impl MainView {
                 self.dialog_as(
                     "dialog",
                     px(crate::artifact_list::LIST_WIDTH) * crate::UI_SCALE,
-                    say!("アーティファクト"),
+                    say!("アーティファクト"; "page"),
                     body,
                     cx,
                 )

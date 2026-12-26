@@ -275,7 +275,7 @@ PR のリンクなし	No PR link
 自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）	Reopens only your part. Other assignees' parts stay done
 {from}～{to}	{from} – {to}
 {from}～	From {from}
-たった今	Just now
+たった今	just now
 {n} 分前	{n} min ago
 {n} 時間前	{n} h ago
 今日 {time}	Today {time}
