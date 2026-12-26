@@ -282,3 +282,12 @@ fn phone_tests_in_english_leave_out_the_fingers_and_the_chosen_ones() {
     phone.tested("rest", &english);
     assert_eq!(phone.ran(), ["simulator-test.sh navigation||0/1"]);
 }
+
+#[test]
+fn a_phone_test_that_counts_what_the_others_did_is_not_chosen_alone() {
+    let phone = Phone::new();
+    phone.commit_nothing();
+    let log = "Test pressed settings\nNavigation test flaw: q7xk2m\n";
+    phone.record(1, "navigation", log);
+    assert_eq!(phone.chosen(), ["", ""]);
+}
