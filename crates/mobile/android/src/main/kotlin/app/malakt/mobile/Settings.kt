@@ -459,6 +459,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         }
         "shortcuts" -> Plain(tr("開く"), "keyboard", tag = "open:$id") { m.keys() }
         "alerts" -> AlertSetting(m, row)
+        "version" -> VersionSetting()
         "update" -> UpdateSetting(m, row)
         "folder" -> FolderSetting(m)
         "pattern" -> PatternSetting(m, row)
@@ -553,15 +554,18 @@ private fun AlertSetting(m: Mobile, row: JSONObject) {
 }
 
 @Composable
+private fun VersionSetting() {
+    val context = LocalContext.current
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    Quiet(version, Modifier.testTag("app-version"), lines = 1)
+}
+
+@Composable
 private fun UpdateSetting(m: Mobile, row: JSONObject) {
-    val jobs = m.base.obj("jobs")
-    Line(gap = s(1)) {
-        Quiet(jobs.text("version"), Modifier.testTag("app-version"), lines = 1)
-        OnOff(jobs.optBoolean("refresh"), row.text("name"), "switch:${row.text("id")}") { on ->
-            m.run {
-                m.send(native("job", "command" to "release_auto", "values" to json("enabled" to on.toString())))
-                m.load()
-            }
+    OnOff(m.base.obj("jobs").optBoolean("refresh"), row.text("name"), "switch:${row.text("id")}") { on ->
+        m.run {
+            m.send(native("job", "command" to "release_auto", "values" to json("enabled" to on.toString())))
+            m.load()
         }
     }
 }

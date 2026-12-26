@@ -517,6 +517,7 @@ pub(crate) enum SettingKey {
     LockedNotices,
     Reminders,
     Autostart,
+    Version,
     AutoUpdate,
     Export,
     Import,
@@ -9371,6 +9372,13 @@ impl MainView {
                 ]),
             ));
         }
+        all.push(Setting::new(
+            Section::Update,
+            SettingKey::Version,
+            say!("バージョン"),
+            None,
+            list(&[mark!("更新")]),
+        ));
         if crate::update::menu_label(cx).is_some() {
             all.push(Setting::new(
                 Section::Update,
@@ -10309,6 +10317,14 @@ impl MainView {
                         cx,
                     )
                 }
+                SettingKey::Version => div()
+                    .id("app-version")
+                    .aria_label(env!("CARGO_PKG_VERSION"))
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(env!("CARGO_PKG_VERSION"))
+                    .test_support()
+                    .into_any_element(),
                 SettingKey::AutoUpdate => {
                     let on = crate::update::enabled(cx);
                     on_off(

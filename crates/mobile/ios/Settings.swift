@@ -820,6 +820,7 @@ private struct Devicely: View {
     var body: some View {
         switch row.text("look") {
         case "alerts": OnOff(m.hasAlerts, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.schedule($0) }
+        case "version": Quiet(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "", lines: 1).accessibilityIdentifier("app-version")
         case "update": UpdateSetting(m: m, row: row)
         case "folder": FolderSetting(m: m)
         case "pattern": PatternSetting(m: m, row: row)
@@ -946,13 +947,10 @@ private struct UpdateSetting: View {
     let row: Record
 
     var body: some View {
-        HStack(spacing: s(1)) {
-            Quiet(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "", lines: 1).accessibilityIdentifier("app-version")
-            OnOff(m.base.obj("jobs").flag("refresh"), tip: row.text("name"), tag: "switch:\(row.selfID)") { on in
-                m.run {
-                    _ = try await m.send(native("job", ["command": "release_auto", "values": ["enabled": String(on)] as Record]))
-                    try await m.load()
-                }
+        OnOff(m.base.obj("jobs").flag("refresh"), tip: row.text("name"), tag: "switch:\(row.selfID)") { on in
+            m.run {
+                _ = try await m.send(native("job", ["command": "release_auto", "values": ["enabled": String(on)] as Record]))
+                try await m.load()
             }
         }
     }

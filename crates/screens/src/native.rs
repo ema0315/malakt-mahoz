@@ -287,8 +287,7 @@ pub fn jobs(s: &Store) -> malakt_core::Result<Value> {
         "os":saved::CATCH_OS.read(s)?,"notices":malakt_core::catch::page_script(saved::CATCH_BROWSER.read(s)?),
         "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
         "folder":dated(s)?,
-         "waiting":runs::waiting(s)?,"watch":watch.enabled,"due":due,"refresh":yes("mobile.update")?,
-        "version":env!("CARGO_PKG_VERSION")}),
+         "waiting":runs::waiting(s)?,"watch":watch.enabled,"due":due,"refresh":yes("mobile.update")?}),
     )
 }
 

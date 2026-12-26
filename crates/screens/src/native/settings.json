@@ -37,6 +37,7 @@
       {"id": "Autostart", "name": "ログインしたときに起動", "look": "switch", "phoneHidden": true}
     ]},
     {"id": "Update", "name": "アップデート", "icon": "refresh-cw", "rows": [
+      {"id": "Version", "name": "バージョン", "look": "version", "words": "更新 アップデート"},
       {"id": "AutoUpdate", "name": "自動アップデート", "look": "update", "words": "更新 バージョン アップデート", "note": "ウィンドウを閉じたときに新しい版にする", "phone": "新しい版の確認", "phoneNote": ""}
     ]},
     {"id": "Window", "name": "ウィンドウ", "icon": "app-window", "rows": [
