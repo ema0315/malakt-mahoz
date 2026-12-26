@@ -1,6 +1,7 @@
 use malakt_ai::api::{self, Group};
 use malakt_ai::tools;
 use malakt_core::{Actor, Store};
+use malakt_words::say;
 use serde_json::Value;
 
 use crate::run::{run_here, EXPORT_COLUMN, EXPORT_FIELD};
@@ -20,10 +21,10 @@ pub fn granted(found: &Found, export: &str) -> Vec<Permission> {
 
 pub fn allowed(tool: &str, args: &Value, permissions: &[Permission]) -> Result<(), String> {
     let Some(def) = api::tool(Group::Data, tool) else {
-        return Err(format!("{tool} というツールはありません"));
+        return Err(say!("{tool} というツールはありません", tool));
     };
     if def.in_app_only || def.local_files {
-        return Err(format!("{tool} はプラグインからは使えません"));
+        return Err(say!("{tool} はプラグインからは使えません", tool));
     }
     let need = if reads(tool) {
         Permission::Read
@@ -31,20 +32,23 @@ pub fn allowed(tool: &str, args: &Value, permissions: &[Permission]) -> Result<(
         Permission::Write
     };
     if !permissions.contains(&need) {
-        return Err(format!(
-            "{tool} を使うには、plugin.toml の permissions に \"{}\" が要ります",
-            need.code()
+        return Err(say!(
+            "{tool} を使うには、plugin.toml の permissions に \"{need}\" が要ります",
+            tool,
+            need = need.code()
         ));
     }
     if tools::reads_image_file(tool, args) {
-        return Err(format!(
-            "{tool} で画像ファイルを読むことは、プラグインからはできません"
+        return Err(say!(
+            "{tool} で画像ファイルを読むことは、プラグインからはできません",
+            tool
         ));
     }
     let names_folder = |key: &str| args[key].as_str().is_some_and(|p| !p.trim().is_empty());
     if ["folder", "terminal_dir"].into_iter().any(names_folder) {
-        return Err(format!(
-            "{tool} でフォルダーを指定することは、プラグインからはできません"
+        return Err(say!(
+            "{tool} でフォルダーを指定することは、プラグインからはできません",
+            tool
         ));
     }
     Ok(())

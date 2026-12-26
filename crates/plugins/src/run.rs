@@ -2,6 +2,7 @@
 mod compiled;
 pub mod interpreted;
 
+use malakt_words::{mark, say};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -44,25 +45,31 @@ pub fn outcome(text: &str) -> Result<Outcome, String> {
         return Ok(Outcome::default());
     }
     let value: Value =
-        serde_json::from_str(text).map_err(|e| format!("結果が JSON ではありません: {e}"))?;
+        serde_json::from_str(text).map_err(|e| say!("結果が JSON ではありません: {e}", e))?;
     let object = value
         .as_object()
-        .ok_or("結果は JSON のオブジェクトにしてください")?;
+        .ok_or(say!("結果は JSON のオブジェクトにしてください"))?;
     let field = |key: &str| -> Result<Option<String>, String> {
         match object.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) if s.chars().count() > MAX_OUTCOME_CHARS => Err(format!(
-                "結果の {key} が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）"
+            Some(Value::String(s)) if s.chars().count() > MAX_OUTCOME_CHARS => Err(say!(
+                "結果の {key} が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）",
+                key,
+                MAX_OUTCOME_CHARS
             )),
             Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(other) => Err(format!("結果の {key} は文字列にしてください: {other}")),
+            Some(other) => Err(say!(
+                "結果の {key} は文字列にしてください: {other}",
+                key,
+                other
+            )),
         }
     };
     if let Some(key) = object
         .keys()
         .find(|k| !["notice", "copy"].contains(&k.as_str()))
     {
-        return Err(format!("結果に知らない項目 {key} があります"));
+        return Err(say!("結果に知らない項目 {key} があります", key));
     }
     Ok(Outcome {
         notice: field("notice")?,
@@ -74,12 +81,12 @@ fn answer(call: &mut CallTool, input: &str) -> String {
     let request = match serde_json::from_str::<Value>(input) {
         Ok(request) => request,
         Err(error) => {
-            let why = format!("call_tool の入力が JSON ではありません: {error}");
+            let why = say!("call_tool の入力が JSON ではありません: {error}", error);
             return json!({"error": why}).to_string();
         }
     };
     let Some(name) = request["name"].as_str() else {
-        return json!({"error": "call_tool の入力に name がありません"}).to_string();
+        return json!({"error": say!("call_tool の入力に name がありません")}).to_string();
     };
     let args = request.get("args").cloned().unwrap_or_else(|| json!({}));
     match call(name, &args) {
@@ -92,7 +99,7 @@ fn answer(call: &mut CallTool, input: &str) -> String {
 }
 
 fn missing(export: &str) -> String {
-    format!("プラグインに関数 {export} がありません")
+    say!("プラグインに関数 {export} がありません", export)
 }
 
 pub fn field_markdown(text: &str) -> Result<Option<String>, String> {
@@ -100,21 +107,25 @@ pub fn field_markdown(text: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let value: Value =
-        serde_json::from_str(text).map_err(|e| format!("結果が JSON ではありません: {e}"))?;
+        serde_json::from_str(text).map_err(|e| say!("結果が JSON ではありません: {e}", e))?;
     let object = value
         .as_object()
-        .ok_or("結果は JSON のオブジェクトにしてください")?;
+        .ok_or(say!("結果は JSON のオブジェクトにしてください"))?;
     if let Some(key) = object.keys().find(|k| k.as_str() != "markdown") {
-        return Err(format!("結果に知らない項目 {key} があります"));
+        return Err(say!("結果に知らない項目 {key} があります", key));
     }
     match object.get("markdown") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) if s.chars().count() > MAX_OUTCOME_CHARS => Err(format!(
-            "結果の markdown が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）"
+        Some(Value::String(s)) if s.chars().count() > MAX_OUTCOME_CHARS => Err(say!(
+            "結果の markdown が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）",
+            MAX_OUTCOME_CHARS
         )),
         Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
-        Some(other) => Err(format!("結果の markdown は文字列にしてください: {other}")),
+        Some(other) => Err(say!(
+            "結果の markdown は文字列にしてください: {other}",
+            other
+        )),
     }
 }
 
@@ -125,12 +136,12 @@ pub fn column_values(text: &str) -> Result<std::collections::BTreeMap<String, St
         return Ok(Default::default());
     }
     let value: Value =
-        serde_json::from_str(text).map_err(|e| format!("結果が JSON ではありません: {e}"))?;
+        serde_json::from_str(text).map_err(|e| say!("結果が JSON ではありません: {e}", e))?;
     let object = value
         .as_object()
-        .ok_or("結果は JSON のオブジェクトにしてください")?;
+        .ok_or(say!("結果は JSON のオブジェクトにしてください"))?;
     if let Some(key) = object.keys().find(|k| k.as_str() != "values") {
-        return Err(format!("結果に知らない項目 {key} があります"));
+        return Err(say!("結果に知らない項目 {key} があります", key));
     }
     let mut out = std::collections::BTreeMap::new();
     match object.get("values") {
@@ -140,24 +151,29 @@ pub fn column_values(text: &str) -> Result<std::collections::BTreeMap<String, St
                 match cell {
                     Value::Null => {}
                     Value::String(s) if s.chars().count() > MAX_CELL_CHARS => {
-                        return Err(format!(
-                            "結果の values の {id} が長すぎます（{MAX_CELL_CHARS} 文字まで）"
+                        return Err(say!(
+                            "結果の values の {id} が長すぎます（{MAX_CELL_CHARS} 文字まで）",
+                            id,
+                            MAX_CELL_CHARS
                         ))
                     }
                     Value::String(s) => {
                         out.insert(id.clone(), s.clone());
                     }
                     other => {
-                        return Err(format!(
-                            "結果の values の {id} は文字列にしてください: {other}"
+                        return Err(say!(
+                            "結果の values の {id} は文字列にしてください: {other}",
+                            id,
+                            other
                         ))
                     }
                 }
             }
         }
         Some(other) => {
-            return Err(format!(
-                "結果の values は、タスクの ID ごとの文字のオブジェクトにしてください: {other}"
+            return Err(say!(
+                "結果の values は、タスクの ID ごとの文字のオブジェクトにしてください: {other}",
+                other
             ))
         }
     }
@@ -168,7 +184,10 @@ const MAX_TOOL_CHARS: usize = 400_000;
 
 pub fn tool_result(text: &str) -> Result<String, String> {
     if text.chars().count() > MAX_TOOL_CHARS {
-        return Err(format!("結果が長すぎます（{MAX_TOOL_CHARS} 文字まで）"));
+        return Err(say!(
+            "結果が長すぎます（{MAX_TOOL_CHARS} 文字まで）",
+            MAX_TOOL_CHARS
+        ));
     }
     Ok(if text.trim().is_empty() {
         "{}".to_owned()
@@ -332,19 +351,19 @@ pub fn start(
                 let (reply, answer) = channel();
                 calls
                     .send(Asked::Call(name.to_owned(), args.clone(), reply))
-                    .map_err(|_| "呼んだ側が止まりました".to_owned())?;
+                    .map_err(|_| say!("呼んだ側が止まりました").to_owned())?;
                 answer
                     .recv()
-                    .map_err(|_| "呼んだ側が止まりました".to_owned())?
+                    .map_err(|_| say!("呼んだ側が止まりました").to_owned())?
             });
             let result = run_export(&found, &approved, &export, &input, call);
             let _ = tx.send(Asked::Done(result));
         })
-        .map_err(|e| format!("プラグインを動かすスレッドを作れませんでした: {e}"))?;
+        .map_err(|e| say!("プラグインを動かすスレッドを作れませんでした: {e}", e))?;
     Ok(rx)
 }
 
-pub const STOPPED: &str = "プラグインが途中で止まりました";
+pub const STOPPED: &str = mark!("プラグインが途中で止まりました");
 
 pub fn run_here(
     found: &Found,
@@ -360,7 +379,7 @@ pub fn run_here(
                 let _ = reply.send(serve(&name, &args));
             }
             Ok(Asked::Done(result)) => return result,
-            Err(_) => return Err(STOPPED.into()),
+            Err(_) => return Err(malakt_words::tell(STOPPED).into()),
         }
     }
 }

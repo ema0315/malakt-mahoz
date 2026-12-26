@@ -23,9 +23,10 @@ class Alerts : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
+        Words.load()
         val clock = ".clock-" in id
         val channel = if (clock) "clock-end" else "due"
-        val made = NotificationChannel(channel, if (clock) "タイマー" else "タスクの期限", NotificationManager.IMPORTANCE_DEFAULT)
+        val made = NotificationChannel(channel, if (clock) tr("タイマー") else tr("タスクの期限"), NotificationManager.IMPORTANCE_DEFAULT)
         if (clock) {
             made.setSound(null, null)
             manager.deleteNotificationChannel("clock")
@@ -68,7 +69,7 @@ class Alerts : BroadcastReceiver() {
         fun tell(context: Context, profile: String, rows: List<JSONObject>) {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (rows.isEmpty() || !manager.areNotificationsEnabled()) return
-            manager.createNotificationChannel(NotificationChannel("news", "新しい通知", NotificationManager.IMPORTANCE_DEFAULT))
+            manager.createNotificationChannel(NotificationChannel("news", tr("新しい通知"), NotificationManager.IMPORTANCE_DEFAULT))
             for (row in rows) {
                 val place = Uri.Builder().scheme("malakt").authority("notice").appendPath(profile).appendPath(row.text("id")).build()
                 val front = Intent(context, Main::class.java).setData(place)
@@ -120,6 +121,7 @@ class Alerts : BroadcastReceiver() {
 class RestartAlarms : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        Words.load()
         val settings = context.getSharedPreferences("profiles", 0)
         val alerts = context.getSharedPreferences("alerts", 0)
         val now = System.currentTimeMillis() / 1000
@@ -127,7 +129,7 @@ class RestartAlarms : BroadcastReceiver() {
             val profile = key.removePrefix("alerts.")
             val times = JSONObject(alerts.getString("times.$profile", "{}")!!)
             val rings = JSONObject(alerts.getString("rings.$profile", "{}")!!)
-            val rows = times.keys().asSequence().filter { times.getLong(it) > now }.map { json("id" to it, "at" to times.getLong(it), "title" to if (it.startsWith("clock-")) "タイマーが終わりました" else "タスクの期限", "sound" to rings.obj(it).text("sound"), "chime" to rings.obj(it).text("chime")) }
+            val rows = times.keys().asSequence().filter { times.getLong(it) > now }.map { json("id" to it, "at" to times.getLong(it), "title" to if (it.startsWith("clock-")) tr("タイマーが終わりました") else tr("タスクの期限"), "sound" to rings.obj(it).text("sound"), "chime" to rings.obj(it).text("chime")) }
             Alerts.apply(context, profile, rows.toList())
         }
     }

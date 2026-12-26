@@ -51,7 +51,7 @@ private let earlierKeys: [String: String] = [
     var clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
     private var used = 0.0
     private var shown = false
-    var owner: @MainActor (_ fail: (String) -> Void) async -> Bool = { await Owner.confirm("プロファイルのロック", $0) }
+    var owner: @MainActor (_ fail: (String) -> Void) async -> Bool = { await Owner.confirm(tr("プロファイルのロック"), $0) }
     private var timer: Task<Void, Never>?
     private var clocks: Task<Void, Never>?
     private var rang = 0.0
@@ -125,7 +125,7 @@ private let earlierKeys: [String: String] = [
         untouched = Mobile.neverUsed()
         let prefs = UserDefaults.standard
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
-        if names["data"] == nil && !prefs.bool(forKey: "passed.data") || names["data"] == "標準" { names["data"] = "デフォルト" }
+        if names["data"] == nil && !prefs.bool(forKey: "passed.data") || names["data"] == "標準" { names["data"] = tr("デフォルト") }
         profiles = names
         let current = prefs.string(forKey: "current") ?? "data"
         profile = current
@@ -173,7 +173,7 @@ private let earlierKeys: [String: String] = [
     }
 
     private func open() {
-        do { try drafts.load(profile) } catch { fail("書きかけの文を開けませんでした") }
+        do { try drafts.load(profile) } catch { fail(tr("書きかけの文を開けませんでした")) }
         guard !mirrored else { return follow() }
         refresh()
         movePhoto()
@@ -269,7 +269,7 @@ private let earlierKeys: [String: String] = [
 
     private func renewed(_ target: String) async throws -> String {
         try await Mobile.renewal.pass {
-            guard !locked, profile == target, let saved = try connections.plan(target) else { throw Failure("ChatGPT にサインインしていません") }
+            guard !locked, profile == target, let saved = try connections.plan(target) else { throw Failure(tr("ChatGPT にサインインしていません")) }
             let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
             try connections.savePlan(target, next)
             guard next.text("signedOut").isEmpty else { throw Failure(next.text("signedOut")) }
@@ -548,7 +548,7 @@ private let earlierKeys: [String: String] = [
     func schedule(_ enabled: Bool) {
         run { [self] in
             if enabled {
-                guard try await Alerts.allow() else { throw Failure("通知が許可されていません。端末の設定で許可してください。") }
+                guard try await Alerts.allow() else { throw Failure(tr("通知が許可されていません。端末の設定で許可してください。")) }
             }
             try await updateAlarms(enabled)
             if enabled { try await tellNews(quiet: true) }
@@ -654,7 +654,7 @@ private let earlierKeys: [String: String] = [
 
     func keep() {
         saveWindows()
-        if !locked { do { try drafts.save() } catch { fail("書きかけの文を残せませんでした") } }
+        if !locked { do { try drafts.save() } catch { fail(tr("書きかけの文を残せませんでした")) } }
     }
 
     func resetTimer() {
@@ -739,7 +739,7 @@ private let earlierKeys: [String: String] = [
             _ = try await send(native("run_failed", ["kind": kind, "tasks": tasks, "why": why]), target)
             if !locked, profile == target { try await load() }
         } catch {
-            if !(error is CancellationError) { fail("実行の記録を残せませんでした") }
+            if !(error is CancellationError) { fail(tr("実行の記録を残せませんでした")) }
         }
     }
 
@@ -775,7 +775,7 @@ private let earlierKeys: [String: String] = [
         why = ""
         if command == "watch" { checking = true }
         if Self.asked.contains(command) { autos[command] = waiting(command) }
-        if command == "watch", !mirrored { autos[command] = ["title": "定期チェック"] }
+        if command == "watch", !mirrored { autos[command] = ["title": tr("定期チェック")] }
         defer {
             autos[command] = nil
             if command == "watch" { checking = false }
@@ -835,14 +835,14 @@ private let earlierKeys: [String: String] = [
         let kind = comment ? "track" : "arrange"
         let target = profile
         arranging[id] = ["kind": kind, "busy": true]
-        let label = comment ? "コメントからの更新" : "タスクの整理"
+        let label = comment ? tr("コメントからの更新") : tr("タスクの整理")
         Task {
             let title = (try? await read(screen("task", ["id": id])))?.text("title") ?? ""
             autos[id] = ["title": "\(label): \(title)", "task": id]
             defer { autos[id] = nil }
             do {
                 let served = Seat(m: self).served()
-                guard let connection = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+                guard let connection = served.config else { throw Failure(tr("{name} の接続を設定してください", ["name": served.name])) }
                 var values = connection.json.with(["pcSecret": pcSecret()])
                 if !comment {
                     let account = try github.values(target)
@@ -852,7 +852,7 @@ private let earlierKeys: [String: String] = [
                 guard target == profile else { return }
                 arranging[id] = nil
                 guard !locked else { return }
-                if result.flag("changed") { say("\(result.text("bot"))がタスクを更新しました") }
+                if result.flag("changed") { say(tr("{name}がタスクを更新しました", ["name": result.text("bot")])) }
                 try await load()
             } catch {
                 guard target == profile else { return }
@@ -982,7 +982,7 @@ private let earlierKeys: [String: String] = [
 
     func goHome() async throws {
         if let key = orderedProfiles.first(where: { !Mobile.mirrors($0) }) { return try await change(key, profiles[key] ?? "") }
-        try await change(UUID().uuidString, "デフォルト")
+        try await change(UUID().uuidString, tr("デフォルト"))
     }
 
     var orderedProfiles: [String] {
@@ -1117,7 +1117,7 @@ private let earlierKeys: [String: String] = [
                 }
                 Share.open(self, file) { [weak self] kept in
                     Folder.remove(folder)
-                    if kept { self?.say(done.text("notice").isEmpty ? "保存しました。" : done.text("notice")) }
+                    if kept { self?.say(done.text("notice").isEmpty ? tr("保存しました。") : done.text("notice")) }
                 }
             } catch {
                 Folder.remove(folder)
@@ -1135,10 +1135,10 @@ private let earlierKeys: [String: String] = [
 
     func browse(_ url: String) {
         guard let target = URL(string: url) else {
-            fail("リンクを開けるアプリがありません")
+            fail(tr("リンクを開けるアプリがありません"))
             return
         }
-        UIApplication.shared.open(target) { [weak self] ok in if !ok { self?.fail("リンクを開けるアプリがありません") } }
+        UIApplication.shared.open(target) { [weak self] ok in if !ok { self?.fail(tr("リンクを開けるアプリがありません")) } }
     }
 
     func present(_ page: UIViewController) {

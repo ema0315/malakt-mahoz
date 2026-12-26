@@ -9,8 +9,8 @@ extension Mobile {
             VStack(alignment: .leading, spacing: s(4)) {
                 PluginAbout(row: row)
                 Foot {
-                    Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { self.layers.close(layer) }
-                    Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
+                    Btn(tr("キャンセル"), fill: .ghost, tag: "plugin-approve-cancel") { self.layers.close(layer) }
+                    Btn(tr("有効にする"), "puzzle", fill: .primary, tag: "plugin-approve") {
                         self.layers.close(layer)
                         enable()
                     }
@@ -22,7 +22,7 @@ extension Mobile {
     func askPlugin(_ id: String) {
         run { [self] in
             let shown = try await send(native("plugin", ["command": "list", "values": Record()]))
-            guard let row = shown.rows("packages").first(where: { $0.selfID == id }) else { throw Failure("プラグインが見つかりません") }
+            guard let row = shown.rows("packages").first(where: { $0.selfID == id }) else { throw Failure(tr("プラグインが見つかりません")) }
             approvePlugin(row) { [self] in
                 run { [self] in
                     _ = try await send(native("plugin", ["command": "enable", "values": ["id": id]]))
@@ -44,15 +44,15 @@ struct Plugins: View {
             if let catalog {
                 VStack(alignment: .leading, spacing: s(1)) {
                     ForEach(catalog.rows("packages"), id: \.selfID) { row in line(row) }
-                    if catalog.rows("packages").isEmpty { Quiet("プラグインはありません。", size: Size.SM).padding(.horizontal, s(2)) }
+                    if catalog.rows("packages").isEmpty { Quiet(tr("プラグインはありません。"), size: Size.SM).padding(.horizontal, s(2)) }
                 }
             }
             ForEach(catalog?.strings("problems") ?? [], id: \.self) { Txt($0, color: C.danger) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Wrap {
-                Btn("読み直す", "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say("プラグインを読み直しました") }) }
-                Btn("追加", "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
-                    m.layers.menu(rect, [Choice("フォルダー", "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) }])
+                Btn(tr("読み直す"), "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say(tr("プラグインを読み直しました")) }) }
+                Btn(tr("追加"), "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
+                    m.layers.menu(rect, [Choice(tr("フォルダー"), "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) }])
                 })
             }
             let folders = catalog?.rows("folders") ?? []
@@ -69,7 +69,7 @@ struct Plugins: View {
                 Txt(name, lines: 1)
                 Quiet(row.text("version"), size: Size.SM, lines: 1).fixedSize()
                 if !row.text("changed").isEmpty {
-                    Txt("変更あり", size: Size.SM, color: C.danger, lines: 1).fixedSize()
+                    Txt(tr("変更あり"), size: Size.SM, color: C.danger, lines: 1).fixedSize()
                         .tap("plugin-changed:\(row.selfID)", hold: { m.layers.tip(row.text("changed"), $0) }, at: { m.layers.tip(row.text("changed"), $0) })
                 }
             }
@@ -77,9 +77,9 @@ struct Plugins: View {
         } tail: {
             HStack(spacing: s(2)) {
                 if !row.rows("fields").isEmpty {
-                    Btn(icon: "sliders-horizontal", fill: .ghost, size: .xs, tip: "\(name) の設定", tag: "plugin-settings:\(row.selfID)") { settings(row) }
+                    Btn(icon: "sliders-horizontal", fill: .ghost, size: .xs, tip: tr("{name} の設定", ["name": name]), tag: "plugin-settings:\(row.selfID)") { settings(row) }
                 }
-                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
+                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: tr("{name} の操作", ["name": name]), tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
             }
             OnOff(row.flag("enabled"), tip: name, tag: "plugin-switch:\(row.selfID)", enabled: !busy) { on in
                 if on { m.approvePlugin(row) { work("enable", ["id": row.selfID]) } } else { work("disable", ["id": row.selfID]) }
@@ -95,22 +95,22 @@ struct Plugins: View {
                 m.layers.dialog(command.text("name")) { layer in PluginRun(m: m, layer: layer, catalog: catalog, plugin: row, command: command) }
             }
         }
-        made.append(Choice("詳細", "info") {
+        made.append(Choice(tr("詳細"), "info") {
             m.layers.dialog("\(row.text("name")) \(row.text("version"))") { _ in
                 VStack(alignment: .leading, spacing: s(4)) { PluginAbout(row: row) }.wide().accessibilityElement(children: .contain).accessibilityIdentifier("plugin-about")
             }
         })
         if row.selfID != "bundled" {
             made.append(Choice.line)
-            made.append(Choice("削除", "trash", danger: true) {
-                m.layers.confirm("プラグインを削除", "「\(row.text("name"))」と設定を削除します。元に戻せません。", "削除する") { work("remove", ["id": row.selfID]) }
+            made.append(Choice(tr("削除"), "trash", danger: true) {
+                m.layers.confirm(tr("プラグインを削除"), tr("「{name}」と設定を削除します。元に戻せません。", ["name": row.text("name")]), tr("削除する")) { work("remove", ["id": row.selfID]) }
             })
         }
         return made
     }
 
     private func settings(_ row: Record) {
-        m.layers.dialog("\(row.text("name")) の設定") { _ in
+        m.layers.dialog(tr("{name} の設定", ["name": row.text("name")])) { _ in
             PluginSettings(m: m, plugin: row) { values, old in
                 let reply = try await m.send(native("plugin", ["command": "save", "values": ["id": row.selfID, "settings": try encoded(values), "original": try encoded(old)] as Record]))
                 catalog = reply
@@ -168,11 +168,11 @@ private struct PluginFolders: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(1)) {
-            FieldLabel("PC のフォルダー")
+            FieldLabel(tr("PC のフォルダー"))
             ForEach(folders, id: \.pluginPath) { folder in line(folder) }
             HStack(spacing: s(1)) {
-                Entry(path, hint: "~/", tip: "フォルダーを追加", tag: "plugin-folder-path", small: true, mono: true, done: add) { path = $0 }
-                Btn(icon: "plus", fill: .ghost, size: .s, tip: "フォルダーを追加", tag: "plugin-folder-add", enabled: !typed.isEmpty && !busy, run: add)
+                Entry(path, hint: "~/", tip: tr("フォルダーを追加"), tag: "plugin-folder-path", small: true, mono: true, done: add) { path = $0 }
+                Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("フォルダーを追加"), tag: "plugin-folder-add", enabled: !typed.isEmpty && !busy, run: add)
             }
         }
     }
@@ -183,11 +183,11 @@ private struct PluginFolders: View {
         let on = folder.flag("on")
         return HStack(spacing: s(2)) {
             Txt(at, color: on ? C.foreground : C.mutedText, mono: true, lines: 1).wide()
-            if standard { Quiet("標準", size: Size.XS, lines: 1).fixedSize() }
+            if standard { Quiet(tr("標準"), size: Size.XS, lines: 1).fixedSize() }
             if standard && !on {
-                Btn(icon: "plus", fill: .ghost, size: .xs, tip: "追加", tag: "plugin-default-add", enabled: !busy) { change("default_folder", ["on": "true"]) }
+                Btn(icon: "plus", fill: .ghost, size: .xs, tip: tr("追加"), tag: "plugin-default-add", enabled: !busy) { change("default_folder", ["on": "true"]) }
             } else if folder.text("from") != "env" {
-                Btn(icon: "x", fill: .ghost, size: .xs, tip: "外す", tag: "plugin-folder-remove:\(at)", enabled: !busy) {
+                Btn(icon: "x", fill: .ghost, size: .xs, tip: tr("外す"), tag: "plugin-folder-remove:\(at)", enabled: !busy) {
                     if standard { change("default_folder", ["on": "false"]) } else { change("remove_folder", ["path": at]) }
                 }
             }
@@ -210,10 +210,10 @@ private struct PluginLine: View {
 
     static func told(_ command: Record) -> String {
         switch command.text("export") {
-        case "field": return "タスクの詳細に欄「\(command.text("name"))」"
-        case "column": return "タスクの一覧に列「\(command.text("name"))」"
-        case "tool": return "AI と MCP にツール「\(command.selfID)」"
-        default: return "\(command.text("on") == "workspace" ? "ワークスペース" : "タスク")のメニューに「\(command.text("name"))」"
+        case "field": return tr("タスクの詳細に欄「{name}」", ["name": command.text("name")])
+        case "column": return tr("タスクの一覧に列「{name}」", ["name": command.text("name")])
+        case "tool": return tr("AI と MCP にツール「{name}」", ["name": command.selfID])
+        default: return tr("{place}のメニューに「{name}」", ["place": command.text("on") == "workspace" ? tr("ワークスペース") : tr("タスク"), "name": command.text("name")])
         }
     }
 
@@ -231,7 +231,7 @@ private struct PluginLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(2)) {
-            ForEach(plugin.strings("permissions"), id: \.self) { text in PluginLine(icon: text.contains("書き換える") ? "pencil" : "eye", text: text) }
+            ForEach(plugin.strings("permissions"), id: \.self) { text in PluginLine(icon: text == tr("タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する") ? "pencil" : "eye", text: text) }
             if commands {
                 ForEach(plugin.rows("commands").map { $0.with(["key": $0.text("export") + "." + $0.selfID]) }, id: \.pluginKey) { command in
                     PluginLine(icon: PluginLine.icon(command), text: PluginLine.told(command))
@@ -327,7 +327,7 @@ private struct PluginRun: View {
         VStack(alignment: .leading, spacing: s(3)) {
             PluginLines(plugin: plugin, commands: false)
             Select(
-                rows.first { $0.selfID == target }?.text("name") ?? "未選択", tag: "plugin-target", tip: "ワークスペース",
+                rows.first { $0.selfID == target }?.text("name") ?? tr("未選択"), tag: "plugin-target", tip: tr("ワークスペース"),
                 icon: "folder", wide: true
             ) { rect in
                 m.layers.menu(rect, rows.map { row in Choice(row.text("name"), "", row.selfID == target) { target = row.selfID } })
@@ -335,8 +335,8 @@ private struct PluginRun: View {
             if !output.isEmpty { Output(output) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Foot {
-                if !output.isEmpty { Btn("コピー", "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output, "コピーしました") } }
-                Btn("実行", "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty, busy: busy, run: run)
+                if !output.isEmpty { Btn(tr("コピー"), "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output, tr("コピーしました")) } }
+                Btn(tr("実行"), "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty, busy: busy, run: run)
             }
         }
     }
@@ -352,7 +352,7 @@ private struct PluginRun: View {
                 let values: Record = ["id": plugin.selfID, "command": command.selfID, "export": command.text("export"), "target": target]
                 let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
                 output = reply.text("output")
-                if output.isEmpty { m.say("実行しました") }
+                if output.isEmpty { m.say(tr("実行しました")) }
                 try await m.load()
             } catch { fault = error.localizedDescription }
         }
@@ -392,7 +392,7 @@ struct PluginFields: View {
             let values: Record = ["id": plugin.selfID, "command": action.selfID, "export": "command", "target": id]
             let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
             let notice = reply.text("notice")
-            if reply.text("copy").isEmpty { m.say(notice.isEmpty ? "実行しました" : notice) } else { m.copy(reply.text("copy"), notice.isEmpty ? "コピーしました" : notice) }
+            if reply.text("copy").isEmpty { m.say(notice.isEmpty ? tr("実行しました") : notice) } else { m.copy(reply.text("copy"), notice.isEmpty ? tr("コピーしました") : notice) }
             try await m.load()
         }
     }

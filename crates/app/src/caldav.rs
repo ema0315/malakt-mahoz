@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -26,7 +27,7 @@ pub struct Keychain;
 impl Keychain {
     fn entry(account_id: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(malakt_ai::keys::service(), &format!("caldav-{account_id}"))
-            .map_err(|e| format!("OS のキーチェーンを開けませんでした: {e}"))
+            .map_err(|e| say!("OS のキーチェーンを開けませんでした: {e}", e))
     }
 }
 
@@ -35,8 +36,9 @@ impl Secrets for Keychain {
         match Self::entry(account_id)?.get_password() {
             Ok(p) => Ok(Some(p)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!(
-                "パスワードを OS のキーチェーンから読めませんでした: {e}"
+            Err(e) => Err(say!(
+                "パスワードを OS のキーチェーンから読めませんでした: {e}",
+                e
             )),
         }
     }
@@ -44,14 +46,20 @@ impl Secrets for Keychain {
     fn set(&self, account_id: &str, password: &str) -> Result<(), String> {
         Self::entry(account_id)?
             .set_password(password)
-            .map_err(|e| format!("パスワードを OS のキーチェーンに保存できませんでした: {e}"))
+            .map_err(|e| {
+                say!(
+                    "パスワードを OS のキーチェーンに保存できませんでした: {e}",
+                    e
+                )
+            })
     }
 
     fn delete(&self, account_id: &str) -> Result<(), String> {
         match Self::entry(account_id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!(
-                "パスワードを OS のキーチェーンから消せませんでした: {e}"
+            Err(e) => Err(say!(
+                "パスワードを OS のキーチェーンから消せませんでした: {e}",
+                e
             )),
         }
     }
@@ -113,11 +121,11 @@ impl malakt_caldav::slack::Cli for SlackCli {
             .map(|(k, v)| (*k, v.as_str()))
             .collect();
         let mut api = malakt_ai::slack::Api::new(method, &plain)
-            .ok_or_else(|| format!("Slack の呼び出し {method} を作れませんでした"))?;
+            .ok_or_else(|| say!("Slack の呼び出し {method} を作れませんでした", method))?;
         for (k, v) in args.iter().filter(|(_, v)| !safe(v)) {
             api = api
                 .with_data(k, v)
-                .ok_or_else(|| format!("Slack の呼び出し {method} を作れませんでした"))?;
+                .ok_or_else(|| say!("Slack の呼び出し {method} を作れませんでした", method))?;
         }
         api.call()
     }
@@ -127,9 +135,9 @@ pub fn password_of(secrets: &dyn Secrets, account_id: &str, url: &str) -> Result
     if malakt_caldav::slack::is_slack(url) {
         return Ok(String::new());
     }
-    secrets
-        .get(account_id)?
-        .ok_or_else(|| "パスワードが保存されていません。アカウントを追加し直してください".into())
+    secrets.get(account_id)?.ok_or_else(|| {
+        say!("パスワードが保存されていません。アカウントを追加し直してください").into()
+    })
 }
 
 impl CalDav {
@@ -198,7 +206,13 @@ impl crate::ipc::Shared for Syncer {
             Ok(states) => {
                 fields.insert("states".into(), states);
             }
-            Err(error) => eprintln!("CalDAV の同期の状態を送れる形にできませんでした: {error}"),
+            Err(error) => eprintln!(
+                "{}",
+                say!(
+                    "CalDAV の同期の状態を送れる形にできませんでした: {error}",
+                    error
+                )
+            ),
         }
         fields
     }
@@ -333,7 +347,7 @@ impl Syncer {
             Ok(a) => a,
             Err(e) => {
                 self.failed(
-                    format!("CalDAV のアカウントを読めませんでした。{e}").into(),
+                    say!("CalDAV のアカウントを読めませんでした。{e}", e).into(),
                     cx,
                 );
                 return;
@@ -366,7 +380,7 @@ impl Syncer {
         if self.remote {
             let account = account_id.to_owned();
             if !crate::ipc::call(KEY, &Cmd::Request { account, poll }, cx) {
-                self.failed("CalDAV の同期をアプリに頼めませんでした".into(), cx);
+                self.failed(say!("CalDAV の同期をアプリに頼めませんでした").into(), cx);
             }
             return;
         }
@@ -429,7 +443,7 @@ impl Syncer {
             Err(e) => {
                 self.fail(
                     id,
-                    vec![format!("同期するタスクを読めませんでした。{e}")],
+                    vec![say!("同期するタスクを読めませんでした。{e}", e)],
                     cx,
                 );
                 self.rest(id, cx);
@@ -480,7 +494,7 @@ impl Syncer {
                             Err(malakt_core::Error::NotFound(_)) => {}
                             Err(e) => saved
                                 .errors
-                                .push(format!("同期の結果を保存できませんでした。{e}")),
+                                .push(say!("同期の結果を保存できませんでした。{e}", e)),
                         }
                     }
                 }
@@ -498,7 +512,7 @@ impl Syncer {
     fn finish(&mut self, id: &str, saved: malakt_core::Result<Saved>, cx: &mut Context<Self>) {
         self.running.remove(id);
         let saved = saved.unwrap_or_else(|e| Saved {
-            errors: vec![format!("同期の結果を保存できませんでした。{e}")],
+            errors: vec![say!("同期の結果を保存できませんでした。{e}", e)],
             ..Saved::default()
         });
         if saved.changed {
@@ -547,7 +561,7 @@ impl Syncer {
             let account = id.to_owned();
             if !crate::ipc::call(KEY, &Cmd::Forget { account }, cx) {
                 self.failed(
-                    "外した CalDAV のアカウントをアプリに知らせられませんでした".into(),
+                    say!("外した CalDAV のアカウントをアプリに知らせられませんでした").into(),
                     cx,
                 );
             }
@@ -564,10 +578,12 @@ impl Syncer {
 
 fn failure_text(what: &str, errors: &[String]) -> String {
     match errors {
-        [only] => format!("{what} の同期に失敗しました。{only}"),
-        [first, ..] => format!(
-            "{what} の同期に失敗しました（{} 件）。{first}",
-            errors.len()
+        [only] => say!("{what} の同期に失敗しました。{only}", what, only),
+        [first, ..] => say!(
+            "{what} の同期に失敗しました（{n} 件）。{first}",
+            what,
+            n = errors.len(),
+            first
         ),
         [] => String::new(),
     }

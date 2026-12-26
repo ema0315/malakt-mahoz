@@ -78,7 +78,6 @@ const ZOOM_SCRIPT: &str = r#"(() => {
     send(sum < 0 ? "in" : "out");
     sum = 0;
   }, { passive: false });
-  // 修飾キーは ctrl・alt・shift・cmd の順（shell_keys::page_keys も同じ順に並べている）
   window.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     if (e.shiftKey && e.code === "KeyL" && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
@@ -119,7 +118,6 @@ const POPUP_SCRIPT: &str = r#"(() => {
     }
     return null;
   };
-  // ページより先に受ける。ページが伝わりを止めても届く
   let last = 0;
   const pressed = (e) => {
     const url = link(e);
@@ -129,7 +127,6 @@ const POPUP_SCRIPT: &str = r#"(() => {
       return;
     }
     if (e.button !== 1) return;
-    // 部品の動きは先に止め、ページが自分で止めた（preventDefault した）かは、ページが受け終わってから見る
     const stop = Event.prototype.preventDefault;
     let cancelled = false;
     try {
@@ -198,8 +195,6 @@ const KEY_SCRIPT: &str = r#"(() => {
       else window.top.postMessage({ malaktKey: key }, "*");
     } catch (_) {}
   };
-  // ページの印刷のボタン（window.print）も、Ctrl+P と同じアプリの印刷のダイアログにする。
-  // ダイアログの「プリンター」は、元の window.print を __malaktPrint で呼ぶ
   try {
     const print = window.print.bind(window);
     Object.defineProperty(window, "__malaktPrint", { value: print });
@@ -222,7 +217,6 @@ const KEY_SCRIPT: &str = r#"(() => {
     if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key.toLowerCase();
     return named[code] || named[e.key] || null;
   };
-  // 修飾キーは ctrl・alt・shift・cmd の順（shell_keys::page_keys も同じ順に並べている）
   window.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     const key = name(e);
@@ -234,7 +228,6 @@ const KEY_SCRIPT: &str = r#"(() => {
       e.stopImmediatePropagation();
       send(combo);
     } else if (soft.has(combo)) {
-      // ページの処理が終わってから、ページが使ったかを見る
       setTimeout(() => { if (!e.defaultPrevented) send(combo); }, 0);
     }
   }, true);
@@ -288,7 +281,7 @@ impl HasWindowHandle for Parent {
 
 fn parent(window: &Window) -> Result<Parent, String> {
     let raw = HasWindowHandle::window_handle(window)
-        .map_err(|e| format!("ウィンドウの番号を読めませんでした: {e}"))?
+        .map_err(|e| malakt_words::say!("ウィンドウの番号を読めませんでした: {e}", e))?
         .as_raw();
     #[cfg(target_os = "linux")]
     let raw = match raw {
@@ -296,7 +289,9 @@ fn parent(window: &Window) -> Result<Parent, String> {
             raw_window_handle::XlibWindowHandle::new(u32::from(handle.window).into()),
         ),
         RawWindowHandle::Xlib(_) => raw,
-        _ => return Err("Wayland のウィンドウには、ブラウザを置けません".into()),
+        _ => {
+            return Err(malakt_words::say!("Wayland のウィンドウには、ブラウザを置けません").into())
+        }
     };
     Ok(Parent(raw))
 }
@@ -485,7 +480,7 @@ fn put_tone(view: &WebView, tone: Option<Tone>) -> Result<(), String> {
 
     let change = crate::page_tone::change(tone);
     let Some(manager) = view.webview().user_content_manager() else {
-        return Err("ページのスクリプトを置けません".to_owned());
+        return Err(malakt_words::say!("ページのスクリプトを置けません").to_owned());
     };
     manager.add_script(&UserScript::new(
         &change,
@@ -623,7 +618,7 @@ fn cut_corners(view: &WebView, _size: (f32, f32), radii: [f32; 4]) -> Result<(),
     web.setWantsLayer(true);
     let layer: *mut AnyObject = unsafe { msg_send![&*web, layer] };
     let Some(layer) = (unsafe { layer.as_ref() }) else {
-        return Err("ページの層がありません".to_owned());
+        return Err(malakt_words::say!("ページの層がありません").to_owned());
     };
     let flipped: bool = unsafe { msg_send![layer, contentsAreFlipped] };
     let [top_left, top_right, bottom_right, bottom_left] = if flipped {
@@ -657,7 +652,7 @@ fn cut_corners(view: &WebView, size: (f32, f32), radii: [f32; 4]) -> Result<(), 
         fn gdk_x11_window_get_xid(window: *mut gtk::gdk::ffi::GdkWindow) -> std::ffi::c_ulong;
     }
     let Some(window) = view.webview().toplevel().and_then(|top| top.window()) else {
-        return Err("ページのウィンドウがありません".to_owned());
+        return Err(malakt_words::say!("ページのウィンドウがありません").to_owned());
     };
     let xid = unsafe { gdk_x11_window_get_xid(window.to_glib_none().0) } as u32;
     let failed = |e: &dyn std::fmt::Display| e.to_string();
@@ -701,7 +696,7 @@ fn cut_corners(view: &WebView, size: (f32, f32), radii: [f32; 4]) -> Result<(), 
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn cut_corners(_view: &WebView, _size: (f32, f32), _radii: [f32; 4]) -> Result<(), String> {
-    Err("この OS では、ページの角を丸められません".into())
+    Err(malakt_words::say!("この OS では、ページの角を丸められません").into())
 }
 
 fn text(e: wry::Error) -> String {
@@ -875,13 +870,14 @@ fn decode(bytes: Vec<u8>, format: image::ImageFormat, done: Shot) {
             };
             let image = image::load_from_memory_with_format(&bytes, format)
                 .map(|image| bgra(image.to_rgba8()))
-                .map_err(|e| format!("ページの画像を読めませんでした: {e}"));
+                .map_err(|e| malakt_words::say!("ページの画像を読めませんでした: {e}", e));
             done(image);
         });
     if let Err(e) = spawned {
         if let Some((_, done)) = slot.lock().ok().and_then(|mut job| job.take()) {
-            done(Err(format!(
-                "ページの画像を読むスレッドを作れませんでした: {e}"
+            done(Err(malakt_words::say!(
+                "ページの画像を読むスレッドを作れませんでした: {e}",
+                e
             )));
         }
     }
@@ -914,15 +910,20 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
         Ok(bytes)
     }
 
-    let stream: IStream = unsafe { CreateStreamOnHGlobal(Default::default(), true) }
-        .map_err(|e| format!("ページの画像の置き場所を作れませんでした: {}", e.message()))?;
+    let stream: IStream =
+        unsafe { CreateStreamOnHGlobal(Default::default(), true) }.map_err(|e| {
+            malakt_words::say!(
+                "ページの画像の置き場所を作れませんでした: {e}",
+                e = e.message()
+            )
+        })?;
     let written = stream.clone();
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
         match result.and_then(|()| read_all(&written)) {
             Ok(png) => decode(png, image::ImageFormat::Png, done),
-            Err(e) => done(Err(format!(
-                "ページの画像を撮れませんでした: {}",
-                e.message()
+            Err(e) => done(Err(malakt_words::say!(
+                "ページの画像を撮れませんでした: {e}",
+                e = e.message()
             ))),
         }
         Ok(())
@@ -934,7 +935,7 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
             &handler,
         )
     }
-    .map_err(|e| format!("ページの画像を撮れませんでした: {}", e.message()))
+    .map_err(|e| malakt_words::say!("ページの画像を撮れませんでした: {e}", e = e.message()))
 }
 
 #[cfg(target_os = "macos")]
@@ -957,12 +958,14 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
             (Some(image), _) => image
                 .TIFFRepresentation()
                 .map(|data| data.to_vec())
-                .ok_or_else(|| "ページの画像を TIFF にできませんでした".to_owned()),
-            (None, Some(error)) => Err(format!(
-                "ページの画像を撮れませんでした: {}",
-                error.localizedDescription()
+                .ok_or_else(|| {
+                    malakt_words::say!("ページの画像を TIFF にできませんでした").to_owned()
+                }),
+            (None, Some(error)) => Err(malakt_words::say!(
+                "ページの画像を撮れませんでした: {e}",
+                e = error.localizedDescription()
             )),
-            (None, None) => Err("ページの画像を撮れませんでした".to_owned()),
+            (None, None) => Err(malakt_words::say!("ページの画像を撮れませんでした").to_owned()),
         };
         match tiff {
             Ok(tiff) => decode(tiff, image::ImageFormat::Tiff, done),
@@ -987,7 +990,7 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
         None::<&gtk::gio::Cancellable>,
         move |result| {
             let image = result
-                .map_err(|e| format!("ページの画像を撮れませんでした: {e}"))
+                .map_err(|e| malakt_words::say!("ページの画像を撮れませんでした: {e}", e))
                 .and_then(linux::image);
             done(image);
         },
@@ -997,7 +1000,7 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn snapshot(_view: &WebView, _done: Shot) -> Result<(), String> {
-    Err("この OS では、ページの画像を撮れません".into())
+    Err(malakt_words::say!("この OS では、ページの画像を撮れません").into())
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -1014,10 +1017,9 @@ fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Re
     use windows::core::{Interface, PWSTR};
     use wry::WebViewExtWindows;
 
-    let webview: ICoreWebView2_4 = view
-        .webview()
-        .cast()
-        .map_err(|e| format!("ダウンロードの進み具合を読めません: {}", e.message()))?;
+    let webview: ICoreWebView2_4 = view.webview().cast().map_err(|e| {
+        malakt_words::say!("ダウンロードの進み具合を読めません: {e}", e = e.message())
+    })?;
     let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else {
             return Ok(());
@@ -1054,7 +1056,7 @@ fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Re
     }));
     let mut token = 0i64;
     unsafe { webview.add_DownloadStarting(&handler, &mut token) }
-        .map_err(|e| format!("ダウンロードの進み具合を読めません: {}", e.message()))
+        .map_err(|e| malakt_words::say!("ダウンロードの進み具合を読めません: {e}", e = e.message()))
 }
 
 #[cfg(windows)]
@@ -1069,8 +1071,9 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
     use windows::core::{Interface, BOOL, HSTRING, PWSTR};
     use wry::WebViewExtWindows;
 
-    let failed =
-        |e: windows::core::Error| format!("右クリックのメニューを変えられません: {}", e.message());
+    let failed = |e: windows::core::Error| {
+        malakt_words::say!("右クリックのメニューを変えられません: {e}", e = e.message())
+    };
     let webview = view.webview();
     let environment: ICoreWebView2Environment9 = webview
         .cast::<ICoreWebView2_2>()
@@ -1124,9 +1127,18 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
         let link_items =
             |url: &String| -> windows::core::Result<Vec<ICoreWebView2ContextMenuItem>> {
                 [
-                    (OPEN_LABEL, Event::FollowLink(url.clone())),
-                    (NEW_TAB_LABEL, Event::LinkTab(Some(url.clone()))),
-                    (NEW_WINDOW_LABEL, Event::Popup(url.clone())),
+                    (
+                        malakt_words::tell(OPEN_LABEL),
+                        Event::FollowLink(url.clone()),
+                    ),
+                    (
+                        malakt_words::tell(NEW_TAB_LABEL),
+                        Event::LinkTab(Some(url.clone())),
+                    ),
+                    (
+                        malakt_words::tell(NEW_WINDOW_LABEL),
+                        Event::Popup(url.clone()),
+                    ),
                 ]
                 .into_iter()
                 .map(|(label, event)| custom(&HSTRING::from(label), event))
@@ -1215,12 +1227,12 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
 }
 
 #[cfg(windows)]
-const OPEN_LABEL: &str = "リンクを開く";
+const OPEN_LABEL: &str = malakt_words::mark!("リンクを開く");
 
-const NEW_TAB_LABEL: &str = "リンクを新しいタブで開く";
+const NEW_TAB_LABEL: &str = malakt_words::mark!("リンクを新しいタブで開く");
 
 #[cfg(windows)]
-const NEW_WINDOW_LABEL: &str = "リンクを新しいウィンドウで開く";
+const NEW_WINDOW_LABEL: &str = malakt_words::mark!("リンクを新しいウィンドウで開く");
 
 #[cfg(target_os = "macos")]
 fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
@@ -1319,7 +1331,7 @@ mod mac_menu {
                 .as_bool()
         };
         if !added {
-            return Err("右クリックのメニューを変えられません".to_owned());
+            return Err(malakt_words::say!("右クリックのメニューを変えられません").to_owned());
         }
         ADDED.set(true);
         Ok(())
@@ -1332,7 +1344,7 @@ mod mac_menu {
         let delegate: Option<objc2::rc::Retained<AnyObject>> =
             unsafe { msg_send![view, UIDelegate] };
         let Some(delegate) = delegate else {
-            return Err("ページが閉じるのを受け取れません".to_owned());
+            return Err(malakt_words::say!("ページが閉じるのを受け取れません").to_owned());
         };
         let class = delegate.class() as *const AnyClass as *mut AnyClass;
         let closed: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = did_close;
@@ -1348,7 +1360,7 @@ mod mac_menu {
             .as_bool()
         };
         if !added {
-            return Err("ページが閉じるのを受け取れません".to_owned());
+            return Err(malakt_words::say!("ページが閉じるのを受け取れません").to_owned());
         }
         CLOSE_ADDED.set(true);
         Ok(())
@@ -1392,7 +1404,7 @@ mod mac_menu {
             let tab = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
                     NSMenuItem::alloc(mtm),
-                    &NSString::from_str(super::NEW_TAB_LABEL),
+                    &NSString::from_str(malakt_words::tell(super::NEW_TAB_LABEL)),
                     Some(sel!(malaktNewTab:)),
                     &NSString::from_str(""),
                 )
@@ -1498,7 +1510,11 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         })
                         .map_or(0, |at| at as i32 + 1);
                     menu.insert(
-                        &ContextMenuItem::from_gaction(&action, NEW_TAB_LABEL, None),
+                        &ContextMenuItem::from_gaction(
+                            &action,
+                            malakt_words::tell(NEW_TAB_LABEL),
+                            None,
+                        ),
                         at,
                     );
                 }
@@ -1542,7 +1558,7 @@ fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Re
     let context = view
         .webview()
         .context()
-        .ok_or_else(|| "ダウンロードの進み具合を読めません".to_owned())?;
+        .ok_or_else(|| malakt_words::say!("ダウンロードの進み具合を読めません").to_owned())?;
     WATCHING.set(true);
     context.connect_download_started(move |_, download| {
         let send = send.clone();
@@ -1590,15 +1606,16 @@ fn save_pdf(
     use windows::core::{Interface, HSTRING};
     use wry::WebViewExtWindows;
 
-    let wrong = |e: windows::core::Error| format!("印刷の設定を渡せませんでした: {}", e.message());
-    let webview: ICoreWebView2_7 = view
-        .webview()
-        .cast()
-        .map_err(|e| format!("この WebView2 は PDF を作れません: {}", e.message()))?;
+    let wrong = |e: windows::core::Error| {
+        malakt_words::say!("印刷の設定を渡せませんでした: {e}", e = e.message())
+    };
+    let webview: ICoreWebView2_7 = view.webview().cast().map_err(|e| {
+        malakt_words::say!("この WebView2 は PDF を作れません: {e}", e = e.message())
+    })?;
     let environment: ICoreWebView2Environment6 = view.environment().cast().map_err(|e| {
-        format!(
-            "この WebView2 は印刷の設定を受け取れません: {}",
-            e.message()
+        malakt_words::say!(
+            "この WebView2 は印刷の設定を受け取れません: {e}",
+            e = e.message()
         )
     })?;
     let inch = |mm: f32| f64::from(mm) / 25.4;
@@ -1636,9 +1653,9 @@ fn save_pdf(
     let per_sheet = setup.per_sheet();
     if pages.is_some() || per_sheet > 1 {
         let more: ICoreWebView2PrintSettings2 = settings.cast().map_err(|e| {
-            format!(
-                "この WebView2 はページを選んだり並べたりできません: {}",
-                e.message()
+            malakt_words::say!(
+                "この WebView2 はページを選んだり並べたりできません: {e}",
+                e = e.message()
             )
         })?;
         unsafe {
@@ -1652,7 +1669,7 @@ fn save_pdf(
     let handler = PrintToPdfCompletedHandler::create(Box::new(move |result, saved| {
         done(match result {
             Ok(()) if saved => Ok(()),
-            Ok(()) => Err("WebView2 が PDF を書き込めませんでした".to_owned()),
+            Ok(()) => Err(malakt_words::say!("WebView2 が PDF を書き込めませんでした").to_owned()),
             Err(e) => Err(e.message().to_string()),
         });
         Ok(())
@@ -1699,7 +1716,7 @@ fn save_pdf(
                     done(if success.as_bool() {
                         Ok(())
                     } else {
-                        Err("macOS が PDF を書き込めませんでした".to_owned())
+                        Err(malakt_words::say!("macOS が PDF を書き込めませんでした").to_owned())
                     });
                 }
                 WAITING.with(|waiting| {
@@ -1715,21 +1732,24 @@ fn save_pdf(
     }
 
     if pages.is_some() {
-        return Err("macOS の部品は、ページを選んで PDF にできません".to_owned());
+        return Err(
+            malakt_words::say!("macOS の部品は、ページを選んで PDF にできません").to_owned(),
+        );
     }
-    let mtm = MainThreadMarker::new().ok_or("PDF は画面の処理の中でしか作れません")?;
+    let mtm = MainThreadMarker::new()
+        .ok_or(malakt_words::say!("PDF は画面の処理の中でしか作れません"))?;
     let webview = view.webview();
-    let window = webview
-        .window()
-        .ok_or("ページがウィンドウに入っていないので、PDF にできません")?;
+    let window = webview.window().ok_or(malakt_words::say!(
+        "ページがウィンドウに入っていないので、PDF にできません"
+    ))?;
     let preferences = unsafe { webview.configuration().preferences() };
     if preferences.respondsToSelector(sel!(setShouldPrintBackgrounds:)) {
         unsafe { preferences.setShouldPrintBackgrounds(setup.backgrounds) };
     } else if setup.backgrounds {
-        return Err(
+        return Err(malakt_words::say!(
             "この macOS では背景のグラフィックを印刷できません（macOS 13.3 以降で使えます）"
-                .to_owned(),
-        );
+        )
+        .to_owned());
     }
     let points = |mm: f32| f64::from(mm) * 72. / 25.4;
     let (width, height) = setup.paper_mm();
@@ -1797,8 +1817,9 @@ fn save_pdf(
     thread_local! {
         static PRINTING: RefCell<Vec<PrintOperation>> = const { RefCell::new(Vec::new()) };
     }
-    let uri = gtk::glib::filename_to_uri(path, None)
-        .map_err(|e| format!("{} を URL にできません: {e}", path.display()))?;
+    let uri = gtk::glib::filename_to_uri(path, None).map_err(|e| {
+        malakt_words::say!("{path} を URL にできません: {e}", path = path.display(), e)
+    })?;
     let settings = gtk::PrintSettings::new();
     settings.set_printer("Print to File");
     settings.set(gtk::PRINT_SETTINGS_OUTPUT_FILE_FORMAT, Some("pdf"));
@@ -1836,9 +1857,10 @@ fn save_pdf(
     if let Some(preferences) = WebViewExt::settings(&webview) {
         preferences.set_print_backgrounds(setup.backgrounds);
     } else if setup.backgrounds {
-        return Err(
-            "WebKitGTK の設定を読めないので、背景のグラフィックを印刷できません".to_owned(),
-        );
+        return Err(malakt_words::say!(
+            "WebKitGTK の設定を読めないので、背景のグラフィックを印刷できません"
+        )
+        .to_owned());
     }
     let operation = PrintOperation::new(&webview);
     operation.set_print_settings(&settings);
@@ -1869,7 +1891,7 @@ fn save_pdf(
     _: Option<&[u32]>,
     _: PdfDone,
 ) -> Result<(), String> {
-    Err("この OS では、ページを PDF にできません".into())
+    Err(malakt_words::say!("この OS では、ページを PDF にできません").into())
 }
 
 #[cfg(windows)]
@@ -1921,7 +1943,7 @@ fn created(view: &WebView) -> Result<NewWindowResponse, String> {
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn created(_: &WebView) -> Result<NewWindowResponse, String> {
-    Err("この OS では、ページが開くウィンドウを作れません".to_owned())
+    Err(malakt_words::say!("この OS では、ページが開くウィンドウを作れません").to_owned())
 }
 
 #[cfg(not(windows))]
@@ -1934,7 +1956,7 @@ fn focus_window(_: &WebView, to: Parent) -> Result<(), String> {
     use windows::Win32::Foundation::{SetLastError, HWND, WIN32_ERROR};
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     let RawWindowHandle::Win32(handle) = to.0 else {
-        return Err("ウィンドウの番号を読めませんでした".to_owned());
+        return Err(malakt_words::say!("ウィンドウの番号を読めませんでした").to_owned());
     };
     let target = HWND(handle.hwnd.get() as _);
     unsafe { SetLastError(WIN32_ERROR(0)) };
@@ -1959,7 +1981,7 @@ fn focus_moved(
 fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
     use wry::WebViewExtWindows;
     let RawWindowHandle::Win32(handle) = to.0 else {
-        return Err("ウィンドウの番号を読めませんでした".to_owned());
+        return Err(malakt_words::say!("ウィンドウの番号を読めませんでした").to_owned());
     };
     view.reparent(handle.hwnd.get()).map_err(text)
 }
@@ -1968,7 +1990,7 @@ fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
 fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
     use wry::WebViewExtMacOS;
     let RawWindowHandle::AppKit(handle) = to.0 else {
-        return Err("ウィンドウの番号を読めませんでした".to_owned());
+        return Err(malakt_words::say!("ウィンドウの番号を読めませんでした").to_owned());
     };
     let parent: &objc2_app_kit::NSView = unsafe { handle.ns_view.cast().as_ref() };
     parent.addSubview(&view.webview());
@@ -1987,14 +2009,15 @@ fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
         fn gdk_x11_window_get_xid(window: *mut gtk::gdk::ffi::GdkWindow) -> std::ffi::c_ulong;
     }
     let RawWindowHandle::Xlib(handle) = to.0 else {
-        return Err("ウィンドウの番号を読めませんでした".to_owned());
+        return Err(malakt_words::say!("ウィンドウの番号を読めませんでした").to_owned());
     };
     let Some(window) = view.webview().toplevel().and_then(|top| top.window()) else {
-        return Err("ページのウィンドウがありません".to_owned());
+        return Err(malakt_words::say!("ページのウィンドウがありません").to_owned());
     };
     let xid = unsafe { gdk_x11_window_get_xid(window.to_glib_none().0) } as u32;
-    let failed =
-        |e: &dyn std::fmt::Display| format!("ページを別のウィンドウへ移せませんでした: {e}");
+    let failed = |e: &dyn std::fmt::Display| {
+        malakt_words::say!("ページを別のウィンドウへ移せませんでした: {e}", e)
+    };
     let (conn, _) = x11rb::connect(None).map_err(|e| failed(&e))?;
     conn.reparent_window(xid, handle.window as u32, 0, 0)
         .map_err(|e| failed(&e))?
@@ -2005,7 +2028,7 @@ fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn reparent(_: &WebView, _: Parent) -> Result<(), String> {
-    Err("この OS では、ページを別のウィンドウへ移せません".to_owned())
+    Err(malakt_words::say!("この OS では、ページを別のウィンドウへ移せません").to_owned())
 }
 
 #[cfg(windows)]
@@ -2022,7 +2045,7 @@ fn watch_close(view: &WebView, send: impl Fn(Event) + 'static) -> Result<(), Str
         view.webview()
             .add_WindowCloseRequested(&handler, &mut token)
     }
-    .map_err(|e| format!("ページが閉じるのを受け取れません: {}", e.message()))
+    .map_err(|e| malakt_words::say!("ページが閉じるのを受け取れません: {e}", e = e.message()))
 }
 
 #[cfg(target_os = "macos")]
@@ -2048,7 +2071,7 @@ fn watch_close(view: &WebView, send: impl Fn(Event) + 'static) -> Result<(), Str
         )
     };
     if close == 0 {
-        return Err("ページが閉じるのを受け取れません".to_owned());
+        return Err(malakt_words::say!("ページが閉じるのを受け取れません").to_owned());
     }
     unsafe {
         gobject_ffi::g_signal_handlers_disconnect_matched(
@@ -2103,7 +2126,7 @@ fn open_view(
     CONTEXT.with(|context| {
         let mut context = context
             .try_borrow_mut()
-            .map_err(|_| "ほかのページを開いている途中で、ブラウザを開けませんでした".to_owned())?;
+            .map_err(|_| malakt_words::say!("ほかのページを開いている途中で、ブラウザを開けませんでした").to_owned())?;
         let context =
             context.get_or_insert_with(|| WebContext::new(Some(crate::browser::profile_dir())));
         let artifact_host: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
@@ -2296,7 +2319,7 @@ fn open_view(
         };
         let view = builder
             .build_as_child(&parent)
-            .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
+            .map_err(|e| malakt_words::say!("ブラウザを開けませんでした: {e}", e))?;
         #[cfg(windows)]
         extension_host::keep_profile(&view);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -2350,7 +2373,7 @@ mod linux {
         if gtk::is_initialized_main_thread() {
             return Ok(());
         }
-        gtk::init().map_err(|e| format!("GTK を準備できませんでした: {e}"))?;
+        gtk::init().map_err(|e| malakt_words::say!("GTK を準備できませんでした: {e}", e))?;
         follow_device();
         Ok(())
     }
@@ -2379,7 +2402,7 @@ mod linux {
         surface: gtk::cairo::Surface,
     ) -> Result<std::sync::Arc<gpui_kit::RenderImage>, String> {
         let surface = gtk::cairo::ImageSurface::try_from(surface)
-            .map_err(|_| "ページの画像の形が違います".to_owned())?;
+            .map_err(|_| malakt_words::say!("ページの画像の形が違います").to_owned())?;
         surface.flush();
         let (width, height) = (surface.width().max(0), surface.height().max(0));
         let stride = surface.stride().max(0) as usize;
@@ -2393,9 +2416,9 @@ mod linux {
                     }
                 }
             })
-            .map_err(|e| format!("ページの画像を読めませんでした: {e}"))?;
+            .map_err(|e| malakt_words::say!("ページの画像を読めませんでした: {e}", e))?;
         let bgra = image::RgbaImage::from_raw(width as u32, height as u32, bgra)
-            .ok_or_else(|| "ページの画像の大きさが合いません".to_owned())?;
+            .ok_or_else(|| malakt_words::say!("ページの画像の大きさが合いません").to_owned())?;
         Ok(std::sync::Arc::new(gpui_kit::RenderImage::new(vec![
             image::Frame::new(bgra),
         ])))
@@ -2424,7 +2447,7 @@ mod extension_host {
         static PROFILE: RefCell<Option<ICoreWebView2Profile7>> = const { RefCell::new(None) };
     }
 
-    const NO_PAGE: &str = "拡張機能を読み込めるページがまだ開いていません";
+    const NO_PAGE: &str = malakt_words::mark!("拡張機能を読み込めるページがまだ開いていません");
 
     pub(super) fn keep_profile(view: &WebView) {
         let profile = unsafe {
@@ -2441,7 +2464,7 @@ mod extension_host {
     fn profile() -> Result<ICoreWebView2Profile7, String> {
         PROFILE
             .with_borrow(Clone::clone)
-            .ok_or_else(|| NO_PAGE.to_owned())
+            .ok_or_else(|| malakt_words::tell(NO_PAGE).to_owned())
     }
 
     type Slot<T> = Rc<RefCell<Option<Done<T>>>>;
@@ -2586,20 +2609,20 @@ mod extension_host {
 #[cfg(not(windows))]
 impl crate::extensions::Host for ExtensionHost {
     fn installed(&self, done: crate::extensions::Done<Vec<String>>) {
-        done(Err(NO_EXTENSIONS.to_owned()))
+        done(Err(malakt_words::tell(NO_EXTENSIONS).to_owned()))
     }
 
     fn add(&self, _: &std::path::Path, done: crate::extensions::Done<String>) {
-        done(Err(NO_EXTENSIONS.to_owned()))
+        done(Err(malakt_words::tell(NO_EXTENSIONS).to_owned()))
     }
 
     fn remove(&self, _: &str, done: crate::extensions::Done<()>) {
-        done(Err(NO_EXTENSIONS.to_owned()))
+        done(Err(malakt_words::tell(NO_EXTENSIONS).to_owned()))
     }
 }
 
 #[cfg(not(windows))]
-const NO_EXTENSIONS: &str = "この OS のブラウザは拡張機能を読み込めません";
+const NO_EXTENSIONS: &str = malakt_words::mark!("この OS のブラウザは拡張機能を読み込めません");
 
 #[cfg(test)]
 mod tests {

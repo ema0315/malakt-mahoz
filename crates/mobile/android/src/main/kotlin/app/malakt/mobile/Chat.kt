@@ -110,11 +110,11 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
     Column(Modifier.fillMaxSize().background(glass(C.background)).testTag("bot-page")) {
         when (talk.page) {
             "settings" -> {
-                SideBar("AI の設定") { talk.page = "" }
+                SideBar(tr("AI の設定")) { talk.page = "" }
                 SettingsPanel(m, "Ai", talk.seat, Modifier.weight(1f))
             }
             "runs" -> {
-                SideBar("AI の実行履歴") { talk.page = "" }
+                SideBar(tr("AI の実行履歴")) { talk.page = "" }
                 Runs(m, Modifier.weight(1f))
             }
             else -> {
@@ -134,7 +134,7 @@ private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composa
     val time = Look.span(200)
     BackHandler(open, close)
     AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = "閉じる", run = close))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = tr("閉じる"), run = close))
     }
     AnimatedVisibility(
         open, Modifier.matchParentSize(),
@@ -158,7 +158,7 @@ private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONOb
     val close = { talk.branch = null }
     BackHandler(open, close)
     AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = "閉じる", run = close))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = tr("閉じる"), run = close))
     }
     AnimatedVisibility(
         open, Modifier.matchParentSize(),
@@ -170,8 +170,8 @@ private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONOb
             Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
                 Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
                     Icon("messages-square", size = rem(1))
-                    Txt("スレッド", Modifier.weight(1f), lines = 1)
-                    Orb("x", "閉じる", tag = "thread-close", run = close)
+                    Txt(tr("スレッド"), Modifier.weight(1f), lines = 1)
+                    Orb("x", tr("閉じる"), tag = "thread-close", run = close)
                 }
                 val root = thread.form?.text("root").orEmpty()
                 if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
@@ -192,16 +192,16 @@ private fun Mark(m: Mobile, talk: Talk, row: JSONObject, modifier: Modifier) {
     val kept = row.optJSONObject("thread")
     if (kept == null && !busy) return
     Row(
-        modifier.press("thread:${of.at}", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = of }.height(u(28)).padding(horizontal = s(1.5f)),
+        modifier.press("thread:${of.at}", tr("スレッドを開く"), active = C.pressed, corner = Round.md) { talk.branch = of }.height(u(28)).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         m.bot(talk.bot)?.let { Face(it, u(20), busy = busy) }
         if (kept != null) Txt(kept.text("text"), color = C.primary, lines = 1)
-        if (busy) Shimmer("考え中") else if (kept?.optBoolean("failed") == true) {
+        if (busy) Shimmer(tr("考え中")) else if (kept?.optBoolean("failed") == true) {
             Icon("circle-alert", size = s(3.5f), tint = C.danger)
-            Txt("エラー", size = Size.XS, color = C.danger, lines = 1)
+            Txt(tr("エラー"), size = Size.XS, color = C.danger, lines = 1)
         } else {
-            Quiet("最終返信", lines = 1)
+            Quiet(tr("最終返信"), lines = 1)
             Txt(kept?.text("time").orEmpty(), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
         }
     }
@@ -212,9 +212,9 @@ private fun SideBar(title: String, back: () -> Unit) = Row(
     Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)),
     Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
 ) {
-    Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = "チャットに戻る", run = back)
+    Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("チャットに戻る"), run = back)
     Txt(title, Modifier.weight(1f).padding(start = s(1)), lines = 1)
-    Orb("x", "閉じる", tag = "side-close", run = back)
+    Orb("x", tr("閉じる"), tag = "side-close", run = back)
 }
 
 @Composable
@@ -225,7 +225,7 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
     val warned = m.base.obj("jobs").optBoolean("auto")
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press("bot-pill", "bot を選ぶ", base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
+        Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
             .height(ORB).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
@@ -233,16 +233,16 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
         Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
     }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(4)), Alignment.CenterVertically) {
-        Orb("history", "会話の一覧", run = list)
+        Orb("history", tr("会話の一覧"), run = list)
         Push()
-        if (warned) Orb("zap", "オート実行", C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
-        Orb("message-square-plus", "新しいチャット") { m.startChat(talk.bot) }
-        Orb("ellipsis", "メニュー", tag = "chat-menu", place = { at ->
+        if (warned) Orb("zap", tr("オート実行"), C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
+        Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
+        Orb("ellipsis", tr("メニュー"), tag = "chat-menu", place = { at ->
             layers.menu(at, listOf(
-                Choice("設定", "settings") { talk.page = "settings" },
-                Choice("シェルを開く", "terminal") { window.go(Place("terminal")) },
-                Choice("新しいタブで開く", "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
-                Choice("AI の実行履歴", "list-todo") { talk.page = "runs" },
+                Choice(tr("設定"), "settings") { talk.page = "settings" },
+                Choice(tr("シェルを開く"), "terminal") { window.go(Place("terminal")) },
+                Choice(tr("新しいタブで開く"), "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
+                Choice(tr("AI の実行履歴"), "list-todo") { talk.page = "runs" },
             ), Corner.TopRight)
         })
     }
@@ -254,13 +254,13 @@ private fun Mobile.botMenu(window: Window, bot: JSONObject): List<Choice> = shel
     }
 } + listOf(
     Choice(kind = "line"),
-    Choice("bot を追加", "plus") {
+    Choice(tr("bot を追加"), "plus") {
         act("new_bot") {
             naming = it.text("id")
             window.go(Place("bot", it.text("id")))
         }
     },
-    Choice("bot を編集", "square-pen") { settings("AiBots", bot.text("id")) },
+    Choice(tr("bot を編集"), "square-pen") { settings("AiBots", bot.text("id")) },
 )
 
 @Composable
@@ -275,8 +275,8 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
     val talk = own?.let { m.talk(it, window) }
     Column(Modifier.fillMaxSize().clearOfKeys().testTag("chats")) {
         Line(Modifier.padding(horizontal = s(2)).padding(top = s(2)), s(1)) {
-            Finder(find, { find = it }, "会話を検索", Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.secondary))
-            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "bot を追加") {
+            Finder(find, { find = it }, tr("会話を検索"), Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.secondary))
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("bot を追加")) {
                 close()
                 m.act("new_bot") {
                     m.naming = it.text("id")
@@ -322,7 +322,7 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
                         }
                         if (row.text("preview").isNotEmpty()) Quiet(row.text("preview"), lines = 1)
                     }
-                    Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "会話を消す", tag = "chat-delete:$id", enabled = !busy) { m.deleteChat(row) }
+                    Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("会話を消す"), tag = "chat-delete:$id", enabled = !busy) { m.deleteChat(row) }
                 }
             }
             foot()
@@ -335,7 +335,7 @@ private fun Runs(m: Mobile, modifier: Modifier) {
     val rows = view(m, screen("runs"))?.rows("rows") ?: return
     val scroll = rememberLazyListState()
     LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll), scroll, PaddingValues(s(2)), verticalArrangement = Arrangement.spacedBy(s(1))) {
-        if (rows.isEmpty()) item { Txt("実行はまだありません", Modifier.fillMaxWidth().padding(top = s(10)), color = C.mutedText, align = androidx.compose.ui.text.style.TextAlign.Center) }
+        if (rows.isEmpty()) item { Txt(tr("実行はまだありません"), Modifier.fillMaxWidth().padding(top = s(10)), color = C.mutedText, align = androidx.compose.ui.text.style.TextAlign.Center) }
         items(rows, key = { it.text("id") }) { row -> Column(Modifier.fillMaxWidth()) { Run(m, row, false) } }
         foot()
     }
@@ -377,7 +377,7 @@ private fun Tray(m: Mobile, talk: Talk, bot: JSONObject) {
     val running = if (!main) emptyList() else if (m.mirrored) far?.rows("autos").orEmpty() else m.autos.values.toList()
     val failed = if (main) view(m, screen("runs"))?.rows("rows").orEmpty().filter { it.optBoolean("failed") && !it.optBoolean("seen") }.take(3) else emptyList()
     val apart = far?.rows("apart")?.filter { it.text("bot") == own }
-        ?: m.talks.values.filter { it.thread != null && it.running && it.bot == own }.map { json("chat" to it.id, "title" to "並列: ${it.sent.lineSequence().first()}") }
+        ?: m.talks.values.filter { it.thread != null && it.running && it.bot == own }.map { json("chat" to it.id, "title" to tr("並列: {text}", "text" to it.sent.lineSequence().first())) }
     if (running.isEmpty() && failed.isEmpty() && apart.isEmpty()) return
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("tray"), Arrangement.spacedBy(s(1))) {
@@ -414,7 +414,7 @@ private fun Apart(m: Mobile, row: JSONObject, open: () -> Unit) {
                 if (done && failed) Txt(row.text("reason"), size = Size.XS, color = C.danger)
             }
         }
-        Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = if (done) "表示を消す" else "停止", tag = "apart-close:$chat") {
+        Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = if (done) tr("表示を消す") else tr("停止"), tag = "apart-close:$chat") {
             if (m.mirrored) m.run { m.send(native("let_go", "id" to chat)) }
             else m.talks.values.firstOrNull { it.id == chat && it.running }?.stop()
         }
@@ -438,16 +438,16 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
             if (small) Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
             else Quiet(row.text("time"), lines = 1)
         }
-        if (failed) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "もう一度実行", tag = "run-again:$id") { m.again(id) }
-        if (task.isNotEmpty()) Btn(icon = "list-todo", fill = Fill.Ghost, size = Big.XS, tip = "タスクを開く", tag = "run-task:$id") { m.window.task = task }
-        if (small) Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "表示を消す", tag = "run-close:$id") { m.forgive(id) }
+        if (failed) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = tr("もう一度実行"), tag = "run-again:$id") { m.again(id) }
+        if (task.isNotEmpty()) Btn(icon = "list-todo", fill = Fill.Ghost, size = Big.XS, tip = tr("タスクを開く"), tag = "run-task:$id") { m.window.task = task }
+        if (small) Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = tr("表示を消す"), tag = "run-close:$id") { m.forgive(id) }
     }
     if (open) Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("run-lines"), Arrangement.spacedBy(s(1))) {
         for (line in row.rows("lines")) Txt(line.text("text"), size = Size.XS, color = when (line.text("look")) { "danger" -> C.danger; "quiet" -> C.mutedText; else -> C.foreground })
         val detail = row.text("detail")
         if (detail.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
             Txt(detail, Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.muted).padding(s(2)), Size.XS, C.mutedText, mono = true)
-            Btn(icon = "copy", fill = Fill.Ghost, size = Big.XS, tip = "コピー", tag = "run-copy:$id") { m.copy(detail, "エラーをコピーしました。") }
+            Btn(icon = "copy", fill = Fill.Ghost, size = Big.XS, tip = tr("コピー"), tag = "run-copy:$id") { m.copy(detail, tr("エラーをコピーしました。")) }
         }
     }
 }
@@ -458,7 +458,7 @@ private fun Failed(text: String, close: () -> Unit) = Row(
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     Txt(text, Modifier.weight(1f), Size.XS, C.dangerText)
-    Box(Modifier.size(s(5)).press("fault-close", "閉じる", active = C.dangerPressed, corner = Round.md, run = close), contentAlignment = Alignment.Center) { Icon("x", size = s(3), tint = C.dangerText) }
+    Box(Modifier.size(s(5)).press("fault-close", tr("閉じる"), active = C.dangerPressed, corner = Round.md, run = close), contentAlignment = Alignment.Center) { Icon("x", size = s(3), tint = C.dangerText) }
 }
 
 @Composable
@@ -510,18 +510,18 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 else -> Writing(m, row.text("text"), theirs)
             }
         }
-        for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text, "files" to one.files), json("icon" to "clock", "text" to "送信待ち"), mine) }
+        for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text, "files" to one.files), json("icon" to "clock", "text" to tr("送信待ち")), mine) }
         talk.asker?.let { asker -> asker.asks?.let { asks -> item { PcAsk(asker, asks) } } }
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
                 Face(bot, u(24), busy = true)
-                Shimmer(if (talk.busy) "コマンドを実行中" else if (talk.writing.isNotEmpty()) "書いています" else "考え中")
+                Shimmer(if (talk.busy) tr("コマンドを実行中") else if (talk.writing.isNotEmpty()) tr("書いています") else tr("考え中"))
                 Elapsed(talk.since)
             }
         }
     }
     AnimatedVisibility(spot.away, Modifier.align(Alignment.BottomCenter).padding(bottom = s(3)), fadeIn(), fadeOut()) {
-        Orb("arrow-down", "一番下へ", fill = C.background, tag = "to-bottom") { m.scope.launch { spot.end() } }
+        Orb("arrow-down", tr("一番下へ"), fill = C.background, tag = "to-bottom") { m.scope.launch { spot.end() } }
     }
     }
 }
@@ -533,11 +533,11 @@ private fun Rewriting(talk: Talk, row: JSONObject) = Column(Modifier.fillMaxWidt
     val shape = RoundedCornerShape(CURVE)
     LaunchedEffect(Unit) { focus.requestFocus() }
     Box(Modifier.fillMaxWidth(.85f).clip(shape).background(C.background).border(1.dp, C.primary, shape).padding(horizontal = s(4), vertical = s(2))) {
-        Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = "発言", tag = "rewrite", focus = focus, most = Int.MAX_VALUE, bare = true)
+        Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = tr("発言"), tag = "rewrite", focus = focus, most = Int.MAX_VALUE, bare = true)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-        Orb("x", "取り消す", tag = "rewrite-cancel") { talk.editing = null }
-        Orb("check", "書き直す", fill = C.primary, line = null, tint = C.primaryText, enabled = text.isNotBlank(), tag = "rewrite-done") { talk.rewrite(talk.of(row), text) }
+        Orb("x", tr("取り消す", "edit"), tag = "rewrite-cancel") { talk.editing = null }
+        Orb("check", tr("書き直す"), fill = C.primary, line = null, tint = C.primaryText, enabled = text.isNotBlank(), tag = "rewrite-done") { talk.rewrite(talk.of(row), text) }
     }
 }
 
@@ -558,7 +558,7 @@ private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, 
 private fun Waiting(talk: Talk, row: JSONObject, wait: JSONObject) {
     Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
         if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
-            val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = talk.branchAt(wait.optInt("thread")) }
+            val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", tr("スレッドを開く"), active = C.pressed, corner = Round.md) { talk.branch = talk.branchAt(wait.optInt("thread")) }
             Row(open.weight(1f, fill = false).height(u(28)).padding(horizontal = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
                 Icon(wait.text("icon"), size = s(3.5f), tint = C.mutedText)
                 Quiet(wait.text("text"), Modifier.weight(1f, fill = false), lines = 1)
@@ -577,7 +577,7 @@ private fun Muted(text: String, modifier: Modifier = Modifier, mono: Boolean = f
     )
 }
 
-private fun Mobile.selectable(text: String) = layers.dialog("本文") {
+private fun Mobile.selectable(text: String) = layers.dialog(tr("本文")) {
     SelectionContainer(Modifier.fillMaxWidth().testTag("selectable")) { Txt(text) }
 }
 
@@ -597,7 +597,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                 wide.keep { bounds = it }.clip(shape).background(fill).then(line?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
                     .tap(tag = if (mine) "said-me" else "said-bot", hold = {
                         val add = react?.takeIf { m.writes }?.let { react ->
-                            Choice("リアクションを付ける", "face-slightly-smiling-plus") {
+                            Choice(tr("リアクションを付ける"), "face-slightly-smiling-plus") {
                                 layers.popup(bounds, Corner.Free) { layer ->
                                     ReactionPick(m) {
                                         layers.close(layer)
@@ -607,14 +607,14 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                             }
                         }
                         val edit = talk?.takeIf { mine && m.writes && row.has("at") && row.text("from").isEmpty() }?.let { talk ->
-                            Choice("編集", "pencil") { talk.editing = talk.of(row) }
+                            Choice(tr("編集"), "pencil") { talk.editing = talk.of(row) }
                         }
                         layers.menu(bounds, listOfNotNull(
                             add,
                             edit,
-                            talk?.takeIf { row.has("at") && it.thread == null }?.let { Choice("スレッド", "messages-square") { it.branch = it.of(row) } },
-                            Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
-                            Choice("一部を選択", "text-cursor") { m.selectable(body) },
+                            talk?.takeIf { row.has("at") && it.thread == null }?.let { Choice(tr("スレッド"), "messages-square") { it.branch = it.of(row) } },
+                            Choice(if (mine) tr("発言をコピー") else tr("回答をコピー"), "copy") { m.copy(body, tr("コピーしました")) },
+                            Choice(tr("一部を選択"), "text-cursor") { m.selectable(body) },
                         ), Corner.Free)
                     }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),
             ) {
@@ -624,7 +624,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                 }
             }
         }
-        if (row.optBoolean("edited")) Muted("（編集済み）", Modifier.align(Alignment.End))
+        if (row.optBoolean("edited")) Muted(tr("（編集済み）"), Modifier.align(Alignment.End))
         if (talk != null) row.optJSONObject("wait")?.let { Waiting(talk, row, it) }
         val chips = row.rows("reactions")
         if (chips.isNotEmpty()) CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
@@ -668,7 +668,7 @@ private fun ReactionPick(m: Mobile, pick: (String) -> Unit) {
                 repeat(7 - row.size) { Box(Modifier.weight(1f)) }
             }
         }
-        if (groups != null && groups.all { it.strings("rows").isEmpty() }) Quiet("見つかりません", Modifier.padding(s(2)), Size.SM)
+        if (groups != null && groups.all { it.strings("rows").isEmpty() }) Quiet(tr("見つかりません"), Modifier.padding(s(2)), Size.SM)
     }
 }
 
@@ -731,13 +731,13 @@ private fun PcAsk(talk: Talk, asks: JSONObject) = CompositionLocalProvider(Local
         Line {
             val pc = asks.text("pc")
             if (pc.isNotEmpty()) Icon("monitor", size = rem(.875f), tint = C.mutedText)
-            Txt(if (pc.isEmpty()) "実行の確認" else "$pc で実行", Modifier.weight(1f), lines = 1)
+            Txt(if (pc.isEmpty()) tr("実行の確認") else tr("{pc} で実行", "pc" to pc), Modifier.weight(1f), lines = 1)
         }
         Output(asks.text("text"))
         Wrap(Modifier.fillMaxWidth(), end = true) {
-            Btn("拒否", fill = Fill.Ghost, size = Big.S, tag = "pc-deny") { talk.decide("deny") }
-            Btn("このチャットでは常に許可", size = Big.S, tag = "pc-always") { talk.decide("always") }
-            Btn("許可", fill = Fill.Primary, size = Big.S, tag = "pc-allow") { talk.decide("allow") }
+            Btn(tr("拒否"), fill = Fill.Ghost, size = Big.S, tag = "pc-deny") { talk.decide("deny") }
+            Btn(tr("このチャットでは常に許可"), size = Big.S, tag = "pc-always") { talk.decide("always") }
+            Btn(tr("許可"), fill = Fill.Primary, size = Big.S, tag = "pc-allow") { talk.decide("allow") }
         }
     }
 }
@@ -748,17 +748,17 @@ private fun Blank(m: Mobile, talk: Talk, bot: JSONObject, modifier: Modifier) = 
 ) {
     val id = bot.text("id")
     Column(verticalArrangement = Arrangement.spacedBy(s(1)), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.tap(tag = "bot-face", label = "アイコン") { m.settings("AiBots", id) }) { Face(bot, u(56)) }
+        Box(Modifier.tap(tag = "bot-face", label = tr("アイコン")) { m.settings("AiBots", id) }) { Face(bot, u(56)) }
         Box(Modifier.press("bot-name", active = C.accent, corner = Round.md) { m.naming = id }.height(u(28)), contentAlignment = Alignment.Center) {
             Name(m, id, bot.text("name"), Modifier.widthIn(max = 240.dp)) { m.act("rename_bot", "id" to id, "text" to it) }
         }
     }
     val served = talk.served()
     if (!m.mirrored && served.config == null) when (served.kind) {
-        "plan" -> if (m.plan.waiting) Btn("ChatGPT で続ける", size = Big.S, tag = "service-setup", busy = true) {} else Plain("ChatGPT で続ける", "log-in", tag = "service-setup") { m.plan.signIn() }
-        "api" -> Plain("API キーを設定", "settings", tag = "service-setup") { talk.page = "settings" }
-        "local", "custom" -> Plain("サーバーを設定", "server", tag = "service-setup") { talk.page = "settings" }
-        else -> Plain("エージェントを設定", "settings", tag = "service-setup") { talk.page = "settings" }
+        "plan" -> if (m.plan.waiting) Btn(tr("ChatGPT で続ける"), size = Big.S, tag = "service-setup", busy = true) {} else Plain(tr("ChatGPT で続ける"), "log-in", tag = "service-setup") { m.plan.signIn() }
+        "api" -> Plain(tr("API キーを設定"), "settings", tag = "service-setup") { talk.page = "settings" }
+        "local", "custom" -> Plain(tr("サーバーを設定"), "server", tag = "service-setup") { talk.page = "settings" }
+        else -> Plain(tr("エージェントを設定"), "settings", tag = "service-setup") { talk.page = "settings" }
     }
 }
 
@@ -808,21 +808,21 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.Bottom) {
                     Box(Modifier.keep { plus = it }) {
-                        Orb("plus", "ファイルを添付", Color.Transparent, null) {
+                        Orb("plus", tr("ファイルを添付"), Color.Transparent, null) {
                             val copied = copiedPictures(context)
                             layers.menu(plus, listOfNotNull(
-                                Choice("写真", "image") { photos.launch(PickVisualMediaRequest(ImageOnly)) },
-                                Choice("ファイル", "paperclip") { files.launch(arrayOf("*/*")) },
-                                if (copied.isEmpty()) null else Choice("画像を貼り付け", "clipboard") { talk.attach(copied) },
+                                Choice(tr("写真"), "image") { photos.launch(PickVisualMediaRequest(ImageOnly)) },
+                                Choice(tr("ファイル"), "paperclip") { files.launch(arrayOf("*/*")) },
+                                if (copied.isEmpty()) null else Choice(tr("画像を貼り付け"), "clipboard") { talk.attach(copied) },
                             ), Corner.BottomLeft)
                         }
                     }
                     Box(Modifier.weight(1f).heightIn(min = ORB, max = 180.dp), contentAlignment = Alignment.CenterStart) {
-                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), "${bot.text("name")} に聞く", tag = "message", most = Int.MAX_VALUE, bare = true)
+                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
                     }
-                    if (talk.running && !ready) Orb("square", "停止", C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
-                    else if (off) Orb("refresh-cw-off", "オフライン", C.background, enabled = ready, tag = "送信") { m.nudge() }
-                    else Orb("arrow-up", "送信", C.primary, null, C.primaryText, ready) { talk.send(field.text) }
+                    if (talk.running && !ready) Orb("square", tr("停止"), C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
+                    else if (off) Orb("refresh-cw-off", tr("オフライン"), C.background, enabled = ready, tag = "送信") { m.nudge() }
+                    else Orb("arrow-up", tr("送信"), C.primary, null, C.primaryText, ready) { talk.send(field.text) }
                 }
             }
             if (!off) Pills(m, talk)
@@ -847,7 +847,7 @@ private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false
 private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(top = s(2.5f)), s(.5f)) {
     val served = talk.served()
     val layers = LocalLayers.current
-    Caret(served.name.ifEmpty { "サービス" }, "service", "サービス", mark = served.mark) { at ->
+    Caret(served.name.ifEmpty { tr("サービス") }, "service", tr("サービス"), mark = served.mark) { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
                 layers.close(layer)
@@ -856,7 +856,7 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
         }
     }
     served.config?.let { config ->
-        Caret(m.modelName(config, served.model), "model", "モデル", m.listed(config)?.busy ?: false) { at ->
+        Caret(m.modelName(config, served.model), "model", tr("モデル"), m.listed(config)?.busy ?: false) { at ->
             layers.popup(at, Corner.BottomLeft) { layer ->
                 ModelPick(m, config, served.model) { id ->
                     layers.close(layer)
@@ -885,7 +885,7 @@ fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", mark: Ba
 private fun Picker(find: String, change: (String) -> Unit, more: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.width(u(280)).rise(Rise.Mid, Round.md).panel(C.popover, C.border, Round.md)) {
         Line(Modifier.fillMaxWidth().bottomLine().padding(s(1)), s(1)) {
-            Finder(find, change, "検索", Modifier.weight(1f), "pick-search")
+            Finder(find, change, tr("検索"), Modifier.weight(1f), "pick-search")
             more()
         }
         val scroll = rememberScrollState()
@@ -895,7 +895,7 @@ private fun Picker(find: String, change: (String) -> Unit, more: @Composable Row
 @Composable
 private fun Finder(text: String, change: (String) -> Unit, tip: String, modifier: Modifier = Modifier, tag: String = tip) = Line(modifier.height(s(6)).padding(start = s(2)), s(1)) {
     Icon("search", size = s(3.5f), tint = C.mutedText)
-    Entry(text, change, Modifier.weight(1f), "検索", tip = tip, bare = true, clear = true, tag = tag)
+    Entry(text, change, Modifier.weight(1f), tr("検索"), tip = tip, bare = true, clear = true, tag = tag)
 }
 
 @Composable
@@ -912,8 +912,8 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
             Heading(family.name)
             for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = Badged.of(row)) { pick(row.text("id")) }
         }
-        if (rows.isEmpty()) Quiet("見つかりません", Modifier.padding(s(2)), Size.SM)
-        if (m.mirrored) PickRow("service:add", "サービスを追加", false) { pick("add") }
+        if (rows.isEmpty()) Quiet(tr("見つかりません"), Modifier.padding(s(2)), Size.SM)
+        if (m.mirrored) PickRow("service:add", tr("サービスを追加"), false) { pick("add") }
     }
 }
 
@@ -925,7 +925,7 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
     val rows = models.filter { word.isEmpty() || it.text("name").contains(word, true) || it.text("id").contains(word, true) }
     LaunchedEffect(config.endpoint) { m.listModels(config, false) }
     Picker(find, { find = it }, more = {
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", enabled = m.lists(config), busy = m.listed(config)?.busy ?: false) { m.listModels(config, true) }
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = tr("モデル一覧を更新"), enabled = m.lists(config), busy = m.listed(config)?.busy ?: false) { m.listModels(config, true) }
     }) {
         m.listed(config)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.padding(horizontal = s(3), vertical = s(2)), Size.XS, C.danger) }
         for ((group, list) in rows.groupBy { it.text("group") }) {
@@ -938,9 +938,9 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
         val list = m.listed(config)
         val empty = when {
             rows.isNotEmpty() -> ""
-            word.isNotEmpty() -> "見つかりません"
-            list?.busy == true -> "読み込み中"
-            list?.fault.isNullOrEmpty() -> "モデルはありません"
+            word.isNotEmpty() -> tr("見つかりません")
+            list?.busy == true -> tr("読み込み中")
+            list?.fault.isNullOrEmpty() -> tr("モデルはありません")
             else -> ""
         }
         if (empty.isNotEmpty()) Quiet(empty, Modifier.padding(s(2)), Size.SM)
@@ -963,11 +963,11 @@ fun ShellSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
 @Composable
 private fun ShellPick(m: Mobile, row: JSONObject, pick: (String) -> Unit) = Popover(Modifier.width(u(280)), corner = Round.md) {
     val value = row.text("value")
-    PickRow("shell:auto", "自動", value.isEmpty()) { pick("") }
+    PickRow("shell:auto", tr("自動"), value.isEmpty()) { pick("") }
     for (pc in m.remote.pcs) key(pc.text("id")) {
         PcShells(m, pc, row.text("shell").takeIf { pc.text("id") == row.text("pc") }, pick)
     }
-    PickRow("shell:off", "使わない", value == "off") { pick("off") }
+    PickRow("shell:off", tr("使わない"), value == "off") { pick("off") }
 }
 
 @Composable

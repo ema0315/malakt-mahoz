@@ -102,9 +102,9 @@ mod os {
             Native::Win32(hwnd) => win32::drag(hwnd, path),
             #[cfg(target_os = "macos")]
             Native::AppKit(view) => appkit::drag(view, path),
-            _ => Err(format!(
-                "この OS では {} をドラッグで渡せません",
-                path.display()
+            _ => Err(malakt_words::say!(
+                "この OS では {path} をドラッグで渡せません",
+                path = path.display()
             )),
         }
     }
@@ -115,7 +115,10 @@ mod os {
             Native::Win32(hwnd) => win32::text(hwnd, text),
             #[cfg(target_os = "macos")]
             Native::AppKit(view) => appkit::text(view, text),
-            _ => Err(format!("この OS では {text} をドラッグで渡せません")),
+            _ => Err(malakt_words::say!(
+                "この OS では {text} をドラッグで渡せません",
+                text
+            )),
         }
     }
 
@@ -178,7 +181,11 @@ mod os {
                 return Ok(());
             }
             let failed = |error: windows::core::Error| {
-                format!("{text} をドラッグで渡せませんでした: {}", error.message())
+                malakt_words::say!(
+                    "{text} をドラッグで渡せませんでした: {error}",
+                    text,
+                    error = error.message()
+                )
             };
             unsafe {
                 let data: IDataObject =
@@ -204,10 +211,10 @@ mod os {
                 return Ok(());
             }
             let failed = |error: windows::core::Error| {
-                format!(
-                    "{} をドラッグで渡せませんでした: {}",
-                    path.display(),
-                    error.message()
+                malakt_words::say!(
+                    "{path} をドラッグで渡せませんでした: {error}",
+                    path = path.display(),
+                    error = error.message()
                 )
             };
             unsafe {
@@ -272,13 +279,16 @@ mod os {
         const ICON: f64 = 32.;
 
         pub fn text(view: usize, text: &str) -> Result<(), String> {
-            let failed = |why: &str| format!("{text} をドラッグで渡せませんでした: {why}");
-            let mtm = MainThreadMarker::new().ok_or_else(|| failed("画面の処理の外です"))?;
+            let failed = |why: &str| {
+                malakt_words::say!("{text} をドラッグで渡せませんでした: {why}", text, why)
+            };
+            let mtm = MainThreadMarker::new()
+                .ok_or_else(|| failed(malakt_words::say!("画面の処理の外です")))?;
             let event = NSApplication::sharedApplication(mtm)
                 .currentEvent()
-                .ok_or_else(|| failed("マウスの操作が見つかりません"))?;
+                .ok_or_else(|| failed(malakt_words::say!("マウスの操作が見つかりません")))?;
             let url = NSURL::URLWithString(&NSString::from_str(text))
-                .ok_or_else(|| failed("URL として読めません"))?;
+                .ok_or_else(|| failed(malakt_words::say!("URL として読めません")))?;
             let view = unsafe { &*(view as *const NSView) };
             let item = NSDraggingItem::initWithPasteboardWriter(
                 NSDraggingItem::alloc(),
@@ -304,15 +314,21 @@ mod os {
         }
 
         pub fn drag(view: usize, path: &Path) -> Result<(), String> {
-            let failed =
-                |why: &str| format!("{} をドラッグで渡せませんでした: {why}", path.display());
-            let mtm = MainThreadMarker::new().ok_or_else(|| failed("画面の処理の外です"))?;
+            let failed = |why: &str| {
+                malakt_words::say!(
+                    "{path} をドラッグで渡せませんでした: {why}",
+                    path = path.display(),
+                    why
+                )
+            };
+            let mtm = MainThreadMarker::new()
+                .ok_or_else(|| failed(malakt_words::say!("画面の処理の外です")))?;
             let event = NSApplication::sharedApplication(mtm)
                 .currentEvent()
-                .ok_or_else(|| failed("マウスの操作が見つかりません"))?;
+                .ok_or_else(|| failed(malakt_words::say!("マウスの操作が見つかりません")))?;
             let text = path
                 .to_str()
-                .ok_or_else(|| failed("パスを文字にできません"))?;
+                .ok_or_else(|| failed(malakt_words::say!("パスを文字にできません")))?;
             let text = NSString::from_str(text);
             let view = unsafe { &*(view as *const NSView) };
             let url = NSURL::fileURLWithPath(&text);

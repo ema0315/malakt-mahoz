@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::catch::{CatchPatch, CatchRule, DEFAULT_PROMPT};
 use malakt_core::Store;
+use malakt_words::say;
 
 use super::{col, delete_button, fold_mark, name_input, name_label, newer, px, row, AiSettings};
 use crate::catch::{Cmd, State};
@@ -61,9 +62,9 @@ impl CatchInputs {
     pub fn new(window: &mut Window, cx: &mut Context<AiSettings>) -> Self {
         CatchInputs {
             name: cx.new(|cx| InputState::new(window, cx)),
-            app: cx.new(|cx| InputState::new(window, cx).placeholder("すべて")),
-            text: cx.new(|cx| InputState::new(window, cx).placeholder("すべて")),
-            skip: cx.new(|cx| InputState::new(window, cx).placeholder("なし")),
+            app: cx.new(|cx| InputState::new(window, cx).placeholder(say!("すべて"))),
+            text: cx.new(|cx| InputState::new(window, cx).placeholder(say!("すべて"))),
+            skip: cx.new(|cx| InputState::new(window, cx).placeholder(say!("なし"))),
             prompt: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
@@ -411,14 +412,14 @@ impl AiSettings {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("外部通知のルールを読めませんでした: {error}"))
+                    .child(say!("外部通知のルールを読めませんでした: {error}", error))
                     .into_any_element();
             }
         };
         let add = feel::gloss(
             button("catch-add")
                 .icon(app_icon("plus"))
-                .tooltip("ルールを追加")
+                .tooltip(say!("ルールを追加"))
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -461,14 +462,14 @@ impl AiSettings {
             name_input(
                 &self.catch_inputs.name,
                 "catch-name",
-                "ルールの名前",
+                say!("ルールの名前"),
                 &theme,
             )
         } else {
             name_label(r.name.clone(), r.enabled, theme.muted_foreground)
         };
         let from: SharedString = if r.app.is_empty() {
-            "すべての通知元".into()
+            say!("すべての通知元").into()
         } else {
             r.app.clone().into()
         };
@@ -513,14 +514,18 @@ impl AiSettings {
         let state = button(("catch-state", ix))
             .ghost()
             .xsmall()
-            .label(if enabled { "有効" } else { "停止" })
+            .label(if enabled {
+                say!("有効")
+            } else {
+                say!("停止"; "state")
+            })
             .when(!enabled, |b| b.text_color(theme.muted_foreground))
             .dropdown_caret(true)
-            .tooltip("状態")
+            .tooltip(say!("状態"))
             .pop_menu({
                 let id = id.clone();
                 move |mut menu, _, _| {
-                    for (label, on) in [("有効", true), ("停止", false)] {
+                    for (label, on) in [(say!("有効"), true), (say!("停止"; "state"), false)] {
                         let (settings, id) = (settings.clone(), id.clone());
                         menu =
                             menu.item(PopupMenuItem::new(label).checked(on == enabled).on_click(
@@ -589,29 +594,41 @@ impl AiSettings {
             .pb_3()
             .pt_1()
             .child(field(
-                "通知元",
-                input(&self.catch_inputs.app, "catch-app", "通知元の正規表現"),
+                say!("通知元"),
+                input(
+                    &self.catch_inputs.app,
+                    "catch-app",
+                    say!("通知元の正規表現"),
+                ),
                 cx,
             ))
             .child(field(
-                "一致",
-                input(&self.catch_inputs.text, "catch-text", "一致の正規表現"),
+                say!("一致"),
+                input(
+                    &self.catch_inputs.text,
+                    "catch-text",
+                    say!("一致の正規表現"),
+                ),
                 cx,
             ))
             .child(field(
-                "除外",
-                input(&self.catch_inputs.skip, "catch-skip", "除外の正規表現"),
+                say!("除外"),
+                input(
+                    &self.catch_inputs.skip,
+                    "catch-skip",
+                    say!("除外の正規表現"),
+                ),
                 cx,
             ))
             .child(field(
-                "指示",
+                say!("指示"),
                 div()
                     .id("catch-prompt")
                     .flex_1()
                     .min_w_0()
                     .child(
                         Textarea::new(&self.catch_inputs.prompt)
-                            .aria_label("メイン bot への指示")
+                            .aria_label(say!("メイン bot への指示"))
                             .small()
                             .bg(theme.background),
                     )
@@ -649,7 +666,7 @@ impl AiSettings {
                 None => feel::gloss(
                     button(("catch-recent-add", ix))
                         .icon(app_icon("plus"))
-                        .tooltip("この通知元でルールを追加")
+                        .tooltip(say!("この通知元でルールを追加"))
                         .ghost()
                         .xsmall()
                         .opacity(0.)

@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -54,10 +55,10 @@ impl Provider {
 
     pub fn name(self) -> &'static str {
         match self {
-            Provider::Reminders => "リマインダー",
+            Provider::Reminders => say!("リマインダー"),
             Provider::Fastmail => "Fastmail",
             Provider::Nextcloud => "Nextcloud",
-            Provider::Other => "その他の CalDAV アカウント",
+            Provider::Other => say!("その他の CalDAV アカウント"),
             Provider::Notion => "Notion",
             Provider::Redmine => "Redmine",
             Provider::Backlog => "Backlog",
@@ -138,28 +139,28 @@ impl Provider {
         match self {
             Provider::Nextcloud => "cloud.example.com",
             Provider::Redmine if sync => "redmine.example.com",
-            Provider::Redmine => "redmine.example.com（省略可）",
+            Provider::Redmine => say!("redmine.example.com（省略可）"),
             Provider::Backlog if sync => "example.backlog.jp",
-            Provider::Backlog => "example.backlog.jp（省略可）",
+            Provider::Backlog => say!("example.backlog.jp（省略可）"),
             _ => "caldav.example.com",
         }
     }
 
     fn user_hint(self) -> &'static str {
         match self {
-            Provider::Fastmail => "メールアドレス",
-            _ => "必須",
+            Provider::Fastmail => say!("メールアドレス"),
+            _ => say!("必須"),
         }
     }
 
     fn password_hint(self) -> &'static str {
         match self {
-            Provider::Fastmail => "アプリパスワード",
-            Provider::Notion => "インテグレーションのシークレット（ntn_…）",
-            Provider::ClickUp => "個人用 API トークン（pk_…）",
-            Provider::Redmine => "個人設定の API アクセスキー",
-            Provider::Backlog => "個人設定の「API」で発行したキー",
-            _ => "必須",
+            Provider::Fastmail => say!("アプリパスワード"),
+            Provider::Notion => say!("インテグレーションのシークレット（ntn_…）"),
+            Provider::ClickUp => say!("個人用 API トークン（pk_…）"),
+            Provider::Redmine => say!("個人設定の API アクセスキー"),
+            Provider::Backlog => say!("個人設定の「API」で発行したキー"),
+            _ => say!("必須"),
         }
     }
 }
@@ -202,8 +203,8 @@ enum SlackKind {
 impl SlackKind {
     fn label(self) -> &'static str {
         match self {
-            SlackKind::Reminders => "リマインダー",
-            SlackKind::List => "Slack リスト",
+            SlackKind::Reminders => say!("リマインダー"),
+            SlackKind::List => say!("Slack リスト"),
         }
     }
 }
@@ -263,7 +264,7 @@ impl CalDavSettings {
         let url = cx.new(|cx| InputState::new(window, cx));
         let user = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("省略可"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(say!("省略可")));
         let list = cx
             .new(|cx| InputState::new(window, cx).placeholder("https://example.slack.com/lists/…"));
         let mut subs = vec![
@@ -318,7 +319,10 @@ impl CalDavSettings {
         match read {
             Ok(list) => list,
             Err(error) => {
-                eprintln!("CalDAV のアカウントを読めませんでした: {error}");
+                eprintln!(
+                    "{}",
+                    say!("CalDAV のアカウントを読めませんでした: {error}", error)
+                );
                 Vec::new()
             }
         }
@@ -331,7 +335,7 @@ impl CalDavSettings {
     pub fn add_title(&self) -> &'static str {
         match self.step.unwrap_or(self.shown) {
             Step::Form(p) | Step::Calendars(p) => p.name(),
-            Step::Pick => "連携を追加",
+            Step::Pick => say!("連携を追加"),
         }
     }
 
@@ -408,7 +412,7 @@ impl CalDavSettings {
                 Ok(()) => self.close_adding(cx),
                 Err(e) => {
                     self.add_error =
-                        Some(format!("リマインダーとの同期を始められませんでした。{e}").into());
+                        Some(say!("リマインダーとの同期を始められませんでした。{e}", e).into());
                     cx.notify();
                 }
             }
@@ -481,14 +485,14 @@ impl CalDavSettings {
         let required: &[(&str, &String)] = if slack_lists.is_some() {
             &[]
         } else if notion {
-            &[("トークン", &password)]
+            &[(say!("トークン"), &password)]
         } else if keyed {
-            &[("サーバー", &url), ("API キー", &password)]
+            &[(say!("サーバー"), &url), (say!("API キー"), &password)]
         } else {
             &[
-                ("サーバー", &url),
-                ("ユーザー名", &user),
-                ("パスワード", &password),
+                (say!("サーバー"), &url),
+                (say!("ユーザー名"), &user),
+                (say!("パスワード"), &password),
             ]
         };
         let missing: Vec<&str> = required
@@ -497,12 +501,18 @@ impl CalDavSettings {
             .map(|(name, _)| *name)
             .collect();
         if !missing.is_empty() {
-            self.add_error = Some(format!("{}を入れてください", missing.join("・")).into());
+            self.add_error = Some(
+                say!(
+                    "{missing}を入れてください",
+                    missing = missing.join(say!("・"; "list"))
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
         let Some(caldav) = cx.try_global::<CalDav>() else {
-            self.add_error = Some("この環境ではサーバーに接続できません".into());
+            self.add_error = Some(say!("この環境ではサーバーに接続できません").into());
             cx.notify();
             return;
         };
@@ -536,7 +546,7 @@ impl CalDavSettings {
                     .iter()
                     .any(|(a, _)| a.url == found.base && a.username == user);
                 if duplicate {
-                    this.add_error = Some("このアカウントは、もう追加しています".into());
+                    this.add_error = Some(say!("このアカウントは、もう追加しています").into());
                     cx.notify();
                     return;
                 }
@@ -559,7 +569,7 @@ impl CalDavSettings {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("取り込む".into()),
+            prompt: Some(say!("取り込む").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -587,7 +597,7 @@ impl CalDavSettings {
         }
         let pull = if let Some(source) = provider.source() {
             let Some(path) = self.file.clone() else {
-                self.add_error = Some("ファイルを選んでください".into());
+                self.add_error = Some(say!("ファイルを選んでください").into());
                 cx.notify();
                 return;
             };
@@ -605,7 +615,7 @@ impl CalDavSettings {
                 SlackKind::List => {
                     let list = self.list.read(cx).value().trim().to_owned();
                     if list.is_empty() {
-                        self.add_error = Some("Slack リストの URL を入れてください".into());
+                        self.add_error = Some(say!("Slack リストの URL を入れてください").into());
                         cx.notify();
                         return;
                     }
@@ -674,7 +684,7 @@ impl CalDavSettings {
             return;
         };
         let Some(caldav) = cx.try_global::<CalDav>() else {
-            self.add_error = Some("この環境ではサーバーに接続できません".into());
+            self.add_error = Some(say!("この環境ではサーバーに接続できません").into());
             self.pending = Some(pending);
             cx.notify();
             return;
@@ -701,7 +711,7 @@ impl CalDavSettings {
         let account = match added {
             Ok(a) => a,
             Err(e) => {
-                self.add_error = Some(format!("アカウントを保存できませんでした。{e}").into());
+                self.add_error = Some(say!("アカウントを保存できませんでした。{e}", e).into());
                 self.pending = Some(pending);
                 cx.notify();
                 return;
@@ -718,7 +728,12 @@ impl CalDavSettings {
                 .update(cx, |db, _| db.store.remove_caldav_account(&account.id));
             self.add_error = Some(match undone {
                 Ok(()) => e.into(),
-                Err(more) => format!("{e}（追加したアカウントも外せませんでした。{more}）").into(),
+                Err(more) => say!(
+                    "{e}（追加したアカウントも外せませんでした。{more}）",
+                    e,
+                    more
+                )
+                .into(),
             });
             self.pending = Some(pending);
             cx.notify();
@@ -738,7 +753,7 @@ impl CalDavSettings {
         });
         self.error = match linked {
             Ok(0) if found.calendars.is_empty() => {
-                Some("このアカウントには、タスクを入れられるカレンダーがありません".into())
+                Some(say!("このアカウントには、タスクを入れられるカレンダーがありません").into())
             }
             Ok(0) => None,
             Ok(_) => {
@@ -746,7 +761,7 @@ impl CalDavSettings {
                 self.syncer.update(cx, |s, cx| s.request(&id, true, cx));
                 None
             }
-            Err(e) => Some(format!("カレンダーをワークスペースにつなげませんでした。{e}").into()),
+            Err(e) => Some(say!("カレンダーをワークスペースにつなげませんでした。{e}", e).into()),
         };
         self.close_adding(cx);
     }
@@ -761,7 +776,7 @@ impl CalDavSettings {
     fn stop_reminders(&mut self, cx: &mut Context<Self>) {
         self.error = crate::reminders::set_enabled(false, cx)
             .err()
-            .map(|e| format!("リマインダーとの同期をやめられませんでした。{e}").into());
+            .map(|e| say!("リマインダーとの同期をやめられませんでした。{e}", e).into());
         cx.notify();
     }
 
@@ -793,7 +808,14 @@ impl CalDavSettings {
                 }
             }
             Err(e) => {
-                self.error = Some(format!("「{}」をつなげませんでした。{e}", calendar.name).into())
+                self.error = Some(
+                    say!(
+                        "「{name}」をつなげませんでした。{e}",
+                        name = calendar.name,
+                        e
+                    )
+                    .into(),
+                )
             }
         }
         cx.notify();
@@ -827,10 +849,10 @@ impl CalDavSettings {
                         });
                         this.error = saved
                             .err()
-                            .map(|e| format!("カレンダーの一覧を保存できませんでした。{e}").into());
+                            .map(|e| say!("カレンダーの一覧を保存できませんでした。{e}", e).into());
                     }
                     Err(e) => {
-                        this.error = Some(format!("カレンダーの一覧を読めませんでした。{e}").into())
+                        this.error = Some(say!("カレンダーの一覧を読めませんでした。{e}", e).into())
                     }
                 }
                 let id = account.id.clone();
@@ -850,14 +872,14 @@ impl CalDavSettings {
     pub fn remove_question(&self) -> (&'static str, String) {
         match &self.removing {
             Some(Removing::Account(_, label)) => (
-                "アカウントを外す",
-                format!("「{label}」を本当に外していいですか？"),
+                say!("アカウントを外す"),
+                say!("「{label}」を本当に外していいですか？", label),
             ),
             Some(Removing::Reminders) => (
-                "同期をやめる",
-                format!(
-                    "「{}」との同期を本当にやめていいですか？",
-                    Provider::Reminders.name()
+                say!("同期をやめる"),
+                say!(
+                    "「{name}」との同期を本当にやめていいですか？",
+                    name = Provider::Reminders.name()
                 ),
             ),
             None => ("", String::new()),
@@ -878,7 +900,7 @@ impl CalDavSettings {
             db.store.remove_caldav_account(account_id)
         });
         if let Err(e) = removed {
-            self.error = Some(format!("アカウントを外せませんでした。{e}").into());
+            self.error = Some(say!("アカウントを外せませんでした。{e}", e).into());
             cx.notify();
             return;
         }
@@ -923,11 +945,16 @@ impl CalDavSettings {
             let mut list = vec![
                 (
                     Target::None,
-                    "接続しない".to_owned(),
+                    say!("接続しない").to_owned(),
                     cal.workspace_id.is_none(),
                     true,
                 ),
-                (Target::New, "新しいワークスペース".to_owned(), false, true),
+                (
+                    Target::New,
+                    say!("新しいワークスペース").to_owned(),
+                    false,
+                    true,
+                ),
             ];
             for (w, name) in names {
                 let mine = cal.workspace_id.as_deref() == Some(w.id.as_str());
@@ -960,7 +987,7 @@ impl CalDavSettings {
                     .child(cal.name.clone())
                     .when(cal.read_only, |d| {
                         d.tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("読み取りのみ")
+                            gpui_kit::component::tooltip::Tooltip::new(say!("読み取りのみ"))
                                 .build(window, cx)
                         })
                     })
@@ -1029,11 +1056,11 @@ impl CalDavSettings {
             .max();
         let error = state.error.clone().filter(|_| !state.syncing);
         let said = if state.syncing {
-            Some("同期中…".to_owned())
+            Some(say!("同期中…").to_owned())
         } else if error.is_some() {
             None
         } else {
-            synced.map(|at| format!("{} に同期", view::format_datetime(at)))
+            synced.map(|at| say!("{at} に同期", at = view::format_datetime(at)))
         };
         let said = said.map(|text| {
             div()
@@ -1079,7 +1106,7 @@ impl CalDavSettings {
             }))
             .children(beside)
             .child(feel::gloss(
-                icon_button("caldav-sync", "refresh-cw", "今すぐ同期")
+                icon_button("caldav-sync", "refresh-cw", say!("今すぐ同期"))
                     .xsmall()
                     .disabled(state.syncing)
                     .on_click(cx.listener(move |this, _, _, cx| this.sync_now(&sync_account, cx))),
@@ -1089,7 +1116,7 @@ impl CalDavSettings {
                     .icon(app_icon("trash"))
                     .ghost()
                     .xsmall()
-                    .tooltip("アカウントを外す")
+                    .tooltip(say!("アカウントを外す"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ask_remove(Removing::Account(remove_id.clone(), label.clone()), cx)
                     })),
@@ -1123,7 +1150,7 @@ impl CalDavSettings {
                     .icon(app_icon("trash"))
                     .ghost()
                     .xsmall()
-                    .tooltip("同期をやめる")
+                    .tooltip(say!("同期をやめる"))
                     .on_click(
                         cx.listener(|this, _, _, cx| this.ask_remove(Removing::Reminders, cx)),
                     ),
@@ -1202,11 +1229,11 @@ impl CalDavSettings {
         let slack = self.shown == Step::Form(Provider::Slack);
         let label = move |on: bool| {
             if on {
-                "同期する"
+                say!("同期する")
             } else if slack {
-                "取り込む"
+                say!("取り込む")
             } else {
-                "ファイルから取り込む"
+                say!("ファイルから取り込む")
             }
         };
         row()
@@ -1217,7 +1244,7 @@ impl CalDavSettings {
                     .flex_none()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("方法"),
+                    .child(say!("方法")),
             )
             .child(
                 div().flex_1().min_w_0().child(
@@ -1274,10 +1301,10 @@ impl CalDavSettings {
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "ファイルを選ぶ".into())
+                .unwrap_or_else(|| say!("ファイルを選ぶ").into())
                 .into();
             fields = fields.child(line(
-                "ファイル",
+                say!("ファイル"),
                 feel::gloss(
                     button("intake-file")
                         .label(chosen)
@@ -1291,10 +1318,10 @@ impl CalDavSettings {
             ));
             if provider.source().is_some_and(Source::needs_base_url) {
                 fields = fields.child(line(
-                    "サーバー",
+                    say!("サーバー"),
                     Input::new(&self.url)
                         .id("intake-server")
-                        .aria_label("サーバー")
+                        .aria_label(say!("サーバー"))
                         .into_any_element(),
                 ));
             }
@@ -1302,7 +1329,7 @@ impl CalDavSettings {
             let kind = self.slack_kind;
             let v = view.clone();
             fields = fields.child(line(
-                "種類",
+                say!("種類"),
                 button("intake-slack-kind")
                     .label(kind.label())
                     .icon(app_icon("chevron-down"))
@@ -1331,10 +1358,10 @@ impl CalDavSettings {
             ));
             if kind == SlackKind::List {
                 fields = fields.child(line(
-                    "リスト",
+                    say!("リスト"),
                     Input::new(&self.list)
                         .id("intake-list")
-                        .aria_label("リスト")
+                        .aria_label(say!("リスト"))
                         .into_any_element(),
                 ));
             }
@@ -1345,11 +1372,11 @@ impl CalDavSettings {
             .as_deref()
             .and_then(|w| names.iter().find(|(ws, _)| ws.id == w))
             .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| "新しいワークスペース".into())
+            .unwrap_or_else(|| say!("新しいワークスペース").into())
             .into();
         let picked = self.import_to.clone();
         fields = fields.child(line(
-            "取り込む先",
+            say!("取り込む先"),
             button("intake-target")
                 .label(current)
                 .icon(app_icon("chevron-down"))
@@ -1358,7 +1385,7 @@ impl CalDavSettings {
                 .w_full()
                 .pop_menu(move |menu, _, _| {
                     let mut menu = menu;
-                    let choices = std::iter::once((None, "新しいワークスペース".to_owned()))
+                    let choices = std::iter::once((None, say!("新しいワークスペース").to_owned()))
                         .chain(names.iter().map(|(w, n)| (Some(w.id.clone()), n.clone())));
                     for (i, (target, name)) in choices.enumerate() {
                         if i == 1 {
@@ -1389,14 +1416,14 @@ impl CalDavSettings {
                     .justify_end()
                     .child(feel::gloss(
                         button("caldav-cancel")
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .ghost()
                             .disabled(self.connecting)
                             .on_click(cx.listener(|this, _, _, cx| this.close_adding(cx))),
                     ))
                     .child(feel::gloss(
                         button("intake-run")
-                            .label("取り込む")
+                            .label(say!("取り込む"))
                             .primary()
                             .loading(self.connecting)
                             .disabled(self.connecting)
@@ -1408,10 +1435,12 @@ impl CalDavSettings {
     fn add_calendars(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let what = match self.shown {
-            Step::Calendars(Provider::Notion) => "データベース",
-            Step::Calendars(Provider::ClickUp | Provider::Slack) => "リスト",
-            Step::Calendars(Provider::Redmine | Provider::Backlog) => "プロジェクト",
-            _ => "カレンダー",
+            Step::Calendars(Provider::Notion) => say!("データベース"; "several"),
+            Step::Calendars(Provider::ClickUp | Provider::Slack) => say!("リスト"; "several"),
+            Step::Calendars(Provider::Redmine | Provider::Backlog) => {
+                say!("プロジェクト"; "several")
+            }
+            _ => say!("カレンダー"; "several"),
         };
         let mut list = col().id("caldav-new-calendars").gap_1();
         if let Some(p) = &self.pending {
@@ -1447,7 +1476,7 @@ impl CalDavSettings {
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child(format!("タスクを入れられる{what}がありません")),
+                        .child(say!("タスクを入れられる{what}がありません", what)),
                 );
             }
         }
@@ -1456,7 +1485,7 @@ impl CalDavSettings {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(format!("同期する{what}")),
+                    .child(say!("同期する{what}", what)),
             )
             .child(
                 div()
@@ -1471,13 +1500,13 @@ impl CalDavSettings {
                     .justify_end()
                     .child(feel::gloss(
                         button("caldav-cancel")
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| this.close_adding(cx))),
                     ))
                     .child(feel::gloss(
                         button("caldav-finish")
-                            .label("追加")
+                            .label(say!("追加"))
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
                     )),
@@ -1515,28 +1544,28 @@ impl CalDavSettings {
                     .gap_2()
                     .when(provider.syncs(), |d| d.child(self.mode_line(cx)))
                     .when(slack, |d| {
-                        d.child(line("リスト", &self.list, "caldav-list"))
+                        d.child(line(say!("リスト"), &self.list, "caldav-list"))
                     })
                     .when(provider.server().is_none() && !token && !slack, |d| {
-                        d.child(line("サーバー", &self.url, "caldav-url"))
+                        d.child(line(say!("サーバー"), &self.url, "caldav-url"))
                     })
                     .when(!token && !key && !slack, |d| {
-                        d.child(line("ユーザー名", &self.user, "caldav-user"))
+                        d.child(line(say!("ユーザー名"), &self.user, "caldav-user"))
                     })
                     .when(!slack, |d| {
                         d.child(line(
                             if token {
-                                "トークン"
+                                say!("トークン")
                             } else if key {
-                                "API キー"
+                                say!("API キー")
                             } else {
-                                "パスワード"
+                                say!("パスワード")
                             },
                             &self.password,
                             "caldav-password",
                         ))
                     })
-                    .child(line("説明", &self.name, "caldav-name")),
+                    .child(line(say!("説明"), &self.name, "caldav-name")),
             )
             .child(
                 row()
@@ -1544,14 +1573,14 @@ impl CalDavSettings {
                     .justify_end()
                     .child(feel::gloss(
                         button("caldav-cancel")
-                            .label("キャンセル")
+                            .label(say!("キャンセル"))
                             .ghost()
                             .disabled(self.connecting)
                             .on_click(cx.listener(|this, _, _, cx| this.close_adding(cx))),
                     ))
                     .child(feel::gloss(
                         button("caldav-connect")
-                            .label("次へ")
+                            .label(say!("次へ"))
                             .primary()
                             .loading(self.connecting)
                             .disabled(self.connecting)
@@ -1589,7 +1618,7 @@ impl Render for CalDavSettings {
         list.child(
             row().child(feel::gloss(
                 button("caldav-add")
-                    .label("連携を追加")
+                    .label(say!("連携を追加"))
                     .icon(app_icon("plus"))
                     .outline()
                     .small()

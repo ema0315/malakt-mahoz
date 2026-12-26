@@ -27,7 +27,7 @@ extension Mobile {
             do {
                 let talk = talk(one.bot)
                 let served = talk.served()
-                guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+                guard let config = served.config else { throw Failure(tr("{name} の接続を設定してください", ["name": served.name])) }
                 _ = try await send(native("answer", ["comment": one.comment, "bot": one.bot, "values": talk.fields(served, config)]), target)
                 guard target == profile, !locked else { return }
                 try await load()

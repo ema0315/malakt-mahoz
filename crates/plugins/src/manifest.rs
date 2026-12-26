@@ -1,3 +1,4 @@
+use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -32,9 +33,9 @@ impl Permission {
 
     pub fn label(self) -> &'static str {
         match self {
-            Permission::Read => "タスク・ワークスペース・担当者・コメントを読む",
+            Permission::Read => say!("タスク・ワークスペース・担当者・コメントを読む"),
             Permission::Write => {
-                "タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する"
+                say!("タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する")
             }
         }
     }
@@ -110,21 +111,25 @@ impl Setting {
             (SettingKind::Text, Value::String(text)) if text.chars().count() <= MAX_TEXT_CHARS => {
                 Ok(())
             }
-            (SettingKind::Text, Value::String(_)) => Err(format!(
-                "設定「{}」は {MAX_TEXT_CHARS} 文字までにしてください",
-                self.title
+            (SettingKind::Text, Value::String(_)) => Err(say!(
+                "設定「{title}」は {MAX_TEXT_CHARS} 文字までにしてください",
+                title = self.title,
+                MAX_TEXT_CHARS
             )),
-            (SettingKind::Text, _) => Err(format!("設定「{}」は文字にしてください", self.title)),
+            (SettingKind::Text, _) => Err(say!(
+                "設定「{title}」は文字にしてください",
+                title = self.title
+            )),
             (SettingKind::Toggle, Value::Bool(_)) => Ok(()),
-            (SettingKind::Toggle, _) => Err(format!(
-                "設定「{}」は true か false にしてください",
-                self.title
+            (SettingKind::Toggle, _) => Err(say!(
+                "設定「{title}」は true か false にしてください",
+                title = self.title
             )),
             (SettingKind::Select, Value::String(text)) if self.options.contains(text) => Ok(()),
-            (SettingKind::Select, _) => Err(format!(
-                "設定「{}」は {} のどれかにしてください",
-                self.title,
-                self.options.join("・")
+            (SettingKind::Select, _) => Err(say!(
+                "設定「{title}」は {options} のどれかにしてください",
+                title = self.title,
+                options = self.options.join(say!("・"; "list"))
             )),
         }
     }
@@ -250,19 +255,24 @@ impl Manifest {
         manifest.permissions.dedup();
         let mut problems = Vec::new();
         if !is_id(&manifest.id) {
-            problems.push(format!(
-                "id「{}」は英小文字・数字・- の {MAX_ID_CHARS} 文字までにしてください",
-                manifest.id
+            problems.push(say!(
+                "id「{id}」は英小文字・数字・- の {MAX_ID_CHARS} 文字までにしてください",
+                id = manifest.id,
+                MAX_ID_CHARS
             ));
         }
         let name = manifest.name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-            problems.push(format!("name は 1〜{MAX_NAME_CHARS} 文字にしてください"));
+            problems.push(say!(
+                "name は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                MAX_NAME_CHARS
+            ));
         }
         if manifest.api != API_VERSION {
-            problems.push(format!(
-                "api {} には対応していません（このアプリは {API_VERSION}）",
-                manifest.api
+            problems.push(say!(
+                "api {api} には対応していません（このアプリは {API_VERSION}）",
+                api = manifest.api,
+                API_VERSION
             ));
         }
         let wasm = std::path::Path::new(&manifest.wasm);
@@ -271,26 +281,30 @@ impl Manifest {
                 .components()
                 .any(|c| !matches!(c, std::path::Component::Normal(_)))
         {
-            problems.push(format!(
-                "wasm「{}」は、plugin.toml のフォルダーの中のファイルにしてください",
-                manifest.wasm
+            problems.push(say!(
+                "wasm「{wasm}」は、plugin.toml のフォルダーの中のファイルにしてください",
+                wasm = manifest.wasm
             ));
         }
         let mut seen = std::collections::HashSet::new();
         for command in &manifest.commands {
             if !is_id(&command.id) {
-                problems.push(format!(
-                    "コマンドの id「{}」は英小文字・数字・- にしてください",
-                    command.id
+                problems.push(say!(
+                    "コマンドの id「{id}」は英小文字・数字・- にしてください",
+                    id = command.id
                 ));
             } else if !seen.insert(command.id.as_str()) {
-                problems.push(format!("コマンドの id「{}」が 2 つあります", command.id));
+                problems.push(say!(
+                    "コマンドの id「{id}」が 2 つあります",
+                    id = command.id
+                ));
             }
             let title = command.title.trim();
             if title.is_empty() || title.chars().count() > MAX_NAME_CHARS {
-                problems.push(format!(
-                    "コマンド「{}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください",
-                    command.id
+                problems.push(say!(
+                    "コマンド「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                    id = command.id,
+                    MAX_NAME_CHARS
                 ));
             }
         }
@@ -303,7 +317,7 @@ impl Manifest {
                 || !manifest.settings.is_empty()
                 || manifest.wasm != DEFAULT_WASM
             {
-                problems.push("スタイルと音のプラグインには実行機能を追加できません".into());
+                problems.push(say!("スタイルと音のプラグインには実行機能を追加できません").into());
             }
             for (items, sound) in [(&manifest.styles, false), (&manifest.sounds, true)] {
                 let mut ids = std::collections::HashSet::new();
@@ -316,7 +330,7 @@ impl Manifest {
                         || item.file.contains(['/', '\\', ':'])
                         || matches!(item.file.as_str(), "." | "..")
                     {
-                        problems.push(format!("素材の指定を確認してください: {}", item.id));
+                        problems.push(say!("素材の指定を確認してください: {id}", id = item.id));
                     }
                 }
             }
@@ -325,7 +339,7 @@ impl Manifest {
         if problems.is_empty() {
             Ok(manifest)
         } else {
-            Err(problems.join("。"))
+            Err(problems.join(say!("。")))
         }
     }
 
@@ -334,21 +348,26 @@ impl Manifest {
             let mut seen = std::collections::HashSet::new();
             for (id, title) in list {
                 if !is_id(id) {
-                    problems.push(format!(
-                        "{what}の id「{id}」は英小文字・数字・- にしてください"
+                    problems.push(say!(
+                        "{what}の id「{id}」は英小文字・数字・- にしてください",
+                        what,
+                        id
                     ));
                 } else if !seen.insert(id) {
-                    problems.push(format!("{what}の id「{id}」が 2 つあります"));
+                    problems.push(say!("{what}の id「{id}」が 2 つあります", what, id));
                 }
                 if !titled(title) {
-                    problems.push(format!(
-                        "{what}「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください"
+                    problems.push(say!(
+                        "{what}「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                        what,
+                        id,
+                        MAX_NAME_CHARS
                     ));
                 }
             }
         };
         ids(
-            "設定",
+            say!("設定"; "plugin"),
             self.settings
                 .iter()
                 .map(|s| (s.id.as_str(), s.title.as_str()))
@@ -356,7 +375,7 @@ impl Manifest {
             problems,
         );
         ids(
-            "欄",
+            say!("欄"; "plugin"),
             self.fields
                 .iter()
                 .map(|f| (f.id.as_str(), f.title.as_str()))
@@ -364,7 +383,7 @@ impl Manifest {
             problems,
         );
         ids(
-            "列",
+            say!("列"; "plugin"),
             self.columns
                 .iter()
                 .map(|c| (c.id.as_str(), c.title.as_str()))
@@ -376,25 +395,27 @@ impl Manifest {
                 SettingKind::Select => {
                     let mut seen = std::collections::HashSet::new();
                     if setting.options.is_empty() {
-                        problems.push(format!("設定「{}」の options がありません", setting.id));
+                        problems.push(say!("設定「{id}」の options がありません", id = setting.id));
                     }
                     for option in &setting.options {
                         if option.trim().is_empty() || option.chars().count() > MAX_NAME_CHARS {
-                            problems.push(format!(
-                                "設定「{}」の options は 1〜{MAX_NAME_CHARS} 文字にしてください",
-                                setting.id
+                            problems.push(say!(
+                                "設定「{id}」の options は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                                id = setting.id,
+                                MAX_NAME_CHARS
                             ));
                         } else if !seen.insert(option) {
-                            problems.push(format!(
-                                "設定「{}」の options に「{option}」が 2 つあります",
-                                setting.id
+                            problems.push(say!(
+                                "設定「{id}」の options に「{option}」が 2 つあります",
+                                id = setting.id,
+                                option
                             ));
                         }
                     }
                 }
-                _ if !setting.options.is_empty() => problems.push(format!(
-                    "設定「{}」の options は type = \"select\" のときだけ書けます",
-                    setting.id
+                _ if !setting.options.is_empty() => problems.push(say!(
+                    "設定「{id}」の options は type = \"select\" のときだけ書けます",
+                    id = setting.id
                 )),
                 _ => {}
             }
@@ -407,31 +428,23 @@ impl Manifest {
         let mut seen = std::collections::HashSet::new();
         for tool in &self.tools {
             if !is_tool(&tool.name) {
-                problems.push(format!(
-                    "ツールの name「{}」は英小文字で始め、英小文字・数字・_ にしてください（__ と、最後の _ は使えません）",
-                    tool.name
-                ));
+                problems.push(say!("ツールの name「{name}」は英小文字で始め、英小文字・数字・_ にしてください（__ と、最後の _ は使えません）", name = tool.name));
             } else if !seen.insert(tool.name.as_str()) {
-                problems.push(format!("ツールの name「{}」が 2 つあります", tool.name));
-            } else if tool_name(&self.id, &tool.name).len() > MAX_TOOL_NAME {
-                problems.push(format!(
-                    "ツール「{}」は、プラグインの id と合わせて {} 文字までにしてください（{}）",
-                    tool.name,
-                    MAX_TOOL_NAME - 2,
-                    tool_name(&self.id, &tool.name)
+                problems.push(say!(
+                    "ツールの name「{name}」が 2 つあります",
+                    name = tool.name
                 ));
+            } else if tool_name(&self.id, &tool.name).len() > MAX_TOOL_NAME {
+                problems.push(say!("ツール「{name}」は、プラグインの id と合わせて {max} 文字までにしてください（{full}）", name = tool.name, max = MAX_TOOL_NAME - 2, full = tool_name(&self.id, &tool.name)));
             }
             let description = tool.description.trim();
             if description.is_empty() || description.chars().count() > MAX_DESCRIPTION_CHARS {
-                problems.push(format!(
-                    "ツール「{}」の description は 1〜{MAX_DESCRIPTION_CHARS} 文字にしてください",
-                    tool.name
-                ));
+                problems.push(say!("ツール「{name}」の description は 1〜{MAX_DESCRIPTION_CHARS} 文字にしてください", name = tool.name, MAX_DESCRIPTION_CHARS));
             }
             if tool.input.get("type").and_then(Value::as_str) != Some("object") {
-                problems.push(format!(
-                    "ツール「{}」の input は type = \"object\" の JSON Schema にしてください",
-                    tool.name
+                problems.push(say!(
+                    "ツール「{name}」の input は type = \"object\" の JSON Schema にしてください",
+                    name = tool.name
                 ));
             }
         }

@@ -501,7 +501,7 @@ fun Toggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, 
 @Composable
 fun OnOff(on: Boolean, tip: String = "", tag: String = tip, enabled: Boolean = true, change: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-        Txt(if (on) "オン" else "オフ", color = if (on) ink() else C.mutedText, lines = 1)
+        Txt(if (on) tr("オン") else tr("オフ"), color = if (on) ink() else C.mutedText, lines = 1)
         Toggle(on, enabled = enabled, tip = tip, tag = tag, change = change)
     }
 
@@ -609,7 +609,7 @@ fun Field(
                 }
             },
         )
-        if (clear && field.text.isNotEmpty()) RemoveX("$tip を消す") { change(TextFieldValue("")) }
+        if (clear && field.text.isNotEmpty()) RemoveX(tr("{name} を消す", "name" to tip)) { change(TextFieldValue("")) }
         Spacer(Modifier.width(side))
     }
 }

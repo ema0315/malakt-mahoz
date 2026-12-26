@@ -1,0 +1,39 @@
+crates/app/src/ai.rs	\n\n[{} の中身]\n{content}
+crates/app/src/ai.rs	\nこのコメントは、あなたがこのタスクに書いたコメントのすぐあとに書かれましたが、あなたへの返事や指示とは限りません。あなたに向けたものでなければ、何もせず、コメントも書かずに {NOT_FOR_ME} とだけ答えてください。
+crates/app/src/ai.rs	{count} 件の作業を始めました。どの作業もまだ動いています。結果は終わったものから順に届きます。ユーザーから続きの発言が届いたので、先にそれを読んでください。
+crates/app/src/ai.rs	{label} に頼みました。まだ動いています。結果は終わったら届きます。ユーザーから続きの発言が届いたので、先にそれを読んでください。
+crates/app/src/ai.rs	{label} に頼んだ作業が失敗しました: {why}
+crates/app/src/ai.rs	{label} に頼んだ作業が終わりました。\n{text}
+crates/app/src/ai.rs	なし（強制終了）
+crates/app/src/ai.rs	アクセスでき
+crates/app/src/ai.rs	タスク「{}」のコメント（アプリが渡しました。ユーザーはチャットを見ていないことがあります）
+crates/app/src/ai.rs	タスクのコメントで、ユーザーがあなたに話しかけました（アプリが、そのコメントを添えて渡しています）。添えたコメントが、ユーザーからあなたへの指示です。添えたタスクの説明とコメントの流れも読んでください。聞き返さずに実行してください。終わったら、答えと結果を add_comment でこのタスク（task_id: {task}{reply}）にコメントしてください。チャットには、したことを 1 文で書いてください。
+crates/app/src/ai.rs	ユーザーが、前に送った発言「{}」を「{}」に書き直しました。
+crates/app/src/ai.rs	ユーザーが中止しました
+crates/app/src/ai.rs	ユーザーは、チャットを見ています。
+crates/app/src/ai.rs	今の場所: {}
+crates/app/src/ai.rs	取得でき
+crates/app/src/ai.rs	取得に失敗
+crates/app/src/ai.rs	取得失敗
+crates/app/src/ai.rs	文字列だけの表は JSON にできる
+crates/app/src/ai.rs	未確認
+crates/app/src/ai.rs	確認できな
+crates/app/src/ai.rs	確認できません
+crates/app/src/ai.rs	終了コード: {code}\n{}
+crates/app/src/ai.rs	終了コード: {code}\n{}\nsession_id: {session}
+crates/app/src/ai.rs	終了コード: {}\n{}
+crates/app/src/ai.rs	読み込めな
+crates/app/src/ai.rs	読み込めません
+crates/app/src/ai.rs	読めな
+crates/app/src/ai.rs	読めません
+crates/app/src/ai.rs	（長いので途中の {} 文字を省略）\n
+crates/app/src/ai/agents.rs	エージェントのモデルの一覧を読めませんでした: {error}
+crates/app/src/ai/mirror.rs	シェルの出力を別のウィンドウに送れる形にできませんでした: {error}
+crates/app/src/ai/mirror.rs	シェルの行を別のウィンドウに送れる形にできませんでした: {error}
+crates/app/src/ai/mirror.rs	会話の操作を、bot を動かしているウィンドウに送れませんでした
+crates/app/src/ai/mirror.rs	会話の項目「{name}」を別のウィンドウに送れる形にできませんでした: {error}
+crates/app/src/ai/mirror.rs	写しの作り方は登録してある
+crates/app/src/ai/mirror.rs	別のウィンドウのシェルの出力が、途中から届きました（{} 行目から。こちらは {end} 行目まで）
+crates/app/src/ai/mirror.rs	別のウィンドウのシェルの出力を読めませんでした: {error}
+crates/app/src/ai/reports.rs	*
+crates/app/src/ai_view.rs	ユーザーは、チャットだけのウィンドウを開いています。

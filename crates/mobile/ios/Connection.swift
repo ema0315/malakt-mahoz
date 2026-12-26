@@ -83,17 +83,17 @@ struct Connection: Equatable {
         ]
         var status = SecItemUpdate(query(name) as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound { status = SecItemAdd(query(name).merging(values) { _, next in next } as CFDictionary, nil) }
-        guard status == errSecSuccess else { throw Failure("保存できませんでした") }
+        guard status == errSecSuccess else { throw Failure(tr("保存できませんでした")) }
     }
 
-    func linkKey() throws -> String { try fetch("link", Failure("保存した PC の鍵を開けません。PC を追加し直してください")) ?? "" }
+    func linkKey() throws -> String { try fetch("link", Failure(tr("保存した PC の鍵を開けません。PC を追加し直してください"))) ?? "" }
 
     func keepLinkKey(_ secret: String) throws { try store("link", secret) }
 
     func read(_ name: String) throws -> Connection? {
         if let kept = opened[name] { return kept }
         if absent.contains(name) { return nil }
-        let failure = Failure("保存した接続を開けません。AI の設定で選び直してください")
+        let failure = Failure(tr("保存した接続を開けません。AI の設定で選び直してください"))
         guard let text = try fetch(name, failure) else {
             absent.insert(name)
             return nil
@@ -112,7 +112,7 @@ struct Connection: Equatable {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &found)
         if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let rows = found as? [[String: Any]] else { throw Failure("保存した接続を開けません。AI の設定で選び直してください") }
+        guard status == errSecSuccess, let rows = found as? [[String: Any]] else { throw Failure(tr("保存した接続を開けません。AI の設定で選び直してください")) }
         return rows.compactMap { $0[kSecAttrAccount as String] as? String }
     }
 
@@ -133,12 +133,12 @@ struct Connection: Equatable {
         return ["logins": logins, "plan": try plan(profile)?.token ?? "", "caldav": caldav, "certs": certs]
     }
 
-    func secret(_ name: String) throws -> String? { try fetch(name, Failure("保存したパスワードを開けません。証明書を追加し直してください")) }
+    func secret(_ name: String) throws -> String? { try fetch(name, Failure(tr("保存したパスワードを開けません。証明書を追加し直してください"))) }
 
     func keepSecret(_ name: String, _ text: String?) throws {
         if let text { return try store(name, text) }
         let status = SecItemDelete(query(name) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure("保存できませんでした") }
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(tr("保存できませんでした")) }
     }
 
     func option(_ profile: String, _ id: String, _ options: [Record]) throws -> Connection? {
@@ -149,7 +149,7 @@ struct Connection: Equatable {
 
     func choose(_ profile: String, _ options: [Record], _ next: Connection?) throws {
         try next?.validate()
-        if next?.plan == true, try plan(profile) == nil { throw Failure("ChatGPT アカウントでサインインしてください") }
+        if next?.plan == true, try plan(profile) == nil { throw Failure(tr("ChatGPT アカウントでサインインしてください")) }
         if let next, let old = try read(profile), old.selection(options) != next.selection(options) {
             try write("option.\(old.selection(options)).\(profile)", old)
         }
@@ -169,7 +169,7 @@ struct Connection: Equatable {
             try store(name, line(row))
         } else {
             let status = SecItemDelete(query(name) as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure("保存できませんでした") }
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(tr("保存できませんでした")) }
         }
         opened = [:]
         absent = []

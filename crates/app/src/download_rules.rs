@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -18,9 +19,9 @@ impl Rules {
     pub fn check(&self) -> Result<(), String> {
         if let Some(folder) = &self.folder {
             if !folder.is_absolute() {
-                return Err(format!(
-                    "保存先「{}」はフォルダの場所の全体で書いてください",
-                    folder.display()
+                return Err(say!(
+                    "保存先「{path}」はフォルダの場所の全体で書いてください",
+                    path = folder.display()
                 ));
             }
         }

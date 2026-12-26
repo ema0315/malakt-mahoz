@@ -15,6 +15,7 @@ use malakt_core::schedule::{
 use malakt_core::timing::{self, Basis, EndBasis, StartBasis};
 use malakt_core::view::Priority;
 use malakt_core::{alert, Person, Role, Status, Store, Task, Workspace};
+use malakt_words::say;
 
 use super::skills::workspace_tree;
 use super::{col, delete_button, fold_mark, name_input, newer, px, row, AiSettings, CONTROL_WIDTH};
@@ -30,7 +31,7 @@ fn take<T>(problems: &mut Vec<String>, what: &str, r: malakt_core::Result<T>) ->
     match r {
         Ok(v) => Some(v),
         Err(e) => {
-            problems.push(format!("{what}を読めませんでした: {e}"));
+            problems.push(say!("{what}を読めませんでした: {e}", what, e));
             None
         }
     }
@@ -116,12 +117,13 @@ impl TemplateInputs {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
                     .auto_grow(2, 8)
-                    .placeholder("ワークスペースの設定")
+                    .placeholder(say!("ワークスペースの設定"))
             }),
-            estimate: cx.new(|cx| InputState::new(window, cx).placeholder("1日3時間、90分、1.5h")),
-            url: cx.new(|cx| InputState::new(window, cx).placeholder("URL を追加")),
-            category: cx.new(|cx| InputState::new(window, cx).placeholder("ラベルを追加")),
-            subtask: cx.new(|cx| InputState::new(window, cx).placeholder("サブタスクを追加")),
+            estimate: cx
+                .new(|cx| InputState::new(window, cx).placeholder(say!("1日3時間、90分、1.5h"))),
+            url: cx.new(|cx| InputState::new(window, cx).placeholder(say!("URL を追加"))),
+            category: cx.new(|cx| InputState::new(window, cx).placeholder(say!("ラベルを追加"))),
+            subtask: cx.new(|cx| InputState::new(window, cx).placeholder(say!("サブタスクを追加"))),
         }
     }
 
@@ -400,7 +402,7 @@ impl AiSettings {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添付".into()),
+            prompt: Some(say!("添付"; "do").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else {
@@ -444,11 +446,16 @@ impl AiSettings {
                 self.try_write_schedules(cx, |s| s.add_schedule_upload(id, &upload))
             });
             if let Err(error) = result {
-                failed.push(format!("「{name}」: {error}"));
+                failed.push(say!("「{name}」: {error}", name, error));
             }
         }
-        self.schedules_error = (!failed.is_empty())
-            .then(|| format!("添付できませんでした。{}", failed.join("、")).into());
+        self.schedules_error = (!failed.is_empty()).then(|| {
+            say!(
+                "添付できませんでした。{list}",
+                list = failed.join(say!("、"))
+            )
+            .into()
+        });
         cx.notify();
     }
 
@@ -511,7 +518,7 @@ impl AiSettings {
             Reading::Value(e) => e.non_zero(),
             Reading::Unreadable => {
                 self.schedules_error =
-                    Some(format!("予想工数「{}」を読めませんでした", text.trim()).into());
+                    Some(say!("予想工数「{text}」を読めませんでした", text = text.trim()).into());
                 cx.notify();
                 return false;
             }
@@ -626,13 +633,13 @@ impl AiSettings {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("定時タスクを読めませんでした: {error}"))
+                    .child(say!("定時タスクを読めませんでした: {error}", error))
                     .into_any_element();
             }
         };
         let tree = workspace_tree(&workspaces);
         let shown: SharedString = match &scope {
-            None => "未所属".into(),
+            None => say!("未所属").into(),
             Some(id) => tree
                 .iter()
                 .find(|(w, _)| &w.id == id)
@@ -659,7 +666,7 @@ impl AiSettings {
             .pop_menu({
                 let scope = scope.clone();
                 move |mut menu, _, _| {
-                    let choices = std::iter::once((None, "未所属".to_owned(), 0)).chain(
+                    let choices = std::iter::once((None, say!("未所属").to_owned(), 0)).chain(
                         tree.iter()
                             .map(|(w, depth)| (Some(w.id.clone()), w.name.clone(), *depth)),
                     );
@@ -683,7 +690,7 @@ impl AiSettings {
         let add = feel::gloss(
             button("schedule-add")
                 .icon(app_icon("plus"))
-                .tooltip("定時タスクを追加")
+                .tooltip(say!("定時タスクを追加"))
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| this.add_schedule(window, cx))),
@@ -739,7 +746,7 @@ impl AiSettings {
             name_input(
                 &self.schedule_title,
                 "schedule-title",
-                "定時タスクのタイトル",
+                say!("定時タスクのタイトル"),
                 &theme,
             )
         } else {
@@ -796,14 +803,18 @@ impl AiSettings {
         let state = button(("schedule-state", ix))
             .ghost()
             .xsmall()
-            .label(if enabled { "有効" } else { "停止" })
+            .label(if enabled {
+                say!("有効")
+            } else {
+                say!("停止"; "state")
+            })
             .when(!enabled, |b| b.text_color(theme.muted_foreground))
             .dropdown_caret(true)
-            .tooltip("状態")
+            .tooltip(say!("状態"))
             .pop_menu({
                 let id = id.clone();
                 move |mut menu, _, _| {
-                    for (label, on) in [("有効", true), ("停止", false)] {
+                    for (label, on) in [(say!("有効"), true), (say!("停止"; "state"), false)] {
                         let settings = settings.clone();
                         let id = id.clone();
                         menu =
@@ -872,24 +883,37 @@ impl AiSettings {
         let store = &crate::db::shared(cx).read(cx).store;
         let workspace = s.workspace_id.as_deref();
         let mut problems: Vec<String> = Vec::new();
-        let workspaces: Vec<Workspace> =
-            take(&mut problems, "ワークスペース", store.workspaces()).unwrap_or_default();
-        let files = take(&mut problems, "添付", store.schedule_files(&s.id)).unwrap_or_default();
+        let workspaces: Vec<Workspace> = take(
+            &mut problems,
+            say!("ワークスペース"; "read"),
+            store.workspaces(),
+        )
+        .unwrap_or_default();
+        let files = take(
+            &mut problems,
+            say!("添付"; "read"),
+            store.schedule_files(&s.id),
+        )
+        .unwrap_or_default();
         let link_defaults: Vec<String> = match workspace {
             Some(w) => take(
                 &mut problems,
-                "ワークスペースの設定",
+                say!("ワークスペースの設定"; "read"),
                 store.task_defaults(w),
             )
             .map(|d| d.link_workspace_ids)
             .unwrap_or_default(),
             None => Vec::new(),
         };
-        let standard =
-            take(&mut problems, "通知の標準", store.due_alert_standard()).unwrap_or_default();
+        let standard = take(
+            &mut problems,
+            say!("通知の標準"),
+            store.due_alert_standard(),
+        )
+        .unwrap_or_default();
         let time_standard = take(
             &mut problems,
-            "所要時間の基準の標準",
+            say!("所要時間の基準の標準"),
             store.time_basis_standard(),
         )
         .unwrap_or_default();
@@ -903,8 +927,12 @@ impl AiSettings {
             assignee_id: None,
             query: None,
         };
-        let mut parents: Vec<Task> =
-            take(&mut problems, "タスク", store.tasks(scope, &filter)).unwrap_or_default();
+        let mut parents: Vec<Task> = take(
+            &mut problems,
+            say!("タスク"; "read"),
+            store.tasks(scope, &filter),
+        )
+        .unwrap_or_default();
         parents.truncate(MAX_PARENTS);
         let parent: Option<Task> = s.task.parent_id.as_deref().and_then(|p| store.task(p).ok());
         let t = s.task.clone();
@@ -930,7 +958,7 @@ impl AiSettings {
             .child(
                 div().flex().child(
                     button("schedule-rule")
-                        .accessibility_label(format!("いつ: {}", s.rule.label()))
+                        .accessibility_label(say!("いつ: {value}", value = s.rule.label()))
                         .outline()
                         .small()
                         .child(menu_face("repeat", s.rule.label().into(), cx))
@@ -947,7 +975,7 @@ impl AiSettings {
                         .text_color(theme.muted_foreground)
                         .child(repeat::next_label(&s.next_at))
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("次に作る日時")
+                            gpui_kit::component::tooltip::Tooltip::new(say!("次に作る日時"))
                                 .build(window, cx)
                         }),
                 )
@@ -979,7 +1007,7 @@ impl AiSettings {
                     .child(
                         remove_x(
                             ("schedule-url-remove", ix),
-                            "URL を外す",
+                            say!("URL を外す"),
                             move |_, _, cx| {
                                 let remove = remove.clone();
                                 let _ = settings.update(cx, |this, cx| {
@@ -1003,14 +1031,14 @@ impl AiSettings {
             div().w(px(220.)).max_w_full().child(
                 Input::new(&self.schedule_inputs.url)
                     .id("schedule-url-input")
-                    .aria_label("URL を追加")
+                    .aria_label(say!("URL を追加"))
                     .small()
                     .bg(theme.background),
             ),
         );
 
         let status = button("schedule-status")
-            .accessibility_label(format!("状態: {}", t.status.label()))
+            .accessibility_label(say!("状態: {value}", value = t.status.label()))
             .outline()
             .small()
             .child(menu_face(
@@ -1037,10 +1065,10 @@ impl AiSettings {
         let ws_priority = Priority::of(defaults.priority).label();
         let shown_priority: SharedString = match t.priority {
             Some(p) => Priority::of(p).label().into(),
-            None => format!("ワークスペースの設定（{ws_priority}）").into(),
+            None => say!("ワークスペースの設定（{value}）", value = ws_priority).into(),
         };
         let priority = button("schedule-priority")
-            .accessibility_label(format!("優先度: {shown_priority}"))
+            .accessibility_label(say!("優先度: {shown_priority}", shown_priority))
             .outline()
             .small()
             .child(menu_face("signal-high", shown_priority, cx))
@@ -1054,9 +1082,12 @@ impl AiSettings {
                     };
                     menu = menu
                         .item(
-                            PopupMenuItem::new(format!("ワークスペースの設定（{ws_priority}）"))
-                                .checked(s.task.priority.is_none())
-                                .on_click(set(None)),
+                            PopupMenuItem::new(say!(
+                                "ワークスペースの設定（{value}）",
+                                value = ws_priority
+                            ))
+                            .checked(s.task.priority.is_none())
+                            .on_click(set(None)),
                         )
                         .separator();
                     for p in [Priority::High, Priority::Mid, Priority::Low, Priority::None] {
@@ -1075,18 +1106,22 @@ impl AiSettings {
             ids.iter()
                 .filter_map(|pid| name_of(pid))
                 .collect::<Vec<_>>()
-                .join("、")
+                .join(say!("、"))
         };
         let chosen = names(&s.assignee_ids);
         let shown_people: SharedString = if !chosen.is_empty() {
             chosen.into()
         } else if defaults.assignee_ids.is_empty() {
-            "なし".into()
+            say!("なし").into()
         } else {
-            format!("ワークスペースの設定（{}）", names(&defaults.assignee_ids)).into()
+            say!(
+                "ワークスペースの設定（{value}）",
+                value = names(&defaults.assignee_ids)
+            )
+            .into()
         };
         let assignee_menu = button("schedule-assignees")
-            .accessibility_label(format!("担当: {shown_people}"))
+            .accessibility_label(say!("担当: {shown_people}", shown_people))
             .outline()
             .small()
             .child(menu_face("user", shown_people, cx))
@@ -1118,9 +1153,13 @@ impl AiSettings {
                 continue;
             };
             let roles = s.roles_of(pid).unwrap_or_default();
-            let code = roles.iter().map(Role::code).collect::<Vec<_>>().join("・");
+            let code = roles
+                .iter()
+                .map(Role::code)
+                .collect::<Vec<_>>()
+                .join(say!("・"));
             let role_menu = button(("schedule-roles", ix))
-                .accessibility_label(format!("{name} の役: {code}"))
+                .accessibility_label(say!("{name} の役: {code}", name, code))
                 .ghost()
                 .xsmall()
                 .child(menu_face("users", code.into(), cx))
@@ -1179,10 +1218,10 @@ impl AiSettings {
             };
             let shown: SharedString = match &own {
                 Some(values) => alert::summary(values, label).into(),
-                None => format!("標準（{}）", alert::summary(&base, label)).into(),
+                None => say!("標準（{value}）", value = alert::summary(&base, label)).into(),
             };
             button("schedule-alerts")
-                .accessibility_label(format!("通知: {shown}"))
+                .accessibility_label(say!("通知: {shown}", shown))
                 .outline()
                 .small()
                 .child(menu_face("bell", shown, cx))
@@ -1206,9 +1245,9 @@ impl AiSettings {
                         };
                         menu = menu
                             .item(
-                                PopupMenuItem::new(format!(
-                                    "標準に合わせる（{}）",
-                                    alert::summary(&base, label)
+                                PopupMenuItem::new(say!(
+                                    "標準に合わせる（{value}）",
+                                    value = alert::summary(&base, label)
                                 ))
                                 .checked(own.is_none())
                                 .on_click(set(None)),
@@ -1229,7 +1268,7 @@ impl AiSettings {
         });
 
         let percent = button("schedule-percent")
-            .accessibility_label(format!("進捗: {}%", t.percent))
+            .accessibility_label(say!("進捗: {value}%", value = t.percent))
             .outline()
             .small()
             .child(menu_face("gauge", format!("{}%", t.percent).into(), cx))
@@ -1254,7 +1293,7 @@ impl AiSettings {
             .w(CONTROL_WIDTH)
             .child(
                 Input::new(&self.schedule_inputs.estimate)
-                    .aria_label("予想工数")
+                    .aria_label(say!("予想工数"))
                     .small(),
             )
             .test_support();
@@ -1263,16 +1302,16 @@ impl AiSettings {
             .and_then(|w| timing::workspace_basis(&workspaces, w))
             .unwrap_or(time_standard);
         let inherited_text = if workspace.is_some() {
-            format!("ワークスペースの設定（{}）", inherited.label())
+            say!("ワークスペースの設定（{value}）", value = inherited.label())
         } else {
-            format!("標準（{}）", inherited.label())
+            say!("標準（{value}）", value = inherited.label())
         };
         let shown_basis: SharedString = match t.time_basis {
             Some(b) => b.label().into(),
             None => inherited_text.clone().into(),
         };
         let basis = button("schedule-time-basis")
-            .accessibility_label(format!("所要時間の基準: {shown_basis}"))
+            .accessibility_label(say!("所要時間の基準: {shown_basis}", shown_basis))
             .outline()
             .small()
             .child(menu_face("timer", shown_basis, cx))
@@ -1294,7 +1333,7 @@ impl AiSettings {
                             .checked(s.task.time_basis.is_none())
                             .on_click(set(None, None)),
                     );
-                    menu = menu.separator().label("開始");
+                    menu = menu.separator().label(say!("開始"));
                     for start in StartBasis::ALL {
                         menu = menu.item(
                             PopupMenuItem::new(start.label())
@@ -1302,7 +1341,7 @@ impl AiSettings {
                                 .on_click(set(Some(start), None)),
                         );
                     }
-                    menu = menu.separator().label("完了");
+                    menu = menu.separator().label(say!("完了"));
                     for end in EndBasis::ALL {
                         menu = menu.item(
                             PopupMenuItem::new(end.label())
@@ -1318,9 +1357,12 @@ impl AiSettings {
         match &t.categories {
             None => {
                 let text = if defaults.categories.is_empty() {
-                    "ワークスペースの設定（なし）".to_owned()
+                    say!("ワークスペースの設定（なし）").to_owned()
                 } else {
-                    format!("ワークスペースの設定（{}）", defaults.categories.join("、"))
+                    say!(
+                        "ワークスペースの設定（{list}）",
+                        list = defaults.categories.join(say!("、"))
+                    )
                 };
                 categories = categories.child(
                     div()
@@ -1350,7 +1392,7 @@ impl AiSettings {
                             .child(
                                 remove_x(
                                     ("schedule-cat-remove", ix),
-                                    format!("ラベル「{c}」を外す"),
+                                    say!("ラベル「{c}」を外す", c),
                                     move |_, _, cx| {
                                         let value = value.clone();
                                         let _ = settings.update(cx, |this, cx| {
@@ -1370,7 +1412,7 @@ impl AiSettings {
                 }
                 categories = categories.child(feel::gloss(
                     button("schedule-cat-reset")
-                        .label("ワークスペースの設定に戻す")
+                        .label(say!("ワークスペースの設定に戻す"))
                         .ghost()
                         .xsmall()
                         .on_click(cx.listener({
@@ -1386,19 +1428,19 @@ impl AiSettings {
             div().w(px(168.)).child(
                 Input::new(&self.schedule_inputs.category)
                     .id("schedule-category-input")
-                    .aria_label("ラベルを追加")
+                    .aria_label(say!("ラベルを追加"))
                     .small()
                     .bg(theme.background),
             ),
         );
 
         let shown_parent: SharedString = match (&t.parent_id, &parent) {
-            (None, _) => "なし".into(),
+            (None, _) => say!("なし").into(),
             (Some(_), Some(p)) => p.title.clone().into(),
-            (Some(_), None) => "（消したタスク）".into(),
+            (Some(_), None) => say!("（消したタスク）").into(),
         };
         let parent_menu = button("schedule-parent")
-            .accessibility_label(format!("親タスク: {shown_parent}"))
+            .accessibility_label(say!("親タスク: {shown_parent}", shown_parent))
             .outline()
             .small()
             .child(menu_face("list-tree", shown_parent, cx))
@@ -1406,7 +1448,7 @@ impl AiSettings {
                 let (settings, s) = (settings.clone(), s.clone());
                 move |mut menu, _, _| {
                     menu = menu.item(
-                        PopupMenuItem::new("なし")
+                        PopupMenuItem::new(say!("なし"))
                             .checked(s.task.parent_id.is_none())
                             .on_click(on_patch(settings.clone(), s.id.clone(), |s| {
                                 task_patch(s, |t| t.parent_id = None)
@@ -1438,27 +1480,34 @@ impl AiSettings {
         let ws_names = |ids: &[String]| {
             let list: Vec<String> = ids.iter().filter_map(|w| ws_name(w)).collect();
             if list.is_empty() {
-                "なし".to_owned()
+                say!("なし").to_owned()
             } else {
-                list.join("、")
+                list.join(say!("、"))
             }
         };
         let shown_links: SharedString = match &t.linked_workspace_ids {
             Some(ids) => ws_names(ids).into(),
-            None => format!("ワークスペースの設定（{}）", ws_names(&link_defaults)).into(),
+            None => say!(
+                "ワークスペースの設定（{value}）",
+                value = ws_names(&link_defaults)
+            )
+            .into(),
         };
         let links = workspace.map(|own| {
             let tree = super::skills::workspace_tree(&workspaces);
             let own = own.to_owned();
             button("schedule-links")
-                .accessibility_label(format!("同期先: {shown_links}"))
+                .accessibility_label(say!("同期先: {shown_links}", shown_links))
                 .outline()
                 .small()
                 .child(menu_face("folders", shown_links, cx))
                 .pop_menu({
                     let (settings, s) = (settings.clone(), s.clone());
                     let defaults = link_defaults.clone();
-                    let label = format!("ワークスペースの設定（{}）", ws_names(&link_defaults));
+                    let label = say!(
+                        "ワークスペースの設定（{value}）",
+                        value = ws_names(&link_defaults)
+                    );
                     move |mut menu, _, _| {
                         menu = menu
                             .item(
@@ -1494,7 +1543,7 @@ impl AiSettings {
             .min_w_0()
             .child(
                 Textarea::new(&self.schedule_inputs.description)
-                    .aria_label("説明")
+                    .aria_label(say!("説明"))
                     .small()
                     .bg(theme.background),
             )
@@ -1523,7 +1572,7 @@ impl AiSettings {
                     .child(
                         remove_x(
                             ("schedule-sub-remove", ix),
-                            format!("サブタスク「{title}」を外す"),
+                            say!("サブタスク「{title}」を外す", title),
                             move |_, _, cx| {
                                 let _ = settings.update(cx, |this, cx| {
                                     this.patch_template(&id, cx, |t| {
@@ -1542,7 +1591,7 @@ impl AiSettings {
         let subtasks = subtasks.child(
             Input::new(&self.schedule_inputs.subtask)
                 .id("schedule-subtask-input")
-                .aria_label("サブタスクを追加")
+                .aria_label(say!("サブタスクを追加"))
                 .small()
                 .bg(theme.background),
         );
@@ -1570,7 +1619,7 @@ impl AiSettings {
                     )
                     .child(feel::gloss(
                         button(("schedule-file-remove", ix))
-                            .label("外す")
+                            .label(say!("外す"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1584,7 +1633,7 @@ impl AiSettings {
             row().child(feel::gloss(
                 button("schedule-attach")
                     .icon(app_icon("paperclip"))
-                    .label("ファイルを添付")
+                    .label(say!("ファイルを添付"))
                     .ghost()
                     .xsmall()
                     .loading(self.schedule_attaching > 0)
@@ -1600,7 +1649,7 @@ impl AiSettings {
             .min_w_0()
             .child(
                 Textarea::new(&self.schedule_ai)
-                    .aria_label("AI への指示")
+                    .aria_label(say!("AI への指示"))
                     .small()
                     .bg(theme.background),
             )
@@ -1623,30 +1672,30 @@ impl AiSettings {
             .px_3()
             .pb_3()
             .pt_1()
-            .child(field("いつ", when, cx))
+            .child(field(say!("いつ"), when, cx))
             .child(field("URL", urls, cx))
-            .child(field("状態", status, cx))
-            .child(field("優先度", priority, cx))
-            .child(field("担当", assignees, cx))
-            .child(field("開始日", start, cx))
-            .child(field("期限", due, cx))
-            .when_some(alerts, |d, menu| d.child(field("通知", menu, cx)))
-            .child(field("進捗", percent, cx))
-            .child(field("予想工数", estimate_input, cx))
-            .child(field("所要時間", basis, cx))
-            .child(field("ラベル", categories, cx))
-            .child(field("親タスク", parent_menu, cx))
-            .when_some(links, |d, menu| d.child(field("同期先", menu, cx)))
-            .child(field("説明", description, cx))
-            .child(field("サブタスク", subtasks, cx))
-            .child(field("添付", attachments, cx))
-            .child(field("AI への指示", ai, cx))
+            .child(field(say!("状態"), status, cx))
+            .child(field(say!("優先度"), priority, cx))
+            .child(field(say!("担当"), assignees, cx))
+            .child(field(say!("開始日"), start, cx))
+            .child(field(say!("期限"), due, cx))
+            .when_some(alerts, |d, menu| d.child(field(say!("通知"), menu, cx)))
+            .child(field(say!("進捗"), percent, cx))
+            .child(field(say!("予想工数"), estimate_input, cx))
+            .child(field(say!("所要時間"), basis, cx))
+            .child(field(say!("ラベル"), categories, cx))
+            .child(field(say!("親タスク"), parent_menu, cx))
+            .when_some(links, |d, menu| d.child(field(say!("同期先"), menu, cx)))
+            .child(field(say!("説明"), description, cx))
+            .child(field(say!("サブタスク"), subtasks, cx))
+            .child(field(say!("添付"), attachments, cx))
+            .child(field(say!("AI への指示"), ai, cx))
             .when(!problems.is_empty(), |d| {
                 d.child(
                     div()
                         .text_xs()
                         .text_color(theme.danger)
-                        .child(problems.join("、")),
+                        .child(problems.join(say!("、"))),
                 )
             })
             .test_support()
@@ -1676,14 +1725,14 @@ impl AiSettings {
             ),
         };
         let none_label = if ws_due {
-            "ワークスペースの設定"
+            say!("ワークスペースの設定")
         } else {
-            "なし"
+            say!("なし")
         };
         let shown: SharedString = label.unwrap_or_else(|| none_label.to_owned()).into();
         let name = match which {
-            Offset::Start => "開始日",
-            Offset::Due => "期限",
+            Offset::Start => say!("開始日"),
+            Offset::Due => say!("期限"),
         };
         let patch = move |s: &Schedule, days: Option<Option<i64>>, time: Option<Option<String>>| {
             match which {
@@ -1735,15 +1784,18 @@ impl AiSettings {
                                 return menu;
                             }
                             let (settings, id, time) = (settings.clone(), id.clone(), time.clone());
-                            menu.separator()
-                                .submenu("時刻", window, cx, move |mut menu, _, _| {
+                            menu.separator().submenu(
+                                say!("時刻"),
+                                window,
+                                cx,
+                                move |mut menu, _, _| {
                                     let set = |time: Option<String>| {
                                         on_patch(settings.clone(), id.clone(), move |s| {
                                             patch(s, None, Some(time.clone()))
                                         })
                                     };
                                     menu = menu.item(
-                                        PopupMenuItem::new("なし")
+                                        PopupMenuItem::new(say!("なし"))
                                             .checked(time.is_none())
                                             .on_click(set(None)),
                                     );
@@ -1756,7 +1808,8 @@ impl AiSettings {
                                         );
                                     }
                                     menu
-                                })
+                                },
+                            )
                         }
                     }),
             )

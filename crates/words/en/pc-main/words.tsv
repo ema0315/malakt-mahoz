@@ -1,0 +1,49 @@
+元のサイズに戻す	Restore size
+最大化	Maximize
+最小化	Minimize
+全画面を終了	Exit full screen
+最前面の表示を解除	Turn off always on top
+中身を変える…	Change content…
+コメントを付けて変更…	Change with comment…
+新規担当として登録	Register as new assignee
+解除	Clear
+標準（{when}）	Default ({when})
+標準に合わせる（{when}）	Use default ({when})
+サブワークスペースを追加	Add subworkspace
+AI bot に添える	Attach to AI bot
+ペインで開く	Open in pane
+同期: {label}	Sync: {label}
+配色の選択を保存できませんでした。{error}	Couldn't save the color choice. {error}
+メインのウィンドウ	Main window
+右に分割（Ctrl+B → v）	Split right (Ctrl+B → v)
+v{version} に更新して再起動	Update to v{version} and restart
+自分の担当だけ	Assigned to me only
+自分が担当の、期限が近いタスクはありません。	No tasks assigned to you are due soon.
+期限が近いタスクはありません。	No tasks due soon.
+{code}（{role}）	{code} ({role})
+自分の役	My role
+並び順	Sort by
+{count} 件を選択中	{count} selected
+タスク追加時の既定値	Defaults for new tasks
+表示中のタスクをすべて選択	Select all shown tasks
+最新のコメントを開く	Open latest comment
+上の階層	Up one level
+「{title}」を選択	Select "{title}"
+同期 {n}	Synced {n}
+Markdown が使えます（@ でメンション）	Markdown supported (@ to mention)
+Markdown が使えます	Markdown supported
+縮める	Shrink
+広げる	Expand
+プレビューするものがありません	Nothing to preview
+高さを変更	Change height
+貼り付けやドラッグ＆ドロップでも添付できます（{size} を超えるファイルは zip に圧縮）	You can also paste or drag and drop files (files over {size} are zipped)
+{n} 件@file	{n} {n|file|files}
+Ctrl / ⌘ + Enter で保存、Esc でキャンセル	Ctrl / ⌘ + Enter to save, Esc to cancel
+リンク先のタスクが見つかりません	Linked task not found
+{name} さんの分を未完了に戻す	Mark {name}'s part as not done
+{name} さんの分を完了にする	Mark {name}'s part as done
+右に分割して出す	Open in right split
+下に分割して出す	Open in bottom split
+タブで出す	Open in tab
+別のウィンドウに出す	Open in another window
+タスクが見つかりません	Task not found

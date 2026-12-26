@@ -5,6 +5,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
+use malakt_words::say;
 
 use crate::ai;
 use crate::ai_view::icon_button;
@@ -29,7 +30,7 @@ pub struct ChatsPane {
 
 impl ChatsPane {
     pub fn new(root: WeakEntity<MainView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(say!("検索")));
         let subscriptions = vec![
             cx.observe(&ai::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&db::shared(cx), |_, _, cx| cx.notify()),
@@ -116,7 +117,7 @@ impl Render for ChatsPane {
                     .child(
                         Input::new(&self.search)
                             .id("chats-pane-search")
-                            .aria_label("検索")
+                            .aria_label(say!("検索"))
                             .small()
                             .appearance(false)
                             .prefix(
@@ -128,7 +129,7 @@ impl Render for ChatsPane {
             )
             .child(feel::gloss({
                 let root = self.root.clone();
-                icon_button("chats-pane-add-bot", "plus", "bot を追加").on_click(
+                icon_button("chats-pane-add-bot", "plus", say!("bot を追加")).on_click(
                     move |_, window, cx| {
                         if let Some(root) = root.upgrade() {
                             root.update(cx, |v, cx| v.add_listed_bot(window, cx));
@@ -199,9 +200,9 @@ impl Render for ChatsPane {
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(if query_empty {
-                        "会話はまだありません"
+                        say!("会話はまだありません")
                     } else {
-                        "見つかりません"
+                        say!("見つかりません")
                     })
                     .test_support(),
             );
@@ -329,7 +330,7 @@ impl Render for ChatsPane {
                                     .icon(app_icon("trash"))
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("会話を消す")
+                                    .tooltip(say!("会話を消す"))
                                     .on_click(move |_, _, cx: &mut App| {
                                         ai::shared(cx)
                                             .update(cx, |s, cx| s.delete_chat(&delete, cx));

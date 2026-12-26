@@ -13,7 +13,7 @@ import org.json.JSONObject
 const val planEndpoint = "https://api.openai.com/v1/responses"
 
 fun Connections.savePlan(profile: String, result: JSONObject) {
-    require(result.text("secret").isNotBlank()) { "認証情報を取得できません" }
+    require(result.text("secret").isNotBlank()) { tr("認証情報を取得できません") }
     write("plan.$profile", Connection(planEndpoint, "ChatGPT", result.text("secret"), provider = "session"))
 }
 
@@ -38,7 +38,7 @@ class Plan(private val m: Mobile) {
     fun signIn() = m.run {
         val url = ask("begin").text("url")
         val parsed = Uri.parse(url)
-        require(parsed.scheme == "https" && parsed.host == "auth.openai.com") { "サインインのページを開けませんでした" }
+        require(parsed.scheme == "https" && parsed.host == "auth.openai.com") { tr("サインインのページを開けませんでした") }
         m.browse(url)
         poll()
     }
@@ -88,6 +88,6 @@ class Plan(private val m: Mobile) {
         val done = ask("logout")
         m.connections.write("plan.${m.profile}", null)
         row()?.let { m.lists.keys.removeAll { key -> key.startsWith("${m.profile}.${it.text("id")}.") } }
-        m.say(if (done.optBoolean("revoked")) "サインアウトしました" else "端末から削除しました。ChatGPT 側でも接続を解除してください。")
+        m.say(if (done.optBoolean("revoked")) tr("サインアウトしました") else tr("端末から削除しました。ChatGPT 側でも接続を解除してください。"))
     }
 }

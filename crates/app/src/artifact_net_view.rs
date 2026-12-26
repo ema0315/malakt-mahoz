@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -65,7 +66,7 @@ impl NetView {
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("パスワード")
+                .placeholder(say!("パスワード"))
         });
         let subscriptions = vec![
             cx.observe(&terms, |_, _, cx| cx.notify()),
@@ -143,7 +144,7 @@ impl NetView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("証明書を追加".into()),
+            prompt: Some(say!("証明書を追加").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match chosen.await {
@@ -151,7 +152,8 @@ impl NetView {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     if let Err(gone) = this.update(cx, |this, cx| {
-                        this.error = Some(format!("ファイルを選べませんでした。{error}").into());
+                        this.error =
+                            Some(say!("ファイルを選べませんでした。{error}", error).into());
                         cx.notify();
                     }) {
                         eprintln!("証明書のファイルを選べませんでした: {error} ({gone})");
@@ -296,7 +298,7 @@ impl NetView {
                         )
                         .child(feel::gloss(
                             button("net-cert-add")
-                                .label("追加")
+                                .label(say!("追加"))
                                 .primary()
                                 .small()
                                 .loading(self.reading)
@@ -307,7 +309,7 @@ impl NetView {
                         .child(
                             remove_x(
                                 "net-cert-cancel",
-                                "やめる",
+                                say!("やめる"; "cancel"),
                                 cx.listener(|this, _, _, cx| this.cancel_adding(cx)),
                                 cx,
                             )
@@ -339,7 +341,7 @@ impl NetView {
         let label: SharedString = chosen
             .as_deref()
             .and_then(|id| net.cert_name(id))
-            .map_or("証明書なし".into(), |n| n.to_owned().into());
+            .map_or(say!("証明書なし").into(), |n| n.to_owned().into());
         let certs: Vec<(String, String)> = net
             .certs
             .iter()
@@ -356,13 +358,13 @@ impl NetView {
                     .label(label)
                     .ghost()
                     .small()
-                    .tooltip("クライアント証明書")
+                    .tooltip(say!("クライアント証明書"))
                     .tooltip_placement(Placement::Top)
                     .pop_menu(move |mut menu, _, cx| {
                         crate::browser::note_menu(cx);
                         let none = on_pick.clone();
                         menu = menu.item(
-                            PopupMenuItem::new("証明書なし")
+                            PopupMenuItem::new(say!("証明書なし"))
                                 .checked(chosen.is_none())
                                 .on_click(move |_, window, cx| none(None, window, cx)),
                         );
@@ -379,7 +381,7 @@ impl NetView {
                         }
                         let add = on_add.clone();
                         menu.separator().item(
-                            PopupMenuItem::new("p12 を追加")
+                            PopupMenuItem::new(say!("p12 を追加"))
                                 .icon(app_icon("plus"))
                                 .on_click(move |_, window, cx| add(window, cx)),
                         )
@@ -455,13 +457,13 @@ impl NetView {
                                 .min_w_0()
                                 .truncate()
                                 .text_sm()
-                                .child(format!("{} と通信", ask.origin))
+                                .child(say!("{origin} と通信", origin = ask.origin))
                                 .test_support(),
                         )
                         .children(cert)
                         .child(feel::gloss(
                             button("net-ask-allow")
-                                .label("許可")
+                                .label(say!("許可"))
                                 .primary()
                                 .small()
                                 .on_click(
@@ -472,7 +474,7 @@ impl NetView {
                         ))
                         .child(feel::gloss(
                             button("net-ask-deny")
-                                .label("拒否")
+                                .label(say!("拒否"))
                                 .ghost()
                                 .small()
                                 .on_click(
@@ -548,14 +550,18 @@ impl NetView {
                     .child(cert)
                     .child(feel::gloss(
                         button(("net-host-state", ix))
-                            .label(if host.allowed { "許可" } else { "拒否" })
+                            .label(if host.allowed {
+                                say!("許可"; "state")
+                            } else {
+                                say!("拒否"; "state")
+                            })
                             .ghost()
                             .small()
                             .when(!host.allowed, |b| b.text_color(theme.danger))
                             .tooltip(if host.allowed {
-                                "拒否にする"
+                                say!("拒否にする")
                             } else {
-                                "許可にする"
+                                say!("許可にする")
                             })
                             .on_click(move |_, _, cx| {
                                 let host = state_host.clone();
@@ -573,7 +579,7 @@ impl NetView {
                     .child(
                         remove_x(
                             ("net-host-forget", ix),
-                            "許可を取り消す",
+                            say!("許可を取り消す"),
                             move |_, _, cx| {
                                 let host = forget_host.clone();
                                 forget_terms.update(cx, |terms, cx| {
@@ -617,7 +623,7 @@ impl NetView {
                     .child(
                         remove_x(
                             ("net-cert-remove", ix),
-                            "証明書を外す",
+                            say!("証明書を外す"),
                             move |_, _, cx| {
                                 terms.update(cx, |terms, cx| terms.net_remove_cert(&id, cx))
                             },
@@ -650,7 +656,7 @@ impl NetView {
                 let mut lines = col().gap_0p5().pt_1().text_xs().mono_font(cx);
                 lines = lines.child(div().child(sent.url.clone()));
                 if let Some(cert) = &sent.cert {
-                    lines = lines.child(div().child(format!("証明書: {cert}")));
+                    lines = lines.child(div().child(say!("証明書: {cert}", cert)));
                 }
                 for (name, value) in &sent.headers {
                     lines = lines.child(div().child(format!("{name}: {value}")));
@@ -746,9 +752,9 @@ pub(crate) fn toolbar_button(view: &Entity<NetView>, cx: &App) -> Option<AnyElem
     let anchor = view.read(cx).anchor.clone();
     let view = view.clone();
     let tip: SharedString = if count == 0 {
-        "通信".into()
+        say!("通信").into()
     } else {
-        format!("通信 {count} 件").into()
+        say!("通信 {count} 件", count).into()
     };
     Some(
         div()
@@ -840,11 +846,11 @@ impl Render for NetView {
             }))
             .child(
                 row()
-                    .child(div().flex_1().text_base().child("通信"))
+                    .child(div().flex_1().text_base().child(say!("通信")))
                     .child(feel::gloss(
                         button("net-close")
                             .icon(app_icon("x"))
-                            .tooltip("閉じる（Esc）")
+                            .tooltip(say!("閉じる（Esc）"))
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -872,25 +878,25 @@ impl Render for NetView {
                     .child(
                         col()
                             .gap_2()
-                            .child(section("送り先"))
+                            .child(section(say!("送り先")))
                             .child(self.hosts(&artifact, cx))
                             .child(
-                                row().child(div().flex_1().child(section("証明書"))).child(
-                                    feel::gloss(
+                                row()
+                                    .child(div().flex_1().child(section(say!("証明書"))))
+                                    .child(feel::gloss(
                                         button("net-cert-pick")
                                             .icon(app_icon("plus"))
-                                            .tooltip("p12 を追加")
+                                            .tooltip(say!("p12 を追加"))
                                             .ghost()
                                             .small()
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.pick_file(None, window, cx)
                                             })),
-                                    ),
-                                ),
+                                    )),
                             )
                             .children(adding_here.then(|| self.adding_row(cx)).flatten())
                             .child(self.certs(cx))
-                            .child(section("記録"))
+                            .child(section(say!("記録")))
                             .child(self.log(&artifact, cx)),
                     ),
             )

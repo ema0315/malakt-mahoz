@@ -109,8 +109,8 @@ fun LockScreen(m: Mobile, locked: Boolean) {
         AppMark(Size.LG)
         if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
-            Txt("ロックされています", size = Size.XL)
-            Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
+            Txt(tr("ロックされています"), size = Size.XL)
+            Btn(tr("パスキーで解除"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {
@@ -138,19 +138,19 @@ fun Mobile.bot(id: String) = shell.rows("bots").let { rows -> rows.firstOrNull {
 fun Mobile.spot(window: Window): Spot {
     val place = window.place
     return when (place.kind) {
-        "home" -> Spot("ホーム", "house")
+        "home" -> Spot(tr("ホーム"), "house")
         "list" -> when (place.id) {
-            "all" -> Spot("すべてのタスク", "list-todo")
-            "unfiled" -> Spot("未所属のタスク", "inbox")
-            else -> space(place.id)?.let { Spot(it.text("name"), it.text("icon"), tint(it.text("tint"), C.foreground)) } ?: Spot("ワークスペース", "folder")
+            "all" -> Spot(tr("すべてのタスク"), "list-todo")
+            "unfiled" -> Spot(tr("未所属のタスク"), "inbox")
+            else -> space(place.id)?.let { Spot(it.text("name"), it.text("icon"), tint(it.text("tint"), C.foreground)) } ?: Spot(tr("ワークスペース"), "folder")
         }
         "bot" -> bot(place.id)?.let { Spot(it.text("name"), face = it) } ?: Spot("bot", "bot")
-        "artifact" -> Spot(window.title.ifEmpty { "アーティファクト" }, "panels-top-left")
-        "terminal" -> Spot("ターミナル", "square-terminal")
-        "browser" -> Spot(window.title.ifEmpty { "ブラウザ" }, "globe")
-        "timer" -> Spot("タイマー", "alarm-clock")
-        "pomodoro" -> Spot("ポモドーロ", "timer")
-        else -> Spot("会話の一覧", "history")
+        "artifact" -> Spot(window.title.ifEmpty { tr("アーティファクト") }, "panels-top-left")
+        "terminal" -> Spot(tr("ターミナル"), "square-terminal")
+        "browser" -> Spot(window.title.ifEmpty { tr("ブラウザ") }, "globe")
+        "timer" -> Spot(tr("タイマー"), "alarm-clock")
+        "pomodoro" -> Spot(tr("ポモドーロ"), "timer")
+        else -> Spot(tr("会話の一覧"), "history")
     }
 }
 
@@ -173,37 +173,37 @@ private fun HeaderBar(m: Mobile) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-            Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = "メニュー", on = window.menu) { window.menu = !window.menu }
+            Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
             if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
             Txt(spot.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
         }
         val theme = Look.data.text("theme")
-        val icons = listOf(Triple("light", "ライト", "sun"), Triple("dark", "ダーク", "moon"), Triple("system", "システムに合わせる", "monitor"))
+        val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
         val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
         Line(gap = s(1)) {
-            Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = "配色", place = { at ->
+            Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = tr("配色"), place = { at ->
                 m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)
             }) {}
-            Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", run = { m.pickPane() })
+            Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), run = { m.pickPane() })
             Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
             Box {
-                Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = "通知") { m.notices() }
+                Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = tr("通知")) { m.notices() }
                 Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), small = true)
             }
-            Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = "プロファイル", place = { m.profileMenu(it) }) {}
+            Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル"), place = { m.profileMenu(it) }) {}
             if (m.mirrored) SyncButton(m)
-            Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = "設定") { m.settings() }
+            Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { m.settings() }
         }
     }
 }
 
 fun Mobile.headerMenu(at: Rect) = layers.menu(at, listOfNotNull(
-    if (lockEnabled) Choice("ロックする", "lock") { lock() } else null,
-    Choice("元に戻す", "undo-2") { undo() },
-    Choice("やり直す", "redo-2") { act("redo") },
-    Choice("新しいウィンドウ", "app-window") { pickPane() },
-    Choice("設定", "settings") { settings() },
-    Choice("キー操作", "keyboard") { keys() },
+    if (lockEnabled) Choice(tr("ロックする"), "lock") { lock() } else null,
+    Choice(tr("元に戻す"), "undo-2") { undo() },
+    Choice(tr("やり直す"), "redo-2") { act("redo") },
+    Choice(tr("新しいウィンドウ"), "app-window") { pickPane() },
+    Choice(tr("設定"), "settings") { settings() },
+    Choice(tr("キー操作"), "keyboard") { keys() },
 ))
 
 fun Mobile.toggleBot() {
@@ -215,7 +215,7 @@ fun Mobile.toggleBot() {
 
 fun Mobile.pickPane() {
     val items = panes()
-    layers.dialog("新しいウィンドウ", tall = true, bare = true) { layer ->
+    layers.dialog(tr("新しいウィンドウ"), tall = true, bare = true) { layer ->
         PanePicker(items.keys.toList()) { chosen, here ->
             layers.close(layer)
             window.menu = false
@@ -226,14 +226,14 @@ fun Mobile.pickPane() {
 }
 
 private val Place.preview get() = when (kind) {
-    "list" -> "タスク一覧・検索・絞り込み"
-    "bot" -> "bot との会話・履歴"
-    "terminal" -> "端末内のコマンド・PC 接続"
-    "browser" -> "Web ページ・ダウンロード"
-    "chats" -> "会話を探して開く"
-    "timer" -> "カウントダウン・ストップウォッチ"
-    "pomodoro" -> "集中と休憩の繰り返し"
-    else -> "期限が近いタスク・ワークスペース"
+    "list" -> tr("タスク一覧・検索・絞り込み")
+    "bot" -> tr("bot との会話・履歴")
+    "terminal" -> tr("端末内のコマンド・PC 接続")
+    "browser" -> tr("Web ページ・ダウンロード")
+    "chats" -> tr("会話を探して開く")
+    "timer" -> tr("カウントダウン・ストップウォッチ")
+    "pomodoro" -> tr("集中と休憩の繰り返し")
+    else -> tr("期限が近いタスク・ワークスペース")
 }
 
 @Composable
@@ -243,15 +243,15 @@ private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
     val rows = items.filter { (it.label + it.kind).contains(query.trim(), true) }
     Column(Modifier.fillMaxSize().padding(horizontal = s(4)), Arrangement.spacedBy(s(2))) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(s(1))) {
-            if (rows.isEmpty()) Quiet("一致する候補がありません")
+            if (rows.isEmpty()) Quiet(tr("一致する候補がありません"))
             for (item in rows) key(item) {
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).keep { bounds = it }
                         .press("menu:" + item.label, active = C.pressed, corner = Round.md, hold = {
                             layers.menu(bounds, listOf(
-                                Choice("新しいウィンドウで開く", "app-window") { open(item, false) },
-                                Choice("今のウィンドウで開く", "replace") { open(item, true) },
+                                Choice(tr("新しいウィンドウで開く"), "app-window") { open(item, false) },
+                                Choice(tr("今のウィンドウで開く"), "replace") { open(item, true) },
                             ), Corner.Free)
                         }) { open(item, false) }
                         .padding(horizontal = s(2)),
@@ -263,7 +263,7 @@ private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
                 }
             }
         }
-        Entry(query, { query = it }, Modifier.fillMaxWidth(), "カラムを検索", tag = "pane-search", icon = "search", clear = true)
+        Entry(query, { query = it }, Modifier.fillMaxWidth(), tr("カラムを検索"), tag = "pane-search", icon = "search", clear = true)
     }
 }
 
@@ -271,17 +271,17 @@ private fun Mobile.panes(): Map<Choice, Place> {
     fun open(name: String, icon: String, place: Place, color: Color? = null, face: JSONObject? = null) =
         Choice(name, icon, kind = place.preview, tint = color, face = face) to place
     val items = mutableListOf(
-        open("ホーム", "house", Place()),
-        open("すべてのタスク", "list-todo", Place("list", "all")),
-        open("未所属", "inbox", Place("list", "unfiled")),
+        open(tr("ホーム"), "house", Place()),
+        open(tr("すべてのタスク"), "list-todo", Place("list", "all")),
+        open(tr("未所属"), "inbox", Place("list", "unfiled")),
     )
     for (row in shell.rows("workspaces")) items += open(row.text("name"), row.text("icon"), Place("list", row.text("id")), tint(row.text("tint"), C.foreground))
     for (row in shell.rows("bots")) items += open(row.text("name"), "", Place("bot", row.text("id")), face = row)
-    items += open("ターミナル", "square-terminal", Place("terminal"))
-    items += open("ブラウザ", "globe", Place("browser"))
-    items += open("会話の一覧", "history", Place("chats"))
-    items += open("タイマー", "alarm-clock", Place("timer"))
-    items += open("ポモドーロ", "timer", Place("pomodoro"))
+    items += open(tr("ターミナル"), "square-terminal", Place("terminal"))
+    items += open(tr("ブラウザ"), "globe", Place("browser"))
+    items += open(tr("会話の一覧"), "history", Place("chats"))
+    items += open(tr("タイマー"), "alarm-clock", Place("timer"))
+    items += open(tr("ポモドーロ"), "timer", Place("pomodoro"))
     return items.toMap()
 }
 
@@ -306,13 +306,13 @@ private fun Tabs(m: Mobile) {
                         "tab:$index", base = if (on) C.accent else Color.Transparent, active = C.accent,
                         hold = {
                             layers.menu(bounds, listOfNotNull(
-                                Choice("複製", "copy") { m.copyWindow(index) },
-                                Choice("名前を変更", "pencil") { m.naming = naming },
-                                if (index > 0) Choice("左へ移動", "arrow-left") { m.moveWindow(index, index - 1) } else null,
-                                if (index < m.windows.lastIndex) Choice("右へ移動", "arrow-right") { m.moveWindow(index, index + 1) } else null,
+                                Choice(tr("複製"), "copy") { m.copyWindow(index) },
+                                Choice(tr("名前を変更"), "pencil") { m.naming = naming },
+                                if (index > 0) Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) } else null,
+                                if (index < m.windows.lastIndex) Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) } else null,
                                 Choice(kind = "line"),
                             ) + (if (window.place.kind in setOf("terminal", "browser") || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
-                                Choice("閉じる", "x") { m.closeWindow(index) }, Corner.Free)
+                                Choice(tr("閉じる"), "x") { m.closeWindow(index) }, Corner.Free)
                         },
                     ) { m.select(index) }.height(rem(2.2f)).padding(start = s(3), end = s(1)),
                     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
@@ -324,11 +324,11 @@ private fun Tabs(m: Mobile) {
                             m.saveWindows()
                         }
                     }
-                    RemoveX("$title を閉じる", "tab-close:$index") { m.closeWindow(index) }
+                    RemoveX(tr("{name} を閉じる", "name" to title), "tab-close:$index") { m.closeWindow(index) }
                 }
             }
         }
-        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", tag = "tab-add", modifier = Modifier.padding(horizontal = s(1)), run = { m.pickPane() })
+        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), tag = "tab-add", modifier = Modifier.padding(horizontal = s(1)), run = { m.pickPane() })
     }
 }
 
@@ -502,15 +502,15 @@ private fun WindowRow(m: Mobile, window: Window, index: Int) {
                 "window:$index", base = if (on) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md,
                 hold = {
                     m.layers.menu(bounds, listOfNotNull(
-                        Choice("複製", "copy") {
+                        Choice(tr("複製"), "copy") {
                             m.window.menu = false
                             m.copyWindow(index)
                         },
-                        Choice("名前を変更", "pencil") { m.naming = naming },
-                        if (index > 0) Choice("上へ移動", "arrow-up") { m.moveWindow(index, index - 1) } else null,
-                        if (index < m.windows.lastIndex) Choice("下へ移動", "arrow-down") { m.moveWindow(index, index + 1) } else null,
+                        Choice(tr("名前を変更"), "pencil") { m.naming = naming },
+                        if (index > 0) Choice(tr("上へ移動"), "arrow-up") { m.moveWindow(index, index - 1) } else null,
+                        if (index < m.windows.lastIndex) Choice(tr("下へ移動"), "arrow-down") { m.moveWindow(index, index + 1) } else null,
                         if (closes) Choice(kind = "line") else null,
-                        if (closes) Choice("閉じる", "x", run = close) else null,
+                        if (closes) Choice(tr("閉じる"), "x", run = close) else null,
                     ), Corner.Free)
                 },
             ) {
@@ -530,7 +530,7 @@ private fun WindowRow(m: Mobile, window: Window, index: Int) {
                 }
             }
         }
-        if (closes) Box(Modifier.padding(end = u(6))) { RemoveX("$title を閉じる", "window-close:$index", close) }
+        if (closes) Box(Modifier.padding(end = u(6))) { RemoveX(tr("{name} を閉じる", "name" to title), "window-close:$index", close) }
     }
 }
 
@@ -545,17 +545,17 @@ private fun MenuPage(m: Mobile, window: Window) {
     ) {
         Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { AppMark(Size.BASE) }
         val go = { next: Place -> { window.go(next) } }
-        Group("ウィンドウ", "app-window")
+        Group(tr("ウィンドウ"), "app-window")
         m.windows.forEachIndexed { index, item -> key(item.key) { WindowRow(m, item, index) } }
-        NavLink("新しいウィンドウ", "plus", tag = "window-new") { m.pickPane() }
+        NavLink(tr("新しいウィンドウ"), "plus", tag = "window-new") { m.pickPane() }
         Box(Modifier.fillMaxWidth().padding(horizontal = s(3), vertical = s(1)).height(1.dp).background(C.border))
-        NavLink("ホーム", "house", place.kind == "home", run = go(Place()))
-        NavLink("通知", "bell", count = shell.optInt("unread")) { m.notices() }
-        NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
-        if (m.drafts.left.isNotEmpty()) NavLink("書きかけ", "pen", count = m.drafts.left.size) { m.unfinished() }
-        NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), run = go(Place("list", "all")))
-        NavLink("未所属", "inbox", place == Place("list", "unfiled"), run = go(Place("list", "unfiled")))
-        Group("ワークスペース", "layers", "ワークスペースを追加") { m.act("new_workspace") { m.naming = it.text("id") } }
+        NavLink(tr("ホーム"), "house", place.kind == "home", run = go(Place()))
+        NavLink(tr("通知"), "bell", count = shell.optInt("unread")) { m.notices() }
+        NavLink(tr("アーティファクト"), "panels-top-left") { m.artifacts() }
+        if (m.drafts.left.isNotEmpty()) NavLink(tr("書きかけ"), "pen", count = m.drafts.left.size) { m.unfinished() }
+        NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), run = go(Place("list", "all")))
+        NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), run = go(Place("list", "unfiled")))
+        Group(tr("ワークスペース"), "layers", tr("ワークスペースを追加")) { m.act("new_workspace") { m.naming = it.text("id") } }
         val spaces = shell.rows("workspaces")
         val hidden = mutableSetOf<String>()
         if (spaces.isNotEmpty()) Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
@@ -571,7 +571,7 @@ private fun MenuPage(m: Mobile, window: Window) {
             }
         }
         val folded = "bots" in window.folded
-        Group("bots", if (folded) "chevron-right" else "bot", "bot を追加", { if (folded) window.folded.remove("bots") else window.folded.add("bots") }) {
+        Group("bots", if (folded) "chevron-right" else "bot", tr("bot を追加"), { if (folded) window.folded.remove("bots") else window.folded.add("bots") }) {
             m.act("new_bot") { m.naming = it.text("id") }
         }
         if (!folded) Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
@@ -617,7 +617,7 @@ private fun TreeRow(
                 .padding(start = s(3), end = if (naming) s(3) else u(32)).padding(vertical = if (naming) tight else s(2)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) { Ink(if (on || naming) C.accentText else C.foreground) { content() } }
-        if (!naming) Btn(icon = "ellipsis", modifier = Modifier.padding(end = u(4)), fill = Fill.Ghost, size = Big.S, tip = "メニュー", tag = more, place = menu) {}
+        if (!naming) Btn(icon = "ellipsis", modifier = Modifier.padding(end = u(4)), fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), tag = more, place = menu) {}
     }
 }
 
@@ -627,7 +627,7 @@ private fun SpaceRow(m: Mobile, window: Window, space: JSONObject, on: Boolean, 
     Row(Modifier.fillMaxWidth().padding(start = u(12) * space.optInt("depth")).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(u(14)).fillMaxHeight().wrapContentWidth(Alignment.End, true)) {
             if (space.optBoolean("children")) Box(
-                Modifier.width(u(22)).fillMaxHeight().press("fold:$id", if (folded) "開く" else "折りたたむ", active = C.muted, corner = Round.md) {
+                Modifier.width(u(22)).fillMaxHeight().press("fold:$id", if (folded) tr("開く") else tr("折りたたむ"), active = C.muted, corner = Round.md) {
                     if (folded) window.folded.remove(id) else window.folded.add(id)
                 },
                 contentAlignment = Alignment.Center,
@@ -660,7 +660,7 @@ fun Name(
         }
     }
     Entry(
-        text, { text = it }, if (boxed) modifier.bleed(u(8)) else modifier, tip = "名前", tag = "name", focus = focus, all = true, bare = !boxed, size = size, bold = bold,
+        text, { text = it }, if (boxed) modifier.bleed(u(8)) else modifier, tip = tr("名前"), tag = "name", focus = focus, all = true, bare = !boxed, size = size, bold = bold,
         leave = done, done = done,
     )
 }

@@ -1,3 +1,4 @@
+use malakt_words::{mark, say};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -27,12 +28,12 @@ type Run<'a> = Caller<'a, Host>;
 type Done<T> = Result<T, wasmi::Error>;
 const ENV: &str = "extism:host/env";
 const MAX: usize = MEMORY_PAGES as usize * 64 * 1024;
-const FULL: &str = "メモリの上限を超えました";
+const FULL: &str = mark!("メモリの上限を超えました");
 const STEP: u64 = 10_000_000;
 
 fn range(buf: &[u8], offset: u64, len: u64) -> Done<std::ops::Range<usize>> {
     if offset > buf.len() as u64 || len > buf.len() as u64 - offset {
-        return Err(wasmi::Error::new("メモリの範囲外です"));
+        return Err(wasmi::Error::new(say!("メモリの範囲外です")));
     }
     Ok(offset as usize..(offset + len) as usize)
 }
@@ -50,7 +51,7 @@ impl Host {
                 let p = self.heap.len();
                 let room = size.max(1);
                 if room > MAX.saturating_sub(p + self.kept) as u64 {
-                    return Err(wasmi::Error::new(FULL));
+                    return Err(wasmi::Error::new(malakt_words::tell(FULL)));
                 }
                 self.heap.resize(p + room as usize, 0);
                 self.rooms.insert(p as u64, room);
@@ -74,7 +75,7 @@ impl Host {
         let size = self
             .spans
             .remove(&p)
-            .ok_or_else(|| wasmi::Error::new("参照できないメモリです"))?;
+            .ok_or_else(|| wasmi::Error::new(say!("参照できないメモリです")))?;
         Ok(self.heap[range(&self.heap, p, size)?].to_vec())
     }
     fn keep(&mut self, key: String, value: Option<Vec<u8>>) -> Done<()> {
@@ -82,7 +83,7 @@ impl Host {
         let before = self.vars.get(&key).map_or(0, size);
         let kept = self.kept - before + value.as_ref().map_or(0, size);
         if self.heap.len() + kept > MAX {
-            return Err(wasmi::Error::new(FULL));
+            return Err(wasmi::Error::new(malakt_words::tell(FULL)));
         }
         self.kept = kept;
         match value {
@@ -92,7 +93,8 @@ impl Host {
         Ok(())
     }
     fn key(&mut self, p: u64) -> Done<String> {
-        String::from_utf8(self.take(p)?).map_err(|_| wasmi::Error::new("変数名を確認してください"))
+        String::from_utf8(self.take(p)?)
+            .map_err(|_| wasmi::Error::new(say!("変数名を確認してください")))
     }
 }
 
@@ -187,9 +189,9 @@ fn link(linker: &mut Linker<Host>) -> Done<()> {
         })?;
     }
     linker.func_wrap(ENV, "http_request", |_: u64, _: u64| -> Done<u64> {
-        Err(wasmi::Error::new(
-            "プラグインからネットワークへは接続できません",
-        ))
+        Err(wasmi::Error::new(say!(
+            "プラグインからネットワークへは接続できません"
+        )))
     })?;
     linker.func_wrap(ENV, "http_status_code", || 0i32)?;
     linker.func_wrap(ENV, "http_headers", || 0u64)?;
@@ -251,7 +253,7 @@ pub fn call(
     call: CallTool,
     budget: &Arc<Budget>,
 ) -> Result<String, String> {
-    let failed = |e: wasmi::Error| format!("プラグインを読み込めませんでした: {e}");
+    let failed = |e: wasmi::Error| say!("プラグインを読み込めませんでした: {e}", e);
     let mut config = Config::default();
     config.consume_fuel(true);
     let engine = Engine::new(&config);
@@ -304,9 +306,9 @@ pub fn call(
         return Err(error);
     }
     if code != 0 {
-        return Err(format!("プラグインが {code} を返しました"));
+        return Err(say!("プラグインが {code} を返しました", code));
     }
-    String::from_utf8(host.output).map_err(|e| format!("結果を文字として読めません: {e}"))
+    String::from_utf8(host.output).map_err(|e| say!("結果を文字として読めません: {e}", e))
 }
 
 #[cfg(test)]

@@ -1,0 +1,141 @@
+リマインダーへのアクセスを許可してください	Allow access to Reminders
+カレンダーへのアクセスを許可してください	Allow access to Calendar
+リマインダーのリストがありません	No reminder lists
+カレンダーがありません	No calendars
+追加 {n} 件	{n} added
+更新 {n} 件	{n} updated
+「{title}」の日時を読めませんでした	Couldn't read the date of "{title}"
+連携@button	Connect
+連携を外す	Disconnect
+「{name}」の連携を外していいですか？タスクとリマインダーは残ります。	Disconnect "{name}"? Tasks and reminders are kept.
+「{name}」の連携を外していいですか？タスクと予定は残ります。	Disconnect "{name}"? Tasks and events are kept.
+今のテーマを保存	Save current theme
+テーマを削除	Delete theme
+「{name}」を削除します。元に戻せません。	Delete "{name}"? This can't be undone.
+新しいテーマ	New theme
+新しいテーマ {n}	New theme {n}
+画像を読めませんでした	Couldn't read the image
+画像を保存できませんでした	Couldn't save the image
+知らせる担当者	Assignees to notify about
+知らせるワークスペース	Workspaces to notify about
+ほかの担当者はいません。	No other assignees.
+{n} {name}、この端末にありません	{n} {name}, not on this device
+上へ	Move up
+下へ	Move down
+この端末にありません	Not on this device
+ホーム画面とアプリの中	Home Screen and in app
+アプリの中だけ	In app only
+画像を読み込めませんでした	Couldn't load the image
+色のコード	Color code
+色相	Hue
+彩度	Saturation
+明るさ	Brightness
+{done} / {all} 回　{worked}	{done} of {all} sessions, {worked}
+{n} 分	{n} min
+{n} 回	{n} {n|time|times}
+（一時停止中）	 (paused)
+再生中の音楽がありません	No music is playing
+答えを書いています	Writing a reply
+{name}が	{name} 
+{name} さんが	{name} 
+レビュー@comment	Review
+レビュー（解決済み）	Review (resolved)
+解決済みにする	Resolve
+（説明のこの部分は書き換えられました）	(This part of the description has changed)
+完了報告を書く	Write completion report
+スレッドに返信します	Replying to thread
+「{quote}」にレビューコメントを付けます	Review comment on "{quote}"
+レビューとしてコメント	Comment as review
+このタスクを削除	Delete this task
+AI が整えています	AI is organizing
+もう一度更新する	Update again
+もう一度整える	Organize again
+このタスクについて AI と話す	Chat with AI about this task
+このタスクでターミナルを開く	Open terminal for this task
+AI の記録 {n}	AI log {n}
+AI への指示を外す	Remove AI instructions
+AI がコメントから更新中	AI is updating from comments
+AI の更新（{what}）を元に戻す	Undo AI update ({what})
+「{name}」を外す	Remove "{name}"
+ほかのワークスペースと同期	Sync with other workspaces
+コメントを付けて状態を変更	Change status with comment
+完了報告はまだありません	No completion report yet
+説明を追加…	Add description…
+選択範囲にコメント	Comment on selection
+説明の文章を選択してください。	Select text in the description.
+書きかけ	Drafts
+下のタブに表示	Show in tab bar
+{name}を外す	Remove {name}
+前へ移動	Move earlier
+後ろへ移動	Move later
+{name} を消す	Clear {name}
+ロックが有効ではありません	Lock is not enabled
+{n} 件のタスクを削除します。元に戻せません。	Delete {n} {n|task|tasks}? This can't be undone.
+ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。	Some tasks are synced with other workspaces. Deleting them removes them from every workspace.
+このワークスペースから外す	Remove from this workspace
+「{name}」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。	Delete "{name}" with all its subworkspaces and tasks? This can't be undone.
+ワークスペースを移動	Move workspace
+いちばん上	Top level
+データを読み込めませんでした	Couldn't load data
+すべて選択	Select all
+前のタブ	Previous tab
+次のタブ	Next tab
+タブを複製	Duplicate tab
+プロファイルのロック	Profile lock
+書きかけの文を開けませんでした	Couldn't open drafts
+通知が許可されていません。端末の設定で許可してください。	Notifications are not allowed. Allow them in the device settings.
+実行の記録を残せませんでした	Couldn't save the run log
+コメントからの更新	Update from comments
+タスクの整理	Organize task
+{name} の接続を設定してください	Set up the connection to {name}
+{name}がタスクを更新しました	{name} updated the task
+保存しました。	Saved.
+リンクを開けるアプリがありません	No app can open this link
+「{name}」のアイコン	Icon for "{name}"
+期限をまとめて変更	Change due dates
+担当者をまとめて変更	Change assignees
+ラベルをまとめて変更	Change labels
+「{name}」の設定	Settings for "{name}"
+未所属のタスクの統計	Statistics for tasks without a workspace
+{name}を減らす	Decrease {name}
+{name}を増やす	Increase {name}
+同期できるワークスペースがありません。	No workspaces to sync with.
+基準日が同じ	Same base date
+期限なしにする	Clear due date
+置き換え	Replace
+担当者はまだいません。	No assignees yet.
+「、」で区切って入力	Separate with commas
+基準日からの日数と時刻	Days from base date and time
+ターミナルのフォルダー	Terminal folder
+同期するワークスペース	Workspaces to sync
+完了にする担当者	Assignee to mark as done
+未使用のチケット: {n} 枚	Unused tickets: {n}
+発行しました。チケットは今だけ表示されます。	Issued. The ticket is shown only once.
+使い方: malakt-mahoz redeem <チケット> --message "完了報告"　（{until} まで有効）	Usage: malakt-mahoz redeem <ticket> --message "completion report" (valid until {until})
+完了チケットをコピーしました。	Completion ticket copied.
+破棄	Discard
+続ける	Continue
+「{title}」を保存しました。	Saved "{title}".
+完了報告（任意）	Completion report (optional)
+{status}にする	Change to {status}
+データを開けません	Can't open data
+カメラを使えません	Can't use the camera
+カメラを許可	Allow camera
+タスク一覧・検索・絞り込み	Task list, search and filters
+bot との会話・履歴	Bot chats and history
+端末内のコマンド・PC 接続	Commands on this device and PC connection
+Web ページ・ダウンロード	Web pages and downloads
+会話を探して開く	Find and open chats
+カウントダウン・ストップウォッチ	Countdown and stopwatch
+集中と休憩の繰り返し	Focus and break cycles
+期限が近いタスク・ワークスペース	Tasks due soon and workspaces
+一致する候補がありません	No matches
+カラムを検索	Search columns
+新しいウィンドウで開く	Open in new window
+今のウィンドウで開く	Open in current window
+{title} を閉じる	Close {title}
+左へ移動	Move left
+右へ移動	Move right
+受信中 {n}%	Receiving {n}%
+照合しています	Verifying
+このスマホに移譲しますか？	Transfer to this phone?

@@ -1,2 +1,0 @@
-crates/core/src/glyph.rs
-crates/core/src/reactions.rs
