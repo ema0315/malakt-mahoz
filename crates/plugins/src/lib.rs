@@ -1,4 +1,5 @@
 pub mod discover;
+pub mod fetch;
 pub mod languages;
 pub mod manifest;
 pub mod permit;
@@ -9,6 +10,7 @@ pub mod studio;
 pub use discover::{
     default_dir, discover, folders, Discovery, Folder, Found, Problem, Source, ENV_DIRS,
 };
+pub use fetch::{fetch, Fetched, Origin, Reply};
 pub use manifest::{
     split_tool_name, tool_name, Column, Command, Field, Manifest, Permission, Place, Setting,
     SettingKind, Tool,

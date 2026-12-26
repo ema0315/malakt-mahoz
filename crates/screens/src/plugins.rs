@@ -98,10 +98,14 @@ pub fn from_folder(root: &Path) -> Result<Vec<u8>> {
 
 fn parts(manifest: &Manifest) -> Vec<String> {
     if !manifest.is_pack() {
-        return vec![manifest.wasm.clone()];
+        return match manifest.wasm_base64 {
+            Some(_) => Vec::new(),
+            None => vec![manifest.wasm.clone()],
+        };
     }
     let files = manifest
         .materials()
+        .filter(|item| item.data.is_none())
         .map(|item| item.file.clone())
         .filter(|f| !f.is_empty());
     let files: std::collections::BTreeSet<String> = files.collect();
