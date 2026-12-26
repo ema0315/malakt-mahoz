@@ -2431,7 +2431,7 @@ impl MainView {
                 for (n, (name, text)) in PRESETS.into_iter().enumerate() {
                     body = body.child(feel::gloss(
                         button(("pane-preset", n))
-                            .label(name)
+                            .label(malakt_words::tell(name))
                             .ghost()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.apply_pane_layout(text, window, cx)

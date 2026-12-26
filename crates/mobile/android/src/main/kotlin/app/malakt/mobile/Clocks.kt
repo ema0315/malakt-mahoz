@@ -870,7 +870,7 @@ fun PomodoroPage(m: Mobile) {
     val state = clock.state
     var page by remember { mutableStateOf("") }
     val run = state.text("focusRun")
-    val rest = state.has("phase") && state.text("phase") != tr("作業")
+    val rest = state.optBoolean("rest")
     val dress = ClockDress(state.optJSONObject("focusStyle"))
     val color = dress.accent ?: if (rest) C.success else C.primary
     Column(Modifier.fillMaxSize().testTag("pomodoro-page")) {

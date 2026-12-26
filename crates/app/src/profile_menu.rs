@@ -128,7 +128,7 @@ impl MainView {
             };
         let menu = menu
             .item(item(
-                crate::sync_window::TITLE,
+                malakt_words::tell(crate::sync_window::TITLE),
                 "refresh-cw",
                 |this, id, _, cx| this.open_profile_sync(&id, cx),
             ))
@@ -485,7 +485,11 @@ impl MainView {
             .text_sm()
             .lit(theme.secondary_hover, cx)
             .child(app_icon("refresh-cw").text_color(theme.muted_foreground))
-            .child(div().flex_1().child(crate::sync_window::TITLE))
+            .child(
+                div()
+                    .flex_1()
+                    .child(malakt_words::tell(crate::sync_window::TITLE)),
+            )
             .when(phones > 0, |d| {
                 d.child(
                     div()

@@ -76,3 +76,14 @@ crates/ai/src/watched.rs	\n## {}\n関連するタスク:\n
 crates/ai/src/watched.rs	「自分」はユーザー本人（GitHub の @{login}）です。\n
 crates/ai/src/watched.rs	（アプリの定期チェックからの自動のメッセージです）\nタスクに書かれている issue とプルリクエストのリンクに、前回のチェックから進展がありました。\n{me_note}\n指示: {instruction}\n
 crates/core/src/pulse.rs	返事は英語で書いてください。
+crates/ai/src/upkeep.rs	アクセスでき
+crates/ai/src/upkeep.rs	取得でき
+crates/ai/src/upkeep.rs	取得に失敗
+crates/ai/src/upkeep.rs	取得失敗
+crates/ai/src/upkeep.rs	未確認
+crates/ai/src/upkeep.rs	確認できな
+crates/ai/src/upkeep.rs	確認できません
+crates/ai/src/upkeep.rs	読み込めな
+crates/ai/src/upkeep.rs	読み込めません
+crates/ai/src/upkeep.rs	読めな
+crates/ai/src/upkeep.rs	読めません

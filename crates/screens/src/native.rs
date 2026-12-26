@@ -1341,7 +1341,7 @@ fn clock(
         "length":timer.length,"style":look(Owner::Timer)?,"focusStyle":look(Owner::Pomodoro)?,
         "chimes":chimes(s, &timer, &pomo, at)?,
         "rounds":rounds,"worked":worked,"done":pomo.done,"focusRun":pomo.run().as_str(),
-        "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
+        "phase":pomo.phase.label(),"rest":pomo.phase != pomodoro::Phase::Work,"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )
 }

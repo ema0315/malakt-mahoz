@@ -270,7 +270,7 @@ fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
     let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==manifest::SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
     Ok(json!({"id":plugin.hash,"enabled":state==State::On,
     "changed":(state==State::Changed).then_some(tell(CHANGED)),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
-    "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
+    "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
 }
 
 fn checked(s: &Store, plugin: &Found, v: &Values) -> Result<Value> {
