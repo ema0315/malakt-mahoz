@@ -84,7 +84,6 @@ AI の更新（{what}）を元に戻す	Undo AI update ({what})
 プロファイルのロック	Profile lock
 書きかけの文を開けませんでした	Couldn't open drafts
 通知が許可されていません。端末の設定で許可してください。	Notifications are not allowed. Allow them in the device settings.
-書きかけの文を残せませんでした	Couldn't save drafts
 実行の記録を残せませんでした	Couldn't save the run log
 コメントからの更新	Update from comments
 タスクの整理	Organize task

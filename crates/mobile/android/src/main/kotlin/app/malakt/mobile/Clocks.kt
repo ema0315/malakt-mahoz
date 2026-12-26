@@ -645,7 +645,7 @@ fun ClockFace(
         val tell = { layers.tip(rounds.worked, bounds) }
         Row(
             Modifier.onGloballyPositioned { bounds = it.boundsInRoot() }
-                .tap(tag = "rounds", label = "${rounds.done} / ${rounds.all} 回　${rounds.worked}", hold = tell, run = tell),
+                .tap(tag = "rounds", label = tr("{done} / {all} 回　{worked}", "done" to rounds.done, "all" to rounds.all, "worked" to rounds.worked), hold = tell, run = tell),
             Arrangement.spacedBy(s(1)),
         ) {
             repeat(rounds.all) { at ->
@@ -747,7 +747,7 @@ class Ticker(private val m: Mobile, private val focus: Boolean) {
         do {
             try { read() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { return m.fail(failure.message ?: "読み込めませんでした") }
+            catch (failure: Exception) { return m.fail(failure.message ?: tr("読み込めませんでした")) }
             delay(1_020 - System.currentTimeMillis() % 1_000)
         } while (running && currentCoroutineContext().isActive)
     }
@@ -777,14 +777,14 @@ private fun ticker(m: Mobile, focus: Boolean): Ticker {
 @Composable
 private fun ClockBar(title: String = "", back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit = {}) =
     Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
-        if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = "戻る", run = back)
+        if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = tr("戻る"), run = back)
         Txt(title, Modifier.weight(1f).padding(horizontal = s(1)), Size.SM, lines = 1)
         tools()
     }
 
 @Composable
 private fun Toggler(running: Boolean, run: () -> Unit) =
-    Btn(icon = if (running) "pause" else "play", size = Big.L, tip = if (running) "一時停止" else "開始", tag = "clock-toggle", corner = 99.dp, run = run)
+    Btn(icon = if (running) "pause" else "play", size = Big.L, tip = if (running) tr("一時停止") else tr("開始"), tag = "clock-toggle", corner = 99.dp, run = run)
 
 @Composable
 private fun Faces(m: Mobile, clock: Ticker, key: String) {
@@ -799,7 +799,7 @@ private fun Faces(m: Mobile, clock: Ticker, key: String) {
         if (field.isEmpty()) m.run { clock.dress(edit("clock_style", "owner" to clock.owner, "set" to next.obj("set"))) }
         else file.launch(arrayOf(if (field == "background") "image/*" else "audio/*"))
     }
-    Btn(icon = "palette", fill = Fill.Ghost, size = Big.XS, tip = "表示テーマ", place = { clock.faces(it, key, set) }) {}
+    Btn(icon = "palette", fill = Fill.Ghost, size = Big.XS, tip = tr("表示テーマ"), place = { clock.faces(it, key, set) }) {}
 }
 
 @Composable
@@ -824,8 +824,8 @@ fun TimerPage(m: Mobile) {
     }
     Column(Modifier.fillMaxSize().testTag("timer-page")) {
         ClockBar {
-            Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.XS, tip = "カウントダウン", tag = "countdown", on = countdown) { send("countdown") }
-            Btn(icon = "timer", fill = Fill.Ghost, size = Big.XS, tip = "ストップウォッチ", tag = "stopwatch", on = !countdown) { send("stopwatch") }
+            Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.XS, tip = tr("カウントダウン"), tag = "countdown", on = countdown) { send("countdown") }
+            Btn(icon = "timer", fill = Fill.Ghost, size = Big.XS, tip = tr("ストップウォッチ"), tag = "stopwatch", on = !countdown) { send("stopwatch") }
             Faces(m, clock, "face")
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -841,7 +841,7 @@ fun TimerPage(m: Mobile) {
                     change = if (countdown && !clock.running) ({ draft = state.text("timer"); editing = true }) else null,
                     editor = if (!editing) null else ({ look ->
                         Entry(
-                            draft, { draft = it }, Modifier.width(u(176)), tip = "時間", tag = "timer-input", focus = focus, all = true, kind = KeyboardType.Ascii,
+                            draft, { draft = it }, Modifier.width(u(176)), tip = tr("時間"), tag = "timer-input", focus = focus, all = true, kind = KeyboardType.Ascii,
                             size = minOf(look.font, u(40)) / rem(1f), middle = true, leave = { editing = false },
                         ) { commit() }
                         LaunchedEffect(Unit) { focus.requestFocus() }
@@ -849,15 +849,15 @@ fun TimerPage(m: Mobile) {
                 )
                 Row(Modifier.height(u(28).coerceAtLeast(32.dp)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
                     if (countdown && !clock.running) for (length in PRESETS) Chip(
-                        "${length / 60} 分", run == "ready" && state.optInt("length") == length, tag = "preset:$length",
+                        tr("{n} 分", "n" to length / 60), run == "ready" && state.optInt("length") == length, tag = "preset:$length",
                     ) { clock.tick("length", length = length) }
                 }
                 Line(gap = s(3)) {
                     Box(Modifier.width(u(40)), Alignment.Center) {
-                        Btn(icon = "rotate-ccw", fill = Fill.Ghost, tip = "リセット", enabled = run != "ready") { send("reset") }
+                        Btn(icon = "rotate-ccw", fill = Fill.Ghost, tip = tr("リセット"), enabled = run != "ready") { send("reset") }
                     }
                     Toggler(clock.running) { send(if (clock.running) "hold" else "start") }
-                    Box(Modifier.width(u(40)), Alignment.Center) { if (countdown) Btn(icon = "plus", fill = Fill.Ghost, tip = "1 分追加") { send("add") } }
+                    Box(Modifier.width(u(40)), Alignment.Center) { if (countdown) Btn(icon = "plus", fill = Fill.Ghost, tip = tr("1 分追加")) { send("add") } }
                 }
             }
         }
@@ -870,26 +870,26 @@ fun PomodoroPage(m: Mobile) {
     val state = clock.state
     var page by remember { mutableStateOf("") }
     val run = state.text("focusRun")
-    val rest = state.has("phase") && state.text("phase") != "作業"
+    val rest = state.has("phase") && state.text("phase") != tr("作業")
     val dress = ClockDress(state.optJSONObject("focusStyle"))
     val color = dress.accent ?: if (rest) C.success else C.primary
     Column(Modifier.fillMaxSize().testTag("pomodoro-page")) {
         when (page) {
             "tasks" -> {
-                ClockBar("タスクを選ぶ", { page = "" })
+                ClockBar(tr("タスクを選ぶ"), { page = "" })
                 FocusTasks(m, state.text("task")) {
                     clock.tick("select", it)
                     page = ""
                 }
             }
             "settings" -> {
-                ClockBar("ポモドーロの設定", { page = "" })
+                ClockBar(tr("ポモドーロの設定"), { page = "" })
                 FocusSettings(m)
             }
             else -> {
                 ClockBar {
                     Faces(m, clock, "focusFace")
-                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.XS, tip = "設定", tag = "pomodoro-settings") { page = "settings" }
+                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.XS, tip = tr("設定"), tag = "pomodoro-settings") { page = "settings" }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     ClockBack(m, dress.ground(state.text("focusFace")), "pomodoro", state.optDouble("focusProgress", 0.0).toFloat(), color)
@@ -900,16 +900,16 @@ fun PomodoroPage(m: Mobile) {
                                 state.text("focus"), state.optInt("focusSeconds"), state.strings("focusKanji"), true, state.optDouble("focusProgress", 0.0).toFloat(),
                                 color, !rest, run == "paused", clock.running, dress,
                             ),
-                            state.text("phase") + if (run == "paused") "（一時停止中）" else "", Modifier.weight(1f),
+                            if (run == "paused") tr("{phase}（一時停止中）", "phase" to state.text("phase")) else state.text("phase"), Modifier.weight(1f),
                             Rounds(minOf(state.optInt("done"), state.optInt("rounds")), state.optInt("rounds"), state.text("worked")), clock.flash,
                         )
                         val id = state.text("task")
-                        val title = if (id.isEmpty()) "タスクなし" else view(m, screen("task", "id" to id))?.text("title").orEmpty()
-                        Btn(title, "list-todo", fill = Fill.Ghost, size = Big.S, tip = "タスクを選ぶ", tag = "pomodoro-task") { page = "tasks" }
+                        val title = if (id.isEmpty()) tr("タスクなし") else view(m, screen("task", "id" to id))?.text("title").orEmpty()
+                        Btn(title, "list-todo", fill = Fill.Ghost, size = Big.S, tip = tr("タスクを選ぶ"), tag = "pomodoro-task") { page = "tasks" }
                         Line(gap = s(3)) {
-                            Btn(icon = "square", fill = Fill.Ghost, tip = "停止", enabled = !(run == "ready" && !rest && state.optInt("done") == 0)) { clock.tick("stop") }
+                            Btn(icon = "square", fill = Fill.Ghost, tip = tr("停止"), enabled = !(run == "ready" && !rest && state.optInt("done") == 0)) { clock.tick("stop") }
                             Toggler(clock.running) { clock.tick(if (clock.running) "pause" else "work") }
-                            Btn(icon = "skip-forward", fill = Fill.Ghost, tip = "次の段へ") { clock.tick("skip") }
+                            Btn(icon = "skip-forward", fill = Fill.Ghost, tip = tr("次の段へ")) { clock.tick("skip") }
                         }
                         Music(m)
                     }
@@ -929,15 +929,15 @@ private fun Music(m: Mobile) {
         listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { audio.dispatchMediaKeyEvent(KeyEvent(it, code)) }
         if (!played) m.scope.launch {
             val started = withTimeoutOrNull(musicPatience) { while (!audio.isMusicActive) delay(100) }
-            if (started == null) m.fail("再生中の音楽がありません")
+            if (started == null) m.fail(tr("再生中の音楽がありません"))
         }
     }
     Line(gap = s(1)) {
-        Btn(icon = "skip-back", fill = Fill.Ghost, size = Big.XS, tip = "前の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
-        Btn(icon = "music", fill = Fill.Ghost, size = Big.XS, tip = "再生中の音楽を再生 / 一時停止", tag = "music-toggle", tint = C.mutedText) {
+        Btn(icon = "skip-back", fill = Fill.Ghost, size = Big.XS, tip = tr("前の曲"), tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+        Btn(icon = "music", fill = Fill.Ghost, size = Big.XS, tip = tr("再生中の音楽を再生 / 一時停止"), tag = "music-toggle", tint = C.mutedText) {
             press(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
-        Btn(icon = "skip-forward", fill = Fill.Ghost, size = Big.XS, tip = "次の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_NEXT) }
+        Btn(icon = "skip-forward", fill = Fill.Ghost, size = Big.XS, tip = tr("次の曲"), tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_NEXT) }
     }
 }
 
@@ -954,10 +954,10 @@ private fun FocusTasks(m: Mobile, now: String, pick: (String) -> Unit) = Stack(M
         Txt(title, Modifier.weight(1f), color = if (muted) C.mutedText else ink(), lines = 1)
         if (now == id) Icon("check", size = rem(.875f))
     }
-    Entry(query, { query = it }, Modifier.fillMaxWidth(), hint = "タスクを検索", icon = "search", small = true, clear = true) {}
+    Entry(query, { query = it }, Modifier.fillMaxWidth(), hint = tr("タスクを検索"), icon = "search", small = true, clear = true) {}
     val list = view(m, screen("list", "scope" to "all", "q" to query, "limit" to 200))
     Column(Modifier.fillMaxWidth().weight(1f).fadingBar(scroll).verticalScroll(scroll), Arrangement.spacedBy(s(.5f))) {
-        Row("", "タスクなし", true)
+        Row("", tr("タスクなし"), true)
         for (task in list?.rows("rows").orEmpty()) key(task.text("id")) { Row(task.text("id"), task.text("title"), false) }
     }
 }
@@ -977,30 +977,30 @@ private fun FocusSettings(m: Mobile) {
         control()
     }
     @Composable
-    fun Stepper(key: String, name: String, unit: String, most: Int) {
+    fun Stepper(key: String, name: String, unit: String, most: Int, wide: Int = 5) {
         val value = now.optInt(key)
-        val less = max(1, value - if (unit == "回" || value <= 5) 1 else 5)
-        val more = min(most, value + if (unit == "回" || value < 5) 1 else 5)
+        val less = max(1, value - if (value <= 5) 1 else wide)
+        val more = min(most, value + if (value < 5) 1 else wide)
         Line(gap = s(1)) {
-            Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = "減らす", tag = "$name-down", enabled = value > 1) { put(key, name, less) }
+            Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = tr("減らす"), tag = "$name-down", enabled = value > 1) { put(key, name, less) }
             Txt("$value $unit", Modifier.width(u(52)), lines = 1, align = TextAlign.Center)
-            Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "増やす", tag = "$name-up", enabled = value < most) { put(key, name, more) }
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("増やす"), tag = "$name-up", enabled = value < most) { put(key, name, more) }
         }
     }
     val scroll = rememberScrollState()
     Stack(Modifier.fillMaxSize().clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(3))) {
-        Row("作業") { Stepper("work", "work", "分", 180) }
-        Row("休憩") { Stepper("short", "short_break", "分", 180) }
-        Row("長い休憩") { Stepper("long", "long_break", "分", 180) }
-        Row("長い休憩までの回数") { Stepper("rounds", "rounds", "回", 12) }
-        Row("休憩を自動で始める") {
-            Toggle(now.text("auto") == "true", tip = "休憩を自動で始める", tag = "auto_break") { put("auto", "auto_break", it) }
+        Row(tr("作業")) { Stepper("work", "work", tr("分"), 180) }
+        Row(tr("休憩")) { Stepper("short", "short_break", tr("分"), 180) }
+        Row(tr("長い休憩")) { Stepper("long", "long_break", tr("分"), 180) }
+        Row(tr("長い休憩までの回数")) { Stepper("rounds", "rounds", tr("回"), 12, 1) }
+        Row(tr("休憩を自動で始める")) {
+            Toggle(now.text("auto") == "true", tip = tr("休憩を自動で始める"), tag = "auto_break") { put("auto", "auto_break", it) }
         }
         if (now.has("work_media")) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
-            for ((key, label) in listOf("work_media" to "作業を始めたときの音楽", "break_media" to "休憩を始めたときの音楽")) Stack(gap = s(1)) {
+            for ((key, label) in listOf("work_media" to tr("作業を始めたときの音楽"), "break_media" to tr("休憩を始めたときの音楽"))) Stack(gap = s(1)) {
                 Txt(label)
-                Wrap(gap = s(1)) { for ((value, name) in listOf("none" to "なし", "play" to "再生", "pause" to "一時停止")) Chip(name, now.text(key) == value) { put(key, key, value) } }
+                Wrap(gap = s(1)) { for ((value, name) in listOf("none" to tr("なし"), "play" to tr("再生"), "pause" to tr("一時停止"))) Chip(name, now.text(key) == value) { put(key, key, value) } }
             }
         }
     }
