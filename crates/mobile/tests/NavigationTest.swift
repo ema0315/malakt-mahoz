@@ -590,7 +590,7 @@ private let turnLimit = 120
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
-            ("end of a long chat", longChat), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
+            ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
             ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
@@ -2367,6 +2367,39 @@ private let turnLimit = 120
         await capture("to-bottom")
         await tap("to-bottom")
         await wait("end of the chat") { button("to-bottom") == nil }
+    }
+
+    private func glides() async throws {
+        check(Glide.next(from: 100, to: 100, after: 0.016) == 100, "no move at the end")
+        check(Glide.next(from: 99.6, to: 100, after: 0.016) == 100, "last half point in one move")
+        check((1...50).contains(Glide.next(from: 0, to: 100, after: 0.016)), "part of the way down")
+        check((50...99).contains(Glide.next(from: 100, to: 0, after: 0.016)), "part of the way up")
+        check(Glide.clamped(from: 140, to: 100, end: 100, room: 600), "content that shrank by a row")
+        check(!Glide.clamped(from: 140, to: 120, end: 100, room: 600), "move that stops before the end")
+        check(!Glide.clamped(from: 400, to: 100, end: 100, room: 600), "move of half a page")
+        check(Glide.clamped(from: 399, to: 100, end: 100, room: 600), "move under half a page")
+        let talk = try await talking("cat")
+        await lengthen(talk)
+        await settle(1)
+        guard let page = chatPage else { return check(false, "page of the chat") }
+        func end() -> CGFloat { page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height }
+        let film = Film { [page.contentOffset.y, end()] }
+        talk.send(second)
+        await wait("answer that glides", 60) { !talk.running && said(talk, "bot").count == 4 }
+        await settle(1)
+        film.stop()
+        let steps = zip(film.frames, film.frames.dropFirst()).map { (gap: abs($1[1] - $0[0]), move: abs($1[0] - $0[0])) }
+        let jumps = steps.filter { $0.gap > 8 && $0.move > $0.gap * 0.6 }
+        check(steps.contains { $0.move > 1 }, "chat moved to the new message")
+        check(jumps.isEmpty, "chat jumped by \(jumps.prefix(8))")
+        check(abs(page.contentOffset.y - end()) < 2, "chat rests at the end, \(page.contentOffset.y) of \(end())")
+        await lift(page, 300)
+        await settle(1)
+        let read = page.contentOffset.y
+        talk.writing = first
+        await settle(1)
+        check(abs(page.contentOffset.y - read) < 2, "place kept while reading above, \(page.contentOffset.y), not \(read)")
+        talk.writing = ""
     }
 
     private func threaded() async throws {

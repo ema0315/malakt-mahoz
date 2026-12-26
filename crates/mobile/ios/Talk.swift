@@ -42,6 +42,8 @@ struct Branch: Equatable {
     private(set) var edition = 0
     @Published var page = ""
     @Published private(set) var running = false { didSet { if running != oldValue { m.objectWillChange.send() } } }
+    @Published private(set) var replied = false
+    var working: Bool { running && !replied }
     @Published private(set) var since = Date()
     @Published private(set) var sent = ""
     @Published private(set) var sentFiles: [Record] = []
@@ -532,6 +534,7 @@ struct Branch: Equatable {
     private func start(hears: Bool = false, follow: Bool = false, edit: Rewrite? = nil, files: [Record] = [], lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
         running = true
+        replied = false
         since = Date()
         fault = ""
         steps = []
@@ -556,6 +559,7 @@ struct Branch: Equatable {
                     sentFiles = []
                     reacted = []
                     running = false
+                    replied = false
                     settled(target)
                     after?()
                     after = nil
@@ -581,6 +585,7 @@ struct Branch: Equatable {
                 routine = ""
                 let typed = draft
                 try await read()
+                replied = true
                 carry(typed)
                 sent = ""
                 sentFiles = []

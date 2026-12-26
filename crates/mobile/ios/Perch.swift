@@ -6,7 +6,20 @@ struct Held: Equatable {
     let below: CGFloat
 }
 
-@MainActor final class Perch: ObservableObject {
+enum Glide {
+    static func next(from now: CGFloat, to end: CGFloat, after passed: CFTimeInterval) -> CGFloat {
+        let gap = end - now
+        guard abs(gap) > 0.5 else { return abs(gap) < 0.01 ? now : end }
+        let step = max(abs(gap) * (1 - exp(-min(passed, 0.034) * 16)), 0.5)
+        return now + (gap < 0 ? -1 : 1) * min(step, abs(gap))
+    }
+
+    static func clamped(from last: CGFloat, to now: CGFloat, end: CGFloat, room: CGFloat) -> Bool {
+        now < last - 0.5 && last - now < room / 2 && abs(now - end) < 1
+    }
+}
+
+@MainActor final class Perch: NSObject, ObservableObject {
     @Published private(set) var away = false
     private(set) var held: Held?
     private var rows: [Int: Anchor] = [:]
@@ -14,6 +27,12 @@ struct Held: Equatable {
     private var watch: NSKeyValueObservation?
     private var rest: Task<Void, Never>?
     private(set) var lifts = 0
+    private var link: CADisplayLink?
+    private var ticked: CFTimeInterval = 0
+    private var calm: CFTimeInterval = 0
+    private var moving = false
+    private var fromEnd = false
+    private var released = Date.distantPast
     private var last = CGPoint.zero
     private var high: CGFloat = 0
     private var chat = ""
@@ -55,7 +74,10 @@ struct Held: Equatable {
         var above = view.superview
         while let now = above, !(now is UIScrollView) { above = now.superview }
         guard let found = above as? UIScrollView, found !== page else { return }
+        halt()
+        page?.panGestureRecognizer.removeTarget(self, action: #selector(dragged))
         page = found
+        found.panGestureRecognizer.addTarget(self, action: #selector(dragged))
         last = found.contentOffset
         high = found.contentSize.height
         watch = found.observe(\.contentOffset) { [weak self] _, _ in
@@ -89,9 +111,79 @@ struct Held: Equatable {
 
     private func lifted() {
         guard let page else { return }
-        if page.contentSize.height == high, page.contentOffset.y < last.y - 1, left(page) > s(6) { lifts += 1 }
+        let before = last.y
+        if gliding, !moving, !page.isTracking, Glide.clamped(from: before, to: page.contentOffset.y, end: end(page), room: page.bounds.height) {
+            return put(page, before)
+        }
+        if !moving, page.contentSize.height == high, page.contentOffset.y < before - 1, left(page) > s(6) {
+            lifts += 1
+            halt()
+        }
         last = page.contentOffset
         high = page.contentSize.height
+    }
+
+    var gliding: Bool { link != nil }
+
+    var pulled: Bool {
+        guard let page, fromEnd else { return false }
+        return page.isTracking || page.isDecelerating || Date().timeIntervalSince(released) < 0.3
+    }
+
+    @discardableResult func glide() -> Bool {
+        guard let page, page.window != nil, abs(end(page) - page.contentOffset.y) <= page.bounds.height else {
+            halt()
+            return false
+        }
+        calm = 0
+        guard link == nil else { return true }
+        ticked = 0
+        let made = CADisplayLink(target: self, selector: #selector(tick))
+        made.add(to: .main, forMode: .common)
+        link = made
+        return true
+    }
+
+    private func halt() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func end(_ page: UIScrollView) -> CGFloat {
+        max(-page.adjustedContentInset.top, page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height)
+    }
+
+    private func put(_ page: UIScrollView, _ y: CGFloat) {
+        moving = true
+        page.setContentOffset(CGPoint(x: page.contentOffset.x, y: y), animated: false)
+        moving = false
+    }
+
+    @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+        guard let page else { return }
+        switch pan.state {
+        case .began:
+            fromEnd = gliding || left(page) <= s(6)
+            halt()
+        case .ended, .cancelled, .failed: released = Date()
+        default: break
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let page, page.window != nil else { return halt() }
+        let passed = ticked == 0 ? link.duration : link.timestamp - ticked
+        ticked = link.timestamp
+        guard !page.isTracking else { return }
+        let now = page.contentOffset.y
+        let next = Look.still ? end(page) : Glide.next(from: now, to: end(page), after: passed)
+        if next != now || page.isDecelerating {
+            calm = 0
+            put(page, next)
+        } else {
+            calm += passed
+            if calm > 0.6 { halt() }
+        }
     }
 
     private func moved() {
