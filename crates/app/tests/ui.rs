@@ -23640,3 +23640,133 @@ fn the_screen_turns_english_and_back_while_a_typed_title_stays(cx: &mut TestAppC
         assert!(window.find_all_by_label("完了にする").is_empty());
     });
 }
+
+#[gpui_kit::test]
+fn a_quick_add_draft_typed_in_all_stays_when_another_workspace_opens_and_enter_adds_it_there(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    click(cx, window, "add-workspace");
+    ui(cx, window, |window, cx| {
+        type_text(window, "r6tn2wqd", cx);
+        strike(window, "enter", cx);
+    });
+    click(cx, window, "add-workspace");
+    ui(cx, window, |window, cx| {
+        type_text(window, "g4xp9nzc", cx);
+        strike(window, "enter", cx);
+    });
+    let names = store(cx, |s| s.workspaces().unwrap());
+    let first = names
+        .iter()
+        .find(|w| w.name == "r6tn2wqd")
+        .unwrap()
+        .id
+        .clone();
+    ui(cx, window, |window, cx| {
+        tap(window, "toggle-sidebar", cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    click(cx, window, "rail-all");
+    click(cx, window, "quick-add");
+    input(cx, window, "h4vz9kbc");
+    click(cx, window, ("rail-ws", 0usize));
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("quick-add").value(), Some("h4vz9kbc"));
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(first.clone())));
+    assert!(all_tasks(cx).is_empty());
+    click(cx, window, "quick-add");
+    press(cx, window, "enter");
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "h4vz9kbc");
+    assert_eq!(tasks[0].workspace_id, Some(first.clone()));
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
+    click(cx, window, "rail-all");
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("quick-add").value(), Some(""));
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
+}
+
+#[gpui_kit::test]
+fn a_closed_tab_picked_in_a_workspace_stays_when_all_and_the_workspace_are_opened_again(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    click(cx, window, "add-workspace");
+    ui(cx, window, |window, cx| {
+        type_text(window, "r6tn2wqd", cx);
+        strike(window, "enter", cx);
+    });
+    let ws = store(cx, |s| s.workspaces().unwrap()).remove(0).id;
+    write_store(cx, |s| {
+        s.add_task_in(Some(&ws), "g4xp9nzc")?;
+        let done = s.add_task_in(Some(&ws), "h4vz9kbc")?.id;
+        s.set_status_as(&done, Status::Completed, None)?;
+        Ok(())
+    });
+    ui(cx, window, |window, cx| tap(window, "toggle-sidebar", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    click(cx, window, ("rail-ws", 0usize));
+    click(cx, window, "tab-closed");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.query.tab, Tab::Closed);
+        assert_eq!(v.visible.len(), 1);
+    });
+    click(cx, window, "rail-all");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.nav, Nav::All);
+        assert_eq!(v.query.tab, Tab::Closed);
+        assert_eq!(v.visible.len(), 1);
+    });
+    click(cx, window, ("rail-ws", 0usize));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.nav, Nav::Workspace(ws.clone()));
+        assert_eq!(v.query.tab, Tab::Closed);
+        assert_eq!(v.visible.len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn rows_selected_then_hidden_by_a_search_are_left_out_of_a_bulk_priority_change(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let (a, b) = write_store(cx, |s| {
+        Ok((
+            s.add_task_in(None, "r6tn2wqd")?.id,
+            s.add_task_in(None, "g4xp9nzc")?.id,
+        ))
+    });
+    click(cx, window, "nav-all");
+    click(cx, window, ("select", 0usize));
+    click(cx, window, ("select", 1usize));
+    cx.update(|cx| assert_eq!(view.read(cx).selected.len(), 2));
+    click(cx, window, "task-search");
+    input(cx, window, "r6tn2wqd");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.visible.len(), 1);
+        assert_eq!(v.selected.len(), 1);
+    });
+    click(cx, window, ("bulk-prio", 1usize));
+    assert_eq!(store(cx, |s| s.task(&a).unwrap()).priority, 1);
+    assert_eq!(store(cx, |s| s.task(&b).unwrap()).priority, 0);
+    click(cx, window, "task-search-clear");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.visible.len(), 2);
+        assert_eq!(v.selected.len(), 1);
+    });
+    assert_eq!(store(cx, |s| s.task(&b).unwrap()).priority, 0);
+}

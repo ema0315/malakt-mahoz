@@ -1439,3 +1439,74 @@ fn a_task_added_in_a_workspace_inside_a_workspace_counts_in_the_parent_and_compl
     );
     assert_eq!(completed_titles(&desk.db()), ["z4m9c"]);
 }
+
+#[test]
+fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside() {
+    let desk = Desk::new();
+    let titles = ["k3v8x1", "w5t2n6"];
+    let mut store = Store::open(desk.db()).unwrap();
+    for title in titles {
+        store.create_task(None, &TaskDraft::titled(title)).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "二つのタスクが出る", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    let mut sorted = titles;
+    sorted.sort_by_key(|title| place(&terminal, title).1);
+    let [top, lower] = sorted;
+    press_and_wait(&terminal, &["\x1b[B"], "二つ目の行を選ぶ", |s| {
+        s.contains(lower)
+    });
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
+        s.contains("Esc やめる")
+    });
+    press(&terminal, &["g6p1s4"]);
+
+    store
+        .create_task(None, &TaskDraft::titled("h3vz8n"))
+        .unwrap();
+    wait(&terminal, "外から足したタスクが出る", |s| {
+        s.contains("h3vz8n")
+    });
+    let id = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == top)
+        .unwrap()
+        .id;
+    store
+        .update_task(&id, &TaskDraft::titled("n9zt4q"))
+        .unwrap();
+    wait(&terminal, "外から書き換えた題が出る", |s| {
+        s.contains("n9zt4q")
+    });
+
+    let shown = screen(&terminal);
+    assert!(shown.contains("Esc やめる"));
+    assert!(shown.contains("g6p1s4"));
+    assert!(shown.contains(lower) && shown.contains("未着手"));
+
+    press_and_wait(&terminal, &["\r"], "コメントが詳細に出る", |s| {
+        s.contains("g6p1s4") && !s.contains("Esc やめる")
+    });
+    let lower_id = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == lower)
+        .unwrap()
+        .id;
+    let comments: Vec<String> = store
+        .comments(&lower_id)
+        .unwrap()
+        .into_iter()
+        .map(|comment| comment.body)
+        .collect();
+    assert_eq!(comments, ["g6p1s4"]);
+    assert!(store.comments(&id).unwrap().is_empty());
+}
