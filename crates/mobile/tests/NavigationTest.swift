@@ -1806,6 +1806,7 @@ private let turnLimit = 120
         m.offerLook()
         await wait("first look") { shows("theme:midnight") }
         check(button("theme-save") == nil, "only themes to choose in the first look")
+        await wait("start without scrolling the first look") { shows("first-look-done") }
         await capture("first-look")
         await tap("theme:midnight")
         await wait("chosen theme") { (try? await setting("Themes").rows("choices").first { $0.selfID == "midnight" }?.flag("on")) == true }
