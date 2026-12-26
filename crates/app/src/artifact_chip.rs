@@ -8,6 +8,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     div, px, App, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
 };
+use malakt_words::say;
 
 use crate::feel;
 use crate::render::app_icon;
@@ -87,7 +88,7 @@ impl MarkdownPlugin for ArtifactChip {
                 .cursor_pointer()
                 .hover(move |s| s.border_color(primary))
                 .tooltip(|window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("アーティファクトを開く")
+                    gpui_kit::component::tooltip::Tooltip::new(say!("アーティファクトを開く"))
                         .build(window, cx)
                 })
                 .on_click({
@@ -109,12 +110,12 @@ impl MarkdownPlugin for ArtifactChip {
 fn chip_menu(menu: PopupMenu, link: &str, id: &str) -> PopupMenu {
     let (link, id) = (link.to_owned(), id.to_owned());
     menu.item(
-        PopupMenuItem::new("開く")
+        PopupMenuItem::new(say!("開く"))
             .icon(app_icon("external-link"))
             .on_click(move |_, window, cx| crate::browser::open(&link, window, cx)),
     )
     .item(
-        PopupMenuItem::new(crate::artifact_save::LABEL)
+        PopupMenuItem::new(crate::artifact_save::label())
             .icon(app_icon(crate::artifact_save::ICON))
             .on_click(move |_, window, cx| download(&id, window, cx)),
     )
