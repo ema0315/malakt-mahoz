@@ -36,7 +36,7 @@ fun Devices(m: Mobile, label: @Composable () -> Unit) {
         }, below = s(1))
         when {
             idle -> Line(Modifier.fillMaxWidth()) {
-                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), tr("アドレス"), tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = ::start)
+                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), tr("アドレス", "peer"), tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = ::start)
                 Btn(tr("接続"), size = Big.S, tag = "peer-connect") { start() }
                 Plain(tr("待機", "listen"), tag = "peer-listen") { sync.listen() }
             }

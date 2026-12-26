@@ -120,7 +120,7 @@ fn row(key: &AccessKey, rule: bool) -> Value {
         "id":key.id,"name":key.name,"title":title,"facts":facts,"masked":key.masked(),
         "issued":say!("発行 {date}・{used}", date = view::format_datetime(key.created_at), used),
         "read_only":key.read_only,"while_locked":key.while_locked,
-        "usable":denied.is_none(),"state":denied.map_or(say!("有効"), |d| d.short()),
+        "usable":denied.is_none(),"state":denied.map_or(say!("有効"; "key"), |d| d.short()),
         "starts":key.starts,"startsText":moment(&key.starts),
         "expires":key.expires,"expiresText":moment(&key.expires),
         "hours":MODES.iter().find(|(_, m)| *m == mode).map(|(id, _)| id),"days":days
