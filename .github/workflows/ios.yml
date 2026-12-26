@@ -25,9 +25,21 @@ on:
       english:
         description: 英語の画面で動かす
         type: boolean
+      only:
+        description: 繰り返すテストの名前（; 区切り。main では動かない）
+        type: string
+      times:
+        description: 繰り返す回数
+        type: string
+        default: '10'
+      simulators:
+        description: 同時に使うシミュレーターの数（1〜5）
+        type: string
+        default: '1'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -35,6 +47,7 @@ concurrency:
 
 jobs:
   ios-device:
+    if: ${{ !inputs.only }}
     runs-on: [self-hosted, macOS]
     timeout-minutes: 25
     steps:
@@ -62,8 +75,15 @@ jobs:
     needs: ios-device
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, macOS]
-    timeout-minutes: 75
+    timeout-minutes: 90
+    env:
+      MALAKT_ONLY: ${{ inputs.only }}
+      MALAKT_TIMES: ${{ inputs.times }}
+      MALAKT_SIMULATORS: ${{ inputs.simulators || '1' }}
     steps:
+      - name: main では選んだテストだけを動かさない
+        if: inputs.only && github.ref == 'refs/heads/main'
+        run: exit 1
       - uses: actions/checkout@v7
         with:
           clean: false
@@ -79,55 +99,52 @@ jobs:
           cache: false
       - run: rustup target add aarch64-apple-ios-sim
       - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator
-      - id: simulator_tests
-        run: |
+      - run: |
           sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator-test
           sh crates/mobile/ios/report.sh bash crates/mobile/ios/finger-test.sh 27 build
-      - run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
-      - uses: actions/upload-artifact@v6
+      - name: シミュレーターを起動し、通常起動と明暗の切り替えを確認する
+        id: prepare
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash crates/mobile/ios/phone-test.sh 27 prepare
+      - name: 落ちそうなテストと指のテストを先に実行する
+        id: first
+        timeout-minutes: 60
+        run: bash crates/mobile/ios/phone-test.sh 27 first
+      - name: 途中の結果を残す
+        if: always() && steps.first.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v6
         with:
-          name: ios-simulator
-          path: Malakt.zip
-      - name: シミュレータを起動してアプリをインストールする
-        id: simulator_setup
-        timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh 27 prepare
-      - name: 通常起動と明暗の切り替えを確認する
-        id: simulator_launch
-        if: always() && !cancelled() && steps.simulator_setup.outcome == 'success'
-        timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh 27 launch
-      - name: 画面操作をシミュレータで確認する
-        if: always() && !cancelled() && steps.simulator_launch.outcome == 'success'
-        timeout-minutes: 32
-        run: bash crates/mobile/ios/simulator-test.sh 27 navigation
+          name: ios-first
+          path: phone-results
+      - name: 残りの画面操作を確認する
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && !inputs.only
+        timeout-minutes: 35
+        run: bash crates/mobile/ios/phone-test.sh 27 rest
+      - name: シミュレーターを止める
+        if: always()
+        timeout-minutes: 2
+        run: bash crates/mobile/ios/phone-test.sh 27 stop
+      - if: always()
+        timeout-minutes: 3
+        run: bash crates/mobile/ios/phone-test.sh 27 pictures
       - uses: actions/upload-artifact@v6
         if: always()
         timeout-minutes: 5
         with:
           name: ios-screens
-          path: |
-            launch.png
-            dark.png
-            screen-*.png
-            navigation.log
-            navigation-errors.log
+          path: phone-results
           if-no-files-found: error
-      - name: 指で画面を動かす
-        if: always() && !cancelled() && steps.simulator_tests.outcome == 'success'
-        timeout-minutes: 22
-        run: bash crates/mobile/ios/finger-test.sh 27
+      - if: always() && steps.prepare.outcome == 'success' && !inputs.only
+        run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && steps.prepare.outcome == 'success' && !inputs.only
         timeout-minutes: 5
         with:
-          name: ios-fingers
-          path: |
-            fingers.log
-      - name: CI のシミュレータを止める
-        if: always() && env.MALAKT_TEST_DEVICE != ''
-        timeout-minutes: 2
-        run: xcrun simctl shutdown "$MALAKT_TEST_DEVICE" || true
+          name: ios-simulator
+          path: Malakt.zip
   next:
     name: 割り当てられなかったジョブを確かめる
     needs: [ios-device, ios]

@@ -8,7 +8,7 @@ own() {
   [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]
 }
 if own; then
-  name=malakt-ci-$version
+  name=malakt-ci-$version${MALAKT_LANE:+-$MALAKT_LANE}
   device=$(xcrun simctl list devices available -j | jq -r --arg version "$version" --arg least "$least" --arg name "$name" "$parts"'
     [held | select(.name == $name) | .udid][0] // empty')
   if [ -z "$device" ]; then
@@ -45,6 +45,7 @@ software_keyboard() {
   defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$device" '<dict><key>ConnectHardwareKeyboard</key><false/></dict>'
 }
 calm() {
+  if [ -n "${MALAKT_BUSY:-}" ]; then return 0; fi
   local end=$((SECONDS + ${1:-240})) load idle
   while :; do
     load=$(top -l 2 -s 2 -n 6 -o cpu -stats pid,command,cpu,mem | awk '/^Processes:/ { text = "" } { text = text $0 "\n" } END { printf "%s", text }')

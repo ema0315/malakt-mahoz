@@ -1020,14 +1020,7 @@ fn the_phone_records_are_kept_without_saving_a_build_cache() {
     let workflow = checked_out(script("../.github/workflows/ios.yml"));
     let (_, job) = workflow.split_once("\n  ios:\n").unwrap();
     let (job, _) = job.split_once("\n  next:\n").unwrap();
-    for record in [
-        "screen-*.png",
-        "navigation.log",
-        "navigation-errors.log",
-        "fingers.log",
-    ] {
-        assert!(job.contains(&format!("            {record}\n")), "{record}");
-    }
+    assert!(job.contains("          path: phone-results\n          if-no-files-found: error\n"));
     assert!(!workflow.contains("rust-cache"));
     assert!(!workflow.contains("actions/cache"));
 }
