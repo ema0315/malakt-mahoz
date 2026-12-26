@@ -2,14 +2,15 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-git fetch -q origin main
-old=$(git rev-parse FETCH_HEAD)
+names=$(sh "$here/stack-name.sh" --all)
+refs=
+for name in main $names; do refs="$refs +refs/heads/$name:refs/remotes/origin/$name"; done
+git fetch -q --no-tags origin $refs
+old=$(git rev-parse refs/remotes/origin/main)
 new=$old
 stacks=
-names=$(sh "$here/stack-name.sh" --all)
 for name in $names; do
-  git fetch -q origin "refs/heads/$name"
-  tip=$(git rev-parse FETCH_HEAD)
+  tip=$(git rev-parse "refs/remotes/origin/$name")
   stacks="$stacks $name:$tip"
   if git merge-base --is-ancestor "$tip" "$new"; then continue; fi
   if git merge-base --is-ancestor "$new" "$tip"; then
