@@ -3318,6 +3318,29 @@ open class NativeTest : Screens() {
         until { ask(native("plugin", "command" to "list")).rows("packages").first().optBoolean("enabled") }
     }
 
+    private fun fetchedPlugin() = ask(native("plugin", "command" to "list")).rows("packages").firstOrNull { it.text("folder") == "q7xk2mvp" }
+
+    @Test fun aPluginFromAUrlIsKeptAfterTheWarningAndUpdated() {
+        havePc()
+        on { settings("Plugins") }
+        tap("plugin-add")
+        tap("menu:URL")
+        type("plugin-url", "https://q7xk2mvp.example/w5c8hz.toml")
+        tap("plugin-url-fetch")
+        await("plugin-warning")
+        assertEquals(null, fetchedPlugin())
+        capture("plugin-warning")
+        tap("plugin-keep")
+        until { fetchedPlugin() != null }
+        val kept = checkNotNull(fetchedPlugin())
+        assertFalse(kept.optBoolean("enabled"))
+        tap("plugin-update:${kept.text("id")}")
+        tap("plugin-keep")
+        until { fetchedPlugin()?.text("version") == "2" && !shown("plugin-keep") }
+        capture("plugin-updated")
+        on { layers.clear() }
+    }
+
     private fun takeOffered(): String {
         havePc()
         stage("offer")

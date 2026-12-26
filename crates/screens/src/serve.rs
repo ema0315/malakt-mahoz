@@ -7,10 +7,9 @@ use malakt_core::{lock, snapshot::Sent, Store};
 use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 
-use crate::native::page_net::sends;
 pub use crate::native::Ties;
 use crate::native::{as_desktop, tie_this_thread, ties};
-use crate::reach::{carry, kind, Carry, Kind};
+use crate::reach::{carry, goes_out, kind, Carry, Kind};
 use crate::screen::look::OWN_SCENE;
 use crate::Client;
 use malakt_link::host::Line;
@@ -86,7 +85,7 @@ impl Serve {
 
     pub fn ask(&self, line: Line, ask: Value, edit: bool) {
         let alone;
-        let to = if sends(&ask["ask"]) {
+        let to = if goes_out(&ask["ask"]) {
             alone = work(self.path.clone(), self.ties.clone(), "", || true);
             &alone
         } else if copies(&ask) {

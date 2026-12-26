@@ -61,12 +61,14 @@ fn items(pack: &Manifest, sound: bool) -> &[Resource] {
 
 pub fn choices(s: &Store, sound: bool) -> Result<Vec<(String, String)>> {
     let mut all = Vec::new();
-    for (pack, _) in packs(s)? {
+    for (pack, assets) in packs(s)? {
         for item in items(&pack, sound) {
-            all.push((
-                format!("plugin:{}/{}", pack.id, item.id),
-                item.title.clone(),
-            ));
+            let title = if assets.is_none() {
+                tell(&item.title)
+            } else {
+                &item.title
+            };
+            all.push((format!("plugin:{}/{}", pack.id, item.id), title.to_owned()));
         }
     }
     Ok(all)

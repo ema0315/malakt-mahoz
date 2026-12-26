@@ -4,10 +4,10 @@ use anyhow::{bail, ensure, Context, Error, Result};
 use malakt_core::{Scope, Store, TaskFilter};
 use malakt_plugins::discover::Assets;
 use malakt_plugins::run::outcome;
-use malakt_plugins::shelf::{self, values, values_key, CHANGED};
+use malakt_plugins::shelf::{self, values, values_key, CHANGED, REWRITTEN};
 use malakt_plugins::{
-    column_values, field_markdown, permit, tool_result, Found, OfferedTool, Plugins, ShelfChange,
-    State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
+    column_values, fetch, field_markdown, permit, tool_result, Fetched, Found, OfferedTool,
+    Plugins, Reply, ShelfChange, State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
 };
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
@@ -16,10 +16,104 @@ use std::{
     fs,
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 type Values = BTreeMap<String, String>;
 type Files = Vec<(String, Vec<u8>)>;
 const MAX: u64 = 12 * 1024 * 1024;
+
+pub fn ask(url: &str, accept: &str, max: u64) -> Result<Reply, String> {
+    malakt_plugins::net::ask(malakt_caldav::server_roots(), url, accept, max)
+}
+
+struct Offered {
+    path: Option<PathBuf>,
+    token: String,
+    fetched: Fetched,
+    over: Option<String>,
+}
+
+static OFFERED: Mutex<Vec<Offered>> = Mutex::new(Vec::new());
+
+fn offered(s: &Store, token: &str) -> Option<(Fetched, Option<String>)> {
+    let all = OFFERED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = all.iter();
+    let one = all.find(|one| one.token == token && one.path.as_deref() == s.path())?;
+    Some((one.fetched.clone(), one.over.clone()))
+}
+
+fn hold(s: &Store, offer: Option<(Fetched, Option<String>)>) -> String {
+    let token = malakt_core::new_id();
+    let path = s.path().map(Path::to_path_buf);
+    let mut all = OFFERED.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|one| one.path != path);
+    all.extend(offer.map(|(fetched, over)| Offered {
+        path,
+        token: token.clone(),
+        fetched,
+        over,
+    }));
+    token
+}
+
+type Web<'a> = &'a dyn Fn(&str, &str, u64) -> Result<Reply, String>;
+
+fn look(s: &mut Store, asked: &Values, web: Web) -> Result<Value> {
+    let get = |key: &str| asked.get(key).cloned().unwrap_or_default();
+    let (id, url, version) = match get("id") {
+        hash if hash.is_empty() => (hash, get("url"), get("version")),
+        hash => {
+            let now = plugins(s)?;
+            let found = now.by_hash(&hash).map_err(Error::msg)?;
+            let origin = found.origin.clone();
+            let origin = origin.context(say!("プラグインが見つかりません"))?;
+            let id = found.manifest.id.clone();
+            (id, origin.url, origin.version.unwrap_or_default())
+        }
+    };
+    let send = |url: &url::Url, accept: &str, max: u64| web(url.as_str(), accept, max);
+    let fetched = fetch(&send, &url, &version).map_err(Error::msg)?;
+    let now = plugins(s)?;
+    let m = &fetched.manifest;
+    let over = shelf::over(&now, &id, &fetched).map_err(Error::msg)?;
+    if over.as_ref() == Some(&fetched.origin.hash) {
+        let notice = say!("プラグイン「{name}」は最新です", name = m.name);
+        let fetched = Box::new(fetched);
+        change(s, ShelfChange::Keep { fetched, over })?;
+        return Ok(json!({"notice":notice}));
+    }
+    let old = now.plugin(&m.id).map(|old| &old.manifest);
+    let mut offer = about(m);
+    offer["before"] = json!(old.map(|old| &old.version));
+    offer["url"] = json!(fetched.origin.url);
+    offer["landed"] = json!(fetched.origin.landed);
+    offer["revision"] = json!(fetched.origin.shown_version());
+    offer["permissions"] = m
+        .permissions
+        .iter()
+        .map(|p| {
+            let added = old.is_some_and(|old| !old.allows(*p));
+            json!({"id":p.code(),"name":p.label(),"added":added})
+        })
+        .collect();
+    offer["id"] = json!(hold(s, Some((fetched, over))));
+    Ok(json!({"offer":offer}))
+}
+
+fn keep(s: &mut Store, token: &str) -> Result<Value> {
+    let offer = offered(s, token);
+    let (fetched, over) = offer.context(say!("プラグインをもう一度取得してください"))?;
+    let name = fetched.manifest.name.clone();
+    let renews = over.is_some();
+    let fetched = Box::new(fetched);
+    change(s, ShelfChange::Keep { fetched, over })?;
+    hold(s, None);
+    let notice = match renews {
+        true => say!("プラグイン「{name}」を更新しました", name),
+        false => say!("プラグイン「{name}」を追加しました", name),
+    };
+    Ok(json!({"notice":notice}))
+}
 
 fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Value> {
     let text = match ties() {
@@ -262,10 +356,7 @@ pub fn unpack_zips(s: &mut Store) {
     }
 }
 
-fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
-    let m = &plugin.manifest;
-    let state = plugins.state(plugin);
-    let values = values(s, plugin).map_err(Error::msg)?;
+fn about(m: &Manifest) -> Value {
     let mut commands = Vec::new();
     for c in &m.commands {
         commands.push(json!({"id":c.id,"name":c.title,"export":"command","on":c.on.code()}));
@@ -279,10 +370,35 @@ fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
     for t in &m.tools {
         commands.push(json!({"id":t.name,"name":t.description,"export":"tool","on":"task","input":t.input.to_string()}));
     }
+    let materials = m
+        .materials_line()
+        .map(|text| json!({"icon":"palette","name":text}));
+    let languages = m
+        .language_lines()
+        .map(|text| json!({"icon":"languages","name":text}));
+    let extras: Vec<Value> = materials.into_iter().chain(languages).collect();
+    json!({"name":m.name,"version":m.version,"description":m.description,"extras":extras,"commands":commands,
+    "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).collect::<Vec<_>>()})
+}
+
+fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
+    let m = &plugin.manifest;
+    let state = plugins.state(plugin);
+    let values = values(s, plugin).map_err(Error::msg)?;
     let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==manifest::SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
-    Ok(json!({"id":plugin.hash,"enabled":state==State::On,
-    "changed":(state==State::Changed).then_some(tell(CHANGED)),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
-    "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}))
+    let changed = match plugin.rewritten() {
+        true => REWRITTEN,
+        false => CHANGED,
+    };
+    let mut shown = about(m);
+    shown["id"] = json!(plugin.hash);
+    shown["enabled"] = json!(state == State::On);
+    shown["changed"] = json!((state == State::Changed).then_some(tell(changed)));
+    shown["folder"] = json!(m.id);
+    shown["online"] = json!(plugin.origin.is_some());
+    shown["fields"] = json!(fields);
+    shown["settings"] = values;
+    Ok(shown)
 }
 
 fn checked(s: &Store, plugin: &Found, v: &Values) -> Result<Value> {
@@ -305,6 +421,13 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     let get = |key: &str| v.get(key).map_or("", String::as_str);
     match command {
         "list" => {}
+        "fetch" => {
+            result = match ties() {
+                Some(ties) => look(s, &v, &|url, accept, max| ties.web(url, accept, max))?,
+                None => look(s, &v, &ask)?,
+            }
+        }
+        "keep" => result = keep(s, get("id"))?,
         "module_path" => {
             let manifest = parse(&selected_file(Path::new(get("path")), FILE, MAX)?)?;
             return Ok(json!({"files":parts(&manifest)}));
@@ -440,7 +563,7 @@ pub fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             }
         });
     Ok(
-        json!({"packages":packages,"task":tasks,"workspace":spaces,"output":output,"folders":folders,"problems":problems,"notice":result["notice"],"copy":result["copy"]}),
+        json!({"packages":packages,"task":tasks,"workspace":spaces,"output":output,"folders":folders,"problems":problems,"notice":result["notice"],"copy":result["copy"],"offer":result["offer"]}),
     )
 }
 
@@ -707,6 +830,70 @@ mod folder_tests {
         change(&mut s, ShelfChange::Remove { hash }).unwrap();
         unpack_zips(&mut s);
         assert_eq!(plugins(&s).unwrap().active().count(), 1);
+    }
+
+    fn values_of(pairs: &[(&str, &str)]) -> Values {
+        let owned = pairs.iter();
+        owned
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_plugin_from_a_url_is_kept_off_after_the_warning_and_updated_from_the_same_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
+        let url = "https://q7xk2mvp.example/w5c8hz.toml";
+        let toml = |version: &str, permissions: &str| {
+            format!("id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"{version}\"\napi = 1\npermissions = [{permissions}]\nwasm_base64 = \"AGFzbQ==\"\n")
+        };
+        let ask = |s: &mut Store, values: &[(&str, &str)], body: &str| {
+            let web = |_: &str, _: &str, _: u64| {
+                Ok(Reply {
+                    status: 200,
+                    location: None,
+                    body: body.into(),
+                })
+            };
+            look(s, &values_of(values), &web)
+        };
+        let first = toml("1", "\"read\"");
+        let said = ask(&mut s, &[("url", url)], &first).unwrap();
+        let offer = &said["offer"];
+        assert_eq!(offer["url"], url);
+        assert_eq!(offer["before"], Value::Null);
+        assert_eq!(offer["permissions"][0]["added"], false);
+        assert!(plugins(&s).unwrap().plugin("q7xk2mvp").is_none());
+
+        let token = offer["id"].as_str().unwrap().to_owned();
+        let said = manage(&mut s, "keep", values_of(&[("id", &token)])).unwrap();
+        assert_eq!(said["notice"], "プラグイン「t4hz9w」を追加しました");
+        assert!(manage(&mut s, "keep", values_of(&[("id", &token)])).is_err());
+        let row = |said: &Value| {
+            let mut rows = said["packages"].as_array().unwrap().iter();
+            rows.find(|row| row["folder"] == "q7xk2mvp")
+                .unwrap()
+                .clone()
+        };
+        let kept = row(&said);
+        assert_eq!(kept["enabled"], false);
+        assert_eq!(kept["online"], true);
+
+        let hash = kept["id"].as_str().unwrap();
+        manage(&mut s, "enable", values_of(&[("id", hash)])).unwrap();
+        let said = ask(&mut s, &[("id", hash)], &first).unwrap();
+        assert_eq!(said["notice"], "プラグイン「t4hz9w」は最新です");
+        let next = toml("2", "\"read\", \"write\"");
+        let said = ask(&mut s, &[("id", hash)], &next).unwrap();
+        let offer = &said["offer"];
+        assert_eq!(offer["before"], "1");
+        assert_eq!(offer["permissions"][0]["added"], false);
+        assert_eq!(offer["permissions"][1]["added"], true);
+        let token = offer["id"].as_str().unwrap();
+        let said = manage(&mut s, "keep", values_of(&[("id", token)])).unwrap();
+        assert_eq!(said["notice"], "プラグイン「t4hz9w」を更新しました");
+        assert_eq!(row(&said)["version"], "2");
+        assert_eq!(row(&said)["enabled"], true);
     }
 
     #[test]

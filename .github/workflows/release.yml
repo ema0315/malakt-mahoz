@@ -28,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
+      phone: ${{ steps.version.outputs.phone }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,7 +58,7 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: ubuntu-24.04, name: linux-x86_64 }
           - { os: macos-latest, name: macos-aarch64 }
           - { os: windows-latest, name: windows-x86_64 }
     steps:
@@ -87,21 +88,35 @@ jobs:
     name: ビルド（ios-arm64）
     needs: check
     if: needs.check.outputs.release == 'true'
-    runs-on: xcode-27
+    runs-on: ${{ needs.check.outputs.phone && 'ubuntu-latest' || 'xcode-27' }}
     timeout-minutes: 40
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MALAKT_VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      - uses: actions/setup-go@v6
+      - if: needs.check.outputs.phone
+        uses: actions/download-artifact@v7
+        with:
+          name: ios-arm64-unsigned
+          path: target/phone
+          run-id: ${{ needs.check.outputs.phone }}
+          github-token: ${{ github.token }}
+      - if: needs.check.outputs.phone
+        run: unzip -q target/phone/Malakt-device.zip -d target/aarch64-apple-ios
+      - if: ${{ !needs.check.outputs.phone }}
+        uses: ./.github/actions/setup
+      - if: ${{ !needs.check.outputs.phone }}
+        uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
           cache: false
-      - run: rustup target add aarch64-apple-ios
-      - run: sh scripts/version.sh write "$MALAKT_VERSION"
-      - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh device
+      - if: ${{ !needs.check.outputs.phone }}
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+        run: |
+          rustup target add aarch64-apple-ios
+          sh scripts/version.sh write "$MALAKT_VERSION"
+          sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh device
       - run: sh scripts/ipa.sh "$MALAKT_VERSION" target/aarch64-apple-ios/Malakt.app
       - uses: actions/upload-artifact@v6
         with:

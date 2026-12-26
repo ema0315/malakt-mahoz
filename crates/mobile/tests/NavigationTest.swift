@@ -588,7 +588,7 @@ private let turnLimit = 120
             ("profile of a PC", mirrorShown), ("sync with a PC", mirrorSynced), ("PC that only shows", mirrorView), ("usage on a PC", mirrorUsage), ("model on a PC", mirrorModel),
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
             ("unsaved key for a PC", mirrorKeyKept), ("key on a PC", mirrorKey), ("custom service on a PC", mirrorCustom), ("GitHub on a PC", mirrorGithub),
-            ("switch of a PC", mirrorSwitch), ("plugin on a PC", mirrorPlugin), ("messages of a PC", turnsShown), ("picture of a PC", turnsPicture), ("deleted task of a PC", turnsDeleted),
+            ("switch of a PC", mirrorSwitch), ("plugin on a PC", mirrorPlugin), ("plugin from a URL", mirrorPluginFetched), ("updated plugin", mirrorPluginUpdated), ("messages of a PC", turnsShown), ("picture of a PC", turnsPicture), ("deleted task of a PC", turnsDeleted),
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
@@ -3731,6 +3731,37 @@ private let turnLimit = 120
             ((try? await m.send(native("plugin", ["command": "list"])))?.rows("packages").first?.flag("enabled")) == true
         }
         await capture("mirror-plugins")
+    }
+
+    private func fetchedPlugin() async throws -> Record? {
+        try await m.send(native("plugin", ["command": "list"])).rows("packages").first { $0.text("folder") == "q7xk2mvp" }
+    }
+
+    private func mirrorPluginFetched() async throws {
+        _ = try await mirroring()
+        m.settings("Plugins")
+        await tap("plugin-add")
+        await tap("menu:URL")
+        await enter("plugin-url", "https://q7xk2mvp.example/w5c8hz.toml")
+        await capture("plugin-url")
+        await tap("plugin-url-fetch")
+        await wait("warning before the plugin is kept") { button("plugin-keep") != nil }
+        let early = try await fetchedPlugin()
+        await wait("nothing kept before the answer") { early == nil }
+        await capture("plugin-warning")
+        await tap("plugin-keep")
+        await wait("plugin kept on the PC") { (try? await fetchedPlugin())?.flag("enabled") == false }
+    }
+
+    private func mirrorPluginUpdated() async throws {
+        if try await fetchedPlugin() == nil { try await mirrorPluginFetched() }
+        _ = try await mirroring()
+        m.settings("Plugins")
+        guard let kept = try await fetchedPlugin() else { throw Failure("plugin from a URL") }
+        await tap("plugin-update:\(kept.selfID)")
+        await tap("plugin-keep")
+        await wait("plugin updated on the PC") { (try? await fetchedPlugin())?.text("version") == "2" }
+        await capture("plugin-updated")
     }
 
     private func mirrorAway() async throws {

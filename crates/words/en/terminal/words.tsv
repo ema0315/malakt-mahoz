@@ -83,7 +83,7 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 ローカル AI の URL	Local AI URL
 ローカルネットワークのアドレスを指定してください	Enter an address on the local network
 ワークスペース「{name}」がありません	Workspace "{name}" doesn't exist
-一覧@keys	Shortcuts
+一覧@keys	Keys
 中身を変える	Change content
 中身を選ぶ	Choose content
 会話を保存できませんでした。{error}	Couldn't save the chat. {error}
@@ -112,7 +112,7 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 新しい版を {path} に保存できませんでした: {e}	Couldn't save the new version to {path}: {e}
 新しい版を置く場所（{dir}）を使えませんでした: {e}	Couldn't use the folder for the new version ({dir}): {e}
 時間切れです。接続し直してください	Timed out. Connect again
-未完了・完了・担当外	Open, Done, Not mine
+未完了・完了・担当外	Switch view
 本体は動いていません	The background process isn't running
 本体を起動できませんでした。{log}	Couldn't start the background process. {log}
 検索: {query}	Search: {query}
@@ -131,3 +131,6 @@ v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't 
 送れませんでした。{error}	Couldn't send. {error}
 選ぶ	Select
 選択肢	Choices
+中身を変える@keys	Change
+拡大@pane	Zoom
+画面を閉じる@keys	Detach
