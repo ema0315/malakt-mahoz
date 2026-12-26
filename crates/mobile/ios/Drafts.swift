@@ -14,7 +14,10 @@ import SwiftUI
         }
     }
 
-    func about(_ key: String) -> [Record] { (try? parsed(self["about:" + key]))?.rows("about") ?? [] }
+    func about(_ key: String) -> [Record] {
+        let kept = self["about:" + key]
+        return kept.isEmpty ? [] : (try? parsed(kept))?.rows("about") ?? []
+    }
 
     func hold(_ key: String, _ about: [Record]) { self["about:" + key] = about.isEmpty ? "" : line(["about": about]) }
 
