@@ -466,7 +466,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val doors = app.packageManager
         val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
         val shown = doors.queryIntentActivities(front, 0).map { it.activityInfo.name }
-        val next = "app.malakt.mobile." + Look.data.text("homeIcon").ifEmpty { "Home" }
+        val next = "app.malakt.mobile." + Look.mark.text("homeIcon").ifEmpty { "Home" }
         val turn = { name: String, state: Int ->
             doors.setComponentEnabledSetting(ComponentName(app.packageName, name), state, PackageManager.DONT_KILL_APP)
         }

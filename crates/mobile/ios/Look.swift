@@ -163,7 +163,9 @@ struct Palette {
 }
 
 enum Look {
+    private static let marks: Set = ["appIcon", "appTint", "homeIcon"]
     private(set) static var data = Record()
+    private(set) static var mark = Record()
     private static var light = Palette([:])
     private static var night = Palette([:])
     private static var lightSolid = Palette([:])
@@ -195,12 +197,14 @@ enum Look {
     static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot).\(Art.turn)" }
 
     static func read(_ next: Record) {
-        guard line(next) != line(data) || !ready else { return }
+        mark = next.filter { marks.contains($0.key) }
+        let rest = next.filter { !marks.contains($0.key) }
+        guard line(rest) != line(data) || !ready else { return }
         light = Palette(next.obj("light"), solid: false)
         night = Palette(next.obj("dark"), dark: true, solid: false)
         lightSolid = Palette(next.obj("light"))
         nightSolid = Palette(next.obj("dark"), dark: true)
-        data = next
+        data = rest
         fonts = [:]
         ready = true
         stamp += 1
@@ -277,6 +281,7 @@ enum Round {
 
 private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }
 private struct LookKey: EnvironmentKey { static let defaultValue = "" }
+private struct MarkKey: EnvironmentKey { static let defaultValue = "" }
 private struct LeadingKey: EnvironmentKey { static let defaultValue: CGFloat = 1.618 }
 
 struct Halo: Equatable {
@@ -299,6 +304,10 @@ extension EnvironmentValues {
     var look: String {
         get { self[LookKey.self] }
         set { self[LookKey.self] = newValue }
+    }
+    var mark: String {
+        get { self[MarkKey.self] }
+        set { self[MarkKey.self] = newValue }
     }
     var halo: Halo? {
         get { self[HaloKey.self] }

@@ -447,7 +447,7 @@ private let earlierKeys: [String: String] = [
 
     func wear() {
         let app = UIApplication.shared
-        wantedIcon = Look.data.text("homeIcon")
+        wantedIcon = Look.mark.text("homeIcon")
         guard !wearing, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != wantedIcon else { return }
         wearing = true
         run { [self] in
