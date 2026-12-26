@@ -997,24 +997,11 @@ pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -
             .test_support()
     };
     let mut lines = col().gap_2();
-    if !m.styles.is_empty() || !m.sounds.is_empty() {
-        lines = lines.child(line(
-            ("plugin-material", 0),
-            "palette",
-            say!(
-                "背景 {styles} 件・通知音 {sounds} 件",
-                styles = m.styles.len(),
-                sounds = m.sounds.len()
-            ),
-        ));
+    if let Some(text) = m.materials_line() {
+        lines = lines.child(line(("plugin-material", 0), "palette", text));
     }
-    for (ix, language) in m.languages.iter().enumerate() {
-        let title = format!("{} ({})", language.title, language.id);
-        lines = lines.child(line(
-            ("plugin-language", ix),
-            "languages",
-            say!("表示言語「{title}」", title),
-        ));
+    for (ix, text) in m.language_lines().enumerate() {
+        lines = lines.child(line(("plugin-language", ix), "languages", text));
     }
     for (ix, permission) in m.permissions.iter().enumerate() {
         let icon = match permission {

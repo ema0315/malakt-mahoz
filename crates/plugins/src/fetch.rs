@@ -47,6 +47,15 @@ impl Origin {
     pub fn short_revision(&self) -> &str {
         self.revision.get(..12).unwrap_or(&self.revision)
     }
+
+    pub fn shown_version(&self) -> String {
+        match &self.version {
+            Some(version) if *version != self.revision => {
+                format!("{version} ({})", self.short_revision())
+            }
+            _ => self.short_revision().to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -533,6 +542,7 @@ mod tests {
         let latest = net.fetch("https://gist.github.com/k3vn/7c2e", "").unwrap();
         assert_eq!(latest.origin.revision, REV);
         assert_eq!(latest.origin.version, None);
+        assert_eq!(latest.origin.shown_version(), "0a1b2c3d4e5f");
         assert_eq!(latest.manifest.version, "1");
         assert_eq!(latest.files, [(FILE.to_owned(), TOML.into())]);
         let fixed = net.fetch("https://gist.github.com/k3vn/7c2e", OLD).unwrap();
@@ -561,6 +571,7 @@ mod tests {
         let tagged = net.fetch(folder, "v1").unwrap();
         assert_eq!(tagged.origin.revision, REV);
         assert_eq!(tagged.origin.version.as_deref(), Some("v1"));
+        assert_eq!(tagged.origin.shown_version(), "v1 (0a1b2c3d4e5f)");
         assert_eq!(tagged.files[1], ("b/k9.wasm".to_owned(), b"\0asm".to_vec()));
         let one = "https://github.com/k3vn/w5c8hz/blob/main/n4%20rj/one.toml";
         assert_eq!(net.fetch(one, "").unwrap().files[0].0, FILE);

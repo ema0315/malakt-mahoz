@@ -11,12 +11,13 @@ use serde_json::{json, Value};
 use malakt_ai::keys::KeyStore;
 use malakt_core::folders::Home;
 use malakt_core::Store;
-use malakt_plugins::{Plugins, ShelfChange};
+use malakt_plugins::{Plugins, Reply, ShelfChange};
 
 use super::{shelf, Note, Remote};
 use crate::artifact_net::PASSWORD_WHAT;
 use crate::caldav::{self, CalDav, Discover, Secrets};
 use crate::mcp_http::{self, PortMode};
+use crate::plugin_net::Net;
 
 const LOOK: Duration = Duration::from_millis(100);
 const LONGEST: usize = 1100;
@@ -31,6 +32,7 @@ struct Tied {
     notes: async_channel::Sender<Note>,
     homes: crate::skill_folders::Homes,
     program: Program,
+    net: Option<Net>,
 }
 
 impl Tied {
@@ -93,6 +95,13 @@ impl Ties for Tied {
         changed
     }
 
+    fn web(&self, url: &str, accept: &str, max: u64) -> Result<Reply, String> {
+        match &self.net {
+            Some(net) => (net.0)(url, accept, max),
+            None => malakt_screens::plugins::ask(url, accept, max),
+        }
+    }
+
     fn run_plugin(
         &self,
         store: &mut Store,
@@ -116,6 +125,7 @@ pub(super) fn ties(
         notes,
         homes: crate::skill_folders::homes(cx),
         program,
+        net: cx.try_global::<Net>().cloned(),
     })
 }
 

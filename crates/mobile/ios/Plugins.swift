@@ -39,6 +39,7 @@ struct Plugins: View {
     @State private var catalog: Record?
     @State private var busy = false
     @State private var fault = ""
+    @State private var renewing = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
@@ -53,7 +54,9 @@ struct Plugins: View {
             Wrap {
                 Btn(tr("読み直す"), "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say(tr("プラグインを読み直しました")) }) }
                 Btn(tr("追加"), "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
-                    m.layers.menu(rect, [Choice(tr("フォルダー"), "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) }])
+                    m.layers.menu(rect, [
+                        Choice("URL", "link", run: askURL), Choice(tr("フォルダー"), "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) },
+                    ])
                 })
             }
             let folders = catalog?.rows("folders") ?? []
@@ -79,6 +82,9 @@ struct Plugins: View {
             HStack(spacing: s(2)) {
                 if !row.rows("fields").isEmpty {
                     Btn(icon: "sliders-horizontal", fill: .ghost, size: .xs, tip: tr("{name} の設定", ["name": name]), tag: "plugin-settings:\(row.selfID)") { settings(row) }
+                }
+                if row.flag("online") {
+                    Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("更新"), tag: "plugin-update:\(row.selfID)", enabled: !busy || renewing == row.selfID, busy: renewing == row.selfID) { renew(row) }
                 }
                 Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: tr("{name} の操作", ["name": name]), tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
             }
@@ -132,14 +138,49 @@ struct Plugins: View {
         }
     }
 
-    private func change(_ command: String, _ values: Record) async throws {
+    private func askURL() {
+        m.layers.dialog(tr("URL から追加")) { layer in
+            PluginURL(layer: layer) { url, version in
+                guard let reply = try await change("fetch", ["url": url, "version": version]), !layer.leaving else { return }
+                m.layers.close(layer)
+                offer(reply)
+            }
+        }
+    }
+
+    private func renew(_ row: Record) {
+        guard !busy else { return }
+        renewing = row.selfID
+        run {
+            defer { renewing = "" }
+            if let reply = try await change("fetch", ["id": row.selfID]) { offer(reply) }
+        }
+    }
+
+    private func offer(_ reply: Record) {
+        let offer = reply.obj("offer")
+        guard !offer.isEmpty else { return m.say(reply.text("notice")) }
+        let before = offer.text("before")
+        let title = before.isEmpty ? "\(offer.text("name")) \(offer.text("version"))" : "\(offer.text("name")) \(before) → \(offer.text("version"))"
+        m.layers.dialog(title) { layer in
+            PluginOffer(m: m, layer: layer, offer: offer) {
+                guard let reply = try await change("keep", ["id": offer.selfID]) else { return }
+                m.layers.close(layer)
+                m.say(reply.text("notice"))
+            }
+        }
+    }
+
+    @discardableResult
+    private func change(_ command: String, _ values: Record) async throws -> Record? {
         let target = m.profile
         let reply = try await m.send(native("plugin", ["command": command, "values": values]), target)
-        guard m.profile == target, !m.locked else { return }
+        guard m.profile == target, !m.locked else { return nil }
         catalog = reply
-        if command == "list" { return }
+        if command == "list" || command == "fetch" { return reply }
         Words.load()
         try await m.load()
+        return reply
     }
 
     private func work(_ command: String, _ values: Record = [:], end: @escaping () -> Void = {}, then: @escaping () -> Void = {}) {
@@ -203,9 +244,94 @@ private struct PluginFolders: View {
     }
 }
 
+private struct PluginURL: View {
+    let layer: DialogLayer
+    let fetch: (String, String) async throws -> Void
+    @Environment(\.layers) private var layers
+    @State private var url = ""
+    @State private var version = ""
+    @State private var fault = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            VStack(alignment: .leading, spacing: s(1)) {
+                FieldLabel("URL")
+                Entry(url, hint: "https://", tip: "URL", tag: "plugin-url", kind: .URL, done: run) { url = $0 }
+            }
+            VStack(alignment: .leading, spacing: s(1)) {
+                FieldLabel(tr("バージョン"))
+                Entry(version, hint: tr("最新"), tip: tr("バージョン"), tag: "plugin-version", kind: .URL, done: run) { version = $0 }
+            }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
+            Foot {
+                Btn(tr("キャンセル"), fill: .ghost, tag: "plugin-url-cancel") { layers?.close(layer) }
+                Btn(tr("取得"), "download", fill: .primary, tag: "plugin-url-fetch", enabled: !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy, run: run)
+            }
+        }
+    }
+
+    private func run() {
+        let typed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, !typed.isEmpty else { return }
+        busy = true
+        fault = ""
+        Task {
+            defer { busy = false }
+            do { try await fetch(typed, version.trimmingCharacters(in: .whitespacesAndNewlines)) } catch is CancellationError {} catch { fault = error.localizedDescription }
+        }
+    }
+}
+
+private struct PluginOffer: View {
+    @ObservedObject var m: Mobile
+    let layer: DialogLayer
+    let offer: Record
+    let keep: () async throws -> Void
+    @State private var fault = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(4)) {
+            HStack(alignment: .top, spacing: s(2)) {
+                Icon("triangle-exclamation-point", size: rem(1), tint: C.warning)
+                Txt(tr("ネット上のプラグインです。入手元を信頼できるときだけ追加してください")).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(s(3))
+            .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.warning.opacity(0.16)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("plugin-warning")
+            VStack(alignment: .leading, spacing: s(2)) {
+                PluginLine(icon: "link", text: offer.text("url"), mono: true)
+                if !offer.text("landed").isEmpty { PluginLine(icon: "corner-down-right", text: offer.text("landed"), mono: true) }
+                PluginLine(icon: "tag", text: offer.text("revision"), mono: true)
+            }
+            if !offer.text("description").isEmpty { Txt(offer.text("description")) }
+            PluginLines(plugin: offer)
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
+            Foot {
+                Btn(tr("キャンセル"), fill: .ghost, tag: "plugin-keep-cancel") { m.layers.close(layer) }
+                Btn(offer.text("before").isEmpty ? tr("追加する") : tr("更新する"), "puzzle", fill: .primary, tag: "plugin-keep", busy: busy, run: run)
+            }
+        }
+    }
+
+    private func run() {
+        guard !busy, !m.locked else { return }
+        busy = true
+        fault = ""
+        Task {
+            defer { busy = false }
+            do { try await keep() } catch is CancellationError {} catch { fault = error.localizedDescription }
+        }
+    }
+}
+
 private struct PluginLine: View {
     let icon: String
     let text: String
+    var mono = false
+    var added = false
 
     static func icon(_ command: Record) -> String {
         ["command": "mouse-pointer-click", "field": "file-text", "column": "columns-3", "tool": "wrench"][command.text("export")] ?? "puzzle"
@@ -223,7 +349,8 @@ private struct PluginLine: View {
     var body: some View {
         HStack(spacing: s(2)) {
             Icon(icon, size: rem(1), tint: C.mutedText)
-            Txt(text).frame(maxWidth: .infinity, alignment: .leading)
+            Txt(text, color: added ? C.danger : nil, mono: mono).frame(maxWidth: .infinity, alignment: .leading)
+            if added { Txt(tr("追加", of: "permission"), color: C.danger, lines: 1).fixedSize() }
         }
     }
 }
@@ -234,7 +361,10 @@ private struct PluginLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(2)) {
-            ForEach(plugin.rows("permissions"), id: \.selfID) { row in PluginLine(icon: row.selfID == "write" ? "pencil" : "eye", text: row.text("name")) }
+            if commands {
+                ForEach(plugin.rows("extras"), id: \.pluginName) { row in PluginLine(icon: row.text("icon"), text: row.text("name")) }
+            }
+            ForEach(plugin.rows("permissions"), id: \.selfID) { row in PluginLine(icon: row.selfID == "write" ? "pencil" : "eye", text: row.text("name"), added: row.flag("added")) }
             if commands {
                 ForEach(plugin.rows("commands").map { $0.with(["key": $0.text("export") + "." + $0.selfID]) }, id: \.pluginKey) { command in
                     PluginLine(icon: PluginLine.icon(command), text: PluginLine.told(command))
@@ -247,6 +377,7 @@ private struct PluginLines: View {
 private extension Dictionary where Key == String, Value == Any {
     var pluginKey: String { text("key") }
     var pluginPath: String { text("path") }
+    var pluginName: String { text("name") }
 }
 
 private struct PluginSettings: View {
