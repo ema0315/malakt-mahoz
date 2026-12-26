@@ -61,6 +61,7 @@ const NOT_BUTTONS: &[&str] = &[
     "browser-page",
     "browser-error",
     "browser-usage",
+    "app-version",
     "browser-find",
     "browser-find-input",
     "browser-find-missing",

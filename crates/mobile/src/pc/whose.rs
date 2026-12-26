@@ -20,10 +20,10 @@ const TWINS: [(&str, &str); 7] = [
 
 pub(super) fn row(id: &str) -> Option<Whose> {
     Some(match id {
-        "AutoUpdate" | "Language" | "NewWindow" | "Pomodoro" | "Timer" | "Download0"
-        | "Download1" | "Download2" | "BrowserData" | "Import" | "Reminders" | "Calendar"
-        | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow" | "LockedNotices" | "Keys"
-        | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
+        "Version" | "AutoUpdate" | "Language" | "NewWindow" | "Pomodoro" | "Timer"
+        | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import" | "Reminders"
+        | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow" | "LockedNotices"
+        | "Keys" | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
         | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus" | "TaskPriority"
@@ -186,7 +186,14 @@ mod tests {
             "AppIcon",
         ];
         let lock = ["LockOn", "AutoLock", "LockNow", "LockedNotices"];
-        let phone_only = ["Language", "Calendar", "RemindersApp", "Devices", "Pcs"];
+        let phone_only = [
+            "Version",
+            "Language",
+            "Calendar",
+            "RemindersApp",
+            "Devices",
+            "Pcs",
+        ];
         let done_on_the_spot = ["NewWindow", "Pomodoro", "Timer", "Import", "Keys"];
         let through_mind = ["AiService", "AiModel", "AiEffort"];
         for spec in rows(&crate::settings_catalog()) {

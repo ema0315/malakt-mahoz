@@ -4242,7 +4242,6 @@ fn the_terminal_the_tickets_and_the_notices_of_the_phone_reach_the_pc(cx: &mut T
     let base = phone
         .ask(cx, json!({"op": "screen", "view": "base"}))
         .unwrap();
-    assert!(base["jobs"]["version"].is_string());
     assert_eq!(base["jobs"]["auto"], false);
     let update = native(
         "job",

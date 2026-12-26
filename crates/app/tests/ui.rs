@@ -6783,6 +6783,25 @@ fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn settings_show_the_version_of_the_app_without_an_updater(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "open-settings");
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Update, window, cx)
+        })
+    });
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            window.find("app-version").label(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert!(unseen(window, "auto-update-switch"));
+    });
+}
+
+#[gpui_kit::test]
 fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
