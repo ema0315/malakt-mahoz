@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -42,7 +43,7 @@ impl Os {
             register: Arc::new(|| {
                 let exe = std::env::current_exe()
                     .and_then(|e| e.canonicalize())
-                    .map_err(|e| Failure::Os(format!("プログラムの場所を読めません: {e}")))?;
+                    .map_err(|e| Failure::Os(say!("プログラムの場所を読めません: {e}", e)))?;
                 let folder = crate::profiles::base_dir().join("catch");
                 malakt_catch::register(&exe, &folder, LOGO)
             }),
@@ -79,22 +80,22 @@ impl State {
 
     pub fn label(&self) -> Option<&'static str> {
         match self {
-            State::Listening => Some("受け取り中"),
-            State::Working => Some("処理中"),
-            State::NeedsPackage => Some("未登録"),
-            State::NeedsDeveloperMode => Some("開発者モード オフ"),
-            State::NeedsAccess => Some("未許可"),
-            State::Denied => Some("拒否"),
+            State::Listening => Some(say!("受け取り中")),
+            State::Working => Some(say!("処理中")),
+            State::NeedsPackage => Some(say!("未登録")),
+            State::NeedsDeveloperMode => Some(say!("開発者モード オフ")),
+            State::NeedsAccess => Some(say!("未許可")),
+            State::Denied => Some(say!("拒否")),
             State::Off | State::Unsupported | State::Failed(_) => None,
         }
     }
 
     pub fn action(&self) -> Option<(&'static str, Cmd)> {
         match self {
-            State::NeedsPackage => Some(("登録", Cmd::Register)),
-            State::NeedsDeveloperMode => Some(("Windows の設定", Cmd::OpenDeveloperSettings)),
-            State::NeedsAccess => Some(("許可", Cmd::Access)),
-            State::Denied => Some(("Windows の設定", Cmd::OpenSettings)),
+            State::NeedsPackage => Some((say!("登録"), Cmd::Register)),
+            State::NeedsDeveloperMode => Some((say!("Windows の設定"), Cmd::OpenDeveloperSettings)),
+            State::NeedsAccess => Some((say!("許可"), Cmd::Access)),
+            State::Denied => Some((say!("Windows の設定"), Cmd::OpenSettings)),
             _ => None,
         }
     }
@@ -264,7 +265,7 @@ impl Catcher {
                     self.state = State::Unsupported;
                 }
             }
-            Err(e) => self.error = Some(format!("外部通知の設定を読めませんでした: {e}").into()),
+            Err(e) => self.error = Some(say!("外部通知の設定を読めませんでした: {e}", e).into()),
         }
         cx.notify();
     }
@@ -272,7 +273,7 @@ impl Catcher {
     pub fn act(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
         if self.remote {
             if !crate::ipc::call(KEY, &cmd, cx) {
-                self.error = Some("外部通知の操作をアプリに頼めませんでした".into());
+                self.error = Some(say!("外部通知の操作をアプリに頼めませんでした").into());
                 cx.notify();
             }
             return;
@@ -304,7 +305,7 @@ impl Catcher {
                 true
             }
             Err(e) => {
-                self.error = Some(format!("外部通知の設定を保存できませんでした: {e}").into());
+                self.error = Some(say!("外部通知の設定を保存できませんでした: {e}", e).into());
                 cx.notify();
                 false
             }
@@ -349,7 +350,10 @@ impl Catcher {
         let (tx, rx) = async_channel::unbounded::<Result<Heard, Failure>>();
         let sink: Sink = Box::new(move |heard| {
             if tx.try_send(heard).is_err() {
-                eprintln!("受け取った通知を渡せませんでした: アプリが閉じています");
+                eprintln!(
+                    "{}",
+                    say!("受け取った通知を渡せませんでした: アプリが閉じています")
+                );
             }
         });
         let start = cx.global::<Os>().start.clone();
@@ -432,7 +436,10 @@ impl Catcher {
         let access = cx.global::<Os>().access.clone();
         access(Box::new(move |result| {
             if tx.try_send(result).is_err() {
-                eprintln!("通知へのアクセスの答えを渡せませんでした: アプリが閉じています");
+                eprintln!(
+                    "{}",
+                    say!("通知へのアクセスの答えを渡せませんでした: アプリが閉じています")
+                );
             }
         }));
         cx.spawn(async move |this, cx| {
@@ -469,8 +476,14 @@ impl Catcher {
             Ok(Hearing::Fits(rule)) => Some(rule.name),
             Ok(Hearing::Missed(_)) => None,
             Err(e) => {
-                self.error =
-                    Some(format!("「{}」の通知をルールに通せませんでした: {e}", caught.app).into());
+                self.error = Some(
+                    say!(
+                        "「{app}」の通知をルールに通せませんでした: {e}",
+                        app = caught.app,
+                        e
+                    )
+                    .into(),
+                );
                 None
             }
         };

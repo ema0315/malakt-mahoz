@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
@@ -120,7 +121,7 @@ pub(crate) fn back_button<V: 'static>(
     feel::gloss(
         button(id)
             .icon(app_icon("arrow-left"))
-            .tooltip("戻る")
+            .tooltip(say!("戻る"))
             .tooltip_placement(Placement::Right)
             .ghost()
             .xsmall()
@@ -210,7 +211,7 @@ pub(crate) fn error_row<V: 'static>(
         .child(
             button(SharedString::from(format!("{prefix}-error-close")))
                 .icon(app_icon("x"))
-                .tooltip("閉じる")
+                .tooltip(say!("閉じる"))
                 .ghost()
                 .xsmall()
                 .on_click(cx.listener(move |this, _, _, cx| on_close(this, cx))),

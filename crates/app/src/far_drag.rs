@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::collections::HashMap;
 
 use gpui_kit::*;
@@ -292,7 +293,10 @@ fn take_places(body: Value, from: u64, cx: &mut App) {
             far.remote
                 .extend(places.into_iter().filter(|p| p.window.proc == from));
         }
-        Err(error) => eprintln!("ほかのウィンドウの位置を読めませんでした: {error}"),
+        Err(error) => eprintln!(
+            "{}",
+            say!("ほかのウィンドウの位置を読めませんでした: {error}", error)
+        ),
     }
 }
 
@@ -416,7 +420,10 @@ fn take_drag(body: Value, cx: &mut App) {
     let window = ipc::field::<WinRef>(body.as_object().unwrap_or(&Default::default()), "window");
     let carried = serde_json::from_value::<Carried>(body["carried"].clone());
     let (Some(window), Ok(carried)) = (window, carried) else {
-        eprintln!("ほかのウィンドウから来たドラッグを読めませんでした");
+        eprintln!(
+            "{}",
+            say!("ほかのウィンドウから来たドラッグを読めませんでした")
+        );
         return;
     };
     let phase = body["phase"].as_str().unwrap_or_default().to_owned();
@@ -519,8 +526,11 @@ fn not_attached(name: &str, cx: &mut App) {
     crate::ai::shared(cx).update(cx, |s, cx| {
         s.set_error(
             Some(
-                format!("「{name}」を AI bot に添えられませんでした。bot の画面が閉じています。")
-                    .into(),
+                say!(
+                    "「{name}」を AI bot に添えられませんでした。bot の画面が閉じています。",
+                    name
+                )
+                .into(),
             ),
             cx,
         );
@@ -621,7 +631,7 @@ fn open_new(state: WindowState, cx: &mut App) {
     if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
         crate::ai::shared(cx).update(cx, |s, cx| {
             s.set_error(
-                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                Some(say!("ウィンドウを開けませんでした: {error}", error).into()),
                 cx,
             );
         });

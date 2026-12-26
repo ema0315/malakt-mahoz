@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -89,7 +90,7 @@ fn run(force: Option<Id>, cx: &mut App) {
         Ok(jobs) => jobs,
         Err(e) => {
             finish(
-                vec![format!("PR の時刻を読むタスクを探せませんでした: {e}")],
+                vec![say!("PR の時刻を読むタスクを探せませんでした: {e}", e)],
                 false,
                 force.is_some(),
                 cx,
@@ -127,7 +128,7 @@ fn run(force: Option<Id>, cx: &mut App) {
                         ),
                         Err(ReadError::NoGh) => {
                             errors.push(
-                                "gh が見つかりません。GitHub CLI を入れて gh auth login してください"
+                                say!("gh が見つかりません。GitHub CLI を入れて gh auth login してください")
                                     .to_owned(),
                             );
                             break;
@@ -148,7 +149,7 @@ fn run(force: Option<Id>, cx: &mut App) {
             match wrote {
                 Ok(true) => changed = true,
                 Ok(false) => {}
-                Err(e) => errors.push(format!("PR の時刻を保存できませんでした: {e}")),
+                Err(e) => errors.push(say!("PR の時刻を保存できませんでした: {e}", e)),
             }
         }
         cx.update(|cx| finish(errors, changed, force.is_some(), cx));
@@ -158,9 +159,9 @@ fn run(force: Option<Id>, cx: &mut App) {
 
 fn finish(errors: Vec<String>, changed: bool, asked: bool, cx: &mut App) {
     let error = (!errors.is_empty()).then(|| {
-        format!(
-            "GitHub の PR の時刻を読めませんでした: {}",
-            errors.join(" / ")
+        say!(
+            "GitHub の PR の時刻を読めませんでした: {why}",
+            why = errors.join(" / ")
         )
     });
     let db = crate::db::shared(cx);
@@ -188,14 +189,14 @@ fn finish(errors: Vec<String>, changed: bool, asked: bool, cx: &mut App) {
 fn read_with_gh(url: &str) -> Result<github::PrTimes, ReadError> {
     let spec = github::parse_link(url)
         .and_then(|link| link.pr_times_command())
-        .ok_or_else(|| ReadError::Failed("PR のリンクとして読めません".into()))?;
+        .ok_or_else(|| ReadError::Failed(say!("PR のリンクとして読めません").into()))?;
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = shell::spawn(&spec, move |event| {
         let _ = tx.send(event);
     })
     .map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => ReadError::NoGh,
-        _ => ReadError::Failed(format!("gh を起動できませんでした: {e}")),
+        _ => ReadError::Failed(say!("gh を起動できませんでした: {e}", e)),
     })?;
     let until = std::time::Instant::now() + GH_TIMEOUT;
     let (mut stdout, mut stderr) = (String::new(), String::new());
@@ -213,17 +214,19 @@ fn read_with_gh(url: &str) -> Result<github::PrTimes, ReadError> {
                 return github::parse_pr_times(&stdout).map_err(ReadError::Failed)
             }
             Ok(shell::Event::Exit(code)) => {
-                let code = code.map_or("なし".to_owned(), |c| c.to_string());
+                let code = code.map_or(say!("なし").to_owned(), |c| c.to_string());
                 let tail: String = stderr.trim().chars().take(300).collect();
-                return Err(ReadError::Failed(format!(
-                    "gh が失敗しました（終了コード {code}）: {tail}"
+                return Err(ReadError::Failed(say!(
+                    "gh が失敗しました（終了コード {code}）: {tail}",
+                    code,
+                    tail
                 )));
             }
             Err(_) => {
                 let _ = handle.kill();
-                return Err(ReadError::Failed(format!(
-                    "gh が {} 秒たっても終わりませんでした",
-                    GH_TIMEOUT.as_secs()
+                return Err(ReadError::Failed(say!(
+                    "gh が {n} 秒たっても終わりませんでした",
+                    n = GH_TIMEOUT.as_secs()
                 )));
             }
         }

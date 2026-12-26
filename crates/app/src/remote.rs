@@ -13,6 +13,7 @@ mod talk;
 mod ties;
 mod tool;
 
+use malakt_words::{mark, say, tell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
@@ -40,13 +41,13 @@ pub const KEY: &str = "remote";
 const OUTSIDE: &str = "phones.outside";
 const PORT: &str = "phones.port";
 const SLOT: &str = "phones.key";
-const SECRET_WHAT: &str = "スマホの接続の鍵";
-const VIEW_ONLY: &str = "このスマホは閲覧のみです";
-const PHONE_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
-const NOT_RESUMED: &str = "ターミナルを開けませんでした";
-const NOT_OUTSIDE: &str = "PC の「Tailscale で接続」がオフです";
-pub(crate) const CLOSED: &str = "このターミナルは閉じられました";
-const LOCKED: &str = "PC がロックされています";
+const SECRET_WHAT: &str = mark!("スマホの接続の鍵");
+const VIEW_ONLY: &str = mark!("このスマホは閲覧のみです");
+const PHONE_LOCK: &str = mark!("スマホのアプリのロックをオンにする必要があります");
+const NOT_RESUMED: &str = mark!("ターミナルを開けませんでした");
+const NOT_OUTSIDE: &str = mark!("PC の「Tailscale で接続」がオフです");
+pub(crate) const CLOSED: &str = mark!("このターミナルは閉じられました");
+const LOCKED: &str = mark!("PC がロックされています");
 const TELL: Duration = Duration::from_millis(200);
 
 pub type Find = Arc<dyn Fn(bool) -> Vec<IpAddr> + Send + Sync>;
@@ -271,7 +272,7 @@ pub fn start_at_launch(cx: &mut App) {
                 remote.door.outside = outside.is_some();
                 remote.wide.store(outside.is_some(), Ordering::SeqCst);
             }
-            Err(e) => remote.fail(format!("デバイス間同期の設定を読めませんでした: {e}"), cx),
+            Err(e) => remote.fail(say!("デバイス間同期の設定を読めませんでした: {e}", e), cx),
         }
         remote.follow_phones(cx);
     });
@@ -379,7 +380,7 @@ impl Remote {
 
     fn asks_owner(&self, cx: &mut Context<Self>, cmd: impl FnOnce() -> Cmd) -> bool {
         if self.child && !crate::ipc::call(KEY, &cmd(), cx) {
-            eprintln!("スマホの接続の操作を、アプリに送れませんでした");
+            eprintln!("{}", say!("スマホの接続の操作を、アプリに送れませんでした"));
         }
         self.child
     }
@@ -405,7 +406,7 @@ impl Remote {
         let phones = match self.db.read(cx).store.phones() {
             Ok(phones) => phones,
             Err(e) => {
-                self.fail(format!("登録したスマホを読めませんでした: {e}"), cx);
+                self.fail(say!("登録したスマホを読めませんでした: {e}", e), cx);
                 return;
             }
         };
@@ -454,7 +455,7 @@ impl Remote {
                 true
             }
             Err(e) => {
-                self.fail(format!("{what}ませんでした: {e}"), cx);
+                self.fail(format!("{what}: {e}"), cx);
                 false
             }
         }
@@ -488,7 +489,11 @@ impl Remote {
             return;
         }
         let value = on.then_some("1");
-        if self.write("設定を保存でき", |s| s.set_setting(OUTSIDE, value), cx) {
+        if self.write(
+            say!("設定を保存できませんでした"),
+            |s| s.set_setting(OUTSIDE, value),
+            cx,
+        ) {
             self.door.outside = on;
             self.wide.store(on, Ordering::SeqCst);
             for line in self.lines.values().filter(|line| !self.reaches(line)) {
@@ -572,8 +577,8 @@ impl Remote {
         self.fail(
             match answer {
                 Err(why) => why,
-                Ok(Some(_)) => "相手の端末で「いいえ」が選ばれました".into(),
-                Ok(None) => "相手の端末から返事がありませんでした".into(),
+                Ok(Some(_)) => say!("相手の端末で「いいえ」が選ばれました").into(),
+                Ok(None) => say!("相手の端末から返事がありませんでした").into(),
             },
             cx,
         );
@@ -611,7 +616,7 @@ impl Remote {
         let (slot, port, fixed) = match kept {
             Ok(kept) => kept,
             Err(e) => {
-                self.fail(format!("スマホの接続の設定を読めませんでした: {e}"), cx);
+                self.fail(say!("スマホの接続の設定を読めませんでした: {e}", e), cx);
                 return;
             }
         };
@@ -652,7 +657,11 @@ impl Remote {
                 let port = host.port().to_string();
                 let kept = self.db.read(cx).store.setting(PORT);
                 if kept.ok().flatten().as_deref() != Some(port.as_str()) {
-                    self.write("ポートを保存でき", |s| s.set_setting(PORT, Some(&port)), cx);
+                    self.write(
+                        say!("ポートを保存できませんでした"),
+                        |s| s.set_setting(PORT, Some(&port)),
+                        cx,
+                    );
                 }
                 self.host = Some(host);
                 self.look_again(cx);
@@ -847,7 +856,7 @@ impl Remote {
         let edit = self.door.edit;
         let mut id = None;
         self.write(
-            "スマホを登録でき",
+            say!("スマホを登録できませんでした"),
             |s| {
                 id = Some(s.add_phone(&name, &key, edit)?.id);
                 Ok(())
@@ -868,7 +877,11 @@ impl Remote {
         if db::locked(cx) {
             return;
         }
-        self.write("設定を保存でき", |s| s.set_phone_can_edit(id, on), cx);
+        self.write(
+            say!("設定を保存できませんでした"),
+            |s| s.set_phone_can_edit(id, on),
+            cx,
+        );
     }
 
     fn reaches(&self, line: &Line) -> bool {
@@ -929,7 +942,7 @@ impl Remote {
         if !self.desks.contains_key(&line.device) {
             let path = self.db.read(cx).store.path().map(ToOwned::to_owned);
             let Some(path) = path else {
-                line.answer(&ask, Err("PC のデータベースを開けません".into()));
+                line.answer(&ask, Err(say!("PC のデータベースを開けません").into()));
                 return;
             };
             let notes = self.notes.clone();
@@ -952,7 +965,11 @@ impl Remote {
         if db::locked(cx) {
             return;
         }
-        self.write("スマホの登録を取り消せ", |s| s.remove_phone(id), cx);
+        self.write(
+            say!("スマホの登録を取り消せませんでした"),
+            |s| s.remove_phone(id),
+            cx,
+        );
         self.follow_phones(cx);
     }
 
@@ -993,7 +1010,7 @@ impl Remote {
         for line in here {
             if self.locked {
                 self.drop_met(line.id, cx);
-                self.jobs.leave(line.id, LOCKED);
+                self.jobs.leave(line.id, tell(LOCKED));
             }
             let event = if self.locked { "locked" } else { "unlocked" };
             line.say(&json!({"event": event}));
@@ -1048,7 +1065,7 @@ impl Remote {
                     return;
                 }
                 self.write(
-                    "使った日時を保存でき",
+                    say!("使った日時を保存できませんでした"),
                     |s| s.phone_used(&device, malakt_core::now_ms()),
                     cx,
                 );
@@ -1077,13 +1094,13 @@ impl Remote {
         let what = ask["do"].as_str().unwrap_or_default();
         let here = line.from.is_none();
         if here && db::locked(cx) {
-            line.answer(&ask, Err(LOCKED.into()));
+            line.answer(&ask, Err(tell(LOCKED).into()));
             return;
         }
         match what {
             "hello" => {
                 if !here && ask["lock"] != true {
-                    line.answer(&ask, Err(PHONE_LOCK.into()));
+                    line.answer(&ask, Err(tell(PHONE_LOCK).into()));
                     return;
                 }
                 if !here && self.door.needs_lock {
@@ -1091,7 +1108,7 @@ impl Remote {
                     return;
                 }
                 if !self.reaches(&line) {
-                    line.answer(&ask, Err(NOT_OUTSIDE.into()));
+                    line.answer(&ask, Err(tell(NOT_OUTSIDE).into()));
                     return;
                 }
                 self.met.insert(line.id);
@@ -1108,7 +1125,7 @@ impl Remote {
                 self.took(&line, &ask);
                 line.answer(&ask, Ok(Value::Null));
             }
-            _ if !self.met.contains(&line.id) => line.answer(&ask, Err(PHONE_LOCK.into())),
+            _ if !self.met.contains(&line.id) => line.answer(&ask, Err(tell(PHONE_LOCK).into())),
             "call" if ask["ask"]["action"] == "delete_chat" && self.edits(&line) => {
                 let answer = self.delete_chat(&ask["ask"], cx);
                 line.answer(&ask, answer);
@@ -1131,7 +1148,7 @@ impl Remote {
             "feed" => self.feed(line, ask, cx),
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
-            _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
+            _ if !self.edits(&line) => line.answer(&ask, Err(tell(VIEW_ONLY).into())),
             "hand" => self.hand(line, ask, cx),
             "live" => self.live(line, ask, cx),
             "ties" => ties::answer(line, ask, cx),
@@ -1207,7 +1224,10 @@ impl Remote {
             let dir = ask["dir"].as_str().map(str::trim).unwrap_or_default();
             let dir = (!dir.is_empty()).then(|| malakt_ai::tools::expand_dir(dir));
             if let Some(dir) = dir.as_ref().filter(|dir| !dir.is_dir()) {
-                return Err(format!("フォルダー {} が見つかりません", dir.display()));
+                return Err(say!(
+                    "フォルダー {dir} が見つかりません",
+                    dir = dir.display()
+                ));
             }
             let shell = ask["shell"].as_str();
             let id = terms.update(cx, |terms, cx| {
@@ -1216,12 +1236,14 @@ impl Remote {
             return Ok(json!({ "terminal": self.launch | id }));
         }
         if what == "resume" {
-            let run = serde_json::from_value(ask["run"].clone()).map_err(|_| NOT_RESUMED)?;
+            let run = serde_json::from_value(ask["run"].clone()).map_err(|_| tell(NOT_RESUMED))?;
             let program = crate::ai::shared(cx).read(cx).agent_program.clone();
             let id = terms.update(cx, |terms, cx| terms.open_agent_run(&run, program, cx));
-            return Ok(json!({ "terminal": self.launch | id.ok_or(NOT_RESUMED)? }));
+            return Ok(json!({ "terminal": self.launch | id.ok_or(tell(NOT_RESUMED))? }));
         }
-        let asked = ask["terminal"].as_u64().ok_or("terminal が必要です")?;
+        let asked = ask["terminal"]
+            .as_u64()
+            .ok_or(say!("terminal が必要です"))?;
         let id = asked ^ self.launch;
         let at = (line.id, id);
         if what == "leave" {
@@ -1229,7 +1251,7 @@ impl Remote {
             return Ok(Value::Null);
         }
         if id > u64::from(u32::MAX) {
-            return Err(CLOSED.into());
+            return Err(tell(CLOSED).into());
         }
         let (run, terminal) = terms.read(cx).phone_terminal(id)?;
         let text = ask["text"].as_str().unwrap_or_default();
@@ -1283,7 +1305,7 @@ impl Remote {
                 drop(terminal);
                 terms.update(cx, |terms, cx| terms.end(id, cx));
             }
-            _ => return Err("この操作は PC にありません".into()),
+            _ => return Err(say!("この操作は PC にありません").into()),
         }
         Ok(Value::Null)
     }
@@ -1390,18 +1412,18 @@ fn open_host(
     desk: Arc<Front>,
 ) -> Result<Host, String> {
     let entry = format!("phone-link-{slot}");
-    let keys = match store.read(&entry, SECRET_WHAT)? {
+    let keys = match store.read(&entry, tell(SECRET_WHAT))? {
         Some(text) => Keys::parse(&text).map_err(|e| e.to_string())?,
         None => {
             let keys = Keys::generate().map_err(|e| e.to_string())?;
-            store.write(&entry, SECRET_WHAT, &keys.text())?;
+            store.write(&entry, tell(SECRET_WHAT), &keys.text())?;
             keys
         }
     };
     let port = port
         .filter(|_| fixed)
         .or_else(|| free_port(port.unwrap_or_else(|| port_for(slot)), &find))
-        .ok_or("スマホの接続に使えるポートがありません")?;
+        .ok_or(say!("スマホの接続に使えるポートがありません"))?;
     Host::start(
         Config {
             keys,
@@ -1411,7 +1433,7 @@ fn open_host(
         find,
         desk,
     )
-    .map_err(|e| format!("スマホの接続を始められませんでした: {e}"))
+    .map_err(|e| say!("スマホの接続を始められませんでした: {e}", e))
 }
 
 impl crate::ipc::Shared for Remote {

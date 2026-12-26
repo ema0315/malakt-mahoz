@@ -25,7 +25,6 @@
 Antigravity の作業が {status} で終わりました。	Antigravity ended with {status}.
 Antigravity の作業が途中で止まりました。同じ会話をほかの agy で開くと、Antigravity はこちらの作業を止めます。	Antigravity stopped partway. Opening the same chat in another agy makes Antigravity stop the work here.
 終了コード {code}: {why}	Exit code {code}: {why}
-終了コード {code}	Exit code {code}
 CLI がこのアプリ以外のプログラムから終了の合図（SIGTERM）を受けて終わりました	The CLI was terminated by a program other than this app (SIGTERM)
 CLI が OS かほかのプログラムに強制終了されました（SIGKILL）。メモリー不足でも起きます	The CLI was force quit by the system or another program (SIGKILL). Running out of memory can also cause this
 CLI が中断の合図（SIGINT）を受けて終わりました	The CLI was interrupted (SIGINT)
@@ -51,7 +50,6 @@ ChatGPT でのサインインが許可されませんでした。	ChatGPT did no
 ChatGPT のサインインが時間内に終わりませんでした。もう一度サインインしてください。	The ChatGPT sign-in timed out. Sign in again.
 サインインの戻り先を開けませんでした: {e}	Couldn't open the sign-in return address: {e}
 モデルの一覧に models がありません	The model list has no models
-モデルの一覧を読めませんでした。	Couldn't read the model list.
 ChatGPT のトークンの更新の返事に access_token がありません	ChatGPT did not return an access_token when refreshing the token
 ChatGPT のトークンを更新できませんでした。もう一度送ってください。	Couldn't refresh the ChatGPT token. Send your message again.
 ChatGPT のトークンを更新できませんでした。{e}	Couldn't refresh the ChatGPT token. {e}
@@ -66,7 +64,6 @@ ChatGPT の ID トークンを読めませんでした	Couldn't read the ChatGPT
 保存されている ChatGPT のサインインを読めませんでした。	Couldn't read the saved ChatGPT sign-in.
 ChatGPT のサインイン	the ChatGPT sign-in
 なし@exit code	none
-終了コード {code}\n{output}	Exit code {code}\n{output}
 Cursor の CLI が失敗しました。	The Cursor CLI failed.
 Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	The model {model} is not available in Cursor. Select another one under "Model" in Settings
 Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください	The Cursor CLI couldn't sign in. Check the Cursor API key in Settings
@@ -74,11 +71,6 @@ Cursor の CLI が古いため起動できませんでした。cursor-agent upda
 Cursor の CLI が作業フォルダーを信頼済みにできませんでした	The Cursor CLI couldn't mark the working folder as trusted
 {label} なし	No {label}
 Cursor のモデルの一覧を読めませんでした。	Couldn't read the Cursor model list.
-API 料金	API cost
-API 料金 {text}	API cost: {text}
-{month} 月	{month}
-使用量 {left}	Usage: {left}
-従量	Pay as you go
 コンテキスト	Context
 添付ファイル	Attached files
 ツールの結果	Tool results
@@ -90,8 +82,6 @@ API 料金 {text}	API cost: {text}
 システムプロンプト	System prompt
 残り {percent}	{percent} left
 モデルの単価を読めませんでした	Couldn't read the model prices
-{path} に書けませんでした: {e}	Couldn't write to {path}: {e}
-{path} を作れませんでした: {e}	Couldn't create {path}: {e}
 モデルの単価の一覧を読めませんでした	Couldn't read the model prices
 {month}/{day} ({weekday}) {time} にリセット	Resets {weekday} {month}/{day} at {time}
 {time} にリセット	Resets at {time}
@@ -128,7 +118,6 @@ OpenAI 互換	OpenAI-compatible
 \nタスクを {new} 件作ります。	\n{new} {new|task|tasks} will be created.
 {n} 件の作業を、エージェントに {shell} で並列に頼みます。	Ask agents to do {n} {n|job|jobs} in parallel in {shell}?
 \n前の会話の続きです。	\nThis continues the previous chat.
-オプション	Options
 {name} に {shell} で次の作業を頼みます。	Ask {name} to do this work in {shell}?
 次のコマンドを {shell} で実行します。\n{command}	Run this command in {shell}?\n{command}
 タスク（ID: {id}）の完了チケットを取り消します。元に戻せません。	Revoke the completion tickets for the task (ID: {id})? This can't be undone.
@@ -212,11 +201,8 @@ API キーが通りませんでした。「設定」で API キーを確かめ�
 会話が長すぎて、モデルが一度に読める量を超えました。	The chat is too long for the model to read at once.
 ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。	Your ChatGPT sign-in has expired. Sign in again under "ChatGPT account" in Settings.
 「{title}」の定期実行: {why}	Scheduled run of "{title}": {why}
-タスクの整理	Task cleanup
 定期実行	Scheduled run
-コメントからの更新	Update from comment
 サービス {n}	Service {n}
-AI bot を読めませんでした: {e}	Couldn't read the AI bots: {e}
 サービス {service} がありません	The service {service} does not exist
 サービスごとのシェル@read	the shell for each service
 ルーティンごとの AI @read	the AI settings for each routine
@@ -225,9 +211,6 @@ botごとの AI @read	the AI settings for each bot
 追加したサービス@read	the added services
 Cursor のモデルごとの effort と Fast @read	the effort and Fast settings for each Cursor model
 モデルごとの考える深さ@read	the thinking effort for each model
-{what}を読めませんでした: {e}	Couldn't read {what}: {e}
-AI の設定を読めませんでした: {e}	Couldn't read the AI settings: {e}
-AI の設定を保存できませんでした: {e}	Couldn't save the AI settings: {e}
 コマンドの終わりを受け取れませんでした	Couldn't detect the end of the command
 起動できませんでした: {error}	Couldn't start: {error}
 標準入力が閉じています	Standard input is closed
@@ -238,18 +221,11 @@ Windows 全体では wsl.exe が {wsl} 個、wslhost.exe が {host} 個です。
 WSL が新しい実行を受け付けませんでした。	WSL did not accept a new run.
 WSL の {distro}	WSL {distro}
 コマンドプロンプト（cmd.exe）	Command Prompt (cmd.exe)
-詰める前のやり取りがありません	There are no earlier messages to compact
 「{what}」を取り消しました	Took back "{what}"
-会話を保存できませんでした: {why}	Couldn't save the chat: {why}
-保存した会話を読めませんでした。	Couldn't read the saved chat.
-中断しました	Interrupted
-会話が変わりました。開き直してください	The chat has changed. Open it again
 もう終わった確認です	This confirmation has already ended
 もう送った発言です	This message has already been sent
 発言が空です	The message is empty
 会話が見つかりません	The chat was not found
-リアクションを付けるユーザーの発言がありません	There is no user message to react to
-返事が空でした	The reply was empty
 処理が途中で止まりました	The process stopped partway
 会話を読み込んでいません	The chat has not been loaded
 ローカル AI の URL を設定に入れてください	Enter the local AI URL in Settings

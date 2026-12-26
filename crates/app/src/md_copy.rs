@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::time::Duration;
 
 use gpui_kit::base::text::CodeBlock;
@@ -64,13 +65,13 @@ fn code_actions(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElem
             crate::ai_view::icon_button(
                 "code-copy",
                 if shown { "check" } else { "copy" },
-                "コピー",
+                say!("コピー"),
             )
             .map_button(|button| {
                 button.accessibility_label(if shown {
-                    "コピーしました"
+                    say!("コピーしました")
                 } else {
-                    "コピー"
+                    say!("コピー")
                 })
             })
             .size(px(24.))
