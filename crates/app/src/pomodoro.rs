@@ -949,7 +949,7 @@ impl PomodoroView {
         };
         let stepper = |id: &'static str,
                        value: u32,
-                       unit: &'static str,
+                       shown: String,
                        jump: u32,
                        min: u32,
                        max: u32,
@@ -988,7 +988,7 @@ impl PomodoroView {
                         .w(px(52.))
                         .text_center()
                         .text_sm()
-                        .child(format!("{value} {unit}"))
+                        .child(shown)
                         .test_support(),
                 )
                 .child(
@@ -1018,7 +1018,7 @@ impl PomodoroView {
             .child(line(say!("作業")).child(stepper(
                 "pomodoro-work",
                 settings.work,
-                say!("分"),
+                format!("{} {}", settings.work, say!("分")),
                 5,
                 min,
                 max,
@@ -1028,7 +1028,7 @@ impl PomodoroView {
             .child(line(say!("休憩")).child(stepper(
                 "pomodoro-short",
                 settings.short_break,
-                say!("分"),
+                format!("{} {}", settings.short_break, say!("分")),
                 5,
                 min,
                 max,
@@ -1038,7 +1038,7 @@ impl PomodoroView {
             .child(line(say!("長い休憩")).child(stepper(
                 "pomodoro-long",
                 settings.long_break,
-                say!("分"),
+                format!("{} {}", settings.long_break, say!("分")),
                 5,
                 min,
                 max,
@@ -1048,7 +1048,7 @@ impl PomodoroView {
             .child(line(say!("長い休憩までの回数")).child(stepper(
                 "pomodoro-rounds-count",
                 settings.rounds,
-                say!("回"),
+                say!("{n} 回", n = settings.rounds),
                 1,
                 pomodoro::MIN_ROUNDS,
                 pomodoro::MAX_ROUNDS,

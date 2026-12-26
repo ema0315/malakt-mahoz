@@ -178,7 +178,6 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("解除", "絞り込みを解除"),
     ("この PC にありません", "この端末にありません"),
     ("分", "{n} 分"),
-    ("回", "長い休憩までの回数"),
 ];
 
 const STILL_MISSING_ON_THE_PHONE: &[&str] = &[];

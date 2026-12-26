@@ -1081,12 +1081,12 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             ("v", say!("右に分割")),
             ("-", say!("下に分割")),
             ("hjkl", say!("移動")),
-            ("Space", say!("中身を変える")),
+            ("Space", say!("中身を変える"; "keys")),
             ("t", say!("タブ")),
-            ("z", say!("拡大")),
+            ("z", say!("拡大"; "pane")),
             ("x", say!("閉じる")),
             ("r", say!("リサイズ")),
-            ("q", say!("画面を閉じる")),
+            ("q", say!("画面を閉じる"; "keys")),
             ("?", say!("一覧"; "keys")),
         ]
     } else if app.resizing {

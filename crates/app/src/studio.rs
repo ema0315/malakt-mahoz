@@ -36,11 +36,14 @@ pub fn choices(sound: bool, cx: &App) -> Vec<(String, String)> {
     packs(cx)
         .flat_map(|pack| {
             let list = if sound { &pack.sounds } else { &pack.styles };
+            let own = std::ptr::eq(pack, &*PACK);
             list.iter().map(move |item| {
-                (
-                    format!("plugin:{}/{}", pack.id, item.id),
-                    item.title.clone(),
-                )
+                let title = if own {
+                    malakt_words::tell(&item.title)
+                } else {
+                    &item.title
+                };
+                (format!("plugin:{}/{}", pack.id, item.id), title.to_owned())
             })
         })
         .collect()
