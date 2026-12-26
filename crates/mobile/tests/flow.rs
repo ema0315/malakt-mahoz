@@ -650,11 +650,11 @@ fn completing_a_repeating_task_on_the_phone_makes_the_next_round_when_it_sweeps_
     );
     act(
         &mut phone,
-        json!({"act":"date","id":task,"field":"due","value":"2027-04-01"}),
+        json!({"act":"date","id":task,"field":"due","value":"2099-04-01"}),
     );
     act(
         &mut phone,
-        json!({"act":"repeat","id":task,"rule":{"unit":"day","every":1,"weekdays":[],"from":"2027-04-01"}}),
+        json!({"act":"repeat","id":task,"rule":{"unit":"day","every":1,"weekdays":[],"from":"2099-04-01"}}),
     );
     let count = || Store::open(&path).unwrap().all_tasks().unwrap().len();
     assert_eq!(count(), 1);
@@ -666,14 +666,14 @@ fn completing_a_repeating_task_on_the_phone_makes_the_next_round_when_it_sweeps_
     assert_eq!(row_of(&path, &task)[3], "completed");
     let made_rounds = Store::open(&path)
         .unwrap()
-        .sweep_repeats("2027-04-02 00:00")
+        .sweep_repeats("2099-04-02 00:00")
         .unwrap();
     assert_eq!(made_rounds.len(), 1);
     assert_eq!(count(), 2);
     let next = row_of(&path, &made_rounds[0]);
     assert_eq!(
         (next[1].as_str(), next[3].as_str(), next[4].as_str()),
-        (Some("k2m7vd"), Some("needs_action"), Some("2027-04-02"))
+        (Some("k2m7vd"), Some("needs_action"), Some("2099-04-02"))
     );
 
     assert_eq!(act(&mut phone, json!({"act":"undo"}))["undone"], true);
@@ -785,6 +785,7 @@ fn a_phone_day_postpones_completes_and_adds_and_the_home_follows_each_step() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("d6vr3k");
     let mut phone = Client::open(&path).unwrap();
+    Store::open(&path).unwrap().set_due_alert_hour(0).unwrap();
     let day = |n| malakt_core::view::add_days(&malakt_core::view::today(), n);
     let overdue = made(
         &mut phone,
@@ -873,6 +874,7 @@ fn a_notice_opens_its_task_where_a_comment_and_a_completion_clear_the_badge() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("n4cq8j");
     let mut phone = Client::open(&path).unwrap();
+    Store::open(&path).unwrap().set_due_alert_hour(0).unwrap();
     let today = malakt_core::view::today();
     let task = made(
         &mut phone,
