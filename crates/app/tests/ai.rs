@@ -16013,15 +16013,16 @@ fn the_switches_in_ai_settings_turn_arrange_links_and_slack_on_and_off(cx: &mut 
     let now = |cx: &mut TestAppContext| read(cx, |s| (s.arrange, s.browser_links, s.slack_browser));
     let (arrange, links, slack) = now(cx);
 
-    reveal(cx, window, "ai-chat", "ai-arrange");
+    reveal_whole(cx, window, "ai-chat", "ai-arrange");
     click(cx, window, "ai-arrange");
     assert_eq!(now(cx), (!arrange, links, slack));
-    reveal(cx, window, "ai-chat", "ai-browser-links");
+    reveal_whole(cx, window, "ai-chat", "ai-browser-links");
     click(cx, window, "ai-browser-links");
     assert_eq!(now(cx), (!arrange, !links, slack));
-    reveal(cx, window, "ai-chat", "ai-slack-browser");
+    reveal_whole(cx, window, "ai-chat", "ai-slack-browser");
     click(cx, window, "ai-slack-browser");
     assert_eq!(now(cx), (!arrange, !links, !slack));
+    reveal_whole(cx, window, "ai-chat", "ai-arrange");
     click(cx, window, "ai-arrange");
     assert_eq!(now(cx), (arrange, !links, !slack));
 }
