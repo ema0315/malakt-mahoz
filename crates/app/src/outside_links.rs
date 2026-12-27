@@ -21,6 +21,7 @@ fn open(url: &str, cx: &mut App) {
     match url {
         POMODORO => return crate::pomodoro::show(cx),
         TIMER => return crate::timer::show(cx),
+        home::SYNC_LINK => return crate::sync_window::open_anywhere(cx),
         _ => {}
     }
     let after = |prefix: &str| url.strip_prefix(prefix).map(str::to_owned);
