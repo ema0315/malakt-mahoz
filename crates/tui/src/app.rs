@@ -1429,6 +1429,12 @@ impl App {
             }
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::Esc if chat.state == State::Thinking => {
+                if let (Some(stop), Some(desk)) = (chat.app_stop(), &mut self.desk) {
+                    desk.ask(stop);
+                }
+                self.minds.stop(id);
+            }
             KeyCode::Enter if !newline(key) => {
                 if chat.in_app() || editor.text().trim().is_empty() {
                     return;

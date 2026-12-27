@@ -161,6 +161,21 @@ fn a_check_in_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
 }
 
 #[test]
+fn a_reply_that_is_stopped_ends_the_thinking() {
+    let mut desk = Desk::new();
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", door.local_addr().unwrap());
+    let bot = seat(&mut desk, &url);
+    let (out, inbox) = channel();
+    let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+    let mut chat = Chat::new("c4", &bot.id);
+    minds.say("c4", &mut chat, "k3").unwrap();
+    minds.stop("c4");
+    until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+    assert!(!minds.running("c4"));
+}
+
+#[test]
 fn a_message_sent_while_the_bot_thinks_is_answered_next() {
     let mut desk = Desk::new();
     let (url, served) = service(vec![says("m9z4q"), says("k5")]);
