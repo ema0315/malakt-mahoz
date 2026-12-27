@@ -885,6 +885,12 @@ op create_routine(
   @doc("bot に頼むこと。空の間は実行しない")
   instruction?: string,
 
+  @doc("GitHub のリポジトリ。owner/name か URL。入れると、時刻でなくブランチに新しいコミットがあったときに実行する。空文字で時刻に戻す")
+  repository?: string,
+
+  @doc("見るブランチ。省くと main")
+  branch?: string,
+
   @doc("false で止めておく。標準は true")
   enabled?: boolean,
 ): void;
@@ -897,6 +903,8 @@ op update_routine(
   bot_id?: string,
   schedule?: ScheduleRule,
   instruction?: string,
+  repository?: string,
+  branch?: string,
   enabled?: boolean,
 ): void;
 

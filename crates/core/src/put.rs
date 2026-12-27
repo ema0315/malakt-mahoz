@@ -77,6 +77,8 @@ fn routine(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "rule" => patch.rule = Some(read::<Rule>(value)?),
         "prompt" => patch.prompt = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
+        "repo" => patch.repo = Some(read(value)?),
+        "branch" => patch.branch = Some(read(value)?),
         _ => return Err(unknown()),
     }
     s.update_routine(id, &patch, &view::now())?;

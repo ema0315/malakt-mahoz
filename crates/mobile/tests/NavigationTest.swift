@@ -4,6 +4,8 @@ import SwiftUI
 import UIKit
 import WebKit
 
+private final class Places: @unchecked Sendable { var all: [CGPoint] = [] }
+
 @MainActor
 enum NavigationTest {
     static func run(window: UIWindow, m: Mobile) async {
@@ -702,7 +704,7 @@ private let turnLimit = 120
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
             ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent),
-            ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings under the finger", settingsUnderFinger), ("settings search", settingsSearch),
+            ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings jumps stay level", settingsJumps), ("settings under the finger", settingsUnderFinger), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
             ("key name", keyName), ("key issued once", keyOnce), ("key name put back", keyNamePutBack), ("key hours", keyHours), ("key expiry", keyExpiry), ("key days", keyDays), ("key revoked", keyRevoked), ("keyless rule", keylessRule),
@@ -1399,6 +1401,26 @@ private let turnLimit = 120
         }
         check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
         check(Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
+    }
+
+    private func settingsJumps() async throws {
+        let ids = try await pageIDs()
+        await tap("設定")
+        await wait("first page of the settings") { button("page-nav:" + (ids.first ?? ""))?.accessibilityTraits == .selected }
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        await settle()
+        let left = page.contentOffset.x
+        Drawn.counts["settings unread"] = nil
+        for name in ["ai", "people", "sync"] {
+            let places = Places()
+            let watched = page.observe(\.contentOffset, options: [.new]) { _, change in if let at = change.newValue { places.all.append(at) } }
+            await tap("page-nav:" + (ids.first { $0.lowercased() == name } ?? name))
+            await pause(0.3)
+            watched.invalidate()
+            check(!places.all.isEmpty, "jump to \(name) in the settings")
+            check(places.all.allSatisfy { abs($0.x - left) < 0.1 }, "settings moved sideways on the way to \(name): \(places.all.map(\.x))")
+        }
+        check(Drawn.counts["settings unread"] == nil, "lists of the settings shown before they are read: \(Drawn.counts)")
     }
 
     private func settingsUnderFinger() async throws {

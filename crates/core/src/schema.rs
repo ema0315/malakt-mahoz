@@ -720,6 +720,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         "');
     "
     ),
+    r#"
+    ALTER TABLE bot_routines ADD COLUMN repo TEXT NOT NULL DEFAULT '';
+    ALTER TABLE bot_routines ADD COLUMN branch TEXT NOT NULL DEFAULT '';
+    CREATE TABLE routine_head (
+        routine_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_routines(id) ON DELETE CASCADE,
+        watched TEXT NOT NULL,
+        head TEXT NOT NULL,
+        before TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
