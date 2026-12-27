@@ -14119,10 +14119,15 @@ fn reveal_composer_here(cx: &mut TestAppContext, here: &TaskHere) {
             Some(pane) => window.within(("pane", pane as usize)),
             None => window.within("main-view"),
         };
-        let over = ["comment-submit", "comment-report", "report-write"]
-            .into_iter()
-            .find(|id| window.try_find(*id).is_some_and(|found| found.visible()))
-            .unwrap_or("detail-title");
+        let over = [
+            "comment-submit",
+            "comment-report",
+            "report-write",
+            "detail-title",
+        ]
+        .into_iter()
+        .find(|id| window.try_find(*id).is_some_and(|found| found.visible()))
+        .unwrap_or("detail-panel");
         window.scroll(over, delta, cx);
     });
 }

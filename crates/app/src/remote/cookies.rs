@@ -20,9 +20,6 @@ impl Remote {
                     for cookie in &change.set {
                         engine.set_cookie(cookie)?;
                     }
-                    if !change.is_empty() {
-                        return Ok(json!({}));
-                    }
                     Ok(json!({"cookies": engine.cookies()?, "run": run}))
                 }),
                 Err(e) => Err(e.to_string()),

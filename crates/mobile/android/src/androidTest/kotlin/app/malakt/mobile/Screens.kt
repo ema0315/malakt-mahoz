@@ -257,9 +257,26 @@ abstract class Screens {
     }
 
     private fun bringTheMiddleIn(node: SemanticsNodeInteraction) {
+        scrollPastSidewaysParent(node)
         if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
         else if (!node.fetchSemanticsNode().let { it.boundsInWindow.contains(middleOf(it)) }) runCatching { node.performScrollTo() }
         uncover(node)
+    }
+
+    private fun scrollPastSidewaysParent(node: SemanticsNodeInteraction) {
+        val spot = node.fetchSemanticsNode()
+        val parents = generateSequence(spot.parent) { it.parent }
+        val nearest = parents.firstOrNull { SemanticsActions.ScrollBy in it.config } ?: return
+        if (SemanticsProperties.VerticalScrollAxisRange in nearest.config) return
+        val outer = parents.firstOrNull { SemanticsProperties.VerticalScrollAxisRange in it.config } ?: return
+        val view = outer.boundsInRoot
+        val top = spot.positionInRoot.y
+        val bottom = top + spot.size.height
+        val down = if (top < view.top) top - view.top else if (bottom > view.bottom) bottom - view.bottom else return
+        val reversed = outer.config[SemanticsProperties.VerticalScrollAxisRange].reverseScrolling
+        node.onAncestors().filter(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, if (reversed) -down else down) }
+        ui.waitForIdle()
     }
 
     private fun middleOf(spot: SemanticsNode) = spot.positionInWindow + Offset(spot.size.width / 2f, spot.size.height / 2f)

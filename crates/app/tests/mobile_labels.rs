@@ -90,6 +90,8 @@ const KEYBOARD_OF_THE_PC: &[&str] = &[
     "AI のタブ",
     "ブラウザのタブ",
     "ターミナルのタブ",
+    "Ctrl / ⌘ + Enter で保存、Esc でキャンセル",
+    "Ctrl / ⌘ + Enter で送信",
 ];
 
 const FOLDERS_AND_PROGRAMS_OF_THE_PC: &[&str] = &[
@@ -135,6 +137,7 @@ const TOLD_BY_HOVERING_ON_THE_PC: &[&str] = &[
     "次に作る日時",
     "次の回",
     "回を作ったときに AI に頼むこと",
+    "貼り付けやドラッグ＆ドロップでも添付できます（{} を超えるファイルは zip に圧縮）",
 ];
 
 const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
@@ -147,7 +150,6 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("一致の正規表現", "一致"),
     ("除外の正規表現", "除外"),
     ("メイン bot への指示", "指示"),
-    ("bot への指示", "指示"),
     ("ファイルを添える", "ファイルを添付"),
     ("チャットを閉じる", "閉じる"),
     ("閉じる（Esc）", "閉じる"),

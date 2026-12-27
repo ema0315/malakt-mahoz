@@ -1635,7 +1635,7 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
     let Some(Item::Notice(notice)) = notice else {
         panic!("れたかとんと見当がつかぬ: {notice:?}");
     };
-    let elapsed = notice.strip_prefix("中止しました・").unwrap_or_default();
+    let elapsed = notice.strip_prefix("中止しました　").unwrap_or_default();
     assert!(elapsed.ends_with('秒'), "のを見たしかも: {notice}");
     let at = read(cx, |s| s.items.len()) - 1;
     assert!(visible(cx, window, ("ai-notice-elapsed", at)));
@@ -9997,7 +9997,7 @@ fn a_chat_without_a_bot_goes_to_the_bot_picked_as_main(cx: &mut TestAppContext) 
         assert!(window.find(("ai-bot-main", 0usize)).visible());
         assert!(!window.find(("ai-bot-main", 1usize)).visible());
     });
-    reveal(cx, window, "ai-chat", ("ai-bot", 1usize));
+    reveal_whole(cx, window, "ai-chat", ("ai-bot", 1usize));
     ui(cx, window, |window, cx| {
         window.hover(("ai-bot", 1usize), cx)
     });
@@ -10150,7 +10150,7 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
     click(cx, window, "ai-bot-pick");
     press_keys(cx, window, &["up", "enter"]);
     cx.run_until_parked();
-    reveal(cx, window, "ai-chat", "ai-bot-check-in");
+    reveal_whole(cx, window, "ai-chat", "ai-bot-check-in");
     click(cx, window, "ai-bot-check-in");
     press_keys(cx, window, &["down", "down", "enter"]);
     cx.run_until_parked();
@@ -15931,6 +15931,38 @@ fn reveal(
         });
     }
     panic!("{id:?} が見えるところまで送れません");
+}
+
+fn reveal_whole(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    scroller: &'static str,
+    id: impl Into<gpui_kit::ElementId>,
+) {
+    let id: gpui_kit::ElementId = id.into();
+    for _ in 0..80 {
+        let mut seen = false;
+        ui(cx, window, |window, _| {
+            let area = window.find(scroller).bounds();
+            seen = window.try_find(id.clone()).is_some_and(|e| {
+                let at = e.bounds();
+                e.visible()
+                    && area.contains(&at.origin)
+                    && area.contains(&gpui_kit::point(at.right(), at.bottom() + px(120.)))
+            });
+        });
+        if seen {
+            return;
+        }
+        ui(cx, window, |window, cx| {
+            window.scroll(
+                scroller,
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-60.))),
+                cx,
+            )
+        });
+    }
+    panic!("could not scroll {id:?} fully into view");
 }
 
 #[gpui_kit::test]
