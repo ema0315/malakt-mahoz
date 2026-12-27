@@ -71,7 +71,11 @@ impl Talk {
                 state,
             }),
             Step::Used(_) | Step::Notice(_) | Step::Failed(_) => tell(step),
-            Step::Sending | Step::Writing(_) | Step::Context { .. } | Step::Choices(_) => {}
+            Step::Sending
+            | Step::Writing(_)
+            | Step::Context { .. }
+            | Step::Choices(_)
+            | Step::Title(_) => {}
         };
         let mut heard = Vec::new();
         let ended = loop {

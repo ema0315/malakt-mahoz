@@ -1312,6 +1312,7 @@ pub struct Session {
     running: Option<shell::Handle>,
     cli_thinking: bool,
     cli_doing: Option<String>,
+    job_title: Option<String>,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     desk: Option<wired::Desk>,
@@ -1455,6 +1456,7 @@ macro_rules! glance {
                 .filter(|_| $from.running.is_some()),
             shelling: $from.running.is_some() && !$from.cli_thinking,
             agents: $from.agent_handles.iter().any(|h| !h.is_done()),
+            job_title: $from.job_title.as_deref(),
             reactions: &$from.reactions,
             pending: $from.pending.as_ref(),
             conversation: &$from.conversation,
@@ -1484,6 +1486,7 @@ pub(crate) struct Glance<'a> {
     cli_doing: Option<&'a str>,
     shelling: bool,
     agents: bool,
+    job_title: Option<&'a str>,
     reactions: &'a HashMap<usize, Vec<Reaction>>,
     pub pending: Option<&'a Pending>,
     conversation: &'a str,
@@ -1497,13 +1500,14 @@ impl<'a> Glance<'a> {
     pub fn doing(&self) -> String {
         let tool = running_tool(self.items);
         let writing = self.streaming.is_some();
-        malakt_ai::doing::line(
+        let doing = malakt_ai::doing::line(
             self.cli_doing,
             self.shelling,
             tool.as_deref(),
             self.agents,
             writing,
-        )
+        );
+        malakt_ai::doing::titled(self.job_title, doing)
     }
 
     pub fn bot_reactions(&self, ix: usize) -> Vec<SharedString> {
@@ -1598,6 +1602,7 @@ struct Conv {
     running: Option<shell::Handle>,
     cli_thinking: bool,
     cli_doing: Option<String>,
+    job_title: Option<String>,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     own_command: bool,
@@ -1655,6 +1660,7 @@ impl Conv {
             running: None,
             cli_thinking: false,
             cli_doing: None,
+            job_title: None,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
             own_command: false,
@@ -2258,6 +2264,7 @@ impl Session {
             running: None,
             cli_thinking: false,
             cli_doing: None,
+            job_title: None,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
             desk: None,
@@ -4379,13 +4386,19 @@ impl Session {
     }
 
     pub fn status_line(&self) -> String {
-        malakt_ai::doing::line(
+        let doing = malakt_ai::doing::line(
             self.cli_doing(),
             self.command_running() && !self.thinking_in_cli(),
             self.doing().as_deref(),
             self.agents_running(),
             self.streaming.is_some(),
-        )
+        );
+        malakt_ai::doing::titled(self.job_title.as_deref(), doing)
+    }
+
+    pub(crate) fn live_line(&self) -> (Option<String>, Option<String>) {
+        let cli = self.cli_doing().map(str::to_owned);
+        (self.job_title.clone(), cli)
     }
 
     pub(crate) fn cli_doing(&self) -> Option<&str> {
@@ -8991,6 +9004,7 @@ impl Session {
             running,
             cli_thinking,
             cli_doing,
+            job_title,
             agent_handles,
             agent_wait,
             own_command,

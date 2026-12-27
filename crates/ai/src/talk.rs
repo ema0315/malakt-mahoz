@@ -115,6 +115,7 @@ pub enum Step {
         state: ToolState,
     },
     Choices(Vec<String>),
+    Title(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

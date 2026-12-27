@@ -418,6 +418,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     }
     let since = room.run.take().map_or(0, |run| run.since);
     room.writing.clear();
+    room.title = None;
     room.close_own_ask();
     room.slots.clear();
     room.placed.clear();
@@ -570,6 +571,7 @@ impl Seat {
                 self.change(|room| room.items.push(json!({"k": "choices", "c": options})));
             }
             Step::Tool { at, call, state } => self.tell_tool(at, &call, state),
+            Step::Title(title) => self.write(|room| room.title = title),
         }
     }
 

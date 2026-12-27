@@ -558,6 +558,7 @@ impl<'a> Log<'a> {
                 self.apart.set(true);
                 self.tool(at, &call, state, hands);
             }
+            Step::Title(_) => {}
         }
     }
 

@@ -732,7 +732,7 @@ pub struct AiPane {
     pulse: Entity<Pulse>,
     streaming: Entity<Streaming>,
     stream_text: Entity<gpui_kit::component::text::TextViewState>,
-    stream_seen: ((bool, bool), Option<String>),
+    stream_seen: ((bool, bool), (Option<String>, Option<String>)),
     rows: std::cell::RefCell<crate::part::Rows<AiPane>>,
     row_times: std::cell::RefCell<std::collections::HashMap<usize, i64>>,
     row_shown: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>>,
@@ -1258,7 +1258,7 @@ impl AiPane {
                 cx.new(|_| Streaming { pane })
             },
             stream_text,
-            stream_seen: ((false, false), None),
+            stream_seen: ((false, false), (None, None)),
             rows: Default::default(),
             chat_seen: ChatSeen::default(),
             seen_outside: None,
@@ -1719,7 +1719,7 @@ impl AiPane {
         self.drop_stale_branch(cx);
         self.sync_branch_marks(cx);
         let fed = self.feed_stream(cx);
-        self.stream_seen = (fed, None);
+        self.stream_seen = (fed, (None, None));
         self.catch_up(cx);
         let now = ChatSeen::of(self.session.read(cx), cx);
         let changed = self.chat_seen.changed_from(&now);
@@ -1763,7 +1763,7 @@ impl AiPane {
 
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         let fed = self.feed_stream(cx);
-        let doing = self.session.read(cx).cli_doing().map(str::to_owned);
+        let doing = self.session.read(cx).live_line();
         let seen = (fed, doing);
         if seen == self.stream_seen {
             return;
