@@ -14,6 +14,7 @@ mod link;
 mod lookup;
 mod meter;
 mod model;
+mod notices;
 mod react;
 mod seat;
 mod shared;
