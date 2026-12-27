@@ -36,7 +36,7 @@ use serde_json::{json, Value};
 
 use crate::agents::{self, Found, Shells};
 use crate::ai_rows;
-use crate::bot::{self, Chat, Minds, State};
+use crate::bot::{self, Chat, Minds, Picked, State};
 use crate::calls::{self, Call};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
@@ -489,6 +489,7 @@ pub enum Pane {
         editor: Editor,
         back: usize,
         link: Option<usize>,
+        picked: Picked,
         chooser: Option<Box<Chooser>>,
         history: Option<Box<History>>,
         react: Option<Box<React>>,
@@ -512,6 +513,7 @@ impl Pane {
             editor: Editor::default(),
             back: 0,
             link: None,
+            picked: None,
             chooser: None,
             history: None,
             react: None,
@@ -1789,6 +1791,7 @@ impl App {
         if self.locked {
             return;
         }
+        self.meters.follow(self.app_open);
         let shown = self.layout.visible().into_iter().map(|(id, _)| id);
         let shown = shown
             .chain([DOCK])
@@ -2161,6 +2164,7 @@ impl App {
                 editor,
                 back,
                 link,
+                picked,
                 chooser,
                 history,
                 react,
@@ -2206,7 +2210,7 @@ impl App {
                 _ => {
                     *link = None;
                     let calling = mention::calling(&editor.head()).is_some();
-                    self.key_bot(chat, editor, back, key);
+                    self.key_bot(chat, editor, (back, picked), key);
                     if !calling {
                         self.load_calls(editor);
                     }
@@ -2705,7 +2709,13 @@ impl App {
         self.note(done.and_then(|()| list.read(&self.store, me.as_deref())));
     }
 
-    fn key_bot(&mut self, id: &mut String, editor: &mut Editor, back: &mut usize, key: KeyEvent) {
+    fn key_bot(
+        &mut self,
+        id: &mut String,
+        editor: &mut Editor,
+        (back, picked): (&mut usize, &mut Picked),
+        key: KeyEvent,
+    ) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(chat) = self.chats.get_mut(id) else {
             return;
@@ -2745,7 +2755,7 @@ impl App {
                 self.minds.stop(id);
             }
             KeyCode::Up | KeyCode::Down
-                if editor.is_empty() && chat.pick(key.code == KeyCode::Up) =>
+                if editor.is_empty() && chat.pick(picked, key.code == KeyCode::Up) =>
             {
                 *back = 0;
             }
@@ -2764,14 +2774,14 @@ impl App {
                 }
             }
             KeyCode::Enter if !newline(key) => {
-                let picked = editor.is_empty().then(|| chat.take_picked()).flatten();
-                if let Some(text) = picked {
+                let chosen = editor.is_empty().then(|| chat.picked_text(picked));
+                if let Some(text) = chosen.flatten() {
                     *editor = Editor::with(&text);
                 }
                 if editor.text().trim().is_empty() {
                     return;
                 }
-                chat.picked = None;
+                *picked = None;
                 *back = 0;
                 let editing = editor.editing.take();
                 let text = editor.take();
@@ -2855,7 +2865,6 @@ impl App {
             }
             return;
         }
-        chat.picked = None;
         *back = 0;
         let (busy, far) = (chat.busy(), chat.in_app());
         let text = editor.take();
@@ -3334,8 +3343,11 @@ impl App {
                             chooser.step(up, &known, around);
                         }
                     }
-                    Some(Pane::Bot { back, link, .. }) => {
+                    Some(Pane::Bot {
+                        back, link, picked, ..
+                    }) => {
                         *link = None;
+                        *picked = None;
                         *back = if up {
                             *back + 3
                         } else {
@@ -4970,6 +4982,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,

@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use malakt_words::say;
 
 pub const SETTING: &str = "tui.prefix";
-const TAKEN: &str = "qcnjhim[";
+const TAKEN: &str = "qcnjhimo[";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Head {
@@ -110,6 +110,7 @@ mod tests {
             "Ctrl+C",
             "Ctrl+N",
             "Ctrl+M",
+            "Ctrl+O",
             "b",
             "F5",
             "Ctrl+Enter",
