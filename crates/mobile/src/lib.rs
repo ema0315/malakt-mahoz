@@ -8,8 +8,8 @@ mod native;
 pub mod pc;
 use malakt_plugins::manifest;
 use malakt_words::say;
-#[cfg(all(unix, not(target_os = "ios")))]
 mod select;
+#[cfg(all(unix, not(target_os = "ios")))]
 pub mod shell;
 #[cfg(feature = "stage")]
 mod stage;

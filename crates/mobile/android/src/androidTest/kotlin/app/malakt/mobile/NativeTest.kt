@@ -4082,7 +4082,7 @@ open class NativeTest : Screens() {
             pane.press("enter")
         }
         until { "$ mouse" in pane.sheet.text().lines() }
-        ui.onNodeWithTag("pc-screen").performTouchInput { click(topLeft + Offset(width / 2f, 1f)) }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click(topLeft + Offset(width / 2f, u(12).toPx())) }
         until { pane.sheet.text().lines().any { it.startsWith("click ") && it.endsWith(" 0") } }
     }
 
