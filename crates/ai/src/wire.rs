@@ -953,15 +953,7 @@ fn cursor_prompt(request: &Request) -> String {
                 prompt.says(script::USER, &text)
             }
             Turn::Assistant { text, calls, .. } => {
-                let mut said = Vec::new();
-                if !text.is_empty() {
-                    said.push(text.clone());
-                }
-                for call in calls {
-                    let block = json!({"name": call.name, "arguments": call.args});
-                    said.push(format!("```{CURSOR_FENCE}\n{block}\n```"));
-                }
-                prompt.says(script::ASSISTANT, &said.join("\n"));
+                prompt.says(script::ASSISTANT, &cursor_said(text, calls));
             }
             Turn::Tool {
                 name,
@@ -975,6 +967,42 @@ fn cursor_prompt(request: &Request) -> String {
         }
     }
     prompt.finish()
+}
+
+fn cursor_said(text: &str, calls: &[ToolCall]) -> String {
+    let mut said = Vec::new();
+    if !text.is_empty() {
+        said.push(text.to_owned());
+    }
+    for call in calls {
+        let block = json!({"name": call.name, "arguments": call.args});
+        said.push(format!("```{CURSOR_FENCE}\n{block}\n```"));
+    }
+    said.join("\n")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Talked {
+    sent: String,
+    answered: String,
+}
+
+impl Talked {
+    pub fn new(sent: String, answered: String) -> Self {
+        Self { sent, answered }
+    }
+
+    pub fn follow<'a>(&self, next: &'a str) -> Option<&'a str> {
+        let end = format!("## {}\n", script::ASSISTANT);
+        if !self.sent.ends_with(&end) {
+            return None;
+        }
+        let reply = cursor_parse(&json!({"result": self.answered})).ok()?;
+        let said = cursor_said(&reply.text, &reply.calls);
+        let seen = format!("{}{said}\n\n", self.sent);
+        let more = next.strip_prefix(&seen)?;
+        (more != end).then_some(more)
+    }
 }
 
 fn cursor_parse(response: &Value) -> Result<Reply, String> {
@@ -1652,6 +1680,67 @@ mod tests {
         ]});
         let reply = parse(Wire::Responses, &response).unwrap();
         assert_eq!(reply.calls[0].name, "get_task");
+    }
+
+    fn prompt_of(turns: &[Turn]) -> String {
+        let tools = tools();
+        let Value::String(prompt) = body(Wire::Cursor, &request(turns, &tools, Effort::Default))
+        else {
+            panic!("q7xk2mvp");
+        };
+        prompt
+    }
+
+    fn a_round(turns: &mut Vec<Turn>, answered: &str, output: &str) {
+        let reply = parse(Wire::Cursor, &json!({ "result": answered })).unwrap();
+        let call = reply.calls[0].clone();
+        turns.push(reply.into_turn(Wire::Cursor));
+        turns.push(Turn::Tool {
+            id: call.id,
+            name: call.name,
+            output: output.into(),
+            is_error: false,
+        });
+    }
+
+    const CALLS: &str = "```malakt-tool\n{\"name\": \"list_tasks\", \"arguments\": {}}\n```";
+
+    #[test]
+    fn ten_tool_uses_send_the_instructions_once_and_then_only_each_result() {
+        let mut turns = vec![Turn::User("吾輩は猫である".into())];
+        let first = prompt_of(&turns);
+        let mut talked = Talked::new(first.clone(), CALLS.into());
+        let (mut whole, mut sent) = (first.len(), first.len());
+        for round in 0..10 {
+            a_round(&mut turns, CALLS, &format!("q7xk2mvp{round}"));
+            let next = prompt_of(&turns);
+            let more = talked.follow(&next).unwrap();
+            assert_eq!(
+                more,
+                format!("## ツール list_tasks の結果\nq7xk2mvp{round}\n\n## アシスタント\n")
+            );
+            whole += next.len();
+            sent += more.len();
+            talked = Talked::new(next, CALLS.into());
+        }
+        assert!(sent < first.len() + 10 * 100);
+        assert!(whole > 11 * first.len());
+    }
+
+    #[test]
+    fn a_changed_history_or_nothing_new_is_not_a_follow_up() {
+        let mut turns = vec![Turn::User("吾輩は猫である".into())];
+        let talked = Talked::new(prompt_of(&turns), CALLS.into());
+        let reply = parse(Wire::Cursor, &json!({ "result": CALLS })).unwrap();
+        turns.push(reply.into_turn(Wire::Cursor));
+        assert_eq!(talked.follow(&prompt_of(&turns)), None);
+        turns.push(Turn::User("名前はまだ無い".into()));
+        assert_eq!(
+            talked.follow(&prompt_of(&turns)),
+            Some("## ユーザー\n名前はまだ無い\n\n## アシスタント\n")
+        );
+        turns[0] = Turn::User("どこで生れたか".into());
+        assert_eq!(talked.follow(&prompt_of(&turns)), None);
     }
 
     #[test]

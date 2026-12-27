@@ -672,6 +672,38 @@ pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
 }
 
 #[cfg(unix)]
+pub fn acp_agent_that_uses_a_tool(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let chunk = |text: &str| {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "w6tb9n", "update":
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+    };
+    let script = format!(
+        "#!/bin/sh\n\
+         cd \"$(dirname \"$0\")\"\n\
+         while IFS= read -r line; do\n\
+           printf '%s\\n' \"$line\" >> said.jsonl\n\
+           id=$(printf '%s' \"${{line%%'\"params\"'*}}\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$line\" in\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"sessionId\":\"w6tb9n\"}}}}' ;;\n\
+             *'\"session/prompt\"'*)\n\
+               if [ -f used ]; then printf '%s\\n' '{done}'\n\
+               else : > used; printf '%s\\n' '{call}'\n\
+               fi\n\
+               echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
+           esac\n\
+         done\n",
+        call = chunk("```malakt-tool\n{\"name\": \"list_tasks\", \"arguments\": {}}\n```"),
+        done = chunk("名前はまだ無い"),
+    );
+    let program = dir.join("r5kd2x-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
 pub fn set_in_the_last_acp_session(dir: &std::path::Path) -> Vec<(String, String)> {
     let said: Vec<Value> = std::fs::read_to_string(dir.join("said.jsonl"))
         .unwrap()

@@ -6836,6 +6836,37 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn an_agent_keeps_its_session_while_it_uses_a_tool(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_agent_command(cx, &common::acp_agent_that_uses_a_tool(dir.path()));
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "返事", |s| !s.busy);
+    let said: Vec<Value> = std::fs::read_to_string(dir.path().join("said.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of =
+        |method: &str| -> Vec<&Value> { said.iter().filter(|m| m["method"] == method).collect() };
+    assert_eq!(of("session/new").len(), 1);
+    let prompts: Vec<&str> = of("session/prompt")
+        .iter()
+        .map(|m| m["params"]["prompt"][0]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("# これまでの会話"));
+    assert!(!prompts[1].contains("# これまでの会話"));
+    assert!(prompts[1].starts_with("## ツール list_tasks の結果"));
+    assert!(world.sent().is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn a_waiting_message_to_an_agent_is_put_in_parallel_by_hand(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let dir = tempfile::tempdir().unwrap();

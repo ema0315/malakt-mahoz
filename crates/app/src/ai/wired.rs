@@ -12,6 +12,7 @@ use malakt_ai::talk::{
 };
 use malakt_ai::toolbox;
 
+use super::kept;
 use super::reports::Reports;
 use super::turn_said::TurnSaid;
 use super::*;
@@ -392,6 +393,7 @@ impl Host for Desk {
             effort,
             key,
             context: Mutex::default(),
+            kept: kept::Keep::default(),
         });
         let local = provider == Provider::Local;
         Ok(Setup {
@@ -437,6 +439,7 @@ impl Host for Desk {
             effort: Effort::Default,
             key,
             context: Mutex::default(),
+            kept: kept::Keep::default(),
         });
         Ok(Coordinator { model, line })
     }
@@ -586,6 +589,7 @@ struct Wired {
     effort: Effort,
     key: String,
     context: Mutex<Option<u32>>,
+    kept: kept::Keep,
 }
 
 impl Wired {
@@ -603,6 +607,7 @@ impl Wired {
         let prompt = body.as_str().ok_or_else(|| cli.no_prompt())?.to_owned();
         let (live, config) = (self.live.clone(), self.desk.config.clone());
         let (key, model, effort) = (self.key.clone(), self.model.clone(), self.effort);
+        let keep = self.kept.clone();
         self.desk
             .bridge
             .follow(&self.ticket, on_text, async move |tell, cx| {
@@ -613,6 +618,7 @@ impl Wired {
                     effort,
                     prompt,
                     writing: Some(Writing { told, tell }),
+                    keep: Some(keep),
                 };
                 Session::ask_cli(&live, &config, cli, ask, cx).await
             })

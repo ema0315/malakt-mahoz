@@ -16,12 +16,12 @@ use malakt_ai::local::{self, Lack, Server};
 use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
 use malakt_ai::seat::{self, listed_key, Seats};
 use malakt_ai::shelf::{self, Needs, Signs};
-use malakt_ai::shell::{self, Shell, Spec};
+use malakt_ai::shell::{self, Follow as _, Shell, Spec};
 use malakt_ai::slack;
 use malakt_ai::talk::WaitingAct;
 use malakt_ai::upkeep::{self, find_links, links_of, Linked};
 use malakt_ai::watch;
-use malakt_ai::wire::{self, Media, Reply, ToolCall, Turn, Wire};
+use malakt_ai::wire::{self, Media, Reply, Talked, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
 use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
@@ -36,6 +36,7 @@ use crate::db::{self, Db};
 pub mod agents;
 pub mod follow;
 mod held;
+pub(crate) mod kept;
 pub mod mirror;
 mod reports;
 mod turn_said;
@@ -11100,6 +11101,7 @@ impl Session {
                 effort,
                 prompt,
                 writing: None,
+                keep: None,
             };
             let value = Self::ask_cli(this, config, cli, ask, cx).await?;
             return Ok((Wire::Cursor, wire::parse(Wire::Cursor, &value)?));
@@ -11196,10 +11198,10 @@ impl Session {
             model,
             effort,
             prompt,
-            writing,
+            mut writing,
+            keep,
             ..
         } = ask;
-        let chars = prompt.chars().count();
         let (shell, shown, target, chosen) = this
             .update(cx, |s, cx| {
                 (
@@ -11215,10 +11217,51 @@ impl Session {
             })
             .map_err(gone)?;
         let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        let seat = kept::Seat {
+            spec: launch.spec.clone(),
+            model: model.to_owned(),
+            effort,
+            settings: chosen.clone(),
+        };
+        let held = keep.as_ref().and_then(|keep| kept::lock(keep).agent.take());
+        if let Some(mut agent) = held.filter(|agent| agent.seat == seat) {
+            if let Some(more) = agent.talked.follow(&prompt).map(str::to_owned) {
+                let display = say!(
+                    "{name} （{shown}、会話 {chars} 文字）",
+                    name = compat.base,
+                    shown,
+                    chars = more.chars().count()
+                );
+                let missing = &launch.missing;
+                let told = Self::ask_acp_again(
+                    this,
+                    compat,
+                    missing,
+                    (&display, &more),
+                    &mut agent,
+                    writing.as_mut(),
+                    cx,
+                )
+                .await;
+                match told {
+                    Ok(text) => {
+                        agent.talked = Talked::new(prompt, text.clone());
+                        if let Some(keep) = &keep {
+                            kept::lock(keep).agent = Some(agent);
+                        }
+                        return Ok(serde_json::json!({ "result": text }));
+                    }
+                    Err(why) if agent.handle.was_stopped() || !agent.turn.shown().is_empty() => {
+                        return Err(why)
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
         let mut turn = malakt_ai::acp::Turn::reply(
             compat.name,
             &launch.dir,
-            prompt,
+            prompt.clone(),
             model,
             effort.wire(),
             chosen,
@@ -11229,29 +11272,64 @@ impl Session {
             "{name} （{shown}、会話 {chars} 文字）",
             name = compat.base,
             shown,
-            chars
+            chars = prompt.chars().count()
         );
         let missing = launch.missing;
-        let output = Self::run_command_following(this, spec, None, Some((&mut turn, writing)), cx)
+        let failed = |e| malakt_ai::acp::start_failure(compat.name, &missing, &e);
+        let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
             .await
-            .map_err(|e| malakt_ai::acp::start_failure(compat.name, &missing, &e))?;
-        if !turn.listed().is_empty() {
-            let listed = turn.listed().to_vec();
+            .map_err(failed)?;
+        let following: Following = Some((&mut turn, writing.as_mut()));
+        let output = Self::read_following(this, &handle, &events, following, true, cx)
+            .await
+            .map_err(failed);
+        let listed = turn.listed().to_vec();
+        let mut agent = kept::Agent {
+            seat,
+            handle,
+            events,
+            turn,
+            talked: Talked::new(String::new(), String::new()),
+        };
+        let output = output?;
+        if !listed.is_empty() {
             cx.update(|cx| agents::learn(&target, listed, cx));
         }
-        let text = match turn.outcome() {
-            Some(Ok(text)) => text.clone(),
-            Some(Err(error)) => return Err(error.clone()),
-            None => {
-                return Err(malakt_ai::acp::ended_early(
-                    compat.name,
-                    &missing,
-                    output.code,
-                    &clip_tail(output.all.trim(), 2000),
-                ))
-            }
-        };
+        let text = acp_text(compat, &missing, &agent.turn, output)?;
+        agent.talked = Talked::new(prompt, text.clone());
+        if let Some(keep) = &keep {
+            kept::lock(keep).agent = Some(agent);
+        }
         Ok(serde_json::json!({ "result": text }))
+    }
+
+    async fn ask_acp_again(
+        this: &Live,
+        compat: &'static Compat,
+        missing: &str,
+        (display, more): (&str, &str),
+        agent: &mut kept::Agent,
+        writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<String, String> {
+        let failed = |e| malakt_ai::acp::start_failure(compat.name, missing, &e);
+        agent.again(more).map_err(|lost| match lost {
+            kept::Lost::Ended(code) => malakt_ai::acp::ended_early(compat.name, missing, code, ""),
+            kept::Lost::Unsent(e) => failed(e),
+        })?;
+        let handle = agent.handle.clone();
+        this.update(cx, |s, cx| {
+            s.push_shell(LineKind::Command, &format!("$ {display}"));
+            s.running = Some(handle);
+            s.cli_thinking = true;
+            cx.notify();
+        })
+        .map_err(gone)?;
+        let following: Following = Some((&mut agent.turn, writing));
+        let output = Self::read_following(this, &agent.handle, &agent.events, following, true, cx)
+            .await
+            .map_err(failed)?;
+        acp_text(compat, missing, &agent.turn, output)
     }
 
     async fn ask_cursor(
@@ -11264,7 +11342,8 @@ impl Session {
             key,
             model,
             prompt,
-            writing,
+            mut writing,
+            keep,
             ..
         } = ask;
         let loaded = this
@@ -11302,34 +11381,90 @@ impl Session {
                 )
             })
             .await;
+        let held = keep
+            .as_ref()
+            .and_then(|keep| kept::lock(keep).cursor.take())
+            .filter(|held| held.program == program && held.model == model && held.key == key);
+        let follow = held.as_ref().and_then(|held| {
+            let more = held.talked.follow(&prompt)?;
+            Some((held.id.as_str(), more.to_owned()))
+        });
+        let mut done = None;
+        if let Some((id, more)) = follow {
+            let seat = (program.as_str(), model.as_str(), key);
+            match Self::run_cursor(this, seat, (more, Some(id)), writing.as_mut(), cx).await {
+                Ok(value) => done = Some(value),
+                Err((why, true)) => return Err(why),
+                Err(_) => {}
+            }
+        }
+        let value = match done {
+            Some(value) => value,
+            None => {
+                let seat = (program.as_str(), model.as_str(), key);
+                Self::run_cursor(this, seat, (prompt.clone(), None), writing.as_mut(), cx)
+                    .await
+                    .map_err(|(why, _)| why)?
+            }
+        };
+        let id = value["session_id"].as_str().map(str::to_owned);
+        let answered = value["result"].as_str().map(str::to_owned);
+        if let (Some(keep), Some(id), Some(answered)) = (&keep, id, answered) {
+            kept::lock(keep).cursor = Some(kept::Cursor {
+                program,
+                model,
+                key: key.to_owned(),
+                id,
+                talked: Talked::new(prompt, answered),
+            });
+        }
+        Ok(value)
+    }
+
+    async fn run_cursor(
+        this: &Live,
+        (program, model, key): (&str, &str, &str),
+        (prompt, resume): (String, Option<&str>),
+        writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, (String, bool)> {
         let mut stream = malakt_ai::cursor::CliStream::default();
-        let spec = cursor_spec(&program, &model, key, prompt)?;
-        let output = Self::run_command_following(this, spec, None, Some((&mut stream, writing)), cx)
+        let mut spec = cursor_spec(program, model, key, prompt).map_err(|why| (why, true))?;
+        if let Some(id) = resume {
+            spec.args.extend(["--resume".to_owned(), id.to_owned()]);
+        }
+        let failed = |e: std::io::Error| {
+            let why = if e.kind() == std::io::ErrorKind::NotFound {
+                say!("Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください").to_owned()
+            } else {
+                malakt_ai::fault(say!("Cursor の CLI を起動できませんでした。"), e)
+            };
+            (why, true)
+        };
+        let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
             .await
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    say!("Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください").to_owned()
-                } else {
-                    malakt_ai::fault(say!("Cursor の CLI を起動できませんでした。"), e)
-                }
-            })?;
+            .map_err(failed)?;
+        let following: Following = Some((&mut stream, writing));
+        let output = Self::read_following(this, &handle, &events, following, false, cx)
+            .await
+            .map_err(failed)?;
+        let last = handle.was_stopped() && stream.result().is_none() || !stream.shown().is_empty();
         if output.code != Some(0) {
-            return Err(malakt_ai::cursor::cli_failure(
-                output.code,
-                &clip_tail(output.all.trim(), 2000),
-            ));
+            let why =
+                malakt_ai::cursor::cli_failure(output.code, &clip_tail(output.all.trim(), 2000));
+            return Err((why, last));
         }
         let found = stream
             .result()
             .cloned()
             .or_else(|| malakt_ai::cursor::cli_result(&output.stdout));
-        let Some(value) = found else {
-            return Err(malakt_ai::fault(
+        found.ok_or_else(|| {
+            let why = malakt_ai::fault(
                 say!("Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。"),
                 clip_tail(output.all.trim(), 2000),
-            ));
-        };
-        Ok(value)
+            );
+            (why, last)
+        })
     }
 
     async fn service_endpoint(
@@ -12217,9 +12352,34 @@ impl Session {
         this: &Live,
         spec: Spec,
         limit: Option<std::time::Duration>,
-        mut follow: Option<(&mut dyn malakt_ai::shell::Follow, Option<Writing>)>,
+        follow: Following<'_>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
+        let thinking = follow.is_some();
+        let (handle, events, late) =
+            Self::start_following(this, &spec, limit, thinking, cx).await?;
+        let _ends = limit.map(|_| EndsWhenDropped(handle.clone()));
+        let output = Self::read_following(this, &handle, &events, follow, false, cx).await?;
+        if late.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                say!("時間内に終わりませんでした"),
+            ));
+        }
+        Ok(output)
+    }
+
+    async fn start_following(
+        this: &Live,
+        spec: &Spec,
+        limit: Option<std::time::Duration>,
+        thinking: bool,
+        cx: &mut AsyncApp,
+    ) -> std::io::Result<(
+        shell::Handle,
+        kept::Events,
+        Arc<std::sync::atomic::AtomicBool>,
+    )> {
         let dropped = || std::io::Error::other(say!("チャットが閉じられました"));
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
         this.update(cx, |s, cx| {
@@ -12232,7 +12392,7 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
-        let handle = match shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok()) {
+        let handle = match shell::spawn_paced(spec, move |batch| tx.send_blocking(batch).is_ok()) {
             Ok(handle) => handle,
             Err(e) => {
                 this.update(cx, |s, cx| {
@@ -12243,8 +12403,6 @@ impl Session {
                 return Err(e);
             }
         };
-        let _ends = limit.map(|_| EndsWhenDropped(handle.clone()));
-        let thinking = follow.is_some();
         let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(limit) = limit {
             let (handle, late) = (handle.clone(), late.clone());
@@ -12269,7 +12427,18 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
+        Ok((handle, rx, late))
+    }
 
+    async fn read_following(
+        this: &Live,
+        handle: &shell::Handle,
+        rx: &kept::Events,
+        mut follow: Following<'_>,
+        stays: bool,
+        cx: &mut AsyncApp,
+    ) -> std::io::Result<Output> {
+        let dropped = || std::io::Error::other(say!("チャットが閉じられました"));
         let mut output = Output::default();
         let mut finished = false;
         while !finished {
@@ -12302,11 +12471,13 @@ impl Session {
                                         output.code = Some(0);
                                         finished = true;
                                         s.running = None;
-                                        if let Err(e) = handle.kill() {
-                                            s.push_shell(
-                                                LineKind::Err,
-                                                &say!("止められませんでした: {e}", e),
-                                            );
+                                        if !stays {
+                                            if let Err(e) = handle.kill() {
+                                                s.push_shell(
+                                                    LineKind::Err,
+                                                    &say!("止められませんでした: {e}", e),
+                                                );
+                                            }
                                         }
                                     }
                                     logged
@@ -12325,10 +12496,10 @@ impl Session {
                         shell::Event::Exit(code) => {
                             output.code = code;
                             finished = true;
-                            if s.running.as_ref().is_some_and(|one| one.same(&handle)) {
+                            if s.running.as_ref().is_some_and(|one| one.same(handle)) {
                                 s.running = None;
                             }
-                            s.agent_handles.retain(|one| !one.same(&handle));
+                            s.agent_handles.retain(|one| !one.same(handle));
                             if code != Some(0) {
                                 let text = match code {
                                     Some(code) => say!("終了コード {code}", code),
@@ -12346,12 +12517,6 @@ impl Session {
                 }
             })
             .map_err(|_| dropped())?;
-        }
-        if late.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                say!("時間内に終わりませんでした"),
-            ));
         }
         Ok(output.finish())
     }
@@ -12386,6 +12551,29 @@ struct CliAsk<'a> {
     effort: Effort,
     prompt: String,
     writing: Option<Writing>,
+    keep: Option<kept::Keep>,
+}
+
+type Following<'a> = Option<(
+    &'a mut dyn malakt_ai::shell::Follow,
+    Option<&'a mut Writing>,
+)>;
+
+fn acp_text(
+    compat: &Compat,
+    missing: &str,
+    turn: &malakt_ai::acp::Turn,
+    output: Output,
+) -> Result<String, String> {
+    match turn.outcome() {
+        Some(done) => done.clone(),
+        None => Err(malakt_ai::acp::ended_early(
+            compat.name,
+            missing,
+            output.code,
+            &clip_tail(output.all.trim(), 2000),
+        )),
+    }
 }
 
 struct Writing {
