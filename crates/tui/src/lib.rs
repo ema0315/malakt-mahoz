@@ -11,6 +11,7 @@ pub mod errand;
 mod head;
 mod history;
 mod link;
+mod lookup;
 mod meter;
 mod model;
 mod react;

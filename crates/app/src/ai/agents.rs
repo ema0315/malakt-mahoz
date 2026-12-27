@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
-const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
+const FRESH_FOR: Duration = acp::MODELS_FRESH_FOR;
 
 type Models = Arc<Vec<CatalogModel>>;
 
@@ -35,8 +35,7 @@ pub fn ask_agent(
     shell: &malakt_ai::shell::Shell,
     model: &str,
 ) -> Result<Vec<CatalogModel>, String> {
-    let launch = acp::launch(compat.name, compat.base, &acp_dir()?, shell)?;
-    acp::list_models(compat.name, &launch, model, acp::MODELS_WAIT)
+    acp::ask_models(compat, shell, model)
 }
 
 pub fn set_ask(ask: Arc<AskFn>, cx: &mut App) {
