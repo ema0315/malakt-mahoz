@@ -445,6 +445,7 @@ pub struct App {
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
+    added: HashMap<u64, (String, String)>,
     choosing: HashSet<u64>,
     reacting: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
@@ -519,6 +520,7 @@ impl App {
             app_open: false,
             desk: None,
             sent: HashMap::new(),
+            added: HashMap::new(),
             choosing: HashSet::new(),
             reacting: HashSet::new(),
             keyed: None,
@@ -1220,6 +1222,12 @@ impl App {
             }
         };
         self.app_open = closed.is_none();
+        if self.app_open && chat.in_app() {
+            let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text});
+            let asked = self.ask_app(ask);
+            self.added.insert(asked, (id.to_owned(), text));
+            return None;
+        }
         if self.app_open && !chat.waiting && !chat.busy() {
             let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text});
             chat.say_in_app(&text);
@@ -1299,6 +1307,13 @@ impl App {
             return;
         };
         chat.refused_by_app();
+        self.put_back(id, text);
+    }
+
+    fn put_back(&mut self, id: &str, text: &str) {
+        let Some(chat) = self.chats.get(id) else {
+            return;
+        };
         let bot = chat.bot.clone();
         for pane in self.panes.values_mut() {
             if let Pane::Bot { chat, editor, .. } = pane {
@@ -1351,6 +1366,11 @@ impl App {
                 if id.is_some_and(|id| self.choosing.remove(&id)) {
                     self.notice = told["error"].as_str().map(str::to_owned);
                 }
+                let added = id.and_then(|id| self.added.remove(&id));
+                if let (Some((id, text)), Some(why)) = (added, told["error"].as_str()) {
+                    self.put_back(&id, &text);
+                    self.notice = Some(why.to_owned());
+                }
                 let sent = id.and_then(|id| self.sent.remove(&id));
                 if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
                     self.give_back(&id, &text);
@@ -1377,6 +1397,9 @@ impl App {
         }
         for (id, text) in sent.into_values() {
             self.give_back(&id, &text);
+        }
+        for (id, text) in std::mem::take(&mut self.added).into_values() {
+            self.put_back(&id, &text);
         }
         for chat in self.chats.values_mut() {
             chat.left_by_app();
@@ -2240,7 +2263,7 @@ impl App {
                 if let Some(text) = picked {
                     *editor = Editor::with(&text);
                 }
-                if chat.in_app() || editor.text().trim().is_empty() {
+                if editor.text().trim().is_empty() {
                     return;
                 }
                 chat.picked = None;
@@ -2258,9 +2281,6 @@ impl App {
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        if chat.in_app() {
-            return;
-        }
         let typed = !editor.text().trim().is_empty();
         let first = chat.queued.first().map(|&(_, said)| said);
         if !typed {
@@ -2271,9 +2291,13 @@ impl App {
         }
         chat.picked = None;
         *back = 0;
-        let busy = chat.busy();
+        let (busy, far) = (chat.busy(), chat.in_app());
         let text = editor.take();
         if !busy {
+            if let Some(text) = self.send(id, text) {
+                *editor = Editor::with(&text);
+            }
+        } else if far {
             if let Some(text) = self.send(id, text) {
                 *editor = Editor::with(&text);
             }
@@ -2284,6 +2308,12 @@ impl App {
     }
 
     fn waiting(&mut self, id: &str, said: u64, act: WaitingAct) {
+        let far = self.chats.get(id).and_then(|c| c.app_waiting(said, act));
+        if let Some(ask) = far {
+            let asked = self.ask_app(ask);
+            self.reacting.insert(asked);
+            return;
+        }
         if let Err(error) = self.minds.waiting(id, said, act) {
             self.notice = Some(error);
         }
