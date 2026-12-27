@@ -34,6 +34,7 @@ use std::collections::BTreeMap;
 
 pub type Values = BTreeMap<String, String>;
 pub use caldav::tie_this_thread;
+pub use caldav::tied;
 pub use caldav::ties;
 pub use caldav::Ties;
 pub use pcs::chosen as chosen_shell;

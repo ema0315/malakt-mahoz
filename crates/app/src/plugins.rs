@@ -31,12 +31,29 @@ use crate::state::{MainView, SubModal};
 pub const RUN_TOOL: &str = "run_plugin_command";
 
 #[derive(Default)]
-struct Shelved(Plugins);
+struct Shelved(Plugins, Choices);
 
 impl Global for Shelved {}
 
+type Choices = [Option<String>; 3];
+
+fn choices(store: &Store) -> Choices {
+    [SETTING_DIRS, SETTING_DEFAULT, SETTING_APPROVED].map(|key| store.setting(key).ok().flatten())
+}
+
 pub fn init(cx: &mut App) {
     refresh(cx);
+    let Some(shared) = cx.try_global::<Shared>() else {
+        return;
+    };
+    let db = shared.0.clone();
+    cx.observe(&db, |db, cx| {
+        let now = choices(&db.read(cx).store);
+        if cx.try_global::<Shelved>().is_some_and(|had| had.1 != now) {
+            refresh(cx);
+        }
+    })
+    .detach();
 }
 
 pub fn get(cx: &App) -> &Plugins {
@@ -50,13 +67,14 @@ pub fn refresh(cx: &mut App) {
         return;
     };
     let plugins = load(&shared.0.read(cx).store);
+    let chosen = choices(&shared.0.read(cx).store);
     let store = &shared.0.read(cx).store;
     let locale = malakt_words::os_locale();
     if malakt_plugins::languages::speak(store, &plugins, locale.as_deref()) {
         gpui_kit::component::set_locale(crate::language::component_locale(malakt_words::shown()));
         cx.defer(crate::language::retell);
     }
-    cx.set_global(Shelved(plugins));
+    cx.set_global(Shelved(plugins, chosen));
 }
 
 pub fn mcp_tools(store: &Store) -> Vec<Value> {
