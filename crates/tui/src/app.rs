@@ -1,4 +1,4 @@
-use malakt_words::{mark, say};
+use malakt_words::say;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
@@ -16,6 +16,7 @@ use malakt_core::chats;
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
+use malakt_core::view::DueFormat;
 use malakt_core::{door, home, lock, view, Comment, Person, Scope, Status, Store, Task, Workspace};
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
@@ -32,6 +33,7 @@ use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
+use crate::shared::{self, Setting, AUTO_LOCK, DOTS, PANE_KEYS};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
 
@@ -213,19 +215,6 @@ pub struct Tab {
 }
 
 pub const DOCK: PaneId = PaneId::MAX;
-const AUTO_LOCK: &str = "lock.auto_minutes";
-pub const OWN_SETTINGS: usize = 2;
-pub const BOT_SETTINGS: usize = 2;
-pub const SETTINGS: [(&str, &str); 7] = [
-    ("tui.dots", mark!("ドット絵")),
-    (head::SETTING, mark!("プレフィックスキー")),
-    ("ai.provider", mark!("サービス")),
-    ("ai.model", mark!("モデル")),
-    ("panes.keys", mark!("ペインのキー")),
-    (AUTO_LOCK, mark!("自動でロック")),
-    ("ai.local.url", mark!("ローカル AI の URL")),
-];
-
 pub struct App {
     pub store: Store,
     db: PathBuf,
@@ -256,6 +245,7 @@ pub struct App {
     pub bots: Vec<AiBot>,
     pub album: Album,
     pub grain: Option<Grain>,
+    pub listed: Vec<Setting>,
     pub tall: f32,
     pub people: Vec<Person>,
     pub keys: Keys,
@@ -316,6 +306,7 @@ impl App {
             tall: 2.,
             people: Vec::new(),
             keys,
+            listed: Vec::new(),
             head: Head::default(),
             choosing_head: false,
             prefix: false,
@@ -340,6 +331,11 @@ impl App {
         }
         app.refresh()?;
         Ok(app)
+    }
+
+    pub fn due_format(&self) -> DueFormat {
+        let chosen = self.listed.iter().find(|s| s.key == "DueFormat");
+        DueFormat::from_key(chosen.map(|s| s.value.as_str()))
     }
 
     pub fn me(&self) -> Option<String> {
@@ -389,7 +385,15 @@ impl App {
         for chat in self.chats.values_mut() {
             chat.reread(&self.store)?;
         }
+        malakt_plugins::languages::speak_own(&self.store, malakt_words::os_locale().as_deref());
+        self.list_settings()?;
         self.seen = self.store.data_version()?;
+        Ok(())
+    }
+
+    fn list_settings(&mut self) -> malakt_core::Result<()> {
+        let bot = self.ai_bot(None).map(|bot| bot.name.clone());
+        self.listed = shared::entries(&mut self.store, bot.as_deref())?;
         Ok(())
     }
 
@@ -1464,8 +1468,8 @@ impl App {
         match key {
             head::SETTING if self.choosing_head => say!("新しいキーを入力").into(),
             head::SETTING => self.head.label(),
-            "panes.keys" => self.keys.label().to_owned(),
-            "tui.dots" => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
+            PANE_KEYS => self.keys.label().to_owned(),
+            DOTS => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
             AUTO_LOCK => match self.auto_lock {
                 _ if !self.lockable => say!("ロックなし").into(),
                 Some(minutes) => say!("{minutes} 分後", minutes),
@@ -1473,7 +1477,14 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
+            _ => match self
+                .listed
+                .iter()
+                .find(|e| e.key == key && e.field.is_some())
+            {
+                Some(entry) => entry.shown(),
+                None => self.store.setting(key).ok().flatten().unwrap_or_default(),
+            },
         }
     }
 
@@ -1485,7 +1496,11 @@ impl App {
         key: KeyEvent,
     ) {
         let editing = held.as_deref().filter(|_| editor.is_some());
-        let (name, _) = SETTINGS[*at];
+        *at = (*at).min(self.listed.len().saturating_sub(1));
+        let Some(entry) = self.listed.get(*at).cloned() else {
+            return;
+        };
+        let name = entry.key.as_str();
         let provider = self.seat(editing).provider;
         let bot = self.ai_bot(editing).map_or(String::new(), |b| b.id.clone());
         if let Some(open) = editor {
@@ -1507,7 +1522,7 @@ impl App {
         }
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(SETTINGS.len() - 1),
+            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
                 if name == head::SETTING {
@@ -1525,15 +1540,20 @@ impl App {
                     }
                     return;
                 }
+                if let (Some(field), Some(next)) = (&entry.field, entry.next()) {
+                    let done = self.write(|s| shared::change(s, field, next));
+                    self.note(done);
+                    return;
+                }
                 let next = match (name, provider) {
-                    ("tui.dots", _) => match self.grain {
+                    (DOTS, _) => match self.grain {
                         None => Grain::Sixth.code(),
                         Some(Grain::Sixth) => Grain::Quarter.code(),
                         Some(Grain::Quarter) => Grain::Half.code(),
                         Some(Grain::Half) => "none",
                     },
-                    ("panes.keys", _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
-                    ("panes.keys", _) => Keys::Herdr.code(),
+                    (PANE_KEYS, _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
+                    (PANE_KEYS, _) => Keys::Herdr.code(),
                     ("ai.provider", now) => {
                         let next = match now {
                             Claude => OpenAi,
@@ -1662,7 +1682,7 @@ impl App {
                     Some(Pane::Settings {
                         at, editor: None, ..
                     }) => {
-                        *at = (*at + 1).min(SETTINGS.len() - 1);
+                        *at = (*at + 1).min(self.listed.len().saturating_sub(1));
                     }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {

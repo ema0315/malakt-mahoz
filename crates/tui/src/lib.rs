@@ -10,6 +10,7 @@ mod head;
 mod link;
 mod model;
 mod seat;
+mod shared;
 mod shell;
 pub mod update;
 mod wire;
