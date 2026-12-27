@@ -9,12 +9,18 @@ use crate::editor::Editor;
 pub const SKILLS: &str = "AiRules";
 pub const ROUTINES: &str = "AiRoutines";
 pub const SCHEDULES: &str = "AiSchedules";
+pub const CATCH: &str = "AiCatchRules";
+pub const PEOPLE: &str = "People";
+pub const BOTS: &str = "AiBots";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
     Skills,
     Routines,
     Schedules,
+    Catch,
+    People,
+    Bots,
 }
 
 impl Page {
@@ -23,6 +29,9 @@ impl Page {
             SKILLS => Some(Self::Skills),
             ROUTINES => Some(Self::Routines),
             SCHEDULES => Some(Self::Schedules),
+            CATCH => Some(Self::Catch),
+            PEOPLE => Some(Self::People),
+            BOTS => Some(Self::Bots),
             _ => None,
         }
     }
@@ -32,6 +41,9 @@ impl Page {
             Self::Skills => "rule",
             Self::Routines => "routine",
             Self::Schedules => "schedule",
+            Self::Catch => "catch",
+            Self::People => "person",
+            Self::Bots => "bot",
         }
     }
 
@@ -40,6 +52,9 @@ impl Page {
             Self::Skills => say!("スキル"; "all"),
             Self::Routines => say!("ルーティン"; "all"),
             Self::Schedules => say!("定時タスク"; "all"),
+            Self::Catch => say!("外部通知のルール"),
+            Self::People => say!("担当者"),
+            Self::Bots => "bot",
         }
     }
 }
@@ -141,6 +156,48 @@ fn typed(field: &Value, key: String, value: String) -> Press {
     }
 }
 
+fn see(store: &mut Store, view: Value) -> malakt_core::Result<Value> {
+    let view: View = serde_json::from_value(view).map_err(failed)?;
+    view.read(store).map_err(failed)
+}
+
+fn people(shown: Value) -> Value {
+    let rows: Vec<Value> = list(&shown["rows"])
+        .iter()
+        .map(|person| {
+            let scope = &person["scope"];
+            let fields = match scope.is_null() {
+                true => Vec::new(),
+                false => vec![json!({
+                    "look":"menu","name":say!("ワークスペース"),
+                    "text":scope["text"],"menu":scope["menu"]
+                })],
+            };
+            json!({
+                "id":person["id"],"name":person["name"],"tip":say!("名前"),
+                "note":scope["text"],"stays":person["self"],"fields":fields
+            })
+        })
+        .collect();
+    json!({"add":say!("担当者を追加"),"rows":rows})
+}
+
+fn bot(face: &Value, held: &Value) -> Value {
+    let id = &face["id"];
+    let memories: Vec<Value> = list(&held["memories"]).to_vec();
+    let mut fields = vec![
+        held["instructions"].clone(),
+        held["checkIn"].clone(),
+        json!({"look":"acts","name":say!("覚えたこと"),"rows":memories}),
+    ];
+    let main = face["main"] == true;
+    if !main {
+        let act = json!({"act":"main_bot","id":id});
+        fields.push(json!({"look":"button","name":say!("メインにする"),"act":act}));
+    }
+    json!({"id":id,"name":face["name"],"tip":say!("名前"),"stays":main,"fields":fields})
+}
+
 fn fields(field: &Value) -> Vec<Line> {
     let (id, name) = (text(&field["id"]), text(&field["name"]));
     let labelled = |fallback: &str| match name.is_empty() {
@@ -168,6 +225,15 @@ fn fields(field: &Value) -> Vec<Line> {
             lines
         }
         "urls" | "labels" | "rows" => held(field, &id, name),
+        "button" => vec![line(name, "", Press::Act(field["act"].clone()))],
+        "acts" => {
+            let mut lines = vec![line(name, "", Press::Nothing)];
+            lines.extend(list(&field["rows"]).iter().map(|row| {
+                let shown = format!("  × {}", text(&row["text"]));
+                line(shown, "", Press::Act(row["act"].clone()))
+            }));
+            lines
+        }
         "files" => {
             let names: Vec<String> = list(&field["rows"])
                 .iter()
@@ -218,10 +284,28 @@ impl Manage {
         }
     }
 
+    fn shown(&self, store: &mut Store) -> malakt_core::Result<Value> {
+        Ok(match self.of {
+            Page::People => people(see(store, json!({"view":"people"}))?),
+            Page::Bots => {
+                let mut shown = see(store, json!({"view":"bots"}))?;
+                for row in shown["rows"].as_array_mut().into_iter().flatten() {
+                    if self.open.as_deref() == row["id"].as_str() {
+                        let held = see(store, json!({"view":"bot","id":row["id"]}))?;
+                        *row = bot(row, &held);
+                    }
+                }
+                shown
+            }
+            _ => see(
+                store,
+                json!({"view":"auto","kind":self.of.kind(),"workspace":self.scope}),
+            )?,
+        })
+    }
+
     pub fn read(&mut self, store: &mut Store) -> malakt_core::Result<()> {
-        let view = json!({"view":"auto","kind":self.of.kind(),"workspace":self.scope});
-        let view: View = serde_json::from_value(view).map_err(failed)?;
-        let shown = view.read(store).map_err(failed)?;
+        let shown = self.shown(store)?;
         let found = self
             .open
             .as_ref()
@@ -240,11 +324,11 @@ impl Manage {
 
     fn index(&self, shown: &Value) -> Vec<Line> {
         let scope = &shown["scope"];
-        let mut lines = vec![line(
-            say!("ワークスペース"),
-            text(&scope["name"]),
-            Press::Choose(scope["menu"].clone()),
-        )];
+        let mut lines = Vec::new();
+        if !scope.is_null() {
+            let chosen = Press::Choose(scope["menu"].clone());
+            lines.push(line(say!("ワークスペース"), text(&scope["name"]), chosen));
+        }
         lines.extend(list(&shown["rows"]).iter().map(|row| {
             let mut about = vec![text(&row["state"]["text"])];
             about.push(text(&row["note"]));
@@ -259,8 +343,10 @@ impl Manage {
             let name = say!("「{name}」を戻す", name = text(&lost["name"]));
             line(name, "", Press::Act(lost["act"].clone()))
         }));
-        let make = json!({"act":"make","kind":self.of.kind(),"workspace":self.scope});
-        lines.push(line(text(&shown["add"]), "", Press::Act(make)));
+        if !shown["add"].is_null() {
+            let make = json!({"act":"make","kind":self.of.kind(),"workspace":self.scope});
+            lines.push(line(text(&shown["add"]), "", Press::Act(make)));
+        }
         lines
     }
 
@@ -277,17 +363,16 @@ impl Manage {
         let rename = if fixed { Press::Nothing } else { rename };
         let mut lines = vec![line(text(&row["tip"]), name, rename)];
         let state = &row["state"];
-        lines.push(line(
-            text(&state["tip"]),
-            text(&state["text"]),
-            Press::Choose(state["menu"].clone()),
-        ));
+        if !state.is_null() {
+            let chosen = Press::Choose(state["menu"].clone());
+            lines.push(line(text(&state["tip"]), text(&state["text"]), chosen));
+        }
         lines.extend(list(&row["fields"]).iter().flat_map(fields));
         if row["run"] == true {
             let run = Press::Run(id.clone());
             lines.push(line(say!("今すぐ実行"), "", run));
         }
-        if !fixed {
+        if !fixed && row["stays"] != true {
             let name = match self.doomed {
                 true => say!("もう一度押すと削除"),
                 false => say!("削除"),
@@ -520,6 +605,42 @@ mod tests {
         assert_eq!(s.schedule(&id).unwrap().task.subtasks, ["q7xk2mvp"]);
         choose(&mut page, &mut s, "  × q7xk2mvp");
         assert!(s.schedule(&id).unwrap().task.subtasks.is_empty());
+    }
+
+    #[test]
+    fn a_rule_of_the_outside_notices_is_added_with_its_sender() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::Catch, "ルールを追加");
+        typed_into(&mut page, &mut s, "通知元", "q7xk2mvp");
+        assert_eq!(s.catch_rules().unwrap()[0].app, "q7xk2mvp");
+    }
+
+    #[test]
+    fn a_person_is_added_and_deleted_but_you_stay() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::People, "担当者を追加");
+        assert_eq!(s.people().unwrap().len(), 2);
+        choose(&mut page, &mut s, "削除");
+        choose(&mut page, &mut s, "もう一度押すと削除");
+        assert_eq!(s.people().unwrap().len(), 1);
+        page.at = 0;
+        press(&mut page, &mut s, KeyCode::Enter);
+        assert!(page.open.is_some());
+        assert!(!page.lines.iter().any(|l| l.name == "削除"));
+    }
+
+    #[test]
+    fn a_bot_takes_its_instructions_from_its_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let id = s.main_ai_bot().unwrap().id;
+        let mut page = Manage::new(Page::Bots);
+        page.read(&mut s).unwrap();
+        press(&mut page, &mut s, KeyCode::Enter);
+        typed_into(&mut page, &mut s, "インストラクション", "q7xk2mvp");
+        assert_eq!(s.ai_bot(&id).unwrap().instructions, "q7xk2mvp");
     }
 
     #[test]
