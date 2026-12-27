@@ -1,6 +1,7 @@
 use malakt_core::bots::AiBot;
 use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
+use malakt_core::estimate::elapsed_label;
 use malakt_core::panes::{Action, PaneId};
 use malakt_core::reactions;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
@@ -22,6 +23,7 @@ use crate::bot::{Chat, State};
 use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
+use crate::filter::Field;
 use crate::history::History;
 use crate::link::{self, Link};
 use crate::manage::Manage;
@@ -800,6 +802,26 @@ fn noticed(
     rows
 }
 
+fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usize) {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(ink(MUTED));
+    let inner = block.inner(area).inner(Margin::new(1, 0));
+    frame.render_widget(block, area);
+    for (y, field) in Field::ALL.iter().enumerate() {
+        let line = row(inner, y as u16);
+        if line.height == 0 {
+            break;
+        }
+        if y == at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
+        }
+        let value = field.value(&list.query, &app.people);
+        let text = format!("{}  {value}", field.label());
+        put(frame, line, Line::raw(cut(&text, line.width as usize)));
+    }
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -846,6 +868,7 @@ fn tasks(
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
+        Typing::Filter(_) => Field::ALL.len() as u16 + 2,
         Typing::Choose(picking) => {
             let about = told(picking, area.width as usize).len();
             (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
@@ -880,12 +903,23 @@ fn tasks(
             ink(GOLD),
         ));
     }
-    if list.query.sort != view::Sort::default() {
-        let sort = format!("  {}", list.query.sort.label());
+    let filters = list.query.active_count() - usize::from(!list.query.q.trim().is_empty());
+    if filters > 0 {
+        let told = format!("  {} {filters}", say!("絞り込み"));
+        line.push(Span::styled(told, ink(GOLD)));
+    }
+    if list.query.sort != view::Sort::default() || list.query.descending {
+        let turned = match list.query.descending {
+            true => format!(" ({})", say!("逆順")),
+            false => String::new(),
+        };
+        let sort = format!("  {}{turned}", list.query.sort.label());
         line.push(Span::styled(sort, ink(MUTED)));
     }
     put(frame, head, Line::from(line));
-    if list.typing != Typing::None {
+    if let Typing::Filter(filtering) = &list.typing {
+        filters_of(app, frame, bottom, list, filtering.at);
+    } else if list.typing != Typing::None {
         let hint = match list.typing {
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
@@ -942,6 +976,41 @@ fn tasks(
         Entry::Folder { .. } => 0,
     });
     let who_width = whos.max().unwrap_or(0);
+    let now = malakt_core::now_ms();
+    let timing = view::Timing {
+        workspaces: &app.workspaces,
+        standard: app.time_standard,
+        now,
+    };
+    let me = app.me();
+    let timed = [Column::Updated, Column::Estimate, Column::Elapsed];
+    let timed: Vec<Column> = timed.into_iter().filter(|c| roomy && shown(*c)).collect();
+    let value = |task: &Task, column| match column {
+        Column::Updated => (view::format_relative(task.updated_at, now), MUTED),
+        Column::Estimate => {
+            let estimate = task.estimate.map(|e| format!("⏳{}", e.label()));
+            (estimate.unwrap_or_default(), MUTED)
+        }
+        _ => match timing.span(task, me.as_deref()) {
+            Some(span) => {
+                let over = malakt_core::timing::over_estimate(task, Some(span));
+                let color = if over { RED } else { MUTED };
+                (format!("⌛{}", elapsed_label(span.ms())), color)
+            }
+            None => (String::new(), MUTED),
+        },
+    };
+    let timed: Vec<(Column, usize)> = timed
+        .into_iter()
+        .map(|column| {
+            let widths = list.rows.iter().map(|row| match row {
+                Entry::Task { task, .. } => value(task, column).0.width(),
+                Entry::Folder { .. } => 0,
+            });
+            (column, widths.max().unwrap_or(0))
+        })
+        .filter(|(_, width)| *width > 0)
+        .collect();
     let skip = (list.at() + 2).saturating_sub(body.height as usize);
     for (y, (ix, entry)) in list.rows.iter().enumerate().skip(skip).enumerate() {
         let area = row(body, y as u16 + 1);
@@ -975,6 +1044,12 @@ fn tasks(
         let due = dated(task);
         let pad = Span::raw(" ".repeat(if roomy { due_width - due.width() } else { 0 }));
         let mut right = vec![pad, due, Span::raw(" ")];
+        for (column, width) in &timed {
+            let (text, color) = value(task, *column);
+            let gap = " ".repeat(width - text.width() + 1);
+            let at = right.len() - 1;
+            right.insert(at, Span::styled(format!("{gap}{text}"), ink(color)));
+        }
         if roomy && who_width > 0 {
             let who = who(task);
             let gap = " ".repeat(who_width - who.width() + 2);
@@ -993,7 +1068,12 @@ fn tasks(
             right.insert(0, Span::styled(format!("{word}{gap}"), ink(color)));
         }
         let right = Line::from(right);
-        let side = (right.width() as u16).min(area.width / 2);
+        let most = if timed.is_empty() {
+            area.width / 2
+        } else {
+            area.width * 2 / 3
+        };
+        let side = (right.width() as u16).min(most);
         let [left, _, end] = Split::horizontal([
             Constraint::Fill(1),
             Constraint::Length(1),
@@ -1006,6 +1086,18 @@ fn tasks(
         };
         let room = (left.width as usize).saturating_sub(3 + depth * 2 + count.width());
         let title = cut(&task.title, room);
+        let said = match (&task.comments.last, roomy && shown(Column::LastComment)) {
+            (Some(last), true) => {
+                let when = view::format_relative(last.created_at, now);
+                let text = format!("  {}  {when}", view::one_line(&last.body));
+                let left_over = room.saturating_sub(title.width());
+                match left_over >= 8 {
+                    true => cut(&text, left_over),
+                    false => String::new(),
+                }
+            }
+            _ => String::new(),
+        };
         let style = if task.status.is_open() {
             ink(INK)
         } else {
@@ -1019,6 +1111,7 @@ fn tasks(
                 status_mark(task.status),
                 Span::styled(format!(" {title}"), style),
                 Span::styled(count, ink(MUTED)),
+                Span::styled(said, ink(MUTED)),
             ]),
         );
         put(frame, end, right);
@@ -1796,6 +1889,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         ]
     } else {
         match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Filter(_)) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("変更")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Choose(_)) => vec![
                 ("↑↓", say!("選ぶ")),
                 ("Enter", say!("決定")),
@@ -1867,6 +1965,8 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("u", say!("元に戻す")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
+                ("R", say!("逆順")),
+                ("f", say!("絞り込み")),
             ],
             Some(Pane::Bot { react: Some(_), .. }) => vec![
                 ("↑↓", say!("選ぶ")),
@@ -2291,6 +2391,36 @@ mod tests {
             assert!(text.contains("未完了7"));
             assert_eq!(text.contains("v8rk3t"), !hidden);
             assert_eq!(text.contains("2020"), !hidden);
+        }
+    }
+
+    #[test]
+    fn a_list_shows_the_estimate_and_the_last_comment_when_the_app_does() {
+        let (_dir, mut app) = open_app();
+        app.sidebar = false;
+        let mut draft = malakt_core::TaskDraft::titled("q7xk2m");
+        draft.estimate = malakt_core::estimate::parse("3h");
+        let task = app.store.create_task(None, &draft).unwrap();
+        app.store.add_comment(&task.id, None, "v8rk3t").unwrap();
+        let mut list = TaskList::of(crate::app::Place::All);
+        list.rows = vec![Entry::Task {
+            task: app.store.listed_tasks(malakt_core::Scope::All).unwrap()[0].clone(),
+            depth: 0,
+        }];
+        for shown in [false, true] {
+            app.columns = match shown {
+                true => vec![Column::Estimate, Column::LastComment],
+                false => Vec::new(),
+            };
+            let backend = ratatui::backend::TestBackend::new(90, 6);
+            let mut screen = ratatui::Terminal::new(backend).unwrap();
+            screen
+                .draw(|frame| drop(tasks(&app, frame, frame.area(), &list, true)))
+                .unwrap();
+            let cells = screen.backend().buffer().content();
+            let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+            assert_eq!(text.contains("v8rk3t"), shown);
+            assert_eq!(text.contains('⏳'), shown);
         }
     }
 
