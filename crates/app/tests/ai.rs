@@ -15946,7 +15946,9 @@ fn reveal_whole(
             let area = window.find(scroller).bounds();
             seen = window.try_find(id.clone()).is_some_and(|e| {
                 let at = e.bounds();
-                e.visible() && area.contains(&at.origin) && area.contains(&at.bottom_right())
+                e.visible()
+                    && area.contains(&at.origin)
+                    && area.contains(&gpui_kit::point(at.right(), at.bottom() + px(120.)))
             });
         });
         if seen {

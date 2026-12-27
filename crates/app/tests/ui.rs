@@ -14127,7 +14127,7 @@ fn reveal_composer_here(cx: &mut TestAppContext, here: &TaskHere) {
         ]
         .into_iter()
         .find(|id| window.try_find(*id).is_some_and(|found| found.visible()))
-        .unwrap_or("detail-scroll");
+        .unwrap_or("detail-panel");
         window.scroll(over, delta, cx);
     });
 }
