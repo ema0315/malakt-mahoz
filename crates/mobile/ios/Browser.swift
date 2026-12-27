@@ -45,6 +45,14 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
 
 @MainActor var deviceStyle: UIUserInterfaceStyle { UIScreen.main.traitCollection.userInterfaceStyle }
 
+enum Passkeys {
+    static let allowed = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) }.map(granted) ?? false
+
+    static func granted(_ profile: Data) -> Bool {
+        profile.range(of: Data("<key>com.apple.developer.web-browser.public-key-credential</key>".utf8)) != nil
+    }
+}
+
 @MainActor final class Browsing: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var page: URL?
     @Published private(set) var title = ""
@@ -71,6 +79,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
     lazy var web: WKWebView = {
         let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         built = true
+        hidePasskeys(made.configuration.userContentController)
         made.configuration.userContentController.add(Ears(self), name: "ipc")
         made.navigationDelegate = self
         made.allowsBackForwardNavigationGestures = true
@@ -87,6 +96,11 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
         ]
         return made
     }()
+
+    private func hidePasskeys(_ scripts: WKUserContentController) {
+        guard !Passkeys.allowed else { return }
+        scripts.addUserScript(WKUserScript(source: "delete window.PublicKeyCredential", injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
 
     @objc private func followDevice() { web.overrideUserInterfaceStyle = deviceStyle }
 
@@ -187,6 +201,7 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
         let whole = "window.ipc = window.ipc || { postMessage: (said) => window.webkit.messageHandlers.ipc.postMessage(said) };\n" + script
         let scripts = web.configuration.userContentController
         scripts.removeAllUserScripts()
+        hidePasskeys(scripts)
         scripts.addUserScript(WKUserScript(source: whole, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.evaluateJavaScript(whole) { _, _ in }
     }

@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
+    <queries>
+        <intent><action android:name="android.service.credentials.CredentialProviderService" /></intent>
+    </queries>
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application android:label="Malakt Mahoz" android:icon="@drawable/icon" android:theme="@style/Malakt" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
         <provider android:name=".Files" android:authorities="app.malakt.mobile.files" android:exported="false" android:grantUriPermissions="true" />

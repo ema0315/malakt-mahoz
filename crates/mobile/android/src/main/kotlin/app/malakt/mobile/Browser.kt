@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.print.PrintAttributes
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.URL
@@ -49,6 +51,9 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 val HEARS by lazy { listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT).all(WebViewFeature::isFeatureSupported) }
+
+fun passkeys(context: Context) = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION) &&
+    context.packageManager.queryIntentServices(Intent("android.service.credentials.CredentialProviderService"), PackageManager.ResolveInfoFlags.of(0)).isNotEmpty()
 
 private const val SEARCH = "https://www.google.com/search?q="
 
@@ -78,7 +83,7 @@ fun WebView.readToneAgain() {
 
 fun browsing(context: Context, window: Window) = checkNotNull(window.terminal.web).wake(context)
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
 class Browsing(app: Context) {
     private val app = app
     private val context = MutableContextWrapper(app)
@@ -122,6 +127,8 @@ class Browsing(app: Context) {
         settings.loadWithOverviewMode = true
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
+        if (passkeys(app)) WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
+        else if (HEARS) WebViewCompat.addDocumentStartJavaScript(this, "delete window.PublicKeyCredential", setOf("*"))
         if (HEARS) WebViewCompat.addWebMessageListener(this, "ipc", setOf("*")) { _, message, from, top, _ ->
             val site = webURL(from.toString())?.host?.lowercase()
             if (top && site != null && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { heard(site, it) }
