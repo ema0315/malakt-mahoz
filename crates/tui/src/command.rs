@@ -74,13 +74,7 @@ pub fn show(db: &Path, id: &str) -> Result<String, String> {
     let task = store.task(id).map_err(text)?;
     let mut blocks = vec![line(&task), task.description.clone()];
     let subtasks = store.subtasks(id).map_err(text)?;
-    blocks.push(
-        subtasks
-            .iter()
-            .map(|t| line(t))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    blocks.push(subtasks.iter().map(line).collect::<Vec<_>>().join("\n"));
     for comment in store.comments(id).map_err(text)? {
         let at = view::format_datetime(comment.created_at);
         blocks.push(format!("{at}\n{}", comment.body));
