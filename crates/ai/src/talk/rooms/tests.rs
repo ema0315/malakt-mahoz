@@ -908,6 +908,26 @@ fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
 }
 
 #[test]
+fn a_call_that_widens_what_runs_alone_is_asked_even_after_always() {
+    let (rooms, mock, _) = rooms();
+    let widen = || reply("", &[("set_auto_rules", json!({"level": "auto"}))]);
+    mock.answers(FIRST, widen());
+    say(&rooms, FIRST);
+    let first = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    rooms.decide(CHAT, first.id, Decision::Always).unwrap();
+    mock.answers(FIRST, widen());
+    let second = until(&rooms, |state| {
+        state.ask.as_ref().is_some_and(|ask| ask.id != first.id)
+    });
+    rooms
+        .decide(CHAT, second.ask.unwrap().id, Decision::Deny)
+        .unwrap();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    assert_eq!(mock.with(|world| world.ran.len()), 1);
+}
+
+#[test]
 fn what_was_said_and_done_is_saved_while_the_answer_goes_on() {
     let (rooms, mock, store) = rooms();
     say(&rooms, FIRST);

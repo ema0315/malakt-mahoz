@@ -1162,6 +1162,7 @@ impl Rooms {
         chat: &str,
         by: &str,
         (tool, text, pc): (&str, &str, Option<&str>),
+        once: bool,
         going: &dyn Fn() -> bool,
     ) -> bool {
         let question = drive::Question {
@@ -1170,6 +1171,7 @@ impl Rooms {
             tool,
             text,
             pc,
+            once,
         };
         self.0.asked(&question, &|_| going())
     }

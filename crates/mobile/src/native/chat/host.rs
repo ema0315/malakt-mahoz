@@ -185,10 +185,15 @@ pub(super) fn asks_on(chat: &str, asker: &str) {
     }
 }
 
-pub(super) fn confirm(chat: &str, turn: &Turn, asked: (&str, &str, Option<&str>)) -> Option<bool> {
+pub(super) fn confirm(
+    chat: &str,
+    turn: &Turn,
+    asked: (&str, &str, Option<&str>),
+    once: bool,
+) -> Option<bool> {
     let desk = live(chat)?;
     let going = || turn.going();
-    Some(desk.rooms.confirm(chat, &turn.chat, asked, &going))
+    Some(desk.rooms.confirm(chat, &turn.chat, asked, once, &going))
 }
 
 pub(super) fn decide(chat: &str, ask: u64, answer: work::Answer) -> Option<Result<()>> {

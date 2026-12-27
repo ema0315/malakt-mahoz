@@ -118,6 +118,15 @@ const WRAPPERS: [&str; 20] = [
 const ODD_QUOTES: [char; 8] = ['‘', '’', '‚', '‛', '“', '”', '„', '＇'];
 
 fn split(line: &str) -> Split {
+    let mut split = split_as_written(line);
+    if line.contains('`') {
+        let joined = split_as_written(&line.replace('`', ""));
+        split.parts.extend(joined.parts);
+    }
+    split
+}
+
+fn split_as_written(line: &str) -> Split {
     let mut split = Split::default();
     let mut words: Vec<String> = Vec::new();
     let mut word: Option<String> = None;
@@ -314,10 +323,17 @@ impl Autonomy {
     }
 
     fn matched(&self, words: &[String], may_auto: bool) -> Option<Level> {
+        let unescaped: Vec<String> = words.iter().map(|w| w.replace(['\\', '^'], "")).collect();
         self.commands
             .iter()
             .filter(|c| may_auto || c.level != Level::Auto)
-            .filter_map(|c| covers(&c.prefix, c.level, words).map(|len| (len, c.level)))
+            .filter_map(|c| {
+                let as_written = covers(&c.prefix, c.level, words);
+                let escaped = (c.level != Level::Auto)
+                    .then(|| covers(&c.prefix, c.level, &unescaped))
+                    .flatten();
+                as_written.max(escaped).map(|len| (len, c.level))
+            })
             .max_by_key(|&(len, level)| (len, level != Level::Auto, level == Level::Deny))
             .map(|(_, level)| level)
     }
@@ -456,6 +472,17 @@ mod tests {
         assert_eq!(shell(&closed, "q7x"), Some(Auto));
         assert_eq!(shell(&closed, "q7x; p3m"), Some(Deny));
         assert_eq!(shell(&closed, "q7x > a"), Some(Deny));
+    }
+
+    #[test]
+    fn an_escaped_name_is_still_held_back_but_not_run_alone() {
+        let r = rules(&[("run_shell", Auto)], &[("q7x", Deny), ("p3m k2", Ask)]);
+        for command in ["q7\\x", "q^7x", "q7`x"] {
+            assert_eq!(shell(&r, command), Some(Deny), "{command}");
+        }
+        assert_eq!(shell(&r, "p3m k\\2"), Some(Ask));
+        let auto = rules(&[], &[("q7x", Auto)]);
+        assert_eq!(shell(&auto, "q7\\x"), None);
     }
 
     #[test]
