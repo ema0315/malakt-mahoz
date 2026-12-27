@@ -240,10 +240,11 @@ fn undescribe(schema: &mut Value) {
 fn delegate() -> ToolDef {
     ToolDef {
         name: DELEGATE.into(),
-        description: "For a job that needs tool calls in 3 or more rounds (reading many items, reports, multi-step changes), hand it to your own tool worker instead of calling the tools yourself; for 1-2 calls of your own tools, call them directly. Also use it for anything your own tools do not cover: the worker has every tool of the app (screen, settings, artifacts, terminal, shell, browser, GitHub, Slack, schedules, skills, other bots). This is not another bot. The worker gets the user's latest message verbatim but not this chat or your persona. Returns terse facts: answer the user from them in your own voice. If it replies `question:`, answer it or ask the user, then delegate again.".into(),
+        description: "For a job that needs tool calls in 3 or more rounds, hand it to your own tool worker instead of calling the tools yourself; for 1-2 calls of your own tools, call them directly. Also use it for anything your own tools do not cover: the worker has every tool of the app (screen, settings, artifacts, terminal, shell, browser, GitHub, Slack, schedules, skills, other bots). The worker gets the user's latest message verbatim but not this chat or your persona. Returns terse facts: answer the user from them. If it replies `question:`, answer it or ask the user, then delegate again.".into(),
         schema: json!({
             "type": "object",
             "properties": {
+                "title": {"type": "string", "description": "On-screen job label in the user's language, ending in 中."},
                 "context": {"type": "string", "description": "1-3 short English lines of what the message alone does not say: what it refers to, ids, earlier decisions, known URLs and paths. Pass the job on without adding checks the user did not ask for. Keep Japanese names verbatim."},
                 "tools": {"type": "array", "items": {"type": "string"}, "description": "Names of the tools the job needs."}
             },

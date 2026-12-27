@@ -78,7 +78,11 @@ impl Talk {
                 Step::Notice(_) | Step::Failed(_) | Step::Tool { .. } | Step::Choices(_) => {
                     after_words.set(false)
                 }
-                Step::Sending | Step::Writing(_) | Step::Used(_) | Step::Context { .. } => {}
+                Step::Sending
+                | Step::Writing(_)
+                | Step::Used(_)
+                | Step::Context { .. }
+                | Step::Title(_) => {}
             }
             tell(step);
         };
@@ -230,7 +234,9 @@ impl Talk {
                         output
                     })
                 } else if call.name == toolbox::DELEGATE {
+                    tell(Step::Title(job_title(&call.args)));
                     let worked = self.delegate(&call.args, ask, line, tools, tell);
+                    tell(Step::Title(None));
                     heard.extend(worked.heard);
                     worked.output.map_err(Fault::Failed)
                 } else if lone == Some(at) {
@@ -306,6 +312,11 @@ impl Talk {
             is_error,
         });
     }
+}
+
+fn job_title(args: &Value) -> Option<String> {
+    let title = args["title"].as_str()?.trim();
+    (!title.is_empty()).then(|| crate::tools::head_line(title))
 }
 
 fn is_shown(call: &ToolCall) -> bool {

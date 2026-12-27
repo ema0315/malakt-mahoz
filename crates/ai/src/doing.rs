@@ -80,6 +80,14 @@ pub fn line(
     }
 }
 
+pub fn titled(title: Option<&str>, doing: String) -> String {
+    match title {
+        None => doing,
+        Some(title) if doing == label(Kind::Think, None) => title.to_owned(),
+        Some(title) => format!("{title} · {doing}"),
+    }
+}
+
 pub fn of_items(items: &[Value], writing: bool) -> String {
     let running = items
         .iter()
@@ -181,6 +189,14 @@ mod tests {
         assert_eq!(calls.now(), Some("考え中"));
         calls.wrote();
         assert_eq!(calls.now(), None);
+    }
+
+    #[test]
+    fn a_job_title_stands_alone_while_thinking_and_leads_the_step() {
+        let title = Some("q7xk2mvp");
+        assert_eq!(titled(title, "考え中".into()), "q7xk2mvp");
+        assert_eq!(titled(title, "検索中".into()), "q7xk2mvp · 検索中");
+        assert_eq!(titled(None, "検索中".into()), "検索中");
     }
 
     #[test]

@@ -1808,7 +1808,10 @@ fn talk(
                     Span::styled(
                         format!(
                             " {} {}",
-                            malakt_ai::doing::of_items(chat.items(), !chat.writing.is_empty()),
+                            malakt_ai::doing::titled(
+                                chat.title.as_deref(),
+                                malakt_ai::doing::of_items(chat.items(), !chat.writing.is_empty())
+                            ),
                             past.unwrap_or_default()
                         ),
                         ink(BLUE),

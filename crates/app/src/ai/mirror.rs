@@ -397,7 +397,7 @@ enum ChatGptShown {
     SigningOut,
 }
 
-const TEXT_FIELDS: [&str; 3] = ["streaming", "cli_doing", "shell"];
+const TEXT_FIELDS: [&str; 4] = ["streaming", "cli_doing", "job_title", "shell"];
 
 const GROWING_FIELDS: [&str; 1] = ["streaming"];
 
@@ -426,6 +426,7 @@ macro_rules! plain_fields {
             lack_noticed,
             busy,
             cli_doing,
+            job_title,
             cwd,
             history,
             own_command,
@@ -1099,7 +1100,7 @@ pub(crate) fn share(session: &Entity<Session>, key: String, cx: &mut App) {
     ipc::share(key.clone(), session, cx);
     cx.subscribe(session, move |session, _: &TextChanged, cx| {
         ipc::mark_fields(&key, &GROWING_FIELDS, cx);
-        ipc::mark_fields(&key, &["cli_doing"], cx);
+        ipc::mark_fields(&key, &["cli_doing", "job_title"], cx);
         send_new_shell(&key, &session, cx);
     })
     .detach();

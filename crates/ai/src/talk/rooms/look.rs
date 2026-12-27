@@ -14,6 +14,7 @@ pub struct Look {
     pub since: Option<i64>,
     pub awaiting: bool,
     pub writing: String,
+    pub title: Option<String>,
     pub ask: Option<Asks>,
     pub scene: Option<Scene>,
 }
@@ -133,6 +134,7 @@ impl Rooms {
             since: since(room),
             awaiting: room.run.as_ref().is_some_and(|run| run.awaiting),
             writing: room.writing.clone(),
+            title: room.title.clone(),
             ask,
             scene,
         })
