@@ -7,15 +7,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use malakt_core::access::{self, Denied};
 use malakt_core::Store;
 use serde_json::{json, Value};
 
 use crate::mcp::Server;
 
 pub use malakt_core::mcp_config::{
-    config, save, Config, PortMode, DEFAULT_PORT, MODE_KEY, PORT_KEY,
+    config, local_host, save, Config, PortMode, DEFAULT_PORT, HOST_KEY, MODE_KEY, PORT_KEY,
+    USUAL_HOST,
 };
 pub const PATH: &str = "/mcp";
+pub const HOOK_PATH: &str = "/webhook/";
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_SESSIONS: usize = 64;
@@ -30,6 +33,7 @@ pub fn claude_add_command(port: u16, key: &str) -> String {
 }
 
 pub struct Http {
+    host: String,
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     accept: Option<std::thread::JoinHandle<()>>,
@@ -37,12 +41,18 @@ pub struct Http {
 
 impl Http {
     pub fn start(db: PathBuf, port: u16) -> std::io::Result<Http> {
-        let listener = TcpListener::bind(("127.0.0.1", port))?;
+        Self::start_at(db, USUAL_HOST, port)
+    }
+
+    pub fn start_at(db: PathBuf, host: &str, port: u16) -> std::io::Result<Http> {
+        let bound = if local_host(host) { "127.0.0.1" } else { host };
+        let listener = TcpListener::bind((bound, port))?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Shared {
             stop: stop.clone(),
             db,
+            host: host.to_owned(),
             port: addr.port(),
             sessions: Mutex::new(Sessions::default()),
         });
@@ -66,6 +76,7 @@ impl Http {
                 }
             })?;
         Ok(Http {
+            host: host.to_owned(),
             addr,
             stop,
             accept: Some(accept),
@@ -80,7 +91,11 @@ impl Http {
 impl Drop for Http {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if TcpStream::connect_timeout(&self.addr, Duration::from_millis(500)).is_ok() {
+        let mut reach = self.addr;
+        if reach.ip().is_unspecified() {
+            reach.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        }
+        if TcpStream::connect_timeout(&reach, Duration::from_millis(500)).is_ok() {
             if let Some(accept) = self.accept.take() {
                 let _ = accept.join();
             }
@@ -108,21 +123,29 @@ impl Slot {
 
     pub fn open(&self, db: &Path, config: &Config) -> Result<u16, OpenError> {
         let _one = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        let host = self
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|h| h.host.clone());
         if let Some(now) = self.port() {
-            if now == config.port || config.mode == PortMode::Auto {
+            if host.as_deref() == Some(config.host.as_str())
+                && (now == config.port || config.mode == PortMode::Auto)
+            {
                 return Ok(now);
             }
         }
         let before = self.put(None);
-        let before_port = before.as_ref().map(Http::port);
+        let before_at = before.as_ref().map(|h| (h.host.clone(), h.port()));
         drop(before);
         let opened = match config.mode {
-            PortMode::Fixed => open_on(db, config.port, true),
+            PortMode::Fixed => open_on(db, &config.host, config.port, true),
             PortMode::Auto => {
                 let mut first = None;
                 let mut found = None;
                 for port in auto_ports(config.port) {
-                    match open_on(db, port, false) {
+                    match open_on(db, &config.host, port, false) {
                         Ok(http) => {
                             found = Some(http);
                             break;
@@ -142,8 +165,8 @@ impl Slot {
                 Ok(port)
             }
             Err(error) => {
-                if let Some(before) = before_port {
-                    self.put(Http::start(db.to_owned(), before).ok());
+                if let Some((host, port)) = before_at {
+                    self.put(Http::start_at(db.to_owned(), &host, port).ok());
                 }
                 Err(error)
             }
@@ -208,8 +231,8 @@ fn answered_by_us(port: u16) -> bool {
     head.contains(&format!("\r\nserver: {}\r\n", crate::mcp::NAME))
 }
 
-fn open_on(db: &Path, port: u16, ask: bool) -> Result<Http, OpenError> {
-    Http::start(db.to_owned(), port).map_err(|error| match error.kind() {
+fn open_on(db: &Path, host: &str, port: u16, ask: bool) -> Result<Http, OpenError> {
+    Http::start_at(db.to_owned(), host, port).map_err(|error| match error.kind() {
         std::io::ErrorKind::AddrInUse => OpenError::Busy {
             port,
             ours: ask && answered_by_us(port),
@@ -230,6 +253,7 @@ type Opener = Box<dyn FnOnce() -> malakt_core::Result<Store> + Send>;
 struct Shared {
     stop: Arc<AtomicBool>,
     db: PathBuf,
+    host: String,
     port: u16,
     sessions: Mutex<Sessions>,
 }
@@ -271,10 +295,13 @@ impl Shared {
     }
 
     fn respond(&self, request: &Request) -> Response {
+        let (path, query) = request.path.split_once('?').unwrap_or((&request.path, ""));
+        if let Some(id) = path.strip_prefix(HOOK_PATH) {
+            return self.hook(request, id, query);
+        }
         if let Some(refused) = self.check_origin(request) {
             return refused;
         }
-        let path = request.path.split('?').next().unwrap_or_default();
         if path != PATH {
             return Response::text(404, "Not Found", say!("MCP は {PATH} です。", PATH));
         }
@@ -301,13 +328,24 @@ impl Shared {
     fn check_origin(&self, request: &Request) -> Option<Response> {
         let local = |text: &str, scheme: &str| {
             let port = self.port;
-            [
-                format!("{scheme}127.0.0.1:{port}"),
-                format!("{scheme}localhost:{port}"),
-                format!("{scheme}[::1]:{port}"),
-            ]
-            .iter()
-            .any(|ok| ok.eq_ignore_ascii_case(text))
+            let open = !local_host(&self.host);
+            let anywhere = open
+                && self
+                    .host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_unspecified());
+            anywhere && text.starts_with(scheme)
+                || [
+                    format!("{scheme}127.0.0.1:{port}"),
+                    format!("{scheme}localhost:{port}"),
+                    format!("{scheme}[::1]:{port}"),
+                    format!(
+                        "{scheme}{}:{port}",
+                        if open { &self.host } else { USUAL_HOST }
+                    ),
+                ]
+                .iter()
+                .any(|ok| ok.eq_ignore_ascii_case(text))
         };
         match request.header("host") {
             Some(host) if local(host, "") => {}
@@ -330,6 +368,34 @@ impl Shared {
         }
     }
 
+    fn hook(&self, request: &Request, id: &str, query: &str) -> Response {
+        if request.method != "POST" {
+            return Response::text(
+                405,
+                "Method Not Allowed",
+                say!("POST で送ってください。").into(),
+            )
+            .with_header("Allow", "POST");
+        }
+        let key = bearer(request).or_else(|| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("key="))
+                .map(str::to_owned)
+        });
+        let body = String::from_utf8_lossy(&request.body);
+        match receive(&self.db, key.as_deref(), id, &body) {
+            Ok(Ok(true)) => Response::empty(202, "Accepted"),
+            Ok(Ok(false)) => Response::text(
+                409,
+                "Conflict",
+                say!("このルーティンは Webhook を受け付けていません。").into(),
+            ),
+            Ok(Err((status, reason, why))) => Response::text(status, reason, why),
+            Err(error) => Response::text(404, "Not Found", error.to_string()),
+        }
+    }
+
     fn post(&self, request: &Request, session: Option<String>) -> Response {
         let body: Value = match serde_json::from_slice(&request.body) {
             Ok(body) => body,
@@ -342,15 +408,10 @@ impl Shared {
                 )
             }
         };
-        let key = request
-            .header("authorization")
-            .and_then(|auth| {
-                let (scheme, token) = auth.trim().split_once(' ')?;
-                scheme
-                    .eq_ignore_ascii_case("bearer")
-                    .then(|| token.trim().to_owned())
-            })
-            .filter(|key| !key.is_empty());
+        let key = bearer(request);
+        if !local_host(&self.host) && !known_key(&self.db, key.as_deref()) {
+            return Response::text(401, "Unauthorized", say!("アクセスキーが必要です。").into());
+        }
         let (messages, batch) = match body {
             Value::Array(messages) => (messages, true),
             message => (vec![message], false),
@@ -395,6 +456,57 @@ impl Shared {
             Some(id) => response.with_header("Mcp-Session-Id", &id),
             None => response,
         }
+    }
+}
+
+fn bearer(request: &Request) -> Option<String> {
+    request
+        .header("authorization")
+        .and_then(|auth| {
+            let (scheme, token) = auth.trim().split_once(' ')?;
+            scheme
+                .eq_ignore_ascii_case("bearer")
+                .then(|| token.trim().to_owned())
+        })
+        .filter(|key| !key.is_empty())
+}
+
+fn known_key(db: &Path, key: Option<&str>) -> bool {
+    let (Some(key), Ok(mut store)) = (key, Store::open(db)) else {
+        return false;
+    };
+    access::check(&mut store, Some(key), now_secs())
+        .is_ok_and(|told| !matches!(told, Err(Denied::BadKey)))
+}
+
+fn now_secs() -> i64 {
+    malakt_core::now_ms() / 1000
+}
+
+type Refusal = (u16, &'static str, String);
+
+fn receive(
+    db: &Path,
+    key: Option<&str>,
+    id: &str,
+    body: &str,
+) -> malakt_core::Result<Result<bool, Refusal>> {
+    let mut store = Store::open(db)?;
+    let Some(key) = key.filter(|k| !k.is_empty()) else {
+        return Ok(Err((
+            401,
+            "Unauthorized",
+            say!("アクセスキーが必要です。").into(),
+        )));
+    };
+    match access::check(&mut store, Some(key), now_secs())? {
+        Err(denied) => Ok(Err((401, "Unauthorized", denied.to_string()))),
+        Ok(grant) if grant.read_only => Ok(Err((
+            403,
+            "Forbidden",
+            say!("読み取りのみのキーは使えません。").into(),
+        ))),
+        Ok(_) => store.receive_hook(id, body).map(Ok),
     }
 }
 

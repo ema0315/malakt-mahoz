@@ -45,6 +45,7 @@ pub struct Routine {
     #[serde(default)]
     pub branch: String,
     #[serde(default)]
+    pub hook: bool,
     pub watch: String,
     pub enabled: bool,
     pub next_at: String,
@@ -61,6 +62,7 @@ pub struct RoutinePatch {
     pub prompt: Option<String>,
     pub repo: Option<String>,
     pub branch: Option<String>,
+    pub hook: Option<bool>,
     pub watch: Option<String>,
     pub enabled: Option<bool>,
 }
@@ -80,7 +82,7 @@ struct Round {
 }
 
 const COLUMNS: &str = "id, workspace_id, bot_id, name, rule, prompt, enabled, next_at, \
-                       position, created_at, updated_at, repo, branch, watch";
+                       position, created_at, updated_at, repo, branch, hook, watch";
 
 fn from_row(r: &Row) -> rusqlite::Result<Routine> {
     let rule: String = r.get(4)?;
@@ -100,20 +102,21 @@ fn from_row(r: &Row) -> rusqlite::Result<Routine> {
         updated_at: r.get(10)?,
         repo: r.get(11)?,
         branch: r.get(12)?,
-        watch: r.get(13)?,
+        hook: r.get(13)?,
+        watch: r.get(14)?,
     })
 }
 
 pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO bot_routines({COLUMNS}) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
          ON CONFLICT(id) DO UPDATE SET workspace_id = excluded.workspace_id, \
          bot_id = excluded.bot_id, name = excluded.name, rule = excluded.rule, \
          prompt = excluded.prompt, enabled = excluded.enabled, next_at = excluded.next_at, \
          position = excluded.position, created_at = excluded.created_at, \
          updated_at = excluded.updated_at, repo = excluded.repo, branch = excluded.branch, \
-         watch = excluded.watch"
+         hook = excluded.hook, watch = excluded.watch"
     ))?
     .execute(params![
         r.id,
@@ -129,6 +132,7 @@ pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
         r.updated_at,
         r.repo,
         r.branch,
+        r.hook,
         r.watch
     ])?;
     Ok(())
@@ -220,8 +224,14 @@ impl Routine {
         !self.repo.is_empty() || !self.watch.is_empty()
     }
 
+    pub fn timed(&self) -> bool {
+        !self.hook && !self.watches()
+    }
+
     pub fn trigger_label(&self) -> String {
-        if !self.watch.is_empty() {
+        if self.hook {
+            "Webhook".to_owned()
+        } else if !self.watch.is_empty() {
             say!("{watch} の変化", watch = self.watch)
         } else if self.watches() {
             say!(
@@ -342,6 +352,7 @@ impl Store {
             prompt: String::new(),
             repo: String::new(),
             branch: String::new(),
+            hook: false,
             watch: String::new(),
             enabled: true,
             next_at,
@@ -371,6 +382,9 @@ impl Store {
         if let Some(enabled) = patch.enabled {
             r.enabled = enabled;
         }
+        if let Some(hook) = patch.hook {
+            r.hook = hook;
+        }
         if let Some(repo) = &patch.repo {
             r.repo = clean_repo(repo)?;
         }
@@ -382,14 +396,19 @@ impl Store {
             r.watch = clean_watch(watch)?;
         }
         if patch.watch.is_some() && !r.watch.is_empty() {
+            r.hook = false;
             r.repo.clear();
             r.branch.clear();
         } else if patch.repo.is_some() && !r.repo.is_empty() {
             r.watch.clear();
         }
+        if patch.hook == Some(true) {
+            r.watch.clear();
+        }
         let moved = r.watched() != before.watched();
         let resumed = r.enabled && !before.enabled;
-        if r.rule != before.rule || resumed || (moved && !r.watches()) {
+        let back = before.hook && !r.hook;
+        if r.rule != before.rule || resumed || back || (moved && !r.watches()) {
             r.next_at = next_at(&r.rule, now)?;
         }
         if r == before {
@@ -411,7 +430,7 @@ impl Store {
             .conn
             .prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM bot_routines \
-                 WHERE enabled = 1 AND (repo != '' OR watch != '') AND prompt != '' \
+                 WHERE enabled = 1 AND hook = 0 AND (repo != '' OR watch != '') AND prompt != '' \
                  ORDER BY position, id"
             ))?
             .query_map([], from_row)?
@@ -480,6 +499,12 @@ impl Store {
                 name = r.name
             )));
         }
+        self.forget_taken_hook(id)?;
+        self.queue_routine(id)?;
+        Ok(r)
+    }
+
+    fn queue_routine(&mut self, id: &str) -> Result<()> {
         self.undo_mark()?;
         let queued = self.conn.execute(
             "INSERT OR REPLACE INTO routine_now(routine_id, created_at) VALUES (?1, ?2)",
@@ -487,14 +512,46 @@ impl Store {
         );
         self.undo_skip()?;
         queued?;
-        Ok(r)
+        Ok(())
+    }
+
+    fn forget_taken_hook(&mut self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM routine_hook WHERE routine_id = ?1 \
+             AND routine_id NOT IN (SELECT routine_id FROM routine_now)",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn receive_hook(&mut self, id: &str, body: &str) -> Result<bool> {
+        let r = self.routine(id)?;
+        if !r.hook || !r.enabled || r.prompt.is_empty() {
+            return Ok(false);
+        }
+        self.forget_taken_hook(id)?;
+        self.conn.execute(
+            "INSERT INTO routine_hook(routine_id, body) VALUES (?1, ?2) \
+             ON CONFLICT(routine_id) DO UPDATE SET body = body || char(10) || excluded.body",
+            params![id, body],
+        )?;
+        self.queue_routine(id)?;
+        Ok(true)
+    }
+
+    pub(crate) fn hooked_body(&self, r: &Routine) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT body FROM routine_hook WHERE routine_id = ?1")?
+            .query_row(params![r.id], |row| row.get(0))
+            .optional()?)
     }
 
     pub fn routine_due(&self, now: &str) -> Result<bool> {
         Ok(self
             .conn
             .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM bot_routines WHERE enabled = 1 AND repo = '' AND watch = '' AND next_at <= ?1) \
+                "SELECT EXISTS(SELECT 1 FROM bot_routines WHERE enabled = 1 AND repo = '' AND hook = 0 AND watch = '' AND next_at <= ?1) \
                  OR EXISTS(SELECT 1 FROM routine_now)",
             )?
             .query_row(params![now], |r| r.get(0))?)
@@ -523,7 +580,7 @@ impl Store {
         let due: Vec<Routine> = self
             .conn
             .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND repo = '' AND watch = '' AND next_at <= ?1 \
+                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND repo = '' AND hook = 0 AND watch = '' AND next_at <= ?1 \
                  ORDER BY next_at, id"
             ))?
             .query_map(params![now], from_row)?
@@ -795,6 +852,32 @@ mod tests {
         assert_eq!(moved.watch, "");
         assert!(!s.see_head(&r, "m2kx9pqa").unwrap());
         assert!(clean_watch("q7xk2mvp").is_err());
+    }
+
+    #[test]
+    fn a_webhook_routine_runs_when_something_arrives() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 08:00";
+        let r = s
+            .create_routine(Some(&ws), None, "h3nd8wzr", None, now)
+            .unwrap();
+        assert!(!s.receive_hook(&r.id, "w4n9zt").unwrap());
+        let patch = RoutinePatch {
+            hook: Some(true),
+            ..prompt("吾輩は猫である。")
+        };
+        let r = s.update_routine(&r.id, &patch, now).unwrap();
+        let later = "2026-12-30 09:00";
+        assert!(!s.routine_due(later).unwrap());
+        assert!(s.receive_hook(&r.id, "w4n9zt").unwrap());
+        assert!(s.receive_hook(&r.id, "h8mk45").unwrap());
+        assert_eq!(s.claim_routine(later).unwrap(), Some(r.clone()));
+        assert!(r.place(&s).unwrap().contains("w4n9zt\nh8mk45"));
+        assert!(s.receive_hook(&r.id, "m2kx9pqa").unwrap());
+        assert!(!r.place(&s).unwrap().contains("h8mk45"));
+        s.claim_routine(later).unwrap();
+        s.run_routine_now(&r.id).unwrap();
+        assert!(!r.place(&s).unwrap().contains("m2kx9pqa"));
     }
 
     #[test]

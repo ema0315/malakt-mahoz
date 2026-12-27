@@ -182,7 +182,7 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     );
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
-    if !r.watches() {
+    if r.timed() {
         fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     }
     let watches = crate::plugins::watches(ctx.s)?;
@@ -190,7 +190,7 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         .iter()
         .find(|(key, _)| *key == r.watch)
         .map(|(_, title)| title.clone());
-    if !watches.is_empty() || !r.watch.is_empty() {
+    if !r.hook && (!watches.is_empty() || !r.watch.is_empty()) {
         let shown = title.clone().unwrap_or_else(|| match r.watch.is_empty() {
             true => say!("なし").into(),
             false => r.watch.clone(),
@@ -206,7 +206,7 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         let items = std::iter::once(none).chain(choices).collect();
         fields.push(menu("watch", say!("プラグイン"), "puzzle", shown, items));
     }
-    if r.watch.is_empty() {
+    if !r.hook && r.watch.is_empty() {
         fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
         fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
     }
@@ -214,6 +214,19 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         Some(watch) => say!("{watch} の変化", watch),
         None => r.trigger_label(),
     };
+    fields.push(menu(
+        "hook",
+        "Webhook",
+        "plug",
+        if r.hook {
+            say!("有効")
+        } else {
+            say!("無効")
+        },
+        [(say!("有効"), true), (say!("無効"), false)]
+            .map(|(label, on)| item(label).checked(r.hook == on).act(put.act("hook", on)))
+            .to_vec(),
+    ));
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),

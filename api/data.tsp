@@ -894,6 +894,9 @@ op create_routine(
   @doc("プラグインの定期実行。list_plugins の watches の id。入れると、時刻でなく内容が変わったときに実行する。空文字で時刻に戻す")
   watch?: string,
 
+  @doc("true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する")
+  webhook?: boolean,
+
   @doc("false で止めておく。標準は true")
   enabled?: boolean,
 ): void;
@@ -909,6 +912,9 @@ op update_routine(
   repository?: string,
   branch?: string,
   watch?: string,
+
+  @doc("true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する")
+  webhook?: boolean,
   enabled?: boolean,
 ): void;
 

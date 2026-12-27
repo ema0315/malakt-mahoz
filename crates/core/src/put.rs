@@ -78,6 +78,7 @@ fn routine(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "prompt" => patch.prompt = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
         "repo" => patch.repo = Some(read(value)?),
+        "hook" => patch.hook = Some(read(value)?),
         "branch" => patch.branch = Some(read(value)?),
         "watch" => patch.watch = Some(read(value)?),
         _ => return Err(unknown()),

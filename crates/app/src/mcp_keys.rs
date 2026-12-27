@@ -166,14 +166,17 @@ impl MainView {
         };
         self.mcp_http_busy = true;
         cx.notify();
-        let opening = mcp_http::start(db, config, cx);
+        let opening = mcp_http::start(db, config.clone(), cx);
         cx.spawn(async move |this, cx| {
             let opened = opening.await;
             let _ = this.update(cx, |this, cx| {
                 this.mcp_http_busy = false;
                 match opened {
                     Ok(port) => {
-                        let saved = mcp_http::Config { port, ..config };
+                        let saved = mcp_http::Config {
+                            port,
+                            ..config.clone()
+                        };
                         if saved != this.mcp_http(cx) {
                             this.write(cx, |s| mcp_http::save(s, &saved));
                         }
@@ -473,6 +476,7 @@ impl MainView {
     ) {
         let text = match field {
             LimitField::Port => self.mcp_http(cx).port.to_string(),
+            LimitField::Host => self.mcp_http(cx).host,
         };
         self.inputs.key_limit.update(cx, |s, cx| {
             s.set_value(text, window, cx);
@@ -489,6 +493,18 @@ impl MainView {
         };
         let text = self.inputs.key_limit.read(cx).value().trim().to_owned();
         match field {
+            LimitField::Host => {
+                let host = if text.is_empty() {
+                    mcp_http::USUAL_HOST.to_owned()
+                } else {
+                    text
+                };
+                let next = mcp_http::Config {
+                    host,
+                    ..self.mcp_http(cx)
+                };
+                self.change_mcp_http(next, cx);
+            }
             LimitField::Port => {
                 let port = match text.parse::<u16>() {
                     Ok(port) if port > 0 => port,
@@ -1223,12 +1239,13 @@ impl MainView {
                     .min_w_0()
                     .gap_0p5()
                     .child(div().text_sm().child(say!("HTTP 接続")))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(say!("接続元: この PC（127.0.0.1）のみ")),
-                    ),
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(
+                        if mcp_http::local_host(&config.host) {
+                            say!("接続元: この PC（127.0.0.1）のみ")
+                        } else {
+                            say!("接続元: アクセスキーがある接続")
+                        },
+                    )),
             )
             .child(feel::gloss(match running {
                 Some(_) => button("mcp-http-stop")
@@ -1341,6 +1358,24 @@ impl MainView {
                 cx,
             ),
         };
+        let host_line = row()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(say!("ホスト")),
+            )
+            .child(self.limit_value(
+                "",
+                LimitField::Host,
+                "mcp-http-host",
+                config.host.clone(),
+                false,
+                cx,
+            ));
         let port_line = row()
             .gap_3()
             .flex_wrap()
@@ -1359,6 +1394,7 @@ impl MainView {
             .child(head)
             .child(status)
             .child(autostart_line)
+            .child(host_line)
             .child(port_line)
             .when_some(self.mcp_http_error.clone(), |d, error| {
                 d.child(
