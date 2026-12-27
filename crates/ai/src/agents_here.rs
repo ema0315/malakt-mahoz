@@ -42,7 +42,7 @@ const DATA: &str = "XDG_DATA_HOME";
 const APPDATA: &str = "APPDATA";
 const ROAMING: &str = "AppData/Roaming";
 
-const TRACES: [Trace; 10] = [
+const TRACES: [Trace; 11] = [
     Trace {
         id: "acp-claude",
         signs: &[
@@ -126,6 +126,11 @@ const TRACES: [Trace; 10] = [
         id: "acp-pi",
         signs: &[at("PI_CODING_AGENT_DIR", ".pi/agent", "auth.json")],
         uses: &[at("PI_CODING_AGENT_DIR", ".pi/agent", "sessions")],
+    },
+    Trace {
+        id: "acp-muse",
+        signs: &[marked(CONFIG, ".config", "muse/auth.json", "\"meta\"")],
+        uses: &[at(DATA, ".local/share", "muse/sessions")],
     },
 ];
 

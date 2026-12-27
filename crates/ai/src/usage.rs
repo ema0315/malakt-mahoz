@@ -22,6 +22,9 @@ pub const CLAUDE_BETA: &str = "oauth-2025-04-20";
 pub const GROK_PAGE: &str = "https://grok.com";
 pub const AGY_PAGE: &str = "https://antigravity.google";
 pub const AGY_USAGE: &str = "agy usage --json";
+pub const MUSE_PAGE: &str = "https://dev.meta.ai/usage";
+pub const MUSE_USAGE: &str = "muse usage --json";
+const MUSE_WINDOW_MINUTES: i64 = 300;
 pub const GROK_USAGE: &str = "agent-host usage --json";
 pub const CURSOR_USAGE: &str = "cursor-agent usage --json";
 pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
@@ -1176,6 +1179,37 @@ pub fn antigravity_meter(output: &str) -> Result<Meter, String> {
     })
 }
 
+pub fn muse_meter(output: &str) -> Result<Meter, String> {
+    let said = printed_json(output).unwrap_or_default();
+    let allowance = &said["allowance"];
+    let of = |key: &str, minutes: i64| {
+        let window = &allowance[key];
+        let minutes = window["windowDurationMins"].as_i64().unwrap_or(minutes);
+        Some(Window {
+            label: window_label(minutes),
+            percent: number(&window["usedPercent"])?.clamp(0., 100.),
+            resets_at: seconds_of(&window["resetsAtMs"]),
+        })
+    };
+    let windows: Vec<Window> = [of("window", MUSE_WINDOW_MINUTES), of("weekly", 10080)]
+        .into_iter()
+        .flatten()
+        .collect();
+    if windows.is_empty() {
+        return Err(say!(
+            "{service} の返事に使用量がありません",
+            service = "Muse Code"
+        ));
+    }
+    Ok(Meter {
+        service: "Muse Code".into(),
+        plan: None,
+        windows,
+        spend: None,
+        page: MUSE_PAGE.into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1768,6 +1802,35 @@ mod tests {
         assert_eq!(
             claude_code(&credentials, 1_000, &refused).unwrap_err(),
             "Claude Code のサインインが無効です。Claude Code を一度開いてください"
+        );
+    }
+
+    #[test]
+    fn muse_code_reads_its_two_windows_from_its_command() {
+        let said = json!({"schemaVersion": 1, "allowance": {
+            "window": {"usedPercent": 40, "resetsAtMs": 1_797_238_800_000_i64},
+            "weekly": {"usedPercent": 120, "resetsAtMs": 1_797_238_900_000_i64}
+        }});
+        let meter = muse_meter(&said.to_string()).unwrap();
+        assert_eq!(
+            meter.windows,
+            [
+                Window {
+                    label: "5 時間".into(),
+                    percent: 40.,
+                    resets_at: Some(1_797_238_800)
+                },
+                Window {
+                    label: "週間".into(),
+                    percent: 100.,
+                    resets_at: Some(1_797_238_900)
+                }
+            ]
+        );
+        let none = json!({"schemaVersion": 1, "allowance": null, "reason": "api_key"});
+        assert_eq!(
+            muse_meter(&none.to_string()).unwrap_err(),
+            "Muse Code の返事に使用量がありません"
         );
     }
 

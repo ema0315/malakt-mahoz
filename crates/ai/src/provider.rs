@@ -159,7 +159,7 @@ impl Compat {
         },
     ];
 
-    pub const AGENTS: [Compat; 10] = [
+    pub const AGENTS: [Compat; 11] = [
         Compat::agent(
             "acp-claude",
             "Claude Code",
@@ -182,6 +182,11 @@ impl Compat {
         Compat::agent("acp-goose", "goose", "goose acp"),
         Compat::agent("acp-qwen", "Qwen Code", "qwen --acp"),
         Compat::agent("acp-pi", "pi", "npx -y pi-acp@latest"),
+        Compat::agent(
+            "acp-muse",
+            "Muse Code",
+            "muse acp --disable-shell --disable-write --no-session-log",
+        ),
     ];
 
     const fn agent(id: &'static str, name: &'static str, command: &'static str) -> Compat {
@@ -312,7 +317,7 @@ impl<'de> serde::Deserialize<'de> for Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 23] = [
+    pub const ALL: [Provider; 24] = [
         Provider::Claude,
         Provider::ChatGpt,
         Provider::OpenAi,
@@ -336,6 +341,7 @@ impl Provider {
         Provider::Compat(&Compat::AGENTS[7]),
         Provider::Compat(&Compat::AGENTS[8]),
         Provider::Compat(&Compat::AGENTS[9]),
+        Provider::Compat(&Compat::AGENTS[10]),
     ];
 
     pub fn compat(self) -> Option<&'static Compat> {
@@ -1267,6 +1273,7 @@ mod tests {
                 ("acp-goose", "goose", "", ""),
                 ("acp-qwen", "Qwen Code", "", ""),
                 ("acp-pi", "pi", "", ""),
+                ("acp-muse", "Muse Code", "", ""),
             ]
         );
         assert_eq!(Provider::Claude.models().len(), 4);
