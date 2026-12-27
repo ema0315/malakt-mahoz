@@ -53,7 +53,7 @@ pub fn refresh(cx: &mut App) {
     let store = &shared.0.read(cx).store;
     let locale = malakt_words::os_locale();
     if malakt_plugins::languages::speak(store, &plugins, locale.as_deref()) {
-        gpui_kit::component::set_locale(malakt_words::shown().code());
+        gpui_kit::component::set_locale(crate::language::component_locale(malakt_words::shown()));
         cx.defer(crate::language::retell);
     }
     cx.set_global(Shelved(plugins));

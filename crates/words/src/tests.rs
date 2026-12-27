@@ -301,3 +301,43 @@ fn hidden_characters_are_found_and_shown_as_marks() {
         "q7\u{fffd}[2J\nk3\u{fffd}"
     );
 }
+
+#[test]
+fn a_chinese_locale_chooses_the_script_of_its_region() {
+    let (hans, hant) = (added("zh-hans", ""), added("zh-hant", ""));
+    let chosen = |locale| choose(None, Some(locale), &[hans, hant]).code();
+    for locale in ["zh_CN.UTF-8", "zh-SG", "zh", "zh-Hans-TW"] {
+        assert_eq!(chosen(locale), "zh-hans", "{locale}");
+    }
+    for locale in ["zh_TW.UTF-8", "zh-HK", "zh-MO", "zh-Hant-CN"] {
+        assert_eq!(chosen(locale), "zh-hant", "{locale}");
+    }
+    assert_eq!(choose(None, Some("zh-CN"), &[]).code(), "en");
+}
+
+#[test]
+fn a_built_in_translation_wins_over_a_plugin_with_the_same_code() {
+    let (own, same, other) = (
+        added("ko", ""),
+        added("ko", "一覧\tList\tq7xk2mvp"),
+        added("fr", ""),
+    );
+    let all = shipped::beside([own].into_iter(), &[same, other]);
+    assert_eq!(all.len(), 2);
+    assert!(std::ptr::eq(all[0], own) && std::ptr::eq(all[1], other));
+}
+
+#[test]
+fn a_saved_text_can_be_looked_for_in_every_language() {
+    let codes: Vec<_> = every().map(Shown::code).collect();
+    assert_eq!(codes, ["ja", "en", "ko", "zh-hans", "zh-hant"]);
+}
+
+#[test]
+fn a_line_in_an_added_language_is_known_as_a_shown_text() {
+    let tongue = added("ko", "一覧\tList\t목록 보기");
+    showing(Shown::Added(tongue), || {
+        assert!(is_english_text("목록 보기"))
+    });
+    assert!(!is_english_text("목록 보기"));
+}

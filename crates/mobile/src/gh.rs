@@ -6,7 +6,7 @@ use malakt_screens::native::{
     console::Told,
     pcs::{self, usual, Pc, GH, PHONE},
 };
-use malakt_words::{mark, say, tell, within, Lang};
+use malakt_words::{mark, say, showing, tell};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -234,9 +234,7 @@ pub(crate) fn place(s: &Store, v: &Values) -> Result<Option<Pc>> {
 }
 
 fn is_old_pc(said: &str) -> bool {
-    [Lang::Ja, Lang::En]
-        .into_iter()
-        .any(|lang| within(lang, || tell(OLD_PC) == said))
+    malakt_words::every().any(|shown| showing(shown, || tell(OLD_PC) == said))
 }
 
 fn explained(output: String) -> String {

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod added;
 #[cfg(test)]
 mod check;
+mod shipped;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,7 @@ pub use added::{
     is_code, is_fixed, is_plain_name, is_plain_text, offer, offered, template, without_hidden,
     Fault, Tongue, MAX_BYTES,
 };
+pub use shipped::every;
 
 const CONTEXT: char = '@';
 
@@ -90,12 +92,24 @@ pub fn choose(saved: Option<&str>, locale: Option<&str>, added: &[&'static Tongu
         let mut ends: Vec<usize> = ends.chain([whole.len()]).collect();
         ends.reverse();
         let near = ends.into_iter().find_map(|end| of_code(&whole[..end]));
-        near.unwrap_or(Shown::BuiltIn(Lang::of_locale(locale)))
+        near.or_else(|| of_chinese(&whole).and_then(of_code))
+            .unwrap_or(Shown::BuiltIn(Lang::of_locale(locale)))
     };
     saved
         .and_then(of_code)
         .or(locale.map(of_locale))
         .unwrap_or(Shown::BuiltIn(Lang::Ja))
+}
+
+fn of_chinese(locale: &str) -> Option<&'static str> {
+    let mut parts = locale.split('-');
+    (parts.next() == Some("zh")).then(|| {
+        let traditional = parts.any(|part| ["hant", "tw", "hk", "mo"].contains(&part));
+        match traditional && !locale.contains("hans") {
+            true => "zh-hant",
+            false => "zh-hans",
+        }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,14 +310,24 @@ fn fits(template: &str, line: &str) -> bool {
         Some(tail) => line.ends_with(tail),
         None => rest.is_empty(),
     };
-    ends && letters.chars().filter(char::is_ascii_alphabetic).count() >= LETTERS
+    let weight = |c: char| match c.is_ascii() {
+        true => usize::from(c.is_ascii_alphabetic()),
+        false => 3 * usize::from(c.is_alphabetic()),
+    };
+    ends && letters.chars().map(weight).sum::<usize>() >= LETTERS
 }
 
 pub fn is_english_text(line: &str) -> bool {
-    english()
+    let added = match shown() {
+        Shown::Added(tongue) => Some(tongue.words.values().map(String::as_str)),
+        Shown::BuiltIn(_) => None,
+    };
+    let mut known = english()
         .values()
-        .filter_map(|text| text.lines().next())
-        .any(|text| fits(text, line))
+        .copied()
+        .chain(added.into_iter().flatten())
+        .filter_map(|text| text.lines().next());
+    known.any(|text| text == line || fits(text, line))
 }
 
 pub fn tell_of(ja: &'static str, context: &str) -> &'static str {
