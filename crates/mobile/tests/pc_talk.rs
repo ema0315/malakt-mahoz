@@ -156,6 +156,10 @@ fn answers(chat: &str, answers: &[&str]) -> Vec<Value> {
     asked
 }
 
+fn delegate(tools: &[&str]) -> Value {
+    json!({"tool": "delegate", "args": {"tools": tools}})
+}
+
 fn shell(command: &str) -> Value {
     json!({"tool": "run_shell", "args": {"command": command}})
 }
@@ -169,11 +173,19 @@ fn a_bot_reads_slack_on_the_pc_without_being_asked_about() {
     let mut room = room();
     let url = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
     let call = json!({"tool": "slack_fetch", "args": {"url": url}});
-    let (chat, seen) = room.say(&[call, json!("書生という人間")]);
+    let (chat, seen) = room.say(&[
+        delegate(&["slack_fetch"]),
+        call,
+        json!("q7"),
+        json!("書生という人間"),
+    ]);
     assert_eq!(room.ran()[0]["name"], "slack_fetch");
     assert_eq!(room.ran()[0]["args"]["url"], url);
-    assert!(seen[0][0].to_string().contains("slack_fetch"));
-    assert!(seen[1].to_string().contains("薄暗いじめじめした所"));
+    let guide = seen[1][0].to_string();
+    for told in ["p7a2b4", "run_shell", "slack_fetch"] {
+        assert!(guide.contains(told), "{told}: {guide}");
+    }
+    assert!(seen[2].to_string().contains("薄暗いじめじめした所"));
     let row = &chat["history"][1];
     assert_eq!(row["t"], format!("Slack から取得: {url}"));
     assert_eq!(row["s"], "done");
@@ -247,8 +259,6 @@ fn a_bot_runs_commands_on_the_pc_one_after_another_once_they_are_allowed() {
         ]
     );
     assert_eq!(room.ran()[0]["bot"]["id"], room.bot.as_str());
-    let guide = seen[0][0]["content"].as_str().unwrap();
-    assert!(guide.contains("p7a2b4") && guide.contains("run_shell"));
     let result = seen[1].as_array().unwrap().last().unwrap()["content"].clone();
     assert!(result.as_str().unwrap().contains("名前はまだ無い。"));
     let result = seen[4].as_array().unwrap().last().unwrap()["content"].clone();
@@ -277,7 +287,7 @@ fn a_bot_runs_commands_on_the_pc_one_after_another_once_they_are_allowed() {
     assert_eq!(watch(&id, 0)["running"], false);
     let next = conversation(&room.s, &room.bot, Some(&id)).unwrap();
     let (_, seen) = room.say_in(next, &[json!("ok")]);
-    assert_eq!(seen[0].as_array().unwrap().len(), 14);
+    assert_eq!(seen[0].as_array().unwrap().len(), 4);
 }
 
 #[test]
