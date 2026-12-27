@@ -473,6 +473,7 @@ struct HttpSetting<Label: View>: View {
     @State private var state: Record?
     @State private var fixed = false
     @State private var port = ""
+    @State private var host = ""
     @State private var busy = false
     @State private var fault = ""
     @Environment(\.look) private var look
@@ -488,12 +489,13 @@ struct HttpSetting<Label: View>: View {
         Task {
             defer { busy = false }
             do {
-                let entries: [String: Any?] = ["command": command, "port": Int(UInt16(port) ?? 0), "fixed": fixed, "epoch": state?.int("epoch") ?? 0]
+                let entries: [String: Any?] = ["command": command, "port": Int(UInt16(port) ?? 0), "fixed": fixed, "host": host, "epoch": state?.int("epoch") ?? 0]
                 let next = try await m.send(native("mcp", entries))
                 withAnimation(state == nil ? nil : quint(0.2)) {
                     state = next
                     fixed = next.flag("fixed")
                     port = next.text("port")
+                    host = next.text("host")
                 }
             } catch { withAnimation(quint(0.2)) { fault = error.localizedDescription } }
         }
@@ -513,6 +515,7 @@ struct HttpSetting<Label: View>: View {
             }
             if running { address }
             place
+            named
             if !fault.isEmpty { broken }
         }
         .task(id: m.profile) { call("status") }
@@ -542,6 +545,16 @@ struct HttpSetting<Label: View>: View {
                 Entry(port, tip: tr("ポート"), tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
                     .frame(width: u(120))
             } else { Quiet(fixed ? port : tr("{port}（空きポートを自動で選択）", ["port": port]), size: Size.SM) }
+        }
+    }
+
+    private var named: some View {
+        Wrap(gap: s(3)) {
+            Quiet(tr("ホスト"), size: Size.SM).frame(width: u(96), alignment: .leading)
+            if !running {
+                Entry(host, tip: tr("ホスト"), tag: "http-host", small: true, mono: true, kind: .URL) { host = $0 }
+                    .frame(width: u(160))
+            } else { Quiet(host, size: Size.SM) }
         }
     }
 

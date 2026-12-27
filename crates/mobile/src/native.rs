@@ -92,6 +92,7 @@ pub enum Own {
         command: String,
         port: Option<u16>,
         fixed: Option<bool>,
+        host: Option<String>,
         epoch: Option<u64>,
     },
     #[cfg(target_os = "android")]
@@ -177,8 +178,9 @@ impl Own {
                 command,
                 port,
                 fixed,
+                host,
                 epoch,
-            } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
+            } => crate::mcp::manage(s, &command, port, fixed, host, epoch)?,
             #[cfg(target_os = "android")]
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,
