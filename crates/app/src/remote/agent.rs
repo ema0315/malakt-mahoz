@@ -4,19 +4,21 @@ use std::time::Duration;
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use gpui_kit::*;
 use malakt_ai::cursor::{self, Control};
-use malakt_ai::provider::{CatalogModel, Compat};
+use malakt_ai::provider::{CatalogModel, Compat, Wire};
 use malakt_ai::shell::{self, Follow};
+use malakt_ai::wire::{self, Talked};
 use malakt_ai::{acp, keys, Effort, Provider};
 use malakt_link::host::Line;
 use serde_json::{json, Value};
 
 use super::tool::Key;
 use super::Remote;
-use crate::ai::{self, agents};
+use crate::ai::{self, agents, kept};
 use crate::usage::Plan;
 
 const EVERY: Duration = Duration::from_millis(120);
 const CURSOR: &str = "acp-cursor";
+const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
 const NO_SUCH: &str = mark!("このサービスは PC にありません");
 
 pub(super) fn added(cx: &App) -> Vec<Value> {
@@ -255,15 +257,25 @@ impl Remote {
             Some(prompt) => {
                 let prompt = carried(prompt, &ask["files"])?;
                 let effort = Effort::read(ask["effort"].as_str().unwrap_or_default());
-                let turn = acp::Turn::reply(
-                    compat.name,
-                    &launch.dir,
+                let seat = kept::Seat {
+                    spec: launch.spec.clone(),
+                    model: target.model.clone(),
+                    effort,
+                    settings: settings(&ask["settings"]),
+                };
+                let held = self
+                    .agents_kept
+                    .iter()
+                    .position(|agent| agent.seat == seat && agent.talked.follow(&prompt).is_some());
+                let held = held.map(|at| self.agents_kept.remove(at));
+                let request = Request {
+                    target,
+                    compat,
+                    launch,
+                    seat,
                     prompt,
-                    &target.model,
-                    effort.wire(),
-                    settings(&ask["settings"]),
-                );
-                self.replies(key, target, compat, launch, turn, cx)
+                };
+                self.replies(key, request, held, cx)
             }
             None => {
                 let fresh = ask["fresh"] == true;
@@ -312,32 +324,72 @@ impl Remote {
     fn replies(
         &mut self,
         key: &Key,
-        target: agents::Target,
-        compat: &'static Compat,
-        launch: acp::Launch,
-        mut turn: acp::Turn,
+        request: Request,
+        held: Option<kept::Agent>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let acp::Launch {
-            mut spec, missing, ..
-        } = launch;
-        spec.stdin = Some(turn.opening());
-        let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
-        let handle = shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok())
-            .map_err(|e| acp::start_failure(compat.name, &missing, &e))?;
-        self.runs(key, handle.clone());
+        let compat = request.compat;
+        let missing = request.launch.missing.clone();
+        let failed = |e| acp::start_failure(compat.name, &missing, &e);
+        let more = held
+            .as_ref()
+            .and_then(|agent| agent.talked.follow(&request.prompt))
+            .map(str::to_owned);
+        let reused = held.is_some() && more.is_some();
+        let (mut agent, again) = match (held, more) {
+            (Some(agent), Some(more)) => (agent, Some(more)),
+            _ => {
+                let turn = acp::Turn::reply(
+                    compat.name,
+                    &request.launch.dir,
+                    request.prompt.clone(),
+                    &request.target.model,
+                    request.seat.effort.wire(),
+                    request.seat.settings.clone(),
+                );
+                let mut spec = request.launch.spec.clone();
+                spec.stdin = Some(turn.opening());
+                let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
+                let handle =
+                    shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok())
+                        .map_err(failed)?;
+                let agent = kept::Agent {
+                    seat: request.seat.clone(),
+                    handle,
+                    events: rx,
+                    turn,
+                    talked: Talked::new(String::new(), String::new()),
+                };
+                (agent, None)
+            }
+        };
+        self.runs(key, agent.handle.clone());
         let (said, says) = async_channel::unbounded::<String>();
+        let ends = missing.clone();
         let following = cx.background_executor().spawn(async move {
             let mut errors = Vec::new();
             let mut code = None;
-            while let (Ok(events), false) = (rx.recv().await, turn.done()) {
-                let before = turn.shown().len();
+            if let Some(more) = again {
+                match agent.again(&more) {
+                    Ok(()) => {}
+                    Err(kept::Lost::Ended(ended)) => {
+                        let why = acp::ended_early(compat.name, &ends, ended, "");
+                        return (Err(why), Vec::new(), agent);
+                    }
+                    Err(kept::Lost::Unsent(e)) => {
+                        let why = acp::start_failure(compat.name, &ends, &e);
+                        return (Err(why), Vec::new(), agent);
+                    }
+                }
+            }
+            while let (false, Ok(events)) = (agent.turn.done(), agent.events.recv().await) {
+                let before = agent.turn.shown().len();
                 for event in events {
                     match event {
-                        shell::Event::Stdout(line) if !turn.done() => {
-                            turn.line(&line);
-                            for write in turn.take_writes() {
-                                if let Err(e) = handle.write_line(&write) {
+                        shell::Event::Stdout(line) if !agent.turn.done() => {
+                            agent.turn.line(&line);
+                            for write in agent.turn.take_writes() {
+                                if let Err(e) = agent.handle.write_line(&write) {
                                     errors.push(e.to_string());
                                 }
                             }
@@ -347,25 +399,16 @@ impl Remote {
                         _ => {}
                     }
                 }
-                if turn.shown().len() != before {
-                    let _ = said.try_send(turn.shown().to_owned());
-                }
-                if turn.done() {
-                    break;
+                if agent.turn.shown().len() != before {
+                    let _ = said.try_send(agent.turn.shown().to_owned());
                 }
             }
-            if let Err(e) = handle.kill() {
-                return Err(say!(
-                    "{name} を止められませんでした: {e}",
-                    name = compat.name,
-                    e
-                ));
-            }
-            let done = turn.outcome().cloned().unwrap_or_else(|| {
+            let done = agent.turn.outcome().cloned().unwrap_or_else(|| {
                 let tail = malakt_ai::clip_tail(errors.join("\n").trim(), 2000);
-                Err(acp::ended_early(compat.name, &missing, code, &tail))
+                Err(acp::ended_early(compat.name, &ends, code, &tail))
             });
-            Ok((done, turn.listed().to_vec()))
+            let listed = agent.turn.listed().to_vec();
+            (done, listed, agent)
         });
         let at = key.clone();
         cx.spawn(async move |this, cx| {
@@ -376,23 +419,69 @@ impl Remote {
                 let _ = this.update(cx, |this, _| this.tells(&at, &text));
                 cx.background_executor().timer(EVERY).await;
             }
-            let done = following.await.and_then(|(done, models)| {
-                if !models.is_empty() {
-                    cx.update(|cx| agents::learn(&target, models, cx));
+            let (done, listed, agent) = following.await;
+            let again = reused
+                && done.is_err()
+                && !agent.handle.was_stopped()
+                && agent.turn.shown().is_empty();
+            let _ = this.update(cx, |this, cx| {
+                if again {
+                    drop(agent);
+                    if let Err(why) = this.replies(&at, request, None, cx) {
+                        this.finish(&at, Err(why));
+                    }
+                    return;
                 }
-                done
+                if !listed.is_empty() {
+                    agents::learn(&request.target, listed, cx);
+                }
+                if let crate::usage::Billing::Plan(plan) =
+                    crate::usage::billing(request.target.provider, &request.target.model)
+                {
+                    crate::usage::used(plan, cx);
+                }
+                let done = done.and_then(|text| {
+                    if calls_tools(&text) {
+                        let mut agent = agent;
+                        agent.talked = Talked::new(request.prompt.clone(), text.clone());
+                        this.keeps(agent, cx);
+                    } else {
+                        agent.handle.kill().map_err(|e| {
+                            say!("{name} を止められませんでした: {e}", name = compat.name, e)
+                        })?;
+                    }
+                    Ok(json!({ "text": text }))
+                });
+                this.finish(&at, done);
             });
-            if let crate::usage::Billing::Plan(plan) =
-                crate::usage::billing(target.provider, &target.model)
-            {
-                cx.update(|cx| crate::usage::used(plan, cx));
-            }
-            let done = done.map(|text| json!({ "text": text }));
-            let _ = this.update(cx, |this, _| this.finish(&at, done));
         })
         .detach();
         Ok(())
     }
+
+    fn keeps(&mut self, agent: kept::Agent, cx: &mut Context<Self>) {
+        let handle = agent.handle.clone();
+        self.agents_kept.push(agent);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEPT_FOR).await;
+            let _ = this.update(cx, |this, _| {
+                this.agents_kept.retain(|agent| !agent.handle.same(&handle));
+            });
+        })
+        .detach();
+    }
+}
+
+struct Request {
+    target: agents::Target,
+    compat: &'static Compat,
+    launch: acp::Launch,
+    seat: kept::Seat,
+    prompt: String,
+}
+
+fn calls_tools(text: &str) -> bool {
+    wire::parse(Wire::Cursor, &json!({ "result": text })).is_ok_and(|reply| !reply.calls.is_empty())
 }
 
 #[cfg(test)]
