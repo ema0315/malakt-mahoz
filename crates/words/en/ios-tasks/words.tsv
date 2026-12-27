@@ -66,6 +66,8 @@ AI の更新（{what}）を元に戻す	Undo AI update ({what})
 書きかけ	Drafts
 下のタブに表示	Show in tab bar
 {name}を外す	Remove {name}
+削除しますか？	Delete?
+「{name}」を下のタブから削除します。	Remove “{name}” from the tab bar.
 前へ移動	Move earlier
 後ろへ移動	Move later
 {name} を消す	Clear {name}

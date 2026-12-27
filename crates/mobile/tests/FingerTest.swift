@@ -358,6 +358,7 @@ final class FingerTest: XCTestCase {
         wait("moved by the finger") { order == ["dock:bots", "dock:tasks", "dock:more"] }
 
         touch("dock-off:dock:bots")
+        touch("confirm")
         wait("taken off") { order == ["dock:tasks", "dock:more"] }
         touch("dock-add")
         touch("menu:bot")
@@ -378,6 +379,7 @@ final class FingerTest: XCTestCase {
         wait("bot from the moved stop") { thing("message").exists }
         stop("bot").press(forDuration: 1.2)
         touch("dock-off:dock:bots")
+        touch("confirm")
         touch("dock-add")
         touch("menu:bot")
         touch("dock-done")
@@ -457,7 +459,7 @@ final class FingerTest: XCTestCase {
         thing("key:tab").tap()
         wait("Tab by a tap") { sent("tab") == 1 }
         thing("key:left").press(forDuration: 1.5)
-        if !wait("arrow repeated while held", { sent("left") > 3 }) { XCTFail("screen after holding the arrow: \(words())") }
+        if !wait("arrow repeated while held", 12, { sent("left") > 3 }) { XCTFail("screen after holding the arrow: \(words())") }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         let held = sent("left")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))

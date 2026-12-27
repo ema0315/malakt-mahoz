@@ -954,7 +954,12 @@ impl AiSettings {
         }
         let theme = cx.theme().clone();
         let shadow = scene.shadow.clone().unwrap_or_default();
-        let alpha = shadow.alpha.unwrap_or(crate::backdrop::SHADOW_ALPHA);
+        let alpha = shadow.strength();
+        let lit = if alpha > 0. {
+            alpha
+        } else {
+            crate::backdrop::SHADOW_ALPHA
+        };
         let width = shadow.width.unwrap_or(crate::backdrop::SHADOW_WIDTH);
         let blur = shadow.blur.unwrap_or(crate::backdrop::SHADOW_BLUR);
         let letter: Hsla = scene.text.map_or(theme.foreground, |hex| rgb(hex).into());
@@ -1035,10 +1040,7 @@ impl AiSettings {
                     (Some(_), _) => say!("影の色 黒").into(),
                 },
                 shadow.color == color,
-                shadowed(Shadow {
-                    color,
-                    ..shadow.clone()
-                }),
+                shadowed(shadow.styled(|s| s.color = color)),
                 div()
                     .size(px(24.))
                     .rounded_full()
@@ -1054,10 +1056,7 @@ impl AiSettings {
                 ("ai-bot-shadow-alpha", ix).into(),
                 say!("影の濃さ {value}%", value = (level * 100.).round()),
                 alpha == level,
-                shadowed(Shadow {
-                    alpha: (level != crate::backdrop::SHADOW_ALPHA).then_some(level),
-                    ..shadow.clone()
-                }),
+                shadowed(shadow.faded(level)),
                 sample(
                     TextHalo {
                         color: base.color.alpha(level),
@@ -1074,12 +1073,12 @@ impl AiSettings {
                 ("ai-bot-shadow-width", ix).into(),
                 say!("影の幅 {level}px", level),
                 width == level,
-                shadowed(Shadow {
-                    width: (level != crate::backdrop::SHADOW_WIDTH).then_some(level),
-                    ..shadow.clone()
-                }),
+                shadowed(shadow.styled(|s| {
+                    s.width = (level != crate::backdrop::SHADOW_WIDTH).then_some(level)
+                })),
                 sample(
                     TextHalo {
+                        color: base.color.alpha(lit),
                         solid: level,
                         ..base
                     },
@@ -1094,12 +1093,14 @@ impl AiSettings {
                 ("ai-bot-shadow-blur", ix).into(),
                 say!("影のぼかし {level}px", level),
                 blur == level,
-                shadowed(Shadow {
-                    blur: (level != crate::backdrop::SHADOW_BLUR).then_some(level),
-                    ..shadow.clone()
-                }),
+                shadowed(
+                    shadow.styled(|s| {
+                        s.blur = (level != crate::backdrop::SHADOW_BLUR).then_some(level)
+                    }),
+                ),
                 sample(
                     TextHalo {
+                        color: base.color.alpha(lit),
                         blur: level,
                         ..base
                     },

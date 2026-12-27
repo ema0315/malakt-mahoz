@@ -31,6 +31,7 @@ private let earlierKeys: [String: String] = [
     let connections = Connections()
     let layers = Layers()
     let drafts = Drafts()
+    let lift = Lift()
     private(set) lazy var sync = Sync(self)
     private(set) lazy var plan = Plan(self)
     private(set) lazy var github = Github(self)

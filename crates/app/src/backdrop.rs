@@ -307,18 +307,24 @@ fn size_from(factor: f32) -> Size<f32> {
 
 pub use malakt_core::bots::{opposite, SHADOW_ALPHA, SHADOW_BLUR, SHADOW_WIDTH};
 
-pub fn halo(bot: &AiBot, cx: &App) -> TextHalo {
+pub fn outlined(bot: &AiBot) -> bool {
+    let scene = bot.scene();
+    !scene.layers.is_empty() && scene.shadow.unwrap_or_default().strength() > 0.
+}
+
+pub fn halo(bot: &AiBot, cx: &App) -> Option<TextHalo> {
     let scene = bot.scene();
     let shadow = scene.shadow.unwrap_or_default();
     let color = shadow
         .color
         .or(scene.text.map(opposite))
         .map_or(cx.theme().background, |hex| rgb(hex).into());
-    TextHalo {
-        color: color.alpha(shadow.alpha.unwrap_or(SHADOW_ALPHA).clamp(0., 1.)),
+    let alpha = shadow.strength();
+    (alpha > 0.).then(|| TextHalo {
+        color: color.alpha(alpha),
         solid: shadow.width.unwrap_or(SHADOW_WIDTH).max(0.),
         blur: shadow.blur.unwrap_or(SHADOW_BLUR).max(0.),
-    }
+    })
 }
 
 fn plugin(key: &str, cx: &App) -> malakt_core::clock_style::Paint {

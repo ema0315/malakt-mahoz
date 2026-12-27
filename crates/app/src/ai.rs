@@ -42,7 +42,7 @@ mod turn_said;
 pub mod wired;
 pub use malakt_ai::seat::Choice;
 pub use mirror::Cmd;
-use reports::{AgentDone, AgentEvent, AgentWait, JobResult};
+use reports::{AgentDone, AgentEvent, AgentWait, JobResult, ShellNews};
 use turn_said::TurnSaid;
 
 const MAX_SHELL_LINES: usize = 4000;
@@ -204,6 +204,7 @@ pub use malakt_ai::tools::MAX_CHOICES;
 
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 use crate::reactions::TURN as REACTION_TURN;
+pub use malakt_ai::talk::HEARD_GRACE;
 const MAX_EDIT_OLD_CHARS: usize = 400;
 const AGENT_ID_LINES: usize = 200;
 
@@ -10049,6 +10050,91 @@ impl Session {
         })
     }
 
+    async fn ask_shell(this: &Live, command: String, cx: &mut AsyncApp) -> Result<String, String> {
+        let gone = |_| say!("チャットが閉じられました").to_owned();
+        let shell = this
+            .read_with(cx, |s, _| s.turn_shell.clone())
+            .map_err(gone)?;
+        let (tx, rx) = async_channel::unbounded();
+        let running = {
+            let (this, tx, told) = (this.clone(), tx.clone(), malakt_words::held());
+            let command = command.clone();
+            cx.spawn(async move |cx| {
+                let result =
+                    told.during(Self::shell_line(&this, &command, &shell, true, cx))
+                        .await
+                        .map(|output| {
+                            format!(
+                                "終了コード: {}\n{}",
+                                output.code.map_or("なし（強制終了）".to_owned(), |c| c
+                                    .to_string()),
+                                output.all
+                            )
+                        })
+                        .map_err(|e| told.run(|| say!("コマンドを起動できませんでした: {e}", e)));
+                let _ = tx.send(ShellNews::Ended(result)).await;
+            })
+        };
+        this.update(cx, |s, _| {
+            s.agent_wait.listen(tx.clone());
+            s.poke_if_waiting();
+        })
+        .map_err(gone)?;
+        let mut waits = false;
+        loop {
+            match rx.recv().await {
+                Ok(ShellNews::Ended(result)) => return result,
+                Ok(ShellNews::Heard) if !waits => {
+                    waits = true;
+                    let (timer, tx) = (cx.background_executor().timer(HEARD_GRACE), tx.clone());
+                    cx.background_executor()
+                        .spawn(async move {
+                            timer.await;
+                            let _ = tx.send(ShellNews::Due).await;
+                        })
+                        .detach();
+                }
+                Ok(ShellNews::Heard) => {}
+                Ok(ShellNews::Due) => {
+                    waits = false;
+                    let waiting = this
+                        .read_with(cx, |s, _| s.has_more_to_read())
+                        .map_err(gone)?;
+                    if waiting && rx.is_empty() {
+                        break;
+                    }
+                }
+                Err(_) => return Err(say!("チャットが閉じられました").to_owned()),
+            }
+        }
+        let report = this
+            .read_with(cx, |s, _| s.agent_wait.reports.clone())
+            .map_err(gone)?;
+        let behind = cx.spawn(async move |_| {
+            let _running = running;
+            loop {
+                match rx.recv().await {
+                    Ok(ShellNews::Ended(result)) => {
+                        let text = result.unwrap_or_else(|why| why);
+                        report.tell(AgentEvent::Talk(malakt_ai::talk::ended_report(
+                            &command, &text,
+                        )));
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+        });
+        this.update(cx, |s, cx| {
+            s.agent_handles.extend(s.running.take());
+            s.agent_wait.begin(vec![behind]);
+            cx.notify();
+        })
+        .map_err(gone)?;
+        Ok(malakt_ai::talk::STILL_RUNNING.to_owned())
+    }
+
     async fn ask_agent(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
         let gone = |_| say!("チャットが閉じられました").to_owned();
         let plan = this
@@ -11468,18 +11554,9 @@ impl Session {
                 let Some(command) = call.args.get("command").and_then(Value::as_str) else {
                     return failed(say!("command が必要です").into());
                 };
-                let shell = this
-                    .read_with(cx, |s, _| s.turn_shell.clone())
-                    .map_err(gone)?;
-                match Self::shell_line(this, command, &shell, true, cx).await {
-                    Ok(output) => Ok(Ok(format!(
-                        "終了コード: {}\n{}",
-                        output
-                            .code
-                            .map_or("なし（強制終了）".to_owned(), |c| c.to_string()),
-                        output.all
-                    ))),
-                    Err(e) => failed(say!("コマンドを起動できませんでした: {e}", e)),
+                match Self::ask_shell(this, command.to_owned(), cx).await {
+                    Ok(output) => Ok(Ok(output)),
+                    Err(e) => failed(e),
                 }
             }
             tools::RUN_AGENT => match Self::ask_agent(this, &call.args, cx).await {
@@ -12200,7 +12277,10 @@ impl Session {
                         shell::Event::Exit(code) => {
                             output.code = code;
                             finished = true;
-                            s.running = None;
+                            if s.running.as_ref().is_some_and(|one| one.same(&handle)) {
+                                s.running = None;
+                            }
+                            s.agent_handles.retain(|one| !one.same(&handle));
                             if code != Some(0) {
                                 let text = match code {
                                     Some(code) => say!("終了コード {code}", code),

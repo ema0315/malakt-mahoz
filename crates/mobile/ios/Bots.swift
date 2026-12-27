@@ -296,6 +296,7 @@ private struct Shades: View {
         let letter = ink.isEmpty ? C.foreground : hex(ink)
         let cast = shade.isEmpty ? around : hex(shade)
         let alpha = chosen("alpha").num("value", 1)
+        let lit = alpha > 0 ? alpha : 1
         let base = Halo(color: cast.opacity(alpha), width: CGFloat(chosen("width").num("value", 1.5)), blur: CGFloat(chosen("blur").num("value", 1.5)))
         let own = row.text("value")
         switch row.text("look") {
@@ -304,8 +305,8 @@ private struct Shades: View {
         case "shade":
             Circle().fill(own.isEmpty ? around : hex(own)).overlay(Circle().strokeBorder(C.border, lineWidth: 1)).frame(width: u(24), height: u(24))
         case "alpha": glyph(letter, Halo(color: cast.opacity(row.num("value")), width: base.width, blur: base.blur), letter)
-        case "width": glyph(letter, Halo(color: base.color, width: CGFloat(row.num("value")), blur: base.blur), letter)
-        default: glyph(letter, Halo(color: base.color, width: base.width, blur: CGFloat(row.num("value"))), letter)
+        case "width": glyph(letter, Halo(color: cast.opacity(lit), width: CGFloat(row.num("value")), blur: base.blur), letter)
+        default: glyph(letter, Halo(color: cast.opacity(lit), width: base.width, blur: CGFloat(row.num("value"))), letter)
         }
     }
 
