@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class FingerTest: XCTestCase {
@@ -531,6 +532,12 @@ final class FingerTest: XCTestCase {
         wait("copy closed") { !thing("pick:copy").exists }
         thing("key:paste").tap()
         wait("words copied up to the dragged handle") { words().hasSuffix("w3q7xk2mvp w3") }
+        UIPasteboard.general.string = "w8dk3r"
+        at(205, 14).tap()
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN %@", ["ペースト", "Paste"])).firstMatch
+        guard wait("paste by one tap on the cursor", 12, { paste.exists }) else { return }
+        paste.tap()
+        wait("words of another app pasted without being asked") { words().hasSuffix("w3w8dk3r") }
 
         thing("key:tab").tap()
         wait("Tab by a tap") { sent("tab") == 1 }

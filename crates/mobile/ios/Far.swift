@@ -1,6 +1,7 @@
 import Combine
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private var barColor: Color { Look.solid ? hex("1b1e25") : Color.white.opacity(0.06) }
 private var keyColor: Color { Look.solid ? hex("2c303a") : Color.white.opacity(0.12) }
@@ -178,6 +179,7 @@ struct GridRange: Equatable {
     var marked: () -> Void = {}
     var bottom: () -> Void = {}
     var settled: () -> Void = {}
+    var typed: () -> Void = {}
     var events: [Record] = []
 
     override init(_ id: String = UUID().uuidString) {
@@ -326,7 +328,10 @@ struct GridRange: Equatable {
 
     override func push(_ what: String, _ entries: [String: Any?] = [:]) {
         guard let terminal else { return }
-        if what == "type" || what == "press" { m.layers.closeMenus() }
+        if what == "type" || what == "press" {
+            m.layers.closeMenus()
+            typed()
+        }
         m.remote.push(pc, what, entries.merging(["terminal": terminal]) { _, next in next })
     }
 
@@ -489,7 +494,7 @@ final class PcTyping: UITextView, UITextViewDelegate {
     }
 }
 
-final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
     private let pane: GridPane
     private let typing = PcTyping()
     private let page = UIScrollView()
@@ -510,7 +515,8 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var held: Bool?
     private var shift = CGSize.zero
     var menu: (CGRect) -> Void = { _ in }
-    var offer: (CGRect) -> Void = { _ in }
+    private lazy var asking = UIEditMenuInteraction(delegate: self)
+    private(set) var offering = false
 
     init(_ pane: GridPane) {
         self.pane = pane
@@ -547,7 +553,9 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
             self?.place()
             self?.setNeedsDisplay()
         }
+        typing.addInteraction(asking)
         addSubview(typing)
+        pane.typed = { [weak self] in self?.asking.dismissMenu() }
         isAccessibilityElement = true
         accessibilityIdentifier = "pc-screen"
         accessibilityLabel = tr("PC の画面")
@@ -625,21 +633,46 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     func choose(at point: CGPoint) {
         if let mark = pane.sheet.word(spot(at: point)) {
+            asking.dismissMenu()
             pane.mark = mark
         } else {
             pane.unmark()
-            offer(CGRect(origin: convert(point, to: nil), size: .zero))
+            offerPaste(at: point)
         }
+    }
+
+    private func offerPaste(at point: CGPoint) {
+        _ = typing.becomeFirstResponder()
+        asking.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: typing.convert(point, from: self)))
+    }
+
+    private func atCursor(_ point: CGPoint) -> Bool {
+        guard let from = sheet.inputAt.map(spot) else { return false }
+        return abs(point.x - from.x - cell / 2) <= TOUCH / 2 && abs(point.y - from.y - high / 2) <= TOUCH / 2
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, willPresentMenuFor configuration: UIEditMenuConfiguration, animator: any UIEditMenuInteractionAnimating) {
+        offering = true
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration, animator: any UIEditMenuInteractionAnimating) {
+        offering = false
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         let now = CACurrentMediaTime()
+        let point = gesture.location(in: self)
+        var again = false
         if let mark = pane.mark {
-            let at = spot(at: gesture.location(in: self))
+            let at = spot(at: point)
             if at < mark.from || mark.to < at { pane.unmark() }
-        } else if now - tappedAt > 0.35 { click(gesture.location(in: self)) }
+        } else if now - tappedAt > 0.35 {
+            again = typing.isFirstResponder && atCursor(point)
+            click(point)
+        }
         tappedAt = now
         _ = typing.becomeFirstResponder()
+        if again { offerPaste(at: point) }
     }
 
     @objc private func doubled(_ gesture: UITapGestureRecognizer) { choose(at: gesture.location(in: self)) }
@@ -902,17 +935,81 @@ private struct PcGridView: UIViewRepresentable {
     let font: UIFont
     let side: CGFloat
     let menu: (CGRect) -> Void
-    let offer: (CGRect) -> Void
 
     func makeUIView(context: Context) -> PcGrid { PcGrid(pane) }
 
     func updateUIView(_ view: PcGrid, context: Context) {
         view.menu = menu
-        view.offer = offer
         view.dress(font, side)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PcGrid, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
+}
+
+private final class PasteHolder: UIView {
+    var run: (String) -> Void = { _ in }
+    private(set) var control: UIPasteControl?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.url.identifier])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func dress(_ tag: String, _ words: Bool) {
+        guard control == nil else { return }
+        let look = UIPasteControl.Configuration()
+        look.displayMode = words ? .iconAndLabel : .iconOnly
+        look.cornerStyle = .fixed
+        look.cornerRadius = Round.md
+        look.baseBackgroundColor = UIColor(hex("2c303a"))
+        look.baseForegroundColor = UIColor(inkColor)
+        let made = UIPasteControl(configuration: look)
+        made.target = self
+        made.accessibilityIdentifier = tag
+        addSubview(made)
+        control = made
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        control?.frame = bounds
+    }
+
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+        itemProviders.contains { $0.canLoadObject(ofClass: NSString.self) || $0.canLoadObject(ofClass: NSURL.self) }
+    }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        let done: @Sendable (NSItemProviderReading?, Error?) -> Void = { [weak self] said, _ in
+            guard let text = (said as? String) ?? (said as? URL)?.absoluteString else { return }
+            DispatchQueue.main.async { self?.run(text) }
+        }
+        if let words = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) {
+            _ = words.loadObject(ofClass: NSString.self, completionHandler: done)
+        } else if let link = itemProviders.first(where: { $0.canLoadObject(ofClass: NSURL.self) }) {
+            _ = link.loadObject(ofClass: NSURL.self, completionHandler: done)
+        }
+    }
+}
+
+private struct SystemPaste: UIViewRepresentable {
+    let tag: String
+    let words: Bool
+    let run: (String) -> Void
+
+    func makeUIView(context: Context) -> PasteHolder { PasteHolder() }
+
+    func updateUIView(_ view: PasteHolder, context: Context) {
+        view.run = run
+        view.dress(tag, words)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PasteHolder, context: Context) -> CGSize? {
+        if words { return uiView.control?.intrinsicContentSize }
+        return CGSize(width: proposal.width ?? TOUCH, height: proposal.height ?? TOUCH)
+    }
 }
 
 private struct NightKey: View {
@@ -950,7 +1047,7 @@ struct FarView: View {
     var body: some View {
         let _ = look
         VStack(spacing: 0) {
-            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu, offer: { offerPaste($0) })
+            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(pane.covered ? 0 : 1)
                 .overlay { FarWaiting(m: m, pane: pane) }
@@ -965,11 +1062,6 @@ struct FarView: View {
         }
     }
 
-    private func offerPaste(_ at: CGRect) {
-        guard pane.terminal != nil else { return }
-        m.layers.menu(at, [Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }], .free)
-    }
-
     @ViewBuilder private var picked: some View {
         if let at = pane.barAt, let mark = pane.mark {
             HStack(spacing: s(1)) {
@@ -978,7 +1070,7 @@ struct FarView: View {
                     pane.unmark()
                 }
                 Btn(tr("すべて選択"), "", fill: .ghost, size: .s, tag: "pick:all") { pane.mark = pane.sheet.all() }
-                Btn(tr("貼り付け"), "clipboard-paste", fill: .ghost, size: .s, tag: "pick:paste") { pane.paste(m.clipboard()) }
+                SystemPaste(tag: "pick:paste", words: true) { pane.paste($0) }.fixedSize()
             }
             .padding(s(1))
             .pane(Round.lg, thick: .menu, inset: false)
@@ -1071,7 +1163,12 @@ private struct FarKeys: View {
             cap("left", tr("左"), "arrow-left", repeats: true) { pane.press("left") }
             cap("right", tr("右"), "arrow-right", repeats: true) { pane.press("right") }
             cap("break", "^C") { pane.press("ctrl+c") }
-            cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
+            SystemPaste(tag: "key:paste", words: false) { text in
+                pane.settled()
+                pane.paste(text)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: TOUCH)
         }
         .padding(s(1.5))
         .snug()
