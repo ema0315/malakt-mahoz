@@ -14,6 +14,7 @@ struct App: View {
         let _ = prepare()
         ZStack {
             KeyCommands(m: m)
+            Floor()
             if Look.ready { Shown(m: m) } else { hex(scheme == .dark ? "#09090b" : "#f4f3f4").ignoresSafeArea() }
         }
         .environment(\.look, Look.signature)
