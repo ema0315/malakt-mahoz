@@ -99,6 +99,7 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     val caught = view(m, screen("caught")) { uncaught = true }
     val sought = if (find.isBlank()) null else view(m, screen("settings", "q" to find.trim()))
     val seat = remember { Seat(m) { m.fitting } }
+    DisposableEffect(m) { onDispose { m.chooseSetUp() } }
     KnowMind(m, m.mindKey())
     if (m.fitting.isNotEmpty()) KnowMind(m, m.fitKey(m.fitting))
     val all = told ?: return

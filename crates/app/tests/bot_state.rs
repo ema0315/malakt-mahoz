@@ -13439,18 +13439,27 @@ fn keeps_services_without_settings_below_and_opens_their_settings_here(
     click_here(cx, &here, "ai-key-input");
     type_here(cx, &here, "sk-proj-q7xk2mvp");
     click_here(cx, &here, "ai-key-save");
-    settle(cx, &|cx| {
-        here.cx(cx).update(|cx| {
-            let talk = here.chat.read(cx).session().clone();
-            talk.read(cx).is_set(Provider::OpenAi)
-        })
+    settle(cx, &|cx| provider(cx) == Provider::OpenAi);
+
+    let picked = here.cx(cx).update(|cx| {
+        let shown = here.chat.read(cx).settings.clone();
+        shown.read(cx).picked().clone()
     });
-    assert_eq!(provider(cx), Provider::Claude, "{spot:?}");
+    here.cx(cx)
+        .update(|cx| picked.update(cx, |s, cx| s.set_model("y9fz3wqd", cx)));
+    let model = |cx: &mut TestAppContext| {
+        here.cx(cx).update(|cx| {
+            let talk = here.chat.read(cx).session().read(cx);
+            talk.choice().model
+        })
+    };
+    settle(cx, &|cx| model(cx) == "y9fz3wqd");
 
     click_here(cx, &here, "ai-settings-toggle");
-    click_here(cx, &here, "ai-pick-provider");
-    pick_openai(cx);
-    settle(cx, &|cx| provider(cx) == Provider::OpenAi);
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    assert_eq!(provider(cx), Provider::OpenAi, "{spot:?}");
+    assert_eq!(model(cx), "y9fz3wqd", "{spot:?}");
 }
 every_place!(
     every_place_keeps_services_without_settings_below_and_opens_their_settings_here,
@@ -13708,9 +13717,9 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
             press(cx, window, "enter");
         }
     }
-    until_shared(cx, "設定が済む", |s| s.is_set(named(s)));
-    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id)), before);
-    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    until_shared(cx, "選ぼうとしたサービスになる", |s| {
+        s.bot_choice(&world.a.id).provider == id
+    });
 
     ui(cx, window, |window, cx| {
         settings.update(cx, |s, cx| s.stop_fitting(cx));
@@ -14016,18 +14025,18 @@ fn a_shell_chosen_for_a_bot_leaves_the_agent_of_the_talk_alone(cx: &mut TestAppC
     let (window, view) = open(cx);
     open_place(cx, window, &view, Place::Customize);
     press_row(cx, window, &view, Place::Customize, 2);
-    let before = read(cx, |s| (s.choice(), s.bot_choice(&id)));
+    let before = read(cx, |s| s.choice());
     reveal_settings(cx, window, "ai-bot-service", -120.);
     click(cx, window, "ai-bot-service");
     pick_menu_item(cx, window, &claude.full_label());
     cx.run_until_parked();
-    reveal_settings(cx, window, "agent-shell-choice", -120.);
-    click(cx, window, "agent-shell-choice");
+    reveal_settings(cx, window, "ai-bot-shell", -120.);
+    click(cx, window, "ai-bot-shell");
     pick_menu_item(cx, window, "h3nd8wzr");
     cx.run_until_parked();
-    assert_eq!(read(cx, |s| (s.choice(), s.bot_choice(&id))), before);
-    let next = read(cx, |s| s.choice_beside(claude, Some(&before.1)));
-    assert_eq!(next.shell.as_deref(), Some(WSL_PLACE));
+    assert_eq!(read(cx, |s| s.choice()), before);
+    let after = read(cx, |s| s.bot_choice(&id));
+    assert_eq!(after.shell.as_deref(), Some(WSL_PLACE));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

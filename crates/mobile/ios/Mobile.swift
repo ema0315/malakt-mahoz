@@ -100,6 +100,7 @@ private let earlierKeys: [String: String] = [
     var picking: Task<Void, Never>?
     var picks = 0
     @Published var fitting = ""
+    var unchosen: (id: String, seat: Seat)?
     @Published var wanted: String {
         didSet {
             places = [:]

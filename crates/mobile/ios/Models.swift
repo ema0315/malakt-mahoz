@@ -164,10 +164,17 @@ extension Mobile {
 
     func choose(_ id: String, _ seat: Seat) {
         let bare = id != "add" && unset(id)
+        unchosen = bare ? (id, seat) : nil
         if seat.isRoot {
             fitting = bare ? id : ""
             if !bare { Seat(m: self).service(id) }
         } else if bare { setUp(id) } else { seat.service(id) }
+    }
+
+    func chooseSetUp() {
+        guard let (id, seat) = unchosen else { return }
+        unchosen = nil
+        if !unset(id) { seat.service(id) }
     }
 
     func connection(_ row: Record) -> Connection {

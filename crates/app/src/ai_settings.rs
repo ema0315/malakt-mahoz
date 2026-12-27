@@ -12,7 +12,7 @@ use malakt_ai::Provider;
 use malakt_words::{mark, say};
 use std::rc::Rc;
 
-use crate::ai::{self, GithubAccount, KeyState, Session, Watch, Whose, WATCH_MINUTES};
+use crate::ai::{self, Choice, GithubAccount, KeyState, Session, Watch, Whose, WATCH_MINUTES};
 use crate::ai_pick::{AiPicker, Kind, PickerEvent};
 use crate::ai_view::{appear, chip, icon_button};
 use crate::edits::newer;
@@ -417,6 +417,7 @@ pub struct AiSettings {
     pick: Entity<Session>,
     fitting: Option<Entity<Session>>,
     fitting_for: Whose,
+    chosen: Option<Choice>,
     pick_watch: Option<Subscription>,
     key_input: Entity<InputState>,
     local_input: Entity<InputState>,
@@ -750,6 +751,7 @@ impl AiSettings {
             pick: session.clone(),
             fitting: None,
             fitting_for: Whose::Talk,
+            chosen: None,
             pick_watch: None,
             session,
             key_input,
@@ -862,6 +864,7 @@ impl AiSettings {
         });
         self.fitting = Some(fitting.clone());
         self.fitting_for = whose;
+        self.chosen = None;
         self.show_pick(fitting, cx);
     }
 
@@ -901,7 +904,33 @@ impl AiSettings {
         }
     }
 
+    fn choose_fitted(&mut self, cx: &mut Context<Self>) {
+        let Some(fitting) = &self.fitting else {
+            return;
+        };
+        let fitting = fitting.read(cx);
+        if !fitting.usable() {
+            return;
+        }
+        let choice = fitting.choice();
+        if self.chosen.as_ref() == Some(&choice) {
+            return;
+        }
+        let first = self.chosen.replace(choice.clone()).is_none();
+        match self.fitting_for.clone() {
+            Whose::Talk => self.home.update(cx, |s, cx| s.take_fitted(&choice, cx)),
+            Whose::Bot(id) if first => self
+                .session
+                .update(cx, |s, cx| s.set_bot_choice(&id, choice, cx)),
+            Whose::Routine(id) if first => self
+                .session
+                .update(cx, |s, cx| s.set_routine_choice(&id, Some(choice), cx)),
+            Whose::Bot(_) | Whose::Routine(_) => {}
+        }
+    }
+
     fn sync_pick(&mut self, cx: &mut Context<Self>) {
+        self.choose_fitted(cx);
         let moved = self.key_optional == self.pick.read(cx).provider.needs_key()
             || self.picked_custom(cx) != self.custom_shown;
         if moved {
