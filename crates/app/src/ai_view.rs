@@ -3290,11 +3290,7 @@ impl AiPane {
         let query = self.chats_search.read(cx).value().trim().to_lowercase();
         let chats: Vec<&ai::ChatInfo> = chats
             .into_iter()
-            .filter(|c| {
-                query.is_empty()
-                    || c.title.to_lowercase().contains(&query)
-                    || c.preview.to_lowercase().contains(&query)
-            })
+            .filter(|c| malakt_core::chats::matches(&query, &[&c.title, &c.preview]))
             .collect();
         if chats.is_empty() {
             list = list.child(

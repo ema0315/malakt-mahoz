@@ -1,4 +1,4 @@
-use malakt_words::{mark, say};
+use malakt_words::say;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
@@ -29,6 +29,7 @@ use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
+use crate::agents::{self, Found, Shells};
 use crate::bot::{self, Chat, Minds, State};
 use crate::calls::{self, Call};
 use crate::desk::Desk;
@@ -36,8 +37,11 @@ use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
+use crate::history::History;
+use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
+use crate::shared::{self, Setting, AUTONOMY, AUTO_LOCK, DOTS, NEW_RULE, PANE_KEYS};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
 
@@ -51,6 +55,7 @@ pub enum Msg {
     Fault(String),
     Errand(Told),
     Keyed(Vec<malakt_ai::Provider>),
+    Found(Found),
     Desk(Value),
     DeskGone,
     Busy(TcpStream),
@@ -91,6 +96,8 @@ pub enum Typing {
     Task,
     Search,
     Comment,
+    Title(String),
+    Due(String),
 }
 
 pub struct Cursor<T> {
@@ -190,6 +197,7 @@ pub enum Pane {
         back: usize,
         link: Option<usize>,
         chooser: Option<Box<Chooser>>,
+        history: Option<Box<History>>,
     },
     Shell(u32),
     Settings {
@@ -230,19 +238,7 @@ pub struct Tab {
 }
 
 pub const DOCK: PaneId = PaneId::MAX;
-const AUTO_LOCK: &str = "lock.auto_minutes";
 const QUIT_WAIT: Duration = Duration::from_secs(2);
-pub const OWN_SETTINGS: usize = 2;
-pub const BOT_SETTINGS: usize = 2;
-pub const SETTINGS: [(&str, &str); 7] = [
-    ("tui.dots", mark!("ドット絵")),
-    (head::SETTING, mark!("プレフィックスキー")),
-    ("ai.provider", mark!("サービス")),
-    ("ai.model", mark!("モデル")),
-    ("panes.keys", mark!("ペインのキー")),
-    (AUTO_LOCK, mark!("自動でロック")),
-    ("ai.local.url", mark!("ローカル AI の URL")),
-];
 
 pub struct App {
     pub store: Store,
@@ -261,6 +257,8 @@ pub struct App {
     sent: HashMap<u64, (String, String)>,
     choosing: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
+    pub meters: Meters,
+    found: Option<Found>,
     talked: Option<String>,
     pub docked: bool,
     pub layout: Layout,
@@ -275,6 +273,8 @@ pub struct App {
     pub main_bot: Option<String>,
     pub album: Album,
     pub grain: Option<Grain>,
+    pub listed: Vec<Setting>,
+    unfolded: bool,
     pub tall: f32,
     pub people: Vec<Person>,
     pub columns: Vec<Column>,
@@ -326,6 +326,8 @@ impl App {
             sent: HashMap::new(),
             choosing: HashSet::new(),
             keyed: None,
+            meters: Meters::default(),
+            found: None,
             talked: None,
             docked: false,
             layout: Layout::default(),
@@ -345,6 +347,8 @@ impl App {
             columns: Vec::new(),
             due_format: view::DueFormat::default(),
             keys,
+            listed: Vec::new(),
+            unfolded: false,
             head: Head::default(),
             choosing_head: false,
             prefix: false,
@@ -423,7 +427,15 @@ impl App {
         for chat in self.chats.values_mut() {
             chat.reread(&self.store)?;
         }
+        malakt_plugins::languages::speak_own(&self.store, malakt_words::os_locale().as_deref());
+        self.list_settings()?;
         self.seen = self.store.data_version()?;
+        Ok(())
+    }
+
+    fn list_settings(&mut self) -> malakt_core::Result<()> {
+        let bot = self.ai_bot(None).map(|bot| bot.name.clone());
+        self.listed = shared::entries(&mut self.store, bot.as_deref(), self.unfolded)?;
         Ok(())
     }
 
@@ -681,6 +693,76 @@ impl App {
             back: 0,
             link: None,
             chooser: None,
+            history: None,
+        }
+    }
+
+    fn open_history(&mut self, chat: &str) -> Option<History> {
+        match chats::index(&self.store) {
+            Ok(index) => {
+                let current = self.chats.get(chat).map_or("", Chat::id);
+                Some(History::new(index.chats, current))
+            }
+            Err(error) => {
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
+                None
+            }
+        }
+    }
+
+    pub fn bot_name(&self, id: Option<&str>) -> String {
+        let id = id.or(self.main_bot.as_deref());
+        let found = self.bots.iter().find(|b| Some(&*b.id) == id);
+        found.map_or_else(String::new, |b| b.name.clone())
+    }
+
+    fn open_listed(&mut self, row: &chats::Row) -> Option<String> {
+        let held = self.chats.iter().find(|(_, c)| c.id() == row.id);
+        if let Some((key, _)) = held {
+            return Some(key.clone());
+        }
+        let bot = row.bot.clone().or_else(|| self.main_bot.clone())?;
+        match chats::load(&self.store, &row.id) {
+            Ok(Some(saved)) => {
+                self.chats.insert(row.id.clone(), Chat::load(&bot, saved));
+                Some(row.id.clone())
+            }
+            Ok(None) => {
+                self.notice = Some(say!("保存した中身がありません").into());
+                None
+            }
+            Err(error) => {
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
+                None
+            }
+        }
+    }
+
+    fn key_history(&mut self, id: &mut String, open: &mut Option<Box<History>>, key: KeyEvent) {
+        let Some(history) = open else {
+            return;
+        };
+        let found = history.found(|bot| self.bot_name(bot));
+        match key.code {
+            KeyCode::Up | KeyCode::Down => {
+                let all = found.len();
+                history.step(key.code == KeyCode::Up, all);
+            }
+            KeyCode::Esc => *open = None,
+            KeyCode::Enter => {
+                let chosen = found.get(history.at).map(|row| (*row).clone());
+                if let Some(chat) = chosen.and_then(|row| self.open_listed(&row)) {
+                    *id = chat;
+                    *open = None;
+                }
+            }
+            _ => {
+                let before = history.query.text();
+                edit(&mut history.query, key);
+                if history.query.text() != before {
+                    history.at = 0;
+                }
+            }
         }
     }
 
@@ -964,6 +1046,9 @@ impl App {
                 }
             }
             _ => {
+                if self.meters.told(told, Instant::now()) {
+                    return;
+                }
                 let id = told["id"].as_u64();
                 if id.is_some_and(|id| self.choosing.remove(&id)) {
                     self.notice = told["error"].as_str().map(str::to_owned);
@@ -1012,6 +1097,37 @@ impl App {
         if let Some(chat) = ended.filter(|c| !c.busy()) {
             let told = chat.end_job(&mut self.store);
             self.note(told);
+        }
+    }
+
+    fn watch_usage(&mut self, now: Instant) {
+        if self.locked {
+            return;
+        }
+        let shown = self.layout.visible().into_iter().map(|(id, _)| id);
+        let shown = shown
+            .chain([DOCK])
+            .filter_map(|id| match self.panes.get(&id) {
+                Some(Pane::Bot { chat, .. }) => Some(chat.clone()),
+                _ => None,
+            });
+        for key in shown.collect::<Vec<_>>() {
+            let Some(chat) = self.chats.get(&key) else {
+                continue;
+            };
+            let seat = Seat::of_chat(&self.store, &chat.bot, &chat.saved);
+            let saved = chat.id().to_owned();
+            if !self.meters.wants(&saved, &seat, chat.busy(), now) {
+                continue;
+            }
+            if self.app_open {
+                let ask = meter::ask(&saved, &chat.bot);
+                let id = self.ask_app(ask);
+                self.meters.asked(id, &saved);
+            } else {
+                let label = meter::recorded(&self.store, &self.db, &seat);
+                self.meters.keep(&saved, label);
+            }
         }
     }
 
@@ -1135,7 +1251,7 @@ impl App {
     }
 
     pub fn around(&self) -> Around<'_> {
-        Around::of(self.app_open, &self.keyed)
+        Around::of(self.app_open, &self.keyed, &self.found)
     }
 
     fn open_chooser(&mut self, chat: &str, query: &str) -> Option<Chooser> {
@@ -1154,6 +1270,11 @@ impl App {
                 })
             });
             let _ = out.send(Msg::Keyed(keyed.collect()));
+        });
+        let shells = Shells::of_services(&self.store, &known, &now);
+        let out = self.out.clone();
+        std::thread::spawn(move || {
+            let _ = out.send(Msg::Found(agents::find(shells)));
         });
         Some(Chooser::open(now, query, &known, self.around()))
     }
@@ -1289,7 +1410,16 @@ impl App {
                 back,
                 link,
                 chooser,
+                history,
             } => match (key.code, *link) {
+                _ if history.is_some() => {
+                    self.key_history(chat, history, key);
+                    *back = 0;
+                    *link = None;
+                }
+                (KeyCode::Char('o'), None) if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    *history = self.open_history(chat).map(Box::new);
+                }
                 _ if chooser.is_some() => self.key_chooser(chat, chooser, key),
                 (_, None) if self.key_calls(chat, editor, key) => {}
                 (KeyCode::Enter, None) if !newline(key) && self.asks_model(chat, editor) => {
@@ -1391,6 +1521,24 @@ impl App {
                 }
                 return;
             }
+            KeyCode::Char('r') => {
+                let all = view::Sort::ALL;
+                let at = all.iter().position(|sort| *sort == list.query.sort);
+                list.query.sort = all[at.map_or(0, |at| (at + 1) % all.len())];
+                list.cursor = Cursor::default();
+            }
+            KeyCode::Char('e') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(&task.title);
+                    list.typing = Typing::Title(task.id.clone());
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(task.due.as_deref().unwrap_or_default());
+                    list.typing = Typing::Due(task.id.clone());
+                }
+            }
             KeyCode::Tab => {
                 list.query.tab = match list.query.tab {
                     view::Tab::Open => view::Tab::Closed,
@@ -1402,13 +1550,28 @@ impl App {
             KeyCode::Enter => {
                 list.enter_row();
             }
-            KeyCode::Char(c @ (' ' | 's')) => {
+            KeyCode::Char('p') => {
+                let Some(task) = list.target() else {
+                    return;
+                };
+                let all = view::Priority::ALL;
+                let now = view::Priority::of(task.priority);
+                let at = all.iter().position(|p| *p == now).unwrap_or(0);
+                let act = Act::Priority {
+                    id: task.id.clone(),
+                    value: all[(at + 1) % all.len()].value(),
+                };
+                let done = self.change_task(act).map(|_| ());
+                self.note(done);
+            }
+            KeyCode::Char(c @ (' ' | 's' | 'x')) => {
                 let Some(task) = list.target() else {
                     return;
                 };
                 let status = match (c, task.status) {
                     (' ', s) if s.is_open() => Status::Completed,
                     ('s', Status::NeedsAction) => Status::InProcess,
+                    ('x', s) if s != Status::Cancelled => Status::Cancelled,
                     _ => Status::NeedsAction,
                 };
                 let act = Act::Status {
@@ -1446,11 +1609,27 @@ impl App {
     fn enter(&mut self, list: &mut TaskList) {
         let text = list.editor.take();
         let typing = std::mem::replace(&mut list.typing, Typing::None);
-        if text.trim().is_empty() || typing == Typing::Search {
+        let clears = matches!(typing, Typing::Due(_));
+        if typing == Typing::Search || (text.trim().is_empty() && !clears) {
             return;
         }
         let me = self.me();
-        let done = match typing {
+        let done = match &typing {
+            Typing::Title(id) => {
+                let act = Act::Title {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Due(id) => {
+                let act = Act::Date {
+                    id: id.clone(),
+                    field: act::When::Due,
+                    value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
             Typing::Comment => {
                 let Some(id) = list.open.as_ref().map(|(t, _)| t.id.clone()) else {
                     return;
@@ -1582,8 +1761,8 @@ impl App {
         match key {
             head::SETTING if self.choosing_head => say!("新しいキーを入力").into(),
             head::SETTING => self.head.label(),
-            "panes.keys" => self.keys.label().to_owned(),
-            "tui.dots" => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
+            PANE_KEYS => self.keys.label().to_owned(),
+            DOTS => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
             AUTO_LOCK => match self.auto_lock {
                 _ if !self.lockable => say!("ロックなし").into(),
                 Some(minutes) => say!("{minutes} 分後", minutes),
@@ -1591,7 +1770,14 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
+            _ => match self
+                .listed
+                .iter()
+                .find(|e| e.key == key && e.field.is_some())
+            {
+                Some(entry) => entry.shown(),
+                None => self.store.setting(key).ok().flatten().unwrap_or_default(),
+            },
         }
     }
 
@@ -1603,7 +1789,11 @@ impl App {
         key: KeyEvent,
     ) {
         let editing = held.as_deref().filter(|_| editor.is_some());
-        let (name, _) = SETTINGS[*at];
+        *at = (*at).min(self.listed.len().saturating_sub(1));
+        let Some(entry) = self.listed.get(*at).cloned() else {
+            return;
+        };
+        let name = entry.key.as_str();
         let provider = self.seat(editing).provider;
         let bot = self.ai_bot(editing).map_or(String::new(), |b| b.id.clone());
         if let Some(open) = editor {
@@ -1613,6 +1803,7 @@ impl App {
                     let text = open.take();
                     let value = Some(text.trim()).filter(|t| !t.is_empty());
                     let done = self.write(|s| match name {
+                        NEW_RULE => value.map_or(Ok(()), |command| shared::add_rule(s, command)),
                         "ai.model" => seat::choose_model(s, &bot, value),
                         _ => s.set_setting(name, value),
                     });
@@ -1625,9 +1816,15 @@ impl App {
         }
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(SETTINGS.len() - 1),
+            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
+                if name == AUTONOMY {
+                    self.unfolded = !self.unfolded;
+                    let done = self.list_settings();
+                    self.note(done);
+                    return;
+                }
                 if name == head::SETTING {
                     self.choosing_head = true;
                     return;
@@ -1643,15 +1840,20 @@ impl App {
                     }
                     return;
                 }
+                if let (Some(field), Some(next)) = (&entry.field, entry.next()) {
+                    let done = self.write(|s| shared::change(s, field, next));
+                    self.note(done);
+                    return;
+                }
                 let next = match (name, provider) {
-                    ("tui.dots", _) => match self.grain {
+                    (DOTS, _) => match self.grain {
                         None => Grain::Sixth.code(),
                         Some(Grain::Sixth) => Grain::Quarter.code(),
                         Some(Grain::Quarter) => Grain::Half.code(),
                         Some(Grain::Half) => "none",
                     },
-                    ("panes.keys", _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
-                    ("panes.keys", _) => Keys::Herdr.code(),
+                    (PANE_KEYS, _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
+                    (PANE_KEYS, _) => Keys::Herdr.code(),
                     ("ai.provider", now) => {
                         let next = match now {
                             Claude => OpenAi,
@@ -1743,10 +1945,21 @@ impl App {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 match under.and_then(|id| self.panes.get_mut(&id)) {
                     Some(Pane::Bot {
+                        history: Some(_), ..
+                    }) => {
+                        let code = if up { KeyCode::Up } else { KeyCode::Down };
+                        if let Some(id) = under {
+                            let focused = self.focus();
+                            self.set_focus(id);
+                            self.inside(KeyEvent::new(code, KeyModifiers::NONE));
+                            self.set_focus(focused);
+                        }
+                    }
+                    Some(Pane::Bot {
                         chooser: Some(_), ..
                     }) => {
                         let known = Known::read(&self.store);
-                        let around = Around::of(self.app_open, &self.keyed);
+                        let around = Around::of(self.app_open, &self.keyed, &self.found);
                         if let Some(Pane::Bot {
                             chooser: Some(chooser),
                             ..
@@ -1785,7 +1998,7 @@ impl App {
                     Some(Pane::Settings {
                         at, editor: None, ..
                     }) => {
-                        *at = (*at + 1).min(SETTINGS.len() - 1);
+                        *at = (*at + 1).min(self.listed.len().saturating_sub(1));
                     }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
@@ -1831,10 +2044,17 @@ impl App {
                 true
             }
             Some(Pane::Bot {
+                history: Some(history),
+                ..
+            }) => {
+                history.at = ix;
+                true
+            }
+            Some(Pane::Bot {
                 chooser: Some(chooser),
                 ..
             }) => {
-                let around = Around::of(self.app_open, &self.keyed);
+                let around = Around::of(self.app_open, &self.keyed, &self.found);
                 chooser.point(ix, &Known::read(&self.store), around);
                 true
             }
@@ -1886,6 +2106,13 @@ impl App {
         let text = &text.replace("\r\n", "\n").replace('\r', "\n");
         let focus = self.focus();
         match self.panes.get_mut(&focus) {
+            Some(Pane::Bot {
+                history: Some(history),
+                ..
+            }) => {
+                history.query.insert(text);
+                history.at = 0;
+            }
             Some(Pane::Shell(id)) => {
                 if let Some(tab) = self.shells.get(id) {
                     tab.terminal.paste(text);
@@ -1896,7 +2123,7 @@ impl App {
                 ..
             }) => {
                 chooser.query_mut().insert(text);
-                let around = Around::of(self.app_open, &self.keyed);
+                let around = Around::of(self.app_open, &self.keyed, &self.found);
                 chooser.typed(&Known::read(&self.store), around);
             }
             Some(Pane::Bot { editor, link, .. }) => {
@@ -2315,6 +2542,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Fault(why) => app.notice = Some(why),
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
+                Msg::Found(found) => app.found = Some(found),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Busy(mut stream) => {
@@ -2336,6 +2564,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
         app.end_exited_shells();
         app.keep_open(malakt_core::now_ms() / 1000);
         app.settle_dock();
+        app.watch_usage(Instant::now());
         if let Some(on) = &mut guest {
             if on.screen.draw(|frame| draw::all(app, frame)).is_err() {
                 guest = None;
@@ -2348,6 +2577,45 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
 mod tests {
     use super::*;
     use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
+
+    fn ctrl(app: &mut App, c: char) {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    }
+
+    fn bot_chat(app: &App) -> String {
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Bot { chat, .. }) => app.chats[chat].id().to_owned(),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_chat_is_found_in_the_list_and_opened() {
+        let (_dir, mut app) = open_app();
+        let bot = app.bots[0].id.clone();
+        for (id, title) in [("q7xk", "w5t2"), ("m8k3", "v9p4")] {
+            let item = json!({"k": "user", "t": title});
+            let chat = json!({"id": id, "bot": bot, "items": [item]});
+            chats::save(&mut app.store, id, &chat).unwrap();
+            let row = chats::Row {
+                id: id.into(),
+                title: title.into(),
+                bot: Some(bot.clone()),
+                ..Default::default()
+            };
+            chats::touch(&mut app.store, row).unwrap();
+        }
+        app.go(Go::Bot(bot));
+        assert_eq!(bot_chat(&app), "m8k3");
+        ctrl(&mut app, 'o');
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(bot_chat(&app), "q7xk");
+        ctrl(&mut app, 'o');
+        typed(&mut app, "v9");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(bot_chat(&app), "m8k3");
+    }
 
     #[test]
     fn enter_opens_and_closes_a_folder_and_opens_a_task() {
@@ -2415,6 +2683,27 @@ mod tests {
         assert!(ctrl_c(&mut app));
         assert!(ctrl_c(&mut app));
         assert_eq!(app.quit_asked, None);
+    }
+
+    #[test]
+    fn the_keys_of_a_task_change_its_title_priority_due_date_and_state() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('e'));
+        typed(&mut app, "k3");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('d'));
+        typed(&mut app, "2026-07-11");
+        press(&mut app, KeyCode::Enter);
+        let task = app.store.task(&id).unwrap();
+        assert!(task.title.ends_with("k3"));
+        assert_eq!(task.priority, 1);
+        assert_eq!(task.due.as_deref(), Some("2026-07-11"));
+        press(&mut app, KeyCode::Char('r'));
+        assert_eq!(list(&app).query.sort, view::Sort::Priority);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.store.task(&id).unwrap().status, Status::Cancelled);
     }
 
     #[test]
@@ -2878,6 +3167,7 @@ mod tests {
                 back: 0,
                 link: None,
                 chooser: None,
+                history: None,
             },
         );
         press(&mut app, KeyCode::Char('/'));

@@ -6637,6 +6637,7 @@ dependencies = [
  "malakt-core",
  "malakt-passkey",
  "malakt-plugins",
+ "malakt-screens",
  "malakt-term",
  "malakt-update",
  "malakt-words",

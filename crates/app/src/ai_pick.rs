@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::provider::Access;
 use malakt_ai::seat;
-use malakt_ai::shelf::shelve;
+use malakt_ai::shelf::{by_access, shelve};
 use malakt_ai::Provider;
 use malakt_words::{mark, say};
 
@@ -100,7 +100,7 @@ pub fn fault_line(id: &'static str, fault: SharedString, cx: &App) -> AnyElement
 
 pub fn services(session: &Session) -> Vec<Provider> {
     let mut services = session.providers();
-    services.sort_by_key(|p| Access::ALL.iter().position(|access| *access == p.access()));
+    by_access(&mut services, &[]);
     services
 }
 

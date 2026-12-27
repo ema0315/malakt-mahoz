@@ -1,3 +1,4 @@
+mod agents;
 mod app;
 pub mod bot;
 mod calls;
@@ -8,9 +9,12 @@ mod draw;
 mod editor;
 pub mod errand;
 mod head;
+mod history;
 mod link;
+mod meter;
 mod model;
 mod seat;
+mod shared;
 mod shell;
 pub mod update;
 mod wire;
