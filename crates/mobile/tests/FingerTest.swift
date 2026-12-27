@@ -334,7 +334,7 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
-    func testADialogWithWordsStaysUnderTheFinger() {
+    func testTheDialogWithWordsStaysUnderTheFinger() {
         guard ready() else { return }
         choose("タスク")
         touch("設定")
@@ -359,8 +359,8 @@ final class FingerTest: XCTestCase {
         choose("タスク")
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
-        touch("page-nav:Appearance")
-        rollTo(thing("note:Cards"))
+        touch("page-nav:General")
+        rollTo(thing("note:Cards"), [down, down, down, down, down, down])
         touch("note:Cards")
         wait("note of the cards") { app.staticTexts["タスクの一覧"].exists }
         let folded = app.buttons["詳細を畳む"].firstMatch
@@ -381,8 +381,8 @@ final class FingerTest: XCTestCase {
         wait("closed settings") { !thing("dialog-title").exists }
     }
 
-    @MainActor private func rollTo(_ element: XCUIElement) {
-        for move in [up, up, up, down, down, down, down, down, down, up, up, up] {
+    @MainActor private func rollTo(_ element: XCUIElement, _ moves: [@MainActor () -> Void]? = nil) {
+        for move in moves ?? [up, up, up, down, down, down, down, down, down, up, up, up] {
             if element.exists && element.isHittable { return }
             move()
         }
