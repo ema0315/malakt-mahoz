@@ -15,6 +15,7 @@ use malakt_ai::{
     watch::{self, Snapshot},
     watched::{self, Round, Watched},
 };
+use malakt_core::routine::{head_args, parse_head, Looked};
 use malakt_core::{
     lock, now_ms,
     pulse::{check_in_message, check_in_notice, Pulse, CHECK_IN_TITLE, REPEAT_PLACE},
@@ -437,6 +438,43 @@ fn watch_links(s: &mut Store, v: &Values) -> Result<Value> {
     )
 }
 
+fn watch_branches(s: &mut Store, v: &Values) -> Result<()> {
+    static LOOKED: std::sync::LazyLock<std::sync::Mutex<Looked>> =
+        std::sync::LazyLock::new(Default::default);
+    for r in s.watched_routines()? {
+        let due = LOOKED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .due(&r.id, now_ms() / 1000);
+        if !due {
+            continue;
+        }
+        let read = gh::run(s, &head_args(&r.repo, &r.branch), "", v)
+            .map_err(|why| why.to_string())
+            .and_then(|told| match told.code {
+                0 => parse_head(&told.output).map_err(|e| e.to_string()),
+                _ => Err(told.output.trim().to_owned()),
+            });
+        match read {
+            Ok(head) => {
+                lock::write_while_unlocked(s, |s| s.see_head(&r, &head))?;
+            }
+            Err(why) => {
+                let text = say!(
+                    "{repo} の {branch} を確認できませんでした",
+                    repo = r.repo,
+                    branch = r.branch
+                );
+                let dedupe = format!("branch:{}:{why}", r.id);
+                lock::write_while_unlocked(s, |s| {
+                    s.add_bot_check_in_notice(&text, &why, "", &dedupe)
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Result<Value> {
     if !matches!(command, "routine" | "repeat" | "watch" | "pr") && !uses_agent(&v)? {
         v.remove("pcSecret");
@@ -475,6 +513,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             daily(s, &view::now(), v, &reach)
         }
         "routine" => {
+            watch_branches(s, &v)?;
             let now = view::now();
             let next = lock::write_while_unlocked(s, |s| s.next_routine(&now))?;
             let (r, asked) = match next {

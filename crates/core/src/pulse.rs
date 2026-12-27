@@ -57,10 +57,20 @@ impl Routine {
     }
 
     pub fn message(&self, commands: bool) -> String {
+        let start = if self.watches() {
+            format!(
+                "ルーティン「{}」の実行です（{} の {} を見ているアプリが始めました）。",
+                self.name, self.repo, self.branch
+            )
+        } else {
+            format!(
+                "ルーティン「{}」の時間です（アプリが時刻どおりに始めました）。",
+                self.name
+            )
+        };
         in_shown_language(format!(
-            "ルーティン「{}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、\
+            "{start}ユーザーは見ていないので、\
              質問せずに最後まで実行してください。{}終わったら、したことを 3 文までで書いてください。\n\n{}",
-            self.name,
             alone(commands),
             self.prompt
         ))
@@ -74,8 +84,15 @@ impl Routine {
             }
             None => "ワークスペースは決めていません".to_owned(),
         };
+        let head = match store.routine_heads(self)? {
+            Some((before, head)) if !before.is_empty() => format!(
+                "\n{} の {} に新しいコミットがあります。最新は {head}、前回は {before} です。",
+                self.repo, self.branch
+            ),
+            _ => String::new(),
+        };
         Ok(format!(
-            "ルーティン「{}」の実行（アプリが始めました）。{space}",
+            "ルーティン「{}」の実行（アプリが始めました）。{space}{head}",
             self.name
         ))
     }

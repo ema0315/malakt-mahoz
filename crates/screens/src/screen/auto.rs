@@ -182,11 +182,15 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     );
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
-    fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
+    if !r.watches() {
+        fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
+    }
+    fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
+    fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),
-        "note":say!("{name}・{rule}", name, rule = r.rule.label()),
+        "note":say!("{name}・{rule}", name, rule = r.trigger_label()),
         "bot":r.bot_id,"run":!r.prompt.trim().is_empty(),
         "state":state(&put, r.enabled),"fields":fields
     }))

@@ -321,6 +321,8 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 name: get("name"),
                 bot_id: get("bot"),
                 prompt: get("prompt"),
+                repo: get("repo"),
+                branch: get("branch"),
                 rule,
                 enabled,
             };
