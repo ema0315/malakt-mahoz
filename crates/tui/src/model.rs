@@ -95,6 +95,10 @@ impl Known {
         }
     }
 
+    pub fn told(&self, provider: Provider, model: &str) -> Option<Vec<String>> {
+        self.lists.told(provider, model)
+    }
+
     pub fn services(&self) -> Vec<Provider> {
         self.seats.providers()
     }
@@ -124,7 +128,7 @@ impl Known {
         }
     }
 
-    fn efforts(&self, provider: Provider, shell: Option<&str>, model: &str) -> Vec<Effort> {
+    pub fn efforts(&self, provider: Provider, shell: Option<&str>, model: &str) -> Vec<Effort> {
         if provider.is_agent() {
             return acp_options::efforts(self.agent_models(provider, shell), model);
         }
