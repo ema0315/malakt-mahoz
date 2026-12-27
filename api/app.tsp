@@ -498,6 +498,10 @@ op set_plugin_enabled(plugin_id: string, enabled: boolean): void;
 @view
 op plugin_folder(action: "add" | "remove", path: string): void;
 
+@doc("表示言語のプラグインの雛形を ~/.malakt-mahoz/plugins/language-<code> に作る。code は fr や pt-br の形の小文字、name は言語の一覧に出す名前。返す file の 3 列目に訳を書き、set_plugin_enabled で有効にする。")
+@view
+op new_language_plugin(code: string, name: string): void;
+
 @doc("標準のフォルダー ~/.malakt-mahoz/plugins を読むかどうかを決める。")
 @view
 op set_plugin_default_folder(enabled: boolean): void;

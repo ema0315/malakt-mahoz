@@ -132,6 +132,8 @@ impl Engine for FakeEngine {
                 serde_json::to_string(&answer.map_or("null".to_owned(), |v| v.to_string()))
                     .unwrap(),
             );
+        } else if script.contains("__malaktWebMcp.ready") {
+            done("null".into());
         } else if script.contains("__malaktWebMcp.poll") {
             let state = self.0.page_tool.borrow().clone().unwrap_or_default();
             done(serde_json::to_string(&state.to_string()).unwrap());
@@ -3842,6 +3844,43 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
+
+fn a_page_tool_answers_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    *world.fake(tab).page_tool.borrow_mut() =
+        Some(json!({"done": true, "result": r#"{"added":"q7xk2mvp"}"#}));
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    on.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, cx).await);
+        })
+        .detach();
+    });
+    for _ in 0..40 {
+        pump(cx, &mut on);
+        if answer.borrow().is_some() {
+            break;
+        }
+        on.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(told["result"]["added"], "q7xk2mvp", "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_calls_a_page_tool,
+    a_page_tool_answers_here
+);
 
 const RED_ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E";
 

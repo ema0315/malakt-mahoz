@@ -701,6 +701,25 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         packed BLOB NOT NULL
     ) STRICT;
     "#,
+    concat!(
+        "INSERT INTO ai_skills(id, workspace_id, name, body, description, position, created_at, updated_at, preset, apply)
+        SELECT lower(hex(randomblob(13))), NULL, '",
+        crate::skills::add_language!(name),
+        "', '",
+        crate::skills::add_language!(body),
+        "', '",
+        crate::skills::add_language!(description),
+        "',
+               (SELECT COALESCE(MAX(position) + 1, 0) FROM ai_skills WHERE workspace_id IS NULL),
+               CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+               CAST(strftime('%s', 'now') AS INTEGER) * 1000, '",
+        crate::skills::add_language!(key),
+        "', 'fit'
+        WHERE NOT EXISTS (SELECT 1 FROM ai_skills WHERE preset = '",
+        crate::skills::add_language!(key),
+        "');
+    "
+    ),
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -812,7 +831,7 @@ mod tests {
                 )
             };
         let preset = crate::skills::PRESETS[0];
-        assert_eq!(rules.len(), 4);
+        assert_eq!(rules.len(), 5);
         assert_eq!(
             rules[0],
             row("r1", None, "w3n8c5rd", "名前はまだ無い。", 0, "chat", 4)
@@ -821,8 +840,9 @@ mod tests {
             rules[1],
             row("r2", None, "t6rc1vbn", "どこで生れたか", 1, "always", 7)
         );
+        assert_eq!(rules[3].7.as_deref(), Some(crate::skills::PRESETS[1].key));
         assert_eq!(
-            rules[3],
+            rules[4],
             row("r3", Some("w"), "p5tj2xnc", "何でも薄暗い", 1, "auto", 0)
         );
         let added = &rules[2];
@@ -984,6 +1004,13 @@ mod tests {
                     crate::skills::PRESETS[0].body.into(),
                     1,
                     "always".into()
+                ),
+                (
+                    None,
+                    crate::skills::PRESETS[1].name.into(),
+                    crate::skills::PRESETS[1].body.into(),
+                    1,
+                    "fit".into()
                 ),
                 (
                     Some("w".into()),

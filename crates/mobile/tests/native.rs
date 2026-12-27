@@ -871,7 +871,7 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     let mut client = Client::open(&path).unwrap();
     let request = json!({"view":"settings"});
     let first = view(&mut client, request.clone());
-    assert_eq!(first["pages"].as_array().unwrap().len(), 11);
+    assert_eq!(first["pages"].as_array().unwrap().len(), 12);
     assert_eq!(view(&mut client, request.clone()), first);
     for (index, id) in ["Accent", "Light", "Dark"].into_iter().enumerate() {
         let row = setting(&mut client, id);

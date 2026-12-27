@@ -3202,7 +3202,7 @@ fn the_default_skill_is_removed_and_brought_back_in_settings(cx: &mut TestAppCon
     });
     add_skill(cx, None, "た時", "た時ばかりは");
     let given = skills_in(cx, None);
-    assert_eq!(given.len(), 2);
+    assert_eq!(given.len(), 3);
     assert_eq!(given[0].name, "編集は表示の上で");
     assert_eq!(given[0].preset.as_deref(), Some("direct-edit"));
     assert!(given[0].enabled);
@@ -3232,22 +3232,22 @@ fn the_default_skill_is_removed_and_brought_back_in_settings(cx: &mut TestAppCon
     click(cx, window, ("ai-skill", 0usize));
     click(cx, window, ("ai-skill-delete", 0usize));
     let left = skills_in(cx, None);
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].name, "た時");
+    assert_eq!(left.len(), 2);
+    assert_eq!(left[1].name, "た時");
     assert!(found(cx, window, ("ai-skill-restore", 0usize)));
 
     click(cx, window, ("ai-skill-restore", 0usize));
     cx.run_until_parked();
     let back = skills_in(cx, None);
-    assert_eq!(back.len(), 2);
+    assert_eq!(back.len(), 3);
     assert_eq!(back[0].id, left[0].id);
-    assert_eq!(back[1].name, given[0].name);
-    assert_eq!(back[1].body, given[0].body);
-    assert_eq!(back[1].preset.as_deref(), Some("direct-edit"));
+    assert_eq!(back[2].name, given[0].name);
+    assert_eq!(back[2].body, given[0].body);
+    assert_eq!(back[2].preset.as_deref(), Some("direct-edit"));
     assert!(!found(cx, window, ("ai-skill-restore", 0usize)));
 
-    click(cx, window, ("ai-skill", 1usize));
-    click(cx, window, ("ai-skill-delete", 1usize));
+    click(cx, window, ("ai-skill", 2usize));
+    click(cx, window, ("ai-skill-delete", 2usize));
     assert!(found(cx, window, ("ai-skill-restore", 0usize)));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {

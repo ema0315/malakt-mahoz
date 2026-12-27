@@ -68,6 +68,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
             _ => say!("プラグインを無効にする: {id}", id = arg("plugin_id")),
         },
         "plugin_folder" => say!("プラグインのフォルダーを変更: {path}", path = arg("path")),
+        "new_language_plugin" => say!("表示言語のプラグインを作る: {code}", code = arg("code")),
         "set_plugin_default_folder" => say!("プラグインの標準のフォルダーを変更").into(),
         "set_plugin_setting" => say!("プラグインの設定を変更: {id}", id = arg("setting_id")),
         _ => return None,
