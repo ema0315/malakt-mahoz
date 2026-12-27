@@ -16096,12 +16096,22 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
     };
     let tool = |subtype: &str| json!({"type": "tool_call", "subtype": subtype, "call_id": "y9fz3wqd", "session_id": "q7xk2mvp"});
     let result = json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。吾輩は猫である。", "session_id": "q7xk2mvp"});
+    let [first, rest] = ["j4nq8x", "t6wy8k"].map(|name| dir.path().join(name));
+    let held = |gate: &std::path::Path| {
+        format!(
+            "while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.02; done",
+            dir.path().display(),
+            gate.display()
+        )
+    };
     let script = format!(
-        "#!/bin/sh\ncat > /dev/null\nsleep 1\necho '{}'\necho '{}'\necho '{}'\necho '{}'\nsleep 1\necho '{}'\necho '{}'\nsleep 60\n",
+        "#!/bin/sh\ncat > /dev/null\n{}\necho '{}'\necho '{}'\necho '{}'\necho '{}'\n{}\necho '{}'\necho '{}'\nsleep 60\n",
+        held(&first),
         delta("名前はまだ無い。"),
         tool("started"),
         tool("completed"),
         delta("吾輩は"),
+        held(&rest),
         delta("猫である。"),
         result
     );
@@ -16116,9 +16126,11 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
     wait(cx, "考え中の CLI", |s| {
         s.thinking_in_cli() && s.command_running() && s.streaming.is_none()
     });
+    std::fs::write(&first, "").unwrap();
     wait(cx, "書いている途中の返事", |s| {
         s.streaming.as_deref() == Some("名前はまだ無い。\n\n吾輩は")
     });
+    std::fs::write(&rest, "").unwrap();
     wait(cx, "返事", |s| !s.busy);
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(!read(cx, |s| s.thinking_in_cli()));
