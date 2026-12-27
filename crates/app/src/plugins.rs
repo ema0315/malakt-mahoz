@@ -102,7 +102,7 @@ pub fn mcp_call(
         Ok(hash) => hash,
         Err(error) => return failed(error),
     };
-    if read_only && found.manifest.allows(Permission::Write) {
+    if read_only && found.manifest.changes_things() {
         return Some(Err(McpRefused::ReadOnly));
     }
     let settings = match values(store, found) {
@@ -1058,6 +1058,18 @@ pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -
             d.text_color(theme.danger).child(
                 div()
                     .id(("plugin-permission-added", ix))
+                    .flex_none()
+                    .child(say!("追加"; "permission"))
+                    .test_support(),
+            )
+        }));
+    }
+    for (ix, (_, text, added)) in m.host_lines(before).enumerate() {
+        let shown = line(("plugin-host", ix), "globe", text);
+        lines = lines.child(shown.when(added, |d| {
+            d.text_color(theme.danger).child(
+                div()
+                    .id(("plugin-host-added", ix))
                     .flex_none()
                     .child(say!("追加"; "permission"))
                     .test_support(),

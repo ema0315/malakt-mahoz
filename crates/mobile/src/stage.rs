@@ -65,6 +65,11 @@ const MODELS: [&str; 3] = [
     "h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6",
 ];
 
+const NAMED: (&str, &str) = (
+    "d3fv8qk2mz7xw4nt9bj5hp1ry6sg0cl8ae2uo4ik7rz3qm9wx5vh1nt6d3fv8qk2mz7xw4nt9bj5hp1ry6sg0cl8ae2uo4ik7rz3qm9wx5vh1nt6d3fv8qk2mz7xw4nt9",
+    "r8fk3t",
+);
+
 #[derive(Default)]
 struct Room {
     known: Vec<Key>,
@@ -653,7 +658,10 @@ impl Room {
     }
 
     fn mind(&self) -> Value {
-        let models = MODELS.map(|id| json!({"id": id, "name": id, "group": ""}));
+        let mut models = MODELS
+            .map(|id| json!({"id": id, "name": id, "group": ""}))
+            .to_vec();
+        models.push(json!({"id": NAMED.0, "name": NAMED.1, "group": ""}));
         let efforts = ["low", "high"].map(|id| json!({"id": id, "name": id}));
         let services = [
             ("claude", "Claude Code", "ACP", "square-terminal", "#e90c0c"),

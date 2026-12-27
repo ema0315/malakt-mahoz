@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::discover::Found;
+use crate::web::{self, Web};
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const MEMORY_PAGES: u32 = 1024;
@@ -19,6 +20,7 @@ pub const EXPORT_FIELD: &str = "field";
 pub const EXPORT_COLUMN: &str = "column";
 pub const EXPORT_TOOL: &str = "tool";
 pub const HOST_CALL_TOOL: &str = "call_tool";
+pub const HOST_REQUEST: &str = "request";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Request {
@@ -213,14 +215,34 @@ pub fn run_export(
     input: &Value,
     call: CallTool,
 ) -> Result<String, String> {
-    call_wasm(found.code(approved)?, export, input, call, TIMEOUT)
+    let code = found.code(approved)?;
+    let web = web::to(reached(found, export));
+    call_wasm_with(code, export, input, call, web, TIMEOUT)
+}
+
+fn reached(found: &Found, export: &str) -> Vec<String> {
+    match [EXPORT, EXPORT_TOOL].contains(&export) {
+        true => found.manifest.hosts.clone(),
+        false => Vec::new(),
+    }
 }
 
 pub fn call_wasm(
     wasm: Vec<u8>,
     export: &str,
     input: &Value,
+    call: CallTool,
+    limit: Duration,
+) -> Result<String, String> {
+    call_wasm_with(wasm, export, input, call, web::to(Vec::new()), limit)
+}
+
+pub fn call_wasm_with(
+    wasm: Vec<u8>,
+    export: &str,
+    input: &Value,
     mut call: CallTool,
+    mut web: Web,
     limit: Duration,
 ) -> Result<String, String> {
     let budget = Arc::new(Budget::new(limit));
@@ -231,12 +253,19 @@ pub fn call_wasm(
         paused.resume();
         result
     });
+    let paused = budget.clone();
+    let web: Web = Box::new(move |input| {
+        paused.pause();
+        let result = web(input);
+        paused.resume();
+        result
+    });
     let input = input.to_string();
     #[cfg(feature = "compiled")]
     let run = compiled::call;
     #[cfg(not(feature = "compiled"))]
     let run = interpreted::call;
-    run(wasm, export, &input, call, &budget)
+    run(wasm, export, &input, call, web, &budget)
 }
 
 pub struct Budget {

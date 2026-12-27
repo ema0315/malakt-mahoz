@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use malakt_plugins::run::call_wasm_with;
+use malakt_plugins::web::Web;
 use malakt_plugins::{
     column_values, discover, field_markdown, folders, run_command, run_export, split_tool_name,
     tool_name, CallTool, Folder, Found, Manifest, Permission, Request, SettingKind, Source,
@@ -624,5 +627,41 @@ fn two_plugins_offering_the_same_tool_name_list_both_and_keep_the_other_when_one
             .commands(malakt_plugins::manifest::Place::Task)
             .len(),
         2
+    );
+}
+
+#[test]
+fn a_plugin_is_handed_the_answer_to_its_request() {
+    let wat = r#"(module
+        (import "extism:host/env" "input_length" (func $given (result i64)))
+        (import "extism:host/env" "input_load_u8" (func $read (param i64) (result i32)))
+        (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+        (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+        (import "extism:host/env" "length" (func $length (param i64) (result i64)))
+        (import "extism:host/env" "output_set" (func $output (param i64 i64)))
+        (import "extism:host/user" "request" (func $request (param i64) (result i64)))
+        (func (export "tool") (result i32) (local $p i64) (local $n i64) (local $a i64)
+            (local.set $p (call $alloc (call $given)))
+            (loop $next
+                (call $store (i64.add (local.get $p) (local.get $n))
+                    (call $read (local.get $n)))
+                (local.set $n (i64.add (local.get $n) (i64.const 1)))
+                (br_if $next (i64.lt_u (local.get $n) (call $given))))
+            (local.set $a (call $request (local.get $p)))
+            (call $output (local.get $a) (call $length (local.get $a)))
+            (i32.const 0)))"#;
+    let web: Web = Box::new(|input| format!("t4hz9w {input}"));
+    let call: CallTool = Box::new(|_, _| Err("けは記憶し".into()));
+    let got = call_wasm_with(
+        wat.as_bytes().to_vec(),
+        "tool",
+        &json!({"url": "https://q7xk2mvp.example/"}),
+        call,
+        web,
+        Duration::from_secs(2),
+    );
+    assert_eq!(
+        got.unwrap(),
+        r#"t4hz9w {"url":"https://q7xk2mvp.example/"}"#
     );
 }

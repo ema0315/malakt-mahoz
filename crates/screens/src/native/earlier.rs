@@ -324,6 +324,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 prompt: get("prompt"),
                 repo: get("repo"),
                 branch: get("branch"),
+                hook: v.get("hook").map(|v| v == "true"),
                 task: get("task").map(|text| TaskEventKind::parse(&text)),
                 rule,
                 enabled,

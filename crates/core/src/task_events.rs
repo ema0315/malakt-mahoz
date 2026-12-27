@@ -96,7 +96,7 @@ impl Store {
         self.conn.execute(
             "INSERT INTO routine_task(routine_id, seen) \
              SELECT id, ?2 FROM bot_routines WHERE id = ?1 AND on_task != ''",
-            params![id, now_ms()],
+            params![id, now_ms() - 1],
         )?;
         Ok(())
     }
@@ -163,6 +163,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routine::RoutinePatch;
     use crate::TaskDraft;
 
     fn titles(s: &Store, kind: TaskEventKind, workspace: Option<&str>) -> Vec<String> {
@@ -235,5 +236,35 @@ mod tests {
             titles(&s, TaskEventKind::Added, None),
             ["吾輩は猫である"; 3]
         );
+    }
+
+    #[test]
+    fn a_task_routine_starts_once_for_the_tasks_added_since_it_last_looked() {
+        let mut s = Store::open_in_memory().unwrap();
+        let now = "2026-11-30 08:00";
+        let made = s.create_routine(None, None, "h3nd8wzr", None, now).unwrap();
+        let patch = RoutinePatch {
+            prompt: Some("吾輩は猫である。".into()),
+            task: Some(Some(TaskEventKind::Added)),
+            ..RoutinePatch::default()
+        };
+        let made = s.update_routine(&made.id, &patch, now).unwrap();
+        let later = "2027-01-30 08:00";
+        assert_eq!(s.claim_routine(later).unwrap(), None);
+        for title in ["q7xk2mvp", "m2kx9pqa"] {
+            s.create_task(None, &TaskDraft::titled(title)).unwrap();
+        }
+        assert!(s.routine_due(now).unwrap());
+        assert_eq!(s.claim_routine(now).unwrap(), Some(made.clone()));
+        let place = made.place(&s).unwrap();
+        assert!(place.contains("q7xk2mvp") && place.contains("m2kx9pqa"));
+        assert_eq!(s.claim_routine(now).unwrap(), None);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        s.acting(Actor::Me.by_bot(&made.bot_id, "k3vn8rtc"), |s| {
+            s.create_task(None, &TaskDraft::titled("w4n9zt"))
+        })
+        .unwrap();
+        assert_eq!(s.claim_routine(now).unwrap(), None);
+        assert!(!s.routine_due(now).unwrap());
     }
 }

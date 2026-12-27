@@ -2991,6 +2991,10 @@
             "type": "string",
             "description": "見るブランチ。省くと main"
           },
+          "webhook": {
+            "type": "boolean",
+            "description": "true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する"
+          },
           "task_trigger": {
             "type": "string",
             "description": "added か completed。入れると、時刻でなくタスクの追加か完了があったときに実行する。空文字で時刻に戻す"
@@ -3071,6 +3075,10 @@
           },
           "branch": {
             "type": "string"
+          },
+          "webhook": {
+            "type": "boolean",
+            "description": "true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する"
           },
           "task_trigger": {
             "type": "string"
@@ -3928,15 +3936,13 @@
     {
       "name": "open_dialog",
       "group": "app",
-      "description": "ダイアログを開く。people は担当者、customize はカスタマイズ、lock はロックの設定、notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。",
+      "description": "ダイアログを開く。notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。",
       "input_schema": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
             "enum": [
-              "people",
-              "customize",
               "notices",
               "keys",
               "artifacts",

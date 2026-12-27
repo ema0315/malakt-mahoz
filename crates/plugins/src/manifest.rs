@@ -203,6 +203,8 @@ pub struct Manifest {
     pub description: String,
     #[serde(default)]
     pub permissions: Vec<Permission>,
+    #[serde(default)]
+    pub hosts: Vec<String>,
     #[serde(default = "default_wasm")]
     pub wasm: String,
     #[serde(default)]
@@ -224,6 +226,7 @@ fn default_wasm() -> String {
 }
 
 const MAX_ID_CHARS: usize = 64;
+const MAX_HOST_CHARS: usize = 253;
 const MAX_NAME_CHARS: usize = 60;
 pub const MAX_TEXT_CHARS: usize = 1000;
 pub const MAX_TOOL_NAME: usize = 64;
@@ -236,6 +239,20 @@ fn is_tool(text: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         && !text.ends_with('_')
         && !text.contains("__")
+}
+
+fn is_host(text: &str) -> bool {
+    let labels = text.split('.');
+    let last = text.rsplit('.').next().unwrap_or_default();
+    text.len() <= MAX_HOST_CHARS
+        && text.contains('.')
+        && last.chars().any(|c| c.is_ascii_lowercase())
+        && labels.into_iter().all(|label| {
+            !label.is_empty()
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
 }
 
 fn titled(text: &str) -> bool {
@@ -298,6 +315,8 @@ impl Manifest {
         let mut manifest: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         manifest.permissions.sort_unstable();
         manifest.permissions.dedup();
+        manifest.hosts.sort_unstable();
+        manifest.hosts.dedup();
         let mut problems = Vec::new();
         if !is_id(&manifest.id) {
             problems.push(say!(
@@ -331,6 +350,12 @@ impl Manifest {
                 "api {api} には対応していません（このアプリは {API_VERSION}）",
                 api = manifest.api,
                 API_VERSION
+            ));
+        }
+        for host in manifest.hosts.iter().filter(|host| !is_host(host)) {
+            problems.push(say!(
+                "hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください",
+                host = host.escape_debug()
             ));
         }
         let wasm = std::path::Path::new(&manifest.wasm);
@@ -372,6 +397,7 @@ impl Manifest {
                 || !manifest.columns.is_empty()
                 || !manifest.tools.is_empty()
                 || !manifest.permissions.is_empty()
+                || !manifest.hosts.is_empty()
                 || !manifest.settings.is_empty()
                 || manifest.wasm != DEFAULT_WASM
                 || manifest.wasm_base64.is_some()
@@ -545,6 +571,21 @@ impl Manifest {
     pub fn allows(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
+
+    pub fn changes_things(&self) -> bool {
+        self.allows(Permission::Write) || !self.hosts.is_empty()
+    }
+
+    pub fn host_lines<'a>(
+        &'a self,
+        before: Option<&'a Manifest>,
+    ) -> impl Iterator<Item = (&'a str, String, bool)> + 'a {
+        self.hosts.iter().map(move |host| {
+            let added = before.is_some_and(|old| !old.hosts.contains(host));
+            let line = say!("{host} に接続する", host = host.as_str());
+            (host.as_str(), line, added)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -563,6 +604,30 @@ id = "copy"
 title = "Markdown でコピー"
 on = "task"
 "#;
+
+    #[test]
+    fn hosts_are_plain_lowercase_names() {
+        let with = |host: &str| {
+            Manifest::parse(&format!(
+                "id = \"a1\"\nname = \"b2\"\nversion = \"1\"\napi = 1\nhosts = ['{host}']\n"
+            ))
+        };
+        let good = with("api.q7xk2mvp.example").unwrap();
+        assert_eq!(good.hosts, ["api.q7xk2mvp.example"]);
+        assert!(good.changes_things());
+        for host in [
+            "q7xk2mvp",
+            "Q7xk2mvp.example",
+            "*.q7xk2mvp.example",
+            "https://q7xk2mvp.example",
+            "q7xk2mvp.example:443",
+            "q7xk2mvp.example/a",
+            "q7xk2mvp..example",
+            "127.0.0.1",
+        ] {
+            assert!(with(host).is_err(), "{host}");
+        }
+    }
 
     #[test]
     fn a_manifest_reads() {

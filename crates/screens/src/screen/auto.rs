@@ -208,10 +208,23 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
             })
             .collect(),
     ));
-    if r.task.is_none() {
+    if !r.hook && r.task.is_none() {
         fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
         fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
     }
+    fields.push(menu(
+        "hook",
+        "Webhook",
+        "plug",
+        if r.hook {
+            say!("有効")
+        } else {
+            say!("無効")
+        },
+        [(say!("有効"), true), (say!("無効"), false)]
+            .map(|(label, on)| item(label).checked(r.hook == on).act(put.act("hook", on)))
+            .to_vec(),
+    ));
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),

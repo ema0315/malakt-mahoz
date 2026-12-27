@@ -12902,8 +12902,13 @@ impl MainView {
                     ),
                     Some(SubModal::Routines) => (
                         say!("「{name}」のルーティン", name),
-                        self.ai_settings
-                            .update(cx, |s, cx| s.routines_editor(false, cx)),
+                        self.ai_settings.update(cx, |s, cx| {
+                            col()
+                                .gap_2()
+                                .child(s.routines_editor(false, cx))
+                                .children(s.wanting(false, cx))
+                                .into_any_element()
+                        }),
                     ),
                     Some(SubModal::Schedules) => (
                         say!("「{name}」の定時タスク", name),

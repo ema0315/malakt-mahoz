@@ -3007,7 +3007,7 @@ private let turnLimit = 120
         await openServices()
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings of the service without a key") { m.fitting == "gemini" && shows("service") && field("key") != nil }
+        await wait("settings of the service without a key") { m.fitting == "gemini" && shows("dialog-close") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "a service without a key is not chosen")
         await rest()
         m.settings("AiBots")
@@ -3015,11 +3015,11 @@ private let turnLimit = 120
         await tap("bot-service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings from the bot") { m.fitting == "gemini" && shows("service") && field("key") != nil }
+        await wait("settings from the bot") { m.fitting == "gemini" && shows("dialog-close") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "the bot keeps its service")
         await rest()
         m.setUp("gemini")
-        await wait("settings to save the key") { shows("service") && field("key") != nil }
+        await wait("settings to save the key") { shows("dialog-close") && field("key") != nil }
         let before = try m.connections.read(key)
         try m.stand(nil)
         let kept = Seat(m: m).served().id
@@ -4095,6 +4095,7 @@ private let turnLimit = 120
         await tap("sheet-models")
         await seek("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
         check(button("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6").map { $0.bounds.width > ($0.window?.bounds.width ?? .infinity) } == true, "a long model name is whole")
+        check(button("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6").map { $0.bounds.width < ($0.window?.bounds.width ?? 0) * 1.6 } == true, "the list is no wider than its longest name")
         await tap("model:w5t2kr")
         await wait("model chosen on the phone") { button("model")?.accessibilityLabel?.contains("w5t2kr") == true }
     }

@@ -731,6 +731,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     "#,
     r#"
+    ALTER TABLE bot_routines ADD COLUMN hook INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE routine_hook (
+        routine_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_routines(id) ON DELETE CASCADE,
+        body TEXT NOT NULL
+    ) STRICT;
+    "#,
+    r#"
     ALTER TABLE bot_routines ADD COLUMN on_task TEXT NOT NULL DEFAULT '';
     CREATE TABLE routine_task (
         routine_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_routines(id) ON DELETE CASCADE,

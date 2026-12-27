@@ -3,6 +3,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -736,6 +737,49 @@ impl AiSettings {
                 )
             });
 
+        let hooked = r.hook;
+        let toggle = crate::render::on_off(
+            hooked,
+            Switch::new("routine-hook")
+                .checked(hooked)
+                .on_click(cx.listener({
+                    let id = r.id.clone();
+                    move |this, on: &bool, _, cx| {
+                        let patch = RoutinePatch {
+                            hook: Some(*on),
+                            ..RoutinePatch::default()
+                        };
+                        this.patch_routine(&id, patch, cx);
+                    }
+                })),
+            cx,
+        );
+        let path = format!("/webhook/{}", r.id);
+        let webhook = row().gap_2().min_w_0().child(toggle).when(hooked, |d| {
+            let path = path.clone();
+            d.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(path.clone()),
+            )
+            .child(feel::gloss(
+                button("routine-hook-copy")
+                    .icon(app_icon("copy"))
+                    .tooltip(say!("URL をコピー"))
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let saved = crate::mcp_http::config(&crate::db::shared(cx).read(cx).store)
+                            .map_or(crate::mcp_http::DEFAULT_PORT, |c| c.port);
+                        let port = crate::mcp_http::port(cx).unwrap_or(saved);
+                        let url = format!("http://127.0.0.1:{port}{path}?key=");
+                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    })),
+            ))
+        });
         let watched = {
             let (settings, id) = (settings.clone(), id.clone());
             let now = r.task;
@@ -812,13 +856,14 @@ impl AiSettings {
             .child(field("AI", ai, cx))
             .when(r.timed(), |d| d.child(field(say!("いつ"), when, cx)))
             .child(field(say!("タスク"), watched, cx))
-            .when(r.task.is_none(), |d| {
+            .when(!r.hook && r.task.is_none(), |d| {
                 d.child(field(say!("リポジトリ"), repo, cx)).child(field(
                     say!("ブランチ"),
                     branch,
                     cx,
                 ))
             })
+            .child(field("Webhook", webhook, cx))
             .child(field(say!("指示"), prompt, cx))
     }
 }
