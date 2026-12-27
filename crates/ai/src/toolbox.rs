@@ -244,7 +244,7 @@ fn delegate() -> ToolDef {
         schema: json!({
             "type": "object",
             "properties": {
-                "context": {"type": "string", "description": "1-3 short English lines of what the message alone does not say: what it refers to, ids, earlier decisions. Keep Japanese names verbatim."},
+                "context": {"type": "string", "description": "1-3 short English lines of what the message alone does not say: what it refers to, ids, earlier decisions, known URLs and paths. Pass the job on without adding checks the user did not ask for. Keep Japanese names verbatim."},
                 "tools": {"type": "array", "items": {"type": "string"}, "description": "Names of the tools the job needs."}
             },
             "additionalProperties": false
