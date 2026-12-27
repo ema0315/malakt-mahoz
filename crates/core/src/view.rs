@@ -6,7 +6,9 @@ use std::sync::Arc;
 use crate::model::*;
 use crate::search::{self, Needle};
 
+mod kept;
 mod listing;
+pub use kept::{KeptFilters, WINDOWS_SETTING};
 pub use listing::{empty_text, person_name, Listing, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

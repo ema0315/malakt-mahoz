@@ -5,15 +5,15 @@ use gpui_kit::{
     px, AnyWindowHandle, App, Bounds, Context, EntityId, Global, Pixels, SharedString, Window,
     WindowBounds,
 };
-use malakt_core::view::{AssigneeFilter, Priority, Sort, Tab};
-use malakt_core::{Role, Status};
+use malakt_core::view::{KeptFilters, Sort, Tab};
+use malakt_core::Status;
 use serde::{Deserialize, Serialize};
 
 use crate::db;
 use crate::ipc::{self, ViewRef};
 use crate::state::{MainView, Nav};
 
-pub(crate) const SETTING: &str = "session.windows";
+pub(crate) const SETTING: &str = malakt_core::view::WINDOWS_SETTING;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +52,26 @@ pub struct WindowState {
 }
 
 impl WindowState {
+    fn filters(&self) -> KeptFilters {
+        KeptFilters {
+            status: self.status,
+            assignee: self.assignee.clone(),
+            my_role: self.my_role.clone(),
+            priority: self.priority.clone(),
+            category: self.category.clone(),
+            time: self.time.clone(),
+        }
+    }
+
+    fn set_filters(&mut self, filters: KeptFilters) {
+        self.status = filters.status;
+        self.assignee = filters.assignee;
+        self.my_role = filters.my_role;
+        self.priority = filters.priority;
+        self.category = filters.category;
+        self.time = filters.time;
+    }
+
     pub fn window_bounds(&self, cx: &App) -> Option<WindowBounds> {
         let [x, y, w, h] = self.bounds?;
         let bounds = Bounds::new(gpui_kit::point(px(x), px(y)), gpui_kit::size(px(w), px(h)));
@@ -85,6 +105,7 @@ struct Sessions {
     unsaved: bool,
     waiting: bool,
     behind: Vec<u64>,
+    filters: Option<KeptFilters>,
     when_front: Vec<WhenFront>,
 }
 
@@ -268,12 +289,20 @@ fn save(cx: &mut App) {
         return;
     }
     cx.default_global::<Sessions>().unsaved = false;
-    let states: Vec<&WindowState> = cx
-        .default_global::<Sessions>()
+    let outside = db::shared(cx).read(cx).store.kept_filters().ok();
+    let sessions = cx.default_global::<Sessions>();
+    let mut states: Vec<WindowState> = sessions
         .windows
         .iter()
-        .map(|(_, state)| state)
+        .map(|(_, state)| state.clone())
         .collect();
+    if let Some(first) = states.first_mut() {
+        let own = first.filters();
+        if let Some(outside) = outside.filter(|_| sessions.filters.as_ref() == Some(&own)) {
+            first.set_filters(outside);
+        }
+        sessions.filters = Some(own);
+    }
     let json = serde_json::to_string(&states).unwrap_or_default();
     let result = db::shared(cx).update(cx, |db, _| db.store.set_setting(SETTING, Some(&json)));
     if let Err(error) = result {
@@ -327,7 +356,12 @@ fn remember(view: ViewRef, state: WindowState, cx: &mut App) {
     match sessions.windows.iter_mut().find(|(v, _)| *v == view) {
         Some((_, saved)) if *saved == state => return,
         Some((_, saved)) => *saved = state,
-        None => sessions.windows.push((view, state)),
+        None => {
+            if sessions.windows.is_empty() {
+                sessions.filters = Some(state.filters());
+            }
+            sessions.windows.push((view, state));
+        }
     }
     save_soon(cx);
 }
@@ -357,8 +391,6 @@ fn name<T: std::fmt::Debug>(value: T) -> String {
 fn named<T: std::fmt::Debug + Copy>(all: &[T], saved: &str) -> Option<T> {
     all.iter().copied().find(|v| name(v) == saved)
 }
-
-const PRIORITIES: [Priority; 4] = [Priority::None, Priority::High, Priority::Mid, Priority::Low];
 
 impl MainView {
     pub fn session_state(&self, cx: &App) -> WindowState {
@@ -424,6 +456,7 @@ impl MainView {
 
     pub fn own_state(&self, cx: &App) -> WindowState {
         let q = &self.query;
+        let kept = KeptFilters::of(q);
         WindowState {
             nav: match &self.nav {
                 Nav::Home => "home".into(),
@@ -434,17 +467,12 @@ impl MainView {
             closed_tab: q.tab == Tab::Closed,
             others_tab: q.tab == Tab::Others,
             q: q.q.clone(),
-            status: q.status,
-            assignee: match &q.assignee {
-                AssigneeFilter::All => "all".into(),
-                AssigneeFilter::Me => "me".into(),
-                AssigneeFilter::Unassigned => "none".into(),
-                AssigneeFilter::Person(id) => format!("p:{id}"),
-            },
-            my_role: q.my_role.map(name),
-            priority: q.priority.map(name),
-            category: q.category.clone(),
-            time: q.time.map(name),
+            status: kept.status,
+            assignee: kept.assignee,
+            my_role: kept.my_role,
+            priority: kept.priority,
+            category: kept.category,
+            time: kept.time,
             sort: name(q.sort),
             descending: q.descending,
             list_open: {
@@ -498,25 +526,7 @@ impl MainView {
             Tab::Open
         };
         q.q = state.q.clone();
-        q.status = state.status;
-        q.assignee = match state.assignee.as_str() {
-            "me" => AssigneeFilter::Me,
-            "none" => AssigneeFilter::Unassigned,
-            other => match other.strip_prefix("p:") {
-                Some(id) => AssigneeFilter::Person(id.to_owned()),
-                None => AssigneeFilter::All,
-            },
-        };
-        q.my_role = state.my_role.as_deref().and_then(|s| named(&Role::ALL, s));
-        q.priority = state
-            .priority
-            .as_deref()
-            .and_then(|s| named(&PRIORITIES, s));
-        q.category = state.category.clone();
-        q.time = state
-            .time
-            .as_deref()
-            .and_then(|s| named(&malakt_core::view::TimeFilter::ALL, s));
+        state.filters().put(q);
         q.sort = named(&Sort::ALL, &state.sort).unwrap_or_default();
         q.descending = state.descending;
         self.list_open = state.list_open.iter().cloned().collect();
