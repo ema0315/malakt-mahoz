@@ -4990,6 +4990,28 @@
       "view": true
     },
     {
+      "name": "new_language_plugin",
+      "group": "app",
+      "description": "表示言語のプラグインの雛形を ~/.malakt-mahoz/plugins/language-<code> に作る。code は fr や pt-br の形の小文字、name は言語の一覧に出す名前。返す file の 3 列目に訳を書き、set_plugin_enabled で有効にする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
       "name": "set_plugin_default_folder",
       "group": "app",
       "description": "標準のフォルダー ~/.malakt-mahoz/plugins を読むかどうかを決める。",

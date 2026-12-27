@@ -6016,10 +6016,12 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let preset = malakt_core::skills::PRESETS[0];
         let given = run(&mut store, "list_ai_skills", json!({}))["global"].clone();
-        assert_eq!(given.as_array().map(Vec::len), Some(1));
+        assert_eq!(given.as_array().map(Vec::len), Some(2));
         assert_eq!(given[0]["name"], preset.name);
         assert_eq!(given[0]["default"], true);
-        run(&mut store, "delete_ai_skill", json!({"id": given[0]["id"]}));
+        for one in [&given[0], &given[1]] {
+            run(&mut store, "delete_ai_skill", json!({"id": one["id"]}));
+        }
         assert_eq!(
             run(&mut store, "list_ai_skills", json!({}))["global"],
             json!([])
@@ -6032,7 +6034,9 @@ mod tests {
             run(&mut store, "restore_default_ai_skills", json!({})),
             json!([])
         );
-        run(&mut store, "delete_ai_skill", json!({"id": back[0]["id"]}));
+        for one in [&back[0], &back[1]] {
+            run(&mut store, "delete_ai_skill", json!({"id": one["id"]}));
+        }
         let work = run(&mut store, "create_workspace", json!({"name": "仕事"}));
         let team = run(
             &mut store,
@@ -6607,14 +6611,13 @@ mod tests {
             assert!(prompt.contains(word), "{word}");
         }
         let store = Store::open_in_memory().unwrap();
-        let preset = store.ai_skills(None).unwrap().remove(0);
-        assert_eq!(
-            all_skills(&store, &[]).unwrap(),
-            format!(
-                "- {}（ID: {}）: {}",
-                preset.name, preset.id, preset.description
-            )
-        );
+        let lines: Vec<String> = store
+            .ai_skills(None)
+            .unwrap()
+            .iter()
+            .map(|r| format!("- {}（ID: {}）: {}", r.name, r.id, r.description))
+            .collect();
+        assert_eq!(all_skills(&store, &[]).unwrap(), lines.join("\n"));
     }
 
     #[test]

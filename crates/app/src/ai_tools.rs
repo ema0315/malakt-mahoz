@@ -372,7 +372,8 @@ impl MainView {
             | "set_plugin_enabled"
             | "plugin_folder"
             | "set_plugin_setting"
-            | "set_plugin_default_folder" => self.ai_plugin_tool(name, args, window, cx)?,
+            | "set_plugin_default_folder"
+            | "new_language_plugin" => self.ai_plugin_tool(name, args, window, cx)?,
             "open_window" => match str_arg(args, "kind").unwrap_or("main") {
                 "main" => {
                     crate::open_main_window_anywhere(None, cx)

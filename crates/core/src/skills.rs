@@ -27,6 +27,22 @@ macro_rules! direct_edit {
 }
 pub(crate) use direct_edit;
 
+macro_rules! add_language {
+    (key) => {
+        "add-language"
+    };
+    (name) => {
+        malakt_words::mark!("言語を追加する")
+    };
+    (description) => {
+        malakt_words::mark!("アプリの表示言語を追加してほしいと頼まれたとき")
+    };
+    (body) => {
+        "表示言語の追加を頼まれたら、次の順で最後まで進める。言語が決まっていなければ、先にどの言語かを聞く。日本語と英語と、設定の一覧にある言語は追加しなくてよい。\n1. new_language_plugin を呼ぶ。code は fr や pt-br の形の小文字、name はその言語での呼び名。返る file が訳すファイルで、1 列目が日本語、2 列目が英語、3 列目が訳。\n2. 3 列目だけを全部の行で埋める。行が多いので 300 行ずつに分け、run_agents が使えるときは分けて並行する。{ } の中の名前はそのまま残し、元の文にない改行、リンク、記号は入れない。\n3. list_plugins の problems に行の番号と理由が出たら直す。\n4. set_plugin_enabled でプラグインを有効にし、承認の画面で「有効にする」を押してもらう。そのあと設定の「言語・Language」で選ぶように伝える。"
+    };
+}
+pub(crate) use add_language;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Preset {
     pub key: &'static str,
@@ -35,12 +51,20 @@ pub struct Preset {
     pub body: &'static str,
 }
 
-pub const PRESETS: &[Preset] = &[Preset {
-    key: direct_edit!(key),
-    name: direct_edit!(name),
-    description: mark!("編集できるページや画面を作るとき"),
-    body: direct_edit!(body),
-}];
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        key: direct_edit!(key),
+        name: direct_edit!(name),
+        description: mark!("編集できるページや画面を作るとき"),
+        body: direct_edit!(body),
+    },
+    Preset {
+        key: add_language!(key),
+        name: add_language!(name),
+        description: add_language!(description),
+        body: add_language!(body),
+    },
+];
 
 const USED: &str = "ai.skills.used";
 const FIT: &str = "fit";
@@ -725,7 +749,11 @@ mod tests {
             .map(|r| (r.preset.as_deref(), r.name.as_str(), r.body.as_str()))
             .collect();
         let preset = PRESETS[0];
-        assert_eq!(shown, [(Some(preset.key), preset.name, preset.body)]);
+        let language = PRESETS[1];
+        assert_eq!(
+            shown,
+            [preset, language].map(|p| (Some(p.key), p.name, p.body))
+        );
         assert!(given[0].enabled && given[0].description == preset.description);
         assert!(preset.body.contains("ユーザーがはっきり頼んだときだけ"));
         assert!(store.ai_skills(Some(&home.id)).unwrap().is_empty());
@@ -747,24 +775,30 @@ mod tests {
         let mut store = Store::open(&path).unwrap();
         assert_eq!(
             store.ai_skills(None).unwrap(),
-            [edited.clone(), own.clone()]
+            [edited.clone(), given[1].clone(), own.clone()]
         );
 
         store.undo_mark().unwrap();
         store.delete_ai_skill(&edited.id).unwrap();
         store.undo_mark().unwrap();
-        assert_eq!(store.ai_skills(None).unwrap(), [own.clone()]);
+        assert_eq!(
+            store.ai_skills(None).unwrap(),
+            [given[1].clone(), own.clone()]
+        );
         assert_eq!(store.missing_default_ai_skills().unwrap(), [&preset]);
         drop(store);
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(store.ai_skills(None).unwrap(), [own.clone()]);
+        assert_eq!(
+            store.ai_skills(None).unwrap(),
+            [given[1].clone(), own.clone()]
+        );
 
         let back = store.restore_default_ai_skills().unwrap();
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].body, preset.body);
         assert_eq!(
             store.ai_skills(None).unwrap(),
-            [own.clone(), back[0].clone()]
+            [given[1].clone(), own.clone(), back[0].clone()]
         );
         assert!(store.restore_default_ai_skills().unwrap().is_empty());
         assert!(store.ai_skills(Some(&home.id)).unwrap().is_empty());
@@ -776,7 +810,7 @@ mod tests {
         crate::archive::import(&mut other, std::io::Cursor::new(zip.clone())).unwrap();
         assert_eq!(
             other.ai_skills(None).unwrap(),
-            [own.clone(), back[0].clone()]
+            [given[1].clone(), own.clone(), back[0].clone()]
         );
         assert!(other.missing_default_ai_skills().unwrap().is_empty());
 
@@ -786,14 +820,14 @@ mod tests {
         crate::archive::import(&mut third, std::io::Cursor::new(zip.clone())).unwrap();
         let merged = third.ai_skills(None).unwrap();
         let defaults: Vec<_> = merged.iter().filter(|r| r.preset.is_some()).collect();
-        assert_eq!(defaults, [&local]);
+        assert_eq!(defaults, [&local, &given[1]]);
         let came = merged.iter().find(|r| r.id == back[0].id).unwrap();
         assert_eq!(
             (came.preset.as_deref(), came.body.as_str()),
             (None, preset.body)
         );
         assert!(merged.contains(&own));
-        assert_eq!(merged.len(), 3);
+        assert_eq!(merged.len(), 4);
         crate::archive::import(&mut third, std::io::Cursor::new(zip)).unwrap();
         assert_eq!(third.ai_skills(None).unwrap(), merged);
     }
@@ -1172,11 +1206,12 @@ mod tests {
             ..store.ai_skills(None).unwrap().remove(0)
         };
         save(&store.conn, &held).unwrap();
+        let before = store.ai_skills(None).unwrap();
         let incoming = AiSkill {
             id: "q7xk2mvp".into(),
             ..held.clone()
         };
         import(&store.conn, &incoming).unwrap();
-        assert_eq!(store.ai_skills(None).unwrap(), [held]);
+        assert_eq!(store.ai_skills(None).unwrap(), before);
     }
 }

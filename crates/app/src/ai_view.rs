@@ -2461,6 +2461,12 @@ impl AiPane {
         cx.notify();
     }
 
+    pub fn start_typing(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.input.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.focus_input(window, cx);
+    }
+
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |s, cx| s.focus(window, cx));
     }

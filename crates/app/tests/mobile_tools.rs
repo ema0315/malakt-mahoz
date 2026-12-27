@@ -35,6 +35,7 @@ const FOR_FILES_OF_THE_PC: &[&str] = &[
     "set_app_icon.image_path",
     "plugin_folder",
     "set_plugin_default_folder",
+    "new_language_plugin",
 ];
 
 const FOR_THE_OS_OF_THE_PC: &[&str] = &[
