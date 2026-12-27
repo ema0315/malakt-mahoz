@@ -1652,6 +1652,7 @@ mod tests {
                 back: 0,
                 link: None,
                 chooser: None,
+                history: None,
             },
         );
         let text = shown(&mut app);
@@ -1738,6 +1739,7 @@ mod tests {
                 back: 0,
                 link: None,
                 chooser: None,
+                history: None,
             },
         );
         app.sidebar = false;
@@ -1905,6 +1907,7 @@ mod tests {
                 back: 0,
                 link: None,
                 chooser: None,
+                history: None,
             },
         );
     }
