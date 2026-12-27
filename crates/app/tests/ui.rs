@@ -3428,6 +3428,21 @@ fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppCont
         Some("stacked")
     );
     search(cx, "設定の並べ方");
+    click(cx, window, ("settings-arrange", Arrange::Rows as usize));
+    assert_eq!(
+        store(cx, |s| s.setting("settings.arrange").unwrap()).as_deref(),
+        Some("rows")
+    );
+    cx.update(|cx| assert_eq!(other.read(cx).settings_arrange, Arrange::Rows));
+    let (again, reopened) = open(cx, wide());
+    click(cx, again, "open-settings");
+    cx.update(|cx| assert_eq!(reopened.read(cx).settings_arrange, Arrange::Rows));
+    cx.simulate_keystrokes(there, "escape");
+    click(cx, there, "open-settings");
+    assert_eq!(
+        store(cx, |s| s.setting("settings.arrange").unwrap()).as_deref(),
+        Some("rows")
+    );
     click(cx, window, ("settings-arrange", 0usize));
     assert_eq!(store(cx, |s| s.setting("settings.arrange").unwrap()), None);
     search(cx, "");
@@ -10564,8 +10579,9 @@ impl Drop for LanguageFolder {
 fn a_bot_makes_a_language_plugin_that_the_user_approves(cx: &mut TestAppContext) {
     use malakt_mahoz::plugins;
     start(cx);
-    let folder = LanguageFolder(malakt_plugins::default_dir().unwrap().join("language-qx"));
-    std::fs::remove_dir_all(&folder.0).ok();
+    let path = malakt_plugins::default_dir().unwrap().join("language-qx");
+    assert!(!path.exists(), "{}", path.display());
+    let folder = LanguageFolder(path);
     let (window, view) = open(cx, wide());
     let mut made = String::new();
     ui(cx, window, |window, cx| {

@@ -5445,6 +5445,46 @@ every_place!(
     keeps_the_stacked_settings_inside_the_round_corners_here
 );
 
+fn keeps_a_settings_list_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_core::prefs::Arrange;
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(Arrange::Rows, cx);
+            v.show_appearance_section(CustomizeSection::AiBots, window, cx)
+        })
+    });
+    settle_settings(cx, window);
+    ui(cx, window, |window, cx| {
+        window.click(
+            (
+                "settings-list",
+                malakt_mahoz::ai_settings::AiRow::Bots as usize,
+            ),
+            cx,
+        )
+    });
+    settle_settings(cx, window);
+    ui(cx, window, |window, _| {
+        assert!(window.find("dialog-list").visible(), "{spot:?}");
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        settle_settings(cx, window);
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_keeps_a_settings_list_inside_the_round_corners,
+    keeps_a_settings_list_inside_the_round_corners_here
+);
+
 fn keeps_the_settings_inside_the_round_corners_here(
     cx: &mut TestAppContext,
     spot: Spot,
@@ -14244,6 +14284,52 @@ every_place!(
     calls_a_skill_from_the_input_here
 );
 
+fn scrolls_to_a_hidden_skill_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            for n in 10..22 {
+                db.store
+                    .create_ai_skill(None, &format!("q7xk{n}"), "吾輩は猫である。")
+                    .unwrap();
+            }
+            cx.notify();
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        here.chat
+            .update(cx, |pane, cx| pane.focus_input(window, cx));
+        type_text(window, "/q7", cx);
+    });
+    let last = ("ai-call", 11usize);
+    let list = bounds_here(cx, &here, "ai-calls");
+    assert!(
+        bounds_here(cx, &here, last).top() >= list.bottom(),
+        "{spot:?}"
+    );
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                position: list.center(),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1000.))),
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    assert!(
+        bounds_here(cx, &here, last).bottom() <= list.bottom(),
+        "{spot:?}"
+    );
+    click_here(cx, &here, last);
+    assert_eq!(typed_here(cx, &here), "/q7xk21 ", "{spot:?}");
+}
+every_place!(
+    every_place_scrolls_to_a_hidden_skill,
+    scrolls_to_a_hidden_skill_here
+);
+
 fn calls_a_skill_at_the_caret_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     cx.update(|cx| {
@@ -14270,6 +14356,27 @@ every_place!(
     every_place_calls_a_skill_at_the_caret,
     calls_a_skill_at_the_caret_here
 );
+
+#[gpui_kit::test]
+fn asking_for_a_language_keeps_the_draft_of_the_bot_shown_before(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::Window, &world.a.id.clone());
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        here.chat
+            .update(cx, |pane, cx| pane.focus_input(window, cx));
+        type_text(window, "q7xk2mvp", cx);
+    });
+    let (window, view) = open(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.ask_for_a_language(window, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(typed_here(cx, &here), "次の表示言語を追加して: ");
+    session(cx).update(cx, |s, cx| s.set_bot(&world.a.id, cx));
+    cx.run_until_parked();
+    ui(&mut here.cx(cx), here.window, |_, _| {});
+    assert_eq!(typed_here(cx, &here), "q7xk2mvp");
+}
 
 fn asks_for_a_language_in_the_shown_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);

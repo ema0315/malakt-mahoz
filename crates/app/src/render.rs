@@ -8773,6 +8773,7 @@ impl MainView {
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.focus.focus(window, cx);
+                this.ai_settings.update(cx, |s, cx| s.close_catch(cx));
                 this.settings_list = Some(key);
                 cx.notify();
             }))

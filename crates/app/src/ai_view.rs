@@ -1147,12 +1147,6 @@ impl AiPane {
             subscriptions.push(cx.observe(&usage, |_, _, cx| cx.notify()));
         }
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.follow_shell_owner(cx)));
-        if mode == PaneMode::ChatWindow {
-            subscriptions.push(cx.observe_in(&shared, window, |this, _, window, cx| {
-                this.type_asked(window, cx)
-            }));
-            cx.defer_in(window, |this, window, cx| this.type_asked(window, cx));
-        }
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.sync_branch_marks(cx)));
         if mode == PaneMode::Pane {
             subscriptions.push(cx.observe(&shared, |this, shared, cx| {
@@ -1169,6 +1163,12 @@ impl AiPane {
             PaneMode::Docked | PaneMode::Threads | PaneMode::Pane | PaneMode::ShellPane => None,
         };
         if let Some(slot) = slot {
+            if slot == 0 {
+                subscriptions.push(cx.observe_in(&shared, window, |this, _, window, cx| {
+                    this.type_asked(window, cx)
+                }));
+                cx.defer_in(window, |this, window, cx| this.type_asked(window, cx));
+            }
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let b = window.bounds();
                 let now = Some([
@@ -2478,7 +2478,8 @@ impl AiPane {
         cx.notify();
     }
 
-    pub fn start_typing(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_typing(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_draft_bot(window, cx);
         let text = text.to_owned();
         self.input.update(cx, |s, cx| s.set_value(text, window, cx));
         self.focus_input(window, cx);
