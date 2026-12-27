@@ -2034,6 +2034,7 @@ impl App {
             Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list)
                 if list.typing == Typing::None
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
                     && matches!(key.code, KeyCode::Char('W' | '<' | '>' | 'z')) =>
             {
                 next = self.key_workspace(&list.place, key)
@@ -4755,5 +4756,17 @@ mod tests {
         app.change_task(act).unwrap();
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.store.task(&id).unwrap().description, "q7xk2mvp");
+    }
+
+    #[test]
+    fn control_z_on_a_workspace_undoes_and_does_not_fold_it() {
+        let (_dir, mut app) = open_app();
+        let id = app.store.create_workspace(None, "q7k").unwrap().id;
+        app.note(Ok(()));
+        app.go(Go::Tasks(Place::Workspace(id)));
+        ctrl(&mut app, 'z');
+        assert!(app.folded.is_empty());
+        press(&mut app, KeyCode::Char('z'));
+        assert_eq!(app.folded.len(), 1);
     }
 }
