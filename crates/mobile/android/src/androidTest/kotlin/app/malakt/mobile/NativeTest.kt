@@ -2923,6 +2923,20 @@ open class NativeTest : Screens() {
         ui.runOnUiThread { browsing.web.destroy() }
     }
 
+    @Test fun aWebPageHearsOfPasskeysOnlyWithAProvider() {
+        lateinit var browsing: Browsing
+        ui.runOnUiThread {
+            browsing = Browsing(app)
+            browsing.web.loadDataWithBaseURL("https://q7xk2mvp.example/", "<title>m5zx82</title>", "text/html", "utf-8", null)
+        }
+        until { ui.runOnUiThread<Boolean> { browsing.web.title == "m5zx82" && browsing.web.progress == 100 } }
+        val told = AtomicReference("")
+        ui.runOnUiThread { browsing.web.evaluateJavascript("typeof PublicKeyCredential", told::set) }
+        until { told.get().isNotEmpty() }
+        assertEquals(if (passkeys(app)) "\"function\"" else "\"undefined\"", told.get())
+        ui.runOnUiThread { browsing.web.destroy() }
+    }
+
     @Test fun aLockedProfileShowsNothingUntilItIsUnlocked() {
         write(CAT)
         on { window.go(Place("list", "all")) }

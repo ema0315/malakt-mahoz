@@ -3,7 +3,7 @@
 AI bot のアイコンを変更	Change AI bot icon
 AI の設定を取得	Get AI settings
 AI の設定を変更	Change AI settings
-OS のブラウザで開く	Open in system browser
+PC の OS のブラウザで開く	Open in PC system browser
 アイコンを検索: {query}	Search icons: {query}
 アップデートして再起動	Update and restart
 アプリのアイコンを変更	Change app icon
@@ -19,11 +19,11 @@ OS のブラウザで開く	Open in system browser
 テーマを保存: {name}	Save theme: {name}
 テーマを削除: {name}	Delete theme: {name}
 テーマを変更: {name}	Change theme: {name}
-ブラウザで移動: {url}	Go to page: {url}
-ブラウザで開く: {url}	Open in browser: {url}
-ブラウザのページを読む	Read browser page
-ブラウザの拡大率を変更	Change browser zoom
-ブラウザを操作	Control browser
+PC のブラウザで移動: {url}	Go to page in PC browser: {url}
+PC のブラウザで開く: {url}	Open in PC browser: {url}
+PC のブラウザのページを読む	Read PC browser page
+PC のブラウザの拡大率を変更	Change PC browser zoom
+PC のブラウザを操作	Control PC browser
 プラグインのコマンドを実行: {id}	Run plugin command: {id}
 プラグインのフォルダーを変更: {path}	Change plugin folder: {path}
 プラグインの一覧を取得	List plugins
@@ -181,4 +181,4 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 通知を既読にする	Mark notifications as read
 列がありません: {key}	No such column: {key}
 この画面のタスクにないラベルです: {label}（ある: {labels}）	No task on this screen has this label: {label} (available: {labels})
-ページのツールを呼ぶ: {name}	Call page tool: {name}
+PC のブラウザのツールを呼ぶ: {name}	Call PC browser page tool: {name}
