@@ -20,7 +20,7 @@ pub const EFFORT: &str = "ai.effort";
 pub const COORDINATOR: &str = "ai.coordinator";
 pub const WATCH_ASK: &str = "AiWatchInstruction";
 
-const IN_A_TERMINAL: [&str; 33] = [
+const IN_A_TERMINAL: [&str; 36] = [
     LANGUAGE,
     "TaskStatus",
     "TaskPriority",
@@ -54,6 +54,9 @@ const IN_A_TERMINAL: [&str; 33] = [
     manage::CATCH,
     manage::PEOPLE,
     manage::BOTS,
+    manage::PLUGINS,
+    manage::EXPORT,
+    manage::IMPORT,
 ];
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -310,6 +313,8 @@ mod tests {
             keys,
             [
                 LANGUAGE,
+                manage::EXPORT,
+                manage::IMPORT,
                 "TaskStatus",
                 "TaskPriority",
                 "TaskAssignee",
@@ -341,7 +346,8 @@ mod tests {
                 "AlertHour",
                 manage::PEOPLE,
                 AUTO_LOCK,
-                PANE_KEYS
+                PANE_KEYS,
+                manage::PLUGINS
             ]
         );
         let headings: Vec<&str> = all.iter().filter_map(|e| e.heading.as_deref()).collect();
@@ -351,12 +357,14 @@ mod tests {
                 "ターミナル版",
                 "AI",
                 "アプリと共通\n言語・Language",
+                "一般",
                 "タスク",
                 "AI",
                 "通知",
                 "担当者",
                 "セキュリティ",
-                "キー操作"
+                "キー操作",
+                "プラグイン"
             ]
         );
     }

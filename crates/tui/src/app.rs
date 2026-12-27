@@ -2822,6 +2822,7 @@ impl App {
             return None;
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
+        page.locked = self.lockable;
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
@@ -2831,6 +2832,10 @@ impl App {
         match page.key(&mut self.store, key, edit) {
             Ok(manage::Step::Leave) => return true,
             Ok(manage::Step::Stay) => self.note(Ok(())),
+            Ok(manage::Step::Said(said)) => {
+                self.note(Ok(()));
+                self.notice = Some(said);
+            }
             Ok(manage::Step::Ran) => {
                 self.note(Ok(()));
                 if !self.app_open {
