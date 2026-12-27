@@ -123,15 +123,13 @@ mod tests {
     #[test]
     fn unread_notices_older_than_the_listed_ones_are_counted() {
         let (_dir, mut app) = open_app();
-        let task = app
-            .store
-            .create_task(None, &TaskDraft::titled("q7xk2m"))
-            .unwrap();
-        for n in 0..=SHOWN {
-            app.store
-                .add_bot_comment_notice("v8r", "", "", &format!("n{n}"), &task.id)
-                .unwrap();
+        let mut draft = TaskDraft::titled("q7xk2m");
+        draft.due = Some("2024-02-17 10:00".into());
+        for _ in 0..=SHOWN {
+            app.store.create_task(None, &draft).unwrap();
         }
+        let now = malakt_core::alert::due_at("2024-02-17 10:00").unwrap();
+        app.store.sweep_due_alerts(now).unwrap();
         app.go(Go::Notices);
         assert_eq!(app.notices.len(), SHOWN);
         assert_eq!(app.unread as usize, SHOWN + 1);
