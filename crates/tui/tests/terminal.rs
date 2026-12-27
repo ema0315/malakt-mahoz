@@ -1,3 +1,4 @@
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -154,6 +155,34 @@ fn app_opens(db: &Path) -> std::fs::File {
     let app = std::fs::File::open(home::running_file(db)).unwrap();
     app.lock().unwrap();
     app
+}
+
+fn older_background(db: &Path) {
+    let listener = door::open(&db.with_extension("tui.json"), "q7xk2mvp", 2).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            if line.contains("Stop") {
+                return;
+            }
+            if line.contains("Busy") {
+                let _ = door::say(&mut &stream, &false);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_background_of_another_version_is_replaced_when_the_screen_opens() {
+    let desk = Desk::new();
+    older_background(&desk.db());
+    let terminal = desk.open();
+    wait(&terminal, "今のバージョンの画面が出る", |s| {
+        s.contains("すべてのタスク")
+    });
+    let (_, at) = door::knock(&desk.db().with_extension("tui.json")).unwrap();
+    assert!(at.build.starts_with(env!("CARGO_PKG_VERSION")));
 }
 
 #[test]

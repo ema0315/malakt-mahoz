@@ -3,7 +3,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::{cursor, event, execute, style, terminal};
@@ -102,7 +102,8 @@ pub fn listen(db: &Path) -> Result<(TcpListener, String), String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let listener = door::open(&door_path(db), &token, PROTOCOL).map_err(|e| e.to_string())?;
+    let listener = door::open_built(&door_path(db), &token, PROTOCOL, &this_build())
+        .map_err(|e| e.to_string())?;
     Ok((listener, token))
 }
 
@@ -112,17 +113,41 @@ fn connect(db: &Path) -> Option<(TcpStream, Door)> {
 
 fn serving_exe() -> std::io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    if !cfg!(windows) || !exe.components().any(|c| c.as_os_str() == "target") {
+    if !cfg!(windows) || !built_here(&exe) {
         return Ok(exe);
     }
     replaced_whole(&exe, exe.with_file_name("malakt-serve.exe"))
 }
 
+fn built_here(exe: &Path) -> bool {
+    exe.components().any(|c| c.as_os_str() == "target")
+}
+
+fn build(path: &Path) -> std::io::Result<(u64, SystemTime)> {
+    let file = std::fs::metadata(path)?;
+    Ok((file.len(), file.modified()?))
+}
+
+fn build_of(exe: &Path) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match built_here(exe).then(|| build(exe)) {
+        Some(Ok((len, at))) => {
+            let at = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+            format!("{version}+{len}.{}", at.as_nanos())
+        }
+        _ => version.into(),
+    }
+}
+
+fn this_build() -> String {
+    build_of(&std::env::current_exe().unwrap_or_default())
+}
+
+fn same_as_this(door: &Door) -> bool {
+    door.protocol == PROTOCOL && door.build == this_build()
+}
+
 fn same_build(exe: &Path, copy: &Path) -> bool {
-    let build = |path: &Path| {
-        let file = std::fs::metadata(path)?;
-        Ok::<_, std::io::Error>((file.len(), file.modified()?))
-    };
     matches!((build(exe), build(copy)), (Ok(exe), Ok(copy)) if exe == copy)
 }
 
@@ -306,7 +331,7 @@ fn pasted(inputs: Vec<Event>) -> Vec<Event> {
 pub fn attach(db: &Path) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     let (mut stream, door) = match connect(db) {
-        Some(found) if found.1.protocol == PROTOCOL => found,
+        Some(found) if same_as_this(&found.1) => found,
         Some(_) => {
             if !quiet(db) && !agreed(say!("前のバージョンのシェルと bot がバックグラウンドで動いています。終了して新しいバージョンを開きますか？"))? {
                 return Ok(());
@@ -390,6 +415,48 @@ mod tests {
         text.chars()
             .flat_map(|c| [key(c, KeyEventKind::Press), key(c, KeyEventKind::Release)])
             .collect()
+    }
+
+    #[test]
+    fn what_ends_a_background_is_said_the_same_way_by_every_version() {
+        let token = || "q7xk2mvp".to_owned();
+        assert_eq!(
+            serde_json::to_string(&Sent::Stop { token: token() }).unwrap(),
+            r#"{"Stop":{"token":"q7xk2mvp"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Sent::Busy { token: token() }).unwrap(),
+            r#"{"Busy":{"token":"q7xk2mvp"}}"#
+        );
+    }
+
+    #[test]
+    fn only_a_background_of_this_build_is_joined() {
+        let door = |protocol, build: &str| Door {
+            port: 1,
+            token: "q7xk2mvp".into(),
+            protocol,
+            build: build.into(),
+        };
+        assert!(same_as_this(&door(PROTOCOL, &this_build())));
+        assert!(!same_as_this(&door(PROTOCOL + 1, &this_build())));
+        assert!(!same_as_this(&door(PROTOCOL, "")));
+        assert!(!same_as_this(&door(PROTOCOL, "q7xk2mvp")));
+    }
+
+    #[test]
+    fn a_build_from_source_is_told_apart_by_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        for (folder, same) in [("k3vd", true), ("target", false)] {
+            let exe = dir.path().join(folder).join("w8pz");
+            std::fs::create_dir(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, "q7xk2mvp").unwrap();
+            let first = build_of(&exe);
+            std::fs::write(&exe, "zr8w3n").unwrap();
+            assert_eq!(build_of(&exe) == first, same);
+            assert_eq!(first == version, same);
+        }
     }
 
     #[test]
