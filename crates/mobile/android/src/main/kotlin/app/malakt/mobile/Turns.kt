@@ -9,8 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -40,18 +38,18 @@ fun StepLine(text: String, state: String, detail: String) = Row(Modifier.fillMax
 }
 
 @Composable
-fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObject) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObject, look: Triple<Color, Color, Color?>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
     when (row.text("kind")) {
         "error" -> Fault(m, row.text("text"))
         "choices" -> Options(m, talk, row)
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
         "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"))
         "agent" -> Continue(m, window, row)
-        "talk" -> Replied(m, row.text("title"), "terminal", row, false, tr("返事をコピー"), end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
+        "talk" -> Replied(m, row.text("title"), "terminal", row, look, false, tr("返事をコピー"), end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
             val last = talk.history.lastOrNull { it.text("kind") == "talk" && it.obj("run").toString() == row.obj("run").toString() }
             if (last?.optInt("at") == row.optInt("at")) Continue(m, window, row)
         }
-        "thread" -> Replied(m, row.text("title"), if (row.optBoolean("failed")) "circle-x" else "circle-check", row, row.optBoolean("failed"), tr("結果をコピー"), end = "", open = { m.openChat(row.text("bot").ifEmpty { talk.bot }, row.text("chat")) }) {}
+        "thread" -> Replied(m, row.text("title"), if (row.optBoolean("failed")) "circle-x" else "circle-check", row, look, row.optBoolean("failed"), tr("結果をコピー"), end = "", open = { m.openChat(row.text("bot").ifEmpty { talk.bot }, row.text("chat")) }) {}
         "agents" -> Batch(m, talk, row)
     }
 }
@@ -150,10 +148,11 @@ fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M, done
 }
 
 @Composable
-private fun Replied(m: Mobile, title: String, icon: String, row: JSONObject, failed: Boolean, copies: String, end: String, open: () -> Unit, more: @Composable () -> Unit) {
+private fun Replied(m: Mobile, title: String, icon: String, row: JSONObject, look: Triple<Color, Color, Color?>, failed: Boolean, copies: String, end: String, open: () -> Unit, more: @Composable () -> Unit) {
     val layers = LocalLayers.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val line = if (failed) C.danger else C.border
+    val (fill, text, line) = look
+    val shape = RoundedCornerShape(u(18))
     val tint = when (icon) { "circle-x" -> C.danger; "circle-check" -> C.success; else -> C.mutedText }
     Stack(Modifier.fillMaxWidth().testTag("replied"), s(2)) {
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
@@ -168,13 +167,14 @@ private fun Replied(m: Mobile, title: String, icon: String, row: JSONObject, fai
             }
         }
         Column(
-            Modifier.fillMaxWidth().padding(start = s(2)).keep { bounds = it }
-                .drawBehind { drawLine(line, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx()) }
+            Modifier.fillMaxWidth().keep { bounds = it }.clip(shape).background(fill).then(line?.let { Modifier.edge(1.dp, it, shape) } ?: Modifier)
                 .tap(tag = "reply", hold = { layers.menu(bounds, listOf(Choice(copies, "copy") { m.copy(row.text("text"), tr("コピーしました")) }), Corner.Free) }) {}
-                .padding(start = s(3)),
+                .padding(horizontal = s(4), vertical = s(3)),
         ) {
-            val blocks = row.rows("prose")
-            if (blocks.isEmpty()) Txt(row.text("text"), color = if (failed) C.danger else C.foreground) else Prose(m, blocks, wide = true)
+            CompositionLocalProvider(LocalInk provides text) {
+                val blocks = row.rows("prose")
+                if (blocks.isEmpty()) Txt(row.text("text"), color = if (failed) C.danger else text) else Prose(m, blocks, color = text, wide = true)
+            }
         }
         more()
     }
