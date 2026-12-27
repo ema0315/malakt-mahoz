@@ -30,7 +30,12 @@ impl App {
         let id = self.notices[at].id.clone();
         match key.code {
             KeyCode::Char(' ') if self.notices[at].task_id.is_some() => {
-                let done = self.change_task(Act::CheckNotice { id }).map(|_| ());
+                let task = self.notices[at].task_id.as_deref().unwrap_or_default();
+                let closed = self.store.task(task).is_ok_and(|t| !t.status.is_open());
+                let done = match closed {
+                    true => self.write(|s| s.mark_notice_read(&id)).map(|_| ()),
+                    false => self.change_task(Act::CheckNotice { id }).map(|_| ()),
+                };
                 self.note(done);
             }
             KeyCode::Char('m') => {
