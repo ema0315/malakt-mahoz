@@ -1569,6 +1569,7 @@ private struct Talkbox: View {
                     .padding(.horizontal, s(1)).padding(.top, s(1))
                 }
                 Abouts(talk: talk, drafts: m.drafts)
+                Calls(drafts: m.drafts, key: talk.draft, skills: talk.form?.rows("calls") ?? [])
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
                     Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
