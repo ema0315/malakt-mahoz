@@ -1,5 +1,8 @@
 use gpui_kit::*;
-use malakt_core::{act::Act, Id};
+use malakt_core::{
+    act::{Act, PASTE_MAX},
+    Id,
+};
 use malakt_words::say;
 
 use crate::panes::PaneOverlay;
@@ -54,8 +57,6 @@ pub const SMALLER_KEY: &str = if MAC { "cmd--" } else { "ctrl--" };
 pub const RESET_KEY: &str = if MAC { "cmd-0" } else { "ctrl-0" };
 
 const MAC: bool = cfg!(target_os = "macos");
-
-const PASTE_MAX: usize = 200;
 
 const PAGE: isize = 10;
 
