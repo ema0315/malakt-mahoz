@@ -674,7 +674,7 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("pasting on a PC", pcPasteOffered), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
@@ -4292,6 +4292,31 @@ private let turnLimit = 120
         typing.insertText("\n")
         await wait("answer of the PC") { rows(pane).contains("> 吾輩は猫") }
         await capture("pc-terminal")
+    }
+
+    private func pcAboveKeyboard() async throws {
+        check(Footing.lifted(0, floor: 840, top: 800) == 0 && Footing.lifted(0, floor: 841, top: 800) == 41, "screen left alone unless the keyboard covers it")
+        check(Footing.lifted(300, floor: 540, top: 500) == 340 && Footing.lifted(300, floor: 200, top: 500) == 0, "lift that follows the keyboard")
+        guard let stage = window.rootViewController as? Stage else { throw Failure("stage") }
+        let (pane, typing, grid) = try await writtenPane()
+        let low = { (view: UIView) in view.convert(view.bounds, to: self.window).maxY }
+        let clear = { Footing.shared.top.map { low(grid) <= $0 && low(typing) <= $0 } ?? false }
+        await wait("line being typed above the keyboard") { clear() }
+        await pause(0.5)
+        check(Footing.shared.lift == 0, "no second lift over the keyboard")
+        dismissKeyboard()
+        await wait("keyboard away") { Footing.shared.top == nil }
+        await settle(1)
+        let whole = low(grid)
+        let regions = stage.safeAreaRegions
+        stage.safeAreaRegions = .container
+        defer { stage.safeAreaRegions = regions }
+        _ = typing.becomeFirstResponder()
+        await wait("line being typed above a keyboard the screen missed") { Footing.shared.lift > 0 && clear() }
+        pane.type("seq 90\n")
+        await wait("last line above the keyboard") { rows(pane).contains("90") && clear() }
+        dismissKeyboard()
+        await wait("whole screen after the keyboard") { Footing.shared.lift == 0 && abs(low(grid) - whole) < 1 }
     }
 
     private func pcPasteOffered() async throws {
