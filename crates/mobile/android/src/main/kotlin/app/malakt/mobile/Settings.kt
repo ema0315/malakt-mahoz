@@ -105,7 +105,12 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     val all = told ?: return
     if (caught == null && !uncaught) return
     val pages = m.fitted(sought ?: all, seat, caught)
-    val slots = remember(pages, about) { slots(m, seat, pages, about, close) }
+    val arrange = arranged(all)
+    var opened by remember { mutableStateOf(setOf<String>()) }
+    val folding = arrange == "fold" && find.isBlank()
+    val slots = remember(pages, about, arrange, folding, opened) {
+        slots(m, seat, pages, about, close, folding = folding, compact = arrange == "columns", opened = opened) { opened = if (it in opened) opened - it else opened + it }
+    }
     val scroll = rememberLazyListState(slots.placeOf(section).coerceAtLeast(0))
     val page by remember(slots) { derivedStateOf { slots.getOrNull(if (scroll.canScrollForward) scroll.firstVisibleItemIndex else slots.lastIndex)?.page ?: 0 } }
     var aimed by remember { mutableStateOf(section) }
@@ -240,7 +245,13 @@ private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List
     }
 }
 
-private fun slots(m: Mobile, seat: Seat, pages: List<Page>, about: String, close: () -> Unit, titled: Boolean = true): List<Slot> = buildList {
+private fun arranged(all: JSONObject) = all.rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }
+    .firstOrNull { it.text("id") == "SettingsArrange" }?.text("value") ?: "columns"
+
+private fun slots(
+    m: Mobile, seat: Seat, pages: List<Page>, about: String, close: () -> Unit, titled: Boolean = true,
+    folding: Boolean = false, compact: Boolean = false, opened: Set<String> = emptySet(), unfold: (String) -> Unit = {},
+): List<Slot> = buildList {
     pages.forEachIndexed { index, page ->
         if (titled) add(Slot("page:${page.id}", index) {
             Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)).heads(), Size.XL)
@@ -253,9 +264,17 @@ private fun slots(m: Mobile, seat: Seat, pages: List<Page>, about: String, close
                 }
             })
             val unfolds = rows.any { it.text("look") in unfolding }
+            val more = if (folding) rows.filter { it.optBoolean("folds") } else emptyList()
+            val usual = if (folding) rows.filterNot { it.optBoolean("folds") } else rows
             add(Slot("card:$id", index) {
                 Column(Modifier.fillMaxWidth().padding(bottom = s(8)).panel(glass(C.popover), C.border.copy(alpha = C.border.alpha * .6f), Round.lg).then(if (unfolds) Modifier else Modifier.stretching()).padding(horizontal = s(4))) {
-                    rows.forEachIndexed { at, row -> key(row.text("id")) { Box(if (unfolds) Modifier else Modifier.sliding()) { SettingRow(m, seat, row, at == 0, about, close) } } }
+                    val line: @Composable (JSONObject, Boolean) -> Unit = { row, first -> key(row.text("id")) { Box(if (unfolds) Modifier else Modifier.sliding()) { SettingRow(m, seat, row, first, compact, about, close) } } }
+                    usual.forEachIndexed { at, row -> line(row, at == 0) }
+                    if (more.isNotEmpty()) {
+                        val open = id in opened
+                        More(more.joinToString(tr("・")) { it.text("name") }, open, usual.isEmpty(), "more:$id") { unfold(id) }
+                        if (open) for (row in more) line(row, false)
+                    }
                 }
             })
         }
@@ -268,7 +287,11 @@ fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modi
     val scroll = rememberLazyListState()
     val caught = view(m, screen("caught"))
     val pages = m.fitted(shown, seat, caught)
-    val slots = remember(pages, page, about) { slots(m, seat, pages.filter { it.id == page }, about, {}, false) }
+    val arrange = arranged(shown)
+    var opened by remember { mutableStateOf(setOf<String>()) }
+    val slots = remember(pages, page, about, arrange, opened) {
+        slots(m, seat, pages.filter { it.id == page }, about, {}, false, arrange == "fold", arrange == "columns", opened) { opened = if (it in opened) opened - it else opened + it }
+    }
     val unsent = remember { mutableStateMapOf<String, String>() }
     CompositionLocalProvider(LocalUnsent provides unsent) {
         LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(s(3))) {
@@ -279,19 +302,42 @@ fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modi
 }
 
 @Composable
-private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, about: String, close: () -> Unit) {
+private fun More(names: String, open: Boolean, first: Boolean, tag: String, run: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f)))
+            .heightIn(min = TOUCH).press(tag, tr("詳細"), true, Color.Transparent, C.accent, Round.md, run = run),
+        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+    ) {
+        Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f))
+        Txt(tr("詳細"))
+        Quiet(names, Modifier.weight(1f), lines = 1)
+    }
+}
+
+@Composable
+private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, compact: Boolean, about: String, close: () -> Unit) {
     val look = row.text("look")
     val id = row.text("id")
     val line = if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f))
     val inset = if (row.optBoolean("nested")) Modifier.padding(start = s(6)) else Modifier
+    var noted by remember { mutableStateOf(false) }
     val label: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(s(.5f))) {
-            Txt(row.text("name"))
-            if (row.text("note").isNotEmpty()) Quiet(row.text("note"))
+            val note = row.text("note")
+            if (compact && note.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
+                    Txt(row.text("name"), Modifier.weight(1f, false))
+                    Btn(icon = "info", fill = Fill.Ghost, size = Big.XS, tip = tr("説明"), tag = "note:$id") { noted = !noted }
+                }
+                if (noted) Quiet(note)
+            } else {
+                Txt(row.text("name"))
+                if (note.isNotEmpty()) Quiet(note)
+            }
         }
     }
     val control: @Composable () -> Unit = { Control(m, seat, row, about, close) }
-    Box(Modifier.fillMaxWidth().then(inset).then(line).padding(vertical = if (look in unnamed || look == "http") s(3) else s(4)).testTag("setting:$id")) {
+    Box(Modifier.fillMaxWidth().then(inset).then(line).padding(vertical = if (compact) s(2) else if (look in unnamed || look == "http") s(3) else s(4)).testTag("setting:$id")) {
         when {
             look in unnamed -> control()
             look == "http" -> HttpSetting(m, label)
