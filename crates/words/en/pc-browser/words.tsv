@@ -277,3 +277,6 @@ PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {
 このページでは、ページのツールを呼べません	Page tools cannot be called on this page
 ページのツールが失敗しました: {e}	The page tool failed: {e}
 ページのツールが終わりませんでした	The page tool did not finish
+HTML で保存	Save as HTML
+ページの読み取りが終わりませんでした	Reading the page didn't finish
+アーティファクト「{title}」の表示中のページを HTML にできませんでした: {e}	Couldn't turn the shown page of artifact "{title}" into HTML: {e}

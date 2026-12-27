@@ -58,10 +58,19 @@ pub fn read(id: &str, cx: &App) -> Result<Artifact, String> {
 }
 
 pub fn write(artifact: &Artifact, files: &Files, path: &Path) -> Result<u64, String> {
+    let bytes = if files.is_empty() {
+        core::file_text(artifact).into_bytes()
+    } else {
+        bundle(artifact, files)?
+    };
+    write_bytes(&artifact.title, &bytes, path)
+}
+
+pub fn write_bytes(title: &str, bytes: &[u8], path: &Path) -> Result<u64, String> {
     let failed = |e: std::io::Error| {
         say!(
             "アーティファクト「{title}」を {path} に保存できませんでした: {e}",
-            title = artifact.title,
+            title,
             path = path.display(),
             e
         )
@@ -69,12 +78,7 @@ pub fn write(artifact: &Artifact, files: &Files, path: &Path) -> Result<u64, Str
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(failed)?;
     }
-    let bytes = if files.is_empty() {
-        core::file_text(artifact).into_bytes()
-    } else {
-        bundle(artifact, files)?
-    };
-    std::fs::write(path, &bytes).map_err(failed)?;
+    std::fs::write(path, bytes).map_err(failed)?;
     Ok(bytes.len() as u64)
 }
 
@@ -117,12 +121,27 @@ pub fn download(
         Err(e) => return window.defer(cx, move |window, cx| done(Err(e), window, cx)),
     };
     let name = file_name(&artifact, &files);
+    let url = core::url(&artifact.id);
+    let title = artifact.title.clone();
+    let write = move |path: &Path| write(&artifact, &files, path);
+    deliver(title, url, name, write, window, cx, done)
+}
+
+pub fn deliver(
+    title: String,
+    url: String,
+    name: String,
+    write: impl Fn(&Path) -> Result<u64, String> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+    done: impl FnOnce(Result<PathBuf, String>, &mut Window, &mut App) + 'static,
+) {
     let dir = match crate::downloads::download_dir(cx) {
         Ok(dir) => dir,
         Err(e) => {
             let failed = say!(
                 "アーティファクト「{title}」を保存できませんでした: {e}",
-                title = artifact.title,
+                title = title,
                 e
             );
             return window.defer(cx, move |window, cx| done(Err(failed), window, cx));
@@ -131,7 +150,7 @@ pub fn download(
     let path = dir.join(&name);
     let ask = crate::downloads::shared(cx).read(cx).rules.ask;
     if !ask && !path.exists() {
-        let result = save_to(&artifact, &files, path, cx);
+        let result = save_to(url, &write, path, cx);
         return window.defer(cx, move |window, cx| done(result, window, cx));
     }
     let shown = if dir.is_dir() {
@@ -147,16 +166,16 @@ pub fn download(
                 Ok(Ok(None)) => return,
                 Ok(Err(e)) => Err(say!(
                     "アーティファクト「{title}」の保存先を選べませんでした: {e}",
-                    title = artifact.title,
+                    title = title,
                     e
                 )),
                 Err(_) => Err(say!(
                     "アーティファクト「{title}」の保存先を選ぶ画面が閉じられました",
-                    title = artifact.title
+                    title = title
                 )),
             };
             let finished = cx.update(|window, cx| {
-                let result = chosen.and_then(|path| save_to(&artifact, &files, path, cx));
+                let result = chosen.and_then(|path| save_to(url, &write, path, cx));
                 done(result, window, cx)
             });
             if let Err(e) = finished {
@@ -167,13 +186,12 @@ pub fn download(
 }
 
 fn save_to(
-    artifact: &Artifact,
-    files: &Files,
+    url: String,
+    write: &impl Fn(&Path) -> Result<u64, String>,
     path: PathBuf,
     cx: &mut App,
 ) -> Result<PathBuf, String> {
-    let result = write(artifact, files, &path);
-    let url = core::url(&artifact.id);
+    let result = write(&path);
     let recorded = path.clone();
     let kept = result.clone();
     crate::downloads::shared(cx)
