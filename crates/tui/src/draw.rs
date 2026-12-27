@@ -2,6 +2,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
 use malakt_core::panes::{Action, PaneId};
+use malakt_core::reactions;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
 use malakt_core::{Status, Task};
 use malakt_term::{style, BACKGROUND};
@@ -24,6 +25,7 @@ use crate::editor::Editor;
 use crate::history::History;
 use crate::link::{self, Link};
 use crate::model::{Chooser, Known};
+use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
 
@@ -273,7 +275,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 13;
+    let others = app.workspaces.len() + app.shells.len() + 15;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -297,11 +299,24 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     head(&mut rows, say!("ワークスペース"; "page"));
     let mut tree = Vec::new();
     branch(app, None, 0, &mut tree);
+    let mut folds = Vec::new();
     for (depth, id, name) in tree {
-        let name = cut(&name, width.saturating_sub(depth * 2 + 4));
+        let name = cut(&name, width.saturating_sub(depth * 2 + 6));
+        let parent = app
+            .workspaces
+            .iter()
+            .any(|w| w.parent_id.as_deref() == Some(&*id));
+        let fold = match (parent, app.folded.contains(&id)) {
+            (false, _) => "  ",
+            (true, true) => "▸ ",
+            (true, false) => "▾ ",
+        };
+        if parent {
+            folds.push((rows.len(), depth * 2, id.clone()));
+        }
         let count = app.counts.get(&id).copied().unwrap_or(0);
         rows.push((
-            format!("{}{name}", "  ".repeat(depth)).into(),
+            format!("{}{fold}{name}", "  ".repeat(depth)).into(),
             if count > 0 {
                 count.to_string()
             } else {
@@ -310,6 +325,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             Some(Go::Tasks(Place::Workspace(id))),
         ));
     }
+    rows.push((
+        Line::styled(say!("+ 新規"), ink(MUTED)),
+        String::new(),
+        Some(Go::NewWorkspace),
+    ));
     head(&mut rows, "bot");
     for bot in &app.bots {
         let chat = latest(app, &bot.id);
@@ -328,6 +348,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             }
         }
     }
+    rows.push((
+        Line::styled(say!("+ 新規"), ink(MUTED)),
+        String::new(),
+        Some(Go::NewBot),
+    ));
     head(&mut rows, say!("ターミナル"));
     for (id, tab) in &app.shells {
         let seen = app
@@ -350,6 +375,14 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         Some(Go::NewShell),
     ));
     let last = inner.height.saturating_sub(1);
+    for (y, x, id) in folds {
+        if (y as u16) < last.saturating_sub(1) {
+            let mut mark = row(inner, y as u16);
+            mark.x += x as u16;
+            mark.width = 2;
+            app.spots.push((mark.intersection(inner), Spot::Fold(id)));
+        }
+    }
     let mut faces = Vec::new();
     let mut under = None;
     let spots: Vec<_> = rows
@@ -440,7 +473,9 @@ fn branch(app: &App, parent: Option<&str>, depth: usize, out: &mut Vec<(usize, S
     for w in &app.workspaces {
         if w.parent_id.as_deref() == parent {
             out.push((depth, w.id.clone(), w.name.clone()));
-            branch(app, Some(&w.id), depth + 1, out);
+            if !app.folded.contains(&w.id) {
+                branch(app, Some(&w.id), depth + 1, out);
+            }
         }
     }
 }
@@ -529,8 +564,11 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             link,
             chooser,
             history,
+            react,
         }) => {
-            if let Some(history) = history {
+            if let Some(react) = react {
+                rows = reacting(frame, padded, react, on);
+            } else if let Some(history) = history {
                 rows = listed(app, frame, padded, history, on);
             } else if let Some(chat) = app.chats.get(chat) {
                 let chooser = chooser.as_deref();
@@ -589,6 +627,35 @@ fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
             inner.y + (y - skip) as u16,
         ));
     }
+}
+
+fn reacting(frame: &mut Frame, area: Rect, react: &React, on: bool) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    let hint = match react.on {
+        Some(_) => say!("絵文字を検索"),
+        None => say!("検索"),
+    };
+    field(frame, top, &react.query, hint, on);
+    let skip = (react.at + 1).saturating_sub(list.height as usize);
+    let shown = react.rows().into_iter().enumerate().skip(skip);
+    for (y, (ix, one)) in shown.take(list.height as usize).enumerate() {
+        let area = row(list, y as u16);
+        rows.push((area, ix));
+        if react.at == ix {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let text = match one {
+            react::Choice::Message(_, line) => format!(" {line}"),
+            react::Choice::Emoji(emoji, mine) => {
+                let mark = if mine { "✓" } else { " " };
+                let name = reactions::name(emoji).unwrap_or_default();
+                format!(" {mark} {emoji}  {name}")
+            }
+        };
+        put(frame, area, Line::raw(cut(&text, area.width as usize)));
+    }
+    rows
 }
 
 fn listed(
@@ -1464,6 +1531,16 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         put(frame, area, Line::styled(notice.clone(), ink(RED)));
         return;
     }
+    if let Some(naming) = &app.naming {
+        let label = format!("{}  ", naming.label());
+        let room = area.width.saturating_sub(wide(&label));
+        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
+        let text = rows.into_iter().nth(y).unwrap_or_default();
+        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
+        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
+        put(frame, area, line);
+        return;
+    }
     let keys: Vec<(&str, &str)> = if app.prefix {
         vec![
             ("?", say!("一覧"; "keys")),
@@ -1533,6 +1610,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
             ],
+            Some(Pane::Bot { react: Some(_), .. }) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("決定")),
+                ("Esc", say!("戻る")),
+            ],
             Some(Pane::Bot {
                 history: Some(_), ..
             }) => vec![
@@ -1567,6 +1649,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                         ("Alt+Enter", say!("改行")),
                         ("Ctrl+N", say!("新しいチャット")),
                         ("Ctrl+O", say!("会話の一覧")),
+                        ("Ctrl+R", say!("リアクションを付ける")),
                         ("PageUp / PageDown", say!("スクロール")),
                     ];
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
@@ -1627,6 +1710,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     keys.push(("i".into(), say!("チャット")));
     keys.push(("Space".into(), say!("中身を変える")));
     keys.push(("s".into(), say!("左のメニュー")));
+    keys.push((",".into(), say!("名前を変更")));
     keys.push(("Ctrl+L".into(), say!("ロック")));
     keys.push(("q / Ctrl+Q".into(), say!("画面を閉じる")));
     keys.push(("Ctrl+C × 2".into(), say!("画面を閉じる")));
@@ -1730,6 +1814,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
         let text = shown(&mut app);
@@ -1817,6 +1902,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
         app.sidebar = false;
@@ -1985,6 +2071,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
     }
