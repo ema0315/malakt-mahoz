@@ -42,7 +42,7 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 | `malakt-mahoz-v<番号>-windows-x86_64.zip` | Windows |
 | `malakt-mahoz-v<番号>-ios-arm64.ipa` | iPhone。未署名なので、入れる前に署名します |
 | `malakt-mahoz-v<番号>-android-arm64.apk` | Android 8.0 以降。動作を保証するのは Android 17 以降。リリース用の鍵で署名済みです |
-| `minimum-os` | macOS のバージョンと Linux の glibc の下限。`packaging/minimum-os` の写しです |
+| `minimum-os` | macOS のバージョンと Linux の glibc の下限。`packaging/minimum-os` のコピーです |
 | `SHA256SUMS` | 全部のファイルのハッシュ |
 
 IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/ipa.sh` でリリースの番号を入れて作ります。そのビルドの保存期間が切れていれば、GitHub の `xcode-27` のランナーでビルドします。IPA を作れなかったときは、ログにエラーを出して IPA なしで公開します。

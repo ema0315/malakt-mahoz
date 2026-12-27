@@ -13,7 +13,7 @@
   - ワークスペースの設定の「ターミナルのフォルダー」に書いたフォルダーで始まります（`~` はホーム。書いていなければホーム）
   - 環境変数 `MALAKT_TASK_ID`・`MALAKT_TASK_TITLE`・`MALAKT_WORKSPACE` に、タスクの ID・タイトル・ワークスペースの名前が入ります
 - **MCP**: ターミナルを開くと、そのシェルの Claude Code と Cursor に、このアプリの MCP サーバーが登録されます（[docs/mcp.md](mcp.md)）。`claude` や `agent` と入力するだけで、タスクを読み書きできます
-  - Claude Code は `claude mcp add --scope user` と同じ登録、Cursor は `~/.cursor/mcp.json` への書き足しです。`claude` や `~/.cursor` がなければ何もしません。アプリの場所が変わると、次にターミナルを開いたときに登録し直します
+  - Claude Code は `claude mcp add --scope user` と同じ登録、Cursor は `~/.cursor/mcp.json` への追記です。`claude` や `~/.cursor` がなければ何もしません。アプリの場所が変わると、次にターミナルを開いたときに登録し直します
   - WSL の中には `~/.malakt-mahoz/bin/malakt-mahoz` を置き、それを登録します。これは `/mnt/c/...` の Windows のアプリを起こし、Claude Code などが終わって入力が閉じたら（1 秒待って）、止められたらすぐ、Windows の側の MCP サーバーも `taskkill.exe` で止めます。WSL から起こした Windows のプログラムは、WSL の側が終わっても止まらず、残ったサーバーが WSL とのソケットを持ったまま溜まると、WSL が `Wsl/Service/WSAENOBUFS` で起動できなくなるためです。`~/.local/bin` があれば、同じものを `malakt-mahoz` の名前でも置きます
   - タブの右のプラグのボタンで、手でも登録できます。Claude Code と Codex は、見ているシェルで有効な登録のコマンドが入力の行に入ります（Enter で実行）。Cursor はその場で登録します
   - どのターミナルにも `MALAKT_MAHOZ_BIN` と `MALAKT_MAHOZ_DB` が渡ります。WSL 以外では、`malakt-mahoz` の名前でもこのアプリを呼べます

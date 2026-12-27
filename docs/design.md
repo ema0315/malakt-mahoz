@@ -11,11 +11,11 @@
 - 上下のバーは `bar(.top)` と `bar(.bottom)` で付ける。バーの高さの分だけ、中身の最初と最後に余白が入る。
 - ガラスのパネル（`pane`）の中のスクロールには、端のぼかしを付けない。画面いっぱいのスクロールは、バーの下だけを柔らかくぼかし、境目の線を出さない。
 - `UIScrollView` と `UITextView` を直接使う所は、`keepWhole()` で端のぼかしを消す。
-- `NavigationTest.swift` の `ends` が、画像を撮る全部の画面で、最後の行の止まる位置とぼかしを確かめる。
-- 指で下に引いてキーボードを閉じたあと、入力欄をもう一度押すとキーボードが出る。iOS 18 までの会話の入力欄は、`safeAreaInset` に入れず、会話の上に重ねて `afloat` で置く。`FingerTest.swift` が確かめる。
-- iPhone 版の標準の背景は、テーマの背景の一色にする。色のにじみやグラデーションを敷かない。ガラスは縁の細い線と下に落ちる影で見せる。`NavigationTest.swift` が確かめる。
-- キーボードが出ている間は、入力中の行がキーボードの上に見える。画面がキーボードの高さに合わせて縮まなかったときは、`Footing.swift` が下の余白を足す。`NavigationTest.swift` が確かめる。
-- 何も入力していないのに下のタブが隠れたままにならない。`NavigationTest.swift` が確かめる。
+- `NavigationTest.swift` の `ends` が、画像を撮る全部の画面で、最後の行の止まる位置とぼかしを確認する。
+- 指で下に引いてキーボードを閉じたあと、入力欄をもう一度押すとキーボードが出る。iOS 18 までの会話の入力欄は、`safeAreaInset` に入れず、会話の上に重ねて `afloat` で置く。`FingerTest.swift` が確認する。
+- iPhone 版の標準の背景は、テーマの背景の一色にする。色のにじみやグラデーションを敷かない。ガラスは縁の細い線と下に落ちる影で見せる。`NavigationTest.swift` が確認する。
+- キーボードが出ている間は、入力中の行がキーボードの上に見える。画面がキーボードの高さに合わせて縮まなかったときは、`Footing.swift` が下の余白を追加する。`NavigationTest.swift` が確認する。
+- 何も入力していないのに下のタブが隠れたままにならない。`NavigationTest.swift` が確認する。
 
 ## 描き直し（iPhone 版）
 
@@ -26,7 +26,7 @@
 - 設定は 1 項目ずつ作る。見ているページが変わったときは、左のページの列だけを描き直す。アプリの状態を読み直しても、項目の中身が同じなら描き直さない。
 - スクロールの位置は `@State` の値に入れない。
 
-`NavigationTest.swift` の `steady` と `settingsScroll` が、描き直した回数を確かめる。
+`NavigationTest.swift` の `steady` と `settingsScroll` が、描き直した回数を確認する。
 
 ## 書きかけの文（iPhone 版と Android 版）
 

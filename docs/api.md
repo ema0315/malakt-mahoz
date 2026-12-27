@@ -41,6 +41,6 @@ malakt-mahoz api tsp <フォルダー>     # 入っているバージョンの A
 
 1. `api/*.tsp` を書き換える
 2. `mise run api` で `api/generated/` を作り直す
-3. 新しいツールなら、実装を `crates/ai/src/tools.rs`（データベース）か `crates/app/src/ai_tools.rs`（画面と設定）に足す
+3. 新しいツールなら、実装を `crates/ai/src/tools.rs`（データベース）か `crates/app/src/ai_tools.rs`（画面と設定）に追加する
 
-`mise run api-check` は、`api/generated/` の JSON が `*.tsp` と合っているかを確かめます。定義だけあって実装がないツールと、`*.tsp` に書いた候補や上限の数がアプリのコードとずれているところは、テストで見つかります。Node は `mise` で入り、使うのは定義を変えるときだけです。アプリのビルドには要りません。
+`mise run api-check` は、`api/generated/` の JSON が `*.tsp` と合っているかを確認します。定義だけあって実装がないツールと、`*.tsp` に書いた候補や上限の数がアプリのコードとずれているところは、テストで見つかります。Node は `mise` で入り、使うのは定義を変えるときだけです。アプリのビルドには要りません。
