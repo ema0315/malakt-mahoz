@@ -18,3 +18,5 @@ crates/ai/src/view_args.rs	{key} が正しくありません: {other}
 crates/ai/src/view_args.rs	{key} が正しくありません: {v}
 crates/ai/src/view_args.rs	{key} は {min}〜{max} です: {n}
 crates/ai/src/view_args.rs	{what} は {} のどれかです: {key}
+crates/ai/src/core_tools.json	*
+crates/ai/src/toolbox.rs	core_tools.json を読めません
