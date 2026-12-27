@@ -162,14 +162,14 @@ abstract class GridPane : Pane() {
     fun type(text: String) {
         if (text.isEmpty()) return
         bottom()
-        if (ctrl && text.length == 1 && text[0] in ' '..'~') return press(letterKey(text))
+        val keys = if (ctrl) ctrlKeys(text) else null
+        if (keys != null) return keys.forEach(::press)
         push("type", "text" to text)
     }
 
     fun press(key: String) {
         bottom()
-        push("press", "keys" to listOf(if (ctrl) "ctrl+$key" else key))
-        ctrl = false
+        push("press", "keys" to listOf(if (ctrl && "ctrl+" !in key) "ctrl+$key" else key))
     }
 
     fun paste(text: String) {
@@ -294,6 +294,13 @@ private fun named(event: KeyEvent): String? = when (event.keyCode) {
 }
 
 private fun letterKey(text: String) = if (text == " ") "space" else text.lowercase()
+
+private val VOWELS = mapOf('あ' to 'a', 'い' to 'i', 'う' to 'u', 'え' to 'e', 'お' to 'o', '\u3000' to ' ')
+
+fun ctrlKeys(text: String): List<String>? {
+    val plain = text.map { if (it in '\uFF01'..'\uFF5E') it - 0xFEE0 else VOWELS[it] ?: it }
+    return if (plain.all { it in ' '..'~' }) plain.map { letterKey(it.toString()) } else null
+}
 
 private class GridView(context: Context, private val pane: GridPane, private val menu: (Rect) -> Unit, private val offer: (Rect) -> Unit) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
@@ -560,6 +567,11 @@ private class GridView(context: Context, private val pane: GridPane, private val
         }
 
         override fun setComposingText(text: CharSequence, at: Int): Boolean {
+            if (pane.ctrl && ctrlKeys(text.toString()) != null) {
+                send(text.toString())
+                context.getSystemService(InputMethodManager::class.java).restartInput(this@GridView)
+                return true
+            }
             super.setComposingText(text, at)
             show(text.toString())
             return true
@@ -707,10 +719,7 @@ private fun Keys(m: Mobile, pane: GridPane, foot: Modifier) = Snug {
         Cap("down", tr("下"), "arrow-down") { pane.press("down") }
         Cap("left", tr("左"), "arrow-left") { pane.press("left") }
         Cap("right", tr("右"), "arrow-right") { pane.press("right") }
-        Cap("break", "^C") {
-            pane.ctrl = false
-            pane.press("ctrl+c")
-        }
+        Cap("break", "^C") { pane.press("ctrl+c") }
         Cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
     }
 }
