@@ -152,7 +152,7 @@ fn host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Host> {
         .flatten()
 }
 
-fn pane_with(panes: &MainView, bot: &str, cx: &App) -> Option<PaneId> {
+pub(crate) fn pane_with(panes: &MainView, bot: &str, cx: &App) -> Option<PaneId> {
     let focus = panes.layout.focus();
     let mut all = panes.layout.panes();
     all.sort_by_key(|p| *p != focus);

@@ -3876,11 +3876,16 @@ impl MainView {
         self.dismiss(cx);
         self.ai_session.update(cx, |s, cx| s.set_bot(&bot.id, cx));
         self.show_chat_input(window, cx);
-        cx.defer_in(window, |this, window, cx| {
+        let text = say!("次の表示言語を追加して: ");
+        let elsewhere = self.hosted.is_some() || self.ai_session.read(cx).chat_window.is_some();
+        if elsewhere {
+            self.ai_session
+                .update(cx, |s, cx| s.ask_to_type(Some(text.to_string()), cx));
+            return;
+        }
+        cx.defer_in(window, move |this, window, cx| {
             if let Some(pane) = this.ai_pane.clone() {
-                pane.update(cx, |pane, cx| {
-                    pane.start_typing(say!("次の表示言語を追加して: "), window, cx)
-                });
+                pane.update(cx, |pane, cx| pane.start_typing(&text, window, cx));
             }
         });
     }
