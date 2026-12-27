@@ -378,6 +378,7 @@ fn seen_as(desk: &Desk, chat: &str, state: &ChatState, base: usize) -> Value {
         "running": !desk.rooms.rests(chat),
         "steps": own.iter().flat_map(|row| steps(row)).collect::<Vec<_>>(),
         "asks": asks,
+        "doing": state.doing,
         "text": text.join("\n\n"),
         "rows": rows,
         "apart": apart.map(|row| row.at).collect::<Vec<_>>(),

@@ -590,7 +590,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         talk.asker?.let { asker -> asker.asks?.let { asks -> item { PcAsk(asker, asks) } } }
         item(key = "working") {
             var doing by remember { mutableStateOf("") }
-            if (talk.working) doing = if (talk.busy) tr("コマンドを実行中") else if (talk.writing.isNotEmpty()) tr("書いています") else tr("考え中")
+            if (talk.working) doing = talk.doing.ifEmpty { tr("考え中") }
             val time = Look.span(200)
             AnimatedVisibility(talk.working, enter = EnterTransition.None, exit = shrinkVertically(tween(time, easing = Quint), Alignment.Top) + fadeOut(tween(time, easing = Quint))) {
                 Line(Modifier.padding(start = s(1), top = s(1), end = s(1), bottom = s(3)), s(3)) {

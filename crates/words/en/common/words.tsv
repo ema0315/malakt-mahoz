@@ -470,3 +470,10 @@ PC「{name}」: {why}	PC "{name}": {why}
 PC で開くページです	This page opens on the PC
 エフォート	Effort
 他のモデル	More models
+ファイルを読み取り中	Reading file
+ファイルを編集中	Editing file
+ファイルを削除中	Deleting file
+ファイルを移動中	Moving file
+検索中	Searching
+Web を読み込み中	Loading web page
+ツールを実行中	Running tool

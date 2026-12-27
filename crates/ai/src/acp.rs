@@ -1,3 +1,4 @@
+use crate::doing::{Calls, Kind};
 use malakt_words::say;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -83,6 +84,7 @@ pub struct Turn {
     text: String,
     piece: usize,
     view: String,
+    calls: Calls,
     refused: Option<&'static str>,
     went_on: bool,
     outcome: Option<Result<String, String>>,
@@ -142,6 +144,7 @@ impl Turn {
             text: String::new(),
             piece: 0,
             view: String::new(),
+            calls: Calls::default(),
             refused: None,
             went_on: false,
             outcome: None,
@@ -538,13 +541,31 @@ impl Turn {
             Some("agent_message_chunk") => {
                 if let Some(text) = update["content"]["text"].as_str() {
                     self.text.push_str(text);
+                    self.calls.wrote();
                     self.look();
                 }
                 false
             }
-            Some("agent_thought_chunk") => false,
+            Some("agent_thought_chunk") => {
+                self.calls.think();
+                false
+            }
             Some("tool_call") => {
+                let id = update["toolCallId"].as_str().unwrap_or_default();
+                let kind = kind_of(update).unwrap_or(Kind::Other);
+                self.calls.start(id, kind, target_of(update));
+                if ended(update) {
+                    self.calls.end(id);
+                }
                 self.next_piece();
+                true
+            }
+            Some("tool_call_update") => {
+                let id = update["toolCallId"].as_str().unwrap_or_default();
+                match ended(update) {
+                    true => self.calls.end(id),
+                    false => self.calls.change(id, kind_of(update), target_of(update)),
+                }
                 true
             }
             Some("config_option_update") => {
@@ -719,6 +740,10 @@ impl Follow for Turn {
 
     fn done(&self) -> bool {
         self.outcome.is_some()
+    }
+
+    fn doing(&self) -> Option<&str> {
+        self.calls.now()
     }
 
     fn take_writes(&mut self) -> Vec<String> {
@@ -994,6 +1019,32 @@ fn list_models_via(
         Some(Err(error)) => Err(error.clone()),
         _ => Ok(turn.listed().to_vec()),
     }
+}
+
+fn kind_of(update: &Value) -> Option<Kind> {
+    Some(match update["kind"].as_str()? {
+        "read" => Kind::Read,
+        "edit" => Kind::Edit,
+        "delete" => Kind::Delete,
+        "move" => Kind::Move,
+        "search" => Kind::Search,
+        "execute" => Kind::Execute,
+        "think" => Kind::Think,
+        "fetch" => Kind::Fetch,
+        _ => Kind::Other,
+    })
+}
+
+fn target_of(update: &Value) -> Option<&str> {
+    let input = &update["rawInput"];
+    let asked = ["pattern", "query", "url", "path", "file_path"];
+    update["locations"][0]["path"]
+        .as_str()
+        .or_else(|| asked.iter().find_map(|key| input[*key].as_str()))
+}
+
+fn ended(update: &Value) -> bool {
+    matches!(update["status"].as_str(), Some("completed" | "failed"))
 }
 
 #[cfg(test)]
@@ -1497,6 +1548,29 @@ mod tests {
         let answers = sent(&mut turn);
         assert_eq!(answers[0]["id"], 9);
         assert_eq!(answers[0]["error"]["code"], METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn a_tool_the_agent_runs_itself_is_named_until_it_ends() {
+        use crate::shell::Follow;
+        let mut turn = prompted();
+        turn.line(&update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": "q7xk2mvp",
+            "kind": "read", "title": "h3nd8wzr"}),
+        ));
+        assert_eq!(turn.doing(), Some("ファイルを読み取り中"));
+        turn.line(&update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "q7xk2mvp",
+            "locations": [{"path": "/q7xk2mvp/zr4n8wdc"}]}),
+        ));
+        assert_eq!(turn.doing(), Some("ファイルを読み取り中: zr4n8wdc"));
+        turn.line(&update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "q7xk2mvp",
+            "status": "completed"}),
+        ));
+        assert_eq!(turn.doing(), Some("考え中"));
+        turn.line(&chunk("吾輩は"));
+        assert_eq!(turn.doing(), None);
     }
 
     fn prompted() -> Turn {

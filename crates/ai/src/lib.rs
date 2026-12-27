@@ -20,6 +20,7 @@ pub mod compact;
 pub mod context;
 #[cfg(feature = "desktop")]
 pub mod cursor;
+pub mod doing;
 
 #[cfg(feature = "files")]
 pub mod fence;

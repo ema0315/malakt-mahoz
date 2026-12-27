@@ -66,6 +66,7 @@ struct Branch: Equatable {
     private var edits: [Rewrite] = []
     @Published private(set) var reacted: [String] = []
     @Published var writing = ""
+    @Published private(set) var doing = ""
     var about: [Record] {
         get { m.drafts.about(draft) }
         set { m.drafts.hold(draft, newValue) }
@@ -556,6 +557,7 @@ struct Branch: Equatable {
         asks = nil
         reacted = []
         writing = ""
+        doing = ""
         rows = []
         failed = ""
         going = false
@@ -569,6 +571,7 @@ struct Branch: Equatable {
                     steps = []
                     asks = nil
                     writing = ""
+                    doing = ""
                     rows = []
                     sent = ""
                     sentFiles = []
@@ -606,6 +609,7 @@ struct Branch: Equatable {
                 sentFiles = []
                 reacted = []
                 writing = ""
+                doing = ""
                 rows = []
                 try await m.load()
                 took(news)
@@ -663,6 +667,7 @@ struct Branch: Equatable {
             asks = news.maybe("asks")
             reacted = news.strings("reacted")
             writing = news.text("text")
+            doing = news.text("doing")
             if home == m.profile { await show(news.rows("goes")) }
             offer()
         }
@@ -697,6 +702,7 @@ struct Branch: Equatable {
         sent = ""
         sentFiles = []
         writing = ""
+        doing = ""
         if !edits.isEmpty { edits = []; load() }
         putBack([asked])
         hold(parts)

@@ -581,6 +581,9 @@ impl Seat {
             if let Some(tab) = host.row_tab(call, None) {
                 item["tab"] = tab.into();
             }
+            if call.name == crate::tools::RUN_SHELL {
+                item["shell"] = true.into();
+            }
             self.change(|room| {
                 room.slots.insert(at, room.items.len());
                 room.items.push(item);

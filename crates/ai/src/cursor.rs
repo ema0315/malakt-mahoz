@@ -1,3 +1,4 @@
+use crate::doing::{Calls, Kind};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use malakt_words::say;
@@ -945,6 +946,7 @@ pub struct CliStream {
     calls: String,
     before: String,
     view: String,
+    doing: Calls,
     used_own_tools: bool,
     result: Option<Value>,
 }
@@ -965,7 +967,13 @@ impl CliStream {
                 true
             }
             Some("tool_call") => {
+                let id = event["call_id"].as_str().unwrap_or_default();
+                if event.get("subtype").and_then(Value::as_str) == Some("completed") {
+                    self.doing.end(id);
+                }
                 if event.get("subtype").and_then(Value::as_str) == Some("started") {
+                    let (kind, target) = own_call(&event["tool_call"]);
+                    self.doing.start(id, kind, target);
                     self.used_own_tools = true;
                     self.calls.push_str(&fenced_calls(&self.text));
                     self.before = self.joined(&prose(&self.text));
@@ -982,6 +990,7 @@ impl CliStream {
                         for part in parts {
                             if let Some(text) = part["text"].as_str() {
                                 self.text.push_str(text);
+                                self.doing.wrote();
                                 self.look();
                             }
                         }
@@ -989,7 +998,11 @@ impl CliStream {
                 }
                 false
             }
-            Some("user" | "thinking") => false,
+            Some("thinking") => {
+                self.doing.think();
+                false
+            }
+            Some("user") => false,
             _ => true,
         }
     }
@@ -1023,6 +1036,35 @@ impl crate::shell::Follow for CliStream {
     fn done(&self) -> bool {
         self.result.is_some()
     }
+
+    fn doing(&self) -> Option<&str> {
+        self.doing.now()
+    }
+}
+
+fn own_call(call: &Value) -> (Kind, Option<&str>) {
+    let Some((name, body)) = call.as_object().and_then(|call| call.iter().next()) else {
+        return (Kind::Other, None);
+    };
+    let kind = match name.as_str() {
+        "readToolCall" => Kind::Read,
+        "writeToolCall" | "editToolCall" => Kind::Edit,
+        "deleteToolCall" => Kind::Delete,
+        "shellToolCall" => Kind::Execute,
+        "grepToolCall" | "globToolCall" | "lsToolCall" | "semSearchToolCall" => Kind::Search,
+        "webFetchToolCall" | "webSearchToolCall" => Kind::Fetch,
+        _ => Kind::Other,
+    };
+    let asked = [
+        "pattern",
+        "globPattern",
+        "query",
+        "searchTerm",
+        "url",
+        "path",
+    ];
+    let target = asked.iter().find_map(|key| body["args"][*key].as_str());
+    (kind, target)
 }
 
 pub(crate) fn closed(text: &str) -> usize {
@@ -1457,6 +1499,23 @@ mod tests {
         assert_eq!(reply.calls.len(), 1);
         assert_eq!(reply.calls[0].name, "list_people");
         assert_eq!(stream.result().unwrap()["session_id"], "q7xk2mvp");
+    }
+
+    #[test]
+    fn a_tool_the_cli_runs_itself_is_named_until_it_ends() {
+        let mut stream = CliStream::default();
+        let event = |subtype: &str| {
+            json!({"type": "tool_call", "subtype": subtype, "call_id": "k3vn8rtc",
+                "tool_call": {"grepToolCall": {"args": {"pattern": "q7xk2mvp"}}}})
+            .to_string()
+        };
+        stream.line(&event("started"));
+        assert_eq!(
+            crate::shell::Follow::doing(&stream),
+            Some("検索中: q7xk2mvp")
+        );
+        stream.line(&event("completed"));
+        assert_eq!(crate::shell::Follow::doing(&stream), Some("考え中"));
     }
 
     #[test]
