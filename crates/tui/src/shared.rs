@@ -13,7 +13,7 @@ pub const LANGUAGE: &str = "Language";
 pub const AUTONOMY: &str = "AiAutonomy";
 pub const NEW_RULE: &str = "autonomy.add";
 
-const IN_A_TERMINAL: [&str; 15] = [
+const IN_A_TERMINAL: [&str; 21] = [
     LANGUAGE,
     "TaskStatus",
     "TaskPriority",
@@ -27,6 +27,12 @@ const IN_A_TERMINAL: [&str; 15] = [
     AUTONOMY,
     "AiArrange",
     "AiTrack",
+    "AiWatch",
+    "AiWatchMinutes",
+    "AiCatchOs",
+    "AlertTimed",
+    "AlertDate",
+    "AlertHour",
     "AutoLock",
     "PaneKeys",
 ];
@@ -74,7 +80,8 @@ fn entry(row: &Value) -> Setting {
         .iter()
         .map(|c| (text(&c["id"]), text(&c["name"])))
         .collect();
-    if row["look"] == "switch" {
+    let switches = ["switch", "watch", "catch_os"];
+    if switches.iter().any(|look| row["look"] == *look) {
         choices = vec![
             ("false".into(), say!("オフ").into()),
             ("true".into(), say!("オン").into()),
@@ -88,6 +95,37 @@ fn entry(row: &Value) -> Setting {
         value: text(&row["value"]),
         choices,
     }
+}
+
+fn each_of(found: Setting) -> Vec<Setting> {
+    let held: Vec<&str> = found.value.split(',').filter(|v| !v.is_empty()).collect();
+    let rows = found.choices.iter().map(|(id, name)| {
+        let on = held.contains(&id.as_str());
+        let mut other: Vec<&str> = held.iter().copied().filter(|v| v != id).collect();
+        if !on {
+            other.push(id);
+        }
+        let (word, turned) = match on {
+            true => (say!("オン"), say!("オフ")),
+            false => (say!("オフ"), say!("オン")),
+        };
+        let other = other.join(",");
+        Setting {
+            key: format!("{}.{id}", found.key),
+            name: format!("  {name}"),
+            field: found.field.clone(),
+            value: found.value.clone(),
+            choices: vec![(found.value.clone(), word.into()), (other, turned.into())],
+            ..Setting::default()
+        }
+    });
+    let header = Setting {
+        heading: found.heading.clone(),
+        key: found.key.clone(),
+        name: found.name.clone(),
+        ..Setting::default()
+    };
+    std::iter::once(header).chain(rows).collect()
 }
 
 fn own(key: &str, name: &str) -> Setting {
@@ -170,7 +208,11 @@ pub fn entries(
             if !IN_A_TERMINAL.contains(&id) {
                 continue;
             }
-            let mut found = entry(shown.iter().copied().find(|r| r["id"] == id).unwrap_or(row));
+            let seen = shown.iter().copied().find(|r| r["id"] == id);
+            let Some(seen) = seen.or((id == "PaneKeys").then_some(row)) else {
+                continue;
+            };
+            let mut found = entry(seen);
             found.name = text(&row["name"]);
             found.heading = name.take().map(|name| match shared.take() {
                 Some(shared) => format!("{shared}\n{name}"),
@@ -183,6 +225,10 @@ pub fn entries(
                 found.field = Some(AUTONOMY.into());
                 found.value = if unfolded { "▾" } else { "▸" }.into();
                 found.choices = Vec::new();
+            }
+            if seen["multi"] == true {
+                all.extend(each_of(found));
+                continue;
             }
             all.push(found);
             if id == AUTONOMY && unfolded {
@@ -218,7 +264,12 @@ mod tests {
     fn the_shared_settings_follow_the_names_and_order_of_the_app() {
         let mut s = Store::open_in_memory().unwrap();
         let all = entries(&mut s, None, false).unwrap();
-        let keys: Vec<&str> = all.iter().skip(4).map(|e| e.key.as_str()).collect();
+        let keys: Vec<&str> = all
+            .iter()
+            .skip(4)
+            .map(|e| e.key.as_str())
+            .filter(|key| !key.contains('.') || [LOCAL_URL, PANE_KEYS, AUTO_LOCK].contains(key))
+            .collect();
         assert_eq!(
             keys,
             [
@@ -235,6 +286,12 @@ mod tests {
                 AUTONOMY,
                 "AiArrange",
                 "AiTrack",
+                "AiWatch",
+                "AiWatchMinutes",
+                "AiCatchOs",
+                "AlertTimed",
+                "AlertDate",
+                "AlertHour",
                 AUTO_LOCK,
                 PANE_KEYS
             ]
@@ -248,6 +305,7 @@ mod tests {
                 "アプリと共通\n言語・Language",
                 "タスク",
                 "AI",
+                "通知",
                 "セキュリティ",
                 "キー操作"
             ]
@@ -291,5 +349,19 @@ mod tests {
         change(&mut s, LANGUAGE, row.next().unwrap()).unwrap();
         let kept = s.setting(settings::LANGUAGE).unwrap();
         assert_eq!(kept.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn each_time_of_a_due_alert_is_turned_on_and_off() {
+        let mut s = Store::open_in_memory().unwrap();
+        let held = s.due_alert_standard().unwrap().timed;
+        let row = entries(&mut s, None, false).unwrap().into_iter();
+        let row = row
+            .filter(|e| e.key.starts_with("AlertTimed."))
+            .find(|e| e.shown() == "オフ")
+            .unwrap();
+        change(&mut s, row.field.as_deref().unwrap(), row.next().unwrap()).unwrap();
+        assert_eq!(named(&mut s, &row.key).shown(), "オン");
+        assert_eq!(s.due_alert_standard().unwrap().timed.len(), held.len() + 1);
     }
 }
