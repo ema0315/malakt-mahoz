@@ -357,6 +357,12 @@ final class FingerTest: XCTestCase {
         from.press(forDuration: 0.3, thenDragTo: from.withOffset(CGVector(dx: far, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
         wait("moved by the finger") { order == ["dock:bots", "dock:tasks", "dock:more"] }
 
+        for (side, moved) in [(-far, ["dock:tasks", "dock:bots", "dock:more"]), (far, ["dock:bots", "dock:tasks", "dock:more"])] {
+            let held = thing("dock:tasks").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            held.press(forDuration: 0.3, thenDragTo: held.withOffset(CGVector(dx: side, dy: -200)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            wait("moved by the finger above the dock") { order == moved }
+        }
+
         touch("dock-off:dock:bots")
         touch("confirm")
         wait("taken off") { order == ["dock:tasks", "dock:more"] }
