@@ -15,8 +15,7 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Cursor, Entry, Go, Pane, Place, Related, Spot, TaskList, Typing, Unlock, BOT_SETTINGS,
-    DOCK, OWN_SETTINGS, SETTINGS,
+    App, Cursor, Entry, Go, Pane, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
 };
 use crate::bot::{Chat, State};
 use crate::dots;
@@ -1266,41 +1265,38 @@ fn settings(
     (editor, editing): (Option<&Editor>, Option<&str>),
     on: bool,
 ) -> Vec<(Rect, usize)> {
-    put(
-        frame,
-        row(area, 0),
-        Line::styled(say!("ターミナル版"), ink(MUTED)),
-    );
-    let of_bot = app
-        .ai_bot(editing)
-        .map_or("AI".into(), |bot| say!("{name} の AI", name = bot.name));
-    let shared = OWN_SETTINGS + BOT_SETTINGS;
-    put(
-        frame,
-        row(area, OWN_SETTINGS as u16 + 2),
-        Line::styled(of_bot, ink(MUTED)),
-    );
-    put(
-        frame,
-        row(area, shared as u16 + 4),
-        Line::styled(say!("アプリと共通"), ink(MUTED)),
-    );
+    let mut lines: Vec<Result<usize, &str>> = Vec::new();
+    for (ix, setting) in app.listed.iter().enumerate() {
+        if let Some(heading) = &setting.heading {
+            if ix > 0 {
+                lines.push(Err(""));
+            }
+            lines.extend(heading.lines().map(Err));
+        }
+        lines.push(Ok(ix));
+    }
+    let chosen = lines.iter().position(|line| *line == Ok(at)).unwrap_or(0);
+    let skip = (chosen + 1).saturating_sub(usize::from(area.height));
     let mut rows = Vec::new();
-    for (ix, (key, name)) in SETTINGS.iter().enumerate() {
-        let above = usize::from(ix >= OWN_SETTINGS) + usize::from(ix >= shared);
-        let y = (ix + above * 2 + 1) as u16;
-        let area = row(area, y);
+    let shown = lines.iter().skip(skip).take(usize::from(area.height));
+    for (y, line) in shown.enumerate() {
+        let area = row(area, y as u16);
+        let ix = match line {
+            Ok(ix) => *ix,
+            Err(heading) => {
+                put(frame, area, Line::styled(heading.to_string(), ink(MUTED)));
+                continue;
+            }
+        };
+        let setting = &app.listed[ix];
+        let key = setting.key.as_str();
         rows.push((area, ix));
         if ix == at {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
         let [left, right] =
             Split::horizontal([Constraint::Length(22), Constraint::Fill(1)]).areas(area);
-        put(
-            frame,
-            left,
-            Line::raw(format!(" {}", malakt_words::tell(name))),
-        );
+        put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {
                 let (rows, (x, _)) = editor.rows(usize::MAX);
@@ -1310,7 +1306,7 @@ fn settings(
                 }
             }
             None => {
-                let asking = *key == crate::head::SETTING && app.choosing_head;
+                let asking = key == crate::head::SETTING && app.choosing_head;
                 let color = if asking { GOLD } else { MUTED };
                 put(
                     frame,
