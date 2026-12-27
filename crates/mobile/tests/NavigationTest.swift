@@ -3136,6 +3136,10 @@ private let turnLimit = 120
 
     private func browserPage() async throws {
         let web = await webPage()
+        let passkey = await told(web.web, "typeof PublicKeyCredential")
+        check(passkey == "undefined", "no passkeys offered without the permission")
+        check(Passkeys.granted(Data("<key>com.apple.developer.web-browser.public-key-credential</key>".utf8)), "profile with the permission")
+        check(!Passkeys.granted(Data("<key>application-identifier</key>".utf8)), "profile without the permission")
         await capture("browser")
         let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
         check(Look.foot == window.safeAreaInsets.bottom, "dock measured from the bottom of the screen")
