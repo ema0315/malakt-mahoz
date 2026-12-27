@@ -533,11 +533,7 @@ struct PluginFields: View {
         busy = action.selfID
         m.run {
             defer { busy = "" }
-            let values: Record = ["id": plugin.selfID, "command": action.selfID, "export": "command", "target": id]
-            let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
-            let notice = reply.text("notice")
-            if reply.text("copy").isEmpty { m.say(notice.isEmpty ? tr("実行しました") : notice) } else { m.copy(reply.text("copy"), notice.isEmpty ? tr("コピーしました") : notice) }
-            try await m.load()
+            try await m.runPlugin(plugin.selfID, action.selfID, id)
         }
     }
 }

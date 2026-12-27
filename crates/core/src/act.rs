@@ -20,6 +20,7 @@ pub const NEW_WORKSPACE: &str = mark!("新規ワークスペース");
 
 pub const ALL: &str = "all";
 pub const UNFILED: &str = "unfiled";
+pub const PASTE_MAX: usize = 200;
 
 pub fn place_of(s: &Store, scope: &str) -> Result<Option<Id>> {
     match scope {
@@ -597,7 +598,7 @@ impl Act {
                     current.with(role)
                 };
                 if next.is_empty() {
-                    return Err(invalid(say!(
+                    return Err(invalid(&say!(
                         "役は 1 つ以上必要です。別の役を付けてから外してください。"
                     )));
                 }
@@ -723,6 +724,13 @@ impl Act {
                 })
             }
             Act::Paste { scope, lines } => {
+                if lines.len() > PASTE_MAX {
+                    return Err(invalid(&say!(
+                        "貼り付けられるのは {max} 行までです（クリップボードは {n} 行）。",
+                        max = PASTE_MAX,
+                        n = lines.len()
+                    )));
+                }
                 let place = place_of(s, &scope)?;
                 let today = view::today();
                 let mut drafts = Vec::new();
