@@ -168,7 +168,7 @@ impl SettingsPage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CustomizeSection {
     Language,
     Theme,
@@ -808,6 +808,7 @@ pub struct MainView {
     pub open_after_unlock: Option<Id>,
     pub appearance_section: CustomizeSection,
     pub appearance_pinned: bool,
+    pub unfolded: std::collections::HashSet<CustomizeSection>,
     pub(crate) settings_laid: std::cell::RefCell<Option<Rc<crate::render::SettingsLaid>>>,
     pub(crate) settings_heights: std::cell::RefCell<Vec<Option<gpui_kit::Pixels>>>,
     pub(crate) settings_target: std::cell::Cell<Option<CustomizeSection>>,
@@ -1543,6 +1544,7 @@ impl MainView {
             open_after_unlock: None,
             appearance_section: CustomizeSection::ALL[0],
             appearance_pinned: false,
+            unfolded: Default::default(),
             settings_laid: Default::default(),
             settings_heights: std::cell::RefCell::new(vec![None; CustomizeSection::ALL.len()]),
             settings_target: Default::default(),

@@ -255,6 +255,7 @@ URL から追加	从 URL 添加
 2段組	两栏
 1段	单栏
 並び	排列
-settings_layout は columns / stacked のどれかです: {code}	settings_layout 只能是 columns / stacked：{code}
 設定の並べ方を保存できませんでした	无法保存设置布局
 段組	分栏
+settings_layout は columns / stacked / fold のどれかです: {code}	settings_layout 只能是 columns / stacked / fold：{code}
+詳細を畳む	折叠详细项
