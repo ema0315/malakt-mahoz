@@ -593,7 +593,7 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity
 
 fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
     click(cx, window, "ai-service-open");
-    let label = &provider.full_label().replace(" ·", "");
+    let label = &provider.full_label().replace('　', " ");
     input(cx, window, label);
     let ix = read(cx, |s| {
         malakt_mahoz::ai_pick::entries(malakt_mahoz::ai_pick::Kind::Service, label, s)
