@@ -55,17 +55,11 @@ pub fn apply_all(cx: &mut App) {
     #[cfg(windows)]
     {
         let icon = win::remember(key(cx), image(cx, 256));
+        let pin = pin(cx);
         for window in cx.windows() {
-            if let Err(error) = window.update(cx, |_, window, _| win::set(window, icon)) {
-                eprintln!(
-                    "{}",
-                    malakt_words::say!(
-                        "ウィンドウのアイコンを変えられませんでした: {error}",
-                        error
-                    )
-                );
-            }
+            show(window, icon, pin.as_ref(), cx);
         }
+        win::shortcuts(pin.as_ref());
     }
     #[cfg(target_os = "linux")]
     {
@@ -101,14 +95,64 @@ pub fn opened(window: AnyWindowHandle, cx: &mut App) {
             return;
         }
         let icon = win::remember(key(cx), image(cx, 256));
-        if let Err(error) = window.update(cx, |_, window, _| win::set(window, icon)) {
+        let pin = pin(cx);
+        show(window, icon, pin.as_ref(), cx);
+    }
+    let _ = (window, cx);
+}
+
+#[cfg(windows)]
+fn show(
+    window: AnyWindowHandle,
+    icon: isize,
+    pin: Option<&crate::taskbar::Relaunch>,
+    cx: &mut App,
+) {
+    let shown = window
+        .update(cx, |_, window, _| win::set(window, icon, pin))
+        .map_err(|e| e.to_string())
+        .and_then(|set| set);
+    if let Err(error) = shown {
+        eprintln!(
+            "{}",
+            malakt_words::say!("ウィンドウのアイコンを変えられませんでした: {error}", error)
+        );
+    }
+}
+
+#[cfg(windows)]
+fn pin(cx: &App) -> Option<crate::taskbar::Relaunch> {
+    if !changed(cx) {
+        return None;
+    }
+    let made = win::file(key(cx), |size| image(cx, size));
+    let exe = std::env::current_exe().map_err(|e| e.to_string());
+    let (icon, exe) = match made.and_then(|icon| Ok((icon, exe?))) {
+        Ok(found) => found,
+        Err(error) => {
             eprintln!(
                 "{}",
                 malakt_words::say!("ウィンドウのアイコンを変えられませんでした: {error}", error)
             );
+            return None;
         }
+    };
+    let look = crate::app_look::current(cx);
+    let name = match crate::profile_label() {
+        Some(label) => format!("{} - {label}", look.name()),
+        None => look.name().to_owned(),
+    };
+    let mut command = format!("\"{}\"", exe.display());
+    for arg in profiles::launch_args(&profiles::current_id()) {
+        command.push(' ');
+        command.push_str(&arg);
     }
-    let _ = (window, cx);
+    Some(crate::taskbar::Relaunch {
+        app_id: crate::app_id().to_owned(),
+        command,
+        name,
+        icon,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -160,6 +204,8 @@ mod x11 {
 
 #[cfg(windows)]
 mod win {
+    use std::hash::{Hash, Hasher};
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -224,12 +270,80 @@ mod win {
         }
     }
 
-    pub fn set(window: &gpui_kit::Window, icon: isize) {
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+    fn icons() -> PathBuf {
+        malakt_core::home::base_dir().join("icons")
+    }
+
+    static FILE: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
+
+    pub fn file(
+        key: String,
+        image: impl Fn(u32) -> Option<image::RgbaImage>,
+    ) -> Result<PathBuf, String> {
+        let mut held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((made, path)) = held.as_ref() {
+            if *made == key {
+                return Ok(path.clone());
+            }
+        }
+        let mut pictures = Vec::new();
+        for size in [16, 24, 32, 48, 256] {
+            let Some(picture) = image(size) else {
+                continue;
+            };
+            let mut png = std::io::Cursor::new(Vec::new());
+            picture
+                .write_to(&mut png, image::ImageFormat::Png)
+                .map_err(|e| e.to_string())?;
+            pictures.push((size, png.into_inner()));
+        }
+        let bytes = crate::taskbar::ico(&pictures);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let path = icons().join(format!("{:016x}.ico", hasher.finish()));
+        std::fs::create_dir_all(icons())
+            .and_then(|_| std::fs::write(&path, bytes))
+            .map_err(|e| e.to_string())?;
+        *held = Some((key, path.clone()));
+        Ok(path)
+    }
+
+    pub fn shortcuts(pin: Option<&crate::taskbar::Relaunch>) {
+        let (Some(roaming), Ok(exe)) = (std::env::var_os("APPDATA"), std::env::current_exe())
+        else {
             return;
         };
+        let roaming = PathBuf::from(roaming);
+        let folders = [
+            roaming.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
+            roaming.join(r"Microsoft\Windows\Start Menu\Programs"),
+        ];
+        let arguments = crate::profiles::launch_args(&crate::profiles::current_id()).join(" ");
+        let wanted = pin.map(|pin| pin.icon.as_path());
+        for (file, error) in
+            crate::taskbar::set_shortcuts(&folders, &exe, &arguments, &icons(), wanted)
+        {
+            eprintln!(
+                "{}",
+                malakt_words::say!(
+                    "ショートカットのアイコンを変えられませんでした: {file}: {error}",
+                    file = file.display(),
+                    error
+                )
+            );
+        }
+    }
+
+    pub fn set(
+        window: &gpui_kit::Window,
+        icon: isize,
+        pin: Option<&crate::taskbar::Relaunch>,
+    ) -> Result<(), String> {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return Ok(());
+        };
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-            return;
+            return Ok(());
         };
         let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
         unsafe {
@@ -242,6 +356,7 @@ mod win {
                 );
             }
         }
+        crate::taskbar::set_window(handle.hwnd.get(), pin).map_err(|e| e.to_string())
     }
 }
 

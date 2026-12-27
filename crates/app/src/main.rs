@@ -163,7 +163,7 @@ fn main() {
                     say!("ターミナル版の受け口を開けませんでした: {error}", error)
                 );
             }
-            if malakt_mahoz::profile_icon::changed(cx) {
+            if cfg!(windows) || malakt_mahoz::profile_icon::changed(cx) {
                 malakt_mahoz::profile_icon::apply_all(cx);
             }
             malakt_mahoz::pomodoro::reopen(cx);
