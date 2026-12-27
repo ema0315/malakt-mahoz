@@ -1160,13 +1160,13 @@ fn expanded_settings_keep_later_pages_reachable(cx: &mut TestAppContext) {
         v.show_appearance_section(CustomizeSection::AiSkills, window, cx);
     });
     frame(cx, &w);
-    let id = ElementId::NamedInteger("settings-page".into(), 9);
+    let id = ElementId::NamedInteger("settings-page".into(), 10);
     reveal_page(cx, &w, &id);
     assert!(click(cx, &w, &id));
     frame(cx, &w);
     assert_eq!(
         cx.update(|cx| w.view.read(cx).appearance_section.page()),
-        malakt_mahoz::state::SettingsPage::ALL[9]
+        malakt_mahoz::state::SettingsPage::ALL[10]
     );
 }
 

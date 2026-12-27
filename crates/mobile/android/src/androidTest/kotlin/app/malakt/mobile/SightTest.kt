@@ -6,7 +6,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
-private val PAGES = listOf("Appearance", "General", "Tasks", "Workspaces", "Ai", "Notices", "People", "Sync", "Security", "Keys", "Plugins")
+private val PAGES = listOf("Language", "Appearance", "General", "Tasks", "Workspaces", "Ai", "Notices", "People", "Sync", "Security", "Keys", "Plugins")
 private val PLAIN = listOf("home", "browser", "timer", "pomodoro")
 private val SIGHTS = PLAIN + listOf("tasks", "detail", "notices", "stats", "history", "profiles")
 

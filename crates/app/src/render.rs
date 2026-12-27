@@ -9139,7 +9139,7 @@ impl MainView {
             ),
         ]);
         all.push(Setting::new(
-            Section::Display,
+            Section::Language,
             SettingKey::Language,
             say!("言語"),
             None,

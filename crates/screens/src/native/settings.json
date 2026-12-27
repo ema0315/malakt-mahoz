@@ -1,4 +1,9 @@
 [
+  {"id": "Language", "name": "言語・Language", "icon": "languages", "sections": [
+    {"id": "Language", "name": "言語・Language", "icon": "languages", "rows": [
+      {"id": "Language", "name": "言語", "look": "language", "words": "言語 Language 日本語 English"}
+    ]}
+  ]},
   {"id": "Appearance", "name": "見た目", "icon": "palette", "sections": [
     {"id": "Theme", "name": "テーマ", "icon": "palette", "rows": [
       {"id": "Themes", "name": "テーマ", "look": "themes"}
@@ -24,8 +29,7 @@
       {"id": "Density", "name": "密度", "look": "chips", "note": "一覧の行の間隔"},
       {"id": "Feel", "name": "ホバー", "look": "chips", "note": "乗せたとき・押したときの見え方"},
       {"id": "Cards", "name": "カードで表示", "look": "switch", "words": "カード", "note": "タスクの一覧"},
-      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"},
-      {"id": "Language", "name": "言語", "look": "language", "words": "言語 Language 日本語 English"}
+      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"}
     ]},
     {"id": "App", "name": "アプリ", "icon": "shapes", "rows": [
       {"id": "AppNameShown", "name": "アプリ名", "look": "chips", "words": "アプリ名 名前 ヘッダー タイトル"},

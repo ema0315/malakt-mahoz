@@ -54,3 +54,4 @@ URL から追加
 タスクと bot
 bot と記憶・装飾
 仕事一式
+言語・Language

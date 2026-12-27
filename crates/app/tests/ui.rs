@@ -21576,7 +21576,7 @@ fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppConte
     });
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
-            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx)
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Language, window, cx)
         })
     });
     assert_eq!(saved(cx), None);
@@ -23630,7 +23630,7 @@ fn the_screen_turns_english_and_back_while_a_typed_title_stays(cx: &mut TestAppC
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
                 v.show_appearance_section(
-                    malakt_mahoz::state::CustomizeSection::Display,
+                    malakt_mahoz::state::CustomizeSection::Language,
                     window,
                     cx,
                 )

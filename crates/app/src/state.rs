@@ -97,6 +97,7 @@ impl LimitField {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
+    Language,
     Appearance,
     General,
     Tasks,
@@ -111,7 +112,8 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 11] = [
+    pub const ALL: [SettingsPage; 12] = [
+        SettingsPage::Language,
         SettingsPage::Appearance,
         SettingsPage::General,
         SettingsPage::Tasks,
@@ -127,6 +129,7 @@ impl SettingsPage {
 
     pub fn label(self) -> &'static str {
         match self {
+            SettingsPage::Language => say!("言語・Language"),
             SettingsPage::General => say!("一般"),
             SettingsPage::Appearance => say!("見た目"),
             SettingsPage::Tasks => say!("タスク"; "page"),
@@ -143,6 +146,7 @@ impl SettingsPage {
 
     pub fn icon(self) -> &'static str {
         match self {
+            SettingsPage::Language => "languages",
             SettingsPage::General => "settings",
             SettingsPage::Appearance => "palette",
             SettingsPage::Tasks => "square-check",
@@ -166,6 +170,7 @@ impl SettingsPage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomizeSection {
+    Language,
     Theme,
     Layout,
     Backdrop,
@@ -208,7 +213,8 @@ impl CustomizeSection {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
 
-    pub const ALL: [CustomizeSection; 35] = [
+    pub const ALL: [CustomizeSection; 36] = [
+        CustomizeSection::Language,
         CustomizeSection::Theme,
         CustomizeSection::Layout,
         CustomizeSection::Backdrop,
@@ -248,6 +254,7 @@ impl CustomizeSection {
 
     pub fn label(self) -> &'static str {
         match self {
+            CustomizeSection::Language => say!("言語・Language"),
             CustomizeSection::Theme => say!("テーマ"),
             CustomizeSection::Layout => say!("レイアウト"),
             CustomizeSection::Backdrop => say!("背景"),
@@ -288,6 +295,7 @@ impl CustomizeSection {
 
     pub fn icon(self) -> &'static str {
         match self {
+            CustomizeSection::Language => "languages",
             CustomizeSection::Theme => "palette",
             CustomizeSection::Layout => "layout-panel-left",
             CustomizeSection::Backdrop => "image",
@@ -328,6 +336,7 @@ impl CustomizeSection {
 
     pub fn page(self) -> SettingsPage {
         match self {
+            CustomizeSection::Language => SettingsPage::Language,
             CustomizeSection::Startup
             | CustomizeSection::Update
             | CustomizeSection::Window
