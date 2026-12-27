@@ -130,6 +130,8 @@ PC のファイルを読むツール（`add_attachment`、`add_schedule_attachme
 
 ## 表示言語
 
+設定の「言語・Language」の「言語を追加する」か、bot に頼むと、最初から入っているスキル「言語を追加する」で bot が訳してプラグインを作ります。手で作るときは次のとおりです。
+
 次のコマンドで、表示言語のプラグインを作ります。書くのは、できた `words.tsv` の 3 列目だけです。
 
 ```sh
@@ -199,7 +201,7 @@ Extism（Wasmtime）を入れたことで、アプリの実行ファイルは約
 
 ## AI から
 
-アプリの中の AI は `list_plugins`、`run_plugin_command`、`set_plugin_enabled`、`plugin_folder`、`set_plugin_default_folder`、`set_plugin_setting` を使えます。有効にするときは承認の画面を出し、ユーザーが「有効にする」を押したときだけ有効になります。
+アプリの中の AI は `list_plugins`、`run_plugin_command`、`set_plugin_enabled`、`plugin_folder`、`new_language_plugin`、`set_plugin_default_folder`、`set_plugin_setting` を使えます。有効にするときは承認の画面を出し、ユーザーが「有効にする」を押したときだけ有効になります。
 
 ## プラグインのツール
 

@@ -3853,6 +3853,27 @@ impl MainView {
         cx.defer(move |cx| crate::bot_focus::open_bot(&bot, from, cx));
     }
 
+    pub fn ask_for_a_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let bot = match self.ai_session.read(cx).main_bot(cx) {
+            Ok(bot) => bot,
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+                return;
+            }
+        };
+        self.dismiss(cx);
+        self.ai_session.update(cx, |s, cx| s.set_bot(&bot.id, cx));
+        self.show_chat_input(window, cx);
+        cx.defer_in(window, |this, window, cx| {
+            if let Some(pane) = this.ai_pane.clone() {
+                pane.update(cx, |pane, cx| {
+                    pane.start_typing(say!("次の表示言語を追加して: "), window, cx)
+                });
+            }
+        });
+    }
+
     pub fn add_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.write(cx, |s| s.create_ai_bot("", "")) else {
             return;

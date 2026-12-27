@@ -626,6 +626,24 @@ impl MainView {
                 self.set_plugin_setting(id, key, value, cx)?;
                 Ok(self.plugins_json(cx))
             }
+            "new_language_plugin" => {
+                let (code, name) = (text("code")?, text("name")?);
+                let files = malakt_plugins::languages::started(code, name)?;
+                let dir = malakt_plugins::default_dir()
+                    .ok_or_else(|| say!("ホームのフォルダーがありません").to_owned())?
+                    .join(format!("language-{code}"));
+                let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+                if let Some(parent) = dir.parent() {
+                    std::fs::create_dir_all(parent).map_err(failed)?;
+                }
+                std::fs::create_dir(&dir).map_err(failed)?;
+                for (file, text) in files {
+                    std::fs::write(dir.join(file), text).map_err(failed)?;
+                }
+                let file = dir.join(malakt_plugins::languages::WORDS);
+                refresh(cx);
+                Ok(json!({"plugin_id": format!("language-{code}"), "file": file}))
+            }
             "set_plugin_default_folder" => {
                 if !self.set_default_plugin_folder(flag("enabled")?, cx) {
                     return Err(self.error_text());

@@ -10214,6 +10214,15 @@ impl MainView {
                             },
                         ))
                         .child(reset("language-reset", false).placeholder())
+                        .child(
+                            button("language-add")
+                                .icon(app_icon("plus"))
+                                .framed(cx)
+                                .label(say!("言語を追加する"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.ask_for_a_language(window, cx)
+                                })),
+                        )
                         .into_any_element()
                 }
                 SettingKey::DueFormat => {
