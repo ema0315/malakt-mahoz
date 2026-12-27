@@ -7,7 +7,7 @@ private var PAGES: CGFloat { u(760) }
 private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins"]
 private let broad: Set<String> = [
     "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
-    "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern",
+    "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern", "autonomy",
 ]
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
 private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
@@ -788,6 +788,7 @@ private struct Control: View {
         case "color": color
         case "text": TextSetting(m: m, row: row)
         case "area": AreaSetting(m: m, row: row)
+        case "autonomy": AutonomySetting(m: m, row: row)
         case "shell": ShellSetting(m: m, row: row)
         case "themes": Themes(m: m, row: row)
         case "layouts": Layouts(m: m, row: row)
@@ -978,6 +979,63 @@ private struct TextSetting: View {
             Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : row.text("hint").isEmpty ? "sh -lc" : row.text("hint"), tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
                 .frame(maxWidth: CONTROL)
         }
+    }
+}
+
+private struct AutonomySetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+    @State private var open = false
+
+    var body: some View {
+        let rules = parsed
+        let levels = rules["levels"] as? [[String: String]] ?? []
+        let commands = rules["commands"] as? [[String: String]] ?? []
+        let operations = rules["operations"] as? [[String: String]] ?? []
+        VStack(alignment: .leading, spacing: s(2)) {
+            Btn(icon: open ? "chevron-down" : "chevron-right", fill: .ghost, size: .s, tip: row.text("name"), tag: "autonomy") { open.toggle() }
+            if open {
+                ForEach(commands, id: \.self) { command in
+                    let prefix = command["prefix"] ?? ""
+                    HStack(spacing: s(1)) {
+                        Text(prefix).monospaced().wide()
+                        Btn(icon: "x", fill: .ghost, size: .s, tip: tr("削除"), tag: "rule-remove:\(prefix)") { change("command", prefix, "standard") }
+                    }
+                    picks(levels.filter { $0["id"] != "standard" }, command["level"], "command", prefix)
+                }
+                Typed("", hint: tr("コマンドの先頭"), tip: tr("コマンドの先頭"), tag: "rule-input", small: false) { typed in
+                    let prefix = typed.trimmingCharacters(in: .whitespaces)
+                    if !prefix.isEmpty { change("command", prefix, "ask") }
+                }
+                .id(commands.count)
+                ForEach(operations, id: \.self) { operation in
+                    let id = operation["id"] ?? ""
+                    Text(operation["name"] ?? "").wide()
+                    picks(levels, operation["level"], "operation", id)
+                }
+            }
+        }
+    }
+
+    private var parsed: [String: Any] {
+        let data = Data(row.text("value").utf8)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    private func picks(_ levels: [[String: String]], _ now: String?, _ kind: String, _ target: String) -> some View {
+        Wrap(gap: s(1), end: true) {
+            ForEach(levels, id: \.self) { level in
+                let own = level["id"] ?? ""
+                Chip(level["name"] ?? "", now == own, tag: "rule:\(target):\(own)", tip: "", hint: "") { change(kind, target, own) }
+            }
+        }
+    }
+
+    private func change(_ kind: String, _ target: String, _ level: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [kind: target, "level": level]),
+            let text = String(data: data, encoding: .utf8)
+        else { return }
+        m.put(row, text)
     }
 }
 

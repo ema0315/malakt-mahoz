@@ -248,3 +248,6 @@ operation か command のどちらか一方を指定してください	Give eith
 自動の範囲を変えます。{target}: {level}	Change what runs automatically. {target}: {level}
 自動の範囲を変更	Changed what runs automatically
 毎回確認	Ask
+自動の範囲	Automatic scope
+コマンドの先頭	Start of the command
+AI 許可 確認 拒否 コマンド 権限	AI allow ask deny command permission

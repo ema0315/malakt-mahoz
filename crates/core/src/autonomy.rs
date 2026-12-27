@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{Result, Store};
 
@@ -68,6 +68,14 @@ pub struct Ruled {
     pub by_command: bool,
 }
 
+<<<<<<< HEAD
+pub fn level_id(level: Option<Level>) -> &'static str {
+    let found = LEVELS.iter().find(|(found, _, _)| *found == level);
+    found.map_or("standard", |(_, id, _)| id)
+}
+
+=======
+>>>>>>> origin/stack-68e5f760
 pub fn operation(name: &str) -> Option<&'static str> {
     let found = OPERATIONS.iter().find(|(key, _)| *key == name);
     found.map(|(_, label)| tell(label))
@@ -229,6 +237,29 @@ impl Autonomy {
         Ok(())
     }
 
+<<<<<<< HEAD
+    pub fn view(&self) -> Value {
+        let levels: Vec<Value> = LEVELS
+            .iter()
+            .map(|(_, id, name)| json!({"id": id, "name": tell(name)}))
+            .collect();
+        let operations: Vec<Value> = OPERATIONS
+            .iter()
+            .map(|(id, name)| {
+                let level = level_id(self.tools.get(*id).copied());
+                json!({"id": id, "name": tell(name), "level": level})
+            })
+            .collect();
+        let commands: Vec<Value> = self
+            .commands
+            .iter()
+            .map(|c| json!({"prefix": c.prefix, "level": level_id(Some(c.level))}))
+            .collect();
+        json!({"levels": levels, "commands": commands, "operations": operations})
+    }
+
+=======
+>>>>>>> origin/stack-68e5f760
     pub fn change_saved(store: &mut Store, args: &Value) -> std::result::Result<(), String> {
         let text = |e: crate::Error| e.to_string();
         let mut rules = Self::load(store).map_err(text)?;
@@ -471,6 +502,21 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
+    fn the_screens_show_the_level_of_every_operation_and_command() {
+        let view = rules(&[("run_shell", Ask)], &[("q7x", Deny)]).view();
+        assert_eq!(view["operations"][0]["level"], "ask");
+        assert_eq!(view["operations"][1]["level"], "standard");
+        assert_eq!(
+            view["commands"],
+            json!([{"prefix": "q7x", "level": "deny"}])
+        );
+        assert_eq!(view["levels"][3], json!({"id": "deny", "name": "拒否"}));
+    }
+
+    #[test]
+=======
+>>>>>>> origin/stack-68e5f760
     fn rules_read_back_and_clearing_them_leaves_nothing() {
         let mut store = Store::open_in_memory().unwrap();
         let mut r = rules(&[("delete_task", Ask)], &[("  q7x   k2 ", Deny)]);

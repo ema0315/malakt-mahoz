@@ -111,6 +111,7 @@
     ]},
     {"id": "AiBehavior", "name": "動作", "icon": "bot", "rows": [
       {"id": "AiAutoRun", "name": "オート実行", "look": "switch", "note": "コマンド実行とタスク削除を確認なしで行う"},
+      {"id": "AiAutonomy", "name": "自動の範囲", "look": "autonomy", "folds": true, "words": "AI 許可 確認 拒否 コマンド 権限"},
       {"id": "AiArrange", "name": "新しいタスクを整える", "look": "switch", "note": "タスクを作ると、AI がリンクを読んでタイトルと説明を整える"},
       {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "タスクにコメントを書くと、AI が進捗・状態・期限を更新する"},
       {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "folds": true, "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"},

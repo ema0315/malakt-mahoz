@@ -21,6 +21,7 @@ use crate::render::app_icon;
 use crate::shadow::{Elevate, Elevation};
 use malakt_ai::provider::{normalize_target, Compat, Shape};
 
+mod autonomy;
 mod bots;
 mod catch;
 mod choice;
@@ -160,6 +161,7 @@ pub enum AiRow {
     UsageShell,
     Key,
     AutoRun,
+    Autonomy,
     Skills,
     Routines,
     Schedules,
@@ -180,7 +182,7 @@ pub enum AiRow {
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 29] = [
+    pub const ALL: [AiRow; 30] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -193,6 +195,7 @@ impl AiRow {
         AiRow::AgentShell,
         AiRow::Coordinator,
         AiRow::AutoRun,
+        AiRow::Autonomy,
         AiRow::Arrange,
         AiRow::Track,
         AiRow::BrowserLinks,
@@ -226,6 +229,7 @@ impl AiRow {
             | AiRow::UsageShell
             | AiRow::Key => AiGroup::Model,
             AiRow::AutoRun
+            | AiRow::Autonomy
             | AiRow::Arrange
             | AiRow::Track
             | AiRow::BrowserLinks
@@ -258,6 +262,7 @@ impl AiRow {
             AiRow::UsageShell => say!("使用量のシェル"),
             AiRow::Key => say!("API キー"),
             AiRow::AutoRun => say!("オート実行"),
+            AiRow::Autonomy => say!("自動の範囲"),
             AiRow::Skills => say!("スキル"; "all"),
             AiRow::Routines => say!("ルーティン"; "all"),
             AiRow::Schedules => say!("定時タスク"; "all"),
@@ -324,6 +329,7 @@ impl AiRow {
             AiRow::Model => "AI",
             AiRow::Effort => say!("AI 考える"),
             AiRow::AgentShell => say!("AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell"),
+            AiRow::Autonomy => say!("AI 許可 確認 拒否 コマンド 権限"),
             AiRow::ChatGpt => say!("AI ChatGPT OpenAI サインイン ログイン プラン SSO"),
             AiRow::Key => say!("AI キー 鍵"),
             AiRow::Shell => say!("ターミナル シェル"),
@@ -418,6 +424,8 @@ pub struct AiSettings {
     key_optional: bool,
     key_editing: bool,
     model_input: Entity<InputState>,
+    autonomy_open: bool,
+    command_input: Entity<InputState>,
     watch_input: Entity<TextareaState>,
     watch_loaded: String,
     focus: FocusHandle,
@@ -511,6 +519,8 @@ impl AiSettings {
         });
         let service_picker =
             cx.new(|cx| AiPicker::new(session.clone(), "ai-service-row", window, cx));
+        let command_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(mark!("コマンドの先頭")));
         let custom_name = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("名前")));
         let custom_url =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/v1"));
@@ -643,6 +653,15 @@ impl AiSettings {
                 this.reload_open_schedule(window, cx);
                 cx.notify();
             }),
+            cx.subscribe_in(
+                &command_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.add_command(window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(&bot_name, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.save_bot_name(cx);
@@ -738,6 +757,8 @@ impl AiSettings {
             local_loaded,
             key_optional: optional,
             key_editing: false,
+            autonomy_open: false,
+            command_input,
             model_input,
             watch_input,
             watch_loaded,
@@ -1669,6 +1690,7 @@ impl AiSettings {
                     )
                     .into_any_element()
             }
+            AiRow::Autonomy => self.autonomy_editor(cx),
             AiRow::AutoRun => crate::render::on_off(
                 session.auto_run,
                 Switch::new("ai-auto")
