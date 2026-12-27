@@ -376,7 +376,7 @@ pub(super) fn permitted(
     once: bool,
 ) -> bool {
     let pc = Some(name).filter(|name| !name.is_empty());
-    if let Some(answer) = host::confirm(at, turn, (tool, text, pc)) {
+    if let Some(answer) = host::confirm(at, turn, (tool, text, pc), once) {
         return answer;
     }
     let always = (place.to_owned(), tool.to_owned());
