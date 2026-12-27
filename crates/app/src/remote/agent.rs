@@ -515,7 +515,8 @@ mod tests {
         assert_eq!(launch.spec.program, "cursor-agent");
         assert_eq!(launch.spec.args, ["acp"]);
         let kept = ("CURSOR_API_KEY".to_owned(), "h3nd8wzr".to_owned());
-        assert_eq!(launch.spec.env, [kept]);
-        assert!(start(compat, &shell, None).unwrap().spec.env.is_empty());
+        let without = start(compat, &shell, None).unwrap().spec.env;
+        assert!(without.iter().all(|(name, _)| name != &kept.0));
+        assert_eq!(launch.spec.env, [without, vec![kept]].concat());
     }
 }

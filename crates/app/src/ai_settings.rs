@@ -608,6 +608,7 @@ impl AiSettings {
             }),
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.observe_in(&session, window, |this, _, window, cx| {
+                this.choose_fitted(cx);
                 this.sync_inputs(window, cx)
             }),
             cx.observe(&service_picker, |_, _, cx| cx.notify()),
@@ -909,7 +910,7 @@ impl AiSettings {
             return;
         };
         let fitting = fitting.read(cx);
-        if !fitting.usable() {
+        if !self.session.read(cx).can_use(fitting) {
             return;
         }
         let choice = fitting.choice();

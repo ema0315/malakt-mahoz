@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn a_missed_notification_is_kept_for_its_database() {
         let dir = tempfile::tempdir().unwrap();
-        let s = Store::open(&dir.path().join("q7xk2m.sqlite3")).unwrap();
+        let s = Store::open(dir.path().join("q7xk2m.sqlite3")).unwrap();
         let caught = Caught {
             source: Source::Os,
             app: "t4hz9w".into(),

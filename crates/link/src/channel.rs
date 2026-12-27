@@ -366,10 +366,10 @@ mod tests {
         let (mut stream, _) = listener.accept().unwrap();
         peer.write_all(b"q7xk2mvp").unwrap();
         peer.shutdown(Shutdown::Write).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
         drain(&stream);
         let mut rest = [0; 8];
         assert_eq!(stream.read(&mut rest).unwrap(), 0);
-        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
         assert_eq!(peer.read(&mut rest).unwrap(), 0);
     }
 }
