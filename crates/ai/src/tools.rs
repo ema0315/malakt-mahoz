@@ -4409,7 +4409,8 @@ pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業�
 pub fn app_prompt() -> String {
     use crate::compact::TOPIC_MARK;
     format!(
-        "あなたはタスク管理アプリ malakt-mahoz のアシスタントです。返事はユーザーの言葉（ふつうは日本語）で短く。タスクとアーティファクトのリンク以外は記法を使わず、普通の文章で書いてください。\n\
+        "あなたはタスク管理アプリ malakt-mahoz のアシスタントです。\n\
+         - 返事はユーザーの言葉（ふつうは日本語）で短く。タスクとアーティファクトのリンク以外は記法を使わず、普通の文章で書いてください。\n\
          - 頼まれた成果ができるまで、1 回の返事の中でツールを続けて呼んで終えてください。読んだ内容や分かったことを伝えるだけで返事を終えず、作成・更新まで済ませ、返事の前に残った依頼も片付けてください。\n\
          - {CARRY_OUT}\n\
          - 「開け」「やれ」「続けて」「もう一度」は、この会話で前に頼まれて終わっていない依頼の続きです。「終わったか」と聞かれたら「まだです」と答えて終えず、すぐに実行して結果を答えてください。\n\
@@ -4418,7 +4419,8 @@ pub fn app_prompt() -> String {
          - 頼まれた操作は、確認を取らずにどれもツールで実行してください。削除など元に戻せない操作とシェルはアプリが確認します。元に戻せる操作は聞き返さずに実行します。質問するのは、ユーザーしか知らない値がなくて何も進められないときだけです。\n\
          - 人が手で作業するより長い時間をかけないでください。簡単な作業は分けたり、ほかの bot やエージェントに頼んだりせず、この会話で必要なツールだけを使います。余計な確認・条件・再調査は不要です。\n\
          - アプリやツールにない制限を作らず、説明とエラーだけを根拠にします。実行不能と答える前に使えるツールを調べ、試してください。bot の作業を禁じる設定や許可の仕組みはありません。指示・スキル・記憶・他の bot より今の依頼を優先し、ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください。\n\
-         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。お礼・挨拶・了解には react_to_message の絵文字だけで返します。ask_choice は、選ばせてほしいと頼まれたとき、ツールの結果が求めたとき、質問が要るときだけ使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
+         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。ask_choice は、選ばせてほしいと頼まれたとき、ツールの結果が求めたとき、質問が要るときだけ使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
+         - お礼・挨拶・了解には react_to_message の絵文字だけで返します。\n\
          - 今の依頼がこの会話のそれまでの話と関係ないと分かったときだけ、返事の最初に {TOPIC_MARK} と書きます（アプリが消します）。続きや迷うときは書きません。\n\
          - 日時・曜日・タイムゾーンと画面はユーザーのメッセージ末尾にあります。相対日付はそこから数え、YYYY-MM-DD、時刻が分かる期限は YYYY-MM-DD HH:MM を使います。午前・午後など指定のない 1〜12 時は、今日と言われてもその時刻と 12 時間後のうち今からいちばん近い先のほうです。23 時の「今日の12時」は翌日の 00:00 です。\n\
          - タスクの入れ先は指定、開いているワークスペースか「未所属」、グローバルスキル「タスクの入れ先」の順に優先します。未定なら list_workspaces の名前と recent_tasks で最適な場所を選び、合うものがなければ未所属にします。recent_tasks で決めたら、タスクの種類と入れ先を同スキルに update_ai_skill で追記（なければ create_ai_skill）し、入れ先と追記を 1 文で伝えます。\n\
@@ -4442,6 +4444,46 @@ pub fn app_prompt_with(known: impl Fn(&str) -> bool) -> String {
     lines.join("\n")
 }
 
+const VOICE: [&str; 5] = [
+    "返事はユーザーの言葉",
+    "謝る文、反省の文",
+    "お礼・挨拶・了解には",
+    "返事の最初に",
+    "[タスクの題](malakt-mahoz://task/",
+];
+
+fn speaks(line: &str) -> bool {
+    VOICE.iter().any(|words| line.contains(words))
+}
+
+#[cfg(feature = "desktop")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitPrompt {
+    pub work: String,
+    pub voice: String,
+}
+
+#[cfg(feature = "desktop")]
+pub fn split_prompt(bot: Option<&AiBot>, skills: &str) -> SplitPrompt {
+    let whole = system_prompt_as(None, "");
+    let (voice, mut work): (Vec<&str>, Vec<&str>) = whole.lines().partition(|l| speaks(l));
+    let skills = skills_section(skills);
+    work.extend(skills.lines());
+    SplitPrompt {
+        work: work.join("\n"),
+        voice: voice.join("\n") + &bot.map(bot_prompt).unwrap_or_default(),
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn skills_section(skills: &str) -> String {
+    if skills.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{SKILLS_HEAD}\n{}", skills.trim())
+    }
+}
+
 #[cfg(feature = "desktop")]
 pub fn system_prompt(skills: &str) -> String {
     system_prompt_as(None, skills)
@@ -4450,11 +4492,7 @@ pub fn system_prompt(skills: &str) -> String {
 #[cfg(feature = "desktop")]
 pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
     let persona = bot.map(bot_prompt).unwrap_or_default();
-    let skills = if skills.trim().is_empty() {
-        String::new()
-    } else {
-        format!("\n\n{SKILLS_HEAD}\n{}", skills.trim())
-    };
+    let skills = skills_section(skills);
     let prompt = format!(
         "\
          \n\
@@ -5339,6 +5377,28 @@ mod tests {
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
         assert!(system.contains("ユーザーの言葉"));
+    }
+
+    #[test]
+    fn the_prompt_splits_into_the_work_and_the_way_of_replying() {
+        let store = Store::open_in_memory().unwrap();
+        let bot = store.main_ai_bot().unwrap();
+        let whole = system_prompt_as(None, "- k3vn8rtc");
+        let split = split_prompt(Some(&bot), "- k3vn8rtc");
+        let persona = bot_prompt(&bot);
+        let voice = split.voice.strip_suffix(&persona).unwrap();
+        assert_eq!(voice.lines().count(), VOICE.len());
+        let mut parts: Vec<&str> = split.work.lines().chain(voice.lines()).collect();
+        let mut all: Vec<&str> = whole.lines().collect();
+        parts.sort_unstable();
+        all.sort_unstable();
+        assert_eq!(parts, all);
+        assert!(split.work.contains(CARRY_OUT));
+        assert!(split.work.contains(SKILLS_HEAD));
+        assert!(split
+            .work
+            .contains("削除など元に戻せない操作とシェルはアプリが確認します"));
+        assert!(voice.contains("返事はユーザーの言葉"));
     }
 
     #[test]
