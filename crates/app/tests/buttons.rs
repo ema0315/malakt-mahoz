@@ -1136,11 +1136,17 @@ fn reveal_page(cx: &mut TestAppContext, world: &World, id: &ElementId) {
     if name.as_ref() != "settings-page" || *ix == 0 {
         return;
     }
+    let next = ElementId::NamedInteger(name.clone(), ix + 1);
+    let mut before = None;
     for _ in 0..60 {
         let shown = cx
             .update_window(world.window, |_, window, cx| {
                 window.render_frame(cx);
-                let shown = window.try_find(id.clone()).is_some_and(|e| e.visible());
+                let row = window.try_find(id.clone()).filter(|e| e.visible());
+                let at = row.map(|row| row.bounds());
+                let shown = at.is_some()
+                    && (window.try_find(next.clone()).is_some_and(|e| e.visible()) || at == before);
+                before = at;
                 if !shown {
                     let rows: Vec<_> = (0..*ix)
                         .map(|i| ElementId::NamedInteger(name.clone(), i))
