@@ -10,7 +10,7 @@ import WebKit
 
     static func store(_ profile: String) -> WKWebsiteDataStore {
         let hex = Array(profile.dropFirst(3))
-        guard Mobile.mirrors(profile), hex.count == 32 else { return .default() }
+        guard #available(iOS 17.0, *), Mobile.mirrors(profile), hex.count == 32 else { return .default() }
         let bytes = stride(from: 0, to: 32, by: 2).compactMap { UInt8(String(hex[$0...$0 + 1]), radix: 16) }
         guard bytes.count == 16 else { return .default() }
         let id = bytes.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
@@ -53,7 +53,7 @@ import WebKit
     private func swap(_ m: Mobile) async throws {
         let target = m.profile
         func ready() -> Bool { m.profile == target && m.mirrored && m.writes && !m.locked && m.far.flag("open") }
-        guard ready() else { return }
+        guard #available(iOS 17.0, *), ready() else { return }
         let data = Cookies.store(target)
         _ = await data.dataRecords(ofTypes: [WKWebsiteDataTypeCookies])
         let store = data.httpCookieStore
