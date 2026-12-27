@@ -310,7 +310,7 @@ fn large_files_reach_a_pc_that_does_not_tell_what_it_holds() {
         return;
     }
     let mut room = room();
-    let mut chat = with_two_files_too_large_together(&room);
+    let chat = with_two_files_too_large_together(&room);
     room.far.front.silent.store(true, Ordering::SeqCst);
     let web = ureq::Agent::new_with_defaults();
     ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
@@ -330,7 +330,7 @@ fn large_files_go_to_the_pc_in_pieces_before_the_message() {
         return;
     }
     let mut room = room();
-    let mut chat = with_two_files_too_large_together(&room);
+    let chat = with_two_files_too_large_together(&room);
     room.far.front.forgets.store(true, Ordering::SeqCst);
     let web = ureq::Agent::new_with_defaults();
     ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
