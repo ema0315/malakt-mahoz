@@ -17,6 +17,7 @@ use malakt_core::chats;
 use malakt_core::columns::{self, Column};
 use malakt_core::folders::Home;
 use malakt_core::mention;
+use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
 use malakt_core::{
@@ -41,6 +42,7 @@ use crate::history::History;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
+use crate::notices;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
 use crate::shared::{self, Setting, AUTONOMY, AUTO_LOCK, DOTS, NEW_RULE, PANE_KEYS};
@@ -81,6 +83,9 @@ pub enum Go {
     NewShell,
     NewWorkspace,
     NewBot,
+    Notices,
+    Chat(String),
+    Task(String),
     Settings,
     Outside(&'static str),
 }
@@ -106,6 +111,169 @@ pub enum Typing {
     Comment,
     Title(String),
     Due(String),
+    Start(String),
+    Description(String),
+    Subtask(String),
+    Choose(Picking),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Of {
+    Assignee,
+    Label,
+    Place,
+    Delete,
+}
+
+const KEEP: &str = "keep";
+const UNLINK: &str = "unlink";
+const DELETE: &str = "delete";
+
+#[derive(PartialEq)]
+pub struct Choice {
+    pub value: String,
+    pub name: String,
+    pub on: bool,
+    pub new: bool,
+}
+
+#[derive(PartialEq)]
+pub struct Picking {
+    pub task: String,
+    pub of: Of,
+    pub options: Vec<(String, String, bool)>,
+    pub at: usize,
+    pub about: Vec<&'static str>,
+    pub asked: String,
+}
+
+impl Picking {
+    fn read(store: &Store, task: &str, of: Of, here: Option<&str>) -> malakt_core::Result<Self> {
+        let task = store.task(task)?;
+        let mut about = Vec::new();
+        let mut asked = String::new();
+        let workspace = task.workspace_id.as_deref();
+        let options = match of {
+            Of::Assignee => store
+                .people_for(workspace, &task.assignee_ids)?
+                .into_iter()
+                .map(|p| {
+                    let on = task.assignee_ids.contains(&p.id);
+                    (p.id, p.name, on)
+                })
+                .collect(),
+            Of::Label => {
+                let mut all =
+                    store.categories(workspace.map_or(Scope::Unfiled, Scope::Workspace))?;
+                let own = task.categories.iter().filter(|own| !all.contains(own));
+                let own: Vec<String> = own.cloned().collect();
+                all.extend(own);
+                all.into_iter()
+                    .map(|name| {
+                        let on = task.categories.contains(&name);
+                        (name.clone(), name, on)
+                    })
+                    .collect()
+            }
+            Of::Place => {
+                let workspaces = store.workspaces()?;
+                let paths = view::workspace_paths(&workspaces);
+                let mut all: Vec<(String, String, bool)> = workspaces
+                    .iter()
+                    .map(|w| {
+                        let on = task.workspace_id.as_deref() == Some(w.id.as_str());
+                        let name = paths.get(w.id.as_str()).cloned().unwrap_or_default();
+                        (w.id.clone(), name, on)
+                    })
+                    .collect();
+                all.sort_by(|a, b| a.1.cmp(&b.1));
+                let unfiled = say!("未所属").to_owned();
+                all.insert(0, (String::new(), unfiled, task.workspace_id.is_none()));
+                all
+            }
+            Of::Delete => {
+                asked = say!("{n} 件のタスクを削除します。元に戻せません。", n = 1);
+                let mut all = vec![(KEEP.into(), say!("キャンセル").into(), false)];
+                if here.is_some() && !task.linked_workspace_ids.is_empty() {
+                    about.push(say!(
+                        "ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。"
+                    ));
+                    let unlink = say!("このワークスペースから外す");
+                    all.push((UNLINK.into(), unlink.into(), false));
+                }
+                all.push((DELETE.into(), say!("削除する").into(), false));
+                all
+            }
+        };
+        Ok(Self {
+            about,
+            asked,
+            task: task.id,
+            of,
+            options,
+            at: 0,
+        })
+    }
+
+    pub fn shown(&self, query: &str) -> Vec<Choice> {
+        let query = match self.of {
+            Of::Delete => "",
+            _ => query.trim(),
+        };
+        let low = query.to_lowercase();
+        let mut shown: Vec<Choice> = self
+            .options
+            .iter()
+            .filter(|(_, name, _)| name.to_lowercase().contains(&low))
+            .map(|(value, name, on)| Choice {
+                value: value.clone(),
+                name: name.clone(),
+                on: *on,
+                new: false,
+            })
+            .collect();
+        let known = self.options.iter().any(|(_, name, _)| name == query);
+        if self.of == Of::Label && !query.is_empty() && !known {
+            shown.push(Choice {
+                value: query.to_owned(),
+                name: query.to_owned(),
+                on: false,
+                new: true,
+            });
+        }
+        shown
+    }
+
+    fn act(&self, query: &str, here: Option<&str>) -> Option<Act> {
+        let choice = self.shown(query).into_iter().nth(self.at)?;
+        let id = self.task.clone();
+        Some(match self.of {
+            Of::Assignee => Act::Person {
+                id,
+                person: choice.value,
+            },
+            Of::Label if choice.on => Act::RemoveLabel {
+                id,
+                text: choice.value,
+            },
+            Of::Label => Act::AddLabel {
+                id,
+                text: choice.value,
+            },
+            Of::Place => Act::Move {
+                ids: vec![id],
+                workspace: Some(choice.value).filter(|w| !w.is_empty()),
+            },
+            Of::Delete => match choice.value.as_str() {
+                DELETE => Act::DeleteTasks { ids: vec![id] },
+                UNLINK => Act::UnlinkTasks {
+                    ids: vec![id],
+                    workspace: here?.to_owned(),
+                },
+                _ => return None,
+            },
+        })
+    }
 }
 
 pub struct Cursor<T> {
@@ -209,6 +377,7 @@ pub enum Pane {
         react: Option<Box<React>>,
     },
     Shell(u32),
+    Notices(Option<String>),
     Settings {
         at: usize,
         bot: Option<String>,
@@ -217,6 +386,18 @@ pub enum Pane {
 }
 
 impl Pane {
+    fn bot(chat: String) -> Self {
+        Pane::Bot {
+            chat,
+            editor: Editor::default(),
+            back: 0,
+            link: None,
+            chooser: None,
+            history: None,
+            react: None,
+        }
+    }
+
     fn pick() -> Self {
         Self::Pick {
             query: Editor::default(),
@@ -278,6 +459,7 @@ pub struct App {
     pub chats: BTreeMap<String, Chat>,
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
+    pub notices: Vec<Notice>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
@@ -351,6 +533,7 @@ impl App {
             chats: BTreeMap::new(),
             shells: BTreeMap::new(),
             next_shell: 1,
+            notices: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
@@ -424,6 +607,7 @@ impl App {
             return Ok(());
         }
         self.workspaces = self.store.workspaces()?;
+        self.notices = self.store.notices(notices::SHOWN)?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
         self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
@@ -527,6 +711,7 @@ impl App {
 
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
+            (String::new(), say!("通知").to_owned(), Go::Notices),
             (
                 say!("タスク").to_owned(),
                 say!("すべてのタスク").to_owned(),
@@ -711,15 +896,7 @@ impl App {
             }
             None => self.new_chat(bot),
         });
-        Pane::Bot {
-            chat,
-            editor: Editor::default(),
-            back: 0,
-            link: None,
-            chooser: None,
-            history: None,
-            react: None,
-        }
+        Pane::bot(chat)
     }
 
     fn open_history(&mut self, chat: &str) -> Option<History> {
@@ -857,6 +1034,17 @@ impl App {
             },
             Go::Bot(bot) => self.bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
+            Go::Notices => self.open_notices(),
+            Go::Chat(chat) => Pane::bot(chat),
+            Go::Task(id) => match self.store.task(&id) {
+                Ok(task) => {
+                    let tab = view::tab_of(&task, self.me().as_deref());
+                    let mut list = TaskList::of(Place::All);
+                    list.show(task, tab);
+                    Pane::Tasks(Box::new(list))
+                }
+                Err(error) => return self.note(Err(error)),
+            },
             Go::NewWorkspace => match self.add_workspace(None) {
                 Some(go) => return self.go(go),
                 None => return,
@@ -982,6 +1170,7 @@ impl App {
                 let go = match self.panes.get(&source) {
                     Some(Pane::Tasks(list)) => Some(Go::Tasks(list.place.clone())),
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
+                    Some(Pane::Notices(_)) => Some(Go::Notices),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
                     Some(Pane::Bot { chat, .. }) => {
                         self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
@@ -1644,6 +1833,7 @@ impl App {
                 }
             }
             Pane::Settings { at, bot, editor } => self.key_settings(at, bot, editor, key),
+            Pane::Notices(held) => next = self.key_notices(held, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -1678,6 +1868,10 @@ impl App {
     }
 
     fn key_tasks(&mut self, list: &mut TaskList, key: KeyEvent) {
+        if matches!(list.typing, Typing::Choose(_)) {
+            self.key_picking(list, key);
+            return;
+        }
         if list.typing != Typing::None {
             match key.code {
                 KeyCode::Esc => {
@@ -1726,6 +1920,48 @@ impl App {
                 if let Some(task) = list.target() {
                     list.editor = Editor::with(task.due.as_deref().unwrap_or_default());
                     list.typing = Typing::Due(task.id.clone());
+                }
+            }
+            KeyCode::Char('b') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(task.start.as_deref().unwrap_or_default());
+                    list.typing = Typing::Start(task.id.clone());
+                }
+            }
+            KeyCode::Char('n') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(&task.description);
+                    list.typing = Typing::Description(task.id.clone());
+                }
+            }
+            KeyCode::Char('z') if key.modifiers.contains(KeyModifiers::CONTROL) => self.undo(),
+            KeyCode::Char('u') => self.undo(),
+            KeyCode::Char('t') => {
+                if let Some(task) = list.target() {
+                    list.editor.take();
+                    list.typing = Typing::Subtask(task.id.clone());
+                }
+            }
+            code @ (KeyCode::Char('w' | 'l' | 'm') | KeyCode::Delete | KeyCode::Backspace) => {
+                let Some(task) = list.target() else {
+                    return;
+                };
+                let of = match code {
+                    KeyCode::Char('w') => Of::Assignee,
+                    KeyCode::Char('l') => Of::Label,
+                    KeyCode::Char('m') => Of::Place,
+                    _ => Of::Delete,
+                };
+                let here = match &list.place {
+                    Place::Workspace(id) => Some(id.as_str()),
+                    _ => None,
+                };
+                match Picking::read(&self.store, &task.id, of, here) {
+                    Ok(picking) => {
+                        list.editor.take();
+                        list.typing = Typing::Choose(picking);
+                    }
+                    Err(error) => self.note(Err(error)),
                 }
             }
             KeyCode::Tab => {
@@ -1784,6 +2020,72 @@ impl App {
         }
     }
 
+    fn key_picking(&mut self, list: &mut TaskList, key: KeyEvent) {
+        let Typing::Choose(picking) = &mut list.typing else {
+            return;
+        };
+        let query = list.editor.text();
+        let last = picking.shown(&query).len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => {
+                list.editor.take();
+                list.typing = Typing::None;
+            }
+            KeyCode::Up => picking.at = picking.at.min(last).saturating_sub(1),
+            KeyCode::Down => picking.at = (picking.at + 1).min(last),
+            KeyCode::Enter => {
+                picking.at = picking.at.min(last);
+                let here = match &list.place {
+                    Place::Workspace(id) => Some(id.clone()),
+                    _ => None,
+                };
+                let (task, of, at) = (picking.task.clone(), picking.of, picking.at);
+                let act = picking.act(&query, here.as_deref());
+                let once = matches!(of, Of::Place | Of::Delete);
+                let Some(act) = act else {
+                    if once {
+                        list.typing = Typing::None;
+                    }
+                    return;
+                };
+                let done = self.change_task(act);
+                if done.is_ok() {
+                    list.editor.take();
+                    if once {
+                        list.typing = Typing::None;
+                    }
+                }
+                let me = self.me();
+                let read = done.and_then(|_| list.read(&self.store, me.as_deref()));
+                if once {
+                    if read.is_ok() && list.chosen_row().is_none() {
+                        list.choose(list.cursor.at);
+                    }
+                    self.note(read);
+                    return;
+                }
+                let again = read.and_then(|()| Picking::read(&self.store, &task, of, None));
+                match again {
+                    Ok(mut picking) => {
+                        picking.at = if query.trim().is_empty() { at } else { 0 };
+                        list.typing = Typing::Choose(picking);
+                        self.note(Ok(()));
+                    }
+                    Err(error) => self.note(Err(error)),
+                }
+            }
+            _ => {
+                edit(&mut list.editor, key);
+                picking.at = 0;
+            }
+        }
+    }
+
+    fn undo(&mut self) {
+        let undone = lock::write_while_unlocked(&mut self.store, |s| s.undo());
+        self.note(undone.map(|_| ()));
+    }
+
     pub(crate) fn write<T>(
         &mut self,
         write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
@@ -1798,7 +2100,10 @@ impl App {
     fn enter(&mut self, list: &mut TaskList) {
         let text = list.editor.take();
         let typing = std::mem::replace(&mut list.typing, Typing::None);
-        let clears = matches!(typing, Typing::Due(_));
+        let clears = matches!(
+            typing,
+            Typing::Due(_) | Typing::Start(_) | Typing::Description(_)
+        );
         if typing == Typing::Search || (text.trim().is_empty() && !clears) {
             return;
         }
@@ -1816,6 +2121,28 @@ impl App {
                     id: id.clone(),
                     field: act::When::Due,
                     value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Start(id) => {
+                let act = Act::Date {
+                    id: id.clone(),
+                    field: act::When::Start,
+                    value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Description(id) => {
+                let act = Act::Description {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Subtask(id) => {
+                let act = Act::Subtask {
+                    id: id.clone(),
+                    text: text.clone(),
                 };
                 self.change_task(act).map(|_| ())
             }
@@ -2246,6 +2573,15 @@ impl App {
                     }) => {
                         *at = (*at + 1).min(self.listed.len().saturating_sub(1));
                     }
+                    Some(Pane::Notices(held)) => {
+                        if let Some(at) = notices::chosen(&self.notices, held.as_deref()) {
+                            let at = match up {
+                                true => at.saturating_sub(1),
+                                false => (at + 1).min(self.notices.len() - 1),
+                            };
+                            *held = Some(self.notices[at].id.clone());
+                        }
+                    }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
                             let at = self.place_in(pane, mouse);
@@ -2313,6 +2649,10 @@ impl App {
             Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;
+                true
+            }
+            Some(Pane::Notices(held)) => {
+                *held = self.notices.get(ix).map(|n| n.id.clone());
                 true
             }
             Some(Pane::Tasks(list)) => {
@@ -2481,6 +2821,12 @@ impl TaskList {
 
     fn ids(&self) -> Vec<String> {
         self.rows.iter().map(|row| row.id().to_owned()).collect()
+    }
+
+    pub(crate) fn show(&mut self, task: Task, tab: view::Tab) {
+        self.query.tab = tab;
+        self.cursor.held = Some(task.id.clone());
+        self.open = Some((task, Vec::new()));
     }
 
     pub fn choose(&mut self, ix: usize) {
@@ -2994,6 +3340,83 @@ mod tests {
         assert_eq!(list(&app).query.sort, view::Sort::Priority);
         press(&mut app, KeyCode::Char('x'));
         assert_eq!(app.store.task(&id).unwrap().status, Status::Cancelled);
+    }
+
+    #[test]
+    fn the_keys_of_a_task_change_its_start_date_and_description() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('b'));
+        typed(&mut app, "2026-07-11");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('n'));
+        typed(&mut app, "q7xk2m");
+        press(&mut app, KeyCode::Enter);
+        let task = app.store.task(&id).unwrap();
+        assert_eq!(task.start.as_deref(), Some("2026-07-11"));
+        assert_eq!(task.description, "q7xk2m");
+    }
+
+    #[test]
+    fn a_person_is_assigned_and_taken_off_from_the_choices() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let person = app.store.create_person("h3vz8n", false).unwrap().id;
+        press(&mut app, KeyCode::Char('w'));
+        typed(&mut app, "h3vz");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).unwrap().assignee_ids.contains(&person));
+        typed(&mut app, "h3vz");
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.store.task(&id).unwrap().assignee_ids.contains(&person));
+        press(&mut app, KeyCode::Esc);
+        assert!(list(&app).typing == Typing::None);
+    }
+
+    #[test]
+    fn a_typed_label_is_added_and_chosen_again_to_take_it_off() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('l'));
+        typed(&mut app, "t4hz9w");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().categories, ["t4hz9w"]);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).unwrap().categories.is_empty());
+    }
+
+    #[test]
+    fn a_subtask_is_added_and_the_task_is_moved_from_the_keys() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let place = app.store.create_workspace(None, "q7xk2m").unwrap().id;
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Char('t'));
+        typed(&mut app, "h3vz8n");
+        press(&mut app, KeyCode::Enter);
+        let subtasks = app.store.subtasks(&id).unwrap();
+        assert_eq!(subtasks[0].title, "h3vz8n");
+        press(&mut app, KeyCode::Char('m'));
+        typed(&mut app, "q7xk");
+        press(&mut app, KeyCode::Enter);
+        let moved = app.store.task(&id).unwrap();
+        assert_eq!(moved.workspace_id, Some(place));
+        assert!(list(&app).typing == Typing::None);
+    }
+
+    #[test]
+    fn a_task_is_deleted_only_after_the_answer_and_undo_brings_it_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Delete);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).is_ok());
+        press(&mut app, KeyCode::Delete);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).is_err());
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.store.task(&id).is_ok());
     }
 
     #[test]
