@@ -9,6 +9,7 @@ use crate::acp_options::{
 };
 use crate::handing::Handing;
 use crate::provider::CatalogModel;
+use crate::provider::Compat;
 use crate::shell::{self, Event, Follow, Shell, Spec};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -17,6 +18,7 @@ const MUSE: &str = "muse";
 const MUSE_ACP: (&str, &str) = ("MUSE_EXPERIMENTAL_ACP", "on");
 const AGY_WINDOW: u64 = 200_000;
 pub const MODELS_WAIT: Duration = Duration::from_secs(180);
+pub const MODELS_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
 const LOOKING_UP: [&str; 3] = ["read", "search", "fetch"];
@@ -861,6 +863,22 @@ pub fn ended_early(name: &str, missing: &str, code: Option<i32>, output: &str) -
         return missing.to_owned();
     }
     crate::fault(&say!("{name} が返事の途中で終わりました。", name), output)
+}
+
+pub fn work_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("malakt-mahoz-acp");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
+    Ok(dir)
+}
+
+pub fn ask_models(
+    compat: &Compat,
+    shell: &Shell,
+    model: &str,
+) -> Result<Vec<CatalogModel>, String> {
+    let launch = launch(compat.name, compat.base, &work_dir()?, shell)?;
+    list_models(compat.name, &launch, model, MODELS_WAIT)
 }
 
 pub fn list_models(

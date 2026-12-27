@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 pub mod bot;
+mod calls;
 mod command;
 mod desk;
 mod dots;
@@ -10,6 +11,7 @@ pub mod errand;
 mod head;
 mod history;
 mod link;
+mod lookup;
 mod meter;
 mod model;
 mod notices;

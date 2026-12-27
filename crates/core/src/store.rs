@@ -542,6 +542,21 @@ impl Store {
         self.set_person_workspaces(id, &ids)
     }
 
+    pub fn people_for(&self, workspace: Option<&str>, keep: &[Id]) -> Result<Vec<Person>> {
+        let root = workspace.map(|id| self.workspace_root(id)).transpose()?;
+        let mut people = Vec::new();
+        for person in self.people()? {
+            let mut shown = keep.contains(&person.id) || person.is_global();
+            for id in &person.workspace_ids {
+                shown = shown || Some(self.workspace_root(id)?) == root;
+            }
+            if shown {
+                people.push(person);
+            }
+        }
+        Ok(people)
+    }
+
     pub fn people(&self) -> Result<Vec<Person>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, name, is_self, note, created_at, updated_at \
@@ -2481,6 +2496,25 @@ mod tests {
 
     fn draft(title: &str) -> TaskDraft {
         TaskDraft::titled(title)
+    }
+
+    #[test]
+    fn the_people_of_a_workspace_are_the_shared_ones_its_tree_and_the_kept() {
+        let mut s = Store::open_in_memory().unwrap();
+        let top = s.create_workspace(None, "q7xk2m").unwrap().id;
+        let sub = s.create_workspace(Some(&top), "h3vz8n").unwrap().id;
+        let other = s.create_workspace(None, "t4hz9w").unwrap().id;
+        let everywhere = s.create_person("w5t2n6", false).unwrap().id;
+        let here = s.create_local_person("g6p1s4", &top).unwrap().id;
+        let away = s.create_local_person("k3v8x1", &other).unwrap().id;
+        let ids = |people: Vec<Person>| {
+            let ids = people.into_iter().map(|p| p.id);
+            ids.collect::<std::collections::HashSet<Id>>()
+        };
+        let shown = ids(s.people_for(Some(&sub), &[]).unwrap());
+        assert_eq!(shown, [everywhere.clone(), here].into());
+        let kept = ids(s.people_for(None, std::slice::from_ref(&away)).unwrap());
+        assert_eq!(kept, [everywhere, away].into());
     }
 
     #[test]
