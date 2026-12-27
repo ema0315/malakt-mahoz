@@ -13,9 +13,11 @@ mod link;
 mod lookup;
 mod meter;
 mod model;
+mod react;
 mod seat;
 mod shared;
 mod shell;
+mod side;
 pub mod update;
 mod wire;
 
