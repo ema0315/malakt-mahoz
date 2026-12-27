@@ -980,6 +980,23 @@ fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
 }
 
 #[test]
+fn the_arrangement_of_the_settings_is_kept() {
+    let mut s = store();
+    let chosen = |s: &mut Store| {
+        let told = see(s, json!({"view":"settings","q":"設定の並べ方"}));
+        told["pages"][0]["sections"][0]["rows"][0]["value"].clone()
+    };
+    for (value, kept) in [("fold", Some("fold")), ("columns", None)] {
+        act(
+            &mut s,
+            json!({"act":"put","kind":"settings","key":"SettingsArrange","value":value}),
+        );
+        assert_eq!(chosen(&mut s), value);
+        assert_eq!(s.setting("settings.arrange").unwrap().as_deref(), kept);
+    }
+}
+
+#[test]
 fn the_order_of_fonts_is_kept_and_drawn() {
     let mut s = store();
     let put = |s: &mut Store, id: &str, value: &str| {
