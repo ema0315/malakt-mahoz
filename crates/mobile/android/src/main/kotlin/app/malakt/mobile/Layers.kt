@@ -54,6 +54,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.core.LinearEasing
+import kotlin.math.PI
+import kotlin.math.sin
+import androidx.compose.runtime.SideEffect
 
 class Arrival {
     var left by mutableIntStateOf(0)
@@ -80,6 +86,8 @@ sealed class Layer {
     var leaving by mutableStateOf(false)
     open val scrim get() = 0f
     val arrival = Arrival()
+    var typed = false
+    var refused by mutableIntStateOf(0)
 }
 
 enum class Corner { TopLeft, TopRight, TopCenter, BottomLeft, Free }
@@ -181,9 +189,16 @@ class Layers(private val scope: CoroutineScope) {
 
     fun clear() = stack.toList().forEach(::close)
 
+    fun outside(layer: Layer): Boolean {
+        if (layer !is DialogLayer) return true
+        if (!layer.typed) return layer.leave()
+        layer.refused++
+        return false
+    }
+
     fun back(): Boolean {
         val top = stack.lastOrNull { !it.leaving && it !in veiled } ?: return false
-        if (top !is DialogLayer || top.leave()) close(top)
+        if (outside(top)) close(top)
         return true
     }
 
@@ -229,6 +244,9 @@ class Layers(private val scope: CoroutineScope) {
 val LocalLayers = staticCompositionLocalOf<Layers> { error("layers") }
 
 @Composable
+fun Layer.Holds(typed: Boolean) = SideEffect { this.typed = typed }
+
+@Composable
 fun Foot(content: @Composable RowScope.() -> Unit) = Row(
     Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2), Alignment.End), Alignment.CenterVertically, content,
 )
@@ -267,7 +285,7 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
             .pointerInput(layer) {
                 detectTapGestures {
                     focus.clearFocus()
-                    if (layer !is DialogLayer || layer.leave()) layers.close(layer)
+                    if (layers.outside(layer)) layers.close(layer)
                 }
             },
     ) {
@@ -275,19 +293,29 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
             is MenuLayer -> Anchored(layer.at, Modifier.graphicsLayer { alpha = layer.shown.value; translationY = (1f - alpha) * -4.dp.toPx() }, layer.corner, layer.edge) {
                 Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) { CompositionLocalProvider(LocalArrival provides layer.arrival) { layer.content(layer) } }
             }
-            is DialogLayer -> CompositionLocalProvider(LocalArrival provides layer.arrival) { Frame(layer) { layers.close(layer) } }
+            is DialogLayer -> CompositionLocalProvider(LocalArrival provides layer.arrival) { Frame(layer, { layers.outside(layer) }) { layers.close(layer) } }
         }
     }
 }
 
 @Composable
-private fun BoxScope.Frame(layer: DialogLayer, close: () -> Unit) {
+private fun BoxScope.Frame(layer: DialogLayer, outside: () -> Boolean, close: () -> Unit) {
+    val shake = remember { Animatable(1f) }
+    LaunchedEffect(layer.refused) {
+        if (layer.refused == 0) return@LaunchedEffect
+        shake.snapTo(0f)
+        shake.animateTo(1f, tween(Look.span(300), easing = LinearEasing))
+    }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         val corner = if (Look.floating) 20.dp else Round.lg
         val most = maxHeight * .9f
         Column(
-            Modifier.graphicsLayer { alpha = layer.shown.value; translationY = (1f - alpha) * 12.dp.toPx() }
-                .pullsDown { layer.leave().also { if (it) close() } }
+            Modifier.graphicsLayer {
+                alpha = layer.shown.value
+                translationY = (1f - alpha) * 12.dp.toPx()
+                translationX = sin(shake.value * 6f * PI.toFloat()) * (1f - shake.value) * 10.dp.toPx()
+            }
+                .pullsDown { outside().also { if (it) close() } }
                 .width(minOf(layer.width, maxWidth * .94f)).then(if (layer.tall) Modifier.height(most) else Modifier.heightIn(max = most))
                 .rise(Rise.High, corner).panel(C.background, C.border, corner)
                 .pointerInput(Unit) { detectTapGestures { } }.padding(vertical = s(4)),

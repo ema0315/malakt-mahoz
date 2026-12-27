@@ -267,6 +267,7 @@ private fun PluginUrl(m: Mobile, layer: Layer, fetch: suspend (String, String) -
             finally { busy = false }
         }
     }
+    layer.Holds(url.isNotEmpty() || version.isNotEmpty())
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Stack(Modifier.fillMaxWidth(), s(1)) {
             FieldLabel("URL")

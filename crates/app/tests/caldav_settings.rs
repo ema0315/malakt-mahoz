@@ -166,6 +166,49 @@ fn the_import_form_picks_its_mode_and_target_from_menus(cx: &mut TestAppContext)
 
     click(cx, window, "intake-server");
     common::press(cx, window, "escape");
+    assert!(is_adding(cx, &view));
+    click(cx, window, "caldav-cancel");
+    assert!(!is_adding(cx, &view));
+}
+
+fn press_outside(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
+    common::ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.dismiss_outside(window, cx))
+    });
+}
+
+#[gpui_kit::test]
+fn an_untouched_add_dialog_closes_outside(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    add(cx, window, &view, "intake-pick-clickup");
+    press_outside(cx, window, &view);
+    assert!(!is_adding(cx, &view));
+}
+
+#[gpui_kit::test]
+fn a_typed_token_stays_outside_on_escape_and_across_modes(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    add(cx, window, &view, "intake-pick-clickup");
+    click(cx, window, "intake-mode");
+    pick(cx, window, "同期する");
+    click_input_press(cx, window, "caldav-password", "g7bn4ksw", "escape");
+    assert!(is_adding(cx, &view));
+    assert!(cx.update(|cx| view.read(cx).dialog_refused.is_some()));
+    press_outside(cx, window, &view);
+    assert!(is_adding(cx, &view));
+
+    click(cx, window, "intake-mode");
+    pick(cx, window, "ファイルから取り込む");
+    click(cx, window, "intake-mode");
+    pick(cx, window, "同期する");
+    click(cx, window, "caldav-connect");
+    settle(cx, window);
+    assert!(visible(cx, window, "caldav-finish"));
+    press_outside(cx, window, &view);
+    assert!(is_adding(cx, &view));
+    click(cx, window, "dialog-close");
     assert!(!is_adding(cx, &view));
 }
 

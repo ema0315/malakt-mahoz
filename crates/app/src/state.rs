@@ -708,7 +708,6 @@ pub struct MainView {
     pub month_scroll: ScrollHandle,
     pub bulk_due: Option<String>,
     pub ticket_person: Option<Id>,
-    status_typed: HashMap<Id, String>,
     typed_for: Option<Id>,
     task_typed: HashMap<Id, TaskTyped>,
     pub outside_busy: bool,
@@ -831,6 +830,7 @@ pub struct MainView {
     pub motion: bool,
     pub viewport_width: Pixels,
     pub modal_opened: Option<crate::motion::Shown>,
+    pub dialog_refused: Option<crate::motion::Shown>,
     pub modal_closing: Option<(
         crate::motion::Shown,
         Modal,
@@ -978,6 +978,7 @@ impl MainView {
                         crate::caldav_settings::AddDialog::AskRemove => {
                             this.sub_modal = Some(SubModal::RemoveAccount);
                         }
+                        crate::caldav_settings::AddDialog::Refused => this.shake_dialog(cx),
                         crate::caldav_settings::AddDialog::Imported(done) => {
                             this.show_notice(done.clone());
                             this.reload(cx);
@@ -1461,7 +1462,6 @@ impl MainView {
             month_scroll: ScrollHandle::new(),
             bulk_due: None,
             ticket_person: None,
-            status_typed: HashMap::new(),
             typed_for: None,
             task_typed: HashMap::new(),
             outside_busy: false,
@@ -1575,6 +1575,7 @@ impl MainView {
             motion: true,
             viewport_width: Pixels::MAX,
             modal_opened: None,
+            dialog_refused: None,
             modal_closing: None,
             sub_opened: None,
             motion_frame: false,
@@ -3182,10 +3183,9 @@ impl MainView {
         } else {
             Status::NeedsAction
         };
-        let typed = self.status_typed.remove(id).unwrap_or_default();
         self.inputs
             .status_comment
-            .update(cx, |s, cx| s.set_value(typed, window, cx));
+            .update(cx, |s, cx| s.set_value("", window, cx));
         self.modal = Modal::Status(id.to_owned(), next);
         self.previewing.remove(&Compose::Status);
         let input = self.inputs.status_comment.clone();
@@ -6603,6 +6603,9 @@ impl MainView {
                 return;
             }
         }
+        if self.refuse_dismiss(cx) {
+            return;
+        }
         self.dismiss_dialog(window, cx);
         let leave = |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if view.panel.is_none() {
@@ -6613,6 +6616,76 @@ impl MainView {
             Some(child) => child.update(cx, |c, cx| leave(c, window, cx)),
             None => leave(self, window, cx),
         }
+    }
+
+    fn holds_typed(&self, cx: &App) -> bool {
+        match self.sub_modal {
+            Some(SubModal::AddAccount) => self.caldav_settings.read(cx).has_typed(cx),
+            Some(SubModal::FetchPlugin) => self.typed_plugin_url(cx),
+            Some(_) => false,
+            None if self.pane_overlay.is_some() => false,
+            None => match &self.modal {
+                Modal::Appearance => self.ai_settings.read(cx).has_typed_key(cx),
+                Modal::Status(..) => !self.inputs.status_comment.read(cx).value().is_empty(),
+                Modal::WorkspaceSettings(_) => self.workspace_settings_changed(cx),
+                Modal::ArtifactEdit => self.artifact_changed(cx),
+                Modal::BulkCategories => !self.inputs.bulk_categories.read(cx).value().is_empty(),
+                Modal::BulkDue => {
+                    self.bulk_due.is_some()
+                        || !self.inputs.pick_date.read(cx).value().is_empty()
+                        || !self.inputs.pick_time.read(cx).value().is_empty()
+                }
+                _ => false,
+            },
+        }
+    }
+
+    fn workspace_settings_changed(&self, cx: &App) -> bool {
+        let opened = &self.ws_settings_opened;
+        let old = &opened.settings.defaults;
+        let draft = &self.defaults_draft;
+        let differs = |input: &Entity<InputState>, text: &str| input.read(cx).value() != text;
+        let inputs = &self.inputs;
+        let [days, date] = due_texts(&old.due);
+        let time_changed = || differs(&inputs.def_time, &old.due_time);
+        let due_changed = !same_kind(&draft.due, &old.due)
+            || match draft.due {
+                DueRule::None => false,
+                DueRule::Relative { .. } => differs(&inputs.def_days, &days) || time_changed(),
+                DueRule::Fixed { .. } => differs(&inputs.def_date, &date) || time_changed(),
+            };
+        let set = |ids: &[Id]| {
+            ids.iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        differs(&inputs.ws_date, &opened.date_text())
+            || differs(&inputs.ws_term_dir, &opened.term_dir)
+            || differs(&inputs.def_categories, &opened.labels_text())
+            || inputs.def_description.read(cx).value() != old.description.as_str()
+            || due_changed
+            || draft.priority != old.priority
+            || set(&draft.assignee_ids) != set(&old.assignee_ids)
+            || set(&draft.link_workspace_ids) != set(&old.link_workspace_ids)
+    }
+
+    pub fn refuse_dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.sub_modal.is_none() && self.modal == Modal::None {
+            return self
+                .focused_child()
+                .is_some_and(|child| child.update(cx, |c, cx| c.refuse_dismiss(cx)));
+        }
+        if !self.holds_typed(cx) {
+            return false;
+        }
+        self.shake_dialog(cx);
+        true
+    }
+
+    fn shake_dialog(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.dialog_refused = Some(crate::motion::Shown::start(now));
+        cx.notify();
     }
 
     fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6637,6 +6710,9 @@ impl MainView {
         }
         if self.pane_overlay.take().is_some() {
             cx.notify();
+            return;
+        }
+        if self.refuse_dismiss(cx) {
             return;
         }
         let open = self.sub_modal.is_some()
@@ -6693,14 +6769,12 @@ impl MainView {
         if std::mem::take(&mut self.outside_busy) {
             return;
         }
-        if self.sub_modal.is_none() && self.pane_overlay.is_none() {
-            if self.issued_ticket.is_some() || self.issued_access_key.is_some() {
-                return;
-            }
-            if let Modal::Status(id, _) = &self.modal {
-                let typed = self.inputs.status_comment.read(cx).value().to_string();
-                self.status_typed.insert(id.clone(), typed);
-            }
+        let issued = self.issued_ticket.is_some() || self.issued_access_key.is_some();
+        if self.sub_modal.is_none() && self.pane_overlay.is_none() && issued {
+            return;
+        }
+        if self.refuse_dismiss(cx) {
+            return;
         }
         self.close_top_dialog(window, cx);
     }
