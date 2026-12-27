@@ -423,7 +423,15 @@ op set_appearance(
   app_name?: string | null,
 ): void;
 
-@doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のスキルは list_ai_skills で読む。")
+@doc("オート実行がオフのときに自動で行う範囲を 1 件変える。operation（操作の名前。run_shell、terminal、run_agent、delete_task などのツール名）か command（コマンドの先頭。例: git status）のどちらかと、level（standard / auto / ask / deny）を渡す。今の指定は get_ai_settings の auto_rules。実行の前に必ずユーザーに確認が出る。ユーザーに頼まれたときか、許可を求めるときだけ使う。")
+@session
+op set_auto_rules(
+  operation?: string,
+  command?: string,
+  level: string,
+): void;
+
+@doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行、自動の範囲（auto_rules）。AI のスキルは list_ai_skills で読む。")
 @session
 op get_ai_settings(): void;
 

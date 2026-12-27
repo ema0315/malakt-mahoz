@@ -66,6 +66,7 @@ fn index_line(tool: &ToolDef) -> String {
         "apply_theme" => "built-in or saved theme",
         "set_appearance" => "colors, fonts, density, background",
         "set_ai_settings" => "bot settings",
+        "set_auto_rules" => "what runs without asking",
         "check_github" => "run scheduled check now",
         "plugin_folder" => "add or remove search path",
         _ => return name.to_owned(),

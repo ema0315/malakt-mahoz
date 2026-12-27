@@ -1,11 +1,44 @@
 use std::collections::BTreeMap;
 
+use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Result, Store};
 
 pub const KEY: &str = "ai.autonomy";
+
+pub const OPERATIONS: [(&str, &str); 22] = [
+    ("run_shell", mark!("コマンドの実行")),
+    ("terminal", mark!("ターミナル")),
+    ("run_agent", mark!("エージェントに依頼")),
+    ("run_agents", mark!("エージェントに並列で依頼")),
+    ("gh", mark!("GitHub の操作")),
+    ("export_data", mark!("書き出しで上書き")),
+    ("import_data", mark!("データの取り込み")),
+    ("delete_task", mark!("タスクの削除")),
+    ("delete_workspace", mark!("ワークスペースの削除")),
+    ("delete_person", mark!("担当者の削除")),
+    ("delete_comment", mark!("コメントの削除")),
+    ("delete_attachment", mark!("添付の削除")),
+    ("revoke_tickets", mark!("完了チケットの取り消し")),
+    ("delete_artifact", mark!("アーティファクトの削除")),
+    ("delete_ai_bot", mark!("bot の削除")),
+    ("delete_ai_skill", mark!("スキルの削除")),
+    ("delete_schedule", mark!("定時タスクの削除")),
+    ("delete_routine", mark!("ルーティンの削除")),
+    ("delete_catch_rule", mark!("外部通知のルールの削除")),
+    ("delete_theme", mark!("テーマの削除")),
+    ("restore_default_ai_skills", mark!("標準のスキルに戻す")),
+    ("forget_for_bot", mark!("bot の記憶の削除")),
+];
+
+pub const LEVELS: [(Option<Level>, &str, &str); 4] = [
+    (None, "standard", mark!("標準")),
+    (Some(Level::Auto), "auto", mark!("自動")),
+    (Some(Level::Ask), "ask", mark!("毎回確認")),
+    (Some(Level::Deny), "deny", mark!("拒否")),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,6 +66,19 @@ pub struct Autonomy {
 pub struct Ruled {
     pub level: Level,
     pub by_command: bool,
+}
+
+pub fn operation(name: &str) -> Option<&'static str> {
+    let found = OPERATIONS.iter().find(|(key, _)| *key == name);
+    found.map(|(_, label)| tell(label))
+}
+
+pub fn question(args: &Value) -> String {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let level = LEVELS.iter().find(|(_, key, _)| *key == text("level"));
+    let level = level.map_or(text("level"), |(_, _, label)| tell(label));
+    let target = operation(text("operation")).map_or(text("command"), |label| label);
+    say!("自動の範囲を変えます。{target}: {level}", target, level)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -164,6 +210,30 @@ impl Autonomy {
             .then(|| serde_json::to_string(self))
             .transpose()?;
         store.set_setting(KEY, text.as_deref())
+    }
+
+    pub fn change(&mut self, args: &Value) -> std::result::Result<(), String> {
+        let text = |key: &str| {
+            let value = args.get(key).and_then(Value::as_str).map(str::trim);
+            value.filter(|value| !value.is_empty())
+        };
+        let level = text("level")
+            .and_then(|level| LEVELS.iter().find(|(_, key, _)| *key == level))
+            .ok_or(say!("level は standard / auto / ask / deny のどれかです"))?
+            .0;
+        match (text("operation"), text("command")) {
+            (Some(name), None) if operation(name).is_some() => self.set_tool(name, level),
+            (None, Some(prefix)) => self.set_command(prefix, level),
+            _ => return Err(say!("operation か command のどちらか一方を指定してください").into()),
+        }
+        Ok(())
+    }
+
+    pub fn change_saved(store: &mut Store, args: &Value) -> std::result::Result<(), String> {
+        let text = |e: crate::Error| e.to_string();
+        let mut rules = Self::load(store).map_err(text)?;
+        rules.change(args)?;
+        rules.save(store).map_err(text)
     }
 
     pub fn set_tool(&mut self, name: &str, level: Option<Level>) {
@@ -375,6 +445,29 @@ mod tests {
         assert_eq!(level("terminal", typed), Some(Deny));
         assert_eq!(level("gh", json!({"args": ["k2", "a;b"]})), Some(Auto));
         assert_eq!(level("gh", json!({"args": ["k3"]})), None);
+    }
+
+    #[test]
+    fn the_tool_changes_one_operation_or_one_command_at_a_time() {
+        let mut r = Autonomy::default();
+        r.change(&json!({"operation": "delete_task", "level": "deny"}))
+            .unwrap();
+        r.change(&json!({"command": "q7x k2", "level": "auto"}))
+            .unwrap();
+        assert_eq!(r, rules(&[("delete_task", Deny)], &[("q7x k2", Auto)]));
+        for args in [
+            json!({"level": "auto"}),
+            json!({"operation": "q7x", "level": "auto"}),
+            json!({"operation": "gh", "command": "q7x", "level": "auto"}),
+            json!({"command": "q7x", "level": "y9f"}),
+        ] {
+            assert!(r.change(&args).is_err(), "{args}");
+        }
+        r.change(&json!({"operation": "delete_task", "level": "standard"}))
+            .unwrap();
+        assert_eq!(r, rules(&[], &[("q7x k2", Auto)]));
+        let asked = question(&json!({"operation": "delete_task", "level": "deny"}));
+        assert_eq!(asked, "自動の範囲を変えます。タスクの削除: 拒否");
     }
 
     #[test]
