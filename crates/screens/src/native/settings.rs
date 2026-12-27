@@ -3,7 +3,10 @@ use malakt_core::{
     appearance::{fonts_text, parse_fonts, STOCK_FONT},
     done_notice::{DoneNotices, When},
     download, lock,
-    prefs::{NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref, WATCH_INSTRUCTION},
+    prefs::{
+        Arrange, NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref, ARRANGE_SETTING,
+        WATCH_INSTRUCTION,
+    },
     settings::{self, Density, Mode, Switch},
     timing::{Basis, Period, WeekStart},
     view, Role, Roles, Status,
@@ -77,6 +80,15 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
         f.add(id, value, input, vec![]);
     }
     f.flag("AppNameShown", !settings::NAME_HIDDEN.read(s)?);
+    let arrange = Arrange::from_code(&s.setting(ARRANGE_SETTING)?.unwrap_or_default());
+    f.choice(
+        "SettingsArrange",
+        arrange.code(),
+        Arrange::ALL
+            .iter()
+            .map(|a| option(a.code(), a.code()))
+            .collect(),
+    );
     f.flag("TaskRemember", s.task_prefs()?.remember_quick);
     f.flag(
         "WorkspaceAiIcon",
@@ -179,6 +191,11 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         if changed(row.id) {
             row.write(s, on(row.id)?)?;
         }
+    }
+    if changed("SettingsArrange") {
+        let arrange = Arrange::from_code(&v["SettingsArrange"]);
+        let code = (arrange != Arrange::default()).then(|| arrange.code());
+        s.set_setting(ARRANGE_SETTING, code)?;
     }
     if changed("Download1") {
         let asks = if on("Download1")? { "1" } else { "0" };

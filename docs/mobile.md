@@ -74,6 +74,9 @@ Swift と Kotlin は、画面の名前を `screen` に渡し、返ってきた J
 | `nested` | 字下げ |
 | `phone`、`phoneNote` | スマホでの項目名と補足 |
 | `phoneHidden` | スマホにない項目 |
+| `folds` | 「詳細を畳む」で畳む項目 |
+
+「設定の並べ方」の「詰める」は行の間を狭くし、補足を ⓘ を押したときに出します。「詳細を畳む」は `folds` の項目を「詳細」にまとめます。
 
 PC 版に項目を追加したら、同じ場所に追加します。新しい `look` を使うときは、Swift と Kotlin の `Settings` の両方に部品を追加します。ページと項目の一致は `crates/app/tests/mobile_settings.rs` と `crates/app/src/caldav_settings.rs`、部品の有無は `crates/mobile/tests/native.rs` のテストで確認します。
 
