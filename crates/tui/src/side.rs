@@ -151,6 +151,7 @@ impl App {
         };
         match key.code {
             KeyCode::Esc => {}
+            KeyCode::Enter if naming.editor.unchanged() => {}
             KeyCode::Enter => {
                 let text = naming.editor.text().trim().to_owned();
                 if text.is_empty() {

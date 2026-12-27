@@ -64,7 +64,7 @@ pub fn choose_provider(
     bot: &str,
     provider: Provider,
 ) -> malakt_core::Result<()> {
-    choose(store, bot, |_, _, _| Ok(provider))
+    choose(store, bot, |_, _, _| Ok((provider, None)))
 }
 
 pub fn choose_model(store: &mut Store, bot: &str, model: Option<&str>) -> malakt_core::Result<()> {
@@ -73,7 +73,7 @@ pub fn choose_model(store: &mut Store, bot: &str, model: Option<&str>) -> malakt
             Some(model) => seats.save_model(store, provider, model)?,
             None => seats.forget_model(store, provider)?,
         }
-        Ok(provider)
+        Ok((provider, None))
     })
 }
 
@@ -81,7 +81,7 @@ pub fn choose_effort(store: &mut Store, bot: &str, effort: Effort) -> malakt_cor
     let model = Seat::of_bot(store, bot).model;
     choose(store, bot, |seats, store, provider| {
         seats.save_effort(store, provider, &model, effort)?;
-        Ok(provider)
+        Ok((provider, Some(model.clone())))
     })
 }
 
@@ -94,14 +94,14 @@ pub fn choose_all(store: &mut Store, bot: &str, choice: &Choice) -> malakt_core:
         })?;
         seats.save_model(store, provider, &choice.model)?;
         seats.save_effort(store, provider, &choice.model, choice.effort)?;
-        Ok(provider)
+        Ok((provider, None))
     })
 }
 
 fn choose(
     store: &mut Store,
     bot: &str,
-    pick: impl FnOnce(&mut Seats, &mut Store, Provider) -> Result<Provider, String>,
+    pick: impl FnOnce(&mut Seats, &mut Store, Provider) -> Result<(Provider, Option<String>), String>,
 ) -> malakt_core::Result<()> {
     let loaded = Seats::load(store);
     if let Some(e) = loaded.error {
@@ -113,9 +113,9 @@ fn choose(
         .provider_named(&own.provider)
         .unwrap_or(Provider::Claude);
     let change = || {
-        let provider = pick(&mut seats, store, now)?;
+        let (provider, model) = pick(&mut seats, store, now)?;
         Seats::save_provider(store, provider)?;
-        let mut chosen = seats.choice_of(provider, None);
+        let mut chosen = seats.choice_of(provider, model.as_deref());
         chosen.shell = shell_for(&seats, &own, provider);
         seats.pick_for_bot(store, bot, chosen)
     };

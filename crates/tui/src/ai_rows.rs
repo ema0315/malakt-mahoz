@@ -1,5 +1,5 @@
 use malakt_ai::keys::{self, KeyStore, Source};
-use malakt_ai::provider::{normalize_base, Compat, Shape};
+use malakt_ai::provider::{Compat, Shape};
 use malakt_ai::seat::{offered, Seats};
 use malakt_ai::shell::Shell;
 use malakt_ai::{Effort, Provider};
@@ -67,8 +67,7 @@ pub fn edit_service(
         return Ok(());
     };
     let name = Some(name.trim()).filter(|n| !n.is_empty());
-    let url = normalize_base(url);
-    let edited = Compat::custom(number, name.unwrap_or(old.name), &url, shape);
+    let edited = Compat::custom(number, name.unwrap_or(old.name), url, shape);
     let mut customs = seats.customs.clone();
     customs[at] = Provider::Compat(edited);
     seats.save_customs(store, customs).map_err(Error::Invalid)
