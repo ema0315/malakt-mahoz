@@ -58,13 +58,19 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
     @Published var offer: URL?
     @Published var signed = false
     @Published var finding = false
+    @Published private(set) var away = ""
     private var asked: URL?
+    private var told = ""
+    private var built = false
+    private var later: URL?
+    var moved: ((String) -> Void)?
     private var seen: [NSKeyValueObservation] = []
     private var notices = ""
     var heard: ((String, String) -> Void)?
 
     lazy var web: WKWebView = {
         let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        built = true
         made.configuration.userContentController.add(Ears(self), name: "ipc")
         made.navigationDelegate = self
         made.allowsBackForwardNavigationGestures = true
@@ -100,10 +106,40 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
             fault = tr("HTTPS の URL を入力してください")
             return
         }
+        tell(url)
+        show(url)
+    }
+
+    var fresh: Bool { page == nil && asked == nil && !loading }
+
+    private func tell(_ url: URL) {
+        asked = url
+        moved?(url.absoluteString)
+    }
+
+    func follow(_ url: String, _ busy: Bool) {
+        guard url != told else { return }
+        told = url
+        guard !busy, !url.isEmpty, url != asked?.absoluteString, url != page?.absoluteString else { return }
+        guard let to = webURL(url) else {
+            away = url
+            return
+        }
+        if built { show(to) } else {
+            away = ""
+            later = to
+        }
+    }
+
+    func wake() {
+        guard let url = later else { return }
+        later = nil
         show(url)
     }
 
     private func show(_ url: URL) {
+        later = nil
+        away = ""
         fault = ""
         offer = nil
         asked = url
@@ -239,6 +275,8 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
             hold(url)
             return decisionHandler(.cancel)
         }
+        let read = action.request.httpMethod.map { $0.uppercased() == "GET" } ?? true
+        if read && (action.targetFrame == nil || [.linkActivated, .formSubmitted, .backForward].contains(action.navigationType)) { tell(url) }
         if action.targetFrame == nil {
             webView.load(action.request)
             return decisionHandler(.cancel)
@@ -264,20 +302,21 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
     }
 }
 
-struct BrowserPage: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
-
-    var body: some View { Browser(m: m, window: window, browsing: window.browser) }
-}
-
-private struct Browser: View {
+struct Browser<Head: View>: View {
     @ObservedObject var m: Mobile
     let window: Window
     @ObservedObject var browsing: Browsing
+    let head: Head
     @State private var typing: String?
     @State private var focus = Focus()
     @Environment(\.look) private var look
+
+    init(m: Mobile, window: Window, browsing: Browsing, head: Head) {
+        self.m = m
+        self.window = window
+        self.browsing = browsing
+        self.head = head
+    }
 
     var body: some View {
         let _ = look
@@ -285,6 +324,7 @@ private struct Browser: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .bar(.top) {
                 VStack(spacing: 6) {
+                    head
                     bar.overlay(alignment: .bottom) { reading }.background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false)
                     if let url = browsing.offer { strip(url).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
                     if browsing.finding { FindBar(browsing: browsing).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
@@ -296,6 +336,7 @@ private struct Browser: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
         .onAppear {
+            browsing.wake()
             window.entitle(Place("browser"), browsing.title)
             browsing.heard = { [weak m] host, said in m?.hear(host, said) }
             browsing.watch(notices)
@@ -320,7 +361,7 @@ private struct Browser: View {
         HStack(spacing: 0) {
             if typing == nil { travel }
             Entry(
-                typing ?? browsing.page?.absoluteString ?? "", hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
+                typing ?? (browsing.away.isEmpty ? browsing.page?.absoluteString ?? "" : browsing.away), hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
                 kind: .webSearch, action: .go, leave: { typing = nil },
                 done: {
                     if let text = typing, !text.isEmpty { browsing.go(text) }
@@ -385,14 +426,26 @@ private struct Browser: View {
     }
 
     private var page: some View {
-        let failed = !browsing.fault.isEmpty
+        let away = !browsing.away.isEmpty
+        let failed = !away && !browsing.fault.isEmpty
         let blank = browsing.page == nil && !browsing.loading
         return ZStack {
             GeometryReader { room in
                 surface(spare(room.safeAreaInsets)).ignoresSafeArea(.container, edges: .vertical)
             }
-            .opacity(failed || blank ? 0 : 1)
-            if failed {
+            .opacity(away || failed || blank ? 0 : 1)
+            if away {
+                VStack(spacing: s(2)) {
+                    Icon("monitor", size: s(8), tint: C.mutedText)
+                    if browsing.away.hasPrefix("artifact:") {
+                        Btn(tr("アーティファクトを開く"), "panels-top-left", fill: .ghost, size: .s, tag: "browser-artifact") {
+                            m.run { [m] in m.go(try await m.send(native("page_link", ["url": browsing.away]))) }
+                        }
+                    } else { Txt(tr("PC で開くページです"), align: .center) }
+                }
+                .padding(s(4))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if failed {
                 VStack(spacing: s(2)) {
                     Txt(browsing.fault, color: C.danger, align: .center)
                     Btn(tr("もう一度開く"), "rotate-cw", fill: .ghost, size: .s, tag: "browser-retry") { browsing.again() }

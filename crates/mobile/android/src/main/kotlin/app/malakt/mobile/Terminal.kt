@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 internal val PAPER = hex("0f1115")
 internal val INK = hex("d4d7dd")
@@ -134,8 +136,12 @@ private enum class Kind { Prompt, Plain, Fault }
 
 private class Printout(val kind: Kind, val text: AnnotatedString)
 
-abstract class Pane {
-    val id: String = UUID.randomUUID().toString()
+abstract class Pane(val id: String = UUID.randomUUID().toString()) {
+    var led = false
+    var starter = false
+    open val kind get() = "terminal"
+    open val unused get() = false
+    open fun shut() {}
     abstract val icon: String
     abstract val title: String
     abstract val busy: Boolean
@@ -160,7 +166,7 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     override fun more() = Console()
 
     val empty get() = lines.isEmpty()
-    val unused get() = task.isEmpty() && empty && !busy && input.text.isEmpty()
+    override val unused get() = task.isEmpty() && empty && !busy && input.text.isEmpty()
     override val lasts get() = !unused
     val output get() = lines.joinToString("\n") { (if (it.kind == Kind.Prompt) "$ " else "") + it.text.text }
 
@@ -265,8 +271,92 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     }
 }
 
+class Web(id: String = UUID.randomUUID().toString()) : Pane(id) {
+    private var browsing by mutableStateOf<Browsing?>(null)
+    private var called by mutableStateOf("")
+    private var told = ""
+    private var later = ""
+    var tab = 0L
+        private set
+    var moved: (String) -> Unit = {}
+    override val kind get() = "browser"
+    override val icon get() = "globe"
+    override val title get() = browsing?.title.orEmpty().ifEmpty { called.ifEmpty { tr("新しいタブ") } }
+    override val busy get() = browsing?.loading == true
+    override val lasts get() = false
+    override val unused get() = tab == 0L && browsing?.aim.isNullOrEmpty()
+
+    override fun more() = Web()
+
+    fun follow(row: JSONObject, busy: Boolean) {
+        tab = row.optLong("tab")
+        called = row.text("name")
+        val url = row.text("url")
+        if (url == told) return
+        told = url
+        if (busy || url.isEmpty()) return
+        browsing?.visit(url) ?: run { later = url }
+    }
+
+    fun wake(context: Context) = browsing ?: Browsing(context.applicationContext).also {
+        it.moved = { url -> moved(url) }
+        browsing = it
+        if (later.isNotEmpty()) it.visit(later)
+    }
+
+    override fun shut() {
+        browsing?.shut()
+    }
+}
+
+class Lead(private val m: Mobile, val pc: String) {
+    var strip = ""
+    var told: Any? = null
+    var waits = 0
+        private set
+
+    fun tab(pane: Pane) = when (pane) {
+        is Far -> if (pane.pc == pc) pane.terminal ?: 0L else 0L
+        is Web -> pane.tab
+        else -> 0L
+    }
+
+    fun made(row: JSONObject, id: String): Pane {
+        val tab = row.optLong("tab")
+        if (row.text("kind") != "browser") return Far(m, pc, tab, row.text("name"), id = id)
+        return Web(id).apply { moved = { url -> ask("page", json("tab" to tab, "url" to url), true) } }
+    }
+
+    fun open(shell: String) = send(json("do" to "open", "shell" to shell.ifEmpty { null }, "front" to true))
+
+    fun ask(what: String, entries: JSONObject, holds: Boolean = false, quiet: Boolean = false, failed: () -> Unit = {}, done: (JSONObject) -> Unit = {}) =
+        send(entries.with("do" to "strip", "strip" to what), holds, quiet, failed, done)
+
+    private fun send(ask: JSONObject, holds: Boolean = false, quiet: Boolean = false, failed: () -> Unit = {}, done: (JSONObject) -> Unit = {}) {
+        if (holds) waits++
+        m.scope.launch {
+            try { done(m.send(link("ask", "id" to pc, "ask" to ask))) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (!quiet) m.fail(failure.message ?: tr("PC に送れませんでした"))
+                failed()
+            } finally { if (holds) waits-- }
+        }
+    }
+
+    fun name(key: String) {
+        m.naming = key
+    }
+
+    fun end(tab: Long) = m.remote.push(pc, "end", "terminal" to tab)
+}
+
 class Terminal {
-    val panes = mutableStateListOf<Pane>(Console())
+    val panes = mutableStateListOf<Pane>(Console().apply { starter = true })
+    val behind = mutableStateListOf<JSONObject>()
+    private var lead: Lead? = null
+    private var wish = ""
+    val web get() = pane as? Web ?: panes.filterIsInstance<Web>().lastOrNull()
     var index by mutableIntStateOf(0)
     var split by mutableStateOf(false)
     val pane get() = panes[index]
@@ -284,9 +374,104 @@ class Terminal {
         for (id in closed) close(panes.indexOfFirst { it.id == id })
     }
 
+    private fun place(next: List<Pane>) {
+        val gone = panes.filterNot { it in next }
+        index = 0
+        panes.clear()
+        panes.addAll(next)
+        gone.forEach { it.shut() }
+    }
+
+    fun follow(m: Mobile, pc: String, strip: JSONObject) {
+        val lead = led(m, pc)
+        if (lead.strip == strip.toString()) return
+        lead.strip = strip.toString()
+        settle(lead)
+        val kind = wish
+        wish = ""
+        if (kind.isNotEmpty()) turn(kind)
+    }
+
+    private fun led(m: Mobile, pc: String) = lead?.takeIf { it.pc == pc } ?: Lead(m, pc).also {
+        lead = it
+        strip.lead = ::gather
+    }
+
+    private fun settle(lead: Lead) {
+        val rows = panes.map { json("id" to it.id, "tab" to lead.tab(it), "led" to it.led, "spare" to (it.starter && it.unused)) }
+        val asked = json("follow" to JSONObject(lead.strip), "panes" to rows, "active" to pane.id, "told" to lead.told, "busy" to (lead.waits > 0))
+        val said = JSONObject(Main.call("", asked.toString()))
+        lead.told = said.opt("told")
+        val next = said.rows("panes").map { place ->
+            val id = place.text("id")
+            val row = place.optJSONObject("row")
+            val pane = panes.firstOrNull { it.id == id } ?: lead.made(row ?: JSONObject(), id)
+            if (row != null) {
+                pane.led = true
+                (pane as? Web)?.follow(row, lead.waits > 0)
+            }
+            pane
+        }.ifEmpty { listOf(Console().apply { starter = true }) }
+        if (next != panes.toList()) place(next)
+        index = next.indexOfFirst { it.id == said.text("active") }.coerceAtLeast(0)
+        if (next.size == 1) split = false
+        behind.clear()
+        behind.addAll(said.rows("behind"))
+        strip.restore(said.rows("groups"))
+    }
+
+    private fun gather(what: JSONObject) {
+        val lead = lead ?: return
+        val ask = if (!what.has("tab")) what else {
+            val tab = panes.firstOrNull { it.id == what.text("tab") }?.let(lead::tab) ?: 0L
+            if (tab == 0L) return
+            what.with("tab" to tab)
+        }
+        lead.ask(what.text("strip"), ask, done = { said -> said.optInt("made").let { if (it > 0) lead.name(strip.name(it)) } })
+    }
+
+    private fun ofPc(pane: Pane) = lead?.let { it.tab(pane) != 0L }
+
+    fun groups(pane: Pane) = ofPc(pane) ?: true
+
+    fun closes(pane: Pane) = panes.size > 1 || ofPc(pane) == true
+
+    fun wants(kind: String) {
+        if (lead == null) wish = kind
+        turn(kind)
+    }
+
+    fun turn(kind: String) {
+        if (kind == pane.kind) return
+        val at = panes.indexOfLast { it.kind == kind }
+        if (at >= 0) return select(at)
+        if (panes.size > 1 || !pane.starter || !pane.unused) return if (kind == "browser") addPage() else add(Console())
+        val made = if (kind == "browser") Web() else Console()
+        made.starter = true
+        place(listOf(made))
+    }
+
+    fun addPage() {
+        lead?.ask("page", json("url" to "")) ?: add(Web())
+    }
+
+    fun addFar(m: Mobile, pc: String, shell: String) {
+        if (m.mirrored) led(m, pc).open(shell) else add(Far(m, pc, shell = shell))
+    }
+
+    fun raise(tab: Long) {
+        lead?.ask("show", json("tab" to tab))
+    }
+
+    fun finish(tab: Long) {
+        lead?.end(tab)
+    }
+
     fun select(at: Int) {
         index = at
         strip.tidy()
+        val tab = lead?.tab(pane) ?: 0L
+        if (tab != 0L) lead?.ask("show", json("tab" to tab), holds = true, quiet = true)
     }
 
     fun bring(pane: Pane) {
@@ -304,8 +489,7 @@ class Terminal {
     }
 
     fun open(task: String, title: String) {
-        val only = panes.singleOrNull() as? Console
-        if (only?.unused == true) panes[0] = Console(task, title)
+        if (panes.singleOrNull()?.unused == true) panes[0] = Console(task, title)
         else add(Console(task, title))
     }
 
@@ -317,22 +501,35 @@ class Terminal {
     fun show(m: Mobile, pc: String, terminal: Long, name: String) {
         val same = { pane: Pane -> pane is Far && pane.pc == pc && pane.terminal == terminal }
         val at = panes.indexOfFirst(same)
-        if (at >= 0) select(at) else background.firstOrNull(same)?.let(::bring) ?: add(Far(m, pc, terminal, name))
+        val lead = if (m.mirrored) led(m, pc) else null
+        if (at >= 0) select(at) else if (lead != null) lead.ask("show", json("tab" to terminal)) else background.firstOrNull(same)?.let(::bring) ?: add(Far(m, pc, terminal, name))
     }
 
     fun close(at: Int) {
-        if (panes.size < 2 || at !in panes.indices) return
+        if (at !in panes.indices || !closes(panes[at])) return
+        val lead = lead
+        val tab = lead?.tab(panes[at]) ?: 0L
+        if (lead != null && tab != 0L) lead.ask("shut", json("tab" to tab), failed = { settle(lead) })
+        if (panes.size == 1) return place(listOf(Console().apply { starter = true }))
         val next = if (index > at || index == panes.lastIndex) index - 1 else index
         index = next.coerceAtLeast(0)
         val gone = panes.removeAt(at)
-        if (gone.lasts) background += gone
+        if (gone.lasts && tab == 0L) background += gone else gone.shut()
         if (panes.size == 1) split = false
         strip.tidy()
     }
 
+    private fun more() {
+        when (val pane = pane) {
+            is Web -> addPage()
+            is Far -> if (lead?.pc == pane.pc) lead?.open(pane.shell) else add(pane.more())
+            else -> add(pane.more())
+        }
+    }
+
     fun act(name: String) {
         when (name) {
-            "ターミナルを追加" -> add(pane.more())
+            "ターミナルを追加" -> more()
             "前のターミナル" -> select(strip.step(index, -1))
             "次のターミナル" -> select(strip.step(index, 1))
             "ターミナルを分割" -> if (panes.size > 1) split = !split
@@ -346,6 +543,8 @@ fun TerminalPage(m: Mobile, window: Window) {
     val terminal = window.terminal
     val scroll = rememberScrollState()
     LoadPcs(m)
+    if (m.mirrored) m.remote.pcs.firstOrNull()?.text("id")?.let { pc -> key(pc) { Following(m, terminal, pc) } }
+    LaunchedEffect(terminal.pane.kind) { if (window.place.tabbed && window.place.kind != terminal.pane.kind) window.swap(Place(terminal.pane.kind)) }
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-page")) {
         Snug {
             Line(Modifier.fillMaxWidth().height(TOUCH + 4.dp).bottomLine().padding(horizontal = s(2)), 0.dp) {
@@ -353,11 +552,11 @@ fun TerminalPage(m: Mobile, window: Window) {
                     StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
                     Box(Modifier.height(TOUCH), Alignment.Center) {
                         Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
-                            if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
+                            m.layers.popup(at) { Places(m, terminal) }
                         }) {}
                     }
                 }
-                if (terminal.background.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
+                if (terminal.background.isNotEmpty() || terminal.behind.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
                     m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
                 }) {}
                 if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = tr("分割"), tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
@@ -370,7 +569,7 @@ fun TerminalPage(m: Mobile, window: Window) {
             key(pane.id) {
                 val lowest = index == shown.last()
                 val modifier = Modifier.fillMaxWidth().weight(1f)
-                    .pointerInput(index) { awaitPointerEventScope { while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }) terminal.index = index } }
+                    .pointerInput(index) { awaitPointerEventScope { while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed } && terminal.index != index) terminal.select(index) } }
                     .drawWithContent {
                         drawContent()
                         if (index != shown.first()) drawRect(DIM.copy(alpha = .4f), size = Extent(size.width, 1.dp.toPx()))
@@ -378,6 +577,7 @@ fun TerminalPage(m: Mobile, window: Window) {
                     }
                 when (pane) {
                     is Console -> ConsoleView(m, pane, lowest, modifier)
+                    is Web -> Browser(m, window, pane, if (lowest) modifier.foot() else modifier)
                     is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, pane), Corner.Free) }, lowest, modifier)
                 }
             }
@@ -386,8 +586,15 @@ fun TerminalPage(m: Mobile, window: Window) {
 }
 
 @Composable
+private fun Following(m: Mobile, terminal: Terminal, pc: String) {
+    val link = rememberLink(m, pc)
+    LaunchedEffect(link.strip) { link.strip?.let { terminal.follow(m, pc, it) } }
+}
+
+@Composable
 private fun Places(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260)), corner = Round.md) {
     PlaceLine("smartphone", tr("この端末"), "pane-here") { m.layers.closeMenus(); terminal.add(Console()) }
+    PlaceLine("globe", tr("ブラウザ"), "pane-page") { m.layers.closeMenus(); terminal.addPage() }
     for (row in m.remote.pcs) key(row.text("id")) { PcPlaces(m, terminal, row.text("id"), row.text("name")) }
 }
 
@@ -403,7 +610,7 @@ private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
     if (!link.ready) return
     fun add(shell: String) {
         m.layers.closeMenus()
-        terminal.add(Far(m, pc, shell = shell))
+        terminal.addFar(m, pc, shell)
     }
     PlaceLine("plus", tr("新しいターミナル"), "pc-new", link.shells.size > 1) { at ->
         if (link.shells.size < 2) add("")
@@ -419,6 +626,25 @@ private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
 
 @Composable
 private fun Behind(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260)), corner = Round.md) {
+    fun confirm(name: String, run: () -> Unit) =
+        m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", "name" to name), tr("終了する", "terminal")) { run() }
+    for (row in terminal.behind) {
+        val tab = row.optLong("tab")
+        key(tab) {
+            Line(gap = 0.dp) {
+                Box(Modifier.weight(1f)) {
+                    PlaceLine("monitor", row.text("name"), "behind:$tab") {
+                        m.layers.closeMenus()
+                        terminal.raise(tab)
+                    }
+                }
+                Btn(icon = "power", fill = Fill.Ghost, size = Big.S, tip = tr("終了", "terminal"), tag = "behind-end:$tab") {
+                    m.layers.closeMenus()
+                    confirm(row.text("name")) { terminal.finish(tab) }
+                }
+            }
+        }
+    }
     terminal.background.forEachIndexed { index, pane ->
         key(pane.id) {
             val name = pane.title.ifEmpty { tr("ペイン {n}", "n" to index + 1) }
@@ -431,7 +657,7 @@ private fun Behind(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260
                 }
                 Btn(icon = "power", fill = Fill.Ghost, size = Big.S, tip = tr("終了", "terminal"), tag = "background-end:$index") {
                     m.layers.closeMenus()
-                    if (pane is Far) m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", "name" to name), tr("終了する", "terminal")) { terminal.end(m, pane) }
+                    if (pane is Far) confirm(name) { terminal.end(m, pane) }
                     else terminal.end(m, pane)
                 }
             }
@@ -476,20 +702,21 @@ private fun PaneTab(m: Mobile, terminal: Terminal, pane: Pane, index: Int) {
     val on = index == terminal.index
     val tint = if (on) C.foreground else C.mutedText
     val many = terminal.panes.size > 1
+    val shuts = terminal.closes(pane)
     val name = pane.title.ifEmpty { tr("ペイン {n}", "n" to index + 1) }
     val corner = u(7)
     val lit = many && on
     Line(
         Modifier.height(if (many) TOUCH else TOUCH + 3.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
             .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
-            .keep { bounds = it }.semantics { selected = on }.press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed, hold = { m.layers.menu(bounds, terminal.strip.choices(m, pane.id), Corner.Free) }) { terminal.select(index) }
+            .keep { bounds = it }.semantics { selected = on }.press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed, hold = { if (terminal.groups(pane)) m.layers.menu(bounds, terminal.strip.choices(m, pane.id), Corner.Free) }) { terminal.select(index) }
             .then(if (lit) Modifier.sheetMark(C.primary) else Modifier)
-            .padding(start = if (many) s(2) else s(1), end = if (many) 0.dp else s(1)),
+            .padding(start = if (shuts) s(2) else s(1), end = if (shuts) 0.dp else s(1)),
         s(1),
     ) {
         if (pane.busy) Spinner(s(3.5f)) else Icon(pane.icon, size = s(3.5f), tint = tint)
         Txt(name, Modifier.widthIn(max = u(160)).padding(horizontal = s(1)), size = Size.XS, color = tint, lines = 1)
-        if (many) RemoveX(tr("{name} を閉じる", "name" to name), "pane-close:$index") { terminal.close(index) }
+        if (shuts) RemoveX(tr("{name} を閉じる", "name" to name), "pane-close:$index") { terminal.close(index) }
     }
 }
 

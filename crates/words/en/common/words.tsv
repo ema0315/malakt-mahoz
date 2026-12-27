@@ -467,3 +467,4 @@ URL をコピー	Copy URL
 {command}\n（{dir}）	{command}\n({dir})
 PC「{name}」: {why}	PC "{name}": {why}
 \n・{title}（{cli}）	\n- {title} ({cli})
+PC で開くページです	This page opens on the PC

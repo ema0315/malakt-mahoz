@@ -45,7 +45,6 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.URL
-import java.util.WeakHashMap
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
@@ -77,15 +76,7 @@ fun WebView.readToneAgain() {
     settings.cursiveFontFamily = font
 }
 
-private val kept = WeakHashMap<Window, Browsing>()
-
-@Composable
-private fun browsing(window: Window): Browsing {
-    val context = LocalContext.current
-    return remember(window) { browsing(context, window) }
-}
-
-fun browsing(context: Context, window: Window) = kept.getOrPut(window) { Browsing(context.applicationContext) }
+fun browsing(context: Context, window: Window) = checkNotNull(window.terminal.web).wake(context)
 
 @SuppressLint("SetJavaScriptEnabled")
 class Browsing(app: Context) {
@@ -111,6 +102,9 @@ class Browsing(app: Context) {
     var signed by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var finding by mutableStateOf(false)
+    var away by mutableStateOf("")
+        private set
+    var moved: (String) -> Unit = {}
     private var asked = ""
     val aim get() = page ?: asked
     var watched = ""
@@ -133,8 +127,11 @@ class Browsing(app: Context) {
             if (top && site != null && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { heard(site, it) }
         }
         webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                webURL(request.url.toString()) == null && (request.isForMainFrame || request.url.scheme != "about")
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (webURL(request.url.toString()) == null) return request.isForMainFrame || request.url.scheme != "about"
+                if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) tell(request.url.toString())
+                return false
+            }
 
             override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
                 loading = true
@@ -179,10 +176,37 @@ class Browsing(app: Context) {
 
     fun go(text: String) {
         val url = typedURL(text)
-        if (url == null) fault = tr("HTTPS の URL を入力してください") else show(url.toString())
+        if (url == null) {
+            fault = tr("HTTPS の URL を入力してください")
+            return
+        }
+        tell(url.toString())
+        show(url.toString())
+    }
+
+    private fun tell(url: String) {
+        asked = url
+        moved(url)
+    }
+
+    fun visit(url: String) {
+        if (url == asked || url == page) return
+        if (webURL(url) == null) away = url else show(url)
+    }
+
+    fun step(by: Int) {
+        val past = web.copyBackForwardList()
+        past.getItemAtIndex(past.currentIndex + by)?.let { tell(it.url) }
+        web.goBackOrForward(by)
+    }
+
+    fun shut() {
+        release()
+        web.destroy()
     }
 
     private fun show(url: String) {
+        away = ""
         fault = ""
         offer = null
         asked = url
@@ -267,9 +291,9 @@ private fun folder(context: Context, tree: Uri, sub: String): Uri {
 }
 
 @Composable
-fun BrowserPage(m: Mobile, window: Window) {
-    val browsing = browsing(window)
+fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier) {
     val context = LocalContext.current
+    val browsing = remember(pane) { pane.wake(context) }
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     var typing by remember(window) { mutableStateOf<String?>(null) }
@@ -301,17 +325,17 @@ fun BrowserPage(m: Mobile, window: Window) {
             m.say(tr("{name} を保存しました", "name" to name))
         }
     }
-    Column(Modifier.fillMaxSize().foot().testTag("browser-page")) {
+    Column(modifier.testTag("browser-page")) {
         Snug {
             Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).padding(horizontal = 4.dp), 0.dp) {
                 if (typing == null) {
-                    Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
-                    Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
+                    Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.step(-1) }
+                    Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.step(1) }
                     if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
                     else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
                 }
                 Entry(
-                    typing ?: browsing.page.orEmpty(), { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
+                    typing ?: browsing.away.ifEmpty { browsing.page.orEmpty() }, { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
                     small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
                 ) {
                     typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
@@ -340,7 +364,14 @@ fun BrowserPage(m: Mobile, window: Window) {
         }
         if (browsing.finding) FindBar(browsing)
         Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
-            if (browsing.fault.isNotEmpty()) Column(Modifier.padding(s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
+            if (browsing.away.isNotEmpty()) Column(Modifier.padding(s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
+                Icon("monitor", size = s(8), tint = C.mutedText)
+                if (browsing.away.startsWith("artifact:")) Btn(tr("アーティファクトを開く"), "panels-top-left", fill = Fill.Ghost, size = Big.S, tag = "browser-artifact") {
+                    m.run { m.go(m.send(native("page_link", "url" to browsing.away))) }
+                }
+                else Txt(tr("PC で開くページです"), align = TextAlign.Center)
+            }
+            else if (browsing.fault.isNotEmpty()) Column(Modifier.padding(s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
                 Txt(browsing.fault, color = C.danger, align = TextAlign.Center)
                 Btn(tr("もう一度開く"), "rotate-cw", fill = Fill.Ghost, size = Big.S, tag = "browser-retry") { browsing.again() }
             }

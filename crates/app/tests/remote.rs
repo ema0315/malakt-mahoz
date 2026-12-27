@@ -510,7 +510,7 @@ fn the_terminals_and_pages_of_the_pc_are_one_strip_on_the_phone(cx: &mut TestApp
         json!({"tab": tabs[1]["tab"], "url": "https://k9wqtz.example/"}),
     )
     .unwrap();
-    phone.wait(cx, "開いた URL が届く", |seen| {
+    phone.wait(cx, "吾輩は猫である", |seen| {
         seen["strip"]["tabs"][1]["url"] == "https://k9wqtz.example/"
     });
     let refused = strip(
@@ -520,23 +520,19 @@ fn the_terminals_and_pages_of_the_pc_are_one_strip_on_the_phone(cx: &mut TestApp
     );
     assert_eq!(refused.unwrap_err(), "この URL は開けません");
     let made = strip(cx, "page", json!({"url": ""})).unwrap();
-    phone.wait(cx, "新しいページが届く", |seen| {
+    phone.wait(cx, "名前はまだ無い", |seen| {
         seen["strip"]["tabs"][2]["tab"] == made["tab"] && seen["strip"]["active"] == made["tab"]
     });
     strip(cx, "new", json!({"tab": tabs[0]["tab"]})).unwrap();
-    phone.wait(cx, "グループが届く", |seen| {
+    phone.wait(cx, "どこで生れたか", |seen| {
         seen["strip"]["groups"][0]["tabs"] == json!([tabs[0]["tab"]])
     });
     strip(cx, "shut", json!({"tab": made["tab"]})).unwrap();
     strip(cx, "shut", json!({"tab": tabs[0]["tab"]})).unwrap();
-    phone.wait(
-        cx,
-        "閉じたターミナルはバックグラウンドに移る",
-        |seen| {
-            seen["strip"]["tabs"].as_array().unwrap().len() == 1
-                && seen["strip"]["behind"][0]["tab"] == tabs[0]["tab"]
-        },
-    );
+    phone.wait(cx, "見当がつかぬ", |seen| {
+        seen["strip"]["tabs"].as_array().unwrap().len() == 1
+            && seen["strip"]["behind"][0]["tab"] == tabs[0]["tab"]
+    });
 }
 
 #[gpui_kit::test]

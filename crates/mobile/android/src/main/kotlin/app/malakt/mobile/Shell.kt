@@ -326,7 +326,7 @@ private fun Tabs(m: Mobile) {
                                     if (index > 0) Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) } else null,
                                     if (index < m.windows.lastIndex) Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) } else null,
                                     Choice(kind = "line"),
-                                ) + (if (window.place.kind in setOf("terminal", "browser") || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
+                                ) + (if (window.place.tabbed || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
                                     Choice(tr("閉じる"), "x") { m.closeWindow(index) }, Corner.Free)
                             },
                         ) { m.select(index) }.height(maxOf(rem(2.2f), TOUCH)).padding(start = s(3)),
@@ -428,7 +428,7 @@ private fun Page(m: Mobile, window: Window) {
 private fun Inside(m: Mobile, window: Window, turning: Turning, modifier: Modifier) {
     val shown = turning.shown
     Box(modifier.fillMaxSize().clipToBounds()) {
-        for (place in listOfNotNull(shown, turning.beyond).distinct()) key(place) {
+        for (place in listOfNotNull(shown, turning.beyond).distinctBy { it.page }) key(place.page) {
             val come = remember { Animatable(if (place == shown) 0f else 1f) }
             LaunchedEffect(Unit) { come.animateTo(1f, tween(Look.span(160), easing = Quint)) }
             Box(
@@ -450,8 +450,7 @@ private fun Shown(m: Mobile, window: Window, place: Place) {
         "list" -> ListPage(m, window, place.id)
         "bot" -> BotPage(m, window, place)
         "artifact" -> ArtifactPage(m, window, place.id)
-        "terminal" -> TerminalPage(m, window)
-        "browser" -> BrowserPage(m, window)
+        "terminal", "browser" -> TerminalPage(m, window)
         "timer" -> TimerPage(m)
         "pomodoro" -> PomodoroPage(m)
         "chats" -> ChatsPage(m, window)

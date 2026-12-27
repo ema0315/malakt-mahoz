@@ -679,7 +679,7 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("held keys on a PC", pcHeldKeys), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
@@ -717,7 +717,7 @@ private let turnLimit = 120
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
             ("chat of a deleted bot", deletedBot), ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("size of the buttons", buttonSizes), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("size of the buttons", buttonSizes), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes), ("page beside a terminal", pageBesideTerminal),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -2997,10 +2997,27 @@ private let turnLimit = 120
         m.window.go(Place("terminal"))
         let shell = m.window.terminal
         await tap("pane-add")
+        await tap("pane-here")
         await enter("terminal-input", "k92cvb")
         await tap("pane:0")
         check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
+    }
+
+    private func pageBesideTerminal() async throws {
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        shell.console.input = "k92cvb"
+        await tap("pane-add")
+        await tap("pane-page")
+        await wait("page in the row of terminals") { shell.panes.map(\.kind) == ["terminal", "browser"] && m.window.place == Place("browser") && field("browser-url") != nil }
+        await capture("terminal-and-page")
+        await tap("pane:0")
+        await wait("terminal chosen in the row") { m.window.place == Place("terminal") && field("terminal-input") != nil }
+        m.window.go(Place("browser"))
+        check(shell.index == 1, "page opened again")
+        shell.close(1)
+        check(shell.panes.map(\.kind) == ["terminal"], "page closed")
     }
 
     private func grouped() async throws -> (shell: Terminal, group: Int) {
@@ -4291,6 +4308,34 @@ private let turnLimit = 120
         await wait("terminal of the PC") { m.window.terminal.pane is Far }
         guard let pane = m.window.terminal.pane as? Far else { return }
         await wait("prompt of the PC") { rows(pane) == ["$"] }
+    }
+
+    private func pcRow() async throws {
+        _ = try await mirroring()
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        await tap("pane-add")
+        await seek("pc-new")
+        await tap("pc-new")
+        await wait("terminal in the row of the PC", 30) { shell.panes.count == 1 && (shell.pane as? Far)?.terminal != nil }
+        guard let far = shell.pane as? Far, let tab = far.terminal else { return }
+        await tap("pane-add")
+        await tap("pane-page")
+        await wait("page in the row of the PC") { shell.panes.map(\.kind) == ["terminal", "browser"] && m.window.place == Place("browser") }
+        guard let page = shell.pane as? Web else { throw Failure("page of the PC") }
+        await capture("pc-row")
+        let ask = { (what: Record) in _ = try await self.m.send(linked("ask", ["id": far.pc, "ask": what.with(["do": "strip"])])) }
+        try await ask(["strip": "show", "tab": tab])
+        await wait("tab chosen on the PC") { shell.pane === far && m.window.place == Place("terminal") }
+        try await ask(["strip": "page", "tab": page.tab, "url": "http://q7xk2mvp.example/"])
+        await wait("page moved on the PC") { shell.pane === page && page.browsing.away == "http://q7xk2mvp.example/" }
+        shell.close(1)
+        await wait("page closed on both") { shell.panes.count == 1 && shell.pane === far }
+        shell.close(0)
+        await wait("terminal in the background of the PC") { shell.behind.contains { $0.int("tab") == tab } }
+        await tap("pane-background")
+        await tap("behind:\(tab)")
+        await wait("terminal back in the row") { (shell.pane as? Far)?.terminal == tab }
     }
 
     private func pcTyped() async throws {

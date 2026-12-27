@@ -68,6 +68,9 @@ struct Room {
     joining: Option<Joining>,
     lines: Vec<Line>,
     tabs: BTreeMap<u64, Tab>,
+    pages: BTreeMap<u64, String>,
+    shown: Vec<u64>,
+    active: Option<u64>,
     views: BTreeMap<u64, View>,
     next: u64,
     deep: bool,
@@ -288,6 +291,9 @@ pub fn run(what: &str) -> Result<Value> {
         }
         "reset" => {
             room.kept.clear();
+            room.pages.clear();
+            room.shown.clear();
+            room.active = None;
             (room.deep, room.local, room.model) = (false, false, 0);
         }
         "print" => room.print(),
@@ -510,8 +516,60 @@ impl Room {
 
     fn announce(&self) {
         for line in &self.lines {
-            line.say(&json!({"event": "terminals", "terminals": self.rows()}));
+            line.say(
+                &json!({"event": "terminals", "terminals": self.rows(), "strip": self.strip()}),
+            );
         }
+    }
+
+    fn strip(&self) -> Value {
+        let row = |id: &u64| match (self.tabs.get(id), self.pages.get(id)) {
+            (Some(tab), _) => Some(json!({"tab": id, "kind": "terminal", "name": tab.name})),
+            (_, Some(url)) => {
+                Some(json!({"tab": id, "kind": "browser", "name": format!("p{id}"), "url": url}))
+            }
+            _ => None,
+        };
+        let hidden = self.tabs.keys().filter(|id| !self.shown.contains(id));
+        json!({
+            "tabs": self.shown.iter().filter_map(row).collect::<Vec<_>>(),
+            "behind": hidden.filter_map(row).collect::<Vec<_>>(),
+            "groups": [],
+            "active": self.active,
+        })
+    }
+
+    fn front(&mut self, id: u64) {
+        if !self.shown.contains(&id) {
+            self.shown.push(id);
+        }
+        self.active = Some(id);
+    }
+
+    fn hide(&mut self, id: u64) {
+        self.shown.retain(|shown| *shown != id);
+        self.pages.remove(&id);
+        if self.active == Some(id) {
+            self.active = self.shown.last().copied();
+        }
+    }
+
+    fn turn(&mut self, ask: &Value) -> Result<Value, String> {
+        let tab = ask["tab"].as_u64();
+        match (ask["strip"].as_str().unwrap_or_default(), tab) {
+            ("page", _) => {
+                let url = ask["url"].as_str().unwrap_or_default().to_owned();
+                let id = tab.unwrap_or(self.next + 1);
+                self.next = self.next.max(id);
+                self.pages.insert(id, url);
+                self.front(id);
+            }
+            ("show", Some(id)) => self.front(id),
+            ("shut", Some(id)) => self.hide(id),
+            _ => return Err("この操作はありません".into()),
+        }
+        self.announce();
+        Ok(Value::Null)
     }
 
     fn draw(&self, id: u64) {
@@ -705,6 +763,9 @@ impl Room {
             }
             return Ok(self.mind());
         }
+        if what == "strip" {
+            return self.turn(ask);
+        }
         if matches!(what, "open" | "resume") {
             self.next += 1;
             let tab = Tab {
@@ -716,6 +777,9 @@ impl Room {
                 mouse: false,
             };
             self.tabs.insert(self.next, tab);
+            if ask["front"] == true {
+                self.front(self.next);
+            }
             self.announce();
             return Ok(json!({"terminal": self.next}));
         }
@@ -780,6 +844,7 @@ impl Room {
             }
             "end" => {
                 self.tabs.remove(&id);
+                self.hide(id);
                 self.announce();
             }
             _ => {}
@@ -910,6 +975,7 @@ impl Practice {
     fn hello(&self) -> Value {
         json!({
             "name": PC, "terminals": held(&self.room).rows(),
+            "strip": held(&self.room).strip(),
             "shells": [{"id": "sh", "name": "sh"}], "shell": "sh",
             "agents": [{"id": "custom-1", "name": "c8j3yp"}],
             "edit": !self.views.load(Ordering::SeqCst),

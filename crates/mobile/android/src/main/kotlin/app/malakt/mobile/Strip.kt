@@ -22,9 +22,15 @@ class Strip(private val order: () -> List<String>, private val active: () -> Str
     var groups by mutableStateOf(emptyList<JSONObject>())
         private set
 
+    var lead: ((JSONObject) -> Unit)? = null
+
     private fun ask(what: JSONObject) = JSONObject(Main.call("", what.with("groups" to groups, "order" to order(), "active" to active()).toString()))
 
     fun run(what: JSONObject): Int {
+        lead?.let { lead ->
+            if (what.text("strip") != "tidy") lead(what)
+            return 0
+        }
         val said = ask(what)
         groups = said.rows("groups")
         settle(said.strings("order"), said.text("active"), said.strings("closed"))
@@ -36,7 +42,7 @@ class Strip(private val order: () -> List<String>, private val active: () -> Str
     }
 
     fun restore(rows: List<JSONObject>) {
-        groups = rows
+        if (groups.toString() != rows.toString()) groups = rows
     }
 
     fun group(tab: String) = groups.firstOrNull { tab in it.strings("tabs") }

@@ -40,6 +40,9 @@ class Link(private val m: Mobile, val pc: String) {
     var terminals by mutableStateOf<List<JSONObject>?>(null)
         private set
 
+    var strip by mutableStateOf<JSONObject?>(null)
+        private set
+
     val ready get() = state == "open"
 
     suspend fun follow(terminal: Long? = null, begin: suspend () -> Unit = {}, draw: (JSONObject) -> Unit = {}) = m.remote.using {
@@ -72,6 +75,7 @@ class Link(private val m: Mobile, val pc: String) {
                 shells = news.rows("shells")
                 shell = news.text("shell")
                 terminals = news.rows("terminals")
+                strip = news.optJSONObject("strip")
             }
             news.optJSONObject("screen")?.let(draw)
         }

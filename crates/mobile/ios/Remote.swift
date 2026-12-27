@@ -14,6 +14,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
     @Published private(set) var shells: [Record] = []
     @Published private(set) var shell = ""
     @Published private(set) var terminals: [Record]?
+    private(set) var strip: Record?
     var heard: () -> Void = {}
 
     init(_ m: Mobile, _ pc: String) {
@@ -61,6 +62,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
         if error != next.1 { error = next.1 }
         if state == "open" {
             let rows = news.rows("terminals")
+            strip = news.maybe("strip")
             if line(shells) != line(news.rows("shells")) { shells = news.rows("shells") }
             if shell != news.text("shell") { shell = news.text("shell") }
             if terminals == nil || line(terminals ?? []) != line(rows) { terminals = rows }

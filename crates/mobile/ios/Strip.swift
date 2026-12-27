@@ -17,6 +17,7 @@ import SwiftUI
     @Published private(set) var groups: [Record] = []
     var order: () -> [String] = { [] }
     var active: () -> String = { "" }
+    var lead: ((Record) -> Void)?
     var settle: ([String], String, [String]) -> Void = { _, _, _ in }
 
     private func ask(_ what: Record) -> Record? {
@@ -25,6 +26,10 @@ import SwiftUI
 
     @discardableResult
     func run(_ what: Record) -> Int {
+        if let lead {
+            if what.text("strip") != "tidy" { lead(what) }
+            return 0
+        }
         guard let said = ask(what) else { return 0 }
         groups = said.rows("groups")
         settle(said.strings("order"), said.text("active"), said.strings("closed"))
@@ -33,7 +38,7 @@ import SwiftUI
 
     func tidy() { if !groups.isEmpty { run(["strip": "tidy"]) } }
 
-    func restore(_ rows: [Record]) { groups = rows }
+    func restore(_ rows: [Record]) { if line(groups) != line(rows) { groups = rows } }
 
     func group(_ tab: String) -> Record? { groups.first { $0.strings("tabs").contains(tab) } }
 
