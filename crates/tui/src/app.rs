@@ -212,6 +212,7 @@ pub struct Tab {
     pub name: String,
 }
 
+pub const DOCK: PaneId = PaneId::MAX;
 const AUTO_LOCK: &str = "lock.auto_minutes";
 pub const OWN_SETTINGS: usize = 2;
 pub const BOT_SETTINGS: usize = 2;
@@ -243,6 +244,7 @@ pub struct App {
     choosing: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
     talked: Option<String>,
+    pub docked: bool,
     pub layout: Layout,
     pub panes: HashMap<PaneId, Pane>,
     drafts: Drafts,
@@ -299,6 +301,7 @@ impl App {
             choosing: HashSet::new(),
             keyed: None,
             talked: None,
+            docked: false,
             layout: Layout::default(),
             panes: HashMap::new(),
             drafts: Drafts::default(),
@@ -536,11 +539,67 @@ impl App {
         }
     }
 
+    pub fn focus(&self) -> PaneId {
+        match self.docked {
+            true => DOCK,
+            false => self.layout.focus(),
+        }
+    }
+
+    fn set_focus(&mut self, id: PaneId) {
+        self.docked = id == DOCK;
+        if !self.docked {
+            self.layout.set_focus(id);
+        }
+    }
+
+    fn bot_in(&self, id: PaneId) -> Option<&str> {
+        match self.panes.get(&id) {
+            Some(Pane::Bot { chat, .. }) => self.chats.get(chat).map(|c| c.bot.as_str()),
+            _ => None,
+        }
+    }
+
+    fn clear_dock(&mut self) {
+        let dock = self.panes.remove(&DOCK);
+        self.keep_draft(DOCK, dock);
+        self.docked = false;
+    }
+
+    fn settle_dock(&mut self) {
+        if self.locked {
+            return;
+        }
+        let known = |id: &str| self.bots.iter().any(|b| b.id == id);
+        if !self.talked.as_deref().is_some_and(known) {
+            let index = chats::index(&self.store).unwrap_or_default();
+            let mut recent = index.chats.into_iter().filter(|c| c.task.is_none());
+            let recent = recent.find_map(|c| c.bot.filter(|bot| known(bot)));
+            let main = || self.store.ai_bot_or_main(None).ok().map(|b| b.id);
+            self.talked = recent.or_else(main);
+        }
+        let Some(bot) = self.talked.clone() else {
+            return;
+        };
+        let shows = |id| self.bot_in(id) == Some(bot.as_str());
+        if self.layout.visible().iter().any(|(id, _)| shows(*id)) {
+            self.clear_dock();
+        } else if !shows(DOCK) {
+            let pane = self.bot_pane(&bot);
+            self.put(DOCK, pane);
+        }
+    }
+
     fn put(&mut self, id: PaneId, mut pane: Pane) {
         let old = self.panes.remove(&id);
         self.keep_draft(id, old);
+        if let (Pane::Bot { chat, .. }, Some(docked)) = (&pane, self.bot_in(DOCK)) {
+            if self.chats.get(chat).is_some_and(|c| c.bot == docked) {
+                self.clear_dock();
+            }
+        }
         let open = &self.panes;
-        let mine = |of: PaneId| of == id || !open.contains_key(&of);
+        let mine = |of: PaneId| [id, of].contains(&DOCK) || of == id || !open.contains_key(&of);
         match &mut pane {
             Pane::Bot { chat, editor, .. } => {
                 let bot = self.chats.get(chat).map(|c| &c.bot);
@@ -563,6 +622,33 @@ impl App {
         self.panes.insert(id, pane);
     }
 
+    fn bot_pane(&mut self, bot: &str) -> Pane {
+        let docked = match self.panes.get(&DOCK) {
+            Some(Pane::Bot { chat, .. }) if self.bot_in(DOCK) == Some(bot) => Some(chat.clone()),
+            _ => None,
+        };
+        let live = || {
+            let of_bot = self.chats.iter().filter(|(_, c)| c.bot == bot);
+            let last = of_bot.max_by_key(|(_, c)| (c.busy(), c.since));
+            last.map(|(id, _)| id.clone())
+        };
+        let chat = docked.or_else(live);
+        let chat = chat.unwrap_or_else(|| match self.latest_chat(bot) {
+            Some((id, saved)) => {
+                self.chats.insert(id.clone(), Chat::load(bot, saved));
+                id
+            }
+            None => self.new_chat(bot),
+        });
+        Pane::Bot {
+            chat,
+            editor: Editor::default(),
+            back: 0,
+            link: None,
+            chooser: None,
+        }
+    }
+
     fn go(&mut self, go: Go) {
         let pane = match go {
             Go::Tasks(place) => Pane::Tasks(Box::new(TaskList::of(place))),
@@ -571,28 +657,7 @@ impl App {
                 bot: None,
                 editor: None,
             },
-            Go::Bot(bot) => {
-                let live = self
-                    .chats
-                    .iter()
-                    .filter(|(_, c)| c.bot == bot)
-                    .max_by_key(|(_, c)| (c.busy(), c.since))
-                    .map(|(id, _)| id.clone());
-                let chat = live.unwrap_or_else(|| match self.latest_chat(&bot) {
-                    Some((id, saved)) => {
-                        self.chats.insert(id.clone(), Chat::load(&bot, saved));
-                        id
-                    }
-                    None => self.new_chat(&bot),
-                });
-                Pane::Bot {
-                    chat,
-                    editor: Editor::default(),
-                    back: 0,
-                    link: None,
-                    chooser: None,
-                }
-            }
+            Go::Bot(bot) => self.bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
             Go::Shell(id) => {
                 let held = self
@@ -601,7 +666,7 @@ impl App {
                     .find(|(_, p)| matches!(p, Pane::Shell(held) if *held == id))
                     .map(|(pane, _)| *pane);
                 if let Some(pane) = held {
-                    self.layout.set_focus(pane);
+                    self.set_focus(pane);
                     return;
                 }
                 Pane::Shell(id)
@@ -614,6 +679,7 @@ impl App {
                 }
             },
         };
+        self.docked = false;
         self.put(self.layout.focus(), pane);
         self.note(Ok(()));
     }
@@ -634,7 +700,60 @@ impl App {
         Ok(id)
     }
 
+    fn step_focus(&mut self, step: i32) {
+        let panes = self.layout.panes();
+        let (first, last) = match step > 0 {
+            true => (panes.first(), panes.last()),
+            false => (panes.last(), panes.first()),
+        };
+        if self.docked {
+            if let Some(first) = first {
+                self.set_focus(*first);
+            }
+        } else if last == Some(&self.layout.focus()) && self.inner.contains_key(&DOCK) {
+            self.docked = true;
+        } else {
+            self.layout.focus_step(step);
+        }
+    }
+
+    fn focus_chat(&mut self) {
+        if self.inner.contains_key(&DOCK) {
+            self.docked = true;
+            return;
+        }
+        let visible = self.layout.visible();
+        let talked = self.talked.as_deref();
+        let shows = |id| self.bot_in(id).is_some_and(|bot| Some(bot) == talked);
+        let held = visible.iter().map(|(id, _)| *id).find(|id| shows(*id));
+        if let Some(id) = held {
+            self.set_focus(id);
+        }
+    }
+
+    fn focus_toward(&mut self, dir: Dir) {
+        let back = matches!(dir, Dir::Left | Dir::Up);
+        if self.docked {
+            self.docked = !back;
+        } else if back || self.layout.neighbor(dir).is_some() {
+            self.layout.focus_dir(dir);
+        } else {
+            self.docked = self.inner.contains_key(&DOCK);
+        }
+    }
+
     fn act(&mut self, action: Action) {
+        match action {
+            Action::Focus(dir) => return self.focus_toward(dir),
+            Action::FocusNext => return self.step_focus(1),
+            Action::FocusPrev => return self.step_focus(-1),
+            Action::Help | Action::Presets | Action::PopOut => {}
+            Action::Close if self.docked => {
+                self.docked = false;
+                return;
+            }
+            _ => self.docked = false,
+        }
         let focus = self.layout.focus();
         match action {
             Action::Split(dir) => {
@@ -669,9 +788,7 @@ impl App {
                     self.put(focus, Pane::pick());
                 }
             }
-            Action::Focus(dir) => self.layout.focus_dir(dir),
-            Action::FocusNext => self.layout.focus_step(1),
-            Action::FocusPrev => self.layout.focus_step(-1),
+            Action::Focus(_) | Action::FocusNext | Action::FocusPrev => {}
             Action::Swap(dir) => self.layout.swap_dir(dir),
             Action::Zoom => self.layout.toggle_zoom(),
             Action::TabNext => self.layout.tab_step(1),
@@ -901,7 +1018,10 @@ impl App {
                 KeyCode::Char('q') => return false,
                 KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => self.lock(),
                 KeyCode::Char('s') => self.sidebar = !self.sidebar,
+                KeyCode::Char('i') if self.docked => self.docked = false,
+                KeyCode::Char('i') => self.focus_chat(),
                 KeyCode::Char(' ') => {
+                    self.docked = false;
                     self.put(self.layout.focus(), Pane::pick());
                 }
                 code => {
@@ -1065,7 +1185,7 @@ impl App {
     }
 
     fn inside(&mut self, key: KeyEvent) {
-        let focus = self.layout.focus();
+        let focus = self.focus();
         let Some(mut pane) = self.panes.remove(&focus) else {
             return;
         };
@@ -1325,7 +1445,7 @@ impl App {
     }
 
     fn remember_bot(&mut self) {
-        if let Some(Pane::Bot { chat, .. }) = self.panes.get(&self.layout.focus()) {
+        if let Some(Pane::Bot { chat, .. }) = self.panes.get(&self.focus()) {
             self.talked = self.chats.get(chat).map(|c| c.bot.clone());
         }
     }
@@ -1458,7 +1578,7 @@ impl App {
                 match spot {
                     Some(Spot::Go(go)) => return self.go(go),
                     Some(Spot::Row(id, ix)) => return self.click_row(id, ix),
-                    Some(Spot::Tab(id)) => return self.layout.set_focus(id),
+                    Some(Spot::Tab(id)) => return self.set_focus(id),
                     Some(Spot::Head) => {
                         self.prefix = !self.prefix;
                         return;
@@ -1468,7 +1588,7 @@ impl App {
                 }
                 match under {
                     Some(id) => {
-                        self.layout.set_focus(id);
+                        self.set_focus(id);
                         self.mouse_in_shell(id, Button::Left, Press::Press, mouse);
                     }
                     None => self.dragged = self.border_at(mouse.column, mouse.row),
@@ -1578,7 +1698,7 @@ impl App {
     }
 
     fn click_row(&mut self, id: PaneId, ix: usize) {
-        self.layout.set_focus(id);
+        self.set_focus(id);
         let picks = match self.panes.get(&id) {
             Some(Pane::Pick { query, .. }) => self.picks(&query.text()),
             _ => Vec::new(),
@@ -1641,7 +1761,7 @@ impl App {
 
     fn paste(&mut self, text: &str) {
         let text = &text.replace("\r\n", "\n").replace('\r', "\n");
-        let focus = self.layout.focus();
+        let focus = self.focus();
         match self.panes.get_mut(&focus) {
             Some(Pane::Shell(id)) => {
                 if let Some(tab) = self.shells.get(id) {
@@ -2078,6 +2198,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
         }
         app.end_exited_shells();
         app.keep_open(malakt_core::now_ms() / 1000);
+        app.settle_dock();
         if let Some(on) = &mut guest {
             if on.screen.draw(|frame| draw::all(app, frame)).is_err() {
                 guest = None;
@@ -2474,5 +2595,98 @@ mod tests {
         app.go(second);
         assert!(list(&app).typing == Typing::Search);
         assert_eq!(list(&app).query.q, "g6p1s4");
+    }
+
+    fn docked_app() -> (tempfile::TempDir, App, String) {
+        let (dir, mut app) = open_with_tasks(1);
+        let bot = app.bots[0].id.clone();
+        app.settle_dock();
+        app.inner.insert(DOCK, Rect::new(0, 20, 80, 10));
+        (dir, app, bot)
+    }
+
+    fn after_prefix(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        press(app, code);
+    }
+
+    fn dock_text(app: &App) -> String {
+        match app.panes.get(&DOCK) {
+            Some(Pane::Bot { editor, .. }) => editor.text(),
+            _ => panic!("チャットが出ていない"),
+        }
+    }
+
+    #[test]
+    fn the_chat_is_typed_into_beside_the_tasks_and_left_again() {
+        let (_dir, mut app, _) = docked_app();
+        for (enter, leave) in [('i', 'i'), ('l', 'h'), ('j', 'k'), ('i', 'x')] {
+            after_prefix(&mut app, KeyCode::Char(enter));
+            typed(&mut app, "k");
+            after_prefix(&mut app, KeyCode::Char(leave));
+            press(&mut app, KeyCode::Down);
+            assert_eq!(app.focus(), 0);
+        }
+        assert_eq!(dock_text(&app), "kkkk");
+        assert_eq!(list(&app).rows.len(), 1);
+    }
+
+    #[test]
+    fn tab_goes_around_the_panes_and_the_chat() {
+        let (_dir, mut app, _) = docked_app();
+        app.act(Action::Split(Dir::Right));
+        let mut around = |action: Action| {
+            app.act(action);
+            app.focus()
+        };
+        assert_eq!([(); 3].map(|()| around(Action::FocusNext)), [DOCK, 0, 1]);
+        assert_eq!([(); 3].map(|()| around(Action::FocusPrev)), [0, DOCK, 1]);
+    }
+
+    #[test]
+    fn a_click_moves_to_the_chat() {
+        let (_dir, mut app, _) = docked_app();
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 25,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.paste("k3v8x1");
+        assert_eq!(dock_text(&app), "k3v8x1");
+    }
+
+    #[test]
+    fn the_chat_moves_into_the_pane_that_opens_its_bot_and_comes_back() {
+        let (_dir, mut app, bot) = docked_app();
+        let chat_in = |app: &App, id: PaneId| match app.panes.get(&id) {
+            Some(Pane::Bot { chat, .. }) => Some(chat.clone()),
+            _ => None,
+        };
+        let chat = chat_in(&app, DOCK);
+        app.docked = true;
+        typed(&mut app, "k3v8x1");
+        app.go(Go::Bot(bot));
+        app.settle_dock();
+        assert!(!app.panes.contains_key(&DOCK));
+        assert_eq!(chat_in(&app, 0), chat);
+        assert_eq!(bot_text(&app), "k3v8x1");
+        app.act(Action::Close);
+        app.settle_dock();
+        assert_eq!(chat_in(&app, DOCK), chat);
+        assert_eq!(dock_text(&app), "k3v8x1");
+    }
+
+    #[test]
+    fn the_chat_is_with_the_bot_talked_to_last() {
+        let (_dir, mut app, first) = docked_app();
+        let second = app.store.create_ai_bot("w5t2n6", "").unwrap().id;
+        app.note(Ok(()));
+        assert_eq!(app.bot_in(DOCK), Some(first.as_str()));
+        app.go(Go::Bot(second.clone()));
+        app.remember_bot();
+        app.go(Go::Tasks(Place::All));
+        app.settle_dock();
+        assert_eq!(app.bot_in(DOCK), Some(second.as_str()));
     }
 }
