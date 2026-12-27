@@ -4,8 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.webkit.CookieManager
-import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
@@ -667,14 +665,14 @@ private fun EraseSetting(m: Mobile) {
     val context = LocalContext.current
     Plain(tr("消す"), tag = "browser-erase") {
         m.layers.confirm(tr("ブラウザのデータを消す"), tr("アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
-            WebStorage.getInstance().deleteAllData()
             WebView(context).apply {
+                Cookies.attach(this, m.profile)
                 clearCache(true)
                 clearHistory()
                 clearFormData()
                 destroy()
             }
-            CookieManager.getInstance().apply { removeAllCookies { flush() } }
+            Cookies.erase(m.profile)
             m.say(tr("ブラウザのデータを消しました"))
         }
     }
