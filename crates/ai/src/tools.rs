@@ -4473,7 +4473,7 @@ fn cli_guide() -> String {
 fn bot_guide() -> String {
     format!(
         "{BOT_HEAD}\n\
-         - 頼まれていない作業を、ほかの bot に任せないでください。他の bot への送信を頼まれたときだけ list_ai_bots で ID を調べ {ASK_BOT} を使います。相手は別の会話です。message に対象と依頼をすべて入れ、ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を足さないでください。禁止は名指しのものだけです。元の発言は自動で付き、続きは chat_id を渡します。\n\
+         - 頼まれていない作業を、ほかの bot に任せないでください。他の bot への送信を頼まれたときだけ list_ai_bots で ID を調べ {ASK_BOT} を使います。相手は別の会話です。message に対象と依頼をすべて入れ、ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を追加しないでください。禁止は名指しのものだけです。元の発言は自動で付き、続きは chat_id を渡します。\n\
          - 独立した複数対象の大きな作業は自分で判断して対象ごとに 2 つ以上に分け、bot_id なしの {ASK_BOT} に各対象・指示・結果の返し方を渡します。単独では使えません。複数 bot は 1 回の返事で同時に呼び、全結果の要点をまとめて伝えます。"
     )
 }
@@ -5579,7 +5579,7 @@ mod tests {
         assert!(prompt.contains("No setting or permission forbids the work of a bot"));
         assert!(prompt.contains("never refuse what the user asked or ask for permission"));
         assert!(prompt.contains("ユーザーの指示は言い換えずに書き"));
-        assert!(prompt.contains("ユーザーが言っていない禁止・条件・制限を足さないでください"));
+        assert!(prompt.contains("ユーザーが言っていない禁止・条件・制限を追加しないでください"));
         assert!(prompt.contains("Never make a skill from an instruction given for one request"));
         let tool = |name: &str| {
             super::definitions()
@@ -5588,7 +5588,7 @@ mod tests {
                 .unwrap()
                 .description
         };
-        assert!(tool("ask_bot").contains("ユーザーが言っていない禁止・条件・制限を足さない"));
+        assert!(tool("ask_bot").contains("ユーザーが言っていない禁止・条件・制限を追加しない"));
         for name in ["create_ai_skill", "update_ai_skill"] {
             assert!(
                 tool(name).contains("1 回の依頼の中の指示はスキルにしない"),
@@ -5641,7 +5641,7 @@ mod tests {
             .description;
         assert!(update
             .contains("直す所が決まっているときは、content で全体を書き直さずに edits を使う"));
-        assert!(update.contains("今の中身に文や節を足すだけにせず"));
+        assert!(update.contains("今の中身に文や節を追加するだけにせず"));
         assert!(update.contains("content で全体を書き直す。"));
     }
 

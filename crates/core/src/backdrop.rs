@@ -496,7 +496,7 @@ impl Scene {
         }
         if scene.layers.is_empty() {
             return Err(format!(
-                "背景に {KINDS} のどれかを書いてください。{EXTRAS} はその後ろに足します"
+                "背景に {KINDS} のどれかを書いてください。{EXTRAS} はその後ろに追加します"
             ));
         }
         Ok(scene)

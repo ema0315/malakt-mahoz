@@ -127,7 +127,7 @@
     },
     {
       "name": "steer",
-      "description": "考え中の会話に発言を足す。続きにするか並列にするかはアプリが決める。考え中でなければ送らずに idle を返す。",
+      "description": "考え中の会話に発言を追加する。続きにするか並列にするかはアプリが決める。考え中でなければ送らずに idle を返す。",
       "input_schema": {
         "type": "object",
         "properties": {

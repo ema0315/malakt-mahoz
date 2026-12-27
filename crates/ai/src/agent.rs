@@ -314,7 +314,7 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
 pub const MADE_URLS_HEAD: &str = "作った URL:";
 
 pub const MADE_URLS_ASK: &str = "\n\n（アプリから）この作業でプルリクエスト、issue、ブランチ、公開したページのように URL のあるものを作ったら、\
-     結果の最後に、作ったものごとに「作った URL: 」と URL だけを書いた行を足してください。\
+     結果の最後に、作ったものごとに「作った URL: 」と URL だけを書いた行を追加してください。\
      アプリが、その URL をタスクの URL 欄に貼ります。";
 
 pub fn made_urls(text: &str) -> Vec<String> {

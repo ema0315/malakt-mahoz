@@ -1560,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn 決めていない項目はワークスペースの既定値になる() {
+    fn 決めていない項目はワークスペースの初期値になる() {
         use crate::TaskDefaults;
         let (mut s, ws, other, made) = template_store();
         s.set_task_defaults(&TaskDefaults {
