@@ -3788,6 +3788,82 @@ impl BrowserPane {
             .update(cx, |terms, cx| terms.page_step(id, step, cx));
     }
 
+    fn save_shown_page(
+        &mut self,
+        id: u64,
+        artifact: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let artifact = match crate::artifact_save::read(artifact, cx) {
+            Ok(artifact) => artifact,
+            Err(error) => return self.terms.update(cx, |terms, cx| terms.fail(error, cx)),
+        };
+        let Some(engine) = self.terms.read(cx).page(id).and_then(|p| p.engine.clone()) else {
+            return;
+        };
+        let title = artifact.title.clone();
+        if let Err(e) = engine.eval(crate::artifact_snapshot::START, Box::new(|_| {})) {
+            let error = crate::artifact_snapshot::failed(&title, &e);
+            return self.terms.update(cx, |terms, cx| terms.fail(error, cx));
+        }
+        cx.spawn_in(window, async move |pane, cx| {
+            let made = match shown_page(&engine, cx).await {
+                Ok(shot) => {
+                    cx.background_executor()
+                        .spawn(async move { shot.filled(&mut crate::artifact_snapshot::fetch) })
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            let shown = pane.update_in(cx, |this, window, cx| match made {
+                Ok(html) => this.deliver_page(artifact, html, window, cx),
+                Err(e) => {
+                    let error = crate::artifact_snapshot::failed(&title, &e);
+                    this.terms.update(cx, |terms, cx| terms.fail(error, cx))
+                }
+            });
+            if let Err(e) = shown {
+                eprintln!("アーティファクトを保存したブラウザのペインが閉じられました: {e}");
+            }
+        })
+        .detach();
+    }
+
+    fn deliver_page(
+        &mut self,
+        artifact: malakt_core::artifact::Artifact,
+        html: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = cx.entity().downgrade();
+        let name = crate::downloads::file_name(&artifact.title, "html");
+        let title = artifact.title.clone();
+        let write = move |path: &std::path::Path| {
+            crate::artifact_save::write_bytes(&title, html.as_bytes(), path)
+        };
+        crate::artifact_save::deliver(
+            artifact.title,
+            malakt_core::artifact::url(&artifact.id),
+            name,
+            write,
+            window,
+            cx,
+            move |result, window, cx| {
+                let shown = pane.update(cx, |this, cx| match result {
+                    Ok(_) => this
+                        .downloads
+                        .update(cx, |downloads, cx| downloads.show(window, cx)),
+                    Err(error) => this.terms.update(cx, |terms, cx| terms.fail(error, cx)),
+                });
+                if let Err(e) = shown {
+                    eprintln!("アーティファクトを保存したブラウザのペインが閉じられました: {e}");
+                }
+            },
+        );
+    }
+
     pub fn download_artifact(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let artifact = match crate::artifact_save::read(id, cx) {
             Ok(artifact) => artifact,
@@ -5312,6 +5388,24 @@ impl Render for BrowserPane {
                     })),
                 )
             }))
+            .children(
+                crate::artifact::id_in(&url)
+                    .filter(|_| !editing)
+                    .map(|artifact| {
+                        feel::gloss(
+                            tool(
+                                "browser-artifact-html",
+                                crate::artifact_snapshot::ICON,
+                                say!("HTML で保存"),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.save_shown_page(id, &artifact, window, cx)
+                                },
+                            )),
+                        )
+                    }),
+            )
             .children(crate::artifact_net_view::toolbar_button(&self.net, cx))
             .children(crate::downloads_ui::toolbar_button(&self.downloads, cx))
             .children(crate::extensions::supported(cx).then(|| {
@@ -5776,6 +5870,30 @@ async fn page_answer(
         }
     }
     Err(say!("ページのツールが終わりませんでした").into())
+}
+
+async fn shown_page(
+    engine: &Rc<dyn Engine>,
+    cx: &mut gpui_kit::AsyncWindowContext,
+) -> Result<crate::artifact_snapshot::Shot, String> {
+    let mut waited = Duration::ZERO;
+    while waited < CALL_WAIT {
+        let (tx, rx) = async_channel::bounded::<String>(1);
+        engine.eval(
+            crate::artifact_snapshot::POLL,
+            Box::new(move |raw| {
+                let _ = tx.try_send(raw);
+            }),
+        )?;
+        cx.background_executor().timer(READER_STEP).await;
+        waited += READER_STEP;
+        if let Ok(raw) = rx.try_recv() {
+            if let Some(shot) = crate::artifact_snapshot::shot(decoded(&raw)) {
+                return shot;
+            }
+        }
+    }
+    Err(say!("ページの読み取りが終わりませんでした").into())
 }
 
 fn decoded(raw: &str) -> Value {

@@ -132,6 +132,9 @@ impl Engine for FakeEngine {
                 serde_json::to_string(&answer.map_or("null".to_owned(), |v| v.to_string()))
                     .unwrap(),
             );
+        } else if script == malakt_mahoz::artifact_snapshot::POLL {
+            let answer = serde_json::json!({"html": "<p>q7xk2mvp</p>\n", "wants": []});
+            done(serde_json::to_string(&answer.to_string()).unwrap());
         } else if script.contains("__malaktWebMcp.ready") {
             done("null".into());
         } else if script.contains("__malaktWebMcp.poll") {
@@ -536,6 +539,17 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
     choose_path(cx, Some(shown.clone()));
     assert_eq!(std::fs::read_to_string(&shown).unwrap(), "# 生とい\n");
     assert!(visible(cx, window, "downloads"));
+    press(cx, window, "escape");
+    click(cx, window, "browser-artifact-html");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    cx.run_until_parked();
+    let rendered = dir.path().join("m4kd7w2q.html");
+    choose_path(cx, Some(rendered.clone()));
+    assert_eq!(
+        std::fs::read_to_string(&rendered).unwrap(),
+        "<p>q7xk2mvp</p>\n"
+    );
     press(cx, window, "escape");
     let web = open_page(cx, window, "https://ij8nrifm.example/");
     assert_ne!(web, tab);
