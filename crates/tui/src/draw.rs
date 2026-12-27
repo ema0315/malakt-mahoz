@@ -680,11 +680,17 @@ fn tasks(
             ink(GOLD),
         ));
     }
+    if list.query.sort != view::Sort::default() {
+        let sort = format!("  {}", list.query.sort.label());
+        line.push(Span::styled(sort, ink(MUTED)));
+    }
     put(frame, head, Line::from(line));
     if list.typing != Typing::None {
         let hint = match list.typing {
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
+            Typing::Title(_) => say!("タイトル"),
+            Typing::Due(_) => "YYYY-MM-DD",
             _ => say!("タスクを追加"),
         };
         field(frame, bottom, &list.editor, hint, on);
@@ -1394,6 +1400,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 let enter = match list.typing {
                     Typing::Search => say!("検索"),
                     Typing::Comment => say!("送信"),
+                    Typing::Title(_) | Typing::Due(_) => say!("保存"),
                     _ => say!("追加"),
                 };
                 vec![
@@ -1406,6 +1413,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("c", say!("コメント")),
                 ("Space", say!("完了")),
                 ("s", say!("進行中")),
+                ("x", say!("中止")),
+                ("e", say!("タイトル")),
+                ("p", say!("優先度")),
+                ("d", say!("期限")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1427,6 +1438,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("/", say!("検索")),
                 ("o", say!("アプリで開く")),
                 ("Tab", say!("タブを切り替え")),
+                ("e", say!("タイトル")),
+                ("p", say!("優先度")),
+                ("d", say!("期限")),
+                ("x", say!("中止")),
+                ("r", say!("並び順")),
             ],
             Some(Pane::Bot {
                 chooser: Some(_), ..

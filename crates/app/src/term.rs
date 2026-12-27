@@ -69,25 +69,7 @@ pub struct TaskContext {
 }
 
 pub fn shell_of_id(id: &str) -> Shell {
-    match id {
-        "pwsh" => Shell::PowerShell {
-            program: "pwsh.exe".into(),
-            legacy: false,
-        },
-        "powershell" => Shell::PowerShell {
-            program: "powershell.exe".into(),
-            legacy: true,
-        },
-        "cmd" => Shell::Cmd,
-        _ => match id.strip_prefix("wsl:") {
-            Some(distro) => Shell::Wsl {
-                distro: distro.to_owned(),
-            },
-            None => Shell::Unix {
-                program: id.to_owned(),
-            },
-        },
-    }
+    Shell::of_id(id)
 }
 
 pub struct Tab {
