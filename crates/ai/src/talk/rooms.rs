@@ -121,6 +121,10 @@ pub trait Host: Send + Sync + 'static {
         true
     }
 
+    fn routes(&self, _chat: &str, _bot: &str) -> bool {
+        true
+    }
+
     fn words(&self, _chat: &str, message: &Message) -> Result<String, String> {
         Ok(message.text.clone())
     }
@@ -1015,6 +1019,7 @@ impl Rooms {
     ) -> Result<Sent, String> {
         let room = rooms.get_mut(chat).ok_or(tell(NO_CHAT))?;
         room.queue.set_splits(self.0.host.splits(chat, &room.bot));
+        room.queue.set_routes(self.0.host.routes(chat, &room.bot));
         if let Some(errand) = &message.errand {
             room.errand = Some(errand.clone());
             if let Some(asked) = &errand.asked {

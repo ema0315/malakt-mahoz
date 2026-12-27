@@ -272,10 +272,6 @@ impl Session {
         self.room_talks(cx).is_some()
     }
 
-    pub(super) fn stays_whole(&self) -> bool {
-        self.alone || self.provider.runs_cli()
-    }
-
     fn in_room<T>(
         &mut self,
         cx: &mut Context<Self>,
@@ -362,10 +358,10 @@ impl Session {
             own.clone_from(now);
         }
         let thread = self.thread.clone();
-        let whole = self.stays_whole();
+        let (alone, cli) = (self.alone, self.provider.runs_cli());
         let sent = self.in_room(cx, |_, talks, chat| {
             let message = message?;
-            talks.desk.keep_whole(chat, whole);
+            talks.desk.keep_whole(chat, alone, cli);
             if now {
                 let sent = talks.rooms.steer(chat, message.clone(), true)?;
                 if sent.state != SentAs::Idle {

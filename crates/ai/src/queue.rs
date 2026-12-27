@@ -89,6 +89,7 @@ struct Parallel<P> {
 
 pub struct Queue<P> {
     splits: bool,
+    routes: bool,
     sent: u64,
     routing: Vec<Routing<P>>,
     queued: Vec<Said<P>>,
@@ -101,6 +102,7 @@ impl<P> Queue<P> {
     pub fn new(splits: bool) -> Self {
         Self {
             splits,
+            routes: true,
             sent: 0,
             routing: Vec::new(),
             queued: Vec::new(),
@@ -116,6 +118,10 @@ impl<P> Queue<P> {
 
     pub fn splits(&self) -> bool {
         self.splits
+    }
+
+    pub fn set_routes(&mut self, routes: bool) {
+        self.routes = routes;
     }
 
     fn said(&mut self, text: &str, body: P) -> Said<P> {
@@ -146,7 +152,7 @@ impl<P> Queue<P> {
         }
         let said = self.said(text, body);
         let id = said.id;
-        if self.splits && bot == Bot::Thinking {
+        if self.splits && self.routes && bot == Bot::Thinking {
             self.routing.push(Routing { said, chosen: None });
             Sent::Routing(id)
         } else {
@@ -624,6 +630,15 @@ mod tests {
         let first = queue.first().unwrap().id;
         assert_eq!(queue.to_parallel(first), None);
         assert_eq!(texts(&mut queue), ["名前はまだ無い", "↑別スレッドで"]);
+    }
+
+    #[test]
+    fn a_bot_that_does_not_route_waits_and_splits_by_hand() {
+        let mut queue = queue();
+        queue.set_routes(false);
+        let sent = queue.send("名前はまだ無い", "q7xk2mvp", false, Bot::Thinking);
+        assert_eq!(sent, Sent::Queued(1));
+        assert_eq!(queue.to_parallel(1), Some(Shift::Start(1)));
     }
 
     #[test]

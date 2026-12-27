@@ -2694,7 +2694,7 @@ impl Session {
     }
 
     pub fn can_parallel(&self) -> bool {
-        !self.provider.runs_cli() && (!self.worker || self.guest)
+        !self.worker || self.guest
     }
 
     pub fn queued_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {

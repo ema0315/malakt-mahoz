@@ -6830,6 +6830,33 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
     assert_eq!((found, link), (0, 1));
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_waiting_message_to_an_agent_is_put_in_parallel_by_hand(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_agent_command(cx, &acp_agent_that_waits(dir.path()));
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "書きはじめる", |_| {
+        dir.path().join("asked").exists()
+    });
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "送信待ち", |s| s.queued.len() == 1);
+    let ix = user_at(cx, "どこで生れたか").unwrap();
+    click(cx, window, ("ai-waiting-parallel", ix));
+    wait(cx, "並列の返事", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert!(read(cx, |s| s.queued.is_empty()));
+    std::fs::write(dir.path().join("gate"), "").unwrap();
+    wait(cx, "元の返事", |s| !s.busy);
+    assert!(world.sent().is_empty());
+}
+
 fn task_count(cx: &mut TestAppContext) -> usize {
     store(cx, |s| {
         s.tasks(Scope::All, &TaskFilter::default()).unwrap().len()
