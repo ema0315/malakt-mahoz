@@ -5,6 +5,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::*;
+use malakt_core::chats;
 use malakt_words::{mark, say};
 
 use crate::ai;
@@ -63,11 +64,8 @@ impl ChatsPane {
                     .bot
                     .as_ref()
                     .and_then(|id| bots.iter().find(|b| &b.id == id))
-                    .map(|b| b.name.to_lowercase());
-                query.is_empty()
-                    || c.title.to_lowercase().contains(&query)
-                    || c.preview.to_lowercase().contains(&query)
-                    || name.is_some_and(|name| name.contains(&query))
+                    .map_or("", |b| b.name.as_str());
+                chats::matches(&query, &[&c.title, &c.preview, name])
             })
             .collect();
         chats.sort_by_key(|c| std::cmp::Reverse(c.updated));

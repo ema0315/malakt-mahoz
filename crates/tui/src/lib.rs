@@ -8,6 +8,7 @@ mod draw;
 mod editor;
 pub mod errand;
 mod head;
+mod history;
 mod link;
 mod model;
 mod seat;
