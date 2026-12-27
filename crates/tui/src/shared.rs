@@ -19,9 +19,12 @@ pub const KEY: &str = "ai.key";
 pub const EFFORT: &str = "ai.effort";
 pub const COORDINATOR: &str = "ai.coordinator";
 pub const WATCH_ASK: &str = "AiWatchInstruction";
+pub const AUTO_UPDATE: &str = "update.auto";
+const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 33] = [
+const IN_A_TERMINAL: [&str; 40] = [
     LANGUAGE,
+    "AutoUpdate",
     "TaskStatus",
     "TaskPriority",
     "TaskAssignee",
@@ -46,6 +49,12 @@ const IN_A_TERMINAL: [&str; 33] = [
     "AlertTimed",
     "AlertDate",
     "AlertHour",
+    "DoneOn",
+    "DoneWhen",
+    "DoneRoles",
+    "DonePeople",
+    "DoneWorkspaces",
+    "LockedNotices",
     "AutoLock",
     "PaneKeys",
     manage::SKILLS,
@@ -92,6 +101,7 @@ fn entry(row: &Value) -> Setting {
         "AiServer" => LOCAL_URL,
         "PaneKeys" => PANE_KEYS,
         "AutoLock" => AUTO_LOCK,
+        "AutoUpdate" => AUTO_UPDATE,
         "AiKey" => KEY,
         "AiEffort" => EFFORT,
         "AiCoordinator" => COORDINATOR,
@@ -102,13 +112,24 @@ fn entry(row: &Value) -> Setting {
     let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK].contains(&key) || ai_rows::owns(key);
     let mut choices: Vec<(String, String)> = list(&row["choices"])
         .iter()
-        .map(|c| (text(&c["id"]), text(&c["name"])))
+        .map(|c| {
+            let name = c["tip"]
+                .as_str()
+                .map_or_else(|| text(&c["name"]), str::to_owned);
+            (text(&c["id"]), name)
+        })
         .collect();
     let switches = ["switch", "watch", "catch_os"];
     if switches.iter().any(|look| row["look"] == *look) {
         choices = vec![
             ("false".into(), say!("オフ").into()),
             ("true".into(), say!("オン").into()),
+        ];
+    }
+    if key == AUTO_UPDATE {
+        choices = vec![
+            (String::new(), say!("オン").into()),
+            (UPDATE_OFF.into(), say!("オフ").into()),
         ];
     }
     Setting {
@@ -259,6 +280,9 @@ pub fn entries(
                 found.value = "▸".into();
                 found.choices = Vec::new();
             }
+            if id == "AutoUpdate" {
+                found.value = store.setting(AUTO_UPDATE)?.unwrap_or_default();
+            }
             if seen["multi"] == true {
                 all.extend(each_of(found));
                 continue;
@@ -302,7 +326,7 @@ mod tests {
             .skip(4)
             .map(|e| e.key.as_str())
             .filter(|key| {
-                let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK];
+                let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK, AUTO_UPDATE];
                 !key.contains('.') || own.contains(key) || ai_rows::owns(key)
             })
             .collect();
@@ -310,6 +334,7 @@ mod tests {
             keys,
             [
                 LANGUAGE,
+                AUTO_UPDATE,
                 "TaskStatus",
                 "TaskPriority",
                 "TaskAssignee",
@@ -339,7 +364,13 @@ mod tests {
                 "AlertTimed",
                 "AlertDate",
                 "AlertHour",
+                "DoneOn",
+                "DoneWhen",
+                "DoneRoles",
+                "DonePeople",
+                "DoneWorkspaces",
                 manage::PEOPLE,
+                "LockedNotices",
                 AUTO_LOCK,
                 PANE_KEYS
             ]
@@ -351,6 +382,7 @@ mod tests {
                 "ターミナル版",
                 "AI",
                 "アプリと共通\n言語・Language",
+                "一般",
                 "タスク",
                 "AI",
                 "通知",
@@ -359,6 +391,18 @@ mod tests {
                 "キー操作"
             ]
         );
+    }
+
+    #[test]
+    fn the_notices_of_others_and_of_the_lock_are_kept_for_the_app() {
+        let mut s = Store::open_in_memory().unwrap();
+        for key in ["DoneOn", "LockedNotices"] {
+            let row = named(&mut s, key);
+            change(&mut s, row.field.as_deref().unwrap(), row.next().unwrap()).unwrap();
+        }
+        assert!(!s.done_notices().unwrap().enabled);
+        let kept = malakt_core::lock::locked_notices(&s).unwrap();
+        assert_ne!(kept, Default::default());
     }
 
     #[test]
