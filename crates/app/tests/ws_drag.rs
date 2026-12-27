@@ -285,7 +285,7 @@ fn a_workspace_moved_into_another_shows_its_tasks_there_and_undo_brings_them_bac
     cx.update(|cx| view.update(cx, |v, cx| v.toggle_list_folder(&moved, cx)));
     frame(cx, window);
     assert_eq!(folder(cx), (1, true));
-    assert_eq!(shown(cx), [task.clone()]);
+    assert_eq!(shown(cx), std::slice::from_ref(&task));
 
     let from = row(cx, window, &view, "れたか").center();
     let to = at(row(cx, window, &view, "のは時"), 0.1);

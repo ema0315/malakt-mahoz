@@ -18,6 +18,8 @@ import android.view.View
 import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -255,13 +257,27 @@ abstract class Screens {
     }
 
     private fun bringTheMiddleIn(node: SemanticsNodeInteraction) {
-        if (runCatching { node.assertIsDisplayed() }.isFailure) {
-            node.performScrollTo()
-            return
+        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        else if (!node.fetchSemanticsNode().let { it.boundsInWindow.contains(middleOf(it)) }) runCatching { node.performScrollTo() }
+        uncover(node)
+    }
+
+    private fun middleOf(spot: SemanticsNode) = spot.positionInWindow + Offset(spot.size.width / 2f, spot.size.height / 2f)
+
+    private fun uncover(node: SemanticsNodeInteraction) {
+        ui.waitForIdle()
+        val own = node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.TestTag)
+        fun covering(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull { it.boundsInWindow.contains(middleOf(node.fetchSemanticsNode())) }
+        if (own !in setOf("undo", "toast") && covering("toast") != null) {
+            ui.onNodeWithTag("toast").performTouchInput { click(centerLeft + Offset(1f, 0f)) }
+            ui.waitForIdle()
         }
-        val spot = node.fetchSemanticsNode()
-        val middle = spot.positionInWindow + Offset(spot.size.width / 2f, spot.size.height / 2f)
-        if (!spot.boundsInWindow.contains(middle)) runCatching { node.performScrollTo() }
+        if (own == "fab" || m.layers.stack.isNotEmpty()) return
+        val above = covering("fab") ?: return
+        val more = middleOf(node.fetchSemanticsNode()).y - above.boundsInWindow.top + above.size.height
+        node.onAncestors().filter(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, more) }
+        ui.waitForIdle()
     }
 
     protected var typed = false

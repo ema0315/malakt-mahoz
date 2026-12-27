@@ -608,7 +608,10 @@ fn a_search_and_status_filter_keep_their_rows_while_a_task_is_edited_and_after_r
         json!({"act":"status","id":second,"status":"completed"}),
     );
     let done = json!({"scope":space,"status":"completed","q":"名前"});
-    assert_eq!(listed(&mut phone, done.clone()), [second.clone()]);
+    assert_eq!(
+        listed(&mut phone, done.clone()),
+        std::slice::from_ref(&second)
+    );
 
     act(
         &mut phone,
@@ -1009,7 +1012,10 @@ fn a_workspace_gets_its_icon_and_default_holds_moved_tasks_and_comes_back_with_u
         ("k8ne4w", Some("star"), Some("red"))
     );
     assert_eq!(back.time_basis.map(|basis| basis.code()), basis);
-    assert_eq!(listed(&mut phone, json!({"scope":trip})), [stay.clone()]);
+    assert_eq!(
+        listed(&mut phone, json!({"scope":trip})),
+        std::slice::from_ref(&stay)
+    );
     assert_eq!(row_of(&path, &stay)[1], "どこで生れたか");
 }
 
@@ -1242,7 +1248,7 @@ fn a_parent_with_three_subtasks_is_reordered_completed_and_one_leaves_it_found_b
     assert_eq!(order(&mut phone), [third.clone(), first.clone()]);
     assert_eq!(
         listed(&mut phone, json!({"scope":space,"q":"r6xe1u"})),
-        [second.clone()]
+        std::slice::from_ref(&second)
     );
     let all = listed(&mut phone, json!({"scope":space}));
     assert!(all.contains(&parent) && all.contains(&second));
