@@ -20,6 +20,7 @@ struct Shown {
 pub struct Meters {
     chats: HashMap<String, Shown>,
     asked: HashMap<u64, String>,
+    open: bool,
 }
 
 impl Meters {
@@ -33,6 +34,12 @@ impl Meters {
             shown.due = None;
         }
         !busy && (changed || due)
+    }
+
+    pub fn follow(&mut self, open: bool) {
+        if std::mem::replace(&mut self.open, open) != open {
+            self.chats.values_mut().for_each(|shown| shown.of.clear());
+        }
     }
 
     pub fn asked(&mut self, id: u64, chat: &str) {
@@ -128,6 +135,18 @@ mod tests {
         meters.asked(7, "c4");
         meters.app_gone();
         assert!(!meters.told(&json!({"id": 7, "error": "q7xk"}), now));
+    }
+
+    #[test]
+    fn usage_is_read_again_when_the_app_opens_or_closes() {
+        let (mut meters, now) = (Meters::default(), Instant::now());
+        assert!(meters.wants("c4", &seat("k3"), false, now));
+        for open in [true, false] {
+            meters.follow(open);
+            assert!(meters.wants("c4", &seat("k3"), false, now));
+            meters.follow(open);
+            assert!(!meters.wants("c4", &seat("k3"), false, now));
+        }
     }
 
     #[test]
