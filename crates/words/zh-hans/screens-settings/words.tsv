@@ -98,3 +98,6 @@ MCP HTTP ポート URL 自動 固定 Streamable HTTP Claude Code	MCP HTTP 端口
 {name}・{rule}	{name}・{rule}
 設定 並び 段組 レイアウト	设置 排列 分栏 布局
 説明を表示	显示说明
+発言の時間	消息时间
+会話の発言に乗せたとき	指向消息时
+発言 時間 相対 絶対	消息 时间 相对 绝对

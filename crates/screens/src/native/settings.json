@@ -28,6 +28,7 @@
       {"id": "ButtonSize", "name": "ボタンの大きさ", "look": "buttons", "words": "ボタン アイコン 大きさ 拡大 縮小"},
       {"id": "Density", "name": "密度", "look": "chips", "folds": true, "note": "一覧の行の間隔"},
       {"id": "Feel", "name": "ホバー", "look": "chips", "folds": true, "note": "乗せたとき・押したときの見え方"},
+      {"id": "ChatTime", "name": "発言の時間", "look": "chips", "folds": true, "words": "発言 時間 相対 絶対", "note": "会話の発言に乗せたとき"},
       {"id": "Cards", "name": "カードで表示", "look": "switch", "words": "カード", "note": "タスクの一覧"},
       {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"},
       {"id": "SettingsArrange", "name": "設定の並べ方", "look": "chips", "words": "設定 並び 段組 レイアウト"}

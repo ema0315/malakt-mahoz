@@ -3885,7 +3885,7 @@ impl MainView {
         }
         cx.defer_in(window, move |this, window, cx| {
             if let Some(pane) = this.ai_pane.clone() {
-                pane.update(cx, |pane, cx| pane.start_typing(&text, window, cx));
+                pane.update(cx, |pane, cx| pane.start_typing(text, window, cx));
             }
         });
     }

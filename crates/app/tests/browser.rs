@@ -5825,6 +5825,8 @@ fn say_two(
         if !a.update(|cx| ai::shared(cx).read(cx).busy) {
             break;
         }
+        a.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     ui(a, window, |_, _| {});

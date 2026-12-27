@@ -98,3 +98,6 @@ MCP HTTP ポート URL 自動 固定 Streamable HTTP Claude Code	MCP HTTP port U
 {name}・{rule}	{name}, {rule}
 設定 並び 段組 レイアウト	settings order columns layout
 説明を表示	Show descriptions
+発言の時間	Message time
+会話の発言に乗せたとき	When pointing at a message
+発言 時間 相対 絶対	messages time relative absolute

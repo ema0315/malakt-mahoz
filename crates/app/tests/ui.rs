@@ -2625,6 +2625,16 @@ fn page_nav(page: malakt_mahoz::state::SettingsPage) -> (&'static str, usize) {
     )
 }
 
+fn section_page(section: malakt_mahoz::state::CustomizeSection) -> (&'static str, usize) {
+    (
+        "settings-page",
+        malakt_mahoz::state::SettingsPage::ALL
+            .iter()
+            .position(|p| *p == section.page())
+            .unwrap(),
+    )
+}
+
 fn section_nav(section: malakt_mahoz::state::CustomizeSection) -> (&'static str, usize) {
     (
         "customize-nav",
@@ -3461,6 +3471,7 @@ fn settings_details_stay_folded_until_opened(cx: &mut TestAppContext) {
         })
     });
     click(cx, window, "open-settings");
+    click(cx, window, section_page(Section::Look));
     click(cx, window, section_nav(Section::Look));
     let more = ("settings-more", Section::Look.index());
     ui(cx, window, |window, _| {
@@ -3483,6 +3494,7 @@ fn settings_lists_open_over_the_settings_and_close_one_at_a_time(cx: &mut TestAp
         })
     });
     click(cx, window, "open-settings");
+    click(cx, window, section_page(Section::AiBots));
     click(cx, window, section_nav(Section::AiBots));
     let bots = ("settings-list", 0usize);
     ui(cx, window, |window, _| {
@@ -4908,6 +4920,11 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     );
     assert_eq!(saved(cx, "scene"), None);
 
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
+        })
+    });
     click(cx, window, ("own-preset-delete", 0usize));
     assert_eq!(saved(cx, "presets"), None);
     assert!(cx.update(|cx| view.read(cx).own_presets.is_empty()));
@@ -8510,11 +8527,13 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     })
     .unwrap();
     let outside = spot(cx, "dialog", false);
+    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
     press(cx, outside, outside);
     cx.update(|cx| {
         assert!(matches!(view.read(cx).modal, Modal::Status(..)));
         assert!(view.read(cx).dialog_refused.is_some());
     });
+    cx.update(|cx| view.update(cx, |v, _| v.motion = false));
     assert_eq!(comment(cx), "間というも");
     click(cx, window, "modal-cancel");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));

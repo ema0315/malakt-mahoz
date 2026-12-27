@@ -1136,19 +1136,26 @@ fn reveal_page(cx: &mut TestAppContext, world: &World, id: &ElementId) {
     if name.as_ref() != "settings-page" || *ix == 0 {
         return;
     }
-    cx.update_window(world.window, |_, window, cx| {
-        window.render_frame(cx);
-        let above = ElementId::NamedInteger(name.clone(), *ix - 1);
-        if window.try_find(above.clone()).is_some_and(|e| e.visible()) {
-            window.scroll(
-                above,
-                gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(-48.))),
-                cx,
-            );
+    for _ in 0..60 {
+        let shown = cx
+            .update_window(world.window, |_, window, cx| {
+                window.render_frame(cx);
+                let shown = window.try_find(id.clone()).is_some_and(|e| e.visible());
+                if !shown {
+                    window.scroll(
+                        "customize-nav-list",
+                        gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(-48.))),
+                        cx,
+                    );
+                }
+                shown
+            })
+            .unwrap();
+        frame(cx, world);
+        if shown {
+            break;
         }
-    })
-    .unwrap();
-    frame(cx, world);
+    }
 }
 
 #[gpui_kit::test]

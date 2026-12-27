@@ -44,7 +44,7 @@ const WRITES: [&str; 21] = [
     "set_plugin_setting",
 ];
 
-const LOOKS: [(&str, &str); 14] = [
+const LOOKS: [(&str, &str); 15] = [
     ("mode", "theme"),
     ("scene", "Scene"),
     ("clear", "Clear"),
@@ -55,6 +55,7 @@ const LOOKS: [(&str, &str); 14] = [
     ("text_size", "TextZoom"),
     ("feel", "Feel"),
     ("due_format", "DueFormat"),
+    ("chat_time", "ChatTime"),
     ("accent", "Accent"),
     ("light_background", "Light"),
     ("dark_background", "Dark"),
@@ -463,7 +464,8 @@ mod tests {
         now.as_object_mut().unwrap().remove("themes");
         let stock = json!({"mode":"system","scene":"none","clear":settings::CLEAR.standard,
             "blur":settings::BLUR.standard,"cards":false,"floating":false,"density":"standard",
-            "text_size":100,"feel":"standard","due_format":"date","accent":null,
+            "text_size":100,"feel":"standard","due_format":"date","chat_time":"relative",
+            "accent":null,
             "light_background":null,"dark_background":null,"app_name":null,"show_app_name":true});
         assert_eq!(now, stock);
         let look = json!({"scene":"sky","clear":30,"blur":40,"cards":true,"text_size":125,

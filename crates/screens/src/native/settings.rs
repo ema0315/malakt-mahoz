@@ -103,6 +103,14 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
             .map(|d| option(d.key(), d.label()))
             .collect(),
     );
+    f.choice(
+        "ChatTime",
+        view::ChatTime::from_key(s.setting(settings::CHAT_TIME)?.as_deref()).key(),
+        view::ChatTime::ALL
+            .iter()
+            .map(|c| option(c.key(), c.label()))
+            .collect(),
+    );
     let notices = s.done_notices()?;
     f.flag("DoneOn", notices.enabled);
     f.choice(
@@ -228,6 +236,12 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         s.set_setting(
             settings::DUE_FORMAT,
             (v["DueFormat"] == "relative").then_some("relative"),
+        )?;
+    }
+    if changed("ChatTime") {
+        s.set_setting(
+            settings::CHAT_TIME,
+            (v["ChatTime"] == "absolute").then_some("absolute"),
         )?;
     }
     if changed("TaskRemember") {
