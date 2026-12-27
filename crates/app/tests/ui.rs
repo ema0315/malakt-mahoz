@@ -3439,6 +3439,35 @@ fn settings_details_stay_folded_until_opened(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).unfolded.is_empty()));
 }
 
+#[gpui_kit::test]
+fn settings_lists_open_over_the_settings_and_close_one_at_a_time(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(malakt_core::prefs::Arrange::Rows, cx)
+        })
+    });
+    click(cx, window, "open-settings");
+    click(cx, window, section_nav(Section::AiBots));
+    let bots = ("settings-list", 0usize);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-bots").is_none());
+    });
+    click(cx, window, bots);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-bots").visible());
+    });
+    press(cx, window, "escape");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-bots").is_none());
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    press(cx, window, "escape");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+}
+
 fn let_dialogs_settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..12 {
         cx.executor()

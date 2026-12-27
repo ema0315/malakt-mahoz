@@ -259,3 +259,5 @@ URL から追加	URL에서 추가
 段組	단 구성
 settings_layout は columns / stacked / fold のどれかです: {code}	settings_layout은 columns / stacked / fold 중 하나입니다: {code}
 詳細を畳む	상세 접기
+一覧を1行	목록 한 줄
+{n} 件	{n}개
