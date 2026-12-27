@@ -39,6 +39,10 @@ impl Meters {
         self.asked.insert(id, chat.to_owned());
     }
 
+    pub fn app_gone(&mut self) {
+        self.asked.clear();
+    }
+
     pub fn told(&mut self, told: &Value, now: Instant) -> bool {
         let id = told["id"].as_u64();
         let Some(chat) = id.and_then(|id| self.asked.remove(&id)) else {
@@ -116,6 +120,14 @@ mod tests {
         let at = |secs| now + Duration::from_secs(secs);
         assert!(!meters.wants("c4", &seat("k3"), false, at(1)));
         assert!(meters.wants("c4", &seat("k3"), false, at(2)));
+    }
+
+    #[test]
+    fn a_question_left_by_a_closed_app_does_not_take_a_later_answer() {
+        let (mut meters, now) = (Meters::default(), Instant::now());
+        meters.asked(7, "c4");
+        meters.app_gone();
+        assert!(!meters.told(&json!({"id": 7, "error": "q7xk"}), now));
     }
 
     #[test]
