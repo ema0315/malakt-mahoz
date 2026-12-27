@@ -88,7 +88,7 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     sent.push(ToolDef {
         name: READ_TOOLS.into(),
         description: format!(
-            "Read definitions once per chat before calling these tools via {USE_TOOL}. Request only the names you need.\n{}",
+            "Read definitions once per chat before calling these tools via {USE_TOOL}. Request only the names you need, all of them in one call: every extra round resends the conversation.\n{}",
             index(&rest)
         )
         .into(),

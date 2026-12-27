@@ -45,6 +45,7 @@ use crate::errand::{Errands, Told};
 use crate::filter::{self, Filtering};
 use crate::head::{self, Head};
 use crate::history::History;
+use crate::landing::Landing;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
 use crate::manage::{self, Manage, Page};
 use crate::meter::{self, Meters};
@@ -102,6 +103,7 @@ pub enum Go {
     NewShell,
     NewWorkspace,
     NewBot,
+    Home,
     Notices,
     Pages,
     Chat(String),
@@ -488,6 +490,7 @@ pub enum Pane {
     },
     Shell(u32),
     Notices(Option<String>),
+    Home(Landing),
     Pages(Option<String>),
     Settings {
         at: usize,
@@ -763,8 +766,10 @@ impl App {
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
         for pane in self.panes.values_mut() {
-            if let Pane::Tasks(list) = pane {
-                list.read(&self.store, me.as_deref())?;
+            match pane {
+                Pane::Tasks(list) => list.read(&self.store, me.as_deref())?,
+                Pane::Home(home) => home.read(&self.store, me.as_deref())?,
+                _ => {}
             }
         }
         for chat in self.chats.values_mut() {
@@ -925,6 +930,7 @@ impl App {
 
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
+            (String::new(), say!("ホーム").to_owned(), Go::Home),
             (String::new(), say!("通知").to_owned(), Go::Notices),
             (
                 String::new(),
@@ -1260,6 +1266,7 @@ impl App {
             Go::Outside(url) => return self.open_link(url),
             Go::Notices => self.open_notices(),
             Go::Pages => Pane::Pages(None),
+            Go::Home => Pane::Home(Landing::default()),
             Go::Chat(chat) => Pane::bot(chat),
             Go::Task(id) => match self.store.task(&id) {
                 Ok(task) => {
@@ -1402,6 +1409,7 @@ impl App {
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
                     Some(Pane::Notices(_)) => Some(Go::Notices),
                     Some(Pane::Pages(_)) => Some(Go::Pages),
+                    Some(Pane::Home(_)) => Some(Go::Home),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
                     Some(Pane::Bot { chat, .. }) => {
                         self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
@@ -2117,6 +2125,7 @@ impl App {
             },
             Pane::Notices(held) => next = self.key_notices(held, key),
             Pane::Pages(held) => self.key_pages(held, key),
+            Pane::Home(home) => next = self.key_home(home, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -3251,6 +3260,14 @@ impl App {
                             *held = Some(self.notices[at].id.clone());
                         }
                     }
+                    Some(Pane::Home(_)) => {
+                        if let Some(id) = under {
+                            if let Some(Pane::Home(mut home)) = self.panes.remove(&id) {
+                                self.step_home(&mut home, up);
+                                self.panes.insert(id, Pane::Home(home));
+                            }
+                        }
+                    }
                     Some(Pane::Pages(held)) => {
                         *held = pages::stepped(&self.pages, held.as_deref(), up);
                     }
@@ -3292,6 +3309,10 @@ impl App {
             Some(Pane::Pick { query, .. }) => self.picks(&query.text()),
             _ => Vec::new(),
         };
+        let landed = match self.panes.get(&id) {
+            Some(Pane::Home(home)) => self.home_rows(home).into_iter().nth(ix),
+            _ => None,
+        };
         let enter = match self.panes.get_mut(&id) {
             Some(Pane::Pick { cursor, .. }) => {
                 cursor.choose(ix, &picks);
@@ -3331,6 +3352,10 @@ impl App {
             }
             Some(Pane::Pages(held)) => {
                 *held = self.pages.get(ix).map(|one| one.id.clone());
+                true
+            }
+            Some(Pane::Home(home)) => {
+                home.held = landed.map(|(id, _)| id);
                 true
             }
             Some(Pane::Notices(held)) => {
