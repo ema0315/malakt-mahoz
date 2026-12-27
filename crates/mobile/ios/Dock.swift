@@ -492,7 +492,7 @@ private struct DockPill: ViewModifier {
 }
 
 struct Dock: View {
-    static var height: CGFloat { (40 + 22 * Look.dock).rounded() }
+    static let height: CGFloat = 62
 
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window

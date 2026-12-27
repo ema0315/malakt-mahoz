@@ -951,7 +951,7 @@ private struct History: View {
         let lifts = spot.lifts
         edge.lifts = lifts
         edge.due = Date(timeIntervalSinceNow: 0.3)
-        if smooth && !(over && fits) { spot.glide() }
+        if smooth && !fits { spot.glide() }
         DispatchQueue.main.async { if spot.lifts == lifts { settle(reader, smooth) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { if spot.lifts == lifts { settle(reader, smooth) } }
         settleAgain(reader, smooth, lifts, spot.touches, [0.3, 0.4, 0.5, 0.8])
@@ -967,7 +967,7 @@ private struct History: View {
     }
 
     private func settle(_ reader: ScrollViewProxy, _ smooth: Bool) {
-        edge.whole = over && fits
+        edge.whole = fits
         spot.pin(!edge.whole)
         if edge.whole { spot.recheck() } else if !smooth || !spot.glide() { bottom(reader) }
     }
