@@ -13,7 +13,7 @@ crates/app/src/state.rs	\n一覧は未完了のタブです。
 crates/app/src/state.rs	\n一覧は完了のタブです。
 crates/app/src/state.rs	\n一覧は担当外のタブです（ほかの人だけが担当しているか、自分の分は完了にした未完了のタスク）。
 crates/app/src/state.rs	検索の言葉は「{}」です。
-crates/app/src/state.rs	\n一覧に出ているタスク（{} 件）:\n
+crates/app/src/state.rs	\n{head}（{} 件）:\n
 crates/app/src/state.rs	\nチェックを付けて選んでいるタスクの ID: {}\n
 crates/app/src/state.rs	\n詳細を開いているタスクは「{}」（ID: {}、{}）です。「これ」「このタスク」は、このタスクのことです。\n
 crates/app/src/state.rs	説明: {}\n

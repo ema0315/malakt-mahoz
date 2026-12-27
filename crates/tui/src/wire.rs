@@ -354,9 +354,11 @@ fn pasted(inputs: Vec<Event>) -> Vec<Event> {
 
 pub fn attach(db: &Path) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
-    let (mut stream, door) = match connect(db) {
+    let found = connect(db);
+    let (mut stream, door) = match found {
         Some(found) if same_as_this(&found.1) => found,
-        Some(_) => {
+        Some(old) => {
+            drop(old);
             if !quiet(db) && !agreed(say!("前のバージョンのシェルと bot がバックグラウンドで動いています。終了して新しいバージョンを開きますか？"))? {
                 return Ok(());
             }

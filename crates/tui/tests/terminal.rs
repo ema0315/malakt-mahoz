@@ -800,11 +800,15 @@ fn long_names_are_cut_inside_the_menu() {
     store.create_workspace(Some(&top), &"a".repeat(30)).unwrap();
     store.create_ai_bot(&"v".repeat(40), "").unwrap();
     let terminal = desk.open();
-    let (space, bot) = (format!("{}…", "a".repeat(17)), "v".repeat(17));
+    let (space, bot) = (
+        format!("{}…", "a".repeat(15)),
+        format!("{}…", "v".repeat(16)),
+    );
     wait(&terminal, "名前が出る", |s| {
         s.contains(&space) && s.contains(&bot)
     });
-    assert!(!screen(&terminal).contains(&"a".repeat(18)));
+    assert!(!screen(&terminal).contains(&"a".repeat(16)));
+    assert!(!screen(&terminal).contains(&"v".repeat(17)));
     let (x, y) = place(&terminal, &bot);
     assert_eq!(x, 9);
     let shot = terminal.snapshot();

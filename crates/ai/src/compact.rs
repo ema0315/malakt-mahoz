@@ -17,6 +17,7 @@ mod used;
 pub use topic::MARK as TOPIC_MARK;
 
 pub use terminal::clip_terminal_output;
+pub use used::without_done_tools;
 
 pub const FALLBACK_WINDOW: u64 = 200_000;
 
@@ -41,9 +42,9 @@ const SINGLE_TOPICS: usize = 10;
 
 const ROOM_PERCENT: u64 = 80;
 
-const AIM_TOKENS: u64 = 30_000;
+const AIM_TOKENS: u64 = 10_000;
 
-const AIM_STEP: u64 = 8_192;
+const AIM_STEP: u64 = 1_024;
 
 const MAX_ATTEMPTS: usize = 4;
 
@@ -95,7 +96,7 @@ pub fn room(window: u64, fixed: u64) -> u64 {
 
 pub fn aimed_room(window: u64, fixed: u64, turns: &[Turn]) -> u64 {
     let turns = used::without_old_results(turns);
-    let current = turns_tokens(&turns[squeeze_point(&turns)..]);
+    let current = turns_tokens(&turns[last_exchange(&turns)..]);
     let needed = (current + current / 8).next_multiple_of(AIM_STEP);
     AIM_TOKENS
         .saturating_sub(fixed)
@@ -454,7 +455,7 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
         .copied()
         .find(|&m| total - cum[m] <= recent)
         .unwrap_or(last);
-    let current = squeeze_point(turns);
+    let current = last_exchange(turns);
     let keep = match total - cum[current] + room / 10 <= room {
         true => keep.min(current),
         false => keep,
@@ -467,9 +468,14 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
     let tail = total - cum[keep];
     let summary_room = (room / 10).max(1);
     let skills_room = room / 4;
+    let written = tokens_of(&digest(&turns[..keep], summary_room, 0, false));
     let fits = |from: usize| {
         let skills = || tokens_of(&kept_skills(&turns[..from], skills_room));
-        let summary = if from > 0 { summary_room + skills() } else { 0 };
+        let summary = if from > 0 {
+            written.max(summary_room) + skills()
+        } else {
+            0
+        };
         elided_cum[keep] - elided_cum[from] + tail + summary <= room
     };
     let from = std::iter::once(0)
@@ -502,6 +508,10 @@ pub fn squeeze_point(turns: &[Turn]) -> usize {
         .unwrap_or(0)
 }
 
+fn last_exchange(turns: &[Turn]) -> usize {
+    squeeze_point(&turns[..squeeze_point(turns)])
+}
+
 pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
     turns.iter().rev().find_map(|turn| {
         let Turn::User(text) = turn else { return None };
@@ -514,6 +524,8 @@ pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>>
     let reports = used::without_work_logs(turns);
     let packed = table::packed_results(&reports);
     let old = used::without_old_results(&packed);
+    #[cfg(feature = "desktop")]
+    let room = room.saturating_sub(guide_tokens(turns));
     let mut sent = match shortened(&old, room, squeezed) {
         Some(sent) => sent,
         None => old.to_vec(),
@@ -555,6 +567,14 @@ fn used_tools(turns: &[Turn]) -> Vec<String> {
 }
 
 #[cfg(feature = "desktop")]
+fn guide_tokens(turns: &[Turn]) -> u64 {
+    let used = used_tools(turns);
+    let used: Vec<&str> = used.iter().map(String::as_str).collect();
+    let guides = crate::tools::guides_for(&used).into_iter();
+    guides.map(|(_, guide)| tokens_of(&guide)).sum()
+}
+
+#[cfg(feature = "desktop")]
 fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
     let used = used_tools(turns);
     let used: Vec<&str> = used.iter().map(String::as_str).collect();
@@ -579,17 +599,19 @@ fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
         _ => None,
     });
     match first {
-        Some(text) => {
-            let at = text.find(crate::tools::NOTE_HEAD).unwrap_or(text.len());
+        Some(text) if text.starts_with(SUMMARY_HEAD) => {
+            let head = SUMMARY_HEAD.len();
+            let at = text[head..].find("\n\n").map_or(text.len(), |at| head + at);
             text.insert_str(at, &format!("\n\n{lost}"));
         }
+        Some(text) => text.insert_str(0, &format!("{lost}\n\n")),
         None => sent.insert(0, Turn::User(lost)),
     }
 }
 
 fn shortened(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let squeezed = squeezed.min(turns.len());
-    if let Some(view) = topic::view(turns, squeezed, (room / 10).max(1), room / 4) {
+    if let Some(view) = topic::view(turns, squeezed, room) {
         let mut view = Cow::Owned(view);
         terminal::shorten(&mut view);
         if turns_tokens(&view) <= room {
@@ -977,12 +999,13 @@ mod tests {
     }
 
     #[test]
-    fn a_long_chat_on_a_large_model_is_sent_within_about_thirty_thousand_tokens() {
-        let turns = talk(400);
-        let fixed = 12_000;
+    fn a_long_chat_on_a_large_model_is_sent_within_about_ten_thousand_tokens() {
+        let mut turns = talk(400);
+        turns.push(Turn::User("k3vn8rtc".into()));
+        let fixed = 6_000;
         let room = aimed_room(1_000_000, fixed, &turns);
         assert_eq!(room, AIM_TOKENS - fixed);
-        let sent = fit(&turns, room).unwrap();
+        let sent = fit_from(&turns, room, 0).unwrap();
         assert!(fixed + turns_tokens(&sent) <= AIM_TOKENS);
     }
 
@@ -993,14 +1016,17 @@ mod tests {
         turns.push(Turn::User(long(8_000)));
         let room = aimed_room(1_000_000, 12_000, &turns);
         assert!(room > turns_tokens(&turns[asked..]));
-        let sent = fit(&turns, room).unwrap();
+        let sent = fit_from(&turns, room, 0).unwrap();
         assert!(sent.ends_with(&turns[asked..]));
+        assert!(sent
+            .iter()
+            .any(|t| matches!(t, Turn::Assistant { text, .. } if text == "名前はまだ無い。39")));
     }
 
     #[test]
     fn a_small_model_keeps_the_room_of_its_window() {
         let turns = talk(2);
-        assert_eq!(aimed_room(32_768, 1_000, &turns), room(32_768, 1_000));
+        assert_eq!(aimed_room(8_192, 1_000, &turns), room(8_192, 1_000));
     }
 
     #[test]

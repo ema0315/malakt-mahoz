@@ -115,6 +115,94 @@ pub(super) fn without_old_results(turns: &[Turn]) -> Cow<'_, [Turn]> {
     out
 }
 
+const KEPT_CALLS: [&str; 2] = ["react_to_message", "ask_choice"];
+
+pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
+    let mut out: Vec<Turn> = Vec::with_capacity(turns.len());
+    let mut from = 0;
+    let current = request_start(turns);
+    for ix in 1..=current {
+        if ix < current && !matches!(turns[ix], Turn::User(_) | Turn::Files(_)) {
+            continue;
+        }
+        let goes_on = matches!(&turns[ix], Turn::User(text) if text == CONTINUE);
+        if ix < current && (goes_on || !(starts_message(turns, ix) && answered(turns, ix))) {
+            continue;
+        }
+        out.extend(said_only(&turns[from..ix]));
+        from = ix;
+    }
+    out.extend_from_slice(&turns[from..]);
+    #[cfg(feature = "desktop")]
+    without_guides(&mut out);
+    out
+}
+
+#[cfg(feature = "desktop")]
+fn without_guides(turns: &mut [Turn]) {
+    let every = ["terminal", "ask_bot", "create_artifact"];
+    let guides = crate::tools::guides_for(&every);
+    for turn in turns {
+        let Turn::User(text) = turn else { continue };
+        for (_, guide) in &guides {
+            if text.contains(guide.as_str()) {
+                *text = text.replace(&format!("\n\n{guide}"), "");
+            }
+        }
+    }
+}
+
+fn said_only(request: &[Turn]) -> Vec<Turn> {
+    let replied = matches!(
+        request.last(),
+        Some(Turn::Assistant { text, calls, .. }) if calls.is_empty() && !text.trim().is_empty()
+    );
+    if !replied {
+        return request.to_vec();
+    }
+    let mut dropped = Vec::new();
+    let mut out: Vec<Turn> = Vec::new();
+    for turn in request {
+        match turn {
+            Turn::Assistant { text, calls, .. } => {
+                let (kept, gone): (Vec<_>, Vec<_>) = calls.iter().cloned().partition(|call| {
+                    KEPT_CALLS.contains(&call.name.as_str())
+                        || request.iter().any(|result| {
+                            matches!(result, Turn::Tool { id, .. } if *id == call.id)
+                                && !skills_of(result).is_empty()
+                        })
+                });
+                dropped.extend(gone.into_iter().map(|call| call.id));
+                match out.last_mut() {
+                    Some(Turn::Assistant {
+                        text: before,
+                        calls: earlier,
+                        raw,
+                    }) if earlier.is_empty() => {
+                        *before = [before.as_str(), text.as_str()]
+                            .into_iter()
+                            .filter(|t| !t.trim().is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n\n");
+                        *earlier = kept;
+                        *raw = None;
+                    }
+                    _ if kept.is_empty() && text.trim().is_empty() => {}
+                    _ if kept.len() == calls.len() => out.push(turn.clone()),
+                    _ => out.push(Turn::Assistant {
+                        text: text.clone(),
+                        calls: kept,
+                        raw: None,
+                    }),
+                }
+            }
+            Turn::Tool { id, .. } if dropped.contains(id) => {}
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
 fn blocks(note: &str) -> Vec<String> {
     let mut blocks: Vec<String> = Vec::new();
     for line in note.lines() {
@@ -220,6 +308,41 @@ mod tests {
             Turn::Tool { output, .. } => output,
             _ => panic!("{turn:?}"),
         }
+    }
+
+    #[test]
+    fn an_answered_request_keeps_only_what_was_said() {
+        let asked = |text: &str| Turn::User(text.into());
+        let result = |id: &str| Turn::Tool {
+            id: id.into(),
+            name: "list_tasks".into(),
+            output: "q7xk2mvp".into(),
+            is_error: false,
+        };
+        let turns = vec![
+            asked("zr4n8wdc"),
+            said("h5tq9bsm", &["c1"]),
+            result("c1"),
+            said("y3fj6ukd", &[]),
+            asked("w8cn3rya"),
+            said("", &["c2"]),
+            result("c2"),
+        ];
+        assert_eq!(
+            without_done_tools(&turns),
+            [
+                asked("zr4n8wdc"),
+                Turn::Assistant {
+                    text: "h5tq9bsm\n\ny3fj6ukd".into(),
+                    calls: Vec::new(),
+                    raw: None,
+                },
+                asked("w8cn3rya"),
+                said("", &["c2"]),
+                result("c2"),
+            ]
+        );
+        assert_eq!(without_done_tools(&turns[..3]), turns[..3]);
     }
 
     #[test]

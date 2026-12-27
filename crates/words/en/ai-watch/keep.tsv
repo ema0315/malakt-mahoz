@@ -11,7 +11,6 @@ crates/ai/src/compact.rs	添えたファイル: {}
 crates/ai/src/compact.rs	（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）
 crates/ai/src/compact.rs	（アプリから: 指示が長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）
 crates/ai/src/compact.rs	（前に添えたファイル: {}。中身は省きました）
-crates/ai/src/compact.rs	（古いツールの結果なので省きました。元は {count} 文字です）\n{head}
 crates/ai/src/files.rs	\n[「{}」の中身]\n{}\n
 crates/ai/src/files.rs	\n（ほかに {} 件）
 crates/ai/src/files.rs	  補足: {note}\n
@@ -89,3 +88,7 @@ crates/ai/src/upkeep.rs	読み込めません
 crates/ai/src/upkeep.rs	読めな
 crates/ai/src/upkeep.rs	読めません
 crates/ai/src/compact/topic.rs	*
+crates/ai/src/compact.rs	\n\n⟦作業の記録⟧\n
+crates/ai/src/compact.rs	（古いツールの結果なので省きました。元は {count} 文字で、{POOL_TOOL} で読めます）\n{head}
+crates/ai/src/compact/used.rs	{}\n（ツールの結果は {POOL_TOOL} の n{ix} で読めます）
+crates/ai/src/compact/used.rs	（使い終わった結果なので省きました。全部（{count} 文字）は {POOL_TOOL} の n{ix} で読めます）\n{head}

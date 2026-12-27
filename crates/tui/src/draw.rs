@@ -992,7 +992,10 @@ fn tasks(
     let mut rows = Vec::new();
     let bar = match &list.typing {
         Typing::None => 0,
-        Typing::Description(_) | Typing::Reply { .. } | Typing::Edit(_) => {
+        Typing::Description(_)
+        | Typing::Instruction(_)
+        | Typing::Reply { .. }
+        | Typing::Edit(_) => {
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
@@ -1057,6 +1060,10 @@ fn tasks(
             Typing::Estimate(_) => say!("予想工数"),
             Typing::Choose(ref picking) if picking.of == Of::Percent => say!("進捗"),
             Typing::Choose(ref picking) if picking.of == Of::Repeat => say!("繰り返し"),
+            Typing::Choose(ref picking) if picking.of == Of::RepeatEvery => say!("間隔"),
+            Typing::Choose(ref picking) if picking.of == Of::RepeatDays => say!("曜日"),
+            Typing::Choose(ref picking) if picking.of == Of::RepeatTime => say!("時刻"),
+            Typing::Instruction(_) => say!("AI への指示"),
             Typing::Choose(ref picking) if picking.of == Of::Url => "URL",
             Typing::Choose(ref picking) if picking.of == Of::Parent => say!("親タスク"),
             Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
@@ -1330,6 +1337,9 @@ fn detail(
     }
     if let Some(repeat) = &related.repeat {
         lines.extend(labelled(say!("繰り返し"), repeat));
+    }
+    if let Some(instruction) = &related.instruction {
+        lines.extend(labelled(say!("AI への指示"), instruction));
     }
     for url in &task.urls {
         lines.extend(labelled("URL", url));
@@ -2080,6 +2090,7 @@ fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
                     | Typing::Start(_)
                     | Typing::Description(_)
                     | Typing::Estimate(_)
+                    | Typing::Instruction(_)
                     | Typing::Edit(_) => say!("保存"),
                     Typing::Reply { .. } => say!("送信"),
                     _ => say!("追加"),
@@ -2664,6 +2675,7 @@ mod tests {
         let related = Related {
             parent: Some("h3nd8w".into()),
             repeat: None,
+            instruction: None,
             subtasks: vec![(Status::Completed, "t4hz9w".into())],
             attached: vec!["m2kx9p".into()],
         };

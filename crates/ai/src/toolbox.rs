@@ -31,6 +31,21 @@ pub const CORE: [&str; 12] = [
     "read_context_pool",
 ];
 
+const LIGHT: [&str; 12] = [
+    DELEGATE,
+    "list_workspaces",
+    "list_tasks",
+    "get_task",
+    "create_task",
+    "update_task",
+    "add_comment",
+    "remember_for_bot",
+    "react_to_message",
+    "ask_choice",
+    "read_context_pool",
+    "compact_context",
+];
+
 const LINE_CHARS: usize = 60;
 
 pub fn gist(description: &str) -> String {
@@ -92,13 +107,32 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
         .into_iter()
         .partition(|t| CORE.contains(&t.name.as_ref()));
-    shorten_update(&mut sent);
+    brief(&mut sent);
     if rest.is_empty() {
         return sent;
     }
     let mut sent = with_the_rest(sent, &rest);
     sent.push(delegate());
     sent
+}
+
+pub fn is_talking(tools: &[ToolDef]) -> bool {
+    tools.iter().any(|t| t.name == DELEGATE) && !tools.iter().any(|t| t.name == READ_TOOLS)
+}
+
+pub fn talking(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
+    if !sent.iter().any(|t| t.name == DELEGATE) {
+        return None;
+    }
+    let light = |t: &ToolDef| LIGHT.contains(&t.name.as_ref());
+    let mut talking: Vec<ToolDef> = sent.iter().filter(|t| light(t)).cloned().collect();
+    let known = |name: &str| sent.iter().any(|t| t.name == name);
+    let more: Vec<ToolDef> = all
+        .into_iter()
+        .filter(|t| light(t) && !known(&t.name))
+        .collect();
+    talking.extend(more);
+    Some(talking)
 }
 
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
@@ -149,15 +183,43 @@ fn with_the_rest(mut sent: Vec<ToolDef>, rest: &[ToolDef]) -> Vec<ToolDef> {
     sent
 }
 
-const SAME_FIELDS: &str = "項目の意味は create_task と同じ。";
+const BRIEFS: &str = include_str!("core_tools.json");
 
-fn shorten_update(sent: &mut [ToolDef]) {
-    if !sent.iter().any(|t| t.name == "create_task") {
-        return;
+const SAME_FIELDS: &str = "Field meanings are the same as create_task.";
+
+fn brief(sent: &mut [ToolDef]) {
+    let briefs: Value = serde_json::from_str(BRIEFS).expect("core_tools.json を読めません");
+    let paired = sent.iter().any(|t| t.name == "create_task");
+    for tool in sent.iter_mut() {
+        let brief = &briefs[tool.name.as_ref()];
+        let Some(description) = brief["description"].as_str() else {
+            continue;
+        };
+        tool.description = description.to_owned().into();
+        retell(&mut tool.schema, "", &brief["fields"]);
+        if paired && tool.name == "update_task" {
+            undescribe(&mut tool.schema);
+            tool.description = format!("{description}{SAME_FIELDS}").into();
+        }
     }
-    for tool in sent.iter_mut().filter(|t| t.name == "update_task") {
-        undescribe(&mut tool.schema);
-        tool.description = format!("{}{SAME_FIELDS}", tool.description).into();
+}
+
+fn retell(schema: &mut Value, path: &str, told: &Value) {
+    if let Some(items) = schema.get_mut("items") {
+        retell(items, path, told);
+    }
+    let Some(fields) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (name, field) in fields {
+        let path = match path {
+            "" => name.clone(),
+            path => format!("{path}.{name}"),
+        };
+        if let Some(words) = told[&path].as_str() {
+            field["description"] = words.into();
+        }
+        retell(field, &path, told);
     }
 }
 
@@ -177,7 +239,7 @@ fn undescribe(schema: &mut Value) {
 fn delegate() -> ToolDef {
     ToolDef {
         name: DELEGATE.into(),
-        description: "For a job that needs tool calls in 3 or more rounds (reading many items, reports, multi-step changes), hand it to your own tool worker instead of calling the tools yourself; for 1-2 light calls, call them directly. This is not another bot. The worker gets the user's latest message verbatim but not this chat or your persona. Returns terse facts: answer the user from them in your own voice. If it replies `question:`, answer it or ask the user, then delegate again.".into(),
+        description: "For a job that needs tool calls in 3 or more rounds (reading many items, reports, multi-step changes), hand it to your own tool worker instead of calling the tools yourself; for 1-2 calls of your own tools, call them directly. Also use it for anything your own tools do not cover: the worker has every tool of the app (screen, settings, artifacts, terminal, shell, browser, GitHub, Slack, schedules, skills, other bots). This is not another bot. The worker gets the user's latest message verbatim but not this chat or your persona. Returns terse facts: answer the user from them in your own voice. If it replies `question:`, answer it or ask the user, then delegate again.".into(),
         schema: json!({
             "type": "object",
             "properties": {
@@ -321,6 +383,27 @@ mod tests {
     }
 
     #[test]
+    fn the_talking_bot_holds_light_tools_and_no_list_of_the_rest() {
+        let mut every = all();
+        every.push(tool("remember_for_bot", "名前はまだ無い。"));
+        let sent = offered(every.clone());
+        assert!(!is_talking(&sent));
+        let talk = talking(&sent, every).unwrap();
+        let names: Vec<&str> = talk.iter().map(|t| t.name.as_ref()).collect();
+        assert_eq!(
+            names,
+            [
+                "list_tasks",
+                "react_to_message",
+                DELEGATE,
+                "remember_for_bot"
+            ]
+        );
+        assert!(is_talking(&talk));
+        assert_eq!(talking(&all(), all()), None);
+    }
+
+    #[test]
     fn update_task_takes_the_meaning_of_its_fields_from_create_task() {
         let all = crate::api::definitions(crate::api::Group::Data);
         let sent = offered(all.clone());
@@ -331,6 +414,37 @@ mod tests {
         assert!(fields["description"]["type"].is_string());
         assert!(fields["due"]["description"].is_null());
         assert!(found("create_task").schema["properties"]["due"]["description"].is_string());
+    }
+
+    #[test]
+    fn every_core_tool_is_told_briefly_without_losing_a_field_meaning() {
+        fn described(schema: &Value) -> usize {
+            match schema {
+                Value::Object(fields) => {
+                    let own = fields.get("description").is_some_and(Value::is_string);
+                    usize::from(own) + fields.values().map(described).sum::<usize>()
+                }
+                Value::Array(all) => all.iter().map(described).sum(),
+                _ => 0,
+            }
+        }
+        let briefs: Value = serde_json::from_str(BRIEFS).unwrap();
+        let all = crate::api::definitions(crate::api::Group::Data)
+            .into_iter()
+            .chain(crate::api::definitions(crate::api::Group::App))
+            .collect::<Vec<_>>();
+        let sent = offered(all.clone());
+        for name in CORE {
+            let full = all.iter().find(|t| t.name == name).unwrap();
+            let short = sent.iter().find(|t| t.name == name).unwrap();
+            assert!(briefs[name]["description"].is_string(), "{name}");
+            assert!(!short.description.is_empty() && short.description != full.description);
+            let told = briefs[name]["fields"].as_object().unwrap().len();
+            if name != "update_task" {
+                assert_eq!(described(&full.schema), told, "{name}");
+                assert_eq!(described(&short.schema), told, "{name}");
+            }
+        }
     }
 
     #[test]
