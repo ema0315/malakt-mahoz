@@ -1847,7 +1847,6 @@ struct PickRow: View {
     let tag: String
     let label: String
     let on: Bool
-    var hint = ""
     var mark: Badged?
     let run: () -> Void
     @Environment(\.look) private var look
@@ -1857,7 +1856,6 @@ struct PickRow: View {
         HStack(spacing: s(2)) {
             ZStack { if on { Icon("check", size: rem(1)) } }.frame(width: rem(1))
             Txt(label, lines: 1).wide().layoutPriority(1)
-            if !hint.isEmpty { Quiet(hint, lines: 1) }
             if let mark { Mark(mark) }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
@@ -2061,7 +2059,7 @@ struct ModelPick: View {
                 if !family.id.isEmpty { Heading(family.id) }
                 ForEach(family.rows, id: \.selfID) { row in
                     let id = row.selfID
-                    PickRow(tag: "model:\(id)", label: row.text("name"), on: id == on, hint: row.text("name") == id ? "" : id) { pick(id) }
+                    PickRow(tag: "model:\(id)", label: row.text("name"), on: id == on) { pick(id) }
                 }
             }
             if rows.isEmpty && !word.isEmpty { Quiet(tr("見つかりません"), size: Size.SM).padding(s(2)) }
