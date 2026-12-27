@@ -189,17 +189,34 @@ object Look {
     }
 
     fun follow(context: Context): () -> Unit {
-        val modes = context.getSystemService(UiModeManager::class.java)
-        val speed = ValueAnimator.DurationScaleChangeListener { calm = it == 0f }
-        val contrasts = UiModeManager.ContrastChangeListener { contrast = it }
-        calm = ValueAnimator.getDurationScale() == 0f
-        contrast = modes.contrast
-        ValueAnimator.registerDurationScaleChangeListener(speed)
-        modes.addContrastChangeListener(context.mainExecutor, contrasts)
+        val speed = if (Build.VERSION.SDK_INT >= 33) followSpeed() else readSpeed()
+        val contrasts: () -> Unit = if (Build.VERSION.SDK_INT >= 34) followContrast(context) else ({})
         return {
-            ValueAnimator.unregisterDurationScaleChangeListener(speed)
-            modes.removeContrastChangeListener(contrasts)
+            speed()
+            contrasts()
         }
+    }
+
+    private fun readSpeed(): () -> Unit {
+        calm = !ValueAnimator.areAnimatorsEnabled()
+        return {}
+    }
+
+    @RequiresApi(33)
+    private fun followSpeed(): () -> Unit {
+        val speed = ValueAnimator.DurationScaleChangeListener { calm = it == 0f }
+        calm = ValueAnimator.getDurationScale() == 0f
+        ValueAnimator.registerDurationScaleChangeListener(speed)
+        return { ValueAnimator.unregisterDurationScaleChangeListener(speed) }
+    }
+
+    @RequiresApi(34)
+    private fun followContrast(context: Context): () -> Unit {
+        val modes = context.getSystemService(UiModeManager::class.java)
+        val contrasts = UiModeManager.ContrastChangeListener { contrast = it }
+        contrast = modes.contrast
+        modes.addContrastChangeListener(context.mainExecutor, contrasts)
+        return { modes.removeContrastChangeListener(contrasts) }
     }
 
     fun load(assets: AssetManager) {

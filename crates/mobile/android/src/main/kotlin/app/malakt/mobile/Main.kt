@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -32,7 +33,7 @@ class Main : ComponentActivity() {
             Words.load()
         }
         var offersAi = true
-        var usesLan: (Context) -> Boolean = { it.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED }
+        var usesLan: (Context) -> Boolean = { Build.VERSION.SDK_INT < 37 || it.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED }
         @JvmStatic external fun stopHttp()
         @JvmStatic external fun holdHttp(on: Boolean)
         @JvmStatic external fun call(path: String, input: String): String
