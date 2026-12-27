@@ -9,11 +9,13 @@ pub use crate::context::{known_window, meter_text, short_count, tokens_of, Conte
 use crate::files::{FilePart, Kind};
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 
+mod memo;
 mod table;
 mod terminal;
 mod topic;
 mod used;
 
+pub use memo::{without as without_memo, CLOSE as MEMO_CLOSE, OPEN as MEMO_OPEN};
 pub use topic::MARK as TOPIC_MARK;
 
 pub use terminal::clip_terminal_output;
@@ -145,7 +147,7 @@ pub fn elide(turn: &Turn) -> Turn {
             names(parts)
         )),
         Turn::Assistant { text, calls, .. } => Turn::Assistant {
-            text: clip(text, 2_000),
+            text: clip(&memo::without(text), 2_000),
             calls: calls
                 .iter()
                 .map(|c| ToolCall {
@@ -468,15 +470,22 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
     let tail = total - cum[keep];
     let summary_room = (room / 10).max(1);
     let skills_room = room / 4;
+    let noted = memo::latest(turns).map_or(0, tokens_of);
+    let related = topic::related(&turns[..keep], turns, room / 4);
     let written = tokens_of(&digest(&turns[..keep], summary_room, 0, false));
     let fits = |from: usize| {
         let skills = || tokens_of(&kept_skills(&turns[..from], skills_room));
         let summary = if from > 0 {
-            written.max(summary_room) + skills()
+            written.max(summary_room) + skills() + noted
         } else {
             0
         };
-        elided_cum[keep] - elided_cum[from] + tail + summary <= room
+        let back: u64 = related
+            .iter()
+            .filter(|range| range.end <= from)
+            .map(|range| elided_cum[range.end] - elided_cum[range.start])
+            .sum();
+        elided_cum[keep] - elided_cum[from] + tail + summary + back <= room
     };
     let from = std::iter::once(0)
         .chain(marks.iter().copied().filter(|&m| m <= keep))
@@ -491,6 +500,9 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
             skills_room,
             current,
         )));
+    }
+    for range in related.into_iter().filter(|range| range.end <= from) {
+        out.extend_from_slice(&elided[range]);
     }
     out.extend(elided[from..].iter().cloned());
     out.extend(turns[keep..].iter().cloned());
@@ -542,6 +554,7 @@ pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>>
         }
     }
     used::without_repeated_notes(&mut sent);
+    memo::keep(turns, &mut sent);
     #[cfg(feature = "desktop")]
     keep_guides(turns, &mut sent);
     (sent != turns).then_some(sent)

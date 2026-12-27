@@ -23,6 +23,7 @@ mod pages;
 mod react;
 mod seat;
 mod shared;
+mod shelf;
 mod shell;
 mod side;
 pub mod update;
