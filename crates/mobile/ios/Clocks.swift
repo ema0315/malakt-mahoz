@@ -1274,7 +1274,7 @@ private struct FocusSettings: View {
     private func read() {
         let item = player.nowPlayingItem
         title = item?.title ?? ""
-        about = [item?.artist ?? "", item?.albumTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        about = [item?.artist ?? "", item?.albumTitle ?? ""].filter { !$0.isEmpty }.joined(separator: "　")
         art = item?.artwork?.image(at: CGSize(width: 900, height: 900))
         playing = player.playbackState == .playing
     }

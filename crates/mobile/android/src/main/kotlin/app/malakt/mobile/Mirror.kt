@@ -86,7 +86,7 @@ fun Mobile.tie(space: JSONObject): Tie? {
         fault.isNotEmpty() -> "offline" to fault
         else -> "online" to tr("オンライン")
     }
-    return Tie(signal, "${space.text("synced")} · $told", if (space.optBoolean("orphan")) "" else account)
+    return Tie(signal, "${space.text("synced")}　$told", if (space.optBoolean("orphan")) "" else account)
 }
 
 private const val TURN = 900f

@@ -1559,7 +1559,7 @@ fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
     assert_eq!(info["can"], false);
     assert_eq!(info["signal"], "offline");
     let when = info["when"].as_str().unwrap();
-    assert_eq!(info["told"], format!("オフライン · 最終同期 {when}"));
+    assert_eq!(info["told"], format!("オフライン　最終同期 {when}"));
     for title in ["吾輩は猫である", "名前はまだ無い", "どこで生れた"] {
         assert!(phone.sees(cx, title), "{title}");
     }
@@ -1580,7 +1580,7 @@ fn pressing_the_sync_of_the_phone_copies_at_once_and_connects_again(cx: &mut Tes
     let press = json!({"far": "sync", "secret": phone.secret});
     let name = |info: &Value| {
         let told = info["told"].as_str().unwrap().to_owned();
-        told.split(" · ").next().unwrap().to_owned()
+        told.split("　").next().unwrap().to_owned()
     };
     phone.wait(cx, "オンライン", |info| info["signal"] == "online");
     assert_eq!(name(&phone.info()), "オンライン");
@@ -5033,7 +5033,7 @@ fn a_page_of_a_synced_profile_sends_from_the_pc_with_the_certificates_there(
     assert_eq!(kept[0].name, "legacy.p12");
     assert!(std::path::Path::new(&kept[0].path).is_absolute());
     let got = phone.ask(cx, send.clone()).unwrap();
-    assert_eq!(got["row"]["state"], "200 · 6 B", "{got}");
+    assert_eq!(got["row"]["state"], "200　6 B", "{got}");
     assert_eq!(got["row"]["cert"], "legacy.p12");
     phone.cut(cx);
     let early = net("ask", json!({"text": text.to_string()}));

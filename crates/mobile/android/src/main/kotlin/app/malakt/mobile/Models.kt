@@ -216,7 +216,7 @@ fun Mobile.tuned(served: Served): String? {
         val told = if (knob.optBoolean("switch")) chosen?.optBoolean("on") == true else knob.isNull("usual") || knob.text("usual") != knob.text("value")
         if (told) chosen?.text("name").orEmpty() else ""
     }
-    return (listOf(depth) + turned).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { tr("標準") }
+    return (listOf(depth) + turned).filter { it.isNotEmpty() }.joinToString("　").ifEmpty { tr("標準") }
 }
 
 fun Mobile.tunedTip(served: Served) = if (knobs(served).isEmpty()) tr("考える深さ") else tr("モデルの設定")

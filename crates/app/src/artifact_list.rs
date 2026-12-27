@@ -429,7 +429,7 @@ impl MainView {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .truncate()
-                            .child(meta.join(" · ")),
+                            .child(meta.join("　")),
                     ),
             )
             .child(

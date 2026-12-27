@@ -4238,10 +4238,10 @@ impl MainView {
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("　");
         let head = match author.is_empty() {
             true => rest,
-            false => format!("{author} · {rest}"),
+            false => format!("{author}　{rest}"),
         };
         let body = last.body.clone();
         let shown = row()
@@ -12115,7 +12115,7 @@ impl MainView {
                                 })),
                         )),
                     );
-                self.dialog_as("dialog", px(680.), say!("見た目を選びましょう"), body, cx)
+                self.dialog_as("dialog", px(680.), say!("見た目を選ぶ"), body, cx)
             }
             Modal::AiPromo => {
                 let about = row()
@@ -12132,7 +12132,7 @@ impl MainView {
                         ),
                     )
                     .child(muted(
-                        say!("ボットがタスクの追加・管理・更新をしてくれます。").to_owned(),
+                        say!("bot がタスクを追加・管理・更新します。").to_owned(),
                     ));
                 let scroll = self.ai_promo_scroll.clone();
                 let body = col()
@@ -12176,7 +12176,7 @@ impl MainView {
                                     })),
                             )),
                     );
-                self.dialog(say!("あなただけのボットです"), body, cx)
+                self.dialog(say!("AI bot"), body, cx)
             }
             Modal::DeleteWorkspace(id) => {
                 let name = self.workspace_name(Some(id));

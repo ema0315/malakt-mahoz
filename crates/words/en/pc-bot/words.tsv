@@ -35,7 +35,7 @@ message が必要です	message is required
 並列の会話の結果を、元の会話に書けませんでした: {error}	Couldn't write the result of the parallel chat to the original chat: {error}
 「{text}」を通知に出せませんでした: {e}	Couldn't show "{text}" as a notification: {e}
 声かけの会話が見つかりません（会話の一覧から消えています）	The check-in chat wasn't found (it's no longer in the chat list)
-並列: {title} ・ {doing}	Parallel: {title} · {doing}
+並列: {title}　{doing}	Parallel: {title}　{doing}
 並列: {title}	Parallel: {title}
 「{text}」を取り消しました	"{text}" was canceled
 外部通知の実行を読めませんでした: {e}	Couldn't read the external notification runs: {e}
@@ -271,7 +271,7 @@ AI に接続できませんでした	Couldn't connect to the AI
 Slack の読み取りが時間切れになりました	Reading Slack timed out
 Slack CLI が見つかりません	The Slack CLI wasn't found
 Slack が断りました	Slack refused
-中止しました・{elapsed}	Canceled · {elapsed}
+中止しました　{elapsed}	Canceled　{elapsed}
 裏で動いている会話の「{what}」を送れませんでした{why}	Couldn't send "{what}" in a background chat{why}
 「{what}」を送れませんでした{why}	Couldn't send "{what}"{why}
 止めて送信（⌘Enter）	Stop and send (⌘Enter)

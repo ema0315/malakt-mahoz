@@ -1570,14 +1570,14 @@ fn a_model_chosen_in_a_chat_is_kept_by_that_chat_and_by_new_chats() {
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "モデルが出る", |s| {
-        s.contains("Claude · k3v8x1 (high)")
+        s.contains("Claude　k3v8x1 (high)")
     });
     press_and_wait(&terminal, &["/"], "コマンドが出る", |s| {
         s.contains("/model  モデルを変更")
     });
     let keys = ["model gpt-6.2-sol", "\r"];
     press_and_wait(&terminal, &keys, "モデルが見つかる", |s| {
-        s.contains("ChatGPT · API")
+        s.contains("ChatGPT　API")
     });
     press_and_wait(&terminal, &["\r"], "深さを選べる", |s| {
         s.contains("考える深さ")

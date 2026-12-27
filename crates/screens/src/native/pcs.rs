@@ -80,7 +80,7 @@ pub fn chosen(s: &Store) -> Result<Option<Value>> {
         Some(shell) => match pcs.iter().find(|pc| pc.id == shell.pc) {
             None => say!("使わない").to_owned(),
             Some(pc) if shell.name.is_empty() => pc.name.clone(),
-            Some(pc) => format!("{} · {}", pc.name, shell.name),
+            Some(pc) => format!("{}　{}", pc.name, shell.name),
         },
     };
     let (pc, shell) = picked.map_or((Value::Null, Value::Null), |on| {

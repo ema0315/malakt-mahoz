@@ -294,7 +294,7 @@ extension Mobile {
             if knob.flag("switch") ? chosen?.flag("on") == true : turned { parts.append(chosen?.text("name") ?? "") }
         }
         parts.removeAll { $0.isEmpty }
-        return parts.isEmpty ? tr("標準") : parts.joined(separator: " · ")
+        return parts.isEmpty ? tr("標準") : parts.joined(separator: "　")
     }
 
     func tunedTip(_ served: Served) -> String { knobs(served).isEmpty ? tr("考える深さ") : tr("モデルの設定") }
