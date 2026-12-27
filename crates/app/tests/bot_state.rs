@@ -2447,7 +2447,8 @@ fn draws_delegated_replies_as_bubbles_here(cx: &mut TestAppContext, spot: Spot) 
     wait_here(cx, &here, "名前はまだ無い");
     let row = reply_row_here(cx, &here);
     let mut at = 0;
-    cx.update(|cx| {
+    let mut on = here.cx(cx);
+    on.update(|cx| {
         let session = here.chat.read(cx).session().clone();
         session.update(cx, |s, cx| {
             at = s.items.len();
@@ -2462,8 +2463,8 @@ fn draws_delegated_replies_as_bubbles_here(cx: &mut TestAppContext, spot: Spot) 
             cx.notify();
         })
     });
-    cx.run_until_parked();
-    ui(&mut here.cx(cx), here.window, |_, _| {});
+    on.run_until_parked();
+    ui(&mut on, here.window, |_, _| {});
     let said = bounds_here(cx, &here, ("ai-assistant", row));
     let thread = bounds_here(cx, &here, ("ai-thread-reply", at));
     assert_eq!(
