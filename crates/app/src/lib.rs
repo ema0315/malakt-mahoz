@@ -632,7 +632,7 @@ pub(crate) fn lock_now_or_settings(cx: &mut App) {
     if db::lock_enabled(cx) {
         db::lock_now(cx);
     } else {
-        open_settings_in(None, Some(state::CustomizeSection::Lock), cx);
+        open_section(state::CustomizeSection::Lock, cx);
     }
 }
 
@@ -1065,6 +1065,28 @@ pub(crate) fn pane_host_at(
         return Some((handle, host, screen - bounds.origin));
     }
     None
+}
+
+pub(crate) fn open_section(section: state::CustomizeSection, cx: &mut App) {
+    cx.defer(move |cx| {
+        let mut windows = recent_windows(cx);
+        if let Some(active) = cx.active_window() {
+            if let Some(ix) = windows.iter().position(|w| *w == active) {
+                let window = windows.remove(ix);
+                windows.insert(0, window);
+            }
+        }
+        let found = windows
+            .into_iter()
+            .find_map(|handle| Some((handle, main_view_in(handle, cx)?)));
+        let Some((handle, view)) = found else {
+            return;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            window.activate_window();
+            view.update(cx, |this, cx| this.open_section(section, window, cx));
+        });
+    });
 }
 
 pub(crate) fn open_settings_in(

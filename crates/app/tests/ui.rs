@@ -10597,8 +10597,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         })
     });
     cx.update(|cx| {
-        assert_eq!(view.read(cx).modal, Modal::Appearance);
-        assert_eq!(view.read(cx).sub_modal, Some(SubModal::EnablePlugin));
+        assert_eq!(view.read(cx).modal, Modal::PluginApproval);
     });
     assert_eq!(state(cx), Some(plugins::State::Off));
     click(cx, window, "plugin-approve");
