@@ -600,6 +600,24 @@ fn read_meter(
             };
             meter::cursor(&key, &post)
         }
+        Plan::OpenCode => {
+            let signed = credentials(&meter::OPENCODE_SIGN_IN, shell);
+            let key = match signed.as_deref().ok().and_then(meter::opencode_key) {
+                Some(key) => key,
+                None => {
+                    let kept =
+                        keys::lookup(&*config.keys, Provider::OpenCodeGo, |n| (config.env)(n))?;
+                    match (kept, signed) {
+                        (Some((key, _)), _) => key,
+                        (None, Err(why)) => return Err(why),
+                        (None, Ok(_)) => {
+                            return Err(say!("OpenCode の API キーがありません").into())
+                        }
+                    }
+                }
+            };
+            meter::opencode_go(&key, &*config.get)
+        }
         Plan::Go => {
             let (key, _) = found.ok_or(say!("OpenCode の API キーがありません"))?;
             meter::opencode_go(&key, &*config.get)
@@ -820,6 +838,7 @@ fn follow_agent(usage: &Entity<Usage>, billing: Billing, agent: Option<&AgentShe
 #[derive(Clone)]
 pub struct Watched {
     pub provider: Provider,
+    pub model: String,
     pub key: KeyState,
     pub context: Option<ContextSize>,
     pub agent: Option<AgentShell>,
@@ -830,6 +849,7 @@ impl Watched {
         let profile = session.agent_profile.clone();
         Self {
             provider: session.provider,
+            model: session.model().to_owned(),
             key: session.key.clone(),
             context: session.context_meter(),
             agent: session.provider.is_agent().then(|| AgentShell {
@@ -841,7 +861,7 @@ impl Watched {
 
     fn billing(&self) -> Billing {
         match source_of(&self.key) {
-            Some(_) => billing(self.provider),
+            Some(_) => billing(self.provider, &self.model),
             None => Billing::Free,
         }
     }
@@ -866,6 +886,7 @@ impl Watched {
             keyed: source_of(&self.key).is_some(),
             context: self.context.clone(),
             shell: self.agent.as_ref().map(|agent| agent.label.clone()),
+            model: self.model.clone(),
             ..Gauge::of(self.provider)
         };
         let Some(usage) = present(cx) else {
@@ -895,6 +916,7 @@ impl Watched {
 
 pub fn pill(
     provider: Provider,
+    model: &str,
     key: &KeyState,
     context: Option<ContextSize>,
     agent: Option<AgentShell>,
@@ -902,7 +924,7 @@ pub fn pill(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
-    let billing = billing(provider);
+    let billing = billing(provider, model);
     if source.is_none() || billing == Billing::Free {
         return context.map(|context| context_pill(context, agent, talk, cx));
     }

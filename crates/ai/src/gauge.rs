@@ -29,6 +29,7 @@ pub enum Plan {
     ChatGpt,
     Cursor,
     Go,
+    OpenCode,
     Codex,
     ClaudeCode,
     CursorAgent,
@@ -37,10 +38,11 @@ pub enum Plan {
 }
 
 impl Plan {
-    const ALL: [Plan; 8] = [
+    const ALL: [Plan; 9] = [
         Plan::ChatGpt,
         Plan::Cursor,
         Plan::Go,
+        Plan::OpenCode,
         Plan::Codex,
         Plan::ClaudeCode,
         Plan::CursorAgent,
@@ -53,6 +55,7 @@ impl Plan {
             Plan::ChatGpt => "chatgpt",
             Plan::Cursor => "cursor",
             Plan::Go => "go",
+            Plan::OpenCode => "opencode",
             Plan::Codex => "codex",
             Plan::ClaudeCode => "claude-code",
             Plan::CursorAgent => "cursor-agent",
@@ -64,7 +67,8 @@ impl Plan {
     pub fn runs_agent(self) -> bool {
         matches!(
             self,
-            Plan::Codex
+            Plan::OpenCode
+                | Plan::Codex
                 | Plan::ClaudeCode
                 | Plan::CursorAgent
                 | Plan::GrokBuild
@@ -81,6 +85,7 @@ impl Plan {
             Plan::ChatGpt => Provider::ChatGpt,
             Plan::Cursor => Provider::Cursor,
             Plan::Go => Provider::OpenCodeGo,
+            Plan::OpenCode => agent(OPENCODE_AGENT),
             Plan::Codex => agent(CODEX_AGENT),
             Plan::ClaudeCode => agent(CLAUDE_AGENT),
             Plan::CursorAgent => agent(CURSOR_AGENT),
@@ -90,6 +95,8 @@ impl Plan {
     }
 }
 
+const OPENCODE_AGENT: &str = "acp-opencode";
+const GO_MODELS: &str = "opencode-go/";
 const CODEX_AGENT: &str = "acp-codex";
 const CLAUDE_AGENT: &str = "acp-claude";
 const CURSOR_AGENT: &str = "acp-cursor";
@@ -110,8 +117,11 @@ pub enum Billing {
     Free,
 }
 
-pub fn billing(provider: Provider) -> Billing {
+pub fn billing(provider: Provider, model: &str) -> Billing {
     match provider {
+        provider if provider.as_str() == OPENCODE_AGENT && model.starts_with(GO_MODELS) => {
+            Billing::Plan(Plan::OpenCode)
+        }
         Provider::ChatGpt => Billing::Plan(Plan::ChatGpt),
         Provider::Cursor => Billing::Plan(Plan::Cursor),
         Provider::OpenCodeGo => Billing::Plan(Plan::Go),
@@ -364,6 +374,7 @@ pub fn spend_text(spend: &meter::Spend) -> String {
 #[derive(Debug, Clone)]
 pub struct Gauge {
     pub provider: Provider,
+    pub model: String,
     pub keyed: bool,
     pub meter: Option<Meter>,
     pub bill: Option<Bill>,
@@ -379,6 +390,7 @@ impl Gauge {
     pub fn of(provider: Provider) -> Self {
         Self {
             provider,
+            model: String::new(),
             keyed: true,
             meter: None,
             bill: None,
@@ -393,7 +405,7 @@ impl Gauge {
 
     pub fn drawn(&self) -> Value {
         let billing = if self.keyed {
-            billing(self.provider)
+            billing(self.provider, &self.model)
         } else {
             Billing::Free
         };
@@ -702,23 +714,37 @@ mod tests {
 
     #[test]
     fn each_service_is_billed_by_plan_or_by_api() {
-        assert_eq!(billing(Provider::ChatGpt), Billing::Plan(Plan::ChatGpt));
-        assert_eq!(billing(Provider::OpenAi), Billing::Api("openai"));
-        assert_eq!(billing(Provider::Cursor), Billing::Plan(Plan::Cursor));
-        assert_eq!(billing(Provider::OpenCodeGo), Billing::Plan(Plan::Go));
-        assert_eq!(billing(agent(GROK_AGENT)), Billing::Plan(Plan::GrokBuild));
-        assert_eq!(billing(agent(AGY_AGENT)), Billing::Plan(Plan::Antigravity));
-        assert_eq!(billing(agent(CODEX_AGENT)), Billing::Plan(Plan::Codex));
+        assert_eq!(billing(Provider::ChatGpt, ""), Billing::Plan(Plan::ChatGpt));
+        assert_eq!(billing(Provider::OpenAi, ""), Billing::Api("openai"));
+        assert_eq!(billing(Provider::Cursor, ""), Billing::Plan(Plan::Cursor));
+        assert_eq!(billing(Provider::OpenCodeGo, ""), Billing::Plan(Plan::Go));
         assert_eq!(
-            billing(agent(CLAUDE_AGENT)),
+            billing(agent(GROK_AGENT), ""),
+            Billing::Plan(Plan::GrokBuild)
+        );
+        assert_eq!(
+            billing(agent(AGY_AGENT), ""),
+            Billing::Plan(Plan::Antigravity)
+        );
+        assert_eq!(billing(agent(CODEX_AGENT), ""), Billing::Plan(Plan::Codex));
+        assert_eq!(
+            billing(agent(CLAUDE_AGENT), ""),
             Billing::Plan(Plan::ClaudeCode)
         );
         assert_eq!(
-            billing(agent(CURSOR_AGENT)),
+            billing(agent(CURSOR_AGENT), ""),
             Billing::Plan(Plan::CursorAgent)
         );
         assert!(Plan::ALL.iter().all(|p| Plan::named(p.name()) == Some(*p)));
-        assert_eq!(billing(Provider::Local), Billing::Free);
+        assert_eq!(billing(Provider::Local, ""), Billing::Free);
+        assert_eq!(
+            billing(agent(OPENCODE_AGENT), "opencode-go/q7xk2m"),
+            Billing::Plan(Plan::OpenCode)
+        );
+        assert_eq!(
+            billing(agent(OPENCODE_AGENT), "opencode/q7xk2m"),
+            Billing::Free
+        );
     }
 
     fn used(input: u64, output: u64, reported: f64) -> UsageRow {

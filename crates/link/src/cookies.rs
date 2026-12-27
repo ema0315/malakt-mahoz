@@ -71,6 +71,26 @@ pub struct Plan {
     pub base: Base,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Place {
+    pub domain: String,
+    pub path: String,
+}
+
+pub fn places(base: &Base, cookies: &[Cookie]) -> Vec<Place> {
+    let marked = base.marks.iter().map(|m| (&m.domain, &m.path));
+    let held = cookies.iter().map(|c| (&c.domain, &c.path));
+    marked
+        .chain(held)
+        .map(|(domain, path)| Place {
+            domain: domain.clone(),
+            path: path.clone(),
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 type Key = (String, String, String);
 
 fn print(cookie: &Cookie) -> String {
@@ -163,6 +183,18 @@ mod tests {
     fn synced(cookie: &Cookie) -> Base {
         let one = std::slice::from_ref(cookie);
         merge(&Base::default(), (one, 1), (one, 1), NOW).base
+    }
+
+    #[test]
+    fn places_to_read_cover_the_synced_and_the_new_cookies() {
+        let old = cookie("k3f9", None);
+        let new = Cookie {
+            domain: ".z8m2.example".into(),
+            ..old.clone()
+        };
+        let found = places(&synced(&old), &[old.clone(), new]);
+        let domains: Vec<&str> = found.iter().map(|p| p.domain.as_str()).collect();
+        assert_eq!(domains, [".z8m2.example", "q7xk2mvp.example"]);
     }
 
     #[test]

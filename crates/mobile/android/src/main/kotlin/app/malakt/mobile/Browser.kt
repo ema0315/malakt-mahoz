@@ -11,11 +11,11 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.DocumentsContract
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -117,7 +117,10 @@ class Browsing(app: Context) {
     private var script: ScriptHandler? = null
     var heard: (String, String) -> Unit = { _, _ -> }
 
+    private val profile = Cookies.current
+
     val web = WebView(context).apply {
+        Cookies.attach(this, profile)
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -134,6 +137,11 @@ class Browsing(app: Context) {
             if (top && site != null && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { heard(site, it) }
         }
         webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                Cookies.saw(profile, request.url)
+                return null
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (webURL(request.url.toString()) == null) return request.isForMainFrame || request.url.scheme != "about"
                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) tell(request.url.toString())
@@ -146,11 +154,15 @@ class Browsing(app: Context) {
                 read(url)
             }
 
-            override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) = read(url)
+            override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) {
+                read(url)
+                Cookies.soon()
+            }
 
             override fun onPageFinished(view: WebView, url: String) {
                 loading = false
                 read(url)
+                Cookies.soon()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -219,7 +231,7 @@ class Browsing(app: Context) {
         offer = null
         asked = url
         loading = true
-        web.loadUrl(url)
+        Cookies.first { if (asked == url) web.loadUrl(url) }
     }
 
     fun again() {
@@ -254,7 +266,7 @@ class Browsing(app: Context) {
 
     suspend fun save(m: Mobile, place: suspend (String, String) -> Uri): String {
         val url = offer ?: return ""
-        val cookie = if (signed && sameSite(page, url)) CookieManager.getInstance().getCookie(url) else null
+        val cookie = if (signed && sameSite(page, url)) Cookies.jar(profile).getCookie(url) else null
         busy = true
         val profile = m.profile
         val id = m.fetched.run(profile, "start", "url" to url, "name" to URLUtil.guessFileName(url, null, null))

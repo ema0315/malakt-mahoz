@@ -382,7 +382,9 @@ impl Remote {
                 }
                 done
             });
-            if let crate::usage::Billing::Plan(plan) = crate::usage::billing(target.provider) {
+            if let crate::usage::Billing::Plan(plan) =
+                crate::usage::billing(target.provider, &target.model)
+            {
                 cx.update(|cx| crate::usage::used(plan, cx));
             }
             let done = done.map(|text| json!({ "text": text }));

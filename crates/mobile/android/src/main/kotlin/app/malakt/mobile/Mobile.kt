@@ -178,6 +178,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     init {
         Main.holdHttp(locked)
+        Cookies.bind(this)
         File(cache, "open").deleteRecursively()
         restoreWindows()
         Look.path = path
@@ -649,6 +650,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (locked) return
         awake = true
         if (mirrored && following == null) follow(false)
+        Cookies.soon()
         if (!Look.ready) return
         refresh()
         if (base.obj("jobs").optBoolean("os")) hear(NotificationReader.present())
@@ -702,6 +704,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         NotificationReader.heard = null
+        Cookies.bind(null)
         keep()
         halt()
         super.onCleared()
@@ -980,7 +983,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun forgetProfile(key: String) {
         profiles = JSONObject(profiles.toString()).also { it.remove(key) }
-        prefs.edit().putString("names", profiles.toString()).remove("lock.$key").remove("fetched.$key").apply()
+        prefs.edit().putString("names", profiles.toString()).remove("lock.$key").remove("fetched.$key").remove("cookies.seen.$key").apply()
     }
 
     suspend fun joined(key: String, pc: JSONObject) {

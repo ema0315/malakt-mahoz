@@ -391,13 +391,6 @@ impl Render for PanePick {
                         .child(say!("「{typed}」というペインはありません", typed)),
                 )
             })
-            .child(
-                div()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(say!("Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧")),
-            )
             .test_support()
     }
 }

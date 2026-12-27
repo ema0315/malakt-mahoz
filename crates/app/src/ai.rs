@@ -11151,6 +11151,7 @@ impl Session {
         ask: CliAsk<'_>,
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
+        let model = ask.model;
         let (provider, value) = match cli {
             Cli::Acp(provider, compat) => (
                 provider,
@@ -11162,7 +11163,7 @@ impl Session {
             ),
         };
         wire::parse(Wire::Cursor, &value)?;
-        if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider) {
+        if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider, model) {
             cx.update(|cx| crate::usage::used(plan, cx));
         }
         Ok(value)
@@ -12410,7 +12411,7 @@ fn lack_notice(label: &str, lack: Lack) -> String {
 
 fn count_use(provider: Provider, model: &str, wire: Wire, response: &Value, cx: &mut App) {
     use crate::usage::{self, Billing};
-    match usage::billing(provider) {
+    match usage::billing(provider, model) {
         Billing::Api(service) => {
             if let Some(tokens) = malakt_ai::usage::tokens(wire, response) {
                 usage::record(service, model, tokens, cx);
