@@ -1,4 +1,5 @@
 use malakt_words::{mark, tell};
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use serde_json::Value;
@@ -36,8 +37,17 @@ impl Talk {
         loop {
             let budget = compact::learned_budget(ask.model).unwrap_or(window);
             let room = compact::aimed_room(budget, fixed, &self.turns);
-            let fitted = compact::fit_from(&self.turns, room, self.squeezed);
-            let turns = fitted.as_deref().unwrap_or(&self.turns);
+            let held = match self.lean {
+                true => compact::without_read_text(&self.turns),
+                false => Cow::Borrowed(self.turns.as_slice()),
+            };
+            #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
+            let mut fitted = compact::fit_from(&held, room, self.squeezed);
+            #[cfg(feature = "desktop")]
+            if let Some(fitted) = &mut fitted {
+                compact::without_told_guides(fitted, ask.system);
+            }
+            let turns = fitted.as_deref().unwrap_or(&held);
             let said = toolbox::is_talking(ask.tools).then(|| compact::without_done_tools(turns));
             let turns = said.as_deref().unwrap_or(turns);
             let parts = compact::parts(ask.system, ask.tools, ask.plugins, turns);

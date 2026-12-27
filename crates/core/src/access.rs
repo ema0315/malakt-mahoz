@@ -849,6 +849,26 @@ fn local(now: i64) -> NaiveDateTime {
         .unwrap_or_default()
 }
 
+pub const HTTP_DEFAULT_PORT: u16 = 39217;
+pub const HTTP_PORT_KEY: &str = "mcp.http.port";
+
+pub fn http_url(port: u16, path: &str) -> String {
+    format!("http://127.0.0.1:{port}{path}")
+}
+
+pub fn claude_http_command(name: &str, url: &str, key: &str) -> String {
+    format!(
+        "claude mcp add --scope user --transport http {name} {url} --header \"Authorization: Bearer {key}\""
+    )
+}
+
+pub fn saved_claude_http_command(store: &Store, key: &str) -> Result<String> {
+    let saved = store.setting(HTTP_PORT_KEY)?;
+    let port = saved.and_then(|port| port.parse().ok()).filter(|p| *p != 0);
+    let url = http_url(port.unwrap_or(HTTP_DEFAULT_PORT), "/mcp");
+    Ok(claude_http_command("malakt-mahoz", &url, key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

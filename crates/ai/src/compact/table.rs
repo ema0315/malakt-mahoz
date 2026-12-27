@@ -21,7 +21,7 @@ fn empty(value: &Value) -> bool {
     }
 }
 
-fn packed(value: &Value) -> Value {
+pub(super) fn packed(value: &Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.iter()

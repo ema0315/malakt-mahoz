@@ -136,6 +136,7 @@ pub struct Talk {
     skills_held: Vec<compact::HeldSkill>,
     thinking_stripped: bool,
     works: usize,
+    lean: bool,
 }
 
 impl Talk {
@@ -147,6 +148,7 @@ impl Talk {
             skills_held: Vec::new(),
             thinking_stripped: false,
             works: 0,
+            lean: false,
         }
     }
 

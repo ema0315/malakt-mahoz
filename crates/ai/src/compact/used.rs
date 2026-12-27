@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-use super::{skills_of, starts_message, turn_tokens, POOL_TOOL, WORK_MARK};
+use serde_json::Value;
+
+use super::{skills_of, starts_message, table, turn_tokens, POOL_TOOL, WORK_MARK};
 use crate::toolbox::{DELEGATE, READ_TOOLS};
 use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
 use crate::wire::{strip_thinking, Turn, CONTINUE};
@@ -10,6 +12,10 @@ const KEPT_CHARS: usize = 200;
 const SHORT_CHARS: usize = 600;
 
 const WHOLE_TOKENS: u64 = 16_000;
+
+const READ_TOKENS: u64 = 2_000;
+
+const TEXT_CHARS: usize = 120;
 
 fn answered(turns: &[Turn], ix: usize) -> bool {
     turns[..ix]
@@ -33,7 +39,7 @@ fn request_start(turns: &[Turn]) -> usize {
         .unwrap_or(0)
 }
 
-fn passed(turns: &[Turn], start: usize) -> Vec<usize> {
+fn passed(turns: &[Turn], start: usize, whole: u64) -> Vec<usize> {
     let latest = turns
         .iter()
         .rposition(|turn| matches!(turn, Turn::Assistant { .. }))
@@ -43,7 +49,7 @@ fn passed(turns: &[Turn], start: usize) -> Vec<usize> {
         .map(|ix| (ix, turn_tokens(&turns[ix])))
         .collect();
     let total: u64 = results.iter().map(|(_, size)| size).sum();
-    let cut = total.saturating_sub(WHOLE_TOKENS) / WHOLE_TOKENS * WHOLE_TOKENS;
+    let cut = total.saturating_sub(whole) / whole * whole;
     let mut before = 0;
     results
         .into_iter()
@@ -104,13 +110,68 @@ pub(super) fn without_work_logs(turns: &[Turn]) -> Cow<'_, [Turn]> {
 pub(super) fn without_old_results(turns: &[Turn]) -> Cow<'_, [Turn]> {
     let start = request_start(turns);
     let mut out = Cow::Borrowed(turns);
-    for ix in (0..start).chain(passed(turns, start)) {
+    for ix in (0..start).chain(passed(turns, start, WHOLE_TOKENS)) {
         if let Some(shorter) = brief(ix, &turns[ix]) {
             out.to_mut()[ix] = shorter;
         }
     }
     if let Cow::Owned(changed) = &mut out {
         strip_thinking(&mut changed[..start]);
+    }
+    out
+}
+
+fn clipped(value: &Value) -> Value {
+    match value {
+        Value::String(text) if text.chars().count() > TEXT_CHARS => {
+            let head: String = text.chars().take(TEXT_CHARS).collect();
+            Value::String(format!("{head}…"))
+        }
+        Value::Array(list) => Value::Array(list.iter().map(clipped).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(key, _)| *key != "assignee_ids" || !map.contains_key("assignees"))
+                .map(|(key, value)| (key.clone(), clipped(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn gist(turn: &Turn) -> Option<Turn> {
+    let Turn::Tool {
+        id,
+        name,
+        output,
+        is_error: false,
+    } = turn
+    else {
+        return None;
+    };
+    if name == READ_TOOLS || !skills_of(turn).is_empty() {
+        return None;
+    }
+    let at = output.find(['{', '['])?;
+    let (head, body) = output.split_at(at);
+    let value: Value = serde_json::from_str(body).ok()?;
+    let cut = format!(
+        "{head}{}\n(text cut at …; call again if you need all of it)",
+        table::packed(&clipped(&value))
+    );
+    (cut.len() < output.len()).then(|| Turn::Tool {
+        id: id.clone(),
+        name: name.clone(),
+        output: cut,
+        is_error: false,
+    })
+}
+
+pub fn without_read_text(turns: &[Turn]) -> Cow<'_, [Turn]> {
+    let mut out = Cow::Borrowed(turns);
+    for ix in passed(turns, 0, READ_TOKENS) {
+        if let Some(shorter) = gist(&turns[ix]) {
+            out.to_mut()[ix] = shorter;
+        }
     }
     out
 }
@@ -136,6 +197,22 @@ pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
     #[cfg(feature = "desktop")]
     without_guides(&mut out);
     out
+}
+
+#[cfg(feature = "desktop")]
+pub fn without_told_guides(turns: &mut [Turn], system: &str) {
+    let every = ["terminal", "ask_bot", "create_artifact"];
+    let guides = crate::tools::guides_for(&every);
+    let told = guides
+        .iter()
+        .filter(|(_, guide)| system.contains(guide.as_str()));
+    for (_, guide) in told {
+        for turn in turns.iter_mut() {
+            if let Turn::User(text) = turn {
+                *text = text.replace(&format!("{guide}\n\n"), "");
+            }
+        }
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -308,6 +385,41 @@ mod tests {
             Turn::Tool { output, .. } => output,
             _ => panic!("{turn:?}"),
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn a_rule_already_in_the_instructions_is_not_sent_again() {
+        let guide = crate::tools::guides_for(&["terminal"]).remove(0).1;
+        let mut turns = [Turn::User(format!("{guide}\n\nq7xk2mvp"))];
+        without_told_guides(&mut turns, "zr4n8wdc");
+        assert_eq!(turns[0], Turn::User(format!("{guide}\n\nq7xk2mvp")));
+        without_told_guides(&mut turns, &format!("zr4n8wdc\n\n{guide}"));
+        assert_eq!(turns[0], Turn::User("q7xk2mvp".into()));
+    }
+
+    #[test]
+    fn a_read_result_keeps_ids_and_numbers_and_loses_only_long_text() {
+        let body = json!({"id": "q7xk2mvp", "number": 4096, "start": null, "assignees": ["zr4n8wdc"], "assignee_ids": ["zr4n8wdc"], "body": "吾".repeat(TEXT_CHARS + 1)});
+        let long = format!("exit 0\n{body}{}", " ".repeat(8_000 * 4));
+        let turns = [
+            Turn::User("q7xk2mvp".into()),
+            said("", &["c1"]),
+            result("c1", &long),
+            said("", &["c2"]),
+            result("c2", &long),
+        ];
+        let sent = without_read_text(&turns);
+        let kept = output(&sent[2])
+            .strip_prefix("exit 0\n")
+            .and_then(|kept| kept.lines().next())
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(kept).unwrap(),
+            json!({"id": "q7xk2mvp", "number": 4096, "assignees": ["zr4n8wdc"],
+                "body": format!("{}…", "吾".repeat(TEXT_CHARS))})
+        );
+        assert_eq!(sent[4], turns[4]);
     }
 
     #[test]

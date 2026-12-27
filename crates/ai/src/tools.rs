@@ -4547,12 +4547,19 @@ fn uses_only(line: &str, given: &[&str]) -> bool {
     named.peek().is_none() || named.any(|name| given.contains(&name))
 }
 
+const TALKERS_ONLY: [&str; 2] = ["- 「開け」", "These instructions are in English"];
+
 pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
     let head = head.split("\n\nあなたは「").next().unwrap_or_default();
     let used = |line: &&str| uses_only(line, given);
-    let lines: Vec<&str> = head.lines().filter(|l| !speaks(l)).filter(used).collect();
+    let lines: Vec<&str> = head
+        .lines()
+        .filter(|line| !speaks(line))
+        .filter(|line| !TALKERS_ONLY.iter().any(|words| line.contains(words)))
+        .filter(used)
+        .collect();
     format!("{}\n\n{skills}", lines.join("\n").trim())
         .trim()
         .to_owned()

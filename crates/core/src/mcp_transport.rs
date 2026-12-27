@@ -84,15 +84,11 @@ pub fn save(store: &mut Store, config: &Config) -> malakt_core::Result<()> {
 }
 
 pub fn url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}{PATH}")
+    malakt_core::access::http_url(port, PATH)
 }
 
 pub fn claude_add_command(port: u16, key: &str) -> String {
-    format!(
-        "claude mcp add --scope user --transport http {} {} --header \"Authorization: Bearer {key}\"",
-        crate::mcp::NAME,
-        url(port)
-    )
+    malakt_core::access::claude_http_command(crate::mcp::NAME, &url(port), key)
 }
 
 pub struct Http {
