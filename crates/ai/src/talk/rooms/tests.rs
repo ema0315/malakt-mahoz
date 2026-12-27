@@ -493,9 +493,7 @@ fn a_follow_up_is_read_while_a_command_still_runs_and_the_result_follows() {
     mock.answers("w5t2hx8b", reply(THIRD, &[]));
     mock.until_a_tool_runs();
     say(&rooms, SECOND);
-    until(&rooms, |state| {
-        texts(state).iter().any(|row| *row == ("bot", REPLY))
-    });
+    until(&rooms, |state| texts(state).contains(&("bot", REPLY)));
     let read = mock.sent()[1].clone();
     assert!(read.contains(crate::talk::STILL_RUNNING) && read.contains(SECOND));
     assert!(!read.contains("w5t2hx8b"));
@@ -525,9 +523,7 @@ fn a_long_result_of_a_command_that_ran_behind_is_cut_to_the_tool_limit() {
     mock.answers("w5t2hx8b", reply(THIRD, &[]));
     mock.until_a_tool_runs();
     say(&rooms, SECOND);
-    until(&rooms, |state| {
-        texts(state).iter().any(|row| *row == ("bot", REPLY))
-    });
+    until(&rooms, |state| texts(state).contains(&("bot", REPLY)));
     mock.with(|world| world.holds = false);
     ended(&rooms);
     let told = mock.sent().last().unwrap().matches("w5t2hx8b").count();
