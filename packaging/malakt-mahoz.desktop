@@ -2,6 +2,10 @@
 Type=Application
 Name=Malakt Mahoz
 Comment=オフラインのタスク管理ツール
+Comment[en]=Offline task manager
+Comment[ko]=오프라인 작업 관리 도구
+Comment[zh_CN]=离线任务管理工具
+Comment[zh_TW]=離線任務管理工具
 Exec=malakt-mahoz
 Icon=io.github.ema0315.malakt-mahoz
 Terminal=false

@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use super::{pairs, Lang, Shown, Tongue};
 
-pub(crate) const OPEN: &[&str] = &[];
+pub(crate) const OPEN: &[&str] = &["ko", "zh-hans", "zh-hant"];
 
 macro_rules! shipped {
     ($($code:literal $name:literal),+ $(,)?) => {

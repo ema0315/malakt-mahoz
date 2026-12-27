@@ -1,0 +1,220 @@
+Backlog の API キーが正しくありません	Backlog 的 API 金鑰不正確
+Backlog で権限がありません。{errors}	在 Backlog 中沒有權限。{errors}
+Backlog で見つかりません	在 Backlog 中找不到
+Backlog がエラーを返しました（{status}）	Backlog 傳回了錯誤（{status}）
+Backlog がエラーを返しました（{status}）。{errors}	Backlog 傳回了錯誤（{status}）。{errors}
+Backlog のプロジェクトに、状態「{status}」に当たるものがありません	Backlog 專案中沒有與狀態「{status}」對應的項
+Backlog のプロジェクトに課題の種別がありません	Backlog 專案中沒有課題種類
+Backlog で作った課題を読めませんでした	無法讀取在 Backlog 建立的課題
+{e}（作った課題も消せませんでした。{failed}）	{e}（建立的課題也無法刪除。{failed}）
+Backlog の課題を読めませんでした	無法讀取 Backlog 課題
+Backlog で書いた課題を読めませんでした	無法讀取寫入 Backlog 的課題
+Backlog のユーザーを読めませんでした	無法讀取 Backlog 使用者
+タスクの場所 {href} を読めません	無法讀取任務位置 {href}
+タスクではありません	不是任務
+ClickUp のトークンが正しくありません	ClickUp 權杖不正確
+ClickUp で権限がありません。{text}	在 ClickUp 中沒有權限。{text}
+ClickUp で見つかりません	在 ClickUp 中找不到
+ClickUp がエラーを返しました（{status}）	ClickUp 傳回了錯誤（{status}）
+ClickUp がエラーを返しました（{status}）。{text}	ClickUp 傳回了錯誤（{status}）。{text}
+ClickUp のリストに、状態「{status}」に当たるステータスがありません	ClickUp 清單中沒有與狀態「{status}」對應的狀態
+日付 {d} を ClickUp の形にできませんでした	無法將日期 {d} 轉換為 ClickUp 格式
+ClickUp で作ったタスクを読めませんでした	無法讀取在 ClickUp 建立的任務
+ClickUp のタスクを読めませんでした	無法讀取 ClickUp 任務
+ClickUp で書いたタスクを読めませんでした	無法讀取寫入 ClickUp 的任務
+ClickUp のユーザーを読めませんでした	無法讀取 ClickUp 使用者
+サーバーが暗号化されていない URL（{to}）へ案内したので、接続をやめました	伺服器引導到了未加密的 URL（{to}），已停止連線
+サーバーが別のサーバー（{server}）へ案内したので、パスワードを送らずに止めました。そのサーバーを使うときは、URL に {url} を入れて追加してください	伺服器引導到了另一台伺服器（{server}），未傳送密碼即已停止。如要使用該伺服器，請在 URL 中填入 {url} 後新增
+サーバーの返事を読めませんでした（{e}）	無法讀取伺服器的回應（{e}）
+ユーザー名かパスワードが違います（401）	使用者名稱或密碼錯誤（401）
+このアカウントでは使えません（403）	此帳戶無法使用（403）
+URL が見つかりません（404）	找不到 URL（404）
+短い時間に何度もつないだため、断られました。少し待ってから試してください（429）	短時間內連線次數過多，已被拒絕。請稍後再試（429）
+同期先のサーバーが応答できませんでした。少し待ってから試してください（{s}）	同步目標伺服器無法回應。請稍後再試（{s}）
+同期先のサーバーに断られました。接続の設定を確かめてください（{s}）	被同步目標伺服器拒絕。請檢查連線設定（{s}）
+{name} に接続できませんでした（{e}）	無法連線到 {name}（{e}）
+リダイレクトが多すぎます	重定向次數過多
+CalDAV のサーバーではないようです	似乎不是 CalDAV 伺服器
+CalDAV のサーバーが見つかりません	找不到 CalDAV 伺服器
+カレンダーの置き場が見つかりません	找不到日曆存放位置
+iCalendar の形ではありません	不是 iCalendar 格式
+UID がありません	缺少 UID
+Notion のトークンが正しくありません	Notion 權杖不正確
+Notion で権限がありません。{text}	在 Notion 中沒有權限。{text}
+Notion で見つかりません。インテグレーションにデータベースをつないでいるか確認してください	在 Notion 中找不到。請確認已將資料庫連線到整合
+Notion がエラーを返しました（{status}）	Notion 傳回了錯誤（{status}）
+Notion がエラーを返しました（{status}）。{text}	Notion 傳回了錯誤（{status}）。{text}
+Notion のデータベースのプロパティを読めませんでした	無法讀取 Notion 資料庫的屬性
+Notion のデータベースにタイトルのプロパティがありません	Notion 資料庫沒有標題屬性
+Notion のデータベースに、状態「{status}」に当たる選択肢がありません	Notion 資料庫中沒有與狀態「{status}」對應的選項
+Notion のデータベースに、この優先度に当たる選択肢がありません	Notion 資料庫中沒有與此優先順序對應的選項
+日付 {d} を Notion の形にできませんでした	無法將日期 {d} 轉換為 Notion 格式
+Notion で作ったページを読めませんでした	無法讀取在 Notion 建立的頁面
+Notion のページを読めませんでした	無法讀取 Notion 頁面
+Notion で書いたページを読めませんでした	無法讀取寫入 Notion 的頁面
+（名前のないデータベース）	（未命名的資料庫）
+Redmine の API キーが正しくありません	Redmine 的 API 金鑰不正確
+Redmine で権限がありません。管理の設定で REST API が有効か、プロジェクトのロールを確認してください	在 Redmine 中沒有權限。請檢查管理設定中是否啟用了 REST API，以及專案角色
+Redmine で見つかりません	在 Redmine 中找不到
+Redmine が受け付けませんでした。{errors}	Redmine 未接受請求。{errors}
+Redmine がエラーを返しました（{status}）	Redmine 傳回了錯誤（{status}）
+Redmine がエラーを返しました（{status}）。{errors}	Redmine 傳回了錯誤（{status}）。{errors}
+Redmine に、状態「{status}」に当たるステータスがありません	Redmine 中沒有與狀態「{status}」對應的狀態
+Redmine で作ったチケットを読めませんでした	無法讀取在 Redmine 建立的工單
+Redmine のチケットを読めませんでした	無法讀取 Redmine 工單
+Redmine で書いたチケットを読めませんでした	無法讀取寫入 Redmine 的工單
+Redmine のユーザーを読めませんでした	無法讀取 Redmine 使用者
+{name} に接続できませんでした（{text}）	無法連線到 {name}（{text}）
+{name} の返事を読めませんでした（{e}）	無法讀取 {name} 的回應（{e}）
+{name} が混んでいて、返事がありません	{name} 繁忙，沒有回應
+Slack CLI を呼べません	無法呼叫 Slack CLI
+Slack リストの URL ではありません: {urls}	不是 Slack 清單的 URL：{urls}
+Slack CLI のトークンが使えません（{code}）	Slack CLI 權杖無法使用（{code}）
+Slack CLI のトークンに {needed} の権限がありません（missing_scope）	Slack CLI 權杖沒有 {needed} 權限（missing_scope）
+Slack リストが見つかりません（list_not_found）	找不到 Slack 清單（list_not_found）
+Slack への呼び出しが多すぎました。少し待ってから同期してください	對 Slack 的呼叫過多。請稍後再同步
+Slack が断りました（{code}）	Slack 拒絕了請求（{code}）
+Slack CLI の答えを読めませんでした	無法讀取 Slack CLI 的回答
+理由なし	無原因
+Slack のユーザーを読めませんでした	無法讀取 Slack 使用者
+Slack の担当者 {id} を読めませんでした。{text}	無法讀取 Slack 負責人 {id}。{text}
+Slack リスト {list} の列を読めませんでした	無法讀取 Slack 清單 {list} 的列
+Slack リストの「{column}」に、優先度「{priority}」に当たる選択肢がありません	Slack 清單的「{column}」中沒有與優先順序「{priority}」對應的選項
+Slack リストの「{column}」に、状態「{status}」に当たる選択肢がありません	Slack 清單的「{column}」中沒有與狀態「{status}」對應的選項
+Slack リストで作った項目を読めませんでした	無法讀取在 Slack 清單中建立的項目
+Slack リスト {list} を読めませんでした。{e}	無法讀取 Slack 清單 {list}。{e}
+通知を読むプロセスとつながりません: {error}	無法連線到讀取通知的處理程序：{error}
+通知を読むプロセスが起動しませんでした	讀取通知的處理程序未能啟動
+通知を読むプロセスが途中で終わりました	讀取通知的處理程序中途退出
+通知を読むプロセスが終わりました	讀取通知的處理程序已退出
+この OS では、ほかのアプリの通知を読めません	此作業系統無法讀取其他應用程式的通知
+ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります	要讀取其他應用程式的通知，需要將本應用程式註冊到 Windows
+ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください	要讀取其他應用程式的通知，請在 Windows 設定中開啟開發人員模式
+通知へのアクセスが許可されていません	未允許存取通知
+通知へのアクセスが Windows の設定で拒否されています	存取通知已在 Windows 設定中被拒絕
+セッション D-Bus から通知が届かなくなりました	不再從工作階段 D-Bus 收到通知
+プログラムの場所を読めません: {e}	無法讀取程式位置：{e}
+プログラムのフォルダを読めません: {path}	無法讀取程式資料夾：{path}
+プログラムの名前を読めません: {path}	無法讀取程式名稱：{path}
+{path} に書けませんでした: {e}	無法寫入 {path}：{e}
+通知を読むプロセスが Windows のパッケージとして起動しませんでした	讀取通知的處理程序未能以 Windows 套件形式啟動
+素材のプラグインは実行できません	素材外掛無法執行
+{name} を読めませんでした: {e}	無法讀取 {name}：{e}
+有効にしたあとで、プラグインのファイルが変わりました。設定の「プラグイン」でもう一度有効にしてください	啟用後外掛檔案發生了變化。請在設定的「外掛」中重新啟用
+フォルダーを読めませんでした: {error}	無法讀取資料夾：{error}
+{name} が UTF-8 ではありません	{name} 不是 UTF-8
+{name} が正しくありません: {e}	{name} 不正確：{e}
+素材を読み込めません（合計 32 MB まで）: {file}	無法載入素材（總計最多 32 MB）：{file}
+素材が大きすぎます	素材過大
+タスク・ワークスペース・担当者・コメントを読む	讀取任務、工作區、負責人和評論
+設定「{title}」は {MAX_TEXT_CHARS} 文字までにしてください	設定「{title}」最多 {MAX_TEXT_CHARS} 個字元
+設定「{title}」は文字にしてください	設定「{title}」須為字串
+設定「{title}」は true か false にしてください	設定「{title}」須為 true 或 false
+設定「{title}」は {options} のどれかにしてください	設定「{title}」須為 {options} 之一
+id「{id}」は英小文字・数字・- の {MAX_ID_CHARS} 文字までにしてください	id「{id}」須為最多 {MAX_ID_CHARS} 個字元的小寫字母、數字和 -
+name は 1〜{MAX_NAME_CHARS} 文字にしてください	name 須為 1～{MAX_NAME_CHARS} 個字元
+api {api} には対応していません（このアプリは {API_VERSION}）	不支援 api {api}（此應用程式為 {API_VERSION}）
+wasm「{wasm}」は、plugin.toml のフォルダーの中のファイルにしてください	wasm「{wasm}」須為 plugin.toml 所在資料夾內的檔案
+コマンドの id「{id}」は英小文字・数字・- にしてください	命令 id「{id}」須由小寫字母、數字和 - 組成
+コマンドの id「{id}」が 2 つあります	命令 id「{id}」有 2 個
+コマンド「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください	命令「{id}」的 title 須為 1～{MAX_NAME_CHARS} 個字元
+スタイルと音のプラグインには実行機能を追加できません	樣式和聲音外掛不能新增執行功能
+素材の指定を確認してください: {id}	請檢查素材指定：{id}
+{what}の id「{id}」は英小文字・数字・- にしてください	{what}的 id「{id}」須由小寫字母、數字和 - 組成
+{what}の id「{id}」が 2 つあります	{what}的 id「{id}」有 2 個
+{what}「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください	{what}「{id}」的 title 須為 1～{MAX_NAME_CHARS} 個字元
+設定@plugin	設定
+欄@plugin	欄
+列@plugin	列
+設定「{id}」の options がありません	設定「{id}」缺少 options
+設定「{id}」の options は 1〜{MAX_NAME_CHARS} 文字にしてください	設定「{id}」的 options 須為 1～{MAX_NAME_CHARS} 個字元
+設定「{id}」の options に「{option}」が 2 つあります	設定「{id}」的 options 中「{option}」有 2 個
+設定「{id}」の options は type = "select" のときだけ書けます	設定「{id}」的 options 只能在 type = "select" 時填寫
+ツールの name「{name}」は英小文字で始め、英小文字・数字・_ にしてください（__ と、最後の _ は使えません）	工具 name「{name}」須以小寫字母開頭，由小寫字母、數字和 _ 組成（不能使用 __ 和末尾的 _）
+ツールの name「{name}」が 2 つあります	工具 name「{name}」有 2 個
+ツール「{name}」は、プラグインの id と合わせて {max} 文字までにしてください（{full}）	工具「{name}」與外掛 id 合計最多 {max} 個字元（{full}）
+ツール「{name}」の description は 1〜{MAX_DESCRIPTION_CHARS} 文字にしてください	工具「{name}」的 description 須為 1～{MAX_DESCRIPTION_CHARS} 個字元
+ツール「{name}」の input は type = "object" の JSON Schema にしてください	工具「{name}」的 input 須為 type = "object" 的 JSON Schema
+{tool} というツールはありません	沒有名為 {tool} 的工具
+{tool} はプラグインからは使えません	外掛無法使用 {tool}
+{tool} を使うには、plugin.toml の permissions に "{need}" が要ります	使用 {tool} 需要在 plugin.toml 的 permissions 中加入 "{need}"
+{tool} で画像ファイルを読むことは、プラグインからはできません	外掛無法透過 {tool} 讀取圖片檔案
+{tool} でフォルダーを指定することは、プラグインからはできません	外掛無法透過 {tool} 指定資料夾
+結果が JSON ではありません: {e}	結果不是 JSON：{e}
+結果は JSON のオブジェクトにしてください	結果須為 JSON 物件
+結果の {key} が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	結果的 {key} 過長（最多 {MAX_OUTCOME_CHARS} 個字元）
+結果の {key} は文字列にしてください: {other}	結果的 {key} 須為字串：{other}
+結果に知らない項目 {key} があります	結果中有未知項目 {key}
+call_tool の入力が JSON ではありません: {error}	call_tool 的輸入不是 JSON：{error}
+call_tool の入力に name がありません	call_tool 的輸入缺少 name
+プラグインに関数 {export} がありません	外掛中沒有函式 {export}
+結果の markdown が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	結果的 markdown 過長（最多 {MAX_OUTCOME_CHARS} 個字元）
+結果の markdown は文字列にしてください: {other}	結果的 markdown 須為字串：{other}
+結果の values の {id} が長すぎます（{MAX_CELL_CHARS} 文字まで）	結果 values 中的 {id} 過長（最多 {MAX_CELL_CHARS} 個字元）
+結果の values の {id} は文字列にしてください: {other}	結果 values 中的 {id} 須為字串：{other}
+結果の values は、タスクの ID ごとの文字のオブジェクトにしてください: {other}	結果的 values 須為以任務 ID 為鍵、字串為值的物件：{other}
+結果が長すぎます（{MAX_TOOL_CHARS} 文字まで）	結果過長（最多 {MAX_TOOL_CHARS} 個字元）
+呼んだ側が止まりました	呼叫方已停止
+プラグインを動かすスレッドを作れませんでした: {e}	無法建立執行外掛的執行緒：{e}
+call_tool を呼べません	無法呼叫 call_tool
+プラグインを読み込めませんでした: {e}	無法載入外掛：{e}
+プラグインの時間を測るスレッドを作れませんでした: {e}	無法建立外掛計時執行緒：{e}
+プラグインの時間を測るスレッドが止まりました	外掛計時執行緒已停止
+メモリの上限を超えました	超過了記憶體上限
+メモリの範囲外です	超出記憶體範圍
+参照できないメモリです	記憶體無法存取
+変数名を確認してください	請檢查變數名
+プラグインからネットワークへは接続できません	外掛無法連線網路
+プラグインが {code} を返しました	外掛傳回了 {code}
+結果を文字として読めません: {e}	無法將結果作為文字讀取：{e}
+有効にしたあとでファイルが変わりました。もう一度有効にするまで動きません	啟用後檔案發生了變化。重新啟用之前不會執行
+警告を出したあとで、プラグインが変わりました。もう一度取得してください	發出警告後外掛發生了變化。請重新取得
+同じ ID のプラグインが登録されています	已註冊了相同 ID 的外掛
+プラグインのフォルダーを追加してください	請新增外掛資料夾
+プラグインが見つかりません	找不到外掛
+プラグイン「{name}」は無効です	外掛「{name}」已停用
+プラグイン「{name}」のファイルが、有効にしたあとで変わりました。設定の「プラグイン」でもう一度有効にしてください	外掛「{name}」的檔案在啟用後發生了變化。請在設定的「外掛」中重新啟用
+プラグイン「{name}」: {tool}	外掛「{name}」：{tool}
+プラグインのフォルダーの設定を読めませんでした: {e}	無法讀取外掛資料夾設定：{e}
+プラグインの承認の設定を読めませんでした: {e}	無法讀取外掛批准設定：{e}
+プラグイン {id} の設定の値を読めませんでした	無法讀取外掛 {id} 的設定值
+プラグイン「{name}」に設定 {key} はありません	外掛「{name}」沒有設定 {key}
+{path} はもうあります	{path} 已存在
+{path} に書き込めませんでした: {e}	無法寫入 {path}：{e}
+同梱のプラグインは削除できません	無法刪除內建外掛
+{path} を削除できませんでした: {e}	無法刪除 {path}：{e}
+PC のフォルダーの絶対パスを入力してください	請輸入 PC 資料夾的絕對路徑
+リスト「{name}」: {error}	清單「{name}」：{error}
+リマインダーへのアクセスが許可されていません。システム設定の「プライバシーとセキュリティ」>「リマインダー」で許可してください	未允許存取提醒事項。請在系統設定的「隱私與安全性」>「提醒事項」中允許
+macOS から答えが返りませんでした	macOS 未返回答覆
+リストの中身を読めませんでした	無法讀取清單內容
+リマインダーのリストの置き場所が見つかりません	找不到提醒事項清單的存放位置
+リストが見つかりません	找不到清單
+期限 {due}@toast	截止日期 {due}
+。	。
+OS の通知を読めませんでした: {text}	無法讀取系統通知：{text}
+https の URL だけを使えます: {url}	只能使用 https URL：{url}
+ユーザー名やパスワードの入った URL は使えません	不能使用包含使用者名稱或密碼的 URL
+インターネットのホストではありません: {host}	不是網際網路主機：{host}
+URL を確認してください: {text}	請檢查 URL：{text}
+プラグインのファイルの URL を確認してください: {url}	請檢查外掛檔案的 URL：{url}
+転送先の URL が正しくありません: {to}	轉發目標 URL 不正確：{to}
+ファイルが大きすぎます: {url}	檔案過大：{url}
+見つかりません: {url}	找不到：{url}
+GitHub の取得の回数の上限です。時間をおいて試してください	已達到 GitHub 的取得次數上限。請過一段時間再試
+{url} を取得できませんでした: HTTP {status}	無法取得 {url}：HTTP {status}
+転送が多すぎます: {from}	重定向過多：{from}
+gist の情報を読めませんでした: {e}	無法讀取 gist 資訊：{e}
+gist のリビジョンを読めませんでした	無法讀取 gist 修訂版本
+gist のプラグインのファイルが決まりません。ファイルの URL を指定してください	無法確定 gist 中的外掛檔案。請指定檔案 URL
+gist に {name} がありません	gist 中沒有 {name}
+GitHub のコミットを読めませんでした: {reference}	無法讀取 GitHub 提交：{reference}
+中身が指定したバージョンと違います。今の SHA-256: {revision}	內容與指定版本不同。當前 SHA-256：{revision}
+{name} を取得できません。この URL では 1 ファイルのプラグインだけを使えます	無法取得 {name}。此 URL 只能使用單檔案外掛
+gist のバージョンは 40 文字のリビジョンにしてください	gist 版本須為 40 個字元的修訂版本
+プラグインが大きすぎます	外掛過大
+使えないファイル名です: {name}	無法使用的檔名：{name}
+{name} の base64 を読めませんでした: {e}	無法讀取 {name} 的 base64：{e}
+見えない文字か制御文字があります: {text}	含有不可見字元或控制字元：{text}
+version は 1〜{MAX_NAME_CHARS} 文字にしてください	version 須為 1～{MAX_NAME_CHARS} 個字元
+保存したあとでファイルが書き換えられています。更新すると取得し直します	儲存後檔案被改寫。更新時會重新取得

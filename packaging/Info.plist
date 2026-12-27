@@ -28,6 +28,16 @@
   <string>タスクを期限つきでリマインダーに入れ、リマインダーで完了にしたものをタスクに反映します。</string>
   <key>NSRemindersUsageDescription</key>
   <string>タスクを期限つきでリマインダーに入れ、リマインダーで完了にしたものをタスクに反映します。</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>ja</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>ja</string>
+    <string>en</string>
+    <string>ko</string>
+    <string>zh-Hans</string>
+    <string>zh-Hant</string>
+  </array>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

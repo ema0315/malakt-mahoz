@@ -1,0 +1,288 @@
+動作	동작
+名前と接続先	이름과 연결 대상
+振り分けのモデル	분배 모델
+ChatGPT アカウント	ChatGPT 계정
+使用量のシェル	사용량 셸
+新しいタスクを整える	새 작업 정리
+コメントから進捗を更新する	댓글로 진행률 업데이트
+リンクのブラウザ取得	브라우저로 링크 가져오기
+Slack をブラウザで読む	브라우저로 Slack 읽기
+AI のタブのシェル	AI 탭의 셸
+ACP のシェル	ACP 셸
+最近の通知	최근 알림
+考え中に送ったメッセージを、続きか並列かに振り分ける	생각 중에 보낸 메시지를 이어서 할지 병렬로 할지 분배
+コマンド実行とタスク削除を確認なしで行う	확인 없이 명령 실행과 작업 삭제
+名前・インストラクション・アイコン	이름, 지침, 아이콘
+AI が従う指示と手順	AI가 따르는 지시와 절차
+決まった時刻に、bot がワークスペースで指示を実行する	정해진 시각에 bot이 워크스페이스에서 지시를 실행
+決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	정해진 시각에 새 작업을 만들고, AI 지시가 있으면 AI가 실행
+タスクを作ると、AI がリンクを読んでタイトルと説明を整える	작업을 만들면 AI가 링크를 읽고 제목과 설명을 정리
+タスクにコメントを書くと、AI が進捗・状態・期限を更新する	작업에 댓글을 쓰면 AI가 진행률, 상태, 기한을 업데이트
+gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	gh와 Slack CLI로 읽을 수 없는 GitHub와 Slack 링크를 인앱 브라우저 로그인으로 읽기
+Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	Slack CLI를 쓰지 않고 인앱 브라우저 로그인으로 Slack 링크 읽기
+AI のコマンドを動かすシェル	AI 명령을 실행하는 셸
+ACP エージェントを起動する標準のシェル	ACP 에이전트를 시작하는 기본 셸
+使用量を読む codex を動かすシェル	사용량을 읽는 codex를 실행하는 셸
+ACP エージェントを起動するシェル	ACP 에이전트를 시작하는 셸
+gh でログインしているアカウント	gh에 로그인한 계정
+タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	작업의 이슈나 풀 리퀘스트에 진전이 있으면 AI가 작업에 댓글 작성
+ほかのアプリの通知を受け取る	다른 앱의 알림 받기
+アプリ内ブラウザのページの通知を受け取る	인앱 브라우저 페이지의 알림 받기
+上から順に見て、最初に合ったルールの指示でメイン bot が動く	위에서부터 확인해 처음 일치한 규칙의 지시로 메인 bot이 동작
+AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot 봇 캐릭터 이름 지침 지시 아이콘 움직임 애니메이션 말풍선 기억 기억한 것
+AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi	AI Claude ChatGPT OpenCode Cursor 제공자 연결 대상 로컬 Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 호환 ACP 에이전트 Claude Code Codex Copilot goose Qwen pi
+AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除	AI 서비스 연결 대상 기본 URL OpenAI 호환 ACP 에이전트 명령 추가 삭제
+AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost	AI 로컬 Ollama LM Studio llama.cpp vLLM LocalAI Jan URL 포트 localhost
+AI 考える	AI 생각
+AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell	AI ACP 에이전트 셸 터미널 프로필 WSL PowerShell
+AI ChatGPT OpenAI サインイン ログイン プラン SSO	AI ChatGPT OpenAI 로그인 플랜 SSO
+AI キー 鍵	AI 키 열쇠
+ターミナル シェル	터미널 셸
+AI ACP エージェント ターミナル シェル WSL PowerShell	AI ACP 에이전트 터미널 셸 WSL PowerShell
+AI ChatGPT codex 使用量 ターミナル シェル WSL	AI ChatGPT codex 사용량 터미널 셸 WSL
+gh ログイン	gh 로그인
+AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得	AI GitHub Slack gh slack-cli CLI 링크 브라우저 로그인 가져오기
+AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web	AI Slack slack-cli CLI 링크 브라우저 로그인 가져오기 Web
+AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース	AI 스킬 규칙 SKILL.md 절차 지시 전제 프롬프트 워크스페이스
+AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース	AI bot 루틴 예약 정기 매주 매일 매월 요약 보고 지금 실행 워크스페이스
+定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース	예약 정기 매주 매일 매월 보고 반복 일정 워크스페이스
+AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化	AI bot 메인 외부 알림 알림 수신 채팅 정규식 규칙 필터 작업화
+自動で探す	자동으로 찾기
+検索、またはモデル ID を入力	검색하거나 모델 ID 입력
+例: 敬語で短く答える。タスクの期限には厳しく	예: 존댓말로 짧게 답하기.\n작업 기한은 엄격하게
+使うとき	사용할 때
+例: PR のタスクは優先度を高にする	예: PR 작업은 우선순위를 높음으로
+例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	예: 이번 주 작업 상황을 정리해서\n"주간 요약" 작업에 댓글 달기
+例: 先週完了したタスクから、定例の報告を下書きする	예: 지난주 완료한 작업으로\n정례 보고 초안 작성
+確認中…	확인 중…
+ブラウザでサインイン中	브라우저에서 로그인 중
+ChatGPT のプランを使用中	ChatGPT 플랜 사용 중
+「{name}」を本当に削除していいですか？	"{name}"을(를) 정말 삭제할까요?
+サーバーの URL	서버 URL
+探し直す	다시 찾기
+OS のキーチェーン	OS 키체인
+環境変数 {name}	환경 변수 {name}
+gh にログインしていません	gh에 로그인하지 않음
+gh から読み直す	gh에서 다시 읽기
+Enter で、入力した ID を使います	Enter를 누르면 입력한 ID를 사용합니다
+モデルを検索	모델 검색
+AI のタブと同じ（{name}）	AI 탭과 동일({name})
+AI のタブと同じにする	AI 탭과 같게 하기
+画像を選ぶ画面を開けませんでした。{error}	이미지 선택 화면을 열지 못했습니다. {error}
+AI bot を読めませんでした: {error}	AI bot을 읽지 못했습니다: {error}
+メインの bot を読めませんでした: {error}	메인 bot을 읽지 못했습니다: {error}
+毎日 {time}	매일 {time}
+グラデーション	그러데이션
+線	선
+ギラギラ	번쩍번쩍
+動きなし	움직임 없음
+きらきら	반짝반짝
+ふわふわ	둥실둥실
+回転	회전
+流れる	흐르기
+文字の色 テーマ	글자색: 테마
+文字の色 白	글자색: 흰색
+文字の色 黒	글자색: 검은색
+影の色 テーマ	그림자 색: 테마
+影の色 文字の反対	그림자 색: 글자의 반대
+影の色 白	그림자 색: 흰색
+影の色 黒	그림자 색: 검은색
+影の濃さ {value}%	그림자 진하기 {value}%
+影の幅 {level}px	그림자 너비 {level}px
+影のぼかし {level}px	그림자 흐림 {level}px
+台詞	대사
+外部通知のルールを読めませんでした: {error}	외부 알림 규칙을 읽지 못했습니다: {error}
+ルールを追加	규칙 추가
+ルールの名前	규칙 이름
+すべての通知元	모든 알림 출처
+通知元の正規表現	알림 출처 정규식
+一致の正規表現	일치 정규식
+除外の正規表現	제외 정규식
+メイン bot への指示	메인 bot에 대한 지시
+この通知元でルールを追加	이 알림 출처로 규칙 추가
+サービス: {service_label}	서비스: {service_label}
+モデル: {model_label}	모델: {model_label}
+シェル: {shown}	셸: {shown}
+考える深さ: {value}	생각 깊이: {value}
+ルーティンを読めませんでした: {error}	루틴을 읽지 못했습니다: {error}
+ルーティンを追加	루틴 추가
+ルーティンの名前	루틴 이름
+bot の AI	bot의 AI
+いつ: {value}	언제: {value}
+次に実行する日時	다음 실행 일시
+bot への指示	bot에 대한 지시
+いつ	언제
+{what}を読めませんでした: {e}	{what}을(를) 읽지 못했습니다: {e}
+ワークスペースの設定	워크스페이스 설정
+1日3時間、90分、1.5h	1d 3h, 90m, 1.5h
+添付できませんでした。{list}	첨부하지 못했습니다. {list}
+予想工数「{text}」を読めませんでした	예상 공수 "{text}"을(를) 읽지 못했습니다
+定時タスクを読めませんでした: {error}	예약 작업을 읽지 못했습니다: {error}
+定時タスクを追加	예약 작업 추가
+定時タスクのタイトル	예약 작업 제목
+通知の標準	알림 기본값
+所要時間の基準の標準	소요 시간 기준 기본값
+次に作る日時	다음 생성 일시
+状態: {value}	상태: {value}
+ワークスペースの設定（{value}）	워크스페이스 설정({value})
+優先度: {shown_priority}	우선순위: {shown_priority}
+担当: {shown_people}	담당: {shown_people}
+{name} の役: {code}	{name}의 역할: {code}
+標準（{value}）	기본값({value})
+通知: {shown}	알림: {shown}
+標準に合わせる（{value}）	기본값에 맞춤({value})
+進捗: {value}%	진행률: {value}%
+所要時間の基準: {shown_basis}	소요 시간 기준: {shown_basis}
+ワークスペースの設定（なし）	워크스페이스 설정(없음)
+ワークスペースの設定（{list}）	워크스페이스 설정({list})
+ラベル「{c}」を外す	라벨 "{c}" 제거
+ワークスペースの設定に戻す	워크스페이스 설정으로 되돌리기
+（消したタスク）	(삭제된 작업)
+親タスク: {shown_parent}	상위 작업: {shown_parent}
+同期先: {shown_links}	동기화 대상: {shown_links}
+サブタスク「{title}」を外す	하위 작업 "{title}" 제거
+同期先	동기화 대상
+スキルを読めませんでした: {error}	스킬을 읽지 못했습니다: {error}
+スキルを追加	스킬 추가
+スキルの名前	스킬 이름
+別のウィンドウから、画面のツールの結果を読めませんでした	다른 창에서 화면 도구의 결과를 읽지 못했습니다
+画面のツールを動かしていたウィンドウが閉じられました	화면 도구를 실행하던 창이 닫혔습니다
+ウィンドウを開けませんでした: {e}	창을 열지 못했습니다: {e}
+kind は main / pomodoro / timer のどれかです: {other}	kind는 main, pomodoro, timer 중 하나입니다: {other}
+on（true か false）が必要です	on(true 또는 false)이 필요합니다
+action が正しくありません: {other}	action이 올바르지 않습니다: {other}
+入れ替えられる新しい版はまだありません	교체할 수 있는 새 버전이 아직 없습니다
+{n} 件のタスクを {path} に書き出しました。	{n}건의 작업을 {path}에 내보냈습니다.
+取り込めませんでした	가져오지 못했습니다
+{n} 件のタスクを取り込みました。	{n}건의 작업을 가져왔습니다.
+{key} が正しくありません: {other}	{key}이(가) 올바르지 않습니다: {other}
+icon と image_path は一緒に渡せません	icon과 image_path는 함께 전달할 수 없습니다
+画像をアイコンにできませんでした	이미지를 아이콘으로 만들지 못했습니다
+アイコンを変えられませんでした	아이콘을 바꾸지 못했습니다
+bot のアイコンを変えられませんでした	bot의 아이콘을 바꾸지 못했습니다
+「{name}」という名前のテーマがもうあります	"{name}"이라는 테마가 이미 있습니다
+「{new_name}」という名前のテーマがもうあります	"{new_name}"이라는 테마가 이미 있습니다
+自分のテーマに「{name}」はありません	내 테마에 "{name}"이(가) 없습니다
+レイアウトは {choices} のどれかです: {name}	레이아웃은 {choices} 중 하나입니다: {name}
+expanded が正しくありません	expanded가 올바르지 않습니다
+expanded の {id} が正しくありません	expanded의 {id}이(가) 올바르지 않습니다
+ワークスペースが見つかりません: {id}	워크스페이스를 찾을 수 없습니다: {id}
+ペインが 1 つだけなので閉じられません	패널이 하나뿐이라 닫을 수 없습니다
+「{name}」という配置はありません	"{name}"이라는 배치가 없습니다
+workspace_id が必要です	workspace_id가 필요합니다
+変更履歴は、タスクを開いているときに出せます	변경 기록은 작업을 열었을 때 볼 수 있습니다
+task_id が必要です	task_id가 필요합니다
+name が正しくありません: {other}	name이 올바르지 않습니다: {other}
+shell は {list} のどれかです: {shell}	shell은 {list} 중 하나입니다: {shell}
+auto_lock_minutes は分数です: {value}	auto_lock_minutes는 분 단위 숫자입니다: {value}
+auto_lock_minutes は 0 / {list} のどれかです: {minutes}	auto_lock_minutes는 0 또는 {list} 중 하나입니다: {minutes}
+locked_notices は title / hidden のどれかです: {code}	locked_notices는 title / hidden 중 하나입니다: {code}
+auto_lock_minutes か locked_notices を渡してください	auto_lock_minutes 또는 locked_notices를 전달해 주세요
+自動でロックするまでの時間を保存できませんでした	자동 잠금 시간을 저장하지 못했습니다
+ロック中の通知の設定を保存できませんでした	잠금 중 알림 설정을 저장하지 못했습니다
+pane_keys は herdr / tmux のどれかです: {code}	pane_keys는 herdr / tmux 중 하나입니다: {code}
+リマインダーの設定を保存できませんでした: {e}	미리 알림 설정을 저장하지 못했습니다: {e}
+キー操作を保存できませんでした	단축키를 저장하지 못했습니다
+テーマは {choices} のどれかです: {name}	테마는 {choices} 중 하나입니다: {name}
+scene は none / sky / forest / dusk か、画像ファイルの場所です（ファイルが見つかりません: {key}）	scene은 none / sky / forest / dusk 또는 이미지 파일의 위치입니다(파일을 찾을 수 없습니다: {key})
+{key} は 0〜{max} の整数です: {v}	{key}은(는) 0~{max}의 정수입니다: {v}
+text_size は {min}〜{max} の整数です: {v}	text_size는 {min}~{max}의 정수입니다: {v}
+書体「{name}」はこの PC にありません。list_fonts で探してください	글꼴 "{name}"은(는) 이 PC에 없습니다. list_fonts로 찾아 주세요
+font が正しくありません: {other}	font가 올바르지 않습니다: {other}
+app_name が正しくありません: {other}	app_name이 올바르지 않습니다: {other}
+{key} は #rrggbb の色です: {s}	{key}은(는) #rrggbb 색상입니다: {s}
+emoji が必要です	emoji가 필요합니다
+詰める前のやり取りがありません	압축할 이전 대화가 없습니다
+この OS では受け取れない	이 OS에서는 받을 수 없습니다
+provider は {choices} のどれかです: {p}	provider는 {choices} 중 하나입니다: {p}
+model が空です	model이 비어 있습니다
+effort は {choices} のどれかです: {e}	effort는 {choices} 중 하나입니다: {e}
+アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	액세스 키 "{key}"은(는) 읽기 전용입니다. {name}은(는) 쓰기 권한이 있는 플러그인 도구이므로 사용할 수 없습니다.
+アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	키 없는 연결은 읽기 전용입니다. {name}은(는) 쓰기 권한이 있는 플러그인 도구이므로 사용할 수 없습니다.
+アクセスキー「{key}」は読み取りのみです。{name} は使えません。	액세스 키 "{key}"은(는) 읽기 전용입니다. {name}은(는) 사용할 수 없습니다.
+アクセスキーなしの接続は読み取りのみです。{name} は使えません。	키 없는 연결은 읽기 전용입니다. {name}은(는) 사용할 수 없습니다.
+enabled（true か false）が必要です	enabled(true 또는 false)가 필요합니다
+ほかのアプリがロックしています	다른 앱이 잠갔습니다
+データベースを開けませんでした。malakt-mahoz mcp を起動し直してください。	데이터베이스를 열지 못했습니다. malakt-mahoz mcp를 다시 시작해 주세요.
+データベースを開けませんでした: {e}	데이터베이스를 열지 못했습니다: {e}
+name が必要です	name이 필요합니다
+知らないメソッドです: {other}	알 수 없는 메서드입니다: {other}
+データベースの場所が分からないので、MCP を HTTP で起動できません。	데이터베이스 위치를 알 수 없어 MCP를 HTTP로 시작할 수 없습니다.
+MCP を HTTP で起動できませんでした。{error}	MCP를 HTTP로 시작하지 못했습니다. {error}
+MCP の URL をコピーしました。	MCP URL을 복사했습니다.
+ロック中もキーなしの接続を許可する	잠금 중에도 키 없는 연결 허용
+ロック中もこのアクセスキーを許可する	잠금 중에도 이 액세스 키 허용
+ロック中も使えるアクセスキーをローテートする	잠금 중에도 쓸 수 있는 액세스 키 로테이션
+アクセスキー「{name}」をローテートしました。	액세스 키 "{name}"을(를) 로테이션했습니다.
+アクセスキー「{name}」を失効させました。	액세스 키 "{name}"을(를) 만료시켰습니다.
+ポート番号は 1〜65535 の数字です: {text}	포트 번호는 1~65535의 숫자입니다: {text}
+アプリの実行ファイルの場所が分かりません: {error}	앱 실행 파일의 위치를 알 수 없습니다: {error}
+MCP の設定を作れませんでした: {error}	MCP 설정을 만들지 못했습니다: {error}
+アクセスキーなし	액세스 키 없음
+アクセスキーを発行	액세스 키 발급
+なし（アクセスキー必須）	없음(액세스 키 필수)
+発行 {date}・{used}	발급 {date}, {used}
+無効（{value}）	사용 안 함({value})
+追加時	추가할 때
+発行時	발급할 때
+利用時間	이용 시간
+この決まりを外す	이 규칙 해제
+新しいキーを発行する（今のキーは使えなくなります）	새 키 발급(지금 키는 쓸 수 없게 됩니다)
+このキーを失効させる（元に戻せません）	이 키 만료시키기(되돌릴 수 없습니다)
+アクセスキーの名前	액세스 키 이름
+始まりの時刻	시작 시각
+終わりの時刻	종료 시각
+接続元: この PC（127.0.0.1）のみ	연결 허용: 이 PC(127.0.0.1)만
+起動する	시작
+起動時に自動起動	실행 시 자동 시작
+{port}（空きポートを自動で選択）	{port}(빈 포트 자동 선택)
+発行したキー（表示は今回のみ）	발급한 키(이번에만 표시)
+Claude Code のコマンド	Claude Code 명령
+Claude Code（HTTP）のコマンド	Claude Code(HTTP) 명령
+MCP の設定（JSON）	MCP 설정(JSON)
+Claude Code に登録するコマンドをコピー	Claude Code에 등록하는 명령 복사
+Claude Code に HTTP で登録するコマンドをコピー	Claude Code에 HTTP로 등록하는 명령 복사
+MCP の設定（JSON）をコピー	MCP 설정(JSON) 복사
+アクセスキーをコピーしました。	액세스 키를 복사했습니다.
+Claude Code に登録するコマンドをコピーしました。	Claude Code에 등록하는 명령을 복사했습니다.
+Claude Code に HTTP で登録するコマンドをコピーしました。	Claude Code에 HTTP로 등록하는 명령을 복사했습니다.
+MCP の設定をコピーしました。	MCP 설정을 복사했습니다.
+アクセスを許可する	액세스 허용
+アクセスを不可能にする	액세스 차단
+{n} 秒待っても終わりませんでした	{n}초를 기다려도 끝나지 않았습니다
+{shown} を読めません（{e}）	{shown}을(를) 읽을 수 없습니다({e})
+{shown} の形が違います	{shown}의 형식이 다릅니다
+{shown} の mcpServers の形が違います	{shown}의 mcpServers 형식이 다릅니다
+{shown} に書けません（{e}）	{shown}에 쓸 수 없습니다({e})
+{e}。agy を最新にして、サインインしてください	{e}. agy를 최신 버전으로 업데이트하고 로그인해 주세요
+Cursor の API キーがありません	Cursor API 키가 없습니다
+OpenCode の API キーがありません	OpenCode API 키가 없습니다
+使用量 {left}	사용량 {left}
+API 料金 {text}	API 요금 {text}
+従量 {text}	종량제 {text}
+今日 {amount}	오늘 {amount}
+{month} 月 {amount}	{month}월 {amount}
+API 料金	API 요금
+使用量のページ	사용량 페이지
+従量	종량제
+{month} 月	{month}월
+スキル@all	스킬
+ルーティン@all	루틴
+定時タスク@all	예약 작업
+ルール@all	규칙
+発言@me	내 메시지
+停止@state	정지됨
+〜	~
+{model}（{list}）	{model}({list})
+「{name}」: {error}	"{name}": {error}
+ワークスペース@read	워크스페이스
+添付@read	첨부 파일
+タスク@read	작업
+ワークスペースの設定@read	워크스페이스 설정
+添付@do	첨부
+キーなしで使える時間を追加	키 없이 쓸 수 있는 시간 추가
+ロック中@access	잠금 중
+期限@access	만료
+期限なし@access	만료 없음
+標準（{value}）@basis	{value}
+ワークスペースの設定（{value}）@basis	{value}

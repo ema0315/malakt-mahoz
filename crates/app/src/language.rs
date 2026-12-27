@@ -107,7 +107,7 @@ pub fn chosen(cx: &App) -> Option<String> {
 pub fn component_locale(shown: malakt_words::Shown) -> &'static str {
     match shown.code() {
         "zh-hans" => "zh-CN",
-        "zh-hant" => "zh-HK",
+        "zh-hant" => "zh-TW",
         code => code,
     }
 }
@@ -127,6 +127,7 @@ fn follow(cx: &mut App) {
     cx.global_mut::<Hints>().saved = saved;
     if changed {
         gpui_kit::component::set_locale(component_locale(malakt_words::shown()));
+        crate::fonts::refresh(cx);
         retell(cx);
     }
 }

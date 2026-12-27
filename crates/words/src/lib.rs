@@ -165,6 +165,34 @@ pub fn lang() -> Lang {
     shown().lang()
 }
 
+pub fn counts_months(shown: Shown) -> bool {
+    matches!(shown.code(), "ja" | "ko" | "zh-hans" | "zh-hant")
+}
+
+pub fn script_fonts(shown: Shown) -> &'static [&'static str] {
+    match shown.code() {
+        "zh-hans" => &[
+            "PingFang SC",
+            "Microsoft YaHei UI",
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+        ],
+        "zh-hant" => &[
+            "PingFang TC",
+            "Microsoft JhengHei UI",
+            "Noto Sans CJK TC",
+            "Noto Sans TC",
+        ],
+        "ko" => &[
+            "Apple SD Gothic Neo",
+            "Malgun Gothic",
+            "Noto Sans CJK KR",
+            "Noto Sans KR",
+        ],
+        _ => &[],
+    }
+}
+
 pub fn within<T>(lang: Lang, run: impl FnOnce() -> T) -> T {
     showing(Shown::BuiltIn(lang), run)
 }
