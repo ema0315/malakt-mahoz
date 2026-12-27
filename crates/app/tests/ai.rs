@@ -6504,7 +6504,7 @@ fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.queued.len()), 1);
     assert_eq!(
         read(cx, |s| s.items[bread].clone()),
-        Item::Notice("「前はま」を取り消しました".into())
+        Item::Notice("「前はま」をキャンセルしました".into())
     );
 
     world.reply(text_reply("思わなかっ。"));
@@ -6563,7 +6563,7 @@ fn waiting_files_show_in_the_chat_and_can_be_cancelled(cx: &mut TestAppContext) 
     let items = read(cx, |s| s.items.clone());
     assert_eq!(
         items[ix],
-        Item::Notice("「メモ.txt」を取り消しました".into())
+        Item::Notice("「メモ.txt」をキャンセルしました".into())
     );
     assert_eq!(items[before], Item::Refs(Vec::new()));
     assert!(read(cx, |s| s.queued.is_empty()));

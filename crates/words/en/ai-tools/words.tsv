@@ -166,7 +166,7 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 担当者を更新	Update assignee
 担当者を追加: {name}	Add assignee: {name}
 担当者一覧を取得	List assignees
-既定のスキルを戻す	Restore default skills
+標準のスキルを戻す	Restore default skills
 期限の通知のタイミングを取得	Get due date notification times
 期限の通知のタイミングを変更	Change due date notification times
 添えた{label}「{name}」を読めませんでした: {error}	Couldn't read the attached {label} "{name}": {error}

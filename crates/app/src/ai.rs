@@ -4511,7 +4511,11 @@ impl Session {
                         queued.text.clone()
                     };
                     Item::Notice(
-                        say!("「{text}」を取り消しました", text = clip_chars(&what, 20)).into(),
+                        say!(
+                            "「{text}」をキャンセルしました",
+                            text = clip_chars(&what, 20)
+                        )
+                        .into(),
                     )
                 };
                 self.reactions.remove(&at);

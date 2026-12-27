@@ -18,7 +18,7 @@ Slack のチャンネルに参加していません	Not a member of the Slack ch
 Slack のトークンにメッセージを読む権限がありません	The Slack token doesn't have permission to read messages
 Slack のメッセージが空でした	The Slack message was empty
 Slack のメッセージが見つかりません	The Slack message wasn't found
-Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確かめてください	Couldn't read the names of the Slack assignees ({names}). Check that the token has the users:read scope
+Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確認してください	Couldn't read the names of the Slack assignees ({names}). Check that the token has the users:read scope
 Slack の読み取りが多すぎて断られました	Slack refused because there were too many reads
 Slack の返事を読めませんでした	Couldn't read the response from Slack
 Slack を読むスクリプトが失敗しました	The script that reads Slack failed

@@ -66,7 +66,7 @@ ChatGPT のサインイン	the ChatGPT sign-in
 なし@exit code	none
 Cursor の CLI が失敗しました。	The Cursor CLI failed.
 Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	The model {model} is not available in Cursor. Select another one under "Model" in Settings
-Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください	The Cursor CLI couldn't sign in. Check the Cursor API key in Settings
+Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確認してください	The Cursor CLI couldn't sign in. Check the Cursor API key in Settings
 Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください	The Cursor CLI is too old to start. Update it with cursor-agent update
 Cursor の CLI が作業フォルダーを信頼済みにできませんでした	The Cursor CLI couldn't mark the working folder as trusted
 {label} なし	No {label}
@@ -95,7 +95,7 @@ OS のキーチェーンを開けませんでした。	Couldn't open the system 
 {service} の API キー	the {service} API key
 AI のサーバーの返事を読めませんでした。	Couldn't read the AI server's response.
 ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。	Couldn't read the model list from the local AI server. Restart the server.
-AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確かめてください。	The AI server rejected the API key. Check the API key in Settings.
+AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確認してください。	The AI server rejected the API key. Check the API key in Settings.
 {name}（{url}）に、チャットに使えるモデルが入っていません	{name} ({url}) has no models that can chat
 {name} のモデルの一覧を読めませんでした: {e}	Couldn't read the model list from {name}: {e}
 手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください	No AI server was found on this computer. Start Ollama, LM Studio or a similar app, or enter the server URL
@@ -174,7 +174,7 @@ TLS の接続に失敗しました	The TLS connection failed
 時間内に返事がありませんでした	The server did not respond in time
 送り先のホストが見つかりません	The host was not found
 ChatGPT のプランでの呼び出しが受け付けられませんでした。	The request through your ChatGPT plan was not accepted.
-ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。	The request uses an option that is not available on your ChatGPT plan. Check the model and thinking effort in Settings.
+ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確認してください。	The request uses an option that is not available on your ChatGPT plan. Check the model and thinking effort in Settings.
 ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。	Your ChatGPT plan is temporarily unavailable. Wait a moment and send your message again.
 この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。	The plan of this ChatGPT account does not allow using ChatGPT from other apps.
 ChatGPT のプランの利用上限に達しました。使用量は {url} で確認できます。	You have reached the usage limit of your ChatGPT plan. Check your usage at {url}.
@@ -195,10 +195,10 @@ AI の返事のツールの呼び出しを読めませんでした。もう一�
 返事が時間内に届きませんでした。もう一度送ってください。	The reply did not arrive in time. Send your message again.
 サーバーが応答できませんでした。少し待ってから送り直してください。	The server couldn't respond. Wait a moment and send your message again.
 利用の上限に達しました。少し待ってから送り直してください。	You have reached the usage limit. Wait a moment and send your message again.
-モデルが見つかりませんでした。「設定」でモデルを確かめてください。	The model was not found. Check the model in Settings.
-API キーが通りませんでした。「設定」で API キーを確かめてください。	The API key was rejected. Check the API key in Settings.
+モデルが見つかりませんでした。「設定」でモデルを確認してください。	The model was not found. Check the model in Settings.
+API キーが通りませんでした。「設定」で API キーを確認してください。	The API key was rejected. Check the API key in Settings.
 サーバーが混み合っています。少し待ってから送り直してください。	The server is busy. Wait a moment and send your message again.
-サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。	Your balance with the service is too low. Check it on the service's billing page.
+サービスの残高が足りません。サービスの支払いの画面で残高を確認してください。	Your balance with the service is too low. Check it on the service's billing page.
 会話が長すぎて、モデルが一度に読める量を超えました。	The chat is too long for the model to read at once.
 ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。	Your ChatGPT sign-in has expired. Sign in again under "ChatGPT account" in Settings.
 「{title}」の定期実行: {why}	Scheduled run of "{title}": {why}
@@ -222,7 +222,7 @@ Windows 全体では wsl.exe が {wsl} 個、wslhost.exe が {host} 個です。
 WSL が新しい実行を受け付けませんでした。	WSL did not accept a new run.
 WSL の {distro}	WSL {distro}
 コマンドプロンプト（cmd.exe）	Command Prompt (cmd.exe)
-「{what}」を取り消しました	Took back "{what}"
+「{what}」をキャンセルしました	Took back "{what}"
 もう終わった確認です	This confirmation has already ended
 もう送った発言です	This message has already been sent
 発言が空です	The message is empty
@@ -310,7 +310,7 @@ tool_calls に function がありません	tool_calls has no function
 添付を削除する	Delete an attachment
 タスクの、まだ使われていない完了チケットをすべて取り消す	Revoke all unused completion tickets of a task
 スキルを削除する	Delete a skill
-削除した既定のスキルを戻す	Restore the deleted default skills
+削除した標準のスキルを戻す	Restore the deleted default skills
 アーティファクトを削除する	Delete an artifact
 AI bot を削除する	Delete an AI bot
 bot が覚えたことを 1 つ消す	Delete one of the bot's memories

@@ -167,7 +167,7 @@ impl Work {
                 }),
         );
         rows.extend(self.later.iter().map(|one| {
-            let acts = [act("now", "zap", say!("止めて送信")), act("cancel", "x", say!("取り消す"; "queue"))];
+            let acts = [act("now", "zap", say!("止めて送信")), act("cancel", "x", say!("キャンセル"; "queue"))];
             let wait = json!({"icon": "clock", "text": say!("送信待ち"), "acts": acts});
             json!({"kind": "me", "text": one.text, "mark": one.mark, "files": files_shown(&one.files), "wait": wait})
         }));

@@ -190,7 +190,7 @@ private struct Head: View {
             Push()
             HStack(spacing: s(2)) {
                 if let space = list.maybe("space") {
-                    Btn(icon: "sliders-horizontal", tip: tr("タスク追加時の既定値")) { m.spaceSettings(space.selfID) }
+                    Btn(icon: "sliders-horizontal", tip: tr("タスク追加時の初期値")) { m.spaceSettings(space.selfID) }
                     Btn(icon: "download", tip: tr("エクスポート")) { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
                     Btn(icon: "upload", tip: tr("インポート")) { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
                     Btn(icon: "trash", tip: tr("削除")) { m.deleteWorkspace(space.selfID) }

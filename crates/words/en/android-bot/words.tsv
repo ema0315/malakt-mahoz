@@ -90,7 +90,7 @@ PC の「{name}」を終了します。動いているコマンドも止まり�
 エラーをコピー	Copy error
 再開のコマンドをコピー	Copy resume command
 {name} で続ける	Continue with {name}
-取り消す@edit	Cancel
+キャンセル@edit	Cancel
 消す@chat	Delete
 終了@terminal	End
 テーマを読めませんでした	Couldn't load themes

@@ -177,7 +177,7 @@ fn an_error_status_is_told_with_its_detail() {
     server.join().unwrap();
     assert_eq!(
         brief(&error),
-        "API キーが通りませんでした。「設定」で API キーを確かめてください。"
+        "API キーが通りませんでした。「設定」で API キーを確認してください。"
     );
     assert!(error.ends_with("401 q7xk2mvp"));
 
@@ -186,7 +186,7 @@ fn an_error_status_is_told_with_its_detail() {
     server.join().unwrap();
     assert_eq!(
         brief(&error),
-        "モデルが見つかりませんでした。「設定」でモデルを確かめてください。"
+        "モデルが見つかりませんでした。「設定」でモデルを確認してください。"
     );
     assert!(error.ends_with("404 y9fz3wqd"));
 }

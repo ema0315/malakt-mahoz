@@ -457,7 +457,7 @@ pub fn clear_older(root: &Path, dir: &Path, keep: &Path) -> Result<(), String> {
         if path != keep {
             std::fs::remove_dir_all(&path).map_err(|e| {
                 say!(
-                    "古い写し「{path}」を消せませんでした: {e}",
+                    "古いコピー「{path}」を消せませんでした: {e}",
                     path = path.display(),
                     e
                 )
@@ -474,7 +474,7 @@ pub fn clear_all(root: &Path, dir: &Path) -> Result<(), String> {
     }
     std::fs::remove_dir_all(&folder).map_err(|e| {
         say!(
-            "写し「{path}」を消せませんでした: {e}",
+            "コピー「{path}」を消せませんでした: {e}",
             path = folder.display(),
             e
         )

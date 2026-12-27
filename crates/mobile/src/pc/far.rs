@@ -504,7 +504,7 @@ fn copy_while_wanted(path: &Path, mut live: Arc<Live>) {
             match copy(path, &live) {
                 Ok(()) => failed = None,
                 Err(e) => {
-                    eprintln!("PC の写しを取れませんでした: {e}");
+                    eprintln!("PC のデータのコピーを取れませんでした: {e}");
                     failed = Some((link.owed, Instant::now()));
                 }
             }
@@ -548,7 +548,7 @@ fn copy(path: &Path, live: &Arc<Live>) -> Result<()> {
     let size = said["size"].as_u64().unwrap_or_default() as usize;
     let file = said["file"]
         .as_str()
-        .context(say!("PC の写しを読めません"))?;
+        .context(say!("PC のデータのコピーを読めません"))?;
     let packed = fetch(live, file, size)?;
     if saved(path)?.is_none() {
         return Ok(());

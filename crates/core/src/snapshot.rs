@@ -62,7 +62,7 @@ pub(crate) struct Held<'a>(pub &'a Value);
 
 impl ToSql for Held<'_> {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        let bad = || rusqlite::Error::ToSqlConversionFailure(say!("写しの値を読めません").into());
+        let bad = || rusqlite::Error::ToSqlConversionFailure(say!("コピーの値を読めません").into());
         Ok(match self.0 {
             Value::Null => ToSqlOutput::Owned(Cell::Null),
             Value::Bool(on) => ToSqlOutput::Owned(Cell::Integer(i64::from(*on))),
@@ -229,7 +229,7 @@ pub(crate) fn zipped<T: Serialize>(sent: &T) -> Result<Vec<u8>> {
         .map_err(std::io::Error::from)
         .and_then(|text| packed.write_all(&text))
         .and_then(|()| packed.finish())
-        .map_err(|e| Error::Invalid(say!("プロファイルの写しを作れませんでした: {e}", e = e)))
+        .map_err(|e| Error::Invalid(say!("プロファイルのコピーを作れませんでした: {e}", e = e)))
 }
 
 pub(crate) fn unpack(packed: &[u8]) -> Result<Snapshot> {
@@ -240,7 +240,7 @@ pub(crate) fn unzipped<T: DeserializeOwned>(packed: &[u8]) -> Result<T> {
     let mut text = Vec::new();
     flate2::read::ZlibDecoder::new(packed)
         .read_to_end(&mut text)
-        .map_err(|e| Error::Invalid(say!("プロファイルの写しを読めませんでした: {e}", e = e)))?;
+        .map_err(|e| Error::Invalid(say!("プロファイルのコピーを読めませんでした: {e}", e = e)))?;
     Ok(serde_json::from_slice(&text)?)
 }
 

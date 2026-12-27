@@ -90,7 +90,7 @@
       {"id": "WorkspaceAiIcon", "name": "アイコンの自動選択", "look": "switch", "words": "ワークスペース アイコン AI 自動", "note": "名前から AI が選ぶ"}
     ]},
     {"id": "EachWorkspace", "name": "ワークスペースごと", "icon": "sliders-horizontal", "rows": [
-      {"id": "WorkspaceSettings", "name": "基準日と既定値", "look": "workspace", "words": "ワークスペース 設定 基準日 既定値 ターミナル"}
+      {"id": "WorkspaceSettings", "name": "基準日と初期値", "look": "workspace", "words": "ワークスペース 設定 基準日 初期値 ターミナル"}
     ]}
   ]},
   {"id": "Ai", "name": "AI", "icon": "bot", "sections": [

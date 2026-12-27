@@ -169,8 +169,8 @@ task_id か workspace_id が必要です	task_id or workspace_id is required
 末尾	Bottom
 アイコンの自動選択	Automatic icon
 名前から AI が選ぶ	AI picks one from the name
-基準日と既定値	Base date and defaults
-既定値	Defaults
+基準日と初期値	Base date and defaults
+初期値	Defaults
 タスクを完了	Complete task
 ワークスペースを選択	Select workspace
 リマインダーと連携する	Connect to Reminders

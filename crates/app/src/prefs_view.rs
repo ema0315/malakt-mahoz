@@ -194,13 +194,13 @@ pub(crate) fn settings(list: impl Fn(&[&str]) -> String) -> Vec<Setting> {
         Setting::new(
             Section::EachWorkspace,
             SettingKey::WorkspaceSettings,
-            say!("基準日と既定値"),
+            say!("基準日と初期値"),
             None,
             list(&[
                 say!("ワークスペース"),
                 say!("設定"),
                 say!("基準日"),
-                say!("既定値"),
+                say!("初期値"),
                 say!("ターミナル"),
             ]),
         ),

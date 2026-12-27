@@ -1125,7 +1125,7 @@ pub fn cli_failure(code: Option<i32>, output: &str) -> String {
         .into();
     }
     if output.contains("Authentication required") {
-        return say!("Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください")
+        return say!("Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確認してください")
             .into();
     }
     if let Some(rest) = output.split("Cannot use this model: ").nth(1) {

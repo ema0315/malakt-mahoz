@@ -617,7 +617,7 @@ private fun Rewriting(talk: Talk, row: JSONObject) = Column(Modifier.fillMaxWidt
         Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = tr("発言"), tag = "rewrite", focus = focus, most = Int.MAX_VALUE, bare = true)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-        Orb("x", tr("取り消す", "edit"), tag = "rewrite-cancel") { talk.editing = null }
+        Orb("x", tr("キャンセル", "edit"), tag = "rewrite-cancel") { talk.editing = null }
         Orb("check", tr("書き直す"), fill = C.primary, line = null, tint = C.primaryText, enabled = text.isNotBlank(), tag = "rewrite-done") { talk.rewrite(talk.of(row), text) }
     }
 }

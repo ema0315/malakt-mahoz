@@ -31,7 +31,7 @@ ClickUp のユーザーを読めませんでした	Couldn't read the ClickUp use
 URL が見つかりません（404）	URL not found (404)
 短い時間に何度もつないだため、断られました。少し待ってから試してください（429）	Refused because of too many connections in a short time. Wait a moment and try again (429)
 同期先のサーバーが応答できませんでした。少し待ってから試してください（{s}）	The sync server couldn't respond. Wait a moment and try again ({s})
-同期先のサーバーに断られました。接続の設定を確かめてください（{s}）	The sync server refused the request. Check the connection settings ({s})
+同期先のサーバーに断られました。接続の設定を確認してください（{s}）	The sync server refused the request. Check the connection settings ({s})
 {name} に接続できませんでした（{e}）	Couldn't connect to {name} ({e})
 リダイレクトが多すぎます	Too many redirects
 CalDAV のサーバーではないようです	This doesn't seem to be a CalDAV server

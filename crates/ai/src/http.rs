@@ -243,14 +243,14 @@ mod tests {
         let error = describe(401, r#"{"type":"error","error":{"message":"q7xk2mvp"}}"#);
         assert_eq!(
             crate::brief(&error),
-            "API キーが通りませんでした。「設定」で API キーを確かめてください。"
+            "API キーが通りませんでした。「設定」で API キーを確認してください。"
         );
         assert!(error.ends_with("401 q7xk2mvp"));
 
         let error = describe(404, "y9fz3wqd");
         assert_eq!(
             crate::brief(&error),
-            "モデルが見つかりませんでした。「設定」でモデルを確かめてください。"
+            "モデルが見つかりませんでした。「設定」でモデルを確認してください。"
         );
         assert!(error.ends_with("404 y9fz3wqd"));
 
@@ -283,7 +283,7 @@ mod tests {
             (
                 402,
                 "k3vn8rtc",
-                "サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。",
+                "サービスの残高が足りません。サービスの支払いの画面で残高を確認してください。",
             ),
             (408, "k3vn8rtc", "返事が時間内に届きませんでした。もう一度送ってください。"),
             (413, "k3vn8rtc", TOO_LONG),

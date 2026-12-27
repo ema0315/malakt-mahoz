@@ -307,7 +307,7 @@ fn wait(row: &Row) -> Option<Value> {
                 json!({"id": "parallel", "icon": "split", "name": say!("並列にする")})
             }
             WaitingAct::Cancel => {
-                json!({"id": "cancel", "icon": "x", "name": say!("取り消す"; "queue")})
+                json!({"id": "cancel", "icon": "x", "name": say!("キャンセル"; "queue")})
             }
             WaitingAct::Back => json!({"id": "back", "icon": "merge", "name": say!("続きにする")}),
         })
