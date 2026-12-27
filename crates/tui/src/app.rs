@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::keys::{self, KeyStore};
 use malakt_ai::talk::Decision;
 use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
@@ -29,6 +30,7 @@ use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
 use crate::agents::{self, Found, Shells};
+use crate::ai_rows;
 use crate::bot::{self, Chat, Minds, State};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
@@ -39,7 +41,9 @@ use crate::history::History;
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
-use crate::shared::{self, Setting, AUTONOMY, AUTO_LOCK, DOTS, NEW_RULE, PANE_KEYS};
+use crate::shared::{
+    self, Setting, AUTONOMY, AUTO_LOCK, COORDINATOR, DOTS, EFFORT, KEY, NEW_RULE, PANE_KEYS,
+};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
 
@@ -254,6 +258,7 @@ pub struct App {
     sent: HashMap<u64, (String, String)>,
     choosing: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
+    keychain: Arc<dyn KeyStore>,
     pub meters: Meters,
     found: Option<Found>,
     talked: Option<String>,
@@ -319,6 +324,7 @@ impl App {
             sent: HashMap::new(),
             choosing: HashSet::new(),
             keyed: None,
+            keychain: Arc::new(keys::Keychain),
             meters: Meters::default(),
             found: None,
             talked: None,
@@ -428,7 +434,14 @@ impl App {
 
     fn list_settings(&mut self) -> malakt_core::Result<()> {
         let bot = self.ai_bot(None).map(|bot| bot.name.clone());
-        self.listed = shared::entries(&mut self.store, bot.as_deref(), self.unfolded)?;
+        let mut listed = shared::entries(&mut self.store, bot.as_deref(), self.unfolded)?;
+        let shown = self
+            .panes
+            .values()
+            .any(|pane| matches!(pane, Pane::Settings { .. }));
+        let keychain = shown.then_some(&*self.keychain);
+        ai_rows::fill(&mut listed, &self.store, &self.seat(None), keychain)?;
+        self.listed = listed;
         Ok(())
     }
 
@@ -790,8 +803,13 @@ impl App {
             },
         };
         self.docked = false;
+        let settings = matches!(pane, Pane::Settings { .. });
         self.put(self.layout.focus(), pane);
-        self.note(Ok(()));
+        let listed = match settings {
+            true => self.list_settings(),
+            false => Ok(()),
+        };
+        self.note(listed);
     }
 
     fn new_shell(&mut self) -> std::io::Result<u32> {
@@ -1720,11 +1738,9 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => match self
-                .listed
-                .iter()
-                .find(|e| e.key == key && e.field.is_some())
-            {
+            _ => match self.listed.iter().find(|e| {
+                e.key == key && (e.field.is_some() || [KEY, EFFORT, COORDINATOR].contains(&key))
+            }) {
                 Some(entry) => entry.shown(),
                 None => self.store.setting(key).ok().flatten().unwrap_or_default(),
             },
@@ -1752,10 +1768,23 @@ impl App {
                 KeyCode::Enter => {
                     let text = open.take();
                     let value = Some(text.trim()).filter(|t| !t.is_empty());
+                    if name == KEY {
+                        let done = value.map_or(Ok(()), |key| self.keychain.set(provider, key));
+                        self.note(done.map_err(malakt_core::Error::Invalid));
+                        *editor = None;
+                        let listed = self.list_settings();
+                        self.note(listed);
+                        return;
+                    }
+                    let coordinator = ai_rows::coordinator_setting(provider);
                     let done = self.write(|s| match name {
                         NEW_RULE => value.map_or(Ok(()), |command| shared::add_rule(s, command)),
                         "ai.model" => seat::choose_model(s, &bot, value),
-                        _ => s.set_setting(name, value),
+                        COORDINATOR => s.set_setting(&coordinator, value),
+                        _ => match &entry.field {
+                            Some(field) => shared::change(s, field, value.unwrap_or_default()),
+                            None => s.set_setting(name, value),
+                        },
                     });
                     self.note(done);
                     *editor = None;
@@ -1767,12 +1796,41 @@ impl App {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
+            KeyCode::Delete if name == KEY => {
+                let done = ai_rows::key_state(&*self.keychain, provider).and_then(|state| {
+                    match state.removable {
+                        true => self.keychain.delete(provider),
+                        false => Ok(()),
+                    }
+                });
+                self.note(done.map_err(malakt_core::Error::Invalid));
+                let listed = self.list_settings();
+                self.note(listed);
+            }
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
                 if name == AUTONOMY {
                     self.unfolded = !self.unfolded;
                     let done = self.list_settings();
                     self.note(done);
+                    return;
+                }
+                if name == KEY {
+                    *editor = Some(Editor::with(""));
+                    *held = Some(bot);
+                    return;
+                }
+                if name == EFFORT {
+                    if let Some(next) = entry.next() {
+                        let next = malakt_ai::Effort::read(next);
+                        let done = self.write(|s| seat::choose_effort(s, &bot, next));
+                        self.note(done);
+                    }
+                    return;
+                }
+                if name == COORDINATOR {
+                    *editor = Some(Editor::with(&entry.value));
+                    *held = Some(bot);
                     return;
                 }
                 if name == head::SETTING {
@@ -2536,6 +2594,29 @@ mod tests {
         }
     }
 
+    fn settings_at(app: &mut App, key: &str) {
+        app.go(Go::Settings);
+        let at = app.listed.iter().position(|e| e.key == key).unwrap();
+        for _ in 0..at {
+            press(app, KeyCode::Down);
+        }
+    }
+
+    #[test]
+    fn an_api_key_is_registered_and_deleted_without_being_shown() {
+        let (_dir, mut app) = open_app();
+        settings_at(&mut app, KEY);
+        press(&mut app, KeyCode::Enter);
+        typed(&mut app, "r5vbn8qkw2ze");
+        press(&mut app, KeyCode::Enter);
+        let provider = app.seat(None).provider;
+        let kept = app.keychain.get(provider).unwrap();
+        assert_eq!(kept.as_deref(), Some("r5vbn8qkw2ze"));
+        assert_eq!(app.setting(KEY, None), "••••w2ze");
+        press(&mut app, KeyCode::Delete);
+        assert_eq!(app.keychain.get(provider).unwrap(), None);
+    }
+
     #[test]
     fn a_chat_is_found_in_the_list_and_opened() {
         let (_dir, mut app) = open_app();
@@ -2698,7 +2779,8 @@ mod tests {
     fn open_app() -> (tempfile::TempDir, App) {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = channel();
-        let app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
+        app.keychain = Arc::new(keys::MemoryKeys::default());
         (dir, app)
     }
 

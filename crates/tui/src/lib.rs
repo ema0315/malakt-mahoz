@@ -1,4 +1,5 @@
 mod agents;
+mod ai_rows;
 mod app;
 pub mod bot;
 mod command;

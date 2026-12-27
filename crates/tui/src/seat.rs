@@ -77,6 +77,14 @@ pub fn choose_model(store: &mut Store, bot: &str, model: Option<&str>) -> malakt
     })
 }
 
+pub fn choose_effort(store: &mut Store, bot: &str, effort: Effort) -> malakt_core::Result<()> {
+    let model = Seat::of_bot(store, bot).model;
+    choose(store, bot, |seats, store, provider| {
+        seats.save_effort(store, provider, &model, effort)?;
+        Ok(provider)
+    })
+}
+
 pub fn choose_all(store: &mut Store, bot: &str, choice: &Choice) -> malakt_core::Result<()> {
     choose(store, bot, |seats, store, _| {
         let provider = seats.provider_named(&choice.provider);
@@ -197,6 +205,14 @@ mod tests {
             (&saved["model"], &saved["shell"]),
             (&json!("m8x2"), &json!("w5t2"))
         );
+    }
+
+    #[test]
+    fn a_thinking_effort_is_kept_for_the_bot_and_its_model() {
+        let (_dir, mut store) = store();
+        let bot = store.ai_bots().unwrap().remove(0).id;
+        choose_effort(&mut store, &bot, Effort::High).unwrap();
+        assert_eq!(Seat::of_bot(&store, &bot).effort, Effort::High);
     }
 
     #[test]
