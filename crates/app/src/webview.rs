@@ -259,7 +259,8 @@ const READ_SCRIPT: &str = r#"(() => JSON.stringify({
   url: location.href,
   title: document.title,
   selection: String(window.getSelection ? window.getSelection() : ""),
-  text: document.body ? document.body.innerText : ""
+  text: document.body ? document.body.innerText : "",
+  tools: window.__malaktWebMcp ? window.__malaktWebMcp.list() : []
 }))()"#;
 
 const PRINT_TITLE_SCRIPT: &str = r#"(() => {
@@ -2184,6 +2185,7 @@ fn open_view(
             .with_initialization_script_for_main_only(popup_script(), false)
             .with_initialization_script_for_main_only(key_script(), false)
             .with_initialization_script_for_main_only(crate::artifact::data_script(), true)
+            .with_initialization_script_for_main_only(crate::browser::WEBMCP_SCRIPT, true)
             .with_initialization_script_for_main_only(
                 malakt_core::catch::page_script(crate::catch::browser_on()),
                 true,

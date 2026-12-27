@@ -4104,7 +4104,7 @@
     {
       "name": "read_browser",
       "group": "app",
-      "description": "アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。",
+      "description": "アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。ページが WebMCP で公開するツールがあれば、name、description、inputSchema、annotations を tools に返す。そのツールは call_page_tool で呼ぶ。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -4117,6 +4117,30 @@
           }
         },
         "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "call_page_tool",
+      "group": "app",
+      "description": "アプリ内ブラウザのページが WebMCP で公開するツールを呼ぶ。name と input は read_browser が返した tools の name と inputSchema に合わせる。ページの操作は、そのページのツールがあれば画面の文字を頼りにせずツールでする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "tab": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
         "additionalProperties": false
       }
     },
