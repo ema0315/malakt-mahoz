@@ -181,3 +181,4 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 通知を既読にする	Mark notifications as read
 列がありません: {key}	No such column: {key}
 この画面のタスクにないラベルです: {label}（ある: {labels}）	No task on this screen has this label: {label} (available: {labels})
+ページのツールを呼ぶ: {name}	Call page tool: {name}

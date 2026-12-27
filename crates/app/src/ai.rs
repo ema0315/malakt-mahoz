@@ -11514,6 +11514,10 @@ impl Session {
                 Err(e) => failed(e),
             };
         }
+        if name == crate::browser::CALL_TOOL {
+            let called = crate::browser::call_page_tool(&call.args, cx).await;
+            return Ok(called.map_err(ToolError::Failed));
+        }
         if name == crate::plugins::RUN_TOOL {
             let started = cx.update(|cx| crate::plugins::run_from_ai(&call.args, cx));
             return match started {

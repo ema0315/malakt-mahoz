@@ -36,6 +36,7 @@ pub fn is_app_tool(name: &str) -> bool {
     is_view_tool(name)
         || is_session_tool(name)
         || name == crate::browser::READ_TOOL
+        || name == crate::browser::CALL_TOOL
         || name == crate::term::bot::TOOL
         || name == crate::plugins::RUN_TOOL
 }

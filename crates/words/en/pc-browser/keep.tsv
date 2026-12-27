@@ -21,3 +21,5 @@ crates/app/src/browser/remote.rs	ページの操作の答えを送れる形に�
 crates/app/src/downloads.rs	ダウンロードの {name} を送れる形にできませんでした: {e}
 crates/app/src/outside_links.rs	ウィンドウを開けませんでした: {error}
 crates/app/src/webview.rs	ページの明暗を切り替えられませんでした: {error}
+crates/app/src/browser.rs	name が必要です
+crates/app/src/browser.rs	input が正しくありません: {other}

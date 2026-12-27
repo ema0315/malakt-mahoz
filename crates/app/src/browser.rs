@@ -41,6 +41,8 @@ pub const TASK_SIDE_WIDTH: f32 = 420.;
 pub const TASK_SIDE_MIN: f32 = 300.;
 pub const TASK_SIDE_PAGE_MIN: f32 = 320.;
 pub const READ_TOOL: &str = "read_browser";
+pub const CALL_TOOL: &str = "call_page_tool";
+pub const WEBMCP_SCRIPT: &str = include_str!("webmcp.js");
 
 pub const TOOL: &str = "browser";
 const MAX_READ_CHARS: usize = 20_000;
@@ -5630,6 +5632,23 @@ pub async fn read_page(
     args: &Value,
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<async_channel::Receiver<String>, String> {
+    let max = args
+        .get("max_chars")
+        .and_then(Value::as_u64)
+        .map_or(MAX_READ_CHARS, |n| (n as usize).clamp(500, MAX_READ_CHARS));
+    let (id, engine, loading) = page_engine(args, cx).await?;
+    let (tx, rx) = async_channel::bounded(1);
+    let told = malakt_words::held();
+    engine.read(Box::new(move |raw: String| {
+        let _ = tx.try_send(told.run(|| page_text(id, &raw, loading, max)));
+    }))?;
+    Ok(rx)
+}
+
+async fn page_engine(
+    args: &Value,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<(u64, Rc<dyn Engine>, bool), String> {
     let tab = match args.get("tab") {
         None | Some(Value::Null) => None,
         Some(v) => Some(
@@ -5637,10 +5656,6 @@ pub async fn read_page(
                 .ok_or_else(|| format!("tab が正しくありません: {v}"))?,
         ),
     };
-    let max = args
-        .get("max_chars")
-        .and_then(Value::as_u64)
-        .map_or(MAX_READ_CHARS, |n| (n as usize).clamp(500, MAX_READ_CHARS));
     let terms = cx.update(|cx| term::shared(cx));
     let id = terms
         .read_with(cx, |terms, _| terms.target_page(tab))
@@ -5680,12 +5695,91 @@ pub async fn read_page(
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
     };
-    let (tx, rx) = async_channel::bounded(1);
-    let told = malakt_words::held();
-    engine.read(Box::new(move |raw: String| {
-        let _ = tx.try_send(told.run(|| page_text(id, &raw, loading, max)));
-    }))?;
-    Ok(rx)
+    Ok((id, engine, loading))
+}
+
+pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<String, String> {
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "name が必要です".to_owned())?;
+    let input = match args.get("input") {
+        None | Some(Value::Null) => json!({}),
+        Some(input @ Value::Object(_)) => input.clone(),
+        Some(other) => return Err(format!("input が正しくありません: {other}")),
+    };
+    let (id, engine, _) = page_engine(args, cx).await?;
+    let start = format!(
+        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}) : null))()",
+        json!(name)
+    );
+    let Some(run) = page_answer(&engine, &start, cx).await?.as_u64() else {
+        return Err(say!("このページでは、ページのツールを呼べません").into());
+    };
+    let poll = format!(
+        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.poll({run}) : {{ gone: true }}))()"
+    );
+    let mut waited = Duration::ZERO;
+    while waited < CALL_WAIT {
+        let state = page_answer(&engine, &poll, cx).await?;
+        if state.get("gone").is_some() {
+            return Ok(json!({"tab": id, "tool": name, "navigated": true}).to_string());
+        }
+        if let Some(error) = state.get("error").and_then(Value::as_str) {
+            return Err(say!("ページのツールが失敗しました: {e}", e = error));
+        }
+        if let Some(result) = state.get("result").and_then(Value::as_str) {
+            return Ok(page_tool_result(id, name, result));
+        }
+        cx.background_executor().timer(READER_STEP).await;
+        waited += READER_STEP;
+    }
+    Err(say!("ページのツールが終わりませんでした").into())
+}
+
+async fn page_answer(
+    engine: &Rc<dyn Engine>,
+    script: &str,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<Value, String> {
+    let (tx, rx) = async_channel::bounded::<String>(1);
+    engine.eval(
+        script,
+        Box::new(move |raw| {
+            let _ = tx.try_send(raw);
+        }),
+    )?;
+    let mut waited = Duration::ZERO;
+    loop {
+        match rx.try_recv() {
+            Ok(raw) => return Ok(decoded(&raw)),
+            Err(async_channel::TryRecvError::Closed) => break,
+            Err(async_channel::TryRecvError::Empty) if waited >= CALL_WAIT => break,
+            Err(async_channel::TryRecvError::Empty) => {
+                cx.background_executor().timer(READER_STEP).await;
+                waited += READER_STEP;
+            }
+        }
+    }
+    Err(say!("ページのツールが終わりませんでした").into())
+}
+
+fn decoded(raw: &str) -> Value {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
+        Ok(value) => value,
+        Err(_) => Value::Null,
+    }
+}
+
+pub fn page_tool_result(id: u64, name: &str, result: &str) -> String {
+    let total = result.chars().count();
+    if total > MAX_READ_CHARS {
+        let clipped: String = result.chars().take(MAX_READ_CHARS).collect();
+        return json!({"tab": id, "tool": name, "result": clipped, "truncated": total}).to_string();
+    }
+    let result: Value = serde_json::from_str(result).unwrap_or(Value::Null);
+    json!({"tab": id, "tool": name, "result": result}).to_string()
 }
 
 pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
@@ -5751,6 +5845,8 @@ const READER_WAIT: Duration = Duration::from_secs(40);
 const READER_STEP: Duration = Duration::from_millis(50);
 
 const READER_SETTLE: Duration = Duration::from_millis(800);
+
+const CALL_WAIT: Duration = Duration::from_secs(60);
 
 pub async fn read_hidden(
     read: malakt_ai::page::Read,
@@ -5894,12 +5990,7 @@ impl Turn {
 }
 
 pub fn page_text(id: u64, raw: &str, loading: bool, max: usize) -> String {
-    let inner: Value = match serde_json::from_str::<Value>(raw) {
-        Ok(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
-        Ok(value) => value,
-        Err(_) => Value::Null,
-    };
-    let Value::Object(mut page) = inner else {
+    let Value::Object(mut page) = decoded(raw) else {
         return json!({"tab": id, "error": say!("ページの文字を読めませんでした")}).to_string();
     };
     let text = page
@@ -5910,6 +6001,13 @@ pub fn page_text(id: u64, raw: &str, loading: bool, max: usize) -> String {
     let total = text.chars().count();
     let clipped: String = text.chars().take(max).collect();
     page.insert("text".into(), json!(clipped));
+    if page
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        page.remove("tools");
+    }
     page.insert("tab".into(), json!(id));
     page.insert("loading".into(), json!(loading));
     if total > max {
@@ -6071,8 +6169,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        file_url, host, is_web, normalize, opens_inside, page_text, NewWindows, Opens, WindowHint,
-        SEARCH,
+        file_url, host, is_web, normalize, opens_inside, page_text, page_tool_result, NewWindows,
+        Opens, WindowHint, MAX_READ_CHARS, SEARCH,
     };
 
     const LINK: &str = "https://ij8nrifm.example/a";
@@ -6086,6 +6184,31 @@ mod tests {
             super::on_link(&url, &gpui_kit::ClickEvent::default(), window, cx)
         });
         assert_eq!(cx.opened_url().as_deref(), Some(url.as_ref()));
+    }
+
+    #[test]
+    fn a_read_page_lists_its_tools_only_when_it_has_some() {
+        let read = |tools: serde_json::Value| {
+            let raw = serde_json::json!({"text": "", "tools": tools}).to_string();
+            let page = page_text(PAGE, &raw, false, MAX_READ_CHARS);
+            serde_json::from_str::<serde_json::Value>(&page).unwrap()
+        };
+        assert!(read(serde_json::json!([])).get("tools").is_none());
+        let tools = serde_json::json!([{"name": "q7xk2mvp"}]);
+        assert_eq!(read(tools.clone())["tools"], tools);
+    }
+
+    #[test]
+    fn a_page_tool_result_is_given_as_json_and_cut_when_too_long() {
+        let answer = |result: &str| {
+            let told = page_tool_result(PAGE, "q7xk2mvp", result);
+            serde_json::from_str::<serde_json::Value>(&told).unwrap()
+        };
+        assert_eq!(answer(r#"{"a":1}"#)["result"]["a"], 1);
+        let fits = "1".repeat(MAX_READ_CHARS);
+        assert!(answer(&fits).get("truncated").is_none());
+        let long = "1".repeat(MAX_READ_CHARS + 1);
+        assert_eq!(answer(&long)["truncated"], MAX_READ_CHARS + 1);
     }
 
     #[test]

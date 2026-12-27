@@ -31,6 +31,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
             _ => say!("ブラウザを操作").into(),
         },
         "read_browser" => say!("ブラウザのページを読む").into(),
+        "call_page_tool" => say!("ページのツールを呼ぶ: {name}", name = arg("name")),
         "lock" => say!("ロックを操作").into(),
         "set_app_options" => say!("アプリの設定を変更").into(),
         "update_now" => say!("アップデートして再起動").into(),
