@@ -25,6 +25,7 @@ use crate::editor::Editor;
 use crate::history::History;
 use crate::link::{self, Link};
 use crate::model::{Chooser, Known};
+use crate::notices;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
@@ -272,10 +273,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         }
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
+        (Some(Pane::Notices(_)), Go::Notices) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 15;
+    let others = app.workspaces.len() + app.shells.len() + 16;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -286,6 +288,16 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             None,
         ));
     };
+    let unread = notices::unread(&app.notices);
+    rows.push((
+        say!("通知").into(),
+        if unread > 0 {
+            unread.to_string()
+        } else {
+            String::new()
+        },
+        Some(Go::Notices),
+    ));
     rows.push((
         say!("すべてのタスク").into(),
         String::new(),
@@ -500,6 +512,7 @@ fn name_of(app: &App, id: PaneId) -> String {
             format!("{} {id}", t.name)
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
+        Some(Pane::Notices(_)) => say!("通知").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -596,6 +609,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 terminal(frame, inner, &tab.terminal, on);
             }
         }
+        Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
         Some(Pane::Settings { at, bot, editor }) => {
             let editing = bot.as_deref().filter(|_| editor.is_some());
             rows = settings(app, frame, padded, *at, (editor.as_ref(), editing), on);
@@ -727,6 +741,55 @@ fn pick(
                 Span::raw(cut(&name, area.width.saturating_sub(14) as usize)),
             ]),
         );
+    }
+    rows
+}
+
+fn noticed(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.notices.is_empty() {
+        let empty = say!("通知はありません");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = notices::chosen(&app.notices, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.notices.iter().enumerate().skip(skip);
+    for (y, (ix, notice)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_chat_time(notice.created_at, now);
+        let (mark, color) = match notice.is_unread() {
+            true => ("●", INK),
+            false => (" ", MUTED),
+        };
+        let room = (line.width as usize).saturating_sub(4 + when.width());
+        let text = cut(&notice.headline(), room);
+        put(
+            frame,
+            line,
+            Line::from(vec![
+                Span::styled(format!("{mark} "), ink(GOLD)),
+                Span::styled(text, ink(color)),
+            ]),
+        );
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
     }
     rows
 }
@@ -1736,6 +1799,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Notices(_)) => vec![
+                ("Enter", say!("開く")),
+                ("Space", say!("完了")),
+                ("m", say!("すべて既読にする")),
+            ],
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
