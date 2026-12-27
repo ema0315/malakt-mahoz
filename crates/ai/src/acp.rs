@@ -1699,7 +1699,9 @@ mod tests {
 
     #[test]
     fn opencode_starts_without_the_title_request_that_resends_the_whole_message() {
-        let here = Shell::default();
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
         let env = agent_spec("opencode acp", &here, |_| false).env;
         assert_eq!(env.len(), 1);
         assert_eq!(env[0].0, "OPENCODE_CONFIG_CONTENT");

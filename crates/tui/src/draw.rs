@@ -2636,6 +2636,7 @@ mod tests {
         let task = store.create_task(None, &draft).unwrap();
         let related = Related {
             parent: Some("h3nd8w".into()),
+            repeat: None,
             subtasks: vec![(Status::Completed, "t4hz9w".into())],
             attached: vec!["m2kx9p".into()],
         };
