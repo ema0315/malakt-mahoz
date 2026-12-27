@@ -120,9 +120,9 @@ fn a_chat_is_sent_whole_until_it_passes_the_room() {
 #[test]
 fn the_window_of_a_known_model_depends_on_the_plan() {
     let turns = vec![
-        Turn::User("猫".repeat(250_000)),
-        assistant(TEXT.into()),
         Turn::User("k3vn8rtc".into()),
+        assistant("猫".repeat(250_000)),
+        assistant(TEXT.into()),
     ];
     for (plan, cut) in [(false, false), (true, true)] {
         let mock = Mock {

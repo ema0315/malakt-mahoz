@@ -1,6 +1,7 @@
 use malakt_core::bots::AiBot;
 use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
+use malakt_core::estimate::elapsed_label;
 use malakt_core::panes::{Action, PaneId};
 use malakt_core::reactions;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
@@ -22,13 +23,17 @@ use crate::bot::{Chat, State};
 use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
+use crate::filter::Field;
 use crate::history::History;
 use crate::link::{self, Link};
+use crate::manage::Manage;
 use crate::model::{Chooser, Known};
 use crate::notices;
+use crate::pages;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
+use malakt_ai::talk::WaitingAct;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
 const CARD: Color = Color::Rgb(0x1b, 0x1a, 0x1d);
@@ -274,10 +279,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
         (Some(Pane::Notices(_)), Go::Notices) => true,
+        (Some(Pane::Pages(_)), Go::Pages) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 16;
+    let others = app.workspaces.len() + app.shells.len() + 17;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -297,6 +303,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             String::new()
         },
         Some(Go::Notices),
+    ));
+    rows.push((
+        say!("アーティファクト"; "page").into(),
+        String::new(),
+        Some(Go::Pages),
     ));
     rows.push((
         say!("すべてのタスク").into(),
@@ -513,6 +524,7 @@ fn name_of(app: &App, id: PaneId) -> String {
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
         Some(Pane::Notices(_)) => say!("通知").into(),
+        Some(Pane::Pages(_)) => say!("アーティファクト"; "page").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -597,11 +609,10 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 );
                 spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
-                spots.extend(
-                    choices
-                        .into_iter()
-                        .map(|(r, text)| (r, Spot::Say(id, text))),
-                );
+                spots.extend(choices.into_iter().map(|(r, pressed)| match pressed {
+                    Pressed::Say(text) => (r, Spot::Say(id, text)),
+                    Pressed::Waiting(said, act) => (r, Spot::Waiting(id, said, act)),
+                }));
             }
         }
         Some(Pane::Shell(shell)) => {
@@ -610,7 +621,13 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
-        Some(Pane::Settings { at, bot, editor }) => {
+        Some(Pane::Pages(held)) => rows = paged(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Settings {
+            page: Some(page), ..
+        }) => rows = managed(frame, padded, page, on),
+        Some(Pane::Settings {
+            at, bot, editor, ..
+        }) => {
             let editing = bot.as_deref().filter(|_| editor.is_some());
             rows = settings(app, frame, padded, *at, (editor.as_ref(), editing), on);
         }
@@ -794,6 +811,63 @@ fn noticed(
     rows
 }
 
+fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usize) {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(ink(MUTED));
+    let inner = block.inner(area).inner(Margin::new(1, 0));
+    frame.render_widget(block, area);
+    for (y, field) in Field::ALL.iter().enumerate() {
+        let line = row(inner, y as u16);
+        if line.height == 0 {
+            break;
+        }
+        if y == at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
+        }
+        let value = field.value(&list.query, &app.people);
+        let text = format!("{}  {value}", field.label());
+        put(frame, line, Line::raw(cut(&text, line.width as usize)));
+    }
+}
+
+fn paged(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.pages.is_empty() {
+        let empty = say!("アーティファクトはまだありません。");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = pages::chosen(&app.pages, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.pages.iter().enumerate().skip(skip);
+    for (y, (ix, page)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_relative(page.updated_at, now);
+        let room = (line.width as usize).saturating_sub(2 + when.width());
+        put(frame, line, Line::raw(cut(&page.title, room)));
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -836,11 +910,15 @@ fn tasks(
     let mut rows = Vec::new();
     let bar = match &list.typing {
         Typing::None => 0,
-        Typing::Description(_) => {
+        Typing::Description(_) | Typing::Reply { .. } | Typing::Edit(_) => {
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
-        Typing::Choose(picking) => picking.shown(&list.editor.text()).len().min(8) as u16 + 3,
+        Typing::Filter(_) => Field::ALL.len() as u16 + 2,
+        Typing::Choose(picking) => {
+            let about = told(picking, area.width as usize).len();
+            (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
+        }
         _ => 3,
     };
     let [head, mut body, bottom] = Split::vertical([
@@ -871,12 +949,23 @@ fn tasks(
             ink(GOLD),
         ));
     }
-    if list.query.sort != view::Sort::default() {
-        let sort = format!("  {}", list.query.sort.label());
+    let filters = list.query.active_count() - usize::from(!list.query.q.trim().is_empty());
+    if filters > 0 {
+        let told = format!("  {} {filters}", say!("絞り込み"));
+        line.push(Span::styled(told, ink(GOLD)));
+    }
+    if list.query.sort != view::Sort::default() || list.query.descending {
+        let turned = match list.query.descending {
+            true => format!(" ({})", say!("逆順")),
+            false => String::new(),
+        };
+        let sort = format!("  {}{turned}", list.query.sort.label());
         line.push(Span::styled(sort, ink(MUTED)));
     }
     put(frame, head, Line::from(line));
-    if list.typing != Typing::None {
+    if let Typing::Filter(filtering) = &list.typing {
+        filters_of(app, frame, bottom, list, filtering.at);
+    } else if list.typing != Typing::None {
         let hint = match list.typing {
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
@@ -884,7 +973,12 @@ fn tasks(
             Typing::Due(_) | Typing::Start(_) => "YYYY-MM-DD",
             Typing::Description(_) => say!("説明"),
             Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
-            Typing::Choose(_) => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Label => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Place => say!("タスクを移動"),
+            Typing::Choose(_) => say!("タスクを削除"),
+            Typing::Subtask(_) => say!("サブタスクを追加"),
+            Typing::Reply { .. } => say!("返信"),
+            Typing::Edit(_) => say!("コメント"),
             _ => say!("タスクを追加"),
         };
         let mut input = bottom;
@@ -901,7 +995,8 @@ fn tasks(
         let share = if wide { 55 } else { 100 };
         let [rest, right] =
             Split::horizontal([Constraint::Fill(1), Constraint::Percentage(share)]).areas(body);
-        detail(app, frame, right, task, comments, &list.related);
+        let chosen = list.comment.as_deref();
+        detail(app, frame, right, task, comments, &list.related, chosen);
         body = rest;
         if body.width == 0 {
             return rows;
@@ -930,6 +1025,41 @@ fn tasks(
         Entry::Folder { .. } => 0,
     });
     let who_width = whos.max().unwrap_or(0);
+    let now = malakt_core::now_ms();
+    let timing = view::Timing {
+        workspaces: &app.workspaces,
+        standard: app.time_standard,
+        now,
+    };
+    let me = app.me();
+    let timed = [Column::Updated, Column::Estimate, Column::Elapsed];
+    let timed: Vec<Column> = timed.into_iter().filter(|c| roomy && shown(*c)).collect();
+    let value = |task: &Task, column| match column {
+        Column::Updated => (view::format_relative(task.updated_at, now), MUTED),
+        Column::Estimate => {
+            let estimate = task.estimate.map(|e| format!("⏳{}", e.label()));
+            (estimate.unwrap_or_default(), MUTED)
+        }
+        _ => match timing.span(task, me.as_deref()) {
+            Some(span) => {
+                let over = malakt_core::timing::over_estimate(task, Some(span));
+                let color = if over { RED } else { MUTED };
+                (format!("⌛{}", elapsed_label(span.ms())), color)
+            }
+            None => (String::new(), MUTED),
+        },
+    };
+    let timed: Vec<(Column, usize)> = timed
+        .into_iter()
+        .map(|column| {
+            let widths = list.rows.iter().map(|row| match row {
+                Entry::Task { task, .. } => value(task, column).0.width(),
+                Entry::Folder { .. } => 0,
+            });
+            (column, widths.max().unwrap_or(0))
+        })
+        .filter(|(_, width)| *width > 0)
+        .collect();
     let skip = (list.at() + 2).saturating_sub(body.height as usize);
     for (y, (ix, entry)) in list.rows.iter().enumerate().skip(skip).enumerate() {
         let area = row(body, y as u16 + 1);
@@ -963,6 +1093,12 @@ fn tasks(
         let due = dated(task);
         let pad = Span::raw(" ".repeat(if roomy { due_width - due.width() } else { 0 }));
         let mut right = vec![pad, due, Span::raw(" ")];
+        for (column, width) in &timed {
+            let (text, color) = value(task, *column);
+            let gap = " ".repeat(width - text.width() + 1);
+            let at = right.len() - 1;
+            right.insert(at, Span::styled(format!("{gap}{text}"), ink(color)));
+        }
         if roomy && who_width > 0 {
             let who = who(task);
             let gap = " ".repeat(who_width - who.width() + 2);
@@ -981,7 +1117,12 @@ fn tasks(
             right.insert(0, Span::styled(format!("{word}{gap}"), ink(color)));
         }
         let right = Line::from(right);
-        let side = (right.width() as u16).min(area.width / 2);
+        let most = if timed.is_empty() {
+            area.width / 2
+        } else {
+            area.width * 2 / 3
+        };
+        let side = (right.width() as u16).min(most);
         let [left, _, end] = Split::horizontal([
             Constraint::Fill(1),
             Constraint::Length(1),
@@ -994,6 +1135,18 @@ fn tasks(
         };
         let room = (left.width as usize).saturating_sub(3 + depth * 2 + count.width());
         let title = cut(&task.title, room);
+        let said = match (&task.comments.last, roomy && shown(Column::LastComment)) {
+            (Some(last), true) => {
+                let when = view::format_relative(last.created_at, now);
+                let text = format!("  {}  {when}", view::one_line(&last.body));
+                let left_over = room.saturating_sub(title.width());
+                match left_over >= 8 {
+                    true => cut(&text, left_over),
+                    false => String::new(),
+                }
+            }
+            _ => String::new(),
+        };
         let style = if task.status.is_open() {
             ink(INK)
         } else {
@@ -1007,6 +1160,7 @@ fn tasks(
                 status_mark(task.status),
                 Span::styled(format!(" {title}"), style),
                 Span::styled(count, ink(MUTED)),
+                Span::styled(said, ink(MUTED)),
             ]),
         );
         put(frame, end, right);
@@ -1014,8 +1168,20 @@ fn tasks(
     rows
 }
 
+fn told(picking: &Picking, width: usize) -> Vec<String> {
+    let lines = std::iter::once(picking.asked.as_str()).chain(picking.about.iter().copied());
+    let lines = lines.filter(|line| !line.is_empty());
+    lines.flat_map(|line| wrap(line, width)).collect()
+}
+
 fn options(frame: &mut Frame, area: Rect, picking: &Picking, query: &str) {
     frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
+    let lines = told(picking, area.width as usize);
+    let [top, area] =
+        Split::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
+    for (y, line) in lines.into_iter().enumerate() {
+        put(frame, row(top, y as u16), Line::styled(line, ink(GOLD)));
+    }
     let shown = picking.shown(query);
     let at = picking.at.min(shown.len().saturating_sub(1));
     let skip = (at + 1).saturating_sub(area.height as usize);
@@ -1042,6 +1208,7 @@ fn detail(
     task: &Task,
     comments: &[malakt_core::Comment],
     related: &Related,
+    chosen: Option<&str>,
 ) {
     frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
     let inner = area.inner(Margin::new(2, 1));
@@ -1090,6 +1257,7 @@ fn detail(
         lines.push(Line::default());
         lines.extend(wrap(&task.description, width).into_iter().map(Line::raw));
     }
+    let mut skip = 0;
     for comment in comments {
         let who = match &comment.actor {
             malakt_core::Actor::Bot { name, .. } => name.clone(),
@@ -1101,19 +1269,77 @@ fn detail(
         };
         let when = view::format_chat_time(comment.created_at, malakt_core::now_ms());
         lines.push(Line::default());
-        lines.push(Line::from(vec![
-            Span::styled(who, ink(GOLD)),
-            Span::styled(format!("  {when}"), ink(MUTED)),
-        ]));
-        lines.extend(wrap(&comment.body, width).into_iter().map(Line::raw));
+        let start = lines.len();
+        let mut marks = String::new();
+        if comment.is_edited() {
+            marks.push_str(say!("（編集済み）"));
+        }
+        if comment.pinned {
+            marks.push_str("  📌");
+        }
+        if comment.resolved_at.is_some() {
+            marks.push_str("  ");
+            marks.push_str(say!("解決済み"));
+        }
+        let reply = if comment.reply_to.is_some() {
+            "↳ "
+        } else {
+            ""
+        };
+        let mut said = vec![Line::from(vec![
+            Span::styled(format!("{reply}{who}"), ink(GOLD)),
+            Span::styled(format!("  {when}{marks}"), ink(MUTED)),
+        ])];
+        said.extend(wrap(&comment.body, width).into_iter().map(Line::raw));
+        if chosen == Some(comment.id.as_str()) {
+            said = said
+                .into_iter()
+                .map(|line| line.style(Style::new().bg(CHOSEN)))
+                .collect();
+            let end = start + said.len();
+            skip = end.saturating_sub(inner.height as usize).min(start);
+        }
+        lines.extend(said);
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines).scroll((skip as u16, 0)), inner);
+}
+
+#[derive(Debug, PartialEq)]
+enum Pressed {
+    Say(String),
+    Waiting(u64, WaitingAct),
+}
+
+fn queued(width: usize, said: u64) -> Row {
+    let state = say!("送信待ち");
+    let acts = [
+        (say!("止めて送信"), WaitingAct::Now),
+        (say!("取り消す"; "queue"), WaitingAct::Cancel),
+    ];
+    let taken: usize = acts.iter().map(|(name, _)| name.width() + 4).sum();
+    let mut x = width.saturating_sub(state.width() + taken);
+    let mut spans = vec![Span::raw(" ".repeat(x)), Span::styled(state, ink(MUTED))];
+    x += state.width();
+    let mut pressed = Vec::new();
+    for (name, act) in acts {
+        let label = format!(" {name} ");
+        spans.push(Span::raw("  "));
+        x += 2;
+        let wide = wide(&label);
+        pressed.push((x as u16, wide, Pressed::Waiting(said, act)));
+        x += usize::from(wide);
+        spans.push(Span::styled(label, Style::new().bg(RAISED).fg(INK)));
+    }
+    let mut row = Row::from(Line::from(spans));
+    row.acts = pressed;
+    row
 }
 
 struct Row {
     line: Line<'static>,
     links: Vec<(u16, u16, usize)>,
     choice: Option<String>,
+    acts: Vec<(u16, u16, Pressed)>,
 }
 
 impl From<Line<'static>> for Row {
@@ -1122,6 +1348,7 @@ impl From<Line<'static>> for Row {
             line,
             links: Vec::new(),
             choice: None,
+            acts: Vec::new(),
         }
     }
 }
@@ -1160,6 +1387,7 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
                 line: Line::from(spans),
                 links: places,
                 choice: None,
+                acts: Vec::new(),
             });
         }
         at += 1;
@@ -1362,7 +1590,12 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Places<String>, Places<String>, Places<usize>, Places<usize>) {
+) -> (
+    Places<String>,
+    Places<Pressed>,
+    Places<usize>,
+    Places<usize>,
+) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
         None => {
@@ -1432,9 +1665,8 @@ fn talk(
             };
             lines.push(line.into());
         }
-        if chat.queued.contains(&at) {
-            let line = Line::styled(say!("送信待ち"), ink(MUTED));
-            lines.push(line.alignment(Alignment::Right).into());
+        if let Some(&(_, waiting)) = chat.queued.iter().find(|(row, _)| *row == at) {
+            lines.push(queued(width, waiting));
         }
         before = kind;
     }
@@ -1502,7 +1734,11 @@ fn talk(
     for (y, line) in (0u16..).zip(lines.drain(end.saturating_sub(room)..end)) {
         if let Some(choice) = line.choice {
             let spot = Rect::new(body.x, body.y + y, body.width, 1);
-            choices.push((spot.intersection(body), choice));
+            choices.push((spot.intersection(body), Pressed::Say(choice)));
+        }
+        for (x, width, pressed) in line.acts {
+            let spot = Rect::new(body.x + x, body.y + y, width, 1);
+            choices.push((spot.intersection(body), pressed));
         }
         for (x, width, ix) in line.links {
             if let Some(link) = links.get(ix) {
@@ -1577,10 +1813,21 @@ fn settings(
         put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {
-                let (rows, (x, _)) = editor.rows(usize::MAX);
-                put(frame, right, Line::styled(rows.concat(), ink(GOLD)));
+                let secret = key == crate::shared::KEY;
+                let (mut lines, (x, y)) = editor.rows(usize::MAX);
+                if secret {
+                    lines = lines
+                        .iter()
+                        .map(|l| "•".repeat(l.chars().count()))
+                        .collect();
+                }
+                let before: usize = lines.iter().take(y).map(|l| l.width() + 1).sum();
+                let skipped = (before + x).saturating_sub(usize::from(right.width) - 1);
+                let line = Line::styled(lines.join(" "), ink(GOLD));
+                frame.render_widget(Paragraph::new(line).scroll((0, skipped as u16)), right);
                 if on {
-                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                    let x = (before + x - skipped) as u16;
+                    frame.set_cursor_position(Position::new(right.x + x, right.y));
                 }
             }
             None => {
@@ -1589,8 +1836,51 @@ fn settings(
                 put(
                     frame,
                     right,
-                    Line::styled(app.setting(key, editing), ink(color)),
+                    Line::styled(app.setting(key, editing).replace('\n', " "), ink(color)),
                 );
+            }
+        }
+    }
+    rows
+}
+
+fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect, usize)> {
+    put(
+        frame,
+        row(area, 0),
+        Line::styled(page.of.title().to_owned(), ink(MUTED)),
+    );
+    let below = Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let skip = (page.at + 1).saturating_sub(usize::from(below.height));
+    let widest = page.lines.iter().map(|l| l.name.width()).max().unwrap_or(0);
+    let names = (widest as u16 + 3).min(below.width / 5 * 3);
+    let mut rows = Vec::new();
+    let shown = page.lines.iter().enumerate().skip(skip);
+    for (y, (ix, line)) in shown.take(usize::from(below.height)).enumerate() {
+        let area = row(below, y as u16);
+        rows.push((area, ix));
+        if ix == page.at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let [left, right] =
+            Split::horizontal([Constraint::Length(names), Constraint::Fill(1)]).areas(area);
+        put(frame, left, Line::raw(format!(" {}", line.name)));
+        match page.editor.as_ref().filter(|_| ix == page.at) {
+            Some(editor) => {
+                let (typed, (x, y)) = editor.rows(usize::MAX);
+                let last = typed.get(y).cloned().unwrap_or_default();
+                put(frame, right, Line::styled(last, ink(GOLD)));
+                if on {
+                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                }
+            }
+            None => {
+                let value = line.value.replace('\n', " ⏎ ");
+                put(frame, right, Line::styled(value, ink(MUTED)));
             }
         }
     }
@@ -1676,6 +1966,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         ]
     } else {
         match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Filter(_)) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("変更")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Choose(_)) => vec![
                 ("↑↓", say!("選ぶ")),
                 ("Enter", say!("決定")),
@@ -1688,7 +1983,9 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     Typing::Title(_)
                     | Typing::Due(_)
                     | Typing::Start(_)
-                    | Typing::Description(_) => say!("保存"),
+                    | Typing::Description(_)
+                    | Typing::Edit(_) => say!("保存"),
+                    Typing::Reply { .. } => say!("送信"),
                     _ => say!("追加"),
                 };
                 vec![
@@ -1697,8 +1994,17 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     ("Esc", say!("キャンセル")),
                 ]
             }
+            Some(Pane::Tasks(list)) if list.chosen_comment().is_some() => vec![
+                ("J/K", say!("コメント")),
+                ("E", say!("編集")),
+                ("R", say!("返信")),
+                ("V", say!("解決済みにする")),
+                ("P", say!("ピン留め")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if list.open.is_some() => vec![
                 ("c", say!("コメント")),
+                ("J/K", say!("選ぶ")),
                 ("Space", say!("完了")),
                 ("s", say!("進行中")),
                 ("x", say!("中止")),
@@ -1709,6 +2015,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("l", say!("ラベル")),
                 ("n", say!("説明")),
                 ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1737,8 +2047,14 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("l", say!("ラベル")),
                 ("n", say!("説明")),
                 ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
+                ("R", say!("逆順")),
+                ("f", say!("絞り込み")),
             ],
             Some(Pane::Bot { react: Some(_), .. }) => vec![
                 ("↑↓", say!("選ぶ")),
@@ -1785,6 +2101,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
                         keys.insert(0, ("Esc", say!("停止")));
                     }
+                    if chat.is_some_and(|chat| !chat.queued.is_empty()) {
+                        keys.insert(0, ("Ctrl+X", say!("取り消す"; "queue")));
+                        keys.insert(0, ("Ctrl+S", say!("止めて送信")));
+                    }
                     if chat.is_some_and(|chat| chat.choices().is_some()) {
                         keys.insert(0, ("↑↓", say!("選ぶ")));
                     }
@@ -1796,9 +2116,18 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             },
             Some(Pane::Settings { .. }) if app.choosing_head => vec![("Esc", say!("キャンセル"))],
             Some(Pane::Settings {
+                page: Some(page), ..
+            }) if page.editor.is_some() => {
+                vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))]
+            }
+            Some(Pane::Settings { page: Some(_), .. }) => {
+                vec![("Enter", say!("変更")), ("Esc", say!("戻る"))]
+            }
+            Some(Pane::Settings {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
             Some(Pane::Notices(_)) => vec![
                 ("Enter", say!("開く")),
                 ("Space", say!("完了")),
@@ -1888,6 +2217,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_waiting_message_can_be_pressed_where_its_buttons_are_written() {
+        let row = queued(60, 7);
+        let text: String = row.line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text.width(), 60);
+        let pressed: Vec<_> = row
+            .acts
+            .iter()
+            .map(|(x, wide, act)| {
+                let before: String = text
+                    .chars()
+                    .scan(0, |at, c| {
+                        let start = *at;
+                        *at += c.width().unwrap_or(0);
+                        Some((start, c))
+                    })
+                    .filter(|(at, _)| (usize::from(*x)..usize::from(x + wide)).contains(at))
+                    .map(|(_, c)| c)
+                    .collect();
+                (before, act)
+            })
+            .collect();
+        assert_eq!(
+            pressed,
+            [
+                (
+                    " 止めて送信 ".to_owned(),
+                    &Pressed::Waiting(7, WaitingAct::Now)
+                ),
+                (
+                    " 取り消す ".to_owned(),
+                    &Pressed::Waiting(7, WaitingAct::Cancel)
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn reactions_of_both_sides_are_written_together() {
         let item = serde_json::json!({"k": "assistant", "t": "k3", "r": [
             {"e": "👍"}, {"e": "🎉", "bot": true},
@@ -1967,6 +2333,7 @@ mod tests {
                 at: 0,
                 bot: None,
                 editor: None,
+                page: None,
             },
         );
         let text = shown(&mut app);
@@ -2117,6 +2484,36 @@ mod tests {
     }
 
     #[test]
+    fn a_list_shows_the_estimate_and_the_last_comment_when_the_app_does() {
+        let (_dir, mut app) = open_app();
+        app.sidebar = false;
+        let mut draft = malakt_core::TaskDraft::titled("q7xk2m");
+        draft.estimate = malakt_core::estimate::parse("3h");
+        let task = app.store.create_task(None, &draft).unwrap();
+        app.store.add_comment(&task.id, None, "v8rk3t").unwrap();
+        let mut list = TaskList::of(crate::app::Place::All);
+        list.rows = vec![Entry::Task {
+            task: app.store.listed_tasks(malakt_core::Scope::All).unwrap()[0].clone(),
+            depth: 0,
+        }];
+        for shown in [false, true] {
+            app.columns = match shown {
+                true => vec![Column::Estimate, Column::LastComment],
+                false => Vec::new(),
+            };
+            let backend = ratatui::backend::TestBackend::new(90, 6);
+            let mut screen = ratatui::Terminal::new(backend).unwrap();
+            screen
+                .draw(|frame| drop(tasks(&app, frame, frame.area(), &list, true)))
+                .unwrap();
+            let cells = screen.backend().buffer().content();
+            let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+            assert_eq!(text.contains("v8rk3t"), shown);
+            assert_eq!(text.contains('⏳'), shown);
+        }
+    }
+
+    #[test]
     fn the_detail_shows_the_fields_the_app_shows_beside_the_title() {
         let (_dir, app) = open_app();
         let mut draft = malakt_core::TaskDraft::titled("q7xk2m");
@@ -2133,7 +2530,7 @@ mod tests {
         let backend = ratatui::backend::TestBackend::new(60, 30);
         let mut screen = ratatui::Terminal::new(backend).unwrap();
         screen
-            .draw(|frame| detail(&app, frame, frame.area(), &task, &[], &related))
+            .draw(|frame| detail(&app, frame, frame.area(), &task, &[], &related, None))
             .unwrap();
         let cells = screen.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
