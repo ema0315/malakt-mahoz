@@ -10,7 +10,7 @@ use crate::discover::{
     default_dir, discover, folders, read_one, Discovery, Folder, Found, Source, ENV_DIRS, ORIGIN,
 };
 use crate::fetch::{safe_name, Fetched, Origin};
-use crate::manifest::{self, tool_name, Permission, Place};
+use crate::manifest::{self, tool_name, Place};
 
 pub const SETTING_APPROVED: &str = "plugins.approved";
 pub const SETTING_DIRS: &str = "plugins.dirs";
@@ -174,7 +174,7 @@ impl Plugins {
                     name: tool_name(&m.id, &t.name),
                     description: format!("プラグイン「{}」のツール。{}", m.name, t.description),
                     input: t.input.clone(),
-                    writes: m.allows(Permission::Write),
+                    writes: m.changes_things(),
                 })
             })
             .collect()
@@ -221,6 +221,7 @@ impl Plugins {
                 "dir": p.dir.display().to_string(),
                 "state": self.state(p).code(),
                 "permissions": m.permissions.iter().map(|p| p.code()).collect::<Vec<_>>(),
+                "hosts": m.hosts,
                 "commands": m.commands.iter().map(|c| json!({
                     "id": c.id, "title": c.title, "on": c.on.code(),
                 })).collect::<Vec<_>>(),

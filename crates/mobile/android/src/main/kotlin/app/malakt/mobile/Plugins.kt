@@ -348,7 +348,7 @@ private fun told(command: JSONObject) = when (command.text("export")) {
 @Composable
 private fun PluginLines(plugin: JSONObject, commands: Boolean = true) = Stack(Modifier.fillMaxWidth(), s(2)) {
     if (commands) for (row in plugin.rows("extras")) PluginLine(row.text("icon"), row.text("name"))
-    for (row in plugin.rows("permissions")) PluginLine(if (row.text("id") == "write") "pencil" else "eye", row.text("name"), added = row.optBoolean("added"))
+    for (row in plugin.rows("permissions")) PluginLine(if (row.text("id").startsWith("net:")) "globe" else if (row.text("id") == "write") "pencil" else "eye", row.text("name"), added = row.optBoolean("added"))
     if (commands) for (row in plugin.rows("commands")) PluginLine(lineIcon(row), told(row))
 }
 

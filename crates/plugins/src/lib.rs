@@ -8,6 +8,7 @@ pub mod permit;
 pub mod run;
 pub mod shelf;
 pub mod studio;
+pub mod web;
 
 pub use discover::{
     default_dir, discover, folders, Discovery, Folder, Found, Problem, Source, ENV_DIRS,

@@ -6561,6 +6561,7 @@ dependencies = [
  "dirs 5.0.1",
  "extism",
  "malakt-ai",
+ "malakt-caldav",
  "malakt-core",
  "malakt-words",
  "percent-encoding",

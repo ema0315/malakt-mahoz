@@ -374,7 +374,7 @@ private struct PluginLines: View {
             if commands {
                 ForEach(plugin.rows("extras"), id: \.pluginName) { row in PluginLine(icon: row.text("icon"), text: row.text("name")) }
             }
-            ForEach(plugin.rows("permissions"), id: \.selfID) { row in PluginLine(icon: row.selfID == "write" ? "pencil" : "eye", text: row.text("name"), added: row.flag("added")) }
+            ForEach(plugin.rows("permissions"), id: \.selfID) { row in PluginLine(icon: row.selfID.hasPrefix("net:") ? "globe" : row.selfID == "write" ? "pencil" : "eye", text: row.text("name"), added: row.flag("added")) }
             if commands {
                 ForEach(plugin.rows("commands").map { $0.with(["key": $0.text("export") + "." + $0.selfID]) }, id: \.pluginKey) { command in
                     PluginLine(icon: PluginLine.icon(command), text: PluginLine.told(command))

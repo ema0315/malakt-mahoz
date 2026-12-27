@@ -1070,13 +1070,12 @@ private fun SheetLink(tag: String, label: String, value: String, mark: Badged? =
 }
 
 @Composable
-fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", mark: Badged? = null, run: () -> Unit) = Row(
+fun PickRow(tag: String, label: String, on: Boolean, mark: Badged? = null, run: () -> Unit) = Row(
     Modifier.fillMaxWidth().press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run).padding(horizontal = s(2), vertical = s(1)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     Box(Modifier.width(rem(1))) { if (on) Icon("check", size = rem(1)) }
     Txt(label, Modifier.weight(1f), lines = 1)
-    if (hint.isNotEmpty()) Quiet(hint, lines = 1)
     if (mark != null) Mark(mark)
 }
 
@@ -1162,7 +1161,7 @@ fun ModelPick(m: Mobile, config: Connection, on: String, flat: Boolean = false, 
             if (group.isNotEmpty()) Heading(group)
             for (row in list) {
                 val id = row.text("id")
-                PickRow("model:$id", row.text("name"), id == on, if (row.text("name") == id) "" else id) { pick(id) }
+                PickRow("model:$id", row.text("name"), id == on) { pick(id) }
             }
         }
         val list = m.listed(config)
