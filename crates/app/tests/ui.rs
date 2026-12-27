@@ -24040,8 +24040,8 @@ fn shift_range_gets_a_bulk_person_and_label_and_each_undo_reverts_one(cx: &mut T
     click(cx, window, "bulk-assignees-submit");
     let assignees =
         |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().assignee_ids);
-    assert_eq!(assignees(cx, &shown[0]), [person.clone()]);
-    assert_eq!(assignees(cx, &shown[2]), [person.clone()]);
+    assert_eq!(assignees(cx, &shown[0]), std::slice::from_ref(&person));
+    assert_eq!(assignees(cx, &shown[2]), std::slice::from_ref(&person));
     assert!(assignees(cx, &shown[3]).is_empty());
     press(cx, window, "secondary-z");
     assert!(assignees(cx, &shown[0]).is_empty());

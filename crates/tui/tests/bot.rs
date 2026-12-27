@@ -296,7 +296,7 @@ impl Table {
 
     fn finish(&mut self) {
         self.begin();
-        while self.errands.busy() {
+        while self.errands.checking || self.errands.busy() {
             let db = self.room.db();
             let store = &mut self.room.store;
             match self.inbox.recv_timeout(Duration::from_secs(2)).unwrap() {
