@@ -11,7 +11,9 @@ use malakt_core::{chats, now_ms, reactions};
 use serde_json::{json, Value};
 
 use super::{brief, SharedLine, SharedTools};
-use super::{open, All, Asked, Decision, Inner, Lead, Message, Read, Room, Setup, Start};
+use super::{
+    open, All, Asked, Decision, Inner, Lead, Message, Read, Room, Setup, Start, INTERRUPTED,
+};
 use crate::api::ToolDef;
 use crate::local::Lack;
 use crate::provider::{Effort, Endpoint};
@@ -21,7 +23,7 @@ use crate::talk::{
     STILL_RUNNING,
 };
 use crate::wire::{Media, ToolCall, Turn};
-use crate::{permit, tools};
+use crate::{clip_tail, permit, tools, MAX_TOOL_OUTPUT_CHARS};
 
 const BROKEN: &str = mark!("処理が途中で止まりました");
 const STOPPED: &str = mark!("中止しました");
@@ -127,6 +129,24 @@ struct Behind {
     call: ToolCall,
     done: Receiver<Result<String, String>>,
     ran: Option<Result<String, String>>,
+}
+
+fn end_row(item: &mut Value, state: &ToolState) {
+    let since = item["since"].take();
+    if let Some(item) = item.as_object_mut() {
+        item.remove("since");
+        item.remove("behind");
+    }
+    item["span"] = json!([since, now_ms()]);
+    item["s"] = match state {
+        ToolState::Denied => "denied",
+        ToolState::Failed(_) => "failed",
+        ToolState::Done(_) | ToolState::Running => "done",
+    }
+    .into();
+    if let ToolState::Failed(why) = state {
+        item["d"] = why.as_str().into();
+    }
 }
 
 struct Seat {
@@ -398,6 +418,13 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.close_own_ask();
     room.slots.clear();
     room.placed.clear();
+    for item in room
+        .items
+        .iter_mut()
+        .filter(|item| item["behind"].is_string())
+    {
+        end_row(item, &ToolState::Failed(tell(INTERRUPTED).into()));
+    }
     let made = room.items.iter_mut().rev();
     let mut made = made.take_while(|item| item["k"] != "user");
     if let Some(said) = made.find(|item| item["k"] == "assistant") {
@@ -554,6 +581,15 @@ impl Seat {
             });
             return;
         }
+        if matches!(&state, ToolState::Done(output) if output == STILL_RUNNING) {
+            self.change(|room| {
+                let slot = room.slots.get(&at).copied();
+                if let Some(item) = slot.and_then(|at| room.items.get_mut(at)) {
+                    item["behind"] = call.id.as_str().into();
+                }
+            });
+            return;
+        }
         let (opened, made) = match &state {
             ToolState::Done(output) => (
                 host.opened(call, output),
@@ -564,20 +600,7 @@ impl Seat {
         self.change(|room| {
             let slot = room.slots.get(&at).copied();
             if let Some(item) = slot.and_then(|at| room.items.get_mut(at)) {
-                let since = item["since"].take();
-                if let Some(item) = item.as_object_mut() {
-                    item.remove("since");
-                }
-                item["span"] = json!([since, now_ms()]);
-                item["s"] = match &state {
-                    ToolState::Denied => "denied",
-                    ToolState::Failed(_) => "failed",
-                    ToolState::Done(_) | ToolState::Running => "done",
-                }
-                .into();
-                if let ToolState::Failed(why) = &state {
-                    item["d"] = why.as_str().into();
-                }
+                end_row(item, &state);
                 if let Some(opened) = opened {
                     item["t"] = opened.into();
                 }
@@ -710,8 +733,20 @@ impl Seat {
                 let made = self.inner.host.made(&self.chat, &call, output);
                 self.change(|room| room.add_made(made));
             }
+            let state = match &ran {
+                Ok(output) => ToolState::Done(output.clone()),
+                Err(why) => ToolState::Failed(tools::shown_failure(&call.name, why)),
+            };
+            self.change(|room| {
+                let row = room.items.iter_mut().rev();
+                let mut row = row.filter(|item| item["behind"] == call.id.as_str());
+                if let Some(item) = row.next() {
+                    end_row(item, &state);
+                }
+            });
             let command = call.args["command"].as_str().unwrap_or_default();
             let text = ran.unwrap_or_else(|why| why);
+            let text = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS);
             turns.push(Turn::User(ended_report(command, &text)));
         }
         turns

@@ -12947,6 +12947,11 @@ fn a_message_shows_its_time_over_it_here(cx: &mut TestAppContext, spot: Spot) {
     for ix in [0, 1] {
         assert_eq!(said_over(cx, &here, ix), ["たった今"], "{spot:?} {ix}");
     }
+    said_over(cx, &here, 0);
+    let on = &mut here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, _| *s.item_times.get_mut(&1).unwrap() -= 7_200_000));
+    assert_ne!(said_over(cx, &here, 1), ["たった今"], "{spot:?}");
     cx.update(|cx| {
         malakt_mahoz::theme::set_chat_time(ChatTime::Absolute, cx).unwrap();
     });
@@ -12959,6 +12964,92 @@ fn a_message_shows_its_time_over_it_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_shows_the_time_of_a_message,
     a_message_shows_its_time_over_it_here
+);
+
+#[gpui_kit::test]
+fn a_message_with_a_task_shows_its_time_over_its_words(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::Right, &world.a.id.clone());
+    world.say_back("名前はまだ無い。");
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_task(None, &TaskDraft::titled("吾輩"))
+                .unwrap()
+        })
+    });
+    cx.update(|cx| talk.update(cx, |s, cx| s.attach_task(&task.id, "吾輩".into(), cx)));
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    let at = bounds_here(cx, &here, ("ai-user", 1usize)).center();
+    ui(cx, here.window, |window, cx| {
+        window.pointer_move(at, None, cx)
+    });
+    cx.run_until_parked();
+    ui(cx, here.window, |window, _| {
+        let found = window.find(("ai-said", 1usize));
+        assert_eq!(found.label(), Some("たった今"));
+    });
+}
+
+fn the_chat_time_chosen_stays_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_core::view::ChatTime;
+    let world = start(cx);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::Display);
+    assert_eq!(here.setting("chat.time"), None, "{spot:?}");
+    reveal_settings(&mut here.on, here.window, "chat-time-reset", -120.);
+    here.click(("chat-time", 1usize));
+    assert_eq!(here.setting("chat.time").as_deref(), Some("absolute"));
+    here.host.update(|cx| {
+        malakt_mahoz::theme::set_chat_time(ChatTime::Relative, cx).unwrap();
+    });
+    here.settle();
+    here.press("escape");
+    assert_eq!(here.setting("chat.time"), None, "{spot:?}");
+}
+every_place!(
+    every_place_keeps_the_chosen_chat_time,
+    the_chat_time_chosen_stays_here
+);
+
+#[cfg(unix)]
+fn a_waiting_message_to_an_agent_is_put_in_parallel_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = common::add_agent_command(cx, &common::acp_agent_that_waits(dir.path()));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let on = &mut here.cx(cx);
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    pump(cx, on);
+    let asked = dir.path().join("asked");
+    let asks = |cx: &mut TestAppContext, count: usize| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            let told = std::fs::read_to_string(&asked).unwrap_or_default();
+            if told.lines().count() >= count {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?} {count}");
+    };
+    say_here(cx, &here, "吾輩は猫である");
+    asks(cx, 1);
+    say_here(cx, &here, "どこで生れたか");
+    pump(cx, on);
+    click_here(cx, &here, ("ai-waiting-parallel", 1usize));
+    pump(cx, on);
+    asks(cx, 2);
+    std::fs::write(dir.path().join("gate"), "").unwrap();
+    wait_here(cx, &here, "人間");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_puts_a_waiting_message_to_an_agent_in_parallel,
+    a_waiting_message_to_an_agent_is_put_in_parallel_here
 );
 
 fn edits_a_message_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {

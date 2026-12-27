@@ -3871,7 +3871,8 @@ impl AiPane {
                 .child(elbow)
                 .child(chip)
         });
-        let time = session.item_times.get(&ix).map(|&at| {
+        let aged = pane.clone();
+        let time = session.said_at(ix).map(|at| {
             let shown: SharedString = crate::theme::chat_time(cx).show(at, now_ms()).into();
             div()
                 .id(("ai-said", ix))
@@ -4020,6 +4021,14 @@ impl AiPane {
                     )
             });
         div()
+            .id(("ai-message", ix))
+            .on_hover(move |over, _, cx| {
+                if *over && crate::theme::chat_time(cx) == malakt_core::view::ChatTime::Relative {
+                    let _ = aged.update(cx, |this, cx| {
+                        this.rows.borrow().redraw_keys(|key| key == ix, cx)
+                    });
+                }
+            })
             .relative()
             .group(group.clone())
             .child(element)
@@ -4085,6 +4094,7 @@ impl AiPane {
         div()
             .id(id)
             .relative()
+            .overflow_hidden()
             .min_w_0()
             .px_4()
             .py_3()

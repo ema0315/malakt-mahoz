@@ -6838,6 +6838,7 @@ fn a_waiting_message_to_an_agent_is_put_in_parallel_by_hand(cx: &mut TestAppCont
     let agent = add_agent_command(cx, &acp_agent_that_waits(dir.path()));
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent, cx)));
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_agent_profile(Some("q7xk2mvp"), cx)));
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     say(cx, window, &pane, "吾輩は猫である");
@@ -6852,6 +6853,9 @@ fn a_waiting_message_to_an_agent_is_put_in_parallel_by_hand(cx: &mut TestAppCont
         s.parallel.len() == 1 && s.parallel[0].done
     });
     assert!(read(cx, |s| s.queued.is_empty()));
+    let branch = read(cx, |s| s.parallel[0].session.clone());
+    let shell = cx.update(|cx| branch.read(cx).agent_profile.clone());
+    assert_eq!(shell.as_deref(), Some("q7xk2mvp"));
     std::fs::write(dir.path().join("gate"), "").unwrap();
     wait(cx, "元の返事", |s| !s.busy);
     assert!(world.sent().is_empty());

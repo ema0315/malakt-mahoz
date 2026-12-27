@@ -24,6 +24,7 @@ struct World {
     began: Vec<usize>,
     awaits: bool,
     holds: bool,
+    printed: Option<String>,
     made: Vec<Value>,
     offers: Vec<ToolDef>,
     lacks: Option<Vec<Lack>>,
@@ -173,7 +174,7 @@ impl Tools for Mock {
         while world.holds && call.name == tools::RUN_SHELL {
             world = self.0 .1.wait(world).unwrap();
         }
-        Ok("w5t2hx8b".into())
+        Ok(world.printed.clone().unwrap_or_else(|| "w5t2hx8b".into()))
     }
 }
 
@@ -498,9 +499,42 @@ fn a_follow_up_is_read_while_a_command_still_runs_and_the_result_follows() {
     let read = mock.sent()[1].clone();
     assert!(read.contains(crate::talk::STILL_RUNNING) && read.contains(SECOND));
     assert!(!read.contains("w5t2hx8b"));
+    let steps = |state: &ChatState| -> Vec<StepState> {
+        let rows = state.rows.iter().flat_map(|row| &row.steps);
+        rows.map(|step| step.state).collect()
+    };
+    assert_eq!(steps(&rooms.state(CHAT).unwrap()), [StepState::Running]);
     mock.with(|world| world.holds = false);
     let state = ended(&rooms);
+    assert_eq!(steps(&state), [StepState::Done]);
     assert_eq!(texts(&state).last(), Some(&("bot", THIRD)));
+}
+
+#[test]
+fn a_long_result_of_a_command_that_ran_behind_is_cut_to_the_tool_limit() {
+    let (rooms, mock, _) = rooms();
+    let printed = "w5t2hx8b".repeat(crate::MAX_TOOL_OUTPUT_CHARS / 4);
+    mock.with(|world| {
+        world.holds = true;
+        world.printed = Some(printed);
+    });
+    thinking(&rooms);
+    let command = json!({"command": "q7xk2mvp"});
+    mock.answers(FIRST, reply("", &[(tools::RUN_SHELL, command)]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    mock.answers("w5t2hx8b", reply(THIRD, &[]));
+    mock.until_a_tool_runs();
+    say(&rooms, SECOND);
+    until(&rooms, |state| {
+        texts(state).iter().any(|row| *row == ("bot", REPLY))
+    });
+    mock.with(|world| world.holds = false);
+    ended(&rooms);
+    let told = mock.sent().last().unwrap().matches("w5t2hx8b").count();
+    assert!(
+        (1..=crate::MAX_TOOL_OUTPUT_CHARS / 8).contains(&told),
+        "{told}"
+    );
 }
 
 #[test]
