@@ -1184,8 +1184,8 @@ fn a_bot_answer_then_a_tasks_pane_beside_it_completes_and_the_panes_swap_and_clo
     press_and_wait(
         &terminal,
         &[PREFIX, "x"],
-        "閉じたペインが消える",
-        |s| !s.contains("w5t2n6") && s.contains("a 追加"),
+        "閉じた会話が右下に移る",
+        |s| s.contains("a 追加") && place(&terminal, "w5t2n6").1 > 20,
     );
 
     press(&terminal, &["\x11"]);

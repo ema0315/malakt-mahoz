@@ -13,7 +13,7 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Cursor, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, BOT_SETTINGS,
+    App, Cursor, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, BOT_SETTINGS, DOCK,
     OWN_SETTINGS, SETTINGS,
 };
 use crate::bot::{Chat, State};
@@ -128,18 +128,80 @@ pub fn all(app: &mut App, frame: &mut Frame) {
     let at = |v: f32, start: u16, size: u16| start + (v * f32::from(size)).round() as u16;
     for (id, r) in app.layout.visible() {
         let (x, y) = (at(r.x, body.x, body.width), at(r.y, body.y, body.height));
-        let area = Rect::new(
+        let mut area = Rect::new(
             x,
             y,
             at(r.x + r.w, body.x, body.width) - x,
             at(r.y + r.h, body.y, body.height) - y,
         );
+        if area.right() == body.right() && area.bottom() == body.bottom() {
+            let dock;
+            (area, dock) = beside_chat(app, area);
+            match dock {
+                Some(dock) if dock.height == INPUT_ONLY => input_only(app, frame, dock),
+                Some(dock) => pane(app, frame, DOCK, dock),
+                None => app.docked = false,
+            }
+        }
         pane(app, frame, id, area);
     }
     foot(app, frame, bottom);
     if app.help {
         help(app, frame, whole);
     }
+}
+
+const INPUT_ONLY: u16 = 3;
+
+fn beside_chat(app: &App, area: Rect) -> (Rect, Option<Rect>) {
+    const LIST_AND_DETAIL: u16 = 82;
+    let Some(Pane::Bot { chat, .. }) = app.panes.get(&DOCK) else {
+        return (area, None);
+    };
+    if area.height < 12 {
+        return (area, None);
+    }
+    if area.width >= LIST_AND_DETAIL + 44 {
+        let width = (area.width * 2 / 5).clamp(44, 60);
+        let width = width.min(area.width - LIST_AND_DETAIL);
+        let [rest, dock] =
+            Split::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(area);
+        return (rest, Some(dock));
+    }
+    let asking = |c: &Chat| matches!(c.state, State::Asking(_));
+    let height = match area.height {
+        24.. => (area.height * 2 / 5).max(10),
+        _ if app.docked || app.chats.get(chat).is_some_and(asking) => (area.height / 2).max(7),
+        _ => INPUT_ONLY,
+    };
+    let [rest, dock] =
+        Split::vertical([Constraint::Fill(1), Constraint::Length(height)]).areas(area);
+    (rest, Some(dock))
+}
+
+fn input_only(app: &mut App, frame: &mut Frame, area: Rect) {
+    let Some(Pane::Bot { chat, editor, .. }) = app.panes.get(&DOCK) else {
+        return;
+    };
+    let Some(chat) = app.chats.get(chat) else {
+        return;
+    };
+    frame.render_widget(Block::new().style(Style::new().bg(CARD)), area);
+    seated(app, frame, area, chat, (editor, None), false);
+    let mut title = vec![Span::raw(" ")];
+    if !word(Some(chat)).is_empty() {
+        title.extend([mark(app, Some(chat)), Span::raw(" ")]);
+    }
+    title.push(Span::styled(cut(&name_of(app, DOCK), 24), ink(INK)));
+    title.push(Span::raw(" "));
+    let title = Line::from(title);
+    let top = Rect {
+        x: area.x + 1,
+        width: title.width() as u16,
+        ..row(area, 0)
+    };
+    put(frame, top.intersection(area), title);
+    app.inner.insert(DOCK, area);
 }
 
 fn tint(bot: &AiBot) -> Color {
@@ -189,7 +251,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         .title(Line::styled(" Malakt Mahoz ", ink(INK)));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    let focused = app.panes.get(&app.layout.focus());
+    let focused = app.panes.get(&app.focus());
     let shown = |go: &Go| match (focused, go) {
         (Some(Pane::Tasks(list)), Go::Tasks(place)) => list.place == *place,
         (Some(Pane::Bot { chat, .. }), Go::Bot(bot)) => {
@@ -386,7 +448,7 @@ fn name_of(app: &App, id: PaneId) -> String {
 }
 
 fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
-    let on = app.layout.focus() == id;
+    let on = app.focus() == id;
     let tabs = app.layout.tabs(id);
     let mut title = vec![Span::raw(" ")];
     let mut names = Vec::new();
@@ -1183,6 +1245,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             ("v", say!("右に分割")),
             ("-", say!("下に分割")),
             ("hjkl", say!("移動")),
+            ("i", say!("チャット")),
             ("Space", say!("中身を変える"; "keys")),
             ("x", say!("閉じる")),
             ("q", say!("画面を閉じる"; "keys")),
@@ -1196,7 +1259,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             ("Enter", say!("終了"; "terminal")),
         ]
     } else {
-        match app.panes.get(&app.layout.focus()) {
+        match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) if list.typing != Typing::None => {
                 let enter = match list.typing {
                     Typing::Search => say!("検索"),
@@ -1305,6 +1368,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
         let told = malakt_words::tell(about);
         *about = told.split(['（', '(']).next().unwrap_or(told).trim_end();
     }
+    keys.push(("i".into(), say!("チャット")));
     keys.push(("Space".into(), say!("中身を変える")));
     keys.push(("s".into(), say!("左のメニュー")));
     keys.push(("Ctrl+L".into(), say!("ロック")));
@@ -1559,5 +1623,65 @@ mod tests {
     fn attached_files_are_named_as_such() {
         let lines = said(&serde_json::json!({"k": "files", "t": "q7"}), 40);
         assert_eq!(lines[0].spans[0].content, "添付  q7");
+    }
+
+    fn dock(app: &mut App) {
+        app.chats
+            .insert("c4".into(), Chat::new("c4", &app.bots[0].id));
+        app.panes.insert(
+            DOCK,
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+                link: None,
+                chooser: None,
+            },
+        );
+    }
+
+    #[test]
+    fn the_chat_takes_the_right_of_a_wide_pane_and_the_bottom_of_a_narrow_one() {
+        let (_dir, mut app) = open_app();
+        dock(&mut app);
+        for (area, rest, chat) in [
+            ((126, 40), (82, 40), (44, 40)),
+            ((125, 40), (125, 24), (125, 16)),
+            ((60, 24), (60, 14), (60, 10)),
+            ((60, 23), (60, 20), (60, 3)),
+            ((60, 12), (60, 9), (60, 3)),
+        ] {
+            let (left, dock) = beside_chat(&app, Rect::new(0, 0, area.0, area.1));
+            let dock = dock.unwrap();
+            assert_eq!((left.width, left.height), rest);
+            assert_eq!((dock.width, dock.height), chat);
+        }
+        assert_eq!(beside_chat(&app, Rect::new(0, 0, 60, 11)).1, None);
+    }
+
+    #[test]
+    fn a_small_screen_shows_only_the_input_until_the_chat_is_used() {
+        let (_dir, mut app) = open_app();
+        app.bots[0].name = "v8rk3t".into();
+        dock(&mut app);
+        app.sidebar = false;
+        let text = shown_at(&mut app, 80, 24);
+        assert!(text.contains("v8rk3t") && text.contains("メッセージ"));
+        assert_eq!(app.inner[&DOCK].height, 3);
+        app.docked = true;
+        assert!(shown_at(&mut app, 80, 24).contains("Enter送信"));
+        assert_eq!(app.inner[&DOCK].height, 9);
+        app.docked = false;
+        app.chats.get_mut("c4").unwrap().state = State::Asking("h3vz8n".into());
+        assert!(shown_at(&mut app, 80, 24).contains("h3vz8n"));
+    }
+
+    #[test]
+    fn a_screen_too_low_for_the_chat_returns_to_the_pane() {
+        let (_dir, mut app) = open_app();
+        dock(&mut app);
+        app.docked = true;
+        let text = shown_at(&mut app, 80, 12);
+        assert!(!app.docked && text.contains("a追加"));
     }
 }

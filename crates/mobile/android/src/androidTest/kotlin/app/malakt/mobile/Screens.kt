@@ -16,6 +16,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.view.View
 import android.view.WindowInsets
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -248,9 +249,19 @@ abstract class Screens {
         ready()
         await(tag)
         val node = ui.onAllNodesWithTag(tag).onFirst()
-        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        bringTheMiddleIn(node)
         ready()
         return node
+    }
+
+    private fun bringTheMiddleIn(node: SemanticsNodeInteraction) {
+        if (runCatching { node.assertIsDisplayed() }.isFailure) {
+            node.performScrollTo()
+            return
+        }
+        val spot = node.fetchSemanticsNode()
+        val middle = spot.positionInWindow + Offset(spot.size.width / 2f, spot.size.height / 2f)
+        if (!spot.boundsInWindow.contains(middle)) runCatching { node.performScrollTo() }
     }
 
     protected var typed = false
@@ -276,7 +287,7 @@ abstract class Screens {
             val risen = keyboardShown() == field.fetchSemanticsNodes().isNotEmpty()
             SystemClock.uptimeMillis() - since >= if (risen) 50 else 500
         }
-        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        bringTheMiddleIn(node)
         ready()
     }
 
