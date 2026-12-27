@@ -6451,50 +6451,54 @@ impl AiPane {
                             })
                             .when(!calls.is_empty(), |d| {
                                 let active = self.call_active.min(calls.len() - 1);
+                                let list = col()
+                                    .id("ai-calls")
+                                    .max_h(px(192.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.calls_scroll)
+                                    .children(calls.into_iter().enumerate().map(
+                                        |(ix, (name, about))| {
+                                            let on = ix == active;
+                                            row()
+                                                .id(("ai-call", ix))
+                                                .flex_none()
+                                                .gap_2()
+                                                .px_2()
+                                                .py_1()
+                                                .items_center()
+                                                .rounded(feel::md())
+                                                .text_sm()
+                                                .when(on, |d| d.bg(theme.accent))
+                                                .hover(|d| d.bg(theme.accent))
+                                                .child(
+                                                    div()
+                                                        .max_w(relative(0.6))
+                                                        .truncate()
+                                                        .child(format!("/{name}")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(theme.muted_foreground)
+                                                        .child(about),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.call_skill(&name, window, cx)
+                                                    },
+                                                ))
+                                                .test_support()
+                                        },
+                                    ))
+                                    .test_support();
                                 d.child(
-                                    col()
-                                        .id("ai-calls")
-                                        .max_h(px(192.))
-                                        .overflow_y_scroll()
-                                        .track_scroll(&self.calls_scroll)
-                                        .children(calls.into_iter().enumerate().map(
-                                            |(ix, (name, about))| {
-                                                let on = ix == active;
-                                                row()
-                                                    .id(("ai-call", ix))
-                                                    .flex_none()
-                                                    .gap_2()
-                                                    .px_2()
-                                                    .py_1()
-                                                    .items_center()
-                                                    .rounded(feel::md())
-                                                    .text_sm()
-                                                    .when(on, |d| d.bg(theme.accent))
-                                                    .hover(|d| d.bg(theme.accent))
-                                                    .child(
-                                                        div()
-                                                            .max_w(relative(0.6))
-                                                            .truncate()
-                                                            .child(format!("/{name}")),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .text_xs()
-                                                            .text_color(theme.muted_foreground)
-                                                            .child(about),
-                                                    )
-                                                    .on_click(cx.listener(
-                                                        move |this, _, window, cx| {
-                                                            this.call_skill(&name, window, cx)
-                                                        },
-                                                    ))
-                                                    .test_support()
-                                            },
-                                        ))
-                                        .test_support(),
+                                    div()
+                                        .relative()
+                                        .child(list)
+                                        .child(scroll::bar("ai-calls", &self.calls_scroll)),
                                 )
                             })
                             .when(
