@@ -146,6 +146,7 @@ fun Mobile.fitKey(id: String) = mindKey("", "fit:$id")
 
 fun Mobile.choose(id: String, seat: Seat) {
     val bare = id != "add" && unset(id)
+    unchosen = if (bare) id to seat else null
     when {
         seat.isRoot -> {
             fitting = if (bare) id else ""
@@ -154,6 +155,12 @@ fun Mobile.choose(id: String, seat: Seat) {
         bare -> setUp(id)
         else -> seat.service(id)
     }
+}
+
+fun Mobile.chooseSetUp() {
+    val (id, seat) = unchosen ?: return
+    unchosen = null
+    if (!unset(id)) seat.service(id)
 }
 
 fun Mobile.connection(row: JSONObject): Connection {

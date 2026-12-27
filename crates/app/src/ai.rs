@@ -7844,6 +7844,30 @@ impl Session {
         cx.notify();
     }
 
+    pub(crate) fn take_fitted(&mut self, choice: &Choice, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider_named(&choice.provider) else {
+            return;
+        };
+        self.set_provider(provider, cx);
+        if !choice.model.is_empty() {
+            self.set_model(&choice.model, cx);
+        }
+        self.set_effort(choice.effort, cx);
+        if provider.is_agent() {
+            self.set_agent_profile(choice.shell.as_deref(), cx);
+        }
+    }
+
+    pub(crate) fn usable(&self) -> bool {
+        let provider = self
+            .provider_named(self.provider.as_str())
+            .unwrap_or(self.provider);
+        match Needs::of(provider) {
+            Needs::Key => matches!(self.key, KeyState::Present { .. }),
+            _ => self.is_set_in(provider, self.agent_profile.as_deref()),
+        }
+    }
+
     pub fn set_model(&mut self, model: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetModel {
             model: model.to_owned(),

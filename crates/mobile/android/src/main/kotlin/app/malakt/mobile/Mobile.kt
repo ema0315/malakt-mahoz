@@ -150,6 +150,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     @Volatile var shelf = "" to emptyList<JSONObject>()
     var picking: Job? = null
     var fitting by mutableStateOf("")
+    var unchosen: Pair<String, Seat>? = null
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
     var wanted
         get() = asked

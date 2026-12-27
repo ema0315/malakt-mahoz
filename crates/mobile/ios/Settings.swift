@@ -171,6 +171,7 @@ private struct SettingsFrame: View {
         .environmentObject(unsent)
         .knowsMind(m, m.mindKey())
         .knowsMind(m, m.fitKey(m.fitting), when: !m.fitting.isEmpty)
+        .onDisappear { m.chooseSetUp() }
     }
 }
 
