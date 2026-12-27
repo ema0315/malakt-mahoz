@@ -70,6 +70,7 @@ pub fn widens(name: &str, args: &Value) -> bool {
 
 pub fn must_ask(call: &Call) -> bool {
     widens(call.name, call.args)
+        || call.borrows
         || call
             .ruled
             .is_some_and(|r| r.level == Level::Ask && r.by_command)
@@ -512,8 +513,10 @@ mod tests {
         let mut one = call(TERMINAL, &args);
         one.always = true;
         assert_eq!(judge(Run::default(), one), Verdict::Run);
+        assert!(!must_ask(&one));
         one.borrows = true;
         assert_eq!(judge(auto, one), Verdict::Ask);
+        assert!(must_ask(&one));
         one.relayed = true;
         assert!(refused(judge(auto, one)).contains("ユーザーが開いたターミナル"));
         let read = json!({"action": "read", "id": 7});

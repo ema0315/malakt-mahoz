@@ -157,7 +157,7 @@ impl Tools for Mock {
             name: &call.name,
             args: &call.args,
             plugin_reads: None,
-            borrows: false,
+            borrows: call.name == tools::TERMINAL,
             relayed: false,
             always: call.name == tools::RUN_SHELL,
             ruled: None,
@@ -916,6 +916,26 @@ fn a_call_that_widens_what_runs_alone_is_asked_even_after_always() {
     let first = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
     rooms.decide(CHAT, first.id, Decision::Always).unwrap();
     mock.answers(FIRST, widen());
+    let second = until(&rooms, |state| {
+        state.ask.as_ref().is_some_and(|ask| ask.id != first.id)
+    });
+    rooms
+        .decide(CHAT, second.ask.unwrap().id, Decision::Deny)
+        .unwrap();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    ended(&rooms);
+    assert_eq!(mock.with(|world| world.ran.len()), 1);
+}
+
+#[test]
+fn a_terminal_the_user_opened_is_asked_even_after_always() {
+    let (rooms, mock, _) = rooms();
+    let send = || reply("", &[(tools::TERMINAL, json!({"action": "send", "id": 7}))]);
+    mock.answers(FIRST, send());
+    say(&rooms, FIRST);
+    let first = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    rooms.decide(CHAT, first.id, Decision::Always).unwrap();
+    mock.answers(FIRST, send());
     let second = until(&rooms, |state| {
         state.ask.as_ref().is_some_and(|ask| ask.id != first.id)
     });
