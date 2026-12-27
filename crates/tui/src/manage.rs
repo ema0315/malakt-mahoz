@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::access::{self as keyring, HoursMode, WEEKDAYS};
+use malakt_core::phones::OUTSIDE;
 use malakt_core::{lock, view, Error, Store};
 use malakt_screens::native::access;
 use malakt_screens::screen::View as Screen;
@@ -117,6 +118,7 @@ pub enum Press {
         edit: bool,
     },
     Pair,
+    Outside(bool),
     Access(Change),
     Enter {
         change: Change,
@@ -207,6 +209,7 @@ pub struct Manage {
     typing: Option<Press>,
     pub open: Option<String>,
     pub locked: bool,
+    outside: bool,
     secret: Option<(String, String)>,
     scope: Option<String>,
     choosing: Vec<(Value, usize)>,
@@ -532,6 +535,7 @@ impl Manage {
             typing: None,
             open: None,
             locked: false,
+            outside: false,
             secret: None,
             scope: None,
             choosing: Vec::new(),
@@ -566,6 +570,7 @@ impl Manage {
 
     pub fn read(&mut self, store: &mut Store) -> malakt_core::Result<()> {
         let shown = self.shown(store)?;
+        self.outside = store.setting(OUTSIDE)?.is_some();
         let found = self
             .open
             .as_ref()
@@ -629,6 +634,15 @@ impl Manage {
             lines.push(line(say!("プラグインを追加"), "", Press::Install));
         }
         if self.of == Page::Sync {
+            if self.locked {
+                let mark = if self.outside {
+                    say!("オン")
+                } else {
+                    say!("オフ")
+                };
+                let press = Press::Outside(!self.outside);
+                lines.push(line(say!("Tailscale で接続"), mark, press));
+            }
             lines.push(match self.locked {
                 true => line(say!("端末を追加"), say!("アプリで行います"), Press::Pair),
                 false => {
@@ -981,6 +995,7 @@ impl Manage {
             }
             Press::Share { id, edit } => store.set_phone_can_edit(&id, edit)?,
             Press::Pair => return Ok(Step::Pair),
+            Press::Outside(on) => store.set_setting(OUTSIDE, on.then_some("1"))?,
             Press::Copy(text) => return Ok(Step::Copy(text)),
             Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
             Press::Access(change) => {
@@ -1180,6 +1195,20 @@ mod tests {
         page.editor = Some(Editor::with(&path));
         let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
         assert!(page.key(&mut s, key, typing).is_err());
+    }
+
+    #[test]
+    fn the_connection_over_tailscale_is_switched_while_the_lock_is_on() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Sync);
+        page.read(&mut s).unwrap();
+        assert!(!page.lines.iter().any(|l| l.name == "Tailscale で接続"));
+        page.locked = true;
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "Tailscale で接続");
+        assert_eq!(s.setting(OUTSIDE).unwrap().as_deref(), Some("1"));
+        choose(&mut page, &mut s, "Tailscale で接続");
+        assert_eq!(s.setting(OUTSIDE).unwrap(), None);
     }
 
     #[test]
