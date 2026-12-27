@@ -707,8 +707,12 @@ fn text(e: wry::Error) -> String {
 }
 
 fn raw(cookie: &Cookie) -> Result<Raw<'static>, String> {
+    let domain = match cookie.domain.starts_with('.') {
+        true => format!(".{}", cookie.domain),
+        false => cookie.domain.clone(),
+    };
     let mut made = Raw::build((cookie.name.clone(), cookie.value.clone()))
-        .domain(cookie.domain.clone())
+        .domain(domain)
         .path(cookie.path.clone())
         .secure(cookie.secure)
         .http_only(cookie.http);
@@ -724,11 +728,20 @@ fn raw(cookie: &Cookie) -> Result<Raw<'static>, String> {
     Ok(made.build())
 }
 
+fn domain_of(raw: &Raw<'_>) -> String {
+    let domain = raw.domain().unwrap_or_default();
+    let dotted = format!("{raw:?}").contains("domain: Some(Concrete(\".");
+    match dotted && !domain.starts_with('.') {
+        true => format!(".{domain}"),
+        false => domain.to_owned(),
+    }
+}
+
 fn cooked(raw: &Raw<'_>) -> Cookie {
     Cookie {
         name: raw.name().to_owned(),
         value: raw.value().to_owned(),
-        domain: raw.domain().unwrap_or_default().to_owned(),
+        domain: domain_of(raw),
         path: raw.path().unwrap_or("/").to_owned(),
         expires: raw.expires_datetime().map(|at| at.unix_timestamp()),
         secure: raw.secure().unwrap_or_default(),
@@ -2694,6 +2707,23 @@ mod tests {
         stays_inside, window_hint,
     };
     use crate::browser::WindowHint;
+
+    #[test]
+    fn a_synced_cookie_keeps_whether_it_covers_subdomains() {
+        for domain in [".q7xk2mvp.example", "q7xk2mvp.example"] {
+            let given = super::Cookie {
+                domain: domain.into(),
+                path: "/".into(),
+                ..Default::default()
+            };
+            let made = super::raw(&given).unwrap();
+            assert_eq!(super::cooked(&made).domain, domain);
+            let held = super::Raw::build(("q7xk", "k3f9"))
+                .domain(domain.to_owned())
+                .build();
+            assert_eq!(super::cooked(&held).domain, domain);
+        }
+    }
 
     #[cfg(windows)]
     #[test]
