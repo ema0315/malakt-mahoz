@@ -13,10 +13,13 @@ use crossterm::event::{
 use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
+use malakt_core::columns::{self, Column};
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
-use malakt_core::{door, home, lock, view, Comment, Person, Scope, Status, Store, Task, Workspace};
+use malakt_core::{
+    door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
+};
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -152,6 +155,7 @@ pub struct TaskList {
     pub place: Place,
     pub rows: Vec<Entry>,
     pub empty: &'static str,
+    pub counts: view::Counts,
     folded_out: HashSet<String>,
     cursor: Cursor<String>,
     pub query: view::ListQuery,
@@ -258,6 +262,8 @@ pub struct App {
     pub grain: Option<Grain>,
     pub tall: f32,
     pub people: Vec<Person>,
+    pub columns: Vec<Column>,
+    pub due_format: view::DueFormat,
     pub keys: Keys,
     pub head: Head,
     pub choosing_head: bool,
@@ -315,6 +321,8 @@ impl App {
             grain: None,
             tall: 2.,
             people: Vec::new(),
+            columns: Vec::new(),
+            due_format: view::DueFormat::default(),
             keys,
             head: Head::default(),
             choosing_head: false,
@@ -378,6 +386,9 @@ impl App {
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
+        self.columns = columns::shown(&self.store)?;
+        let due_format = self.store.setting(settings::DUE_FORMAT)?;
+        self.due_format = view::DueFormat::from_key(due_format.as_deref());
         self.head = Head::from_setting(self.store.setting(head::SETTING)?);
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
@@ -1839,6 +1850,7 @@ impl TaskList {
             place,
             rows: Vec::new(),
             empty: "",
+            counts: view::Counts::default(),
             folded_out: HashSet::new(),
             cursor: Cursor::default(),
             query: view::ListQuery::default(),
@@ -1934,7 +1946,7 @@ impl TaskList {
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
         let workspaces = store.workspaces()?;
-        let (_, outline) = self.listing.read(&view::Source {
+        let (counts, outline) = self.listing.read(&view::Source {
             tasks: &tasks,
             inner_texts: store.searched_texts(&self.query)?.as_ref(),
             people: &people,
@@ -1952,6 +1964,7 @@ impl TaskList {
             open: &self.folded_out,
         });
         self.empty = view::empty_text(&tasks, &self.query);
+        self.counts = counts;
         self.rows = outline
             .rows
             .iter()
