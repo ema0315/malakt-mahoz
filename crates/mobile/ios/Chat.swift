@@ -1466,7 +1466,7 @@ private struct Message: View {
     let m: Mobile
     let talk: Talk
     @ObservedObject var drafts: Drafts
-    @ObservedObject var caret: Caret
+    @ObservedObject var caret: Typing
     let key: String
     let hint: String
     let focus: Focus
@@ -1550,7 +1550,7 @@ private struct Talkbox: View {
     let bot: Record
     @State private var focus = Focus()
     @Environment(\.layers) private var layers
-    @State private var caret = Caret()
+    @State private var caret = Typing()
     @Environment(\.look) private var look
 
     private var off: Bool { m.mirrored && m.signal == "offline" }
