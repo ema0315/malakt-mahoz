@@ -7550,7 +7550,6 @@ fn a_go_model_of_opencode_over_acp_shows_what_is_left_of_go(cx: &mut TestAppCont
     });
     cx.update(|cx| {
         ai::init(config.clone(), cx);
-        agents_do_not_start(cx);
         malakt_mahoz::usage::init(config.clone(), cx);
         malakt_mahoz::usage::set_claude_credentials(
             Arc::new(
@@ -7562,6 +7561,7 @@ fn a_go_model_of_opencode_over_acp_shows_what_is_left_of_go(cx: &mut TestAppCont
             cx,
         );
     });
+    agents_do_not_start(cx);
     let opencode = *Provider::ALL
         .iter()
         .find(|p| p.as_str() == "acp-opencode")
