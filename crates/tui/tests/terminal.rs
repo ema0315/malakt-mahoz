@@ -772,7 +772,7 @@ fn enter_changes_the_dots_and_a_paste_goes_into_a_text_setting() {
     press_and_wait(&terminal, &["\r"], "ドット絵が変わる", |_| {
         saved("tui.dots").as_deref() == Some("2x2")
     });
-    press(&terminal, &[&"\x1b[B".repeat(12), "\r"]);
+    press(&terminal, &[&"\x1b[B".repeat(13), "\r"]);
     terminal.paste("m8x2");
     wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
     press_and_wait(&terminal, &["\r"], "文の設定に残る", |_| {
