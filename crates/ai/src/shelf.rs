@@ -25,6 +25,7 @@ impl Needs {
 pub struct Signs<'a> {
     pub keyed: bool,
     pub addressed: bool,
+    pub linked: bool,
     pub agents: Option<&'a [String]>,
 }
 
@@ -32,7 +33,7 @@ pub fn is_set(id: &str, needs: Needs, signs: Signs) -> bool {
     match needs {
         Needs::Key => signs.keyed,
         Needs::Address => signs.addressed,
-        Needs::Agent if id.starts_with(Compat::CUSTOM) => true,
+        Needs::Agent if signs.linked || id.starts_with(Compat::CUSTOM) => true,
         Needs::Agent => {
             let id = match id == Provider::Cursor.as_str() {
                 true => "acp-cursor",
@@ -171,5 +172,11 @@ mod tests {
         assert!(!set("acp-claude", Some(&found)));
         assert!(set("acp-claude", None));
         assert!(set("custom-3", Some(&[])));
+        let linked = Signs {
+            linked: true,
+            agents: Some(&[]),
+            ..Signs::default()
+        };
+        assert!(is_set("acp-claude", Needs::Agent, linked));
     }
 }

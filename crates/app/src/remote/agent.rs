@@ -200,11 +200,20 @@ impl Remote {
     }
 
     fn finds(&mut self, key: &Key, shell: &str, cx: &mut Context<Self>) {
-        let session = ai::shared(cx).read(cx);
+        let shared = ai::shared(cx);
+        shared.update(cx, |s, cx| ai::agents::load(s, cx));
+        let session = shared.read(cx);
         let search = session.agent_search();
         let shell = Some(shell.to_owned())
             .filter(|shell| !shell.is_empty())
             .or_else(|| session.agent_profile.clone());
+        let news = ai::agents::news(cx);
+        let linked: Vec<String> = session
+            .providers()
+            .into_iter()
+            .filter(|p| news.is_linked(*p, shell.as_deref()))
+            .map(|p| p.as_str().to_owned())
+            .collect();
         let shell = crate::term::agent_shell(shell.as_deref(), cx);
         let finding = cx
             .background_executor()
@@ -213,7 +222,18 @@ impl Remote {
         let task = cx.spawn(async move |this, cx| {
             let found = finding.await;
             let _ = this.update(cx, |this, _| {
-                this.finish(&at, Ok(json!({ "agents": found })));
+                let told = found.map(|mut found| {
+                    let more: Vec<_> = linked
+                        .into_iter()
+                        .filter(|id| !found.contains(id))
+                        .collect();
+                    found.extend(more);
+                    json!({ "agents": found })
+                });
+                this.finish(
+                    &at,
+                    told.ok_or_else(|| say!("エージェントを探せませんでした").into()),
+                );
             });
         });
         self.waits_for(key, task);

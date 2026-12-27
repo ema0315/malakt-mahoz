@@ -1225,7 +1225,7 @@ fn a_phone_finds_the_agents_in_use_on_the_pc_in_the_same_order(cx: &mut TestAppC
     }
     let config = AiConfig {
         keys: Arc::new(MemoryKeys::default()),
-        agents: Arc::new(|_| vec!["acp-codex".into(), "acp-claude".into()]),
+        agents: Arc::new(|_| Some(vec!["acp-codex".into(), "acp-claude".into()])),
         ..AiConfig::default()
     };
     start(cx);

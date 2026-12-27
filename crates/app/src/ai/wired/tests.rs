@@ -19,7 +19,7 @@ fn desk(cx: &mut TestAppContext) -> (Desk, String) {
     let config = AiConfig {
         keys: Arc::new(keys),
         env: Arc::new(|_| None),
-        agents: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Some(Vec::new())),
         whoami: Arc::new(|_| Vec::new()),
         ..AiConfig::default()
     };

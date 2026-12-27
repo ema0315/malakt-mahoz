@@ -180,6 +180,9 @@ impl Known {
         let signs = Signs {
             keyed: around.keyed.is_none_or(|keyed| keyed.contains(&provider)),
             addressed,
+            linked: self
+                .agents
+                .contains_key(&models_key(provider, shell.as_deref())),
             agents: around
                 .found
                 .and_then(|found| found.get(&shell))
@@ -701,6 +704,21 @@ mod tests {
             );
             assert!(rows.iter().skip(3).all(|row| row.note.contains("未設定")));
         }
+    }
+
+    #[test]
+    fn an_agent_whose_models_were_read_is_set_up_though_no_sign_of_it_was_found() {
+        let provider = Provider::parse("acp-codex").unwrap();
+        let listed = json!({models_key(provider, None): [told("k3v8")]});
+        let known = known(&[(acp_options::MODELS_SETTING, listed)]);
+        let now = sits(Provider::Claude, "claude-opus-5-6", Effort::Default);
+        let found = Found::from([(None, Vec::new())]);
+        let around = Around {
+            found: Some(&found),
+            ..OPEN
+        };
+        assert!(known.set(provider, &now, around));
+        assert!(!known.set(Provider::parse("acp-claude").unwrap(), &now, around));
     }
 
     #[test]

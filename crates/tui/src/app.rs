@@ -4303,7 +4303,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Fault(why) => app.notice = Some(why),
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
-                Msg::Found(found) => app.found = Some(found),
+                Msg::Found(found) => app.found.get_or_insert_default().extend(found),
                 Msg::Github(login) => app.github = Some(login),
                 Msg::ChatGpt(done) => app.signed(done),
                 Msg::Listed(want, listed) => app.listed(&want, listed),

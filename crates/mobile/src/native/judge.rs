@@ -88,6 +88,7 @@ impl Shown {
                 link.key
             },
             addressed: !link.endpoint.trim().is_empty(),
+            linked: false,
             agents,
         };
         is_set(&self.id, needs, signs)
