@@ -1115,7 +1115,21 @@ fn seated(
             field(frame, input, editor, say!("メッセージ"), on);
         }
     }
-    let room = (input.width as usize).saturating_sub(6);
+    let spent = chooser
+        .is_none()
+        .then(|| app.meters.label(chat.id()))
+        .flatten();
+    let spent = spent.map(|text| format!(" {} ", cut(text, input.width as usize / 2)));
+    let spent_width = spent.as_deref().map_or(0, wide);
+    if let Some(spent) = spent {
+        let border = Rect {
+            x: input.x + 2,
+            width: spent_width,
+            ..row(input, input.height.saturating_sub(1))
+        };
+        put(frame, border, Line::styled(spent, ink(MUTED)));
+    }
+    let room = (input.width as usize).saturating_sub(6 + usize::from(spent_width));
     let seat = Seat::of_chat(&app.store, &chat.bot, &chat.saved);
     let label = format!(" {} ", cut(&known.label(&seat, room), room));
     let width = wide(&label);
