@@ -228,3 +228,8 @@ Host ヘッダーは指定できません	Host 헤더는 지정할 수 없습니
 hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください	hosts의 "{host}"은(는) api.example.com 형식의 소문자 호스트 이름으로 지정해 주세요
 {host} に接続する	{host}에 연결
 request を呼べません	request를 호출할 수 없습니다
+定期実行@plugin	정기 실행
+結果の state が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	결과의 state가 너무 깁니다({MAX_OUTCOME_CHARS}자까지)
+結果の state は文字列にしてください: {other}	결과의 state는 문자열이어야 합니다: {other}
+プラグインの定期実行 {key} がありません	플러그인 정기 실행 {key}이(가) 없습니다
+ルーティンの定期実行「{title}」	루틴 정기 실행 「{title}」

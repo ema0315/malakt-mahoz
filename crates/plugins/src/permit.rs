@@ -4,7 +4,7 @@ use malakt_core::{Actor, Store};
 use malakt_words::say;
 use serde_json::Value;
 
-use crate::run::{run_here, EXPORT_COLUMN, EXPORT_FIELD};
+use crate::run::{run_here, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_WATCH};
 use crate::{Found, Permission};
 
 pub fn reads(tool: &str) -> bool {
@@ -13,7 +13,7 @@ pub fn reads(tool: &str) -> bool {
 
 pub fn granted(found: &Found, export: &str) -> Vec<Permission> {
     let mut permissions = found.manifest.permissions.clone();
-    if [EXPORT_FIELD, EXPORT_COLUMN].contains(&export) {
+    if [EXPORT_FIELD, EXPORT_COLUMN, EXPORT_WATCH].contains(&export) {
         permissions.retain(|p| *p == Permission::Read);
     }
     permissions

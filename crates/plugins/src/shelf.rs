@@ -180,6 +180,28 @@ impl Plugins {
             .collect()
     }
 
+    pub fn watches(&self) -> Vec<(String, String)> {
+        self.active()
+            .flat_map(|p| {
+                let m = &p.manifest;
+                m.watches.iter().map(move |w| {
+                    let key = format!("{}/{}", m.id, w.id);
+                    (key, format!("{}: {}", m.name, w.title))
+                })
+            })
+            .collect()
+    }
+
+    pub fn watch(&self, key: &str) -> Result<(&Found, String), String> {
+        let found = key.split_once('/').and_then(|(id, watch)| {
+            let found = self.plugin(id)?;
+            let mut watches = found.manifest.watches.iter();
+            watches.find(|w| w.id == watch)?;
+            Some((found, watch.to_owned()))
+        });
+        found.ok_or_else(|| say!("プラグインの定期実行 {key} がありません", key))
+    }
+
     pub fn tool(&self, name: &str) -> Option<(&Found, String)> {
         let (id, tool) = manifest::split_tool_name(name)?;
         let found = self.plugin(id)?;
@@ -236,6 +258,7 @@ impl Plugins {
                 "columns": m.columns.iter().map(|c| json!({"id": c.id, "title": c.title})).collect::<Vec<_>>(),
                 "languages": m.languages.iter().map(|l| json!({"id": l.id, "title": l.title})).collect::<Vec<_>>(),
                 "tools": m.tools.iter().map(|t| tool_name(&m.id, &t.name)).collect::<Vec<_>>(),
+                "watches": m.watches.iter().map(|w| json!({"id": format!("{}/{}", m.id, w.id), "title": w.title})).collect::<Vec<_>>(),
             })
         });
         json!({

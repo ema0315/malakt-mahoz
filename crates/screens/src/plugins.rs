@@ -6,8 +6,9 @@ use malakt_plugins::discover::Assets;
 use malakt_plugins::run::outcome;
 use malakt_plugins::shelf::{self, values, values_key, CHANGED, REWRITTEN};
 use malakt_plugins::{
-    column_values, fetch, field_markdown, permit, tool_result, Fetched, Found, OfferedTool,
-    Plugins, Reply, ShelfChange, State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
+    column_values, fetch, field_markdown, permit, tool_result, watch_state, Fetched, Found,
+    OfferedTool, Plugins, Reply, ShelfChange, State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
+    EXPORT_WATCH,
 };
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
@@ -118,6 +119,20 @@ fn keep(s: &mut Store, token: &str) -> Result<Value> {
     Ok(json!({"notice":notice}))
 }
 
+pub fn watches(s: &Store) -> Result<Vec<(String, String)>> {
+    Ok(plugins(s)?.watches())
+}
+
+pub fn watched(s: &mut Store, key: &str) -> Result<Option<String>> {
+    let now = plugins(s)?;
+    let (plugin, watch) = now.watch(key).map_err(Error::msg)?;
+    now.approved_hash(plugin).map_err(Error::msg)?;
+    let settings = values(s, plugin).map_err(Error::msg)?;
+    let input = json!({"watch":watch,"settings":settings});
+    let told = run(s, plugin, EXPORT_WATCH, input)?;
+    Ok(told["state"].as_str().map(str::to_owned))
+}
+
 fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Value> {
     let text = match ties() {
         Some(ties) => ties.run_plugin(s, &plugin.hash, export, &input),
@@ -129,6 +144,7 @@ fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Valu
             field_markdown(&text).map(|markdown| json!({"markdown": markdown.unwrap_or_default()}))
         }
         EXPORT_COLUMN => column_values(&text).map(|values| json!({"values": values})),
+        EXPORT_WATCH => watch_state(&text).map(|state| json!({"state": state})),
         EXPORT_TOOL => tool_result(&text)
             .map(|text| serde_json::from_str(&text).unwrap_or(Value::String(text))),
         _ => outcome(&text).map(|done| {
@@ -379,7 +395,15 @@ fn about(m: &Manifest) -> Value {
     let languages = m
         .language_lines()
         .map(|text| json!({"icon":"languages","name":text}));
-    let extras: Vec<Value> = materials.into_iter().chain(languages).collect();
+    let watches = m
+        .watches
+        .iter()
+        .map(|w| json!({"icon":"repeat","name":say!("ルーティンの定期実行「{title}」", title = w.title)}));
+    let extras: Vec<Value> = materials
+        .into_iter()
+        .chain(languages)
+        .chain(watches)
+        .collect();
     json!({"name":m.name,"version":m.version,"description":m.description,"extras":extras,"commands":commands,
     "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).chain(hosts(m,None)).collect::<Vec<_>>()})
 }

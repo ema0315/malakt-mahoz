@@ -260,3 +260,4 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 詳細を畳む	Fold details
 一覧を1行	One-line lists
 {n} 件	{n} {n|item|items}
+プラグイン: {value}	Plugin: {value}

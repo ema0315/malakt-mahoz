@@ -260,3 +260,4 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 詳細を畳む	상세 접기
 一覧を1行	목록 한 줄
 {n} 件	{n}개
+プラグイン: {value}	플러그인: {value}

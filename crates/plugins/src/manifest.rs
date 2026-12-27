@@ -158,6 +158,13 @@ pub struct Tool {
     pub input: Value,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Watch {
+    pub id: String,
+    pub title: String,
+}
+
 fn empty_input() -> Value {
     json!({"type": "object", "properties": {}})
 }
@@ -219,6 +226,8 @@ pub struct Manifest {
     pub columns: Vec<Column>,
     #[serde(default)]
     pub tools: Vec<Tool>,
+    #[serde(default)]
+    pub watches: Vec<Watch>,
 }
 
 fn default_wasm() -> String {
@@ -396,6 +405,7 @@ impl Manifest {
                 || !manifest.fields.is_empty()
                 || !manifest.columns.is_empty()
                 || !manifest.tools.is_empty()
+                || !manifest.watches.is_empty()
                 || !manifest.permissions.is_empty()
                 || !manifest.hosts.is_empty()
                 || !manifest.settings.is_empty()
@@ -492,6 +502,14 @@ impl Manifest {
             self.columns
                 .iter()
                 .map(|c| (c.id.as_str(), c.title.as_str()))
+                .collect(),
+            problems,
+        );
+        ids(
+            say!("定期実行"; "plugin"),
+            self.watches
+                .iter()
+                .map(|w| (w.id.as_str(), w.title.as_str()))
                 .collect(),
             problems,
         );
@@ -604,6 +622,18 @@ id = "copy"
 title = "Markdown でコピー"
 on = "task"
 "#;
+
+    #[test]
+    fn watches_read_with_an_id_and_a_title() {
+        let text = |id: &str| {
+            format!(
+                "id = \"a1\"\nname = \"b2\"\nversion = \"1\"\napi = 1\n[[watches]]\nid = \"{id}\"\ntitle = \"c3\"\n"
+            )
+        };
+        let good = Manifest::parse(&text("k3vn8rtc")).unwrap();
+        assert_eq!(good.watches[0].id, "k3vn8rtc");
+        assert!(Manifest::parse(&text("K3")).is_err());
+    }
 
     #[test]
     fn hosts_are_plain_lowercase_names() {

@@ -297,6 +297,9 @@ URL ではありません: {urls}	不是 URL：{urls}
 ブランチの名前が正しくありません: {branch}	分支名称无效：{branch}
 リポジトリは owner/name か GitHub の URL で指定してください: {repo}	请用 owner/name 或 GitHub URL 指定仓库：{repo}
 最新のコミットを読み取れませんでした	无法读取最新提交
+定期実行はプラグインの ID/定期実行の ID で指定してください: {watch}	请按插件 ID/定期执行 ID 指定定期执行：{watch}
+{watch} の変化	{watch} 的变化
+{watch} を確認できませんでした	无法检查 {watch}
 接続元: アクセスキーがある接続	来源：带访问密钥的连接
 POST で送ってください。	请用 POST 发送。
 このルーティンは Webhook を受け付けていません。	此例行任务不接收 Webhook。

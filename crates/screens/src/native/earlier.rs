@@ -324,6 +324,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 repo: get("repo"),
                 branch: get("branch"),
                 hook: v.get("hook").map(|v| v == "true"),
+                watch: get("watch"),
                 rule,
                 enabled,
             };
