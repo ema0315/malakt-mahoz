@@ -305,3 +305,7 @@ POST で送ってください。	Send with POST.
 このルーティンは Webhook を受け付けていません。	This routine doesn't accept webhooks.
 アクセスキーが必要です。	An access key is required.
 読み取りのみのキーは使えません。	Read-only keys can't be used.
+タスクの追加	Task added
+タスクの完了	Task completed
+タスク: {value}	Task: {value}
+task_trigger が正しくありません: {text}	Invalid task_trigger: {text}

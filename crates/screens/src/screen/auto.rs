@@ -7,6 +7,7 @@ use malakt_core::{
     routine::Routine,
     schedule::{due_days_label, Schedule, DUE_DAYS, DUE_HOURS},
     skills::AiSkill,
+    task_events::TaskEventKind,
     time_of, timing,
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
@@ -206,7 +207,29 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         let items = std::iter::once(none).chain(choices).collect();
         fields.push(menu("watch", say!("プラグイン"), "puzzle", shown, items));
     }
-    if !r.hook && r.watch.is_empty() {
+    let text = r
+        .task
+        .map_or_else(|| say!("なし").to_string(), TaskEventKind::label);
+    let choices = [
+        None,
+        Some(TaskEventKind::Added),
+        Some(TaskEventKind::Completed),
+    ];
+    fields.push(menu(
+        "task",
+        say!("タスク"),
+        "list-todo",
+        text,
+        choices
+            .into_iter()
+            .map(|choice| {
+                item(choice.map_or_else(|| say!("なし").to_string(), TaskEventKind::label))
+                    .checked(choice == r.task)
+                    .act(put.act("task", json!(choice)))
+            })
+            .collect(),
+    ));
+    if !r.hook && r.watch.is_empty() && r.task.is_none() {
         fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
         fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
     }
