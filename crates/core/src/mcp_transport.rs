@@ -12,76 +12,14 @@ use serde_json::{json, Value};
 
 use crate::mcp::Server;
 
-pub const DEFAULT_PORT: u16 = 39217;
+pub use malakt_core::mcp_config::{
+    config, save, Config, PortMode, DEFAULT_PORT, MODE_KEY, PORT_KEY,
+};
 pub const PATH: &str = "/mcp";
-const ON_KEY: &str = "mcp.http";
-const PORT_KEY: &str = "mcp.http.port";
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_SESSIONS: usize = 64;
 const IDLE: Duration = Duration::from_secs(120);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum PortMode {
-    Auto,
-    Fixed,
-}
-
-impl PortMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            PortMode::Auto => say!("自動"),
-            PortMode::Fixed => say!("固定"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Config {
-    pub autostart: bool,
-    pub mode: PortMode,
-    pub port: u16,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Config {
-            autostart: false,
-            mode: PortMode::Auto,
-            port: DEFAULT_PORT,
-        }
-    }
-}
-
-const MODE_KEY: &str = "mcp.http.port_mode";
-
-pub fn config(store: &Store) -> malakt_core::Result<Config> {
-    Ok(Config {
-        autostart: store.setting(ON_KEY)?.as_deref() == Some("on"),
-        mode: match store.setting(MODE_KEY)?.as_deref() {
-            Some("fixed") => PortMode::Fixed,
-            _ => PortMode::Auto,
-        },
-        port: store
-            .setting(PORT_KEY)?
-            .and_then(|p| p.parse().ok())
-            .filter(|p| *p != 0)
-            .unwrap_or(DEFAULT_PORT),
-    })
-}
-
-pub fn save(store: &mut Store, config: &Config) -> malakt_core::Result<()> {
-    store.set_setting(ON_KEY, config.autostart.then_some("on"))?;
-    store.set_setting(
-        MODE_KEY,
-        (config.mode == PortMode::Fixed).then_some("fixed"),
-    )?;
-    let port = config.port.to_string();
-    store.set_setting(
-        PORT_KEY,
-        (config.port != DEFAULT_PORT).then_some(port.as_str()),
-    )
-}
 
 pub fn url(port: u16) -> String {
     malakt_core::access::http_url(port, PATH)

@@ -651,6 +651,7 @@ pub struct App {
     edited: HashMap<u64, usize>,
     choosing: HashSet<u64>,
     reacting: HashSet<u64>,
+    serving: std::collections::HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
     keychain: Arc<dyn KeyStore>,
     profiles: Option<Vec<Profile>>,
@@ -740,6 +741,7 @@ impl App {
             edited: HashMap::new(),
             choosing: HashSet::new(),
             reacting: HashSet::new(),
+            serving: Default::default(),
             keyed: None,
             keychain: Arc::new(keys::Keychain),
             profiles: None,
@@ -887,13 +889,19 @@ impl App {
         }
         malakt_plugins::languages::speak_own(&self.store, malakt_words::os_locale().as_deref());
         self.list_settings()?;
+        let mut server = false;
         for pane in self.panes.values_mut() {
             if let Pane::Settings {
                 page: Some(page), ..
             } = pane
             {
+                page.app = self.app_open;
+                server |= page.of == Page::Http;
                 page.read(&mut self.store)?;
             }
+        }
+        if server && self.app_open {
+            self.ask_server();
         }
         self.seen = self.store.data_version()?;
         Ok(())
@@ -1777,6 +1785,9 @@ impl App {
                     return;
                 }
                 let id = told["id"].as_u64();
+                if id.is_some_and(|id| self.serving.remove(&id)) {
+                    return self.served(told);
+                }
                 match id.and_then(|id| self.lookups.answered(id, told)) {
                     Some(Answered::Again(want, asks)) => {
                         let id = self.ask_app(want.ask());
@@ -1833,6 +1844,15 @@ impl App {
         self.lookups.app_gone();
         self.meters.app_gone();
         let sent = std::mem::take(&mut self.sent);
+        self.serving.clear();
+        for pane in self.panes.values_mut() {
+            if let Pane::Settings {
+                page: Some(page), ..
+            } = pane
+            {
+                page.server = None;
+            }
+        }
         if !std::mem::take(&mut self.reacting).is_empty() {
             self.notice =
                 Some(say!("アプリに接続できませんでした。もう一度送信してください").into());
@@ -3415,12 +3435,44 @@ impl App {
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
         page.locked = self.lockable;
+        page.app = self.app_open;
+        if page.of == Page::Http && self.app_open {
+            self.ask_server();
+        }
         if page.of == Page::Skills {
             self.store.put_folder_skills(folders::read(&self.homes));
         }
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
+    }
+
+    fn ask_server(&mut self) {
+        let asked = self.ask_app(json!({"do": "mcp", "command": "status"}));
+        self.serving.insert(asked);
+    }
+
+    fn served(&mut self, told: &Value) {
+        if let Some(why) = told["error"].as_str() {
+            self.notice = Some(why.to_owned());
+        }
+        for pane in self.panes.values_mut() {
+            let Pane::Settings {
+                page: Some(page), ..
+            } = pane
+            else {
+                continue;
+            };
+            if page.of != Page::Http {
+                continue;
+            }
+            if told["ok"].is_object() {
+                page.server = Some(told["ok"].clone());
+            }
+            if let Err(error) = page.read(&mut self.store) {
+                self.notice = Some(error.to_string());
+            }
+        }
     }
 
     fn key_manage(&mut self, page: &mut Manage, key: KeyEvent) -> bool {
@@ -3443,6 +3495,15 @@ impl App {
                 self.copying = Some(text);
                 let done = say!("Claude Code に HTTP で登録するコマンドをコピーしました。");
                 self.notice = Some(done.into());
+            }
+            Ok(manage::Step::Serve(ask)) => {
+                self.note(Ok(()));
+                let asked = self.ask_app(ask);
+                self.serving.insert(asked);
+            }
+            Ok(manage::Step::CopyUrl(url)) => {
+                self.copying = Some(url);
+                self.notice = Some(say!("MCP の URL をコピーしました。").into());
             }
             Ok(manage::Step::Pair) => {
                 self.note(Ok(()));
