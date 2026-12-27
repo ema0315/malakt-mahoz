@@ -118,7 +118,7 @@ impl Talk {
             }
             let read = self.turns.len() - 1;
             line.checkpoint(&self.turns[..read], self.squeezed);
-            let used = self.use_tools(&calls, line, tools, &tell, &show, &mut choices)?;
+            let used = self.use_tools(&calls, ask, line, tools, &tell, &show, &mut choices)?;
             line.checkpoint(&self.turns, self.squeezed);
             let ends = match used {
                 Used::Asked => true,
@@ -148,9 +148,24 @@ impl Talk {
         Ok(goes_on)
     }
 
+    pub(super) fn work(
+        &mut self,
+        calls: &[ToolCall],
+        ask: &Ask,
+        line: &dyn Line,
+        tools: &dyn Tools,
+        tell: &dyn Fn(Step),
+    ) -> Result<(), Halt> {
+        let none = &mut Choices::default();
+        self.use_tools(calls, ask, line, tools, tell, &|_| false, none)
+            .map(|_| ())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn use_tools(
         &mut self,
         calls: &[ToolCall],
+        ask: &Ask,
         line: &dyn Line,
         tools: &dyn Tools,
         tell: &dyn Fn(Step),
@@ -172,6 +187,7 @@ impl Talk {
         let several = calls.iter().filter(|call| call.name == ASK_BOT).count() > 1;
         let mut waits = false;
         let mut only_reacted = true;
+        let mut heard = Vec::new();
         let stopped = Cell::new(false);
         let is_stopped = || {
             stopped.set(stopped.get() || line.stopped());
@@ -203,6 +219,10 @@ impl Talk {
                         choices.later = (!shown).then_some(options);
                         output
                     })
+                } else if call.name == toolbox::DELEGATE {
+                    let worked = self.delegate(&call.args, ask, line, tools, tell);
+                    heard.extend(worked.heard);
+                    worked.output.map_err(Fault::Failed)
                 } else if lone == Some(at) {
                     Err(Fault::Failed(peers::LONE_SPLIT.into()))
                 } else if is_pool(&call.name) {
@@ -239,6 +259,7 @@ impl Talk {
                 self.keep_result(call, done);
             }
         });
+        self.turns.extend(heard);
         if is_stopped() {
             return Err(Halt::Stopped);
         }
@@ -254,6 +275,7 @@ impl Talk {
     fn keep_result(&mut self, call: &ToolCall, done: Result<String, String>) {
         let is_error = done.is_err();
         let output = match done {
+            Ok(output) | Err(output) if call.name == toolbox::DELEGATE => output,
             Ok(output) if call.name == TERMINAL => compact::clip_terminal_output(output),
             Ok(output) => {
                 let output = compact::skills_once(&self.skills_held, &call.name, output);
@@ -277,7 +299,7 @@ impl Talk {
 }
 
 fn is_shown(call: &ToolCall) -> bool {
-    call.name != REACT && call.name != CHOICE
+    call.name != REACT && call.name != CHOICE && call.name != toolbox::DELEGATE
 }
 
 fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
