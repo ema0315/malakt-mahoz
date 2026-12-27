@@ -1,4 +1,4 @@
-use malakt_words::{mark, say, tell, Lang};
+use malakt_words::{mark, say, tell};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -510,6 +510,7 @@ fn context_drawn(context: &ContextSize) -> Value {
 mod tests {
     use super::*;
     use crate::usage::{Spend, Window};
+    use malakt_words::Lang;
 
     fn meter() -> Meter {
         Meter {
