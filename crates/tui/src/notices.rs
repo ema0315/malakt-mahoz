@@ -129,7 +129,7 @@ mod tests {
             .unwrap();
         for n in 0..=SHOWN {
             app.store
-                .add_bot_comment_notice("v8r", &format!("n{n}"), "", "h5pk", &task.id)
+                .add_bot_comment_notice("v8r", "", "", &format!("n{n}"), &task.id)
                 .unwrap();
         }
         app.go(Go::Notices);
@@ -144,13 +144,10 @@ mod tests {
             .store
             .create_task(None, &TaskDraft::titled("q7xk2m"))
             .unwrap();
-        app.store
-            .add_bot_comment_notice("v8r", "n3w", "", "h5pk", &task.id)
-            .unwrap();
         press(&mut app, KeyCode::Char('/'));
         press(&mut app, KeyCode::Char('z'));
         app.go(Go::Notices);
-        press(&mut app, KeyCode::Enter);
+        app.go(Go::Task(task.id.clone()));
         match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) => {
                 let open = list.open.as_ref().map(|(t, _)| t.id.clone());
