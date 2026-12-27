@@ -222,3 +222,29 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 編集は表示の上で	Edit in place
 編集できるページや画面を作るとき	When making editable pages or screens
 {name} を起動できませんでした: {e}	Couldn't start {name}: {e}
+コマンドの実行	Run commands
+エージェントに依頼	Ask an agent
+エージェントに並列で依頼	Ask agents in parallel
+GitHub の操作	GitHub actions
+書き出しで上書き	Overwrite on export
+データの取り込み	Import data
+タスクの削除	Delete tasks
+ワークスペースの削除	Delete workspaces
+担当者の削除	Delete people
+コメントの削除	Delete comments
+添付の削除	Delete attachments
+完了チケットの取り消し	Revoke completion tickets
+アーティファクトの削除	Delete artifacts
+bot の削除	Delete bots
+スキルの削除	Delete skills
+定時タスクの削除	Delete scheduled tasks
+ルーティンの削除	Delete routines
+外部通知のルールの削除	Delete notification rules
+テーマの削除	Delete themes
+標準のスキルに戻す	Restore default skills
+bot の記憶の削除	Delete bot memories
+level は standard / auto / ask / deny のどれかです	level must be standard, auto, ask or deny
+operation か command のどちらか一方を指定してください	Give either operation or command
+自動の範囲を変えます。{target}: {level}	Change what runs automatically. {target}: {level}
+自動の範囲を変更	Changed what runs automatically
+毎回確認	Ask

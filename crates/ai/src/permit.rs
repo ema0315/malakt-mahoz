@@ -7,6 +7,7 @@ use crate::api::{self, Group};
 use crate::tools::{expand_dir, person_by_id, short, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL};
 
 pub const GH: &str = "gh";
+pub const AUTO_RULES: &str = "set_auto_rules";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Run {
@@ -62,7 +63,9 @@ pub fn reads(name: &str) -> bool {
 }
 
 pub fn widens(name: &str, args: &Value) -> bool {
-    name == "set_ai_settings" && args.get("auto_run").and_then(Value::as_bool) == Some(true)
+    name == AUTO_RULES
+        || (name == "set_ai_settings"
+            && args.get("auto_run").and_then(Value::as_bool) == Some(true))
 }
 
 pub fn must_ask(call: &Call) -> bool {
@@ -311,6 +314,7 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
             "{path} を上書きします。",
             path = export_path(args).map_or_else(|e| e, |p| p.display().to_string())
         ),
+        AUTO_RULES => malakt_core::autonomy::question(args),
         "set_ai_settings" => {
             say!("オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。")
                 .into()
@@ -634,6 +638,13 @@ mod tests {
             }
         }
         assert!(must_ask(&one));
+        let rule = json!({"command": "q7x", "level": "deny"});
+        let rule = call(AUTO_RULES, &rule);
+        let auto = Run {
+            auto_run: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(auto, rule), Verdict::Ask);
     }
 
     #[test]

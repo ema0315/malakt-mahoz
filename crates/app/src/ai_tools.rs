@@ -7,6 +7,7 @@ use malakt_ai::view_args::{
     PRIORITIES, SORTS, TIME_FILTERS,
 };
 use malakt_ai::wire::ToolDef;
+use malakt_core::autonomy::Autonomy;
 use malakt_core::view::{AssigneeFilter, ChatTime, DueFormat, Tab};
 use malakt_core::{archive, Status};
 use malakt_words::{say, tell};
@@ -1616,6 +1617,13 @@ impl Session {
                 ));
             }
             "set_ai_settings" => self.ai_set_settings(args, cx)?,
+            malakt_ai::permit::AUTO_RULES => {
+                crate::db::shared(cx).update(cx, |db, cx| {
+                    let changed = Autonomy::change_saved(&mut db.store, args);
+                    cx.notify();
+                    changed
+                })?;
+            }
             "check_github" => {
                 if !self.watch.enabled {
                     return Err(tell(malakt_ai::watched::OFF).into());
@@ -1658,6 +1666,7 @@ impl Session {
             "watch_minutes": app.watch.minutes,
             "watch_instruction": app.watch.instruction,
             "auto_run": self.auto_run,
+            "auto_rules": Autonomy::load(&crate::db::shared(cx).read(cx).store).unwrap_or_default(),
         })
     }
 

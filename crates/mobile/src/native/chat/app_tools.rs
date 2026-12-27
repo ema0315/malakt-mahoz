@@ -20,7 +20,8 @@ const READS: [&str; 5] = [
     "list_plugins",
     super::jobs::CHECK,
 ];
-const WRITES: [&str; 21] = [
+const WRITES: [&str; 22] = [
+    "set_auto_rules",
     "undo",
     "redo",
     "set_workspace_icon",
@@ -189,6 +190,7 @@ fn minds(s: &Store) -> Result<Value> {
     }
     let mut now = now.to_json();
     now[ROUTING.0] = json!(form.get(ROUTING.1));
+    now["auto_rules"] = json!(malakt_core::autonomy::Autonomy::load(s)?);
     Ok(now)
 }
 
@@ -330,6 +332,10 @@ pub(super) fn write(s: &mut Store, name: &str, args: &Value) -> Result<Value> {
             let rows: Vec<_> = LOOKS.into_iter().chain([SHOWN]).collect();
             change(s, &rows, args)?;
             read(s, "get_customization", args)?
+        }
+        "set_auto_rules" => {
+            malakt_core::autonomy::Autonomy::change_saved(s, args).map_err(anyhow::Error::msg)?;
+            json!({"changed": true})
         }
         "set_ai_settings" => {
             let seat = screens::seat(s, args)?;

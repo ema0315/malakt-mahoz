@@ -53,6 +53,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "set_appearance" => say!("見た目を変更").into(),
         "get_ai_settings" => say!("AI の設定を取得").into(),
         "set_ai_settings" => say!("AI の設定を変更").into(),
+        "set_auto_rules" => say!("自動の範囲を変更").into(),
         "check_github" => say!("定期チェック").into(),
         "react_to_message" => say!("リアクション: {emoji}", emoji = arg("emoji")),
         "ask_choice" => say!("選択肢を出す").into(),
