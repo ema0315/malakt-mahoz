@@ -166,9 +166,15 @@ fn the_blanks_of_a_translation_are_those_of_the_source() {
     let key = "{n} 件のタスク";
     let source = english().get_key_value(key);
     let (ja, en) = source.unwrap_or_else(|| {
-        let mut all = english().iter();
-        all.find(|(ja, en)| ja.contains("{n}") && en.contains("{n|") && !is_fixed(ja))
-            .unwrap()
+        let one_line = |text: &str| !text.contains(['\n', '\t']);
+        let all = english().iter().filter(|(ja, en)| {
+            ja.contains("{n}")
+                && en.contains("{n|")
+                && !is_fixed(ja)
+                && one_line(ja)
+                && one_line(en)
+        });
+        all.min().unwrap()
     });
     let told = |told: &str| fault(&format!("{ja}\t{en}\t{told}"));
     assert_eq!(told(en), None);
