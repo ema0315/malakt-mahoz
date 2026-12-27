@@ -1878,7 +1878,7 @@ impl App {
             Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list)
                 if list.typing == Typing::None
-                    && matches!(key.code, KeyCode::Char('w' | '<' | '>' | 'z')) =>
+                    && matches!(key.code, KeyCode::Char('W' | '<' | '>' | 'z')) =>
             {
                 next = self.key_workspace(&list.place, key)
             }
@@ -2032,8 +2032,8 @@ impl App {
                     list.typing = Typing::Edit(id);
                 }
             }
-            KeyCode::Char('R') => {
-                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+            KeyCode::Char('R') if list.chosen_comment().is_some_and(|comment| comment.review) => {
+                if let Some(comment) = list.chosen_comment() {
                     let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
                     let task = comment.task_id.clone();
                     list.editor.take();
