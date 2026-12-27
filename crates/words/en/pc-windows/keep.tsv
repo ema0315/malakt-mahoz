@@ -23,6 +23,7 @@ crates/app/src/pane_pick.rs	履歴
 crates/app/src/pane_pick.rs	未所属
 crates/app/src/panes.rs	使っていない番号がある
 crates/app/src/term.rs	最初の文字を入れた
+crates/app/src/term/bot.rs	WSL のターミナルを調べられませんでした: {error}
 crates/app/src/term/bot.rs	action が正しくありません: {other}
 crates/app/src/term/bot.rs	id が必要です。list で調べて渡してください
 crates/app/src/term/bot.rs	id が正しくありません: {value}
