@@ -2798,11 +2798,7 @@ impl App {
         *back = 0;
         let (busy, far) = (chat.busy(), chat.in_app());
         let text = editor.take();
-        if !busy {
-            if let Some(text) = self.send(id, text) {
-                *editor = Editor::with(&text);
-            }
-        } else if far {
+        if !busy || far {
             if let Some(text) = self.send(id, text) {
                 *editor = Editor::with(&text);
             }
