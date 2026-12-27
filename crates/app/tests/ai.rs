@@ -11593,6 +11593,56 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn a_follow_up_reaches_the_bot_while_its_command_keeps_running(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    let command = format!(
+        "while [ ! -f '{}' ]; do sleep 0.05; done; echo q7xk2mvp",
+        gate.display()
+    );
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+    world.tool("t1", "run_shell", json!({"command": command}));
+    say(cx, window, &pane, "吾輩は猫である");
+    click(cx, window, "ai-allow");
+    wait(cx, "コマンドが始まる", |s| s.command_running());
+
+    world.route("CONTINUE");
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "送信待ち", |s| !s.queued.is_empty());
+    cx.executor().advance_clock(malakt_mahoz::ai::HEARD_GRACE);
+    wait(cx, "続きに答える", answered("名前はまだ無い。"));
+    assert!(read(cx, |s| s.busy
+        && s.queued.is_empty()
+        && s.agents_running()));
+    let sent = world.sent();
+    let messages = sent.last().unwrap().2["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert!(
+        messages[n - 2].to_string().contains("まだ動いています"),
+        "{}",
+        messages[n - 2]
+    );
+    assert_eq!(messages[n - 1]["content"][0]["text"], "どこで生れたか");
+
+    world.reply(text_reply("見当がつかぬ。"));
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "結果が届く", |s| !s.busy);
+    assert!(read(cx, answered("見当がつかぬ。")));
+    assert!(!read(cx, |s| s.agents_running()));
+    let last = world.sent().last().unwrap().2["messages"].to_string();
+    assert!(last.contains("終了コード: 0\\nq7xk2mvp"), "{last}");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();

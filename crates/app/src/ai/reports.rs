@@ -98,11 +98,18 @@ impl Reports {
     }
 }
 
+pub(super) enum ShellNews {
+    Ended(Result<String, String>),
+    Heard,
+    Due,
+}
+
 pub(super) struct AgentWait {
     pub(super) reports: Arc<Reports>,
     pub(super) waiting: bool,
     pub(super) called: bool,
     tasks: Vec<Task<()>>,
+    shell: Option<async_channel::Sender<ShellNews>>,
 }
 
 impl AgentWait {
@@ -112,6 +119,7 @@ impl AgentWait {
             waiting: false,
             called: false,
             tasks: Vec::new(),
+            shell: None,
         }
     }
 
@@ -124,7 +132,14 @@ impl AgentWait {
         self.tasks.extend(tasks);
     }
 
+    pub(super) fn listen(&mut self, shell: async_channel::Sender<ShellNews>) {
+        self.shell = Some(shell);
+    }
+
     pub(super) fn poke(&self) {
+        if let Some(shell) = &self.shell {
+            let _ = shell.try_send(ShellNews::Heard);
+        }
         if self.left() > 0 {
             self.reports.tell(AgentEvent::Poke);
         }
