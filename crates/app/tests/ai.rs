@@ -10125,7 +10125,7 @@ fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut Test
         assert!(window.try_find(("ai-time", 2usize)).is_none());
     });
     let times = read(cx, |s| s.item_times.clone());
-    assert_eq!(times.len(), 2);
+    assert_eq!(times.len(), 4);
 
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
@@ -19069,7 +19069,7 @@ fn models_asked_for_again_while_being_read_are_read_once(cx: &mut TestAppContext
 
 #[cfg(unix)]
 #[gpui_kit::test]
-fn a_message_waiting_for_a_cli_service_is_not_offered_as_a_parallel_chat(cx: &mut TestAppContext) {
+fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let gate = dir.path().join("gate");
@@ -19095,7 +19095,7 @@ fn a_message_waiting_for_a_cli_service_is_not_offered_as_a_parallel_chat(cx: &mu
             .find(|ix| window.try_find(("ai-waiting", *ix)).is_some())
             .expect("待っている発言の印");
         assert!(window.try_find(("ai-waiting-now", waiting)).is_some());
-        assert!(window.try_find(("ai-waiting-parallel", waiting)).is_none());
+        assert!(window.try_find(("ai-waiting-parallel", waiting)).is_some());
         assert!(window.try_find(("ai-queued-parallel", 0usize)).is_none());
     });
     std::fs::write(&gate, "").unwrap();

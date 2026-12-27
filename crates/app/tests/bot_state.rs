@@ -13027,7 +13027,7 @@ fn the_chat_time_chosen_stays_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::Display);
     assert_eq!(here.setting("chat.time"), None, "{spot:?}");
-    reveal_settings(&mut here.on, here.window, "chat-time-reset", -120.);
+    reveal_settings(&mut here.on, here.window, ("chat-time", 1usize), -120.);
     here.click(("chat-time", 1usize));
     assert_eq!(here.setting("chat.time").as_deref(), Some("absolute"));
     here.host.update(|cx| {
@@ -13048,8 +13048,8 @@ fn a_waiting_message_to_an_agent_is_put_in_parallel_here(cx: &mut TestAppContext
     let dir = tempfile::tempdir().unwrap();
     let agent = common::add_agent_command(cx, &common::acp_agent_that_waits(dir.path()));
     let here = place(cx, &world, spot, &world.a.id.clone());
-    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
     let on = &mut here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
     on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
     pump(cx, on);
     let asked = dir.path().join("asked");
