@@ -124,7 +124,7 @@ class Sheet {
 
     fun take(news: JSONObject) {
         val end = lost + history
-        lines.forEachIndexed { y, line -> if (first + y < end) passed[first + y] = line }
+        lines.forEachIndexed { y, line -> if (first + y < end || keep?.contains(first + y) == true) passed[first + y] = line }
         val wide = news.optInt("cols")
         if (news.optInt("lost") + news.optInt("history") < end || wide != cols) {
             passed.clear()

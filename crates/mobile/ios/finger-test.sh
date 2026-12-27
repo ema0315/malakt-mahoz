@@ -18,7 +18,7 @@ fi
 built=Malakt.app
 only=()
 for name in "${@:2}"; do
-  if [ "$name" = testTheEndOfALongChatIsReachedByTheFinger ]; then built=NavigationTests.app; fi
+  case "$name" in testTheEndOfALongChatIsReachedByTheFinger | testTheTerminalOfAPcFollowsTheFinger) built=NavigationTests.app ;; esac
   only+=("-only-testing:Fingers/FingerTest/$name")
 done
 told() {

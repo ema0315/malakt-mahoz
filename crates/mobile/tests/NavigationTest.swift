@@ -14,6 +14,11 @@ enum NavigationTest {
             hand.watchFingers()
             return
         }
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_TERMINAL"] != nil {
+            do { try await hand.leaveTerminal() } catch { hand.flaw("terminal for the finger: \(error.localizedDescription)") }
+            hand.watchFingers()
+            return
+        }
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
@@ -4274,6 +4279,8 @@ private let turnLimit = 120
         return (pane, typing, grid)
     }
 
+    func leaveTerminal() async throws { _ = try await farPane() }
+
     private func pcPlaces() async throws {
         _ = try await ownPc()
         m.window.go(Place("terminal"))
@@ -4356,6 +4363,10 @@ private let turnLimit = 120
         grid.choose(at: grid.middle(GridSpot(line: pane.sheet.first + row, col: prompt + 2)))
         await tap("pick:copy")
         await wait("copied word") { UIPasteboard.general.string == "q7xk2mvp" }
+        grid.choose(at: grid.middle(GridSpot(line: pane.sheet.first + row, col: prompt + 2)))
+        pane.push("type", ["text": "\nseq 90\n"])
+        await wait("chosen word off the screen") { rows(pane).contains("90") && !rows(pane).contains { $0.contains("q7xk2mvp") } }
+        check(pane.mark.map { pane.sheet.text($0) } == "q7xk2mvp", "words chosen before they scrolled away")
     }
 
     private func pcClicked() async throws {
