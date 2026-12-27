@@ -406,7 +406,7 @@ mod tests {
         }
     }
 
-    const PC_ASKS: [&str; 11] = [
+    const PC_ASKS: [&str; 12] = [
         "delete_task",
         "delete_workspace",
         "delete_person",
@@ -418,6 +418,7 @@ mod tests {
         "run_agents",
         "import_data",
         "delete_theme",
+        "set_auto_rules",
     ];
 
     #[test]
