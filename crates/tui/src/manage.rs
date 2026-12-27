@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use malakt_core::{Error, Store};
-use malakt_screens::screen::View;
+use malakt_core::{view, Error, Store};
+use malakt_screens::screen::View as Screen;
 use malakt_words::say;
 use serde_json::{json, Value};
 
@@ -17,6 +17,7 @@ pub const BOTS: &str = "AiBots";
 pub const PLUGINS: &str = "Plugins";
 pub const EXPORT: &str = "Export";
 pub const IMPORT: &str = "Import";
+pub const SYNC: &str = "PhoneAccess";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
@@ -29,6 +30,7 @@ pub enum Page {
     Plugins,
     Export,
     Import,
+    Sync,
 }
 
 impl Page {
@@ -43,6 +45,7 @@ impl Page {
             PLUGINS => Some(Self::Plugins),
             EXPORT => Some(Self::Export),
             IMPORT => Some(Self::Import),
+            SYNC => Some(Self::Sync),
             _ => None,
         }
     }
@@ -55,7 +58,7 @@ impl Page {
             Self::Catch => "catch",
             Self::People => "person",
             Self::Bots => "bot",
-            Self::Plugins | Self::Export | Self::Import => "",
+            Self::Plugins | Self::Export | Self::Import | Self::Sync => "",
         }
     }
 
@@ -70,6 +73,7 @@ impl Page {
             Self::Plugins => say!("プラグイン"),
             Self::Export => say!("エクスポート"),
             Self::Import => say!("インポート"),
+            Self::Sync => say!("デバイス間同期"),
         }
     }
 }
@@ -95,6 +99,11 @@ pub enum Press {
     },
     Install,
     File(String),
+    Share {
+        id: String,
+        edit: bool,
+    },
+    Pair,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +126,7 @@ pub enum Step {
     Leave,
     Ran,
     Said(String),
+    Pair,
 }
 
 pub struct Manage {
@@ -124,6 +134,7 @@ pub struct Manage {
     pub at: usize,
     pub lines: Vec<Line>,
     pub editor: Option<Editor>,
+    typing: Option<Press>,
     pub open: Option<String>,
     pub locked: bool,
     scope: Option<String>,
@@ -180,7 +191,7 @@ fn typed(field: &Value, key: String, value: String) -> Press {
 }
 
 fn see(store: &mut Store, view: Value) -> malakt_core::Result<Value> {
-    let view: View = serde_json::from_value(view).map_err(failed)?;
+    let view: Screen = serde_json::from_value(view).map_err(failed)?;
     view.read(store).map_err(failed)
 }
 
@@ -211,6 +222,31 @@ fn plugins(store: &mut Store) -> malakt_core::Result<Value> {
         })
         .collect();
     Ok(json!({"rows":rows}))
+}
+
+fn phones(store: &Store) -> malakt_core::Result<Value> {
+    let rows: Vec<Value> = store
+        .phones()?
+        .iter()
+        .map(|phone| {
+            let seen = match phone.used_at {
+                Some(at) => say!("最終接続 {at}", at = view::format_datetime(at)),
+                None => say!("未接続").into(),
+            };
+            json!({
+                "id":phone.id,"name":phone.name,"edit":phone.can_edit,
+                "state":{"text":access(phone.can_edit)},"note":seen
+            })
+        })
+        .collect();
+    Ok(json!({"rows":rows}))
+}
+
+fn access(edit: bool) -> &'static str {
+    match edit {
+        true => say!("編集"),
+        false => say!("閲覧のみ"),
+    }
 }
 
 fn export_path() -> String {
@@ -290,7 +326,7 @@ fn fields(field: &Value) -> Vec<Line> {
             }));
             lines
         }
-        "urls" | "labels" | "rows" => held(field, &id, name),
+        "urls" | "labels" | "tags" | "rows" => held(field, &id, name),
         "button" => vec![line(name, "", Press::Act(field["act"].clone()))],
         "acts" => {
             let mut lines = vec![line(name, "", Press::Nothing)];
@@ -342,6 +378,7 @@ impl Manage {
             at: 0,
             lines: Vec::new(),
             editor: None,
+            typing: None,
             open: None,
             locked: false,
             scope: None,
@@ -354,6 +391,7 @@ impl Manage {
     fn shown(&self, store: &mut Store) -> malakt_core::Result<Value> {
         Ok(match self.of {
             Page::Plugins => plugins(store)?,
+            Page::Sync => phones(store)?,
             Page::Export | Page::Import => json!({}),
             Page::People => people(see(store, json!({"view":"people"}))?),
             Page::Bots => {
@@ -426,6 +464,15 @@ impl Manage {
         if self.of == Page::Plugins {
             lines.push(line(say!("プラグインを追加"), "", Press::Install));
         }
+        if self.of == Page::Sync {
+            lines.push(match self.locked {
+                true => line(say!("端末を追加"), say!("アプリで行います"), Press::Pair),
+                false => {
+                    let needed = say!("アプリのロックをオンにする必要があります");
+                    line(needed, "", Press::Nothing)
+                }
+            });
+        }
         lines
     }
 
@@ -452,17 +499,36 @@ impl Manage {
         lines
     }
 
+    fn phone(&self, row: &Value) -> Vec<Line> {
+        let id = text(&row["id"]);
+        let edit = row["edit"] == true;
+        let share = Press::Share {
+            id: id.clone(),
+            edit: !edit,
+        };
+        vec![
+            line(say!("名前"), text(&row["name"]), Press::Nothing),
+            line(say!("権限"), access(edit), share),
+            line(say!("状態"), text(&row["note"]), Press::Nothing),
+            self.delete(id),
+        ]
+    }
+
     fn delete(&self, id: String) -> Line {
-        let name = match self.doomed {
-            true => say!("もう一度押すと削除"),
-            false => say!("削除"),
+        let name = match (self.of, self.doomed) {
+            (Page::Sync, true) => say!("もう一度押すと取り消し"),
+            (Page::Sync, false) => say!("登録を取り消す"),
+            (_, true) => say!("もう一度押すと削除"),
+            (_, false) => say!("削除"),
         };
         line(name, "", Press::Delete(id))
     }
 
     fn item(&self, row: &Value) -> Vec<Line> {
-        if self.of == Page::Plugins {
-            return self.plugin(row);
+        match self.of {
+            Page::Plugins => return self.plugin(row),
+            Page::Sync => return self.phone(row),
+            _ => {}
         }
         let id = text(&row["id"]);
         let name = text(&row["name"]);
@@ -503,6 +569,9 @@ impl Manage {
     }
 
     pub fn scroll(&mut self, up: bool) {
+        if self.editor.is_some() {
+            return;
+        }
         self.at = match up {
             true => self.at.saturating_sub(1),
             false => (self.at + 1).min(self.lines.len().saturating_sub(1)),
@@ -518,6 +587,11 @@ impl Manage {
         if let Some(editor) = &mut self.editor {
             match key.code {
                 KeyCode::Esc => self.editor = None,
+                KeyCode::Enter
+                    if editor.unchanged() && matches!(self.typing, Some(Press::Type { .. })) =>
+                {
+                    self.editor = None;
+                }
                 KeyCode::Enter => {
                     let typed = editor.take();
                     self.editor = None;
@@ -552,11 +626,11 @@ impl Manage {
     }
 
     fn keep(&mut self, store: &mut Store, typed: String) -> malakt_core::Result<Step> {
-        let Some(chosen) = self.lines.get(self.at) else {
+        let Some(chosen) = self.typing.take() else {
             return Ok(Step::Stay);
         };
         let path = expanded(typed.trim());
-        let step = match &chosen.press {
+        let step = match &chosen {
             Press::Type { kind, id, key, .. } => {
                 run(
                     store,
@@ -606,10 +680,14 @@ impl Manage {
                 self.choosing.clear();
                 self.at = 0;
             }
-            Press::Type { value, .. } | Press::File(value) => {
-                self.editor = Some(Editor::with(&value));
+            Press::Type { ref value, .. } | Press::File(ref value) => {
+                self.editor = Some(Editor::with(value));
+                self.typing = Some(chosen.press.clone());
             }
-            Press::Install => self.editor = Some(Editor::default()),
+            Press::Install => {
+                self.editor = Some(Editor::default());
+                self.typing = Some(Press::Install);
+            }
             Press::Plugin { command, id } => {
                 manage(store, command, [("id", id)])?;
             }
@@ -630,6 +708,8 @@ impl Manage {
                 store.run_routine_now(&id)?;
                 return Ok(Step::Ran);
             }
+            Press::Share { id, edit } => store.set_phone_can_edit(&id, edit)?,
+            Press::Pair => return Ok(Step::Pair),
             Press::Delete(id) => {
                 if !again {
                     self.doomed = true;
@@ -637,6 +717,10 @@ impl Manage {
                 }
                 match self.of {
                     Page::Plugins => manage(store, "remove", [("id", id)])?,
+                    Page::Sync => {
+                        store.remove_phone(&id)?;
+                        Value::Null
+                    }
                     _ => run(store, json!({"act":"drop","kind":self.of.kind(),"id":id}))?,
                 };
                 self.open = None;
@@ -823,5 +907,54 @@ mod tests {
             press(&mut page, &mut s, KeyCode::Esc),
             Step::Leave
         ));
+    }
+
+    #[test]
+    fn the_wheel_keeps_the_field_being_edited() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::Skills, "スキルを追加");
+        choose(&mut page, &mut s, "指示");
+        let at = page.at;
+        page.scroll(true);
+        assert_eq!(page.at, at);
+    }
+
+    #[test]
+    fn a_label_of_a_scheduled_task_is_added_from_its_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::Schedules, "定時タスクを追加");
+        typed_into(&mut page, &mut s, "  + ラベルを追加", "q7xk2mvp");
+        let id = page.open.clone().unwrap();
+        let labels = s.schedule(&id).unwrap().task.categories;
+        assert_eq!(labels, Some(vec!["q7xk2mvp".to_owned()]));
+    }
+
+    #[test]
+    fn a_registered_device_changes_its_access_and_is_removed() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.add_phone("q7xk2mvp", "w3hn9tzc", true).unwrap().id;
+        let mut page = Manage::new(Page::Sync);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "q7xk2mvp");
+        choose(&mut page, &mut s, "権限");
+        assert!(!s.phones().unwrap()[0].can_edit);
+        choose(&mut page, &mut s, "登録を取り消す");
+        assert_eq!(s.phones().unwrap()[0].id, id);
+        choose(&mut page, &mut s, "もう一度押すと取り消し");
+        assert!(s.phones().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_device_is_added_in_the_app_only_while_the_lock_is_on() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Sync);
+        for (locked, pairs) in [(false, false), (true, true)] {
+            page.locked = locked;
+            page.read(&mut s).unwrap();
+            let asked = press(&mut page, &mut s, KeyCode::Enter);
+            assert_eq!(matches!(asked, Step::Pair), pairs);
+        }
     }
 }

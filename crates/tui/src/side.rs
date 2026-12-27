@@ -110,7 +110,7 @@ impl App {
             _ => None,
         };
         match (key.code, shown) {
-            (KeyCode::Char('w'), shown) => return self.add_workspace(shown),
+            (KeyCode::Char('W'), shown) => return self.add_workspace(shown),
             (KeyCode::Char('<'), Some(id)) => self.shift_workspace(&id, true),
             (KeyCode::Char('>'), Some(id)) => self.shift_workspace(&id, false),
             (KeyCode::Char('z'), Some(id)) => self.toggle_fold(&id),
@@ -151,6 +151,7 @@ impl App {
         };
         match key.code {
             KeyCode::Esc => {}
+            KeyCode::Enter if naming.editor.unchanged() => {}
             KeyCode::Enter => {
                 let text = naming.editor.text().trim().to_owned();
                 if text.is_empty() {
@@ -215,10 +216,10 @@ mod tests {
     #[test]
     fn a_workspace_is_added_named_and_moved_among_its_siblings() {
         let (_dir, mut app) = open_app();
-        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('W'));
         entered(&mut app, "q7k");
         app.go(Go::Tasks(Place::All));
-        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('W'));
         entered(&mut app, "v8r");
         assert_eq!(names(&app), ["q7k", "v8r"]);
         press(&mut app, KeyCode::Char('<'));
@@ -230,10 +231,10 @@ mod tests {
     #[test]
     fn a_child_workspace_is_folded_until_the_parent_is_opened_again() {
         let (_dir, mut app) = open_app();
-        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('W'));
         entered(&mut app, "q7k");
         let parent = app.workspaces[0].id.clone();
-        press(&mut app, KeyCode::Char('w'));
+        press(&mut app, KeyCode::Char('W'));
         entered(&mut app, "v8r");
         assert_eq!(app.workspaces[1].parent_id.as_deref(), Some(&*parent));
         app.go(Go::Tasks(Place::Workspace(parent.clone())));
