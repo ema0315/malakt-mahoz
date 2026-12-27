@@ -8802,7 +8802,7 @@ fn a_background_keeps_the_chat_readable_over_it_and_its_moving_shapes_under_it(
                         background: Some(Some(format!(
                             "vivid lines:#f2c94c,#fdf3dc,width=14,gap=20 \
                              sparkle:count=60,shape={picture} fall:count=60,shape={picture} \
-                             float:shape={picture}"
+                             float:shape={picture} shadow:alpha=1"
                         ))),
                         ..Default::default()
                     },
@@ -8923,11 +8923,7 @@ fn a_text_shadow_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppCont
         blur: 1.5,
     });
     let shown = halos(cx, &right);
-    assert!(!shown.is_empty(), "{spot:?}");
-    assert!(
-        shown.iter().all(|halo| *halo == plain),
-        "{spot:?} {shown:?}"
-    );
+    assert!(shown.is_empty(), "{spot:?} {shown:?}");
 
     middle_here(cx, &right, ("ai-bot-shadow-alpha", 2usize));
     click_here(cx, &right, ("ai-bot-shadow-color", 1usize));
@@ -8969,11 +8965,20 @@ fn a_text_shadow_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppCont
     click_here(cx, &right, ("ai-bot-shadow-alpha", 3usize));
     click_here(cx, &right, ("ai-bot-shadow-width", 1usize));
     click_here(cx, &right, ("ai-bot-shadow-blur", 1usize));
-    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
-    assert!(
-        halos(cx, &right).iter().all(|halo| *halo == plain),
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("tint shadow:alpha=1"),
         "{spot:?}"
     );
+    let shown = halos(cx, &right);
+    assert!(!shown.is_empty(), "{spot:?}");
+    assert!(
+        shown.iter().all(|halo| *halo == plain),
+        "{spot:?} {shown:?}"
+    );
+    click_here(cx, &right, ("ai-bot-shadow-alpha", 0usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    assert!(halos(cx, &right).is_empty(), "{spot:?}");
     assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
 }
 every_place!(
@@ -8983,7 +8988,7 @@ every_place!(
 
 fn a_text_color_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
     use gpui_kit::component::ActiveTheme;
-    use gpui_kit::{rgb, Hsla, TextHalo, TextInk};
+    use gpui_kit::{rgb, Hsla, TextInk};
     let world = start(cx);
     let (a, b) = (world.a.id.clone(), world.b.id.clone());
     let (left, right) = two_places(cx, &world, spot);
@@ -9031,7 +9036,7 @@ fn a_text_color_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppConte
     assert!(inks.is_empty(), "{spot:?} {inks:?}");
 
     middle_here(cx, &right, ("ai-bot-text-color", 1usize));
-    for (ix, hex, around) in [(1usize, 0xffffff, 0x000000), (2, 0x000000, 0xffffff)] {
+    for (ix, hex) in [(1usize, 0xffffff), (2, 0x000000)] {
         click_here(cx, &right, ("ai-bot-text-color", ix));
         assert_eq!(
             saved(cx, &right, &b),
@@ -9055,16 +9060,7 @@ fn a_text_color_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppConte
             );
             assert_eq!(ink.paint(theme_text), Hsla::from(rgb(hex)), "{spot:?}");
         }
-        assert!(!halos.is_empty(), "{spot:?}");
-        assert!(
-            halos.iter().all(|halo| *halo
-                == TextHalo {
-                    color: rgb(around).into(),
-                    solid: 1.5,
-                    blur: 1.5,
-                }),
-            "{spot:?} {halos:?}"
-        );
+        assert!(halos.is_empty(), "{spot:?} {halos:?}");
         assert_eq!(saved(cx, &left, &a), None, "{spot:?}");
         let backdrop = bounds_here(cx, &right, "ai-backdrop");
         let elsewhere: Vec<_> = left
@@ -11650,7 +11646,7 @@ fn bubbles_take_the_colors_of_their_own_bot_in_light_and_dark(cx: &mut TestAppCo
                 .update_ai_bot(
                     &b,
                     &BotPatch {
-                        background: Some(Some("vivid lines:#ff8fc8,#ffe4f0".into())),
+                        background: Some(Some("vivid lines:#ff8fc8,#ffe4f0 shadow:alpha=1".into())),
                         bubbles: Some(Some(
                             "bot:fill=#ffe4f0,alpha=0.3,border=#ff8fc8 me:fill=#d6409f \
                              me.dark:fill=#4a1d33"

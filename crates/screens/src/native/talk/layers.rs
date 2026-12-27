@@ -1,9 +1,6 @@
 use base64::Engine;
 use malakt_core::{
-    bots::{
-        opposite, AiBot, Backdrop, Effect, Layer, Scene, Tuning, SHADOW_ALPHA, SHADOW_BLUR,
-        SHADOW_WIDTH,
-    },
+    bots::{opposite, AiBot, Backdrop, Effect, Layer, Scene, Tuning, SHADOW_BLUR, SHADOW_WIDTH},
     drift, palette, Store,
 };
 use serde_json::{json, Value};
@@ -128,7 +125,7 @@ pub fn render(s: &Store, bot: &AiBot) -> Value {
             .collect::<Vec<_>>(),
         "ink":hex(ink(s, &scene)),
         "halo":{
-            "color":hex(halo),"alpha":shadow.alpha.unwrap_or(SHADOW_ALPHA).clamp(0., 1.),
+            "color":hex(halo),"alpha":shadow.strength(),
             "width":shadow.width.unwrap_or(SHADOW_WIDTH).max(0.),
             "blur":shadow.blur.unwrap_or(SHADOW_BLUR).max(0.)
         }

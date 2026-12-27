@@ -52,7 +52,13 @@ pub fn colors(bot: Option<&AiBot>, speaker: Speaker, cx: &App) -> BubbleColors {
         Speaker::Me => (theme.primary, theme.primary_foreground),
     };
     let look = bot.map(|bot| look(bot, speaker, cx)).unwrap_or_default();
-    painted(look, fill, text, cx)
+    let painted = painted(look, fill, text, cx);
+    BubbleColors {
+        halo: painted
+            .halo
+            .filter(|_| bot.is_some_and(crate::backdrop::outlined)),
+        ..painted
+    }
 }
 
 pub fn painted(look: BubbleLook, fill: Hsla, text: Hsla, cx: &App) -> BubbleColors {

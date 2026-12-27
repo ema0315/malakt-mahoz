@@ -1135,3 +1135,34 @@ fn deleting_a_bot_keeps_the_memories_and_routines_of_the_others_and_undo_brings_
     assert_eq!(store.routine(&routine_a.id).unwrap().bot_id, a.id);
     assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
 }
+
+#[test]
+fn a_text_shadow_is_off_until_it_is_written_and_stays_off_until_it_is_turned_on() {
+    use malakt_core::bots::Shadow;
+
+    assert_eq!(Shadow::default().strength(), 0.);
+    for written in [
+        Shadow {
+            color: Some(0xffffff),
+            ..Shadow::default()
+        },
+        Shadow {
+            width: Some(3.),
+            ..Shadow::default()
+        },
+        Shadow {
+            blur: Some(4.),
+            ..Shadow::default()
+        },
+    ] {
+        assert_eq!(written.strength(), 1., "{written:?}");
+        assert_eq!(written.faded(0.).strength(), 0., "{written:?}");
+        assert_eq!(written.faded(1.), written, "{written:?}");
+    }
+    let on = Shadow::default().faded(1.);
+    assert_eq!(on.key(), "shadow:alpha=1");
+    assert_eq!(on.faded(0.), Shadow::default());
+    let widened = Shadow::default().styled(|shadow| shadow.width = Some(3.));
+    assert_eq!(widened.key(), "shadow:width=3");
+    assert_eq!(widened.styled(|shadow| shadow.width = None), on);
+}
