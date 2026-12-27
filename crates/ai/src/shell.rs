@@ -86,6 +86,28 @@ impl Shell {
         }
     }
 
+    pub fn of_id(id: &str) -> Self {
+        match id {
+            "pwsh" => Self::PowerShell {
+                program: "pwsh.exe".into(),
+                legacy: false,
+            },
+            "powershell" => Self::PowerShell {
+                program: "powershell.exe".into(),
+                legacy: true,
+            },
+            "cmd" => Self::Cmd,
+            _ => match id.strip_prefix("wsl:") {
+                Some(distro) => Self::Wsl {
+                    distro: distro.to_owned(),
+                },
+                None => Self::Unix {
+                    program: id.to_owned(),
+                },
+            },
+        }
+    }
+
     pub fn of_profile(profile: &malakt_term::Profile) -> Self {
         if profile.kind == malakt_term::profile::Kind::Wsl {
             return Self::Wsl {
