@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use super::{skills_of, starts_message, turn_tokens, POOL_TOOL};
-use crate::toolbox::READ_TOOLS;
+use super::{skills_of, starts_message, turn_tokens, POOL_TOOL, WORK_MARK};
+use crate::toolbox::{DELEGATE, READ_TOOLS};
 use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
 use crate::wire::{strip_thinking, Turn, CONTINUE};
 
@@ -79,6 +79,26 @@ fn brief(ix: usize, turn: &Turn) -> Option<Turn> {
         ),
         is_error: *is_error,
     })
+}
+
+pub(super) fn without_work_logs(turns: &[Turn]) -> Cow<'_, [Turn]> {
+    let mut out = Cow::Borrowed(turns);
+    for (ix, turn) in turns.iter().enumerate() {
+        let Turn::Tool { name, output, .. } = turn else {
+            continue;
+        };
+        let Some(at) = output.find(WORK_MARK).filter(|_| name == DELEGATE) else {
+            continue;
+        };
+        let report = format!(
+            "{}\n（ツールの結果は {POOL_TOOL} の n{ix} で読めます）",
+            &output[..at]
+        );
+        if let Turn::Tool { output, .. } = &mut out.to_mut()[ix] {
+            *output = report;
+        }
+    }
+    out
 }
 
 pub(super) fn without_old_results(turns: &[Turn]) -> Cow<'_, [Turn]> {

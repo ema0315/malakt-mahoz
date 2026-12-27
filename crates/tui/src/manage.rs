@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::access::{self as keyring, HoursMode, WEEKDAYS};
+use malakt_core::phones::OUTSIDE;
 use malakt_core::{lock, view, Error, Store};
 use malakt_screens::native::access;
 use malakt_screens::screen::View as Screen;
@@ -117,6 +118,7 @@ pub enum Press {
         edit: bool,
     },
     Pair,
+    Outside(bool),
     Access(Change),
     Enter {
         change: Change,
@@ -207,6 +209,7 @@ pub struct Manage {
     typing: Option<Press>,
     pub open: Option<String>,
     pub locked: bool,
+    outside: bool,
     secret: Option<(String, String)>,
     scope: Option<String>,
     choosing: Vec<(Value, usize)>,
@@ -414,6 +417,24 @@ fn expanded(path: &str) -> String {
     }
 }
 
+fn destinations(store: &Store, chosen: Option<&str>) -> malakt_core::Result<Value> {
+    let none = (None, say!("未分類").to_owned());
+    let all = store.workspaces()?.into_iter();
+    let all = all.map(|space| (Some(space.id.to_string()), space.name));
+    let mut name = none.1.clone();
+    let menu: Vec<Value> = std::iter::once(none)
+        .chain(all)
+        .map(|(id, label)| {
+            let checked = id.as_deref() == chosen;
+            if checked {
+                name = label.clone();
+            }
+            json!({"name":label,"set":{"scope":id},"checked":checked})
+        })
+        .collect();
+    Ok(json!({"scope":{"name":name,"menu":menu}}))
+}
+
 fn people(shown: Value) -> Value {
     let rows: Vec<Value> = list(&shown["rows"])
         .iter()
@@ -532,6 +553,7 @@ impl Manage {
             typing: None,
             open: None,
             locked: false,
+            outside: false,
             secret: None,
             scope: None,
             choosing: Vec::new(),
@@ -545,7 +567,8 @@ impl Manage {
             Page::Plugins => plugins(store)?,
             Page::Sync => phones(store)?,
             Page::Keys | Page::Rules => keys(store, self.of == Page::Rules)?,
-            Page::Export | Page::Import => json!({}),
+            Page::Export => json!({}),
+            Page::Import => destinations(store, self.scope.as_deref())?,
             Page::People => people(see(store, json!({"view":"people"}))?),
             Page::Bots => {
                 let mut shown = see(store, json!({"view":"bots"}))?;
@@ -566,6 +589,7 @@ impl Manage {
 
     pub fn read(&mut self, store: &mut Store) -> malakt_core::Result<()> {
         let shown = self.shown(store)?;
+        self.outside = store.setting(OUTSIDE)?.is_some();
         let found = self
             .open
             .as_ref()
@@ -588,7 +612,13 @@ impl Manage {
                 Page::Export => (say!("保存先"), export_path()),
                 _ => (say!("ファイル"), String::new()),
             };
-            return vec![line(name, path.clone(), Press::File(path))];
+            let mut lines = vec![line(name, path.clone(), Press::File(path))];
+            let scope = &shown["scope"];
+            if !scope.is_null() {
+                let chosen = Press::Choose(scope["menu"].clone());
+                lines.push(line(say!("ワークスペース"), text(&scope["name"]), chosen));
+            }
+            return lines;
         }
         let scope = &shown["scope"];
         let mut lines = Vec::new();
@@ -629,6 +659,15 @@ impl Manage {
             lines.push(line(say!("プラグインを追加"), "", Press::Install));
         }
         if self.of == Page::Sync {
+            if self.locked {
+                let mark = if self.outside {
+                    say!("オン")
+                } else {
+                    say!("オフ")
+                };
+                let press = Press::Outside(!self.outside);
+                lines.push(line(say!("Tailscale で接続"), mark, press));
+            }
             lines.push(match self.locked {
                 true => line(say!("端末を追加"), say!("アプリで行います"), Press::Pair),
                 false => {
@@ -922,7 +961,10 @@ impl Manage {
                 Step::Said(text(&done["notice"]))
             }
             Press::File(_) => {
-                let done = run(store, json!({"act":"import","scope":"","path":path}))?;
+                let done = run(
+                    store,
+                    json!({"act":"import","scope":self.scope.as_deref().unwrap_or_default(),"path":path}),
+                )?;
                 Step::Said(text(&done["notice"]))
             }
             _ => Step::Stay,
@@ -981,6 +1023,7 @@ impl Manage {
             }
             Press::Share { id, edit } => store.set_phone_can_edit(&id, edit)?,
             Press::Pair => return Ok(Step::Pair),
+            Press::Outside(on) => store.set_setting(OUTSIDE, on.then_some("1"))?,
             Press::Copy(text) => return Ok(Step::Copy(text)),
             Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
             Press::Access(change) => {
@@ -1180,6 +1223,32 @@ mod tests {
         page.editor = Some(Editor::with(&path));
         let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
         assert!(page.key(&mut s, key, typing).is_err());
+    }
+
+    #[test]
+    fn the_connection_over_tailscale_is_switched_while_the_lock_is_on() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Sync);
+        page.read(&mut s).unwrap();
+        assert!(!page.lines.iter().any(|l| l.name == "Tailscale で接続"));
+        page.locked = true;
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "Tailscale で接続");
+        assert_eq!(s.setting(OUTSIDE).unwrap().as_deref(), Some("1"));
+        choose(&mut page, &mut s, "Tailscale で接続");
+        assert_eq!(s.setting(OUTSIDE).unwrap(), None);
+    }
+
+    #[test]
+    fn the_workspace_to_import_into_is_chosen_on_the_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        let space = s.create_workspace(None, "q7xk2mvp").unwrap();
+        let mut page = Manage::new(Page::Import);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "ワークスペース");
+        choose(&mut page, &mut s, "q7xk2mvp");
+        assert_eq!(page.scope.as_deref(), Some(&*space.id.to_string()));
+        assert_eq!(page.lines[1].value, "q7xk2mvp");
     }
 
     #[test]

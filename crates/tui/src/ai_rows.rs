@@ -1,3 +1,7 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use malakt_ai::chatgpt;
 use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::provider::{Compat, Shape};
 use malakt_ai::seat::{offered, Seats};
@@ -24,6 +28,44 @@ pub const SHELL: &str = "ai.shell";
 pub const ACP_SHELL: &str = "ai.acp_shell";
 
 pub const ACCOUNT: &str = "ai.github";
+pub const CHATGPT: &str = "ai.chatgpt";
+
+pub enum SigningIn {
+    Waiting(Arc<AtomicBool>),
+    Out,
+}
+
+fn chatgpt_text(account: Result<Option<chatgpt::Account>, String>) -> String {
+    match account {
+        Err(error) => error,
+        Ok(account) => match account.filter(chatgpt::Account::signed_in) {
+            None => say!("ChatGPT で続ける").into(),
+            Some(account) => {
+                let who = account
+                    .email
+                    .unwrap_or_else(|| say!("ChatGPT のプランを使用中").into());
+                format!("{who}  {}", say!("Enter でサインアウト"))
+            }
+        },
+    }
+}
+
+pub fn fill_chatgpt(rows: &mut Vec<Setting>, keychain: &dyn KeyStore, signing: Option<&SigningIn>) {
+    let value = match signing {
+        Some(SigningIn::Waiting(_)) => say!("Enter でキャンセル").into(),
+        Some(SigningIn::Out) => say!("サインアウト中").into(),
+        None => chatgpt_text(chatgpt::Account::load(keychain)),
+    };
+    if let Some(at) = rows.iter().position(|row| row.key == "ai.model") {
+        let row = Setting {
+            key: CHATGPT.into(),
+            name: say!("ChatGPT アカウント").into(),
+            value,
+            ..Setting::default()
+        };
+        rows.insert(at + 1, row);
+    }
+}
 
 pub fn account_text(read: Option<&Option<String>>) -> String {
     match read {
@@ -36,6 +78,7 @@ pub fn account_text(read: Option<&Option<String>>) -> String {
 pub fn owns(key: &str) -> bool {
     [
         ACCOUNT,
+        CHATGPT,
         KEY,
         EFFORT,
         COORDINATOR,
@@ -238,6 +281,32 @@ pub fn fill(
 mod tests {
     use super::*;
     use malakt_ai::keys::MemoryKeys;
+
+    #[test]
+    fn the_chatgpt_account_row_follows_the_sign_in() {
+        let keys = MemoryKeys::default();
+        let shown = |signing: Option<&SigningIn>| {
+            let mut rows = vec![Setting {
+                key: "ai.model".into(),
+                ..Setting::default()
+            }];
+            fill_chatgpt(&mut rows, &keys, signing);
+            rows.pop().unwrap().value
+        };
+        assert_eq!(shown(None), "ChatGPT で続ける");
+        let waiting = SigningIn::Waiting(Arc::default());
+        assert_eq!(shown(Some(&waiting)), "Enter でキャンセル");
+        chatgpt::Account {
+            host_id: "n4rj9w".into(),
+            client_id: Some("w5hk8d".into()),
+            email: Some("q7xk2mvp@t8mz4q.example".into()),
+            refresh_token: Some("k92cvb".into()),
+        }
+        .save(&keys)
+        .unwrap();
+        assert_eq!(shown(None), "q7xk2mvp@t8mz4q.example  Enter でサインアウト");
+        assert_eq!(shown(Some(&SigningIn::Out)), "サインアウト中");
+    }
 
     #[test]
     fn a_saved_key_is_shown_only_by_its_tail() {

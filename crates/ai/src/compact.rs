@@ -27,6 +27,8 @@ pub const POOL_TOOL: &str = "read_context_pool";
 pub const TOO_LONG: &str =
     mark!("会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。");
 
+pub const WORK_MARK: &str = "\n\n⟦作業の記録⟧\n";
+
 const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）";
 
 const SKILLS_KEPT: &str = "この会話で読んだスキルです。続けて従ってください。";
@@ -509,7 +511,8 @@ pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
 }
 
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
-    let packed = table::packed_results(turns);
+    let reports = used::without_work_logs(turns);
+    let packed = table::packed_results(&reports);
     let old = used::without_old_results(&packed);
     let mut sent = match shortened(&old, room, squeezed) {
         Some(sent) => sent,
@@ -576,10 +579,12 @@ fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
         _ => None,
     });
     match first {
-        Some(text) => {
-            let at = text.find(crate::tools::NOTE_HEAD).unwrap_or(text.len());
+        Some(text) if text.starts_with(SUMMARY_HEAD) => {
+            let head = SUMMARY_HEAD.len();
+            let at = text[head..].find("\n\n").map_or(text.len(), |at| head + at);
             text.insert_str(at, &format!("\n\n{lost}"));
         }
+        Some(text) => text.insert_str(0, &format!("{lost}\n\n")),
         None => sent.insert(0, Turn::User(lost)),
     }
 }
@@ -1338,7 +1343,8 @@ mod tests {
         let point = squeeze_point(&turns);
         assert_eq!(point, 24);
         let room = turns_tokens(&turns) * 2;
-        assert_eq!(fit_from(&turns, room, 0), None);
+        let unsqueezed = fit_from(&turns, room, 0).unwrap();
+        assert_eq!(unsqueezed.len(), turns.len());
         let sent = fit_from(&turns, room, point).unwrap();
         assert_eq!(sent.len(), 1);
         let Turn::User(text) = &sent[0] else {

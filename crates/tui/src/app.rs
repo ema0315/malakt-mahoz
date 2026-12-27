@@ -35,8 +35,11 @@ use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
+use malakt_ai::chatgpt;
+
 use crate::agents::{self, Found, Shells};
 use crate::ai_rows;
+use crate::ai_rows::SigningIn;
 use crate::bot::{self, Chat, Minds, Picked, State};
 use crate::calls::{self, Call};
 use crate::desk::Desk;
@@ -75,6 +78,7 @@ pub enum Msg {
     Keyed(Vec<malakt_ai::Provider>),
     Found(Found),
     Github(Option<String>),
+    ChatGpt(Result<(), String>),
     Listed(Want, Listed),
     Desk(Value),
     DeskGone,
@@ -652,6 +656,7 @@ pub struct App {
     profiles: Option<Vec<Profile>>,
     removing_service: Option<malakt_ai::Provider>,
     github: Option<Option<String>>,
+    signing: Option<SigningIn>,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -740,6 +745,7 @@ impl App {
             profiles: None,
             removing_service: None,
             github: None,
+            signing: None,
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -911,6 +917,9 @@ impl App {
             self.profiles.as_deref().unwrap_or_default(),
             self.removing_service == Some(self.seat(None).provider),
         )?;
+        if shown && self.seat(None).provider == malakt_ai::Provider::ChatGpt {
+            ai_rows::fill_chatgpt(&mut listed, &*self.keychain, self.signing.as_ref());
+        }
         self.listed = listed;
         self.follow_edited_row();
         Ok(())
@@ -3203,6 +3212,14 @@ impl App {
                     });
                     return;
                 }
+                if name == ai_rows::CHATGPT {
+                    self.press_chatgpt();
+                    return;
+                }
+                if name == shared::LOCK_NOW {
+                    self.lock();
+                    return;
+                }
                 if name == shared::AUTO_UPDATE {
                     if let Some(next) = entry.next() {
                         let next = Some(next).filter(|value| !value.is_empty());
@@ -3331,6 +3348,59 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn press_chatgpt(&mut self) {
+        use std::sync::atomic::Ordering;
+        match &self.signing {
+            Some(SigningIn::Waiting(cancel)) => cancel.store(true, Ordering::Relaxed),
+            Some(SigningIn::Out) => {}
+            None => {
+                let done = self.start_chatgpt();
+                self.note(done.map_err(malakt_core::Error::Invalid));
+            }
+        }
+        let listed = self.list_settings();
+        self.note(listed);
+    }
+
+    fn start_chatgpt(&mut self) -> Result<(), String> {
+        let (keys, out) = (self.keychain.clone(), self.out.clone());
+        let account = chatgpt::Account::load(&*keys)?;
+        if account.is_some_and(|account| account.signed_in()) {
+            self.signing = Some(SigningIn::Out);
+            std::thread::spawn(move || {
+                let form = &malakt_ai::http::post_form;
+                let done = chatgpt::sign_out(&*keys, form, &malakt_ai::http::get_text);
+                let _ = out.send(Msg::ChatGpt(done));
+            });
+            return Ok(());
+        }
+        let sign_in = chatgpt::SignIn::begin(&*keys)?;
+        link::open(&self.db, &sign_in.url)?;
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.signing = Some(SigningIn::Waiting(cancel.clone()));
+        std::thread::spawn(move || {
+            let done = sign_in
+                .wait(&cancel, chatgpt::SIGN_IN_TIMEOUT)
+                .and_then(|callback| sign_in.finish(callback, &*keys, &malakt_ai::http::post_form))
+                .map(drop);
+            let _ = out.send(Msg::ChatGpt(done));
+        });
+        Ok(())
+    }
+
+    fn signed(&mut self, done: Result<(), String>) {
+        self.signing = None;
+        self.keyed = None;
+        match done {
+            Err(error) if error != malakt_words::tell(chatgpt::CANCELED) => {
+                self.notice = Some(error);
+            }
+            _ => {}
+        }
+        let listed = self.list_settings();
+        self.note(listed);
     }
 
     fn opened_page(&mut self, at: usize, key: KeyEvent) -> Option<Box<Manage>> {
@@ -4163,6 +4233,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
                 Msg::Found(found) => app.found = Some(found),
                 Msg::Github(login) => app.github = Some(login),
+                Msg::ChatGpt(done) => app.signed(done),
                 Msg::Listed(want, listed) => app.listed(&want, listed),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),

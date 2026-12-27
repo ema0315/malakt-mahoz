@@ -12,6 +12,7 @@ pub const DOTS: &str = "tui.dots";
 pub const PANE_KEYS: &str = "panes.keys";
 pub const AUTO_LOCK: &str = "lock.auto_minutes";
 pub const LOCK_ON: &str = "lock.on";
+pub const LOCK_NOW: &str = "lock.now";
 pub const LOCAL_URL: &str = "ai.local.url";
 pub const LANGUAGE: &str = "Language";
 pub const AUTONOMY: &str = "AiAutonomy";
@@ -23,7 +24,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 48] = [
+const IN_A_TERMINAL: [&str; 49] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -59,6 +60,7 @@ const IN_A_TERMINAL: [&str; 48] = [
     "LockOn",
     "LockedNotices",
     "AutoLock",
+    "LockNow",
     "PaneKeys",
     manage::SKILLS,
     manage::ROUTINES,
@@ -111,6 +113,7 @@ fn entry(row: &Value) -> Setting {
         "PaneKeys" => PANE_KEYS,
         "LockOn" => LOCK_ON,
         "AutoLock" => AUTO_LOCK,
+        "LockNow" => LOCK_NOW,
         "AutoUpdate" => AUTO_UPDATE,
         "AiKey" => KEY,
         "AiEffort" => EFFORT,
@@ -120,7 +123,8 @@ fn entry(row: &Value) -> Setting {
         "AiAcpShell" => ai_rows::ACP_SHELL,
         id => id,
     };
-    let own = [LOCAL_URL, PANE_KEYS, LOCK_ON, AUTO_LOCK].contains(&key) || ai_rows::owns(key);
+    let own =
+        [LOCAL_URL, PANE_KEYS, LOCK_ON, LOCK_NOW, AUTO_LOCK].contains(&key) || ai_rows::owns(key);
     let mut choices: Vec<(String, String)> = list(&row["choices"])
         .iter()
         .map(|c| {
@@ -254,6 +258,7 @@ pub fn entries(
         .flat_map(|section| list(&section["rows"]))
         .collect();
     let mut shared = Some(say!("アプリと共通"));
+    let lockable = malakt_core::lock::is_enabled(store)?;
     for page in list(&malakt_screens::settings_catalog()) {
         let mut name = Some(text(&page["name"]));
         let rows = list(&page["sections"])
@@ -265,7 +270,11 @@ pub fn entries(
                 continue;
             }
             let seen = shown.iter().copied().find(|r| r["id"] == id);
-            let unlisted = id == "PaneKeys" || id == "LockOn" || Page::from_setting(id).is_some();
+            if id == "LockNow" && !lockable {
+                continue;
+            }
+            let unlisted =
+                ["PaneKeys", "LockOn", "LockNow"].contains(&id) || Page::from_setting(id).is_some();
             let Some(seen) = seen.or(unlisted.then_some(row)) else {
                 continue;
             };
@@ -424,6 +433,18 @@ mod tests {
         assert!(!s.done_notices().unwrap().enabled);
         let kept = malakt_core::lock::locked_notices(&s).unwrap();
         assert_ne!(kept, Default::default());
+    }
+
+    #[test]
+    fn locking_now_is_offered_only_while_the_lock_is_on() {
+        let mut s = Store::open_in_memory().unwrap();
+        let has = |s: &mut Store| {
+            let all = entries(s, None, false).unwrap();
+            all.iter().any(|e| e.key == LOCK_NOW)
+        };
+        assert!(!has(&mut s));
+        malakt_core::lock::enable(&mut s).unwrap();
+        assert_eq!(named(&mut s, LOCK_NOW).name, "今すぐロック");
     }
 
     #[test]
