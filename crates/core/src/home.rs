@@ -32,12 +32,23 @@ const APP_COMMANDS: &[&str] = &[
     "call",
     "redeem",
     "ticket",
-    "--version",
-    "-V",
 ];
 
 const TERMINAL_COMMANDS: &[&str] = &[
-    "add", "list", "show", "done", "-p", "prefix", "stop", "update", "--help", "-h", "help",
+    "add",
+    "list",
+    "show",
+    "done",
+    "-p",
+    "prefix",
+    "stop",
+    "update",
+    "version",
+    "--version",
+    "-V",
+    "--help",
+    "-h",
+    "help",
 ];
 
 pub fn runs_in_app(command: &str) -> bool {

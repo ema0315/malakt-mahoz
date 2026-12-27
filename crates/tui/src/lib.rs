@@ -37,6 +37,7 @@ fn usage() -> &'static str {
   malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）
   malakt stop                                       画面を閉じ、bot とシェルも終了
   malakt update                                     最新のバージョンに更新
+  malakt version                                    バージョンを表示（--version、-V も同じ）
 
   --profile <ID>                                    プロファイルを指定
 
@@ -126,6 +127,10 @@ pub fn main() {
         Some("serve") => app::serve(&db),
         Some("stop") => wire::stop(&db),
         Some("update") => update::run(&db),
+        Some("version" | "--version" | "-V") => {
+            println!("{}", wire::version(&db));
+            Ok(())
+        }
         Some("prefix") => prefix(&db, args.get(1)),
         Some("add") => add(&db, &args[1..]),
         Some("list") => command::list(&db, &args[1..], usage()).map(|out| print!("{out}")),
