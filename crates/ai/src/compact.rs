@@ -10,6 +10,7 @@ use crate::files::{FilePart, Kind};
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 
 mod terminal;
+mod topic;
 
 pub use terminal::clip_terminal_output;
 
@@ -227,19 +228,23 @@ fn index_lines(found: &[(usize, usize, String)], chunk: usize) -> Vec<String> {
     lines
 }
 
-fn digest(turns: &[Turn], room: u64, skills: u64, current: bool) -> String {
-    let found = topics(turns);
+fn digest_of(turns: &[Turn], found: &[(usize, usize, String)], room: u64, skills: u64) -> String {
     let mut chunk = 1;
-    let mut lines = index_lines(&found, chunk);
+    let mut lines = index_lines(found, chunk);
     while tokens_of(&lines.join("\n")) > room && chunk < found.len() {
         chunk *= 2;
-        lines = index_lines(&found, chunk);
+        lines = index_lines(found, chunk);
     }
     while lines.len() > 1 && tokens_of(&lines.join("\n")) > room {
         lines.remove(0);
     }
     let mut out = format!("{SUMMARY_HEAD}\n{}", lines.join("\n"));
     out.push_str(&kept_skills(turns, skills));
+    out
+}
+
+fn digest(turns: &[Turn], room: u64, skills: u64, current: bool) -> String {
+    let mut out = digest_of(turns, &topics(turns), room, skills);
     if let Some(ix) = turns
         .iter()
         .rposition(|t| matches!(t, Turn::User(_)))
@@ -498,6 +503,13 @@ pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>>
 
 fn shortened(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let squeezed = squeezed.min(turns.len());
+    if let Some(view) = topic::view(turns, squeezed, (room / 10).max(1), room / 4) {
+        let mut view = Cow::Owned(view);
+        terminal::shorten(&mut view);
+        if turns_tokens(&view) <= room {
+            return Some(view.into_owned());
+        }
+    }
     let head =
         (squeezed > 0).then(|| digest(&turns[..squeezed], (room / 10).max(1), room / 4, false));
     let mut tail = Cow::Borrowed(&turns[squeezed..]);
