@@ -35,6 +35,10 @@ pub struct Mark {
     pub name: String,
     pub print: String,
     pub session: bool,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub pc: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,12 +59,18 @@ impl Change {
         self.set.is_empty() && self.delete.is_empty()
     }
 
-    fn toward(&mut self, from: Option<&Cookie>, to: Option<&Cookie>) {
+    fn toward(&mut self, from: Option<&Cookie>, to: Option<&Cookie>, flagged: bool) -> bool {
         match (from, to) {
-            (from, Some(to)) if from.map(print) != Some(print(to)) => self.set.push(to.clone()),
+            (from, Some(to))
+                if from.map(print) != Some(print(to))
+                    || flagged && from.map(flags) != Some(flags(to)) =>
+            {
+                self.set.push(to.clone())
+            }
             (Some(from), None) => self.delete.push(from.clone()),
-            _ => {}
+            _ => return false,
         }
+        true
     }
 }
 
@@ -101,6 +111,11 @@ fn print(cookie: &Cookie) -> String {
     BASE64_STANDARD.encode(hash.finalize())
 }
 
+fn flags(cookie: &Cookie) -> String {
+    let same = cookie.same.to_lowercase();
+    format!("{}:{}:{same}", cookie.secure, cookie.http)
+}
+
 fn keyed(cookies: &[Cookie], now: i64) -> BTreeMap<Key, &Cookie> {
     cookies
         .iter()
@@ -138,9 +153,14 @@ pub fn merge(
             !(m.session && restarted)
         });
         let was = mark.map(|m| m.print.clone());
-        let keep = if p.map(print) == was {
+        let reflagged = |cookie: Option<&Cookie>, seen: Option<&String>| {
+            cookie.zip(seen).is_some_and(|(c, seen)| flags(c) != *seen)
+        };
+        let p_flagged = reflagged(p, mark.and_then(|m| m.phone.as_ref()));
+        let c_flagged = reflagged(c, mark.and_then(|m| m.pc.as_ref()));
+        let keep = if p.map(print) == was && !p_flagged {
             c
-        } else if c.map(print) == was {
+        } else if c.map(print) == was && !c_flagged {
             p
         } else {
             match (p, c) {
@@ -148,8 +168,9 @@ pub fn merge(
                 (p, c) => c.or(p),
             }
         };
-        plan.phone.toward(p, keep);
-        plan.pc.toward(c, keep);
+        let flagged = p_flagged || c_flagged;
+        let to_phone = plan.phone.toward(p, keep, flagged);
+        let to_pc = plan.pc.toward(c, keep, flagged);
         if let Some(kept) = keep {
             plan.base.marks.push(Mark {
                 domain: key.0.clone(),
@@ -157,6 +178,8 @@ pub fn merge(
                 name: key.2.clone(),
                 print: print(kept),
                 session: kept.expires.is_none(),
+                phone: p.filter(|_| !to_phone).map(flags),
+                pc: c.filter(|_| !to_pc).map(flags),
             });
         }
     }
@@ -220,6 +243,51 @@ mod tests {
         );
         assert_eq!(plan.phone.set, new);
         assert!(plan.pc.is_empty());
+    }
+
+    #[test]
+    fn a_change_of_only_the_policy_reaches_the_other() {
+        let old = [cookie("k3f9", None)];
+        let new = [Cookie {
+            secure: true,
+            ..old[0].clone()
+        }];
+        let base = synced(&old[0]);
+        let from_phone = merge(&base, (&new, 1), (&old, 1), NOW);
+        assert_eq!(from_phone.pc.set, new);
+        assert!(from_phone.phone.is_empty());
+        let from_pc = merge(&base, (&old, 1), (&new, 1), NOW);
+        assert_eq!(from_pc.phone.set, new);
+        assert!(from_pc.pc.is_empty());
+    }
+
+    #[test]
+    fn a_policy_one_side_cannot_hold_does_not_travel_back() {
+        let given = [Cookie {
+            same: "none".into(),
+            ..cookie("k3f9", None)
+        }];
+        let held = [cookie("k3f9", None)];
+        let sent = merge(&Base::default(), (&[], 1), (&given, 1), NOW);
+        let next = merge(&sent.base, (&held, 1), (&given, 1), NOW);
+        assert!(next.phone.is_empty() && next.pc.is_empty());
+        let after = merge(&next.base, (&held, 1), (&given, 1), NOW);
+        assert!(after.phone.is_empty() && after.pc.is_empty());
+    }
+
+    #[test]
+    fn a_login_renewed_while_syncing_survives_the_next_sync() {
+        let renewed = [cookie("p4w1", None)];
+        let pc = [cookie("z8m2", None)];
+        let sent = merge(
+            &synced(&cookie("k3f9", None)),
+            (&[cookie("k3f9", None)], 1),
+            (&pc, 1),
+            NOW,
+        );
+        let next = merge(&sent.base, (&renewed, 1), (&pc, 1), NOW);
+        assert_eq!(next.pc.set, renewed);
+        assert!(next.phone.is_empty());
     }
 
     #[test]

@@ -12453,6 +12453,18 @@ fn click_task_here(cx: &mut TestAppContext, here: &TaskHere, id: impl Into<gpui_
     });
 }
 
+fn hover_task_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) {
+    let pane = here.pane;
+    ui(cx, here.window, move |window, cx| {
+        let found = match pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(id),
+            None => window.within("main-view").find(id),
+        };
+        assert!(found.visible(), "{id}");
+        window.pointer_move(found.bounds().center(), None, cx);
+    });
+}
+
 fn focus_task_here(cx: &mut TestAppContext, here: &TaskHere) {
     let view = here.view.clone();
     ui(cx, here.window, move |window, cx| {
@@ -14028,6 +14040,11 @@ fn keeps_its_content_inside_the_round_corners_here(cx: &mut TestAppContext, spot
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(2));
         round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
+        reveal_composer_here(cx, &here);
+        hover_task_here(cx, &here, "comment-attach");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        round_corners_show_what_is_around(cx, here.window, &format!("tip {spot:?} {choice:?}"));
         let view = here.view.clone();
         cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
         cx.run_until_parked();

@@ -345,9 +345,7 @@ impl Command {
             }
             Self::Cookies { cookies, run } => swap(path, far, &cookies, run),
             Self::CookiesKept { base } => {
-                let next = beside(path, ".cookies.new");
-                fs::write(&next, serde_json::to_vec(&base)?)?;
-                fs::rename(&next, beside(path, COOKIES))?;
+                keep_synced(path, &base)?;
                 Ok(json!({}))
             }
             Self::Forget => {
@@ -368,6 +366,21 @@ impl Command {
     }
 }
 
+fn synced(path: &Path) -> Result<Base> {
+    match fs::read(beside(path, COOKIES)) {
+        Ok(text) => Ok(serde_json::from_slice(&text)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Base::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn keep_synced(path: &Path, base: &Base) -> Result<()> {
+    let next = beside(path, ".cookies.new");
+    fs::write(&next, serde_json::to_vec(base)?)?;
+    fs::rename(&next, beside(path, COOKIES))?;
+    Ok(())
+}
+
 struct PcCookies {
     live: Arc<Live>,
     base: Base,
@@ -381,11 +394,7 @@ fn pc_cookies(path: &Path, far: Far) -> Result<PcCookies> {
     ensure!(far.edit, malakt_words::tell(VIEW_ONLY));
     let live = live(&far).context(Away)?;
     ensure!(live.link().open(), Away);
-    let base = match fs::read(beside(path, COOKIES)) {
-        Ok(text) => serde_json::from_slice(&text)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Base::default(),
-        Err(e) => return Err(e.into()),
-    };
+    let base = synced(path)?;
     let said = live.long(json!({"do": "cookies"}), LONG)?;
     let cookies = serde_json::from_value(said["cookies"].clone())?;
     let run = said["run"].as_u64().unwrap_or_default();
@@ -1198,6 +1207,26 @@ mod tests {
         }
         let refused = ask(json!({"op": "screen", "view": "list", "scope": "all"})).unwrap_err();
         assert_eq!(refused.to_string(), NEEDS_LOCK);
+    }
+
+    #[test]
+    fn the_synced_state_of_cookies_is_read_back_as_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pc-q7xk2mvp.sqlite3");
+        assert_eq!(synced(&path).unwrap(), Base::default());
+        assert!(!beside(&path, COOKIES).exists());
+        let cookie = Cookie {
+            name: "q7xk".into(),
+            value: "k3f9".into(),
+            domain: "q7xk2mvp.example".into(),
+            path: "/".into(),
+            ..Cookie::default()
+        };
+        let base = merge(&Base::default(), (&[cookie], 1), (&[], 2), 0).base;
+        keep_synced(&path, &base).unwrap();
+        let written = fs::read(beside(&path, COOKIES)).unwrap();
+        assert_eq!(synced(&path).unwrap(), base);
+        assert_eq!(fs::read(beside(&path, COOKIES)).unwrap(), written);
     }
 
     #[test]
