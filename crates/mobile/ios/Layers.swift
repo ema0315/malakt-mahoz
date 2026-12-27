@@ -157,6 +157,7 @@ struct Choice {
     @Published private(set) var stack: [Layer] = []
     @Published private(set) var notice: Notice?
     @Published private(set) var tip: Tip?
+    @Published private(set) var keyRows = 0
     private var clock: Task<Void, Never>?
     private var hint: Task<Void, Never>?
     @Published private var kept: Set<ObjectIdentifier> = []
@@ -269,6 +270,8 @@ struct Choice {
         if notice?.undo != nil { hush() }
     }
 
+    func keys(shown: Bool) { keyRows += shown ? 1 : -1 }
+
     func hush() {
         clock?.cancel()
         withAnimation(quint(0.12)) { notice = nil }
@@ -333,7 +336,7 @@ struct Host<Content: View>: View {
                 Show(layer: layer, layers: layers).opacity(veiled ? 0 : 1).allowsHitTesting(!veiled).accessibilityHidden(veiled)
             }
             if let tip = layers.tip { TipBubble(tip: tip).id(tip.id) }
-            if let notice = layers.notice { Toast(notice: notice, layers: layers).transition(rising) }
+            if let notice = layers.notice { Toast(notice: notice, layers: layers, above: layers.keyRows > 0 ? keyRow : 0).transition(rising) }
         }
         .environment(\.layers, layers)
     }
@@ -628,9 +631,12 @@ private struct TipBubble: View {
     }
 }
 
+private var keyRow: CGFloat { TOUCH + s(3) }
+
 private struct Toast: View {
     let notice: Notice
     let layers: Layers
+    let above: CGFloat
     @Environment(\.look) private var look
 
     var body: some View {
@@ -652,7 +658,7 @@ private struct Toast: View {
             .padding(.horizontal, s(3)).padding(.vertical, s(2))
             .background(Touch(tag: "toast") { _ in layers.hush() })
             .pane(tint: fill, inset: false)
-            .padding(s(4)).padding(.bottom, Dock.height)
+            .padding(s(4)).padding(.bottom, Dock.height + above)
         }
         .frame(maxWidth: .infinity)
     }

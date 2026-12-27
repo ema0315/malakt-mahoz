@@ -498,12 +498,18 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away before the thread") { !keyboard.exists }
         let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'said-bot'"))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         var row: XCUIElement?
         wait("an answer to hold") {
-            row = said.allElementsBoundByIndex.last { $0.isHittable }
+            let top = thing("会話の一覧").frame.maxY
+            let bottom = thing("message").frame.minY
+            let button = thing("to-bottom").frame
+            row = said.allElementsBoundByIndex.last { $0.frame.minY >= top && $0.frame.maxY <= bottom && !$0.frame.intersects(button) }
             return row != nil
         }
+        say("answer held at \(row?.frame ?? .zero)")
         row?.press(forDuration: 1.2)
+        say("menu after holding \(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menu:'")).allElementsBoundByIndex.map(\.identifier))")
         touch("menu:スレッド")
         wait("thread") { slidIn(thing("thread-close")) }
         pullRight()
