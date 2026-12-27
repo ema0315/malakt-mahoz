@@ -39,7 +39,7 @@ mod win {
     use std::path::{Path, PathBuf};
 
     use windows::core::{Interface, BSTR, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{HWND, PROPERTYKEY};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, PROPERTYKEY, WPARAM};
     use windows::Win32::Storage::EnhancedStorage::{
         PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand,
         PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource,
@@ -53,8 +53,12 @@ mod win {
         IPropertyStore, SHGetPropertyStoreForWindow,
     };
     use windows::Win32::UI::Shell::{
-        IShellLinkW, SHChangeNotify, ShellLink, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+        DefSubclassProc, IShellLinkW, RemoveWindowSubclass, SHChangeNotify, SetWindowSubclass,
+        ShellLink, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
     };
+    use windows::Win32::UI::WindowsAndMessaging::WM_DESTROY;
+
+    const CLEAR_ON_CLOSE: usize = 1;
 
     pub struct Relaunch {
         pub app_id: String,
@@ -100,7 +104,34 @@ mod win {
             &PKEY_AppUserModel_ID,
             relaunch.map(|r| r.app_id.as_str()),
         )?;
-        unsafe { store.Commit() }
+        unsafe { store.Commit()? };
+        if relaunch.is_some() {
+            unsafe { SetWindowSubclass(hwnd, Some(clear_on_close), CLEAR_ON_CLOSE, 0).ok()? };
+        }
+        Ok(())
+    }
+
+    unsafe extern "system" fn clear_on_close(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if message == WM_DESTROY {
+            if let Err(error) = set_window(hwnd.0 as isize, None) {
+                eprintln!(
+                    "{}",
+                    malakt_words::say!(
+                        "ウィンドウのアイコンを変えられませんでした: {error}",
+                        error
+                    )
+                );
+            }
+            let _ = unsafe { RemoveWindowSubclass(hwnd, Some(clear_on_close), id) };
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
 
     fn text(buffer: &[u16]) -> OsString {

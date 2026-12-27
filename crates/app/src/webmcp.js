@@ -2,7 +2,21 @@
   if (window.isSecureContext === false || window.__malaktWebMcp) return;
   const tools = new Map();
   const runs = new Map();
-  let count = 0;
+  let count = Math.floor(Math.random() * 1e12);
+  let pending = 0;
+  const waitFor = (promise) => {
+    pending += 1;
+    let open = true;
+    let timer;
+    const settle = () => {
+      if (!open) return;
+      open = false;
+      pending -= 1;
+      clearTimeout(timer);
+    };
+    timer = setTimeout(settle, 10000);
+    Promise.resolve(promise).then(settle, settle);
+  };
 
   const described = (tool) => {
     const natural = tool.naturalLanguageProperties || tool;
@@ -58,6 +72,7 @@
         if (native && native.clearContext) native.clearContext.call(native.self);
       },
       waitForToolsUntil(promise) {
+        waitFor(promise);
         if (native && native.waitForToolsUntil) native.waitForToolsUntil.call(native.self, promise);
       },
     };
@@ -90,6 +105,8 @@
   const fields = (form) => Array.from(form.elements).filter(
     (el) => el.name && !["submit", "button", "reset", "image", "hidden", "file", "password"].includes(el.type)
   );
+  const grouped = (form, el) =>
+    el.type === "checkbox" && fields(form).filter((o) => o.type === "checkbox" && o.name === el.name).length > 1;
   const formSchema = (form) => {
     const properties = {};
     const required = [];
@@ -99,7 +116,10 @@
       const label = el.getAttribute("toolparamdescription") ||
         (el.labels && el.labels[0] && el.labels[0].textContent.trim());
       if (label && !property.description) property.description = label;
-      if (el.type === "checkbox") property.type = "boolean";
+      if (grouped(form, el)) {
+        property.type = "array";
+        property.items = { type: "string", enum: ((property.items && property.items.enum) || []).concat(el.value) };
+      } else if (el.type === "checkbox") property.type = "boolean";
       if (el.type === "number" || el.type === "range") property.type = "number";
       if (el.type === "radio") property.enum = (property.enum || []).concat(el.value);
       if (el.tagName === "SELECT") property.enum = Array.from(el.options, (o) => o.value);
@@ -110,6 +130,15 @@
   };
 
   const answers = new WeakMap();
+  const responses = new WeakMap();
+  const respond = (form, response) => {
+    try {
+      responses.set(form, JSON.parse(JSON.stringify(response === undefined ? null : response)));
+    } catch (error) {
+      responses.set(form, { error: String((error && error.message) || error) });
+    }
+  };
+  window.addEventListener("reset", (event) => answers.delete(event.target), true);
   window.addEventListener("submit", (event) => {
     const answer = answers.get(event.target);
     if (!answer) return;
@@ -132,7 +161,8 @@
     for (const el of fields(form)) {
       if (!(el.name in input)) continue;
       const value = input[el.name];
-      if (el.type === "checkbox") el.checked = value === true || value === "true";
+      if (grouped(form, el)) el.checked = [].concat(value).map(String).includes(el.value);
+      else if (el.type === "checkbox") el.checked = value === true || value === "true";
       else if (el.type === "radio") el.checked = el.value === String(value);
       else el.value = String(value);
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -140,11 +170,16 @@
     }
   };
   const submit = (form, input) => {
+    responses.delete(form);
     fill(form, input);
     if (!form.hasAttribute("toolautosubmit")) {
       const button = form.querySelector("[type=submit], button:not([type])");
       if (button) button.focus();
-      return Promise.resolve("filled; the user has to submit the form");
+      answers.set(form, {
+        resolve: (result) => respond(form, result),
+        reject: (error) => respond(form, { error: String((error && error.message) || error) }),
+      });
+      return Promise.resolve("filled; the user has to submit the form, then read_browser shows the response of this tool");
     }
     return new Promise((resolve, reject) => {
       if (!form.checkValidity()) {
@@ -167,6 +202,7 @@
         description: form.getAttribute("tooldescription"),
         inputSchema: formSchema(form),
         annotations: null,
+        ...(responses.has(form) ? { response: responses.get(form) } : {}),
       });
     }
     return listed;
@@ -213,5 +249,5 @@
     return run;
   };
 
-  Object.defineProperty(window, "__malaktWebMcp", { value: Object.freeze({ list, start, poll }) });
+  Object.defineProperty(window, "__malaktWebMcp", { value: Object.freeze({ list, start, poll, ready: () => pending === 0 }) });
 })();
