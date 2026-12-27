@@ -218,6 +218,29 @@ fn the_wheel_is_sent_as_mouse_reports_to_a_program_that_asks() {
 }
 
 #[test]
+fn a_click_is_a_left_press_and_release_only_for_a_program_that_asks() {
+    let (t, out) = replica_of(20, 5, b"");
+    t.click((3, 1));
+    assert!(out.try_iter().next().is_none());
+    t.feed(Feed::Bytes(b"\x1b[?1000h\x1b[?1006h"));
+    t.click((3, 1));
+    let sent: Vec<Out> = out.try_iter().collect();
+    assert_eq!(
+        sent,
+        [
+            Out::Write {
+                bytes: b"\x1b[<0;4;2M".to_vec(),
+                typed: false
+            },
+            Out::Write {
+                bytes: b"\x1b[<0;4;2m".to_vec(),
+                typed: false
+            },
+        ]
+    );
+}
+
+#[test]
 fn the_wheel_moves_the_cursor_keys_in_a_full_screen_program() {
     let (t, out) = replica_of(20, 5, b"\x1b[?1049h\x1b[?1h");
     t.wheel(-2, (0, 0), &Key::default());

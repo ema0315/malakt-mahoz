@@ -161,6 +161,8 @@ struct Pointer {
         push("paste", ["text": text])
     }
 
+    func click(_ col: Int, _ row: Int) { push("click", ["col": col, "row": row]) }
+
     func scroll(_ line: Int) { push("scroll", ["line": line < 0 ? nil : line]) }
 
     func fit() { if let grid { push("fit", ["cols": grid.cols, "rows": grid.rows]) } }
@@ -428,6 +430,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var asked = bottomLine
     private var gone = 0
     private var last = CGPoint.zero
+    private var tappedAt = 0.0
     private var inks: [Int: CGColor] = [:]
     var menu: (CGRect) -> Void = { _ in }
     var offer: (CGRect) -> Void = { _ in }
@@ -489,7 +492,19 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UILongPressGestureRecognizer) }
 
-    @objc private func tapped() { _ = typing.becomeFirstResponder() }
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        let now = CACurrentMediaTime()
+        if now - tappedAt > 0.35 { click(gesture.location(in: self)) }
+        tappedAt = now
+        _ = typing.becomeFirstResponder()
+    }
+
+    func click(_ at: CGPoint) {
+        let col = Int(floor((at.x + page.contentOffset.x - pad) / cell))
+        let row = Int(floor((at.y + page.contentOffset.y - pad / 2) / high)) - sheet.history
+        guard (0..<sheet.cols).contains(col), (0..<sheet.rows).contains(row) else { return }
+        pane.click(col, row)
+    }
 
     @objc private func doubled(_ gesture: UITapGestureRecognizer) { offer(CGRect(origin: gesture.location(in: nil), size: .zero)) }
 

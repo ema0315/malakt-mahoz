@@ -178,6 +178,8 @@ abstract class GridPane : Pane() {
         push("paste", "text" to text)
     }
 
+    fun click(col: Int, row: Int) = push("click", "col" to col, "row" to row)
+
     fun scroll(line: Int) = push("scroll", "line" to line.takeIf { it >= 0 })
 
     fun fit() {
@@ -317,6 +319,7 @@ private class GridView(context: Context, private val pane: GridPane, private val
     private var gone = 0
     private var drift = 0f
     private var across = false
+    private var stopping = false
     private var composing = ""
     private val scroller = OverScroller(context)
     private val ink = INK.toArgb()
@@ -330,11 +333,13 @@ private class GridView(context: Context, private val pane: GridPane, private val
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean {
+            stopping = !scroller.isFinished
             scroller.forceFinished(true)
             return true
         }
 
         override fun onSingleTapUp(event: MotionEvent): Boolean {
+            if (!stopping) click(event.x, event.y)
             type()
             return true
         }
@@ -364,6 +369,12 @@ private class GridView(context: Context, private val pane: GridPane, private val
             return true
         }
     })
+
+    private fun click(x: Float, y: Float) {
+        val col = floor((x + left - pad) / cell).toInt()
+        val row = floor((y + top - pad / 2) / high).toInt() - sheet.history
+        if (col in 0 until sheet.cols && row in 0 until sheet.rows) pane.click(col, row)
+    }
 
     private fun spot(event: MotionEvent): Rect {
         val at = IntArray(2)

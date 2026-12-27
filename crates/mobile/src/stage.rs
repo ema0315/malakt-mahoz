@@ -40,6 +40,7 @@ struct Tab {
     lost: usize,
     typed: String,
     exited: bool,
+    mouse: bool,
 }
 
 impl Tab {
@@ -564,6 +565,7 @@ impl Room {
                 tab.put((1..=most.parse().unwrap_or(1)).map(|n: u32| n.to_string()))
             }
             _ if line == "exit" => tab.exited = true,
+            _ if line == "mouse" => tab.mouse = true,
             _ if line.is_empty() => {}
             _ => tab.put([format!("> {line}")]),
         }
@@ -711,6 +713,7 @@ impl Room {
                 lost: 0,
                 typed: String::new(),
                 exited: false,
+                mouse: false,
             };
             self.tabs.insert(self.next, tab);
             self.announce();
@@ -740,6 +743,13 @@ impl Room {
                         "fit" => (view.cols, view.rows) = (count("cols"), count("rows")),
                         _ => view.top = ask["line"].as_u64().map(|line| line as usize),
                     }
+                }
+            }
+            "click" => {
+                if let Some(tab) = self.tabs.get_mut(&id).filter(|tab| tab.mouse) {
+                    let (col, row) = (count("col"), count("row"));
+                    tab.put([format!("click {col} {row}")]);
+                    self.announce();
                 }
             }
             "type" | "paste" => {

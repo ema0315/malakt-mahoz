@@ -4006,6 +4006,17 @@ open class NativeTest : Screens() {
         until { !shown("menu:貼り付け") }
     }
 
+    @Test fun aTapOnATerminalOfThePcClicksInAProgramThatTakesTheMouse() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread {
+            pane.type("mouse")
+            pane.press("enter")
+        }
+        until { "$ mouse" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click(topLeft + Offset(width / 2f, 1f)) }
+        until { pane.sheet.text().lines().any { it.startsWith("click ") && it.endsWith(" 0") } }
+    }
+
     private fun terminalOfPc(): Far {
         knowPc()
         on { window.go(Place("terminal")) }

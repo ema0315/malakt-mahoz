@@ -1295,6 +1295,10 @@ impl Remote {
                     .collect();
                 term::phone::press_all(&terminal, &keys)?;
             }
+            "click" => {
+                let cell = |key: &str| ask[key].as_u64().unwrap_or_default().min(500) as usize;
+                terminal.click((cell("col"), cell("row")));
+            }
             "scroll" => {
                 if let Some(screen) = self.screens.get(&at) {
                     screen.scroll_to(ask["line"].as_u64().map(|line| line as usize));
