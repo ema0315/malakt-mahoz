@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::talk::Decision;
 use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
@@ -1425,16 +1426,17 @@ impl App {
             return;
         };
         if let State::Asking(_) = chat.state {
-            let allow = match key.code {
-                KeyCode::Char('y') => true,
-                KeyCode::Char('n') | KeyCode::Esc => false,
+            let answer = match key.code {
+                KeyCode::Char('y') => Decision::Allow,
+                KeyCode::Char('a') => Decision::Always,
+                KeyCode::Char('n') | KeyCode::Esc => Decision::Deny,
                 _ => return,
             };
             chat.state = State::Thinking;
-            if let (Some(answer), Some(desk)) = (chat.app_answer(allow), &mut self.desk) {
+            if let (Some(answer), Some(desk)) = (chat.app_answer(answer), &mut self.desk) {
                 desk.ask(answer);
             }
-            if let Err(error) = self.minds.decide(id, chat, allow) {
+            if let Err(error) = self.minds.decide(id, chat, answer) {
                 self.notice = Some(error);
             }
             return;

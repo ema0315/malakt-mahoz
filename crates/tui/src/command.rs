@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::Duration;
 
+use malakt_ai::talk::Decision;
 use malakt_core::act::{self, Act};
 use malakt_core::{home, lock, new_id, view, Scope, Status, Store, Task, TaskFilter};
 use malakt_words::say;
@@ -154,7 +155,7 @@ fn ask_here(db: &Path, store: &mut Store, bot: &str, message: &str) -> Result<St
         minds.hear(&id, &mut chat, |chat| chat.save(store, db))?;
         if let State::Asking(question) = &chat.state {
             refused(question);
-            minds.decide(&id, &mut chat, false)?;
+            minds.decide(&id, &mut chat, Decision::Deny)?;
             chat.state = State::Thinking;
         }
     }
