@@ -674,7 +674,7 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
@@ -4317,6 +4317,21 @@ private let turnLimit = 120
         await wait("last line above the keyboard") { rows(pane).contains("90") && clear() }
         dismissKeyboard()
         await wait("whole screen after the keyboard") { Footing.shared.lift == 0 && abs(low(grid) - whole) < 1 }
+    }
+
+    private func pcPasteOffered() async throws {
+        let (pane, _, grid) = try await writtenPane()
+        let doubles = grid.subviews.flatMap { $0.gestureRecognizers ?? [] }.compactMap { $0 as? UITapGestureRecognizer }.filter { $0.numberOfTapsRequired == 2 }
+        check(doubles.count == 1, "double tap of the screen")
+        UIPasteboard.general.string = "q7xk2mvp"
+        let spot = CGRect(origin: grid.convert(CGPoint(x: grid.bounds.midX, y: grid.bounds.midY), to: nil), size: .zero)
+        grid.offer(spot)
+        await tap("menu:貼り付け")
+        await wait("pasted words") { rows(pane) == ["$ q7xk2mvp"] }
+        grid.offer(spot)
+        await seek("menu:貼り付け")
+        pane.press("enter")
+        await wait("menu put away by a key") { !shows("menu:貼り付け") }
     }
 
     private func scrolledPane() async throws -> (pane: Far, picture: () -> Data) {
