@@ -4057,6 +4057,19 @@ open class NativeTest : Screens() {
         tap("key:ctrl")
         ui.runOnUiThread { pane.type("c") }
         until { pane.sheet.back == 0 && "$ ^C" in pane.sheet.text().lines() }
+        assertTrue(pane.ctrl)
+        ui.runOnUiThread {
+            val typing = checkNotNull(screenOfPc().onCreateInputConnection(EditorInfo()))
+            typing.setComposingText("ｑ", 1)
+            typing.setComposingText("あ", 1)
+        }
+        tap("key:tab")
+        until { "$ [ctrl+q][ctrl+a][ctrl+tab]" in pane.sheet.text().lines() }
+        tap("key:break")
+        assertTrue(pane.ctrl)
+        tap("key:ctrl")
+        ui.runOnUiThread { pane.type("c") }
+        until { pane.sheet.text().lines().last() == "$ c" }
         assertFalse(pane.ctrl)
     }
 

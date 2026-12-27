@@ -136,14 +136,23 @@ struct Pointer {
     func type(_ text: String) {
         guard !text.isEmpty else { return }
         bottom()
-        if ctrl, text.unicodeScalars.count == 1, let one = text.unicodeScalars.first, (32...126).contains(one.value) { return press(text == " " ? "space" : text.lowercased()) }
+        if ctrl, let keys = Self.keys(text) {
+            for key in keys { press(key) }
+            return
+        }
         push("type", ["text": text])
     }
 
     func press(_ key: String) {
         bottom()
-        push("press", ["keys": [ctrl ? "ctrl+\(key)" : key]])
-        ctrl = false
+        push("press", ["keys": [ctrl && !key.contains("ctrl+") ? "ctrl+\(key)" : key]])
+    }
+
+    static func keys(_ text: String) -> [String]? {
+        let vowels: [UInt32: UInt32] = [0x3042: 97, 0x3044: 105, 0x3046: 117, 0x3048: 101, 0x304A: 111, 0x3000: 32]
+        let codes = text.unicodeScalars.map { (0xFF01...0xFF5E).contains($0.value) ? $0.value - 0xFEE0 : vowels[$0.value] ?? $0.value }
+        guard codes.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        return codes.map { $0 == 32 ? "space" : String(Character(UnicodeScalar(UInt8($0)))).lowercased() }
     }
 
     func paste(_ text: String) {
@@ -303,7 +312,11 @@ final class PcTyping: UITextView, UITextViewDelegate {
     var composing: Bool { markedTextRange != nil }
 
     private func flush() {
-        guard !composing, let said = text, !said.isEmpty else { return }
+        guard let said = text, !said.isEmpty else { return }
+        if composing {
+            guard pane?.ctrl == true, GridPane.keys(said) != nil else { return }
+            super.unmarkText()
+        }
         text = ""
         moved()
         pane?.type(said)
@@ -852,10 +865,7 @@ private struct FarKeys: View {
             cap("down", tr("下"), "arrow-down") { pane.press("down") }
             cap("left", tr("左"), "arrow-left") { pane.press("left") }
             cap("right", tr("右"), "arrow-right") { pane.press("right") }
-            cap("break", "^C") {
-                pane.ctrl = false
-                pane.press("ctrl+c")
-            }
+            cap("break", "^C") { pane.press("ctrl+c") }
             cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
         }
         .padding(s(1.5))

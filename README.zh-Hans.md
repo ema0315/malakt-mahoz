@@ -9,15 +9,15 @@ AI 时代的任务管理工具
 
 [日本語](README.md) | [한국어](README.ko.md) | 简体中文 | [繁體中文](README.zh-Hant.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/list-dark.webp"><img alt="任务列表" src="docs/images/list-light.webp"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/list-dark.webp"><img alt="任务列表" src="docs/images/zh-hans/list-light.webp"></picture>
 <sub>任务列表</sub>
 
 <table>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp"><img alt="首页" src="docs/images/home-light.webp"></picture><br><sub>首页</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/detail-dark.webp"><img alt="任务详情" src="docs/images/detail-light.webp"></picture><br><sub>任务详情</sub></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/date-dark.webp"><img alt="开始日期与期限的输入" src="docs/images/date-light.webp"></picture><br><sub>开始日期与期限的输入</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/panes-dark.webp"><img alt="窗格" src="docs/images/panes-light.webp"></picture><br><sub>窗格</sub></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/stats-dark.webp"><img alt="统计" src="docs/images/stats-light.webp"></picture><br><sub>统计</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-dark.webp"><img alt="AI bot 与终端" src="docs/images/ai-light.webp"></picture><br><sub>AI bot 与终端</sub></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img alt="应用内浏览器的下载" src="docs/images/browser-light.webp"></picture><br><sub>应用内浏览器的下载</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img alt="设置" src="docs/images/settings-light.webp"></picture><br><sub>设置</sub></td></tr>
-<tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/pomodoro-dark.webp"><img alt="番茄钟（独立窗口）" src="docs/images/pomodoro-light.webp" width="320"></picture><br><sub>番茄钟（独立窗口）</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/home-dark.webp"><img alt="首页" src="docs/images/zh-hans/home-light.webp"></picture><br><sub>首页</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/detail-dark.webp"><img alt="任务详情" src="docs/images/zh-hans/detail-light.webp"></picture><br><sub>任务详情</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/date-dark.webp"><img alt="开始日期与期限的输入" src="docs/images/zh-hans/date-light.webp"></picture><br><sub>开始日期与期限的输入</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/panes-dark.webp"><img alt="窗格" src="docs/images/zh-hans/panes-light.webp"></picture><br><sub>窗格</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/stats-dark.webp"><img alt="统计" src="docs/images/zh-hans/stats-light.webp"></picture><br><sub>统计</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/ai-dark.webp"><img alt="AI bot 与终端" src="docs/images/zh-hans/ai-light.webp"></picture><br><sub>AI bot 与终端</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/browser-dark.webp"><img alt="应用内浏览器的下载" src="docs/images/zh-hans/browser-light.webp"></picture><br><sub>应用内浏览器的下载</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/settings-dark.webp"><img alt="设置" src="docs/images/zh-hans/settings-light.webp"></picture><br><sub>设置</sub></td></tr>
+<tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hans/pomodoro-dark.webp"><img alt="番茄钟（独立窗口）" src="docs/images/zh-hans/pomodoro-light.webp" width="320"></picture><br><sub>番茄钟（独立窗口）</sub></td></tr>
 </table>
 
 ## 功能

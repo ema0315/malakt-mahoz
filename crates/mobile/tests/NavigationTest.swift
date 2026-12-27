@@ -674,7 +674,7 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
@@ -4294,6 +4294,31 @@ private let turnLimit = 120
         await capture("pc-terminal")
     }
 
+    private func pcAboveKeyboard() async throws {
+        check(Footing.lifted(0, floor: 840, top: 800) == 0 && Footing.lifted(0, floor: 841, top: 800) == 41, "screen left alone unless the keyboard covers it")
+        check(Footing.lifted(300, floor: 540, top: 500) == 340 && Footing.lifted(300, floor: 200, top: 500) == 0, "lift that follows the keyboard")
+        guard let stage = window.rootViewController as? Stage else { throw Failure("stage") }
+        let (pane, typing, grid) = try await writtenPane()
+        let low = { (view: UIView) in view.convert(view.bounds, to: self.window).maxY }
+        let clear = { Footing.shared.top.map { low(grid) <= $0 && low(typing) <= $0 } ?? false }
+        await wait("line being typed above the keyboard") { clear() }
+        await pause(0.5)
+        check(Footing.shared.lift == 0, "no second lift over the keyboard")
+        dismissKeyboard()
+        await wait("keyboard away") { Footing.shared.top == nil }
+        await settle(1)
+        let whole = low(grid)
+        let regions = stage.safeAreaRegions
+        stage.safeAreaRegions = .container
+        defer { stage.safeAreaRegions = regions }
+        _ = typing.becomeFirstResponder()
+        await wait("line being typed above a keyboard the screen missed") { Footing.shared.lift > 0 && clear() }
+        pane.type("seq 90\n")
+        await wait("last line above the keyboard") { rows(pane).contains("90") && clear() }
+        dismissKeyboard()
+        await wait("whole screen after the keyboard") { Footing.shared.lift == 0 && abs(low(grid) - whole) < 1 }
+    }
+
     private func pcPasteOffered() async throws {
         let (pane, _, grid) = try await writtenPane()
         let doubles = grid.subviews.flatMap { $0.gestureRecognizers ?? [] }.compactMap { $0 as? UITapGestureRecognizer }.filter { $0.numberOfTapsRequired == 2 }
@@ -4350,7 +4375,18 @@ private let turnLimit = 120
         let (pane, _) = try await scrolledPane()
         await tap("key:ctrl")
         pane.type("c")
-        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && !pane.ctrl }
+        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && pane.ctrl }
+        guard let typing = field("pc-input") as? PcTyping else { throw Failure("screen of the PC") }
+        typing.setMarkedText("ｑ", selectedRange: NSRange(location: 1, length: 0))
+        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text.isEmpty }
+        typing.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+        await tap("key:tab")
+        await wait("keys while Ctrl is held") { rows(pane).contains("$ [ctrl+q][ctrl+a][ctrl+tab]") }
+        await tap("key:break")
+        check(pane.ctrl, "Ctrl held after ^C")
+        await tap("key:ctrl")
+        pane.type("c")
+        await wait("letter after Ctrl is let go") { rows(pane).last == "$ c" && !pane.ctrl }
     }
 
     private func pcRestarted() async throws {

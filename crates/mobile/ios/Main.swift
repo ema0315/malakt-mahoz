@@ -63,6 +63,7 @@ final class WorkScreen: UIWindow {
         super.sendEvent(event)
         if event.type == .presses || event.allTouches?.contains(where: { $0.phase == .began }) == true { m?.resetTimer() }
         Keyboard.touch()
+        Footing.shared.touch(event)
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -81,7 +82,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = WorkScreen(windowScene: scene)
         window.m = m
-        window.rootViewController = Stage(rootView: App(m: m))
+        let stage = Stage(rootView: App(m: m))
+        Footing.shared.stage = stage
+        window.rootViewController = stage
         self.window = window
         m.stage = window
         window.makeKeyAndVisible()
