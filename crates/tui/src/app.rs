@@ -2483,6 +2483,12 @@ impl App {
         match page.key(&mut self.store, key, edit) {
             Ok(manage::Step::Leave) => return true,
             Ok(manage::Step::Stay) => self.note(Ok(())),
+            Ok(manage::Step::Ran) => {
+                self.note(Ok(()));
+                if !self.app_open {
+                    self.notice = Some(say!("アプリを開くと始まります").into());
+                }
+            }
             Err(error) => self.note(Err(error)),
         }
         false
