@@ -50,3 +50,5 @@ IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/i
 APK は `crates/mobile/android/build.sh release` でビルドし、`scripts/apk.sh` で署名します。鍵は GitHub Actions のシークレットから読みます。`ANDROID_KEY` は PKCS12 を base64 にした値、`ANDROID_KEY_PASSWORD` はそのパスワードです。鍵が変わると、入れてあるアプリを上書き更新できません。シークレットがないときと APK を作れなかったときは、ログにエラーを出して APK なしで公開します。
 
 Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きます。
+
+動作を保証する OS は README に書きます。自動アップデートとインストールを止める下限は `packaging/minimum-os` で、アプリが起動できるバージョンを書きます。

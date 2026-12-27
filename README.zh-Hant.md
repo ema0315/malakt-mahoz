@@ -78,6 +78,16 @@ irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
 | MCP 伺服器 | 外部代理讀寫任務，支援按存取金鑰設定權限、免金鑰條件和 HTTP 連接埠 |
 | 外掛 | WASM 外掛新增右鍵命令，批准權限後啟用 |
 
+## 保證執行的系統
+
+保證執行的版本如下。更早的版本也可能執行。
+
+| OS | 版本 |
+| --- | --- |
+| macOS | 27.3.1 及以上 |
+| Windows | Windows 11 26H2 及以上 |
+| Linux | Ubuntu 26.04 LTS 及以上 |
+
 ## 啟動與建置
 
 使用 [mise](https://mise.jdx.dev/)。
