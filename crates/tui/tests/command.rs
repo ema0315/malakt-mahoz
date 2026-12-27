@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use malakt_core::Store;
+use malakt_core::{door, home, Store};
 use serde_json::{json, Value};
 
 fn malakt(db: &Path, args: &[&str], input: &str) -> String {
@@ -72,6 +72,59 @@ fn print_sends_the_words_and_the_pipe_and_prints_the_reply() {
         .unwrap()
         .unwrap()
         .contains("x6r82k"));
+}
+
+fn asked_through_the_app(last: Value) -> (std::process::Output, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("q7.sqlite3");
+    Store::open(&db).unwrap();
+    drop(home::while_app_closed(&db).unwrap());
+    let app = std::fs::File::open(home::running_file(&db)).unwrap();
+    app.lock().unwrap();
+    let listener = door::open(&door::of_app(&db), "w5t2", 0).unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+        let mut next = |what: &str| asks.find(|ask| ask["do"] == what).unwrap();
+        let chat = next("say")["chat"].clone();
+        let asking = json!({"event": "chat", "chat": chat, "running": true,
+            "text": "", "asks": {"id": 3, "text": "k3v8"}});
+        door::say(&mut stream, &asking).unwrap();
+        let decided = next("decide");
+        let mut told = last;
+        told["event"] = json!("chat");
+        told["chat"] = chat;
+        told["running"] = json!(false);
+        door::say(&mut stream, &told).unwrap();
+        (decided, stream)
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_malakt"))
+        .args(["-p", "x6r82k"])
+        .env("MALAKT_MAHOZ_DB", &db)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let (decided, _stream) = served.join().unwrap();
+    (out, decided)
+}
+
+#[test]
+fn print_through_the_running_app_denies_what_needs_permission() {
+    let (out, decided) = asked_through_the_app(json!({"text": "w4n9zt"}));
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "w4n9zt\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("k3v8"));
+    assert_eq!(decided["ask"], 3);
+    assert_eq!(decided["answer"], "deny");
+}
+
+#[test]
+fn print_through_the_running_app_fails_when_the_reply_ended_in_an_error() {
+    let last = json!({"text": "w4n9zt", "failed": "m9z4q"});
+    let (out, _) = asked_through_the_app(last);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("m9z4q"));
 }
 
 #[test]

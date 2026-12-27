@@ -201,6 +201,9 @@ fn ask_app(db: &Path, bot: &str, message: &str) -> Result<String, String> {
 }
 
 fn answered(told: &Value) -> Result<String, String> {
+    if let Some(why) = told["failed"].as_str() {
+        return Err(why.to_owned());
+    }
     let answer = told["text"].as_str().unwrap_or_default();
     if !answer.is_empty() {
         return Ok(answer.to_owned());
@@ -266,5 +269,7 @@ mod tests {
         let told = json!({"text": "", "rows": [{"kind": "note", "text": "w5t2"}]});
         assert_eq!(answered(&told), Err("w5t2".into()));
         assert_eq!(answered(&json!({"text": "k5"})), Ok("k5".into()));
+        let told = json!({"text": "k5", "failed": "m9z4q"});
+        assert_eq!(answered(&told), Err("m9z4q".into()));
     }
 }

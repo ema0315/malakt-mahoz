@@ -194,11 +194,20 @@ impl Talking {
             Item::Assistant(text) => Some(text.to_string()),
             _ => None,
         });
+        let ended = items
+            .iter()
+            .rev()
+            .find(|item| matches!(item, Item::Error(_) | Item::Assistant(_)));
+        let failed = match ended {
+            Some(Item::Error(why)) => Some(why.to_string()),
+            _ => None,
+        };
         json!({
             "event": "chat", "chat": self.chat, "running": seen.running(),
             "steps": items.iter().filter_map(step).collect::<Vec<_>>(),
             "asks": asks, "text": seen.streaming.cloned().or(spoken).unwrap_or_default(),
             "rows": rows,
+            "failed": failed,
             "reacted": self.from.checked_sub(1).map(|at| seen.bot_reactions(at)),
         })
     }
