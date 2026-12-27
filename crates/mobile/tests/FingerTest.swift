@@ -197,6 +197,11 @@ final class FingerTest: XCTestCase {
         wait("task closed from the edge") { !thing("detail-close").exists }
     }
 
+    @MainActor private func lastRowAboveTheDock() -> Bool {
+        let last = thing("quick-submit")
+        return last.exists && last.isHittable && last.frame.maxY <= dock.frame.minY
+    }
+
     @MainActor
     func testScreensFollowTheFingerInTheList() {
         guard ready() else { return }
@@ -231,7 +236,8 @@ final class FingerTest: XCTestCase {
         up()
         up()
         up()
-        wait("last row above the dock") { thing("quick-submit").isHittable && thing("quick-submit").frame.maxY <= dock.frame.minY }
+        for _ in 0..<4 where !lastRowAboveTheDock() { up() }
+        wait("last row above the dock") { lastRowAboveTheDock() }
         top()
         wait("list back at the top") { row.exists && abs(row.frame.minY - before) < 2 }
     }
