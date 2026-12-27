@@ -62,6 +62,13 @@ impl Mock {
     fn sent(&self) -> Vec<String> {
         self.with(|world| world.sent.iter().map(Value::to_string).collect())
     }
+
+    fn until_a_tool_runs(&self) {
+        let within = Duration::from_secs(2);
+        let idle = |world: &mut World| world.ran.is_empty();
+        let woken = self.0 .1.wait_timeout_while(open(&self.0 .0), within, idle);
+        assert!(!woken.unwrap().1.timed_out());
+    }
 }
 
 fn endpoint() -> Endpoint {
@@ -483,7 +490,7 @@ fn a_follow_up_is_read_while_a_command_still_runs_and_the_result_follows() {
     mock.answers(FIRST, reply("", &[(tools::RUN_SHELL, command)]));
     mock.answers(SECOND, reply(REPLY, &[]));
     mock.answers("w5t2hx8b", reply(THIRD, &[]));
-    until(&rooms, |_| mock.with(|world| !world.ran.is_empty()));
+    mock.until_a_tool_runs();
     say(&rooms, SECOND);
     until(&rooms, |state| {
         texts(state).iter().any(|row| *row == ("bot", REPLY))
