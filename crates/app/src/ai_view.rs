@@ -5607,7 +5607,9 @@ impl AiPane {
             profile: agent_profile.clone(),
         });
         let talk = self.session.downgrade();
-        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, agent, talk, cx) {
+        if let Some(usage) =
+            crate::usage::pill(provider, &model, &usage_key, context, agent, talk, cx)
+        {
             pills.push(usage);
         }
         pills
