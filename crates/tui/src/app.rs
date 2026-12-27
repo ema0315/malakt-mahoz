@@ -123,6 +123,8 @@ pub enum Typing {
     Start(String),
     Description(String),
     Subtask(String),
+    Reply { task: String, root: String },
+    Edit(String),
     Choose(Picking),
     Filter(Filtering),
 }
@@ -369,6 +371,7 @@ pub struct TaskList {
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
     pub related: Related,
+    pub comment: Option<String>,
 }
 
 pub enum Pane {
@@ -458,6 +461,7 @@ pub struct App {
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
     added: HashMap<u64, (String, String)>,
+    edited: HashMap<u64, usize>,
     choosing: HashSet<u64>,
     reacting: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
@@ -539,6 +543,7 @@ impl App {
             desk: None,
             sent: HashMap::new(),
             added: HashMap::new(),
+            edited: HashMap::new(),
             choosing: HashSet::new(),
             reacting: HashSet::new(),
             keyed: None,
@@ -1437,14 +1442,21 @@ impl App {
                 if id.is_some_and(|id| self.choosing.remove(&id)) {
                     self.notice = told["error"].as_str().map(str::to_owned);
                 }
+                let edited = id.and_then(|id| self.edited.remove(&id));
                 let added = id.and_then(|id| self.added.remove(&id));
                 if let (Some((id, text)), Some(why)) = (added, told["error"].as_str()) {
                     self.put_back(&id, &text);
+                    if let Some(at) = edited {
+                        self.reopen(&id, at);
+                    }
                     self.notice = Some(why.to_owned());
                 }
                 let sent = id.and_then(|id| self.sent.remove(&id));
                 if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
                     self.give_back(&id, &text);
+                    if let Some(at) = edited {
+                        self.reopen(&id, at);
+                    }
                     self.notice = Some(why.to_owned());
                 }
             }
@@ -2005,7 +2017,47 @@ impl App {
         }
         let mut left_by_us = false;
         match key.code {
+            KeyCode::Esc if list.chosen_comment().is_some() => list.comment = None,
             KeyCode::Esc => list.open = None,
+            KeyCode::Char('J') => list.step_comment(false),
+            KeyCode::Char('K') => list.step_comment(true),
+            KeyCode::Char('E') => {
+                if let Some(comment) = list.chosen_comment() {
+                    let (id, body) = (comment.id.clone(), comment.body.clone());
+                    list.editor = Editor::with(&body);
+                    list.typing = Typing::Edit(id);
+                }
+            }
+            KeyCode::Char('R') => {
+                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+                    let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
+                    let task = comment.task_id.clone();
+                    list.editor.take();
+                    list.typing = Typing::Reply { task, root };
+                }
+            }
+            KeyCode::Char('V') => {
+                let chosen = list.chosen_comment().filter(|c| c.is_thread_root());
+                if let Some(comment) = chosen {
+                    let act = Act::ResolveComment {
+                        id: comment.id.clone(),
+                        on: comment.resolved_at.is_none(),
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
+            KeyCode::Char('P') => {
+                let chosen = list.chosen_comment().filter(|c| !c.is_completion_report());
+                if let Some(comment) = chosen {
+                    let act = Act::PinComment {
+                        id: comment.id.clone(),
+                        on: !comment.pinned,
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
             KeyCode::Up | KeyCode::Char('k') => list.step(true),
             KeyCode::Down | KeyCode::Char('j') => list.step(false),
@@ -2262,6 +2314,25 @@ impl App {
                 };
                 self.change_task(act).map(|_| ())
             }
+            Typing::Reply { task, root } => {
+                let act = Act::Comment {
+                    id: task.clone(),
+                    body: text.clone(),
+                    review: false,
+                    reply: Some(root.clone()),
+                    status: None,
+                    quote: None,
+                    anchor: None,
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Edit(id) => {
+                let act = Act::EditComment {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
             Typing::Subtask(id) => {
                 let act = Act::Subtask {
                     id: id.clone(),
@@ -2340,6 +2411,7 @@ impl App {
             }
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::Esc if editor.editing.is_some() => *editor = Editor::default(),
             KeyCode::Esc if chat.state == State::Thinking => {
                 if let (Some(stop), Some(desk)) = (chat.app_stop(), &mut self.desk) {
                     desk.ask(stop);
@@ -2351,8 +2423,15 @@ impl App {
             {
                 *back = 0;
             }
+            KeyCode::Up if editor.is_empty() && editor.editing.is_none() => {
+                if let Some((at, text)) = chat.editable() {
+                    *editor = Editor::with(&text);
+                    editor.editing = Some((id.clone(), at));
+                    *back = 0;
+                }
+            }
             KeyCode::Char('s') if ctrl => self.send_now(id, editor, back),
-            KeyCode::Enter if ctrl => self.send_now(id, editor, back),
+            KeyCode::Enter if ctrl && editor.editing.is_none() => self.send_now(id, editor, back),
             KeyCode::Char('x') if ctrl => {
                 if let Some(&(_, said)) = chat.queued.last() {
                     self.waiting(id, said, WaitingAct::Cancel);
@@ -2368,8 +2447,14 @@ impl App {
                 }
                 chat.picked = None;
                 *back = 0;
+                let editing = editor.editing.take();
                 let text = editor.take();
-                if let Some(text) = self.send(id, text) {
+                if let Some((_, at)) = editing.filter(|(chat, _)| chat == id) {
+                    if let Some(text) = self.rewrite(id, at, text) {
+                        *editor = Editor::with(&text);
+                        editor.editing = Some((id.clone(), at));
+                    }
+                } else if let Some(text) = self.send(id, text) {
                     *editor = Editor::with(&text);
                 }
             }
@@ -2377,7 +2462,62 @@ impl App {
         }
     }
 
+    fn rewrite(&mut self, id: &str, at: usize, text: String) -> Option<String> {
+        let chat = self.chats.get_mut(id)?;
+        let closed = match home::while_app_closed(&self.db) {
+            Ok(closed) => closed,
+            Err(error) => {
+                self.notice = Some(say!("送信できませんでした。{error}", error));
+                return Some(text);
+            }
+        };
+        self.app_open = closed.is_none();
+        if self.app_open && !chat.waiting {
+            let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text, "edit": at});
+            if chat.in_app() {
+                let asked = self.ask_app(ask);
+                self.added.insert(asked, (id.to_owned(), text));
+                self.edited.insert(asked, at);
+                return None;
+            }
+            if !chat.busy() {
+                chat.edit_in_app(at, &text);
+                let asked = self.ask_app(ask);
+                self.sent.insert(asked, (id.to_owned(), text));
+                self.edited.insert(asked, at);
+                return None;
+            }
+        }
+        if !chat.busy() {
+            chat.writing.clear();
+            if let Err(error) = chat.reread(&self.store) {
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
+                return Some(text);
+            }
+        }
+        chat.own_ai(&self.store);
+        if let Err(error) = self.minds.edit(id, chat, at, &text) {
+            self.notice = Some(say!("送信できませんでした。{error}", error));
+            return Some(text);
+        }
+        None
+    }
+
+    fn reopen(&mut self, id: &str, at: usize) {
+        for pane in self.panes.values_mut() {
+            if let Pane::Bot { chat, editor, .. } = pane {
+                if chat == id {
+                    editor.editing = Some((id.to_owned(), at));
+                    return;
+                }
+            }
+        }
+    }
+
     fn send_now(&mut self, id: &str, editor: &mut Editor, back: &mut usize) {
+        if editor.editing.is_some() {
+            return;
+        }
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
@@ -3081,7 +3221,30 @@ impl TaskList {
             editor: Editor::default(),
             open: None,
             related: Related::default(),
+            comment: None,
         }
+    }
+
+    pub fn chosen_comment(&self) -> Option<&Comment> {
+        let (_, comments) = self.open.as_ref()?;
+        let chosen = self.comment.as_deref()?;
+        comments.iter().find(|comment| comment.id == chosen)
+    }
+
+    fn step_comment(&mut self, up: bool) {
+        let Some((_, comments)) = &self.open else {
+            return;
+        };
+        let at = comments
+            .iter()
+            .position(|comment| Some(&comment.id) == self.comment.as_ref());
+        let next = match (at, up) {
+            (Some(at), true) => at.saturating_sub(1),
+            (Some(at), false) => (at + 1).min(comments.len().saturating_sub(1)),
+            (None, true) => comments.len().saturating_sub(1),
+            (None, false) => 0,
+        };
+        self.comment = comments.get(next).map(|comment| comment.id.clone());
     }
 
     pub fn at(&self) -> usize {
@@ -3718,6 +3881,36 @@ mod tests {
         assert!(app.store.task(&id).is_err());
         press(&mut app, KeyCode::Char('u'));
         assert!(app.store.task(&id).is_ok());
+    }
+
+    #[test]
+    fn a_chosen_comment_is_edited_pinned_answered_and_resolved() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let new = malakt_core::NewComment {
+            body: "q7xk2m".into(),
+            review: true,
+            ..Default::default()
+        };
+        let root = app.store.add_comment_with(&id, None, &new).unwrap().id;
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        for code in ['J', 'E'] {
+            press(&mut app, KeyCode::Char(code));
+        }
+        typed(&mut app, "h3");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('P'));
+        press(&mut app, KeyCode::Char('R'));
+        typed(&mut app, "t4hz9w");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('V'));
+        let comments = app.store.comments(&id).unwrap();
+        let first = comments.iter().find(|c| c.id == root).unwrap();
+        assert_eq!(first.body, "q7xk2mh3");
+        assert!(first.pinned && first.resolved_at.is_some());
+        let reply = comments.iter().find(|c| c.id != root).unwrap();
+        assert_eq!(reply.reply_to.as_ref(), Some(&root));
     }
 
     #[test]
