@@ -2024,28 +2024,8 @@ fn terminal(frame: &mut Frame, area: Rect, terminal: &malakt_term::Terminal, on:
     }
 }
 
-fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
-    let area = area.inner(Margin::new(1, 0));
-    if app.quit_asked.is_some() {
-        let ask = say!("もう一度 Ctrl+C で閉じる");
-        put(frame, area, Line::styled(ask, ink(GOLD)));
-        return;
-    }
-    if let Some(notice) = &app.notice {
-        put(frame, area, Line::styled(notice.clone(), ink(RED)));
-        return;
-    }
-    if let Some(naming) = &app.naming {
-        let label = format!("{}  ", naming.label());
-        let room = area.width.saturating_sub(wide(&label));
-        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
-        let text = rows.into_iter().nth(y).unwrap_or_default();
-        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
-        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
-        put(frame, area, line);
-        return;
-    }
-    let keys: Vec<(&str, &str)> = if app.prefix {
+fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
+    if app.prefix {
         vec![
             ("?", say!("一覧"; "keys")),
             ("v", say!("右に分割")),
@@ -2244,7 +2224,31 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
-    };
+    }
+}
+
+fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
+    let area = area.inner(Margin::new(1, 0));
+    if app.quit_asked.is_some() {
+        let ask = say!("もう一度 Ctrl+C で閉じる");
+        put(frame, area, Line::styled(ask, ink(GOLD)));
+        return;
+    }
+    if let Some(notice) = &app.notice {
+        put(frame, area, Line::styled(notice.clone(), ink(RED)));
+        return;
+    }
+    if let Some(naming) = &app.naming {
+        let label = format!("{}  ", naming.label());
+        let room = area.width.saturating_sub(wide(&label));
+        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
+        let text = rows.into_iter().nth(y).unwrap_or_default();
+        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
+        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
+        put(frame, area, line);
+        return;
+    }
+    let keys = foot_keys(app);
     let look = if app.prefix {
         Style::new().bg(GOLD).fg(PAGE)
     } else {
@@ -2759,5 +2763,39 @@ mod tests {
         app.docked = true;
         let text = shown_at(&mut app, 80, 12);
         assert!(!app.docked && text.contains("a追加"));
+    }
+
+    #[test]
+    fn the_foot_of_the_tasks_gives_each_key_one_meaning() {
+        use crossterm::event::KeyCode;
+        let (_dir, mut app) = open_app();
+        let once = |app: &App| {
+            let mut keys: Vec<&str> = foot_keys(app).iter().map(|(key, _)| *key).collect();
+            let all = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), all);
+        };
+        let press = |app: &mut App, code| {
+            app.key(crossterm::event::KeyEvent::new(
+                code,
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        };
+        once(&app);
+        press(&mut app, KeyCode::Char('a'));
+        for c in "q7xk2mvp".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        once(&app);
+        press(&mut app, KeyCode::Enter);
+        once(&app);
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Char('q'));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('J'));
+        once(&app);
     }
 }
