@@ -2466,11 +2466,10 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => match self
-                .listed
-                .iter()
-                .find(|e| e.key == key && (e.field.is_some() || ai_rows::owns(key)))
-            {
+            _ => match self.listed.iter().find(|e| {
+                e.key == key
+                    && (e.field.is_some() || ai_rows::owns(key) || key == shared::AUTO_UPDATE)
+            }) {
                 Some(entry) => entry.shown(),
                 None => self.store.setting(key).ok().flatten().unwrap_or_default(),
             },
@@ -2569,6 +2568,16 @@ impl App {
                         let next = malakt_ai::Effort::read(next);
                         let done = self.write(|s| seat::choose_effort(s, &bot, next));
                         self.note(done);
+                    }
+                    return;
+                }
+                if name == shared::AUTO_UPDATE {
+                    if let Some(next) = entry.next() {
+                        let next = Some(next).filter(|value| !value.is_empty());
+                        let done = self.write(|s| s.set_setting(name, next));
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
                     }
                     return;
                 }
