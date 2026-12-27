@@ -188,12 +188,43 @@ impl Chat {
         let Some(far) = &mut self.far else {
             return;
         };
-        if let Some(items) = self.saved["items"].as_array_mut() {
-            items.truncate(far.said);
-            items.extend(told["steps"].as_array().cloned().unwrap_or_default());
-        }
         far.ask = told["asks"]["id"].clone();
-        self.writing = told["text"].as_str().unwrap_or_default().to_owned();
+        let said = far.said;
+        self.queued.clear();
+        self.writing.clear();
+        let rows = told["rows"].as_array().filter(|rows| !rows.is_empty());
+        if rows.is_none() {
+            self.writing = told["text"].as_str().unwrap_or_default().to_owned();
+        }
+        if let Some(items) = self.saved["items"].as_array_mut() {
+            items.truncate(said);
+            match rows {
+                None => items.extend(told["steps"].as_array().cloned().unwrap_or_default()),
+                Some(rows) => {
+                    for row in rows {
+                        let text = &row["text"];
+                        match row["kind"].as_str() {
+                            Some("me") => {
+                                let acts = row["wait"]["acts"].as_array();
+                                if acts.is_some_and(|acts| acts.iter().any(|a| a["id"] == "now")) {
+                                    let at = row["at"].as_u64().unwrap_or_default();
+                                    self.queued.push((items.len(), at));
+                                }
+                                items.push(json!({"k": "user", "t": text}));
+                            }
+                            Some("bot") if row["writing"] == true => {
+                                self.writing = text.as_str().unwrap_or_default().to_owned();
+                            }
+                            Some("bot") => items.push(json!({"k": "assistant", "t": text})),
+                            Some("steps") => {
+                                items.extend(row["steps"].as_array().cloned().unwrap_or_default());
+                            }
+                            _ => items.push(json!({"k": "notice", "t": text})),
+                        }
+                    }
+                }
+            }
+        }
         self.state = match told["asks"]["text"].as_str() {
             Some(question) => State::Asking(question.to_owned()),
             None => State::Thinking,
@@ -219,6 +250,19 @@ impl Chat {
             Decision::Deny => "deny",
         };
         Some(json!({"do": "decide", "chat": self.id(), "ask": ask, "answer": answer}))
+    }
+
+    pub fn app_waiting(&self, said: u64, act: WaitingAct) -> Option<Value> {
+        self.far.as_ref()?;
+        let &(row, _) = self.queued.iter().find(|(_, one)| *one == said)?;
+        let act = match act {
+            WaitingAct::Now => "now",
+            WaitingAct::Cancel => "cancel",
+            WaitingAct::Parallel => "parallel",
+            WaitingAct::Back => "back",
+        };
+        let text = &self.items().get(row)?["t"];
+        Some(json!({"do": "waiting", "chat": self.id(), "at": said, "text": text, "act": act}))
     }
 
     pub fn app_stop(&self) -> Option<Value> {
@@ -947,6 +991,26 @@ pub(crate) mod tests {
             chat.app_stop(),
             Some(json!({"do": "stop_chat", "chat": "c4"}))
         );
+    }
+
+    #[test]
+    fn what_is_said_while_the_app_answers_waits_and_can_be_taken_back() {
+        let mut chat = Chat::new("c4", "b2");
+        chat.say_in_app("k3");
+        chat.told_by_app(&json!({"running": true, "text": "w5", "rows": [
+            {"kind": "me", "at": 6, "text": "m8", "wait": {"acts": [{"id": "now"}]}},
+            {"kind": "bot", "text": "w5", "writing": true},
+        ]}));
+        assert_eq!(chat.items().len(), 2);
+        assert_eq!(chat.queued, [(1, 6)]);
+        assert_eq!(chat.writing, "w5");
+        assert_eq!(
+            chat.app_waiting(6, WaitingAct::Cancel),
+            Some(json!({"do": "waiting", "chat": "c4", "at": 6, "text": "m8", "act": "cancel"}))
+        );
+        chat.told_by_app(&json!({"running": true, "text": "w5", "rows": []}));
+        assert_eq!(chat.items().len(), 1);
+        assert!(chat.queued.is_empty());
     }
 
     #[test]
