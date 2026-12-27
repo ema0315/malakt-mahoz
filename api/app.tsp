@@ -61,6 +61,11 @@ union DueFormat {
   "relative",
 }
 
+union ChatTime {
+  "relative",
+  "absolute",
+}
+
 @doc("最前面に表示できるウィンドウ。下の候補は on_top.rs の Kind と同じ並び")
 union OnTopWindow {
   "task",
@@ -375,7 +380,7 @@ op delete_theme(name: string): void;
 @view
 op apply_layout(name: string): void;
 
-@doc("見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク。scene は背景の画像で、none / sky / forest / dusk か、画像ファイルの絶対パス。clear は面の透明度 0〜70。blur は背景のぼかし 0〜100。cards は一覧をカードで出す。floating はパネルを浮かせる。overlay は詳細を一覧の上に重ねる。density は行の詰め方。text_size は画面の文字の大きさで、標準を 100 としたパーセント 50〜200。行の高さも文字に合わせて変わる。feel はホバーと押したときの描き方。due_format は一覧の期限の出し方で、date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」。fonts は画面の書体の優先順で、名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP。mono_fonts はターミナルとコードの等幅の書体の優先順で、null で標準。font は書体を 1 つだけにする。accent / light_background / dark_background は #rrggbb の色で、null で標準の色。show_app_name はヘッダーとウィンドウの名前にアプリ名を出すかどうかで、false で隠す。app_name はアプリ名の代わりに出す名前で、null で標準。")
+@doc("見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク。scene は背景の画像で、none / sky / forest / dusk か、画像ファイルの絶対パス。clear は面の透明度 0〜70。blur は背景のぼかし 0〜100。cards は一覧をカードで出す。floating はパネルを浮かせる。overlay は詳細を一覧の上に重ねる。density は行の詰め方。text_size は画面の文字の大きさで、標準を 100 としたパーセント 50〜200。行の高さも文字に合わせて変わる。feel はホバーと押したときの描き方。due_format は一覧の期限の出し方で、date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」。chat_time は会話の発言に乗せたときの時間で、relative は「2 分前」、absolute は「今日 14:03」。fonts は画面の書体の優先順で、名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP。mono_fonts はターミナルとコードの等幅の書体の優先順で、null で標準。font は書体を 1 つだけにする。accent / light_background / dark_background は #rrggbb の色で、null で標準の色。show_app_name はヘッダーとウィンドウの名前にアプリ名を出すかどうかで、false で隠す。app_name はアプリ名の代わりに出す名前で、null で標準。")
 @view
 op set_appearance(
   mode?: Mode,
@@ -396,6 +401,9 @@ op set_appearance(
 
   @doc("日付 / 相対")
   due_format?: DueFormat,
+
+  @doc("相対 / 絶対")
+  chat_time?: ChatTime,
 
   font?: string | null,
   fonts?: string[] | null,

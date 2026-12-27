@@ -3871,6 +3871,24 @@ impl AiPane {
                 .child(elbow)
                 .child(chip)
         });
+        let time = session.item_times.get(&ix).map(|&at| {
+            let shown: SharedString = crate::theme::chat_time(cx).show(at, now_ms()).into();
+            div()
+                .id(("ai-said", ix))
+                .aria_label(shown.clone())
+                .flex()
+                .items_center()
+                .px_1p5()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .mono_font(cx)
+                .child(shown)
+                .test_support()
+        });
         let open = self.reacting == Some(ix);
         let session = self.session.downgrade();
         let query_input = self.react_query.clone();
@@ -4018,6 +4036,7 @@ impl AiPane {
                         .when(!open, |d| {
                             d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
                         })
+                        .children(time)
                         .children(edit)
                         .children(branch)
                         .child(picker),
@@ -5647,7 +5666,8 @@ impl AiPane {
             let mut ix = 0;
             while ix < items.len() {
                 let mut time = None;
-                if let Some(&at) = session.item_times.get(&ix) {
+                let said = !matches!(items[ix], Item::Assistant(_));
+                if let Some(&at) = session.item_times.get(&ix).filter(|_| said) {
                     if malakt_core::view::chat_time_break(last_at, at) {
                         time = Some(at);
                     }
