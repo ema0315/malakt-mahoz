@@ -70,7 +70,7 @@ impl Item {
             },
             State::Done if self.missing => say!("ファイルが見つかりません").to_owned(),
             State::Done => format!(
-                "{} · {}",
+                "{}　{}",
                 format_bytes(self.received),
                 format_relative(self.started_at, now_ms)
             ),

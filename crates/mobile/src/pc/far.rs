@@ -237,7 +237,7 @@ fn told(signal: &str, state: &str, when: Option<&str>, edit: bool) -> String {
     let mut parts = vec![name.to_owned()];
     parts.extend(when.map(|when| say!("最終同期 {when}", when)));
     parts.extend((!edit).then(|| say!("閲覧のみ").to_owned()));
-    parts.join(" · ")
+    parts.join("　")
 }
 
 fn info(path: &Path, far: Far) -> Result<Value> {

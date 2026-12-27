@@ -19,6 +19,11 @@ enum NavigationTest {
             hand.watchFingers()
             return
         }
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_PICKER"] != nil {
+            do { try await hand.leavePicker() } catch { hand.flaw("model list for the finger: \(error.localizedDescription)") }
+            hand.watchFingers()
+            return
+        }
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
@@ -679,7 +684,7 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("page in an empty row of a PC", pcFirstPage), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("page in an empty row of a PC", pcFirstPage), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("zoomed PC", pcZoomed), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("held keys on a PC", pcHeldKeys), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
@@ -1846,7 +1851,7 @@ private let turnLimit = 120
         m.window.name = "k92cvb"
         m.window.menu = true
         await wait("window in the menu") { shows("window:1") }
-        check(m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
+        check(m.whereabouts(m.window) == "すべてのタスク　吾輩", "window with its place and words")
         await capture("menu-windows")
     }
 
@@ -4362,6 +4367,38 @@ private let turnLimit = 120
         _ = try await farPane()
     }
 
+    func leavePicker() async throws {
+        await wait("main bot", 60) { !m.base.text("mainBotId").isEmpty }
+        try await mirrorBot()
+    }
+
+    private func pcZoomed() async throws {
+        TerminalZoom.keep(1)
+        defer { TerminalZoom.keep(1) }
+        let (pane, _, grid) = try await writtenPane()
+        pane.type("seq 90\n")
+        await wait("long answer") { rows(pane).contains("90") }
+        let middle = CGPoint(x: grid.bounds.midX, y: grid.bounds.midY)
+        grid.pinchBegan(middle)
+        grid.stretch(0.5, middle)
+        grid.pinchEnded()
+        pane.bottom()
+        await wait("past lines over the small letters") { pane.sheet.back > 0 && pane.sheet.cursor.map { $0.y >= pane.sheet.rows } == true }
+        grid.pinchBegan(middle)
+        grid.stretch(4, middle)
+        grid.pinchEnded()
+        let kept = TerminalZoom.kept
+        check(kept > 1.5, "spread letters kept")
+        let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let reopened = PcGrid(pane)
+        reopened.dress(font, 12)
+        check(TerminalZoom.kept == kept, "kept size left by opening")
+        TerminalZoom.keep(1)
+        let usual = PcGrid(pane)
+        usual.dress(font, 12)
+        check(reopened.letters > usual.letters * 1.5, "screen opened again with the kept size")
+    }
+
     private func pcPlaces() async throws {
         _ = try await ownPc()
         m.window.go(Place("terminal"))
@@ -4706,7 +4743,7 @@ private let turnLimit = 120
         let (_, talk) = try await pcChat()
         let pc = talk.pc
         m.settings("AiBehavior")
-        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "t4hz9wqm · sh", pc), ("shell:auto", "自動", pc)] {
+        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "t4hz9wqm　sh", pc), ("shell:auto", "自動", pc)] {
             await tap("menu:AiShell")
             await tap(tag)
             await wait("shell \(text)") { (try? await setting("AiShell").text("text")) == text }

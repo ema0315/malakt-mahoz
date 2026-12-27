@@ -1178,7 +1178,7 @@ fn head(
                     d.child(
                         div()
                             .text_color(theme.muted_foreground)
-                            .child(format!("· {sub}")),
+                            .child(sub.to_owned()),
                     )
                 }),
         )

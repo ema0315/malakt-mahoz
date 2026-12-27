@@ -61,7 +61,7 @@ impl State {
 
     fn shown(&self, replica: &Terminal) -> Shown {
         let lost = self.lost();
-        let view = replica.snapshot();
+        let mut view = replica.snapshot();
         let more = view.offset.min(view.rows);
         let mut under = Vec::new();
         if more > 0 {
@@ -69,6 +69,16 @@ impl State {
             let next = replica.snapshot();
             replica.scroll_to(view.offset);
             under.extend((next.rows - more..next.rows).map(|y| runs(&next, y)));
+            let rows = view.rows;
+            let below = |y: usize| Some(y + more).filter(|y| *y >= rows);
+            view.cursor = view.cursor.or_else(|| {
+                let (x, y, shape) = next.cursor?;
+                Some((x, below(y)?, shape))
+            });
+            view.input_at = view.input_at.or_else(|| {
+                let (x, y) = next.input_at?;
+                Some((x, below(y)?))
+            });
         }
         Shown {
             view,
@@ -213,8 +223,8 @@ impl Sent {
             "more": seen.under.len(),
             "cursor": shown.cursor.map(|(x, y, shape)| json!([x, y, caret(shape)])),
             "inputAt": shown.input_at,
-            "cursorWidth": shown.cursor.map(|(x,y,_)| {
-                if shown.cells[y * shown.cols + x].style & style::WIDE != 0 { 2 } else { 1 }
+            "cursorWidth": shown.cursor.and_then(|(x,y,_)| shown.cells.get(y * shown.cols + x)).map(|cell| {
+                if cell.style & style::WIDE != 0 { 2 } else { 1 }
             }),
             "back": shown.offset,
             "history": shown.history,
@@ -396,6 +406,17 @@ mod tests {
             seen(None),
             (json!(0), json!(0), lines(&[(0, "4"), (1, "5")]))
         );
+    }
+
+    #[test]
+    fn a_scrolled_screen_keeps_the_cursor_in_the_lines_under_it() {
+        let state = state("0\r\n1\r\n2\r\n3\r\n4\r\n5");
+        let replica = state.replica.get().unwrap();
+        state.scroll_to(Some(3));
+        let next = Sent::default().next(&state.shown(replica), (7, 0)).unwrap();
+        assert_eq!(next["cursor"], json!([1, 2, "block"]));
+        assert_eq!(next["inputAt"], json!([1, 2]));
+        assert!(next["cursorWidth"].is_null());
     }
 
     fn drawn(text: &str) -> Shown {

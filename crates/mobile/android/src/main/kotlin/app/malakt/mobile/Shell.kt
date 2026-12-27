@@ -494,7 +494,7 @@ private fun Sheet(id: String, leave: () -> Unit, content: @Composable (String) -
 
 fun Mobile.whereabouts(window: Window): String {
     val query = if (window.place.kind == "list") window.query(window.place.id).text("q") else ""
-    return listOf(if (window.name.isEmpty()) "" else spot(window).title, query).filter { it.isNotEmpty() }.joinToString(" · ")
+    return listOf(if (window.name.isEmpty()) "" else spot(window).title, query).filter { it.isNotEmpty() }.joinToString("　")
 }
 
 @Composable

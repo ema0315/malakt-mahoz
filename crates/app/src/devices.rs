@@ -328,7 +328,7 @@ impl Devices {
                 .flex_auto()
                 .min_w_0()
                 .child(div().text_sm().child(format!(
-                    "{} · {}",
+                    "{}　{}",
                     change.name,
                     field_label(&change.field)
                 )))

@@ -600,8 +600,9 @@ impl Room {
             .map(|(y, line)| json!([y, line]))
             .collect();
         let last = lines.last().map_or(0, |line| wide(line));
+        let row = lines.len() + back - history;
         let cursor =
-            (back == 0 && !tab.exited).then(|| json!([last, lines.len() - history - 1, "block"]));
+            (!tab.exited && row <= view.rows + more).then(|| json!([last, row - 1, "block"]));
         view.line.say(&json!({
             "event": "screen", "terminal": id, "run": 0, "cols": view.cols, "rows": view.rows,
             "more": more, "cursor": cursor, "back": back, "history": history, "lost": tab.lost, "lines": rows,

@@ -686,7 +686,7 @@ pub(super) fn shell_name(s: &Store) -> Result<Option<String>> {
         .find(|pc| pc.id == on.pc)
         .map(|pc| match on.name.is_empty() {
             true => pc.name,
-            false => format!("{} · {}", pc.name, on.name),
+            false => format!("{}　{}", pc.name, on.name),
         }))
 }
 
@@ -766,7 +766,7 @@ mod tests {
         let name = pcs::saved(&s).unwrap()[1].name.clone();
         assert_eq!(
             chosen(&s).unwrap().unwrap()["text"],
-            format!("{name} · m2c7yd")
+            format!("{name}　m2c7yd")
         );
         s.set_setting(SHELL, Some("off")).unwrap();
         let original = super::super::open(&s, &bot, None, None, None).unwrap();

@@ -867,8 +867,8 @@ fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppCon
         assert!(window.try_find("ai-chatgpt-state").is_none());
         assert!(window.try_find("ai-chatgpt-sign-in").is_none());
     });
-    assert_eq!(Provider::ChatGpt.full_label(), "ChatGPT · サブスク");
-    assert_eq!(Provider::OpenAi.full_label(), "ChatGPT · API");
+    assert_eq!(Provider::ChatGpt.full_label(), "ChatGPT　サブスク");
+    assert_eq!(Provider::OpenAi.full_label(), "ChatGPT　API");
     world.reply(json!({"status": "completed", "output": [
         {"type": "message", "content": [{"type": "output_text", "text": "恐ろ"}]},
     ]}));
@@ -13484,7 +13484,7 @@ fn choose_a_model_of_the_agent(
     names: [&'static str; 4],
 ) {
     click(cx, window, names[0]);
-    pick_menu_item(cx, window, "k3vn8rtc · ACP");
+    pick_menu_item(cx, window, "k3vn8rtc　ACP");
     for _ in 0..1500 {
         cx.run_until_parked();
         if found(cx, window, names[3]) && !found(cx, window, names[2]) {
@@ -13631,7 +13631,7 @@ fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
     let (window, view) = open(b, wide());
     open_chat(b, window, &view);
     assert!(found(b, window, "ai-pick-effort"));
-    assert_eq!(read(b, |s| s.settings_label()), "ultra · Fast");
+    assert_eq!(read(b, |s| s.settings_label()), "ultra　Fast");
     wait(b, "取り直しの失敗", |s| s.models_fault().is_some());
     assert_eq!(read(b, shown), before);
     assert_eq!(store(b, |s| s.setting("ai.agent_models").unwrap()), saved);
@@ -16404,7 +16404,7 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
     click(cx, window, "ai-pick-provider");
     let mut shown = 0;
     ui(cx, window, |window, _| {
-        shown = window.find_all_by_label("q7xk2mvp · API").len();
+        shown = window.find_all_by_label("q7xk2mvp　API").len();
     });
     assert!(shown > 0);
 }

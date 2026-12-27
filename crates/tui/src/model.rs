@@ -132,7 +132,7 @@ impl Known {
         let service = seat.provider.label();
         let whole = match model.starts_with(service) {
             true => format!("{model}{depth}"),
-            false => format!("{service} · {model}{depth}"),
+            false => format!("{service}　{model}{depth}"),
         };
         let shorter = [whole, format!("{model}{depth}")];
         let fits = shorter.into_iter().find(|text| text.width() <= width);
@@ -179,7 +179,7 @@ impl Known {
             rows.push(Row {
                 pick: Pick::Service(provider),
                 name: provider.label().to_owned(),
-                note: notes.join(" · "),
+                note: notes.join("　"),
                 now: provider == now.provider,
             });
         }
@@ -301,10 +301,10 @@ impl Chooser {
     pub fn title(&self, known: &Known) -> String {
         match &self.page().step {
             Step::Service => say!("サービス").into(),
-            Step::Model(provider) => format!("{} · {}", provider.label(), say!("モデル")),
+            Step::Model(provider) => format!("{}　{}", provider.label(), say!("モデル")),
             Step::Effort(provider, model) => {
                 let name = known.name(*provider, self.shell(known, *provider).as_deref(), model);
-                format!("{name} · {}", say!("考える深さ"))
+                format!("{name}　{}", say!("考える深さ"))
             }
         }
     }
@@ -471,7 +471,7 @@ mod tests {
         let known = known(&[]);
         let seat = sits(Provider::OpenAi, "q7xk2mvp", Effort::High);
         for (width, label) in [
-            (25, "ChatGPT · q7xk2mvp (high)"),
+            (25, "ChatGPT　q7xk2mvp (high)"),
             (24, "q7xk2mvp (high)"),
             (15, "q7xk2mvp (high)"),
             (14, "q7xk2mvp"),
@@ -531,7 +531,7 @@ mod tests {
         let mut chooser = Chooser::open(now, "Sonnet 5.6", &known, OPEN);
         let rows = chooser.rows(&known, OPEN);
         assert!(rows.iter().all(|row| row.name == "Claude Sonnet 5.6"));
-        assert!(rows.iter().any(|row| row.note == "Claude · API"));
+        assert!(rows.iter().any(|row| row.note == "Claude　API"));
         assert!(matches!(chooser.enter(&known, OPEN), Next::Stay));
         assert_eq!(names(&chooser, &known)[0], "標準");
     }
