@@ -840,7 +840,10 @@ fn tasks(
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
-        Typing::Choose(picking) => picking.shown(&list.editor.text()).len().min(8) as u16 + 3,
+        Typing::Choose(picking) => {
+            let about = told(picking, area.width as usize).len();
+            (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
+        }
         _ => 3,
     };
     let [head, mut body, bottom] = Split::vertical([
@@ -884,7 +887,10 @@ fn tasks(
             Typing::Due(_) | Typing::Start(_) => "YYYY-MM-DD",
             Typing::Description(_) => say!("説明"),
             Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
-            Typing::Choose(_) => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Label => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Place => say!("タスクを移動"),
+            Typing::Choose(_) => say!("タスクを削除"),
+            Typing::Subtask(_) => say!("サブタスクを追加"),
             _ => say!("タスクを追加"),
         };
         let mut input = bottom;
@@ -1014,8 +1020,20 @@ fn tasks(
     rows
 }
 
+fn told(picking: &Picking, width: usize) -> Vec<String> {
+    let lines = std::iter::once(picking.asked.as_str()).chain(picking.about.iter().copied());
+    let lines = lines.filter(|line| !line.is_empty());
+    lines.flat_map(|line| wrap(line, width)).collect()
+}
+
 fn options(frame: &mut Frame, area: Rect, picking: &Picking, query: &str) {
     frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
+    let lines = told(picking, area.width as usize);
+    let [top, area] =
+        Split::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
+    for (y, line) in lines.into_iter().enumerate() {
+        put(frame, row(top, y as u16), Line::styled(line, ink(GOLD)));
+    }
     let shown = picking.shown(query);
     let at = picking.at.min(shown.len().saturating_sub(1));
     let skip = (at + 1).saturating_sub(area.height as usize);
@@ -1709,6 +1727,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("l", say!("ラベル")),
                 ("n", say!("説明")),
                 ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1737,6 +1759,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("l", say!("ラベル")),
                 ("n", say!("説明")),
                 ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
             ],
