@@ -4017,6 +4017,21 @@ open class NativeTest : Screens() {
         until { pane.sheet.text().lines().any { it.startsWith("click ") && it.endsWith(" 0") } }
     }
 
+    @Test fun aDoubleTapOnAWordOfATerminalOfThePcPicksIt() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread { pane.type("q7xk2mvp w3") }
+        until { "$ q7xk2mvp w3" in pane.sheet.text().lines() }
+        val line = pane.sheet.first + pane.sheet.text().lines().indexOf("$ q7xk2mvp w3")
+        ui.runOnUiThread { pane.mark = checkNotNull(pane.sheet.word(GridSpot(line, 4))) }
+        await("pick:copy")
+        tap("pick:copy")
+        until { m.clipboard() == "q7xk2mvp" && !shown("pick:copy") }
+        ui.runOnUiThread { pane.mark = pane.sheet.all() }
+        await("pick:all")
+        ui.runOnUiThread { pane.press("enter") }
+        until { !shown("pick:copy") }
+    }
+
     private fun terminalOfPc(): Far {
         knowPc()
         on { window.go(Place("terminal")) }

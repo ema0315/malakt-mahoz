@@ -9,6 +9,7 @@ pub mod pc;
 use malakt_plugins::manifest;
 use malakt_words::say;
 #[cfg(all(unix, not(target_os = "ios")))]
+mod select;
 pub mod shell;
 #[cfg(feature = "stage")]
 mod stage;
@@ -334,6 +335,9 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     }
     if let Ok(strip) = serde_json::from_str::<strip::Strip>(input) {
         return strip.run().to_string();
+    }
+    if let Ok(select) = serde_json::from_str::<select::Select>(input) {
+        return select.run().to_string();
     }
     if let Ok(fetched) = serde_json::from_str::<fetched::Fetched>(input) {
         return fetched.run().to_string();

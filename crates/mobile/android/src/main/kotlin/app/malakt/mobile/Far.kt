@@ -35,10 +35,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -57,6 +60,8 @@ private const val UNDERLINE = 4
 private const val STRIKE = 8
 private const val OPAQUE = 0xff shl 24
 private const val BOTTOM = -1
+private const val MARKED = 0x590a84ff
+private const val HANDLE = 0xff0a84ff.toInt()
 private val BAR = hex("1b1e25")
 private val KEY = hex("2c303a")
 private val KEY_DOWN = hex("414654")
@@ -65,7 +70,15 @@ class Piece(val x: Int, val width: Int, val text: String, val ink: Int, val pape
 
 class Cursor(val x: Int, val y: Int, val shape: String)
 
+data class GridSpot(val line: Int, val col: Int) : Comparable<GridSpot> {
+    override fun compareTo(other: GridSpot) = compareValuesBy(this, other, GridSpot::line, GridSpot::col)
+}
+
+data class GridRange(val from: GridSpot, val to: GridSpot)
+
 class Sheet {
+    var keep: IntRange? = null
+    var broke: () -> Unit = {}
     var cols = 0
         private set
     var rows = 0
@@ -97,6 +110,7 @@ class Sheet {
     val place get() = if (back == 0) BOTTOM else first
 
     fun wipe() {
+        broke()
         lines = emptyList()
         passed.clear()
         cursor = null
@@ -112,7 +126,10 @@ class Sheet {
         val end = lost + history
         lines.forEachIndexed { y, line -> if (first + y < end) passed[first + y] = line }
         val wide = news.optInt("cols")
-        if (news.optInt("lost") + news.optInt("history") < end || wide != cols || news.optInt("back") == 0) passed.clear()
+        if (news.optInt("lost") + news.optInt("history") < end || wide != cols) {
+            passed.clear()
+            if (cols != 0) broke()
+        } else if (news.optInt("back") == 0) passed.keys.retainAll { keep?.contains(it) == true }
         cols = wide
         rows = news.optInt("rows")
         back = news.optInt("back")
@@ -137,6 +154,29 @@ class Sheet {
         Piece(piece.getInt(0), piece.getInt(1), piece.getString(2), piece.getInt(3) or OPAQUE, piece.getInt(4) or OPAQUE, piece.getInt(5))
     }
 
+    private fun ask(what: String, low: Int, high: Int, vararg entries: Pair<String, Any?>): JSONObject {
+        val sent = (low..maxOf(low, high)).map { at -> line(at).orEmpty().map { listOf(it.x, it.width, it.text, it.style) } }
+        return JSONObject(Main.call("", json("select" to what, "lines" to sent, *entries).toString()))
+    }
+
+    private fun range(reply: JSONObject, low: Int): GridRange? {
+        val from = reply.optJSONArray("from") ?: return null
+        val to = reply.optJSONArray("to") ?: return null
+        return GridRange(GridSpot(low + from.getInt(0), from.getInt(1)), GridSpot(low + to.getInt(0), to.getInt(1)))
+    }
+
+    fun word(at: GridSpot): GridRange? {
+        val low = maxOf(0, at.line - 50)
+        return range(ask("word", low, at.line + 50, "at" to listOf(at.line - low, at.col)), low)
+    }
+
+    fun all() = range(ask("all", first, first + rows - 1), first)
+
+    fun text(mark: GridRange): String {
+        val low = mark.from.line
+        return ask("text", low, mark.to.line, "from" to listOf(0, mark.from.col), "to" to listOf(mark.to.line - low, mark.to.col)).optString("text")
+    }
+
     fun line(at: Int): List<Piece>? = lines.getOrNull(at - first) ?: passed[at]
 
     fun text() = lines.take(rows).joinToString("\n") { line ->
@@ -155,12 +195,27 @@ abstract class GridPane : Pane() {
     val sheet = Sheet()
     var ctrl by mutableStateOf(false)
     var grid by mutableStateOf<Pair<Int, Int>?>(null)
+    private var picked by mutableStateOf<GridRange?>(null)
+    var mark: GridRange?
+        get() = picked
+        set(value) {
+            picked = value
+            sheet.keep = value?.let { it.from.line..it.to.line }
+            marked()
+        }
+    var barAt by mutableStateOf<Float?>(null)
+    var marked: () -> Unit = {}
     var bottom: () -> Unit = {}
+
+    init {
+        sheet.broke = { mark = null }
+    }
 
     protected abstract fun push(what: String, vararg entries: Pair<String, Any?>)
 
     fun type(text: String) {
         if (text.isEmpty()) return
+        mark = null
         bottom()
         val keys = if (ctrl) ctrlKeys(text) else null
         if (keys != null) return keys.forEach(::press)
@@ -168,12 +223,14 @@ abstract class GridPane : Pane() {
     }
 
     fun press(key: String) {
+        mark = null
         bottom()
         push("press", "keys" to listOf(if (ctrl && "ctrl+" !in key) "ctrl+$key" else key))
     }
 
     fun paste(text: String) {
         if (text.isEmpty()) return
+        mark = null
         bottom()
         push("paste", "text" to text)
     }
@@ -321,6 +378,9 @@ private class GridView(context: Context, private val pane: GridPane, private val
     private var across = false
     private var stopping = false
     private var composing = ""
+    private var held: Boolean? = null
+    private var shiftX = 0f
+    private var shiftY = 0f
     private val scroller = OverScroller(context)
     private val ink = INK.toArgb()
     private val paper = PAPER.toArgb()
@@ -339,19 +399,24 @@ private class GridView(context: Context, private val pane: GridPane, private val
         }
 
         override fun onSingleTapUp(event: MotionEvent): Boolean {
-            if (!stopping) click(event.x, event.y)
+            val at = cellAt(event.x, event.y)
+            val mark = pane.mark
+            if (mark == null) {
+                if (!stopping) click(event.x, event.y)
+            } else if (at < mark.from || mark.to < at) pane.mark = null
             type()
             return true
         }
 
         override fun onLongPress(event: MotionEvent) {
+            if (handleNear(event.x, event.y) != null) return
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             menu(spot(event))
         }
 
         override fun onDoubleTapEvent(event: MotionEvent): Boolean {
             val brief = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
-            if (event.actionMasked == MotionEvent.ACTION_UP && brief) offer(spot(event))
+            if (event.actionMasked == MotionEvent.ACTION_UP && brief) select(event)
             return true
         }
 
@@ -382,10 +447,46 @@ private class GridView(context: Context, private val pane: GridPane, private val
         return Rect(at[0] + event.x, at[1] + event.y, at[0] + event.x, at[1] + event.y)
     }
 
+    private fun cellAt(x: Float, y: Float): GridSpot {
+        val line = maxOf(0, floor((y - pad / 2 + top) / high).toInt())
+        val col = floor((x - pad + left) / cell).toInt().coerceIn(0, maxOf(0, sheet.cols - 1))
+        return GridSpot(sheet.lost + line, col)
+    }
+
+    private fun cornerX(col: Int) = pad + col * cell - left
+    private fun cornerY(line: Int) = pad / 2 + (line - sheet.lost) * high - top
+    fun middle(at: GridSpot) = cornerX(at.col) + cell / 2 to cornerY(at.line) + high / 2
+
+    private fun handleNear(x: Float, y: Float): Boolean? {
+        val mark = pane.mark ?: return null
+        val dot = resources.displayMetrics.density * 6
+        val first = hypot(x - cornerX(mark.from.col), y - (cornerY(mark.from.line) - dot))
+        val second = hypot(x - cornerX(mark.to.col + 1), y - (cornerY(mark.to.line) + high + dot))
+        return if (minOf(first, second) < dot * 5) first <= second else null
+    }
+
+    private fun select(event: MotionEvent) {
+        val found = sheet.word(cellAt(event.x, event.y))
+        pane.mark = found
+        if (found == null) offer(spot(event))
+    }
+
+    private fun placeBar() {
+        val mark = pane.mark
+        val next = if (mark == null || held != null) null else {
+            val bar = resources.displayMetrics.density * 52
+            val above = cornerY(mark.from.line) - bar - resources.displayMetrics.density * 14
+            val below = cornerY(mark.to.line) + high + resources.displayMetrics.density * 20
+            (if (above >= 0) above else below).coerceIn(0f, maxOf(0f, height - bar))
+        }
+        if (pane.barAt != next) post { pane.barAt = next }
+    }
+
     init {
         isFocusable = true
         isFocusableInTouchMode = true
         pane.bottom = ::follow
+        pane.marked = ::invalidate
     }
 
     fun dress(face: Typeface, size: Float, side: Float) {
@@ -473,7 +574,36 @@ private class GridView(context: Context, private val pane: GridPane, private val
         postInvalidateOnAnimation()
     }
 
-    override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            held = handleNear(event.x, event.y)
+            val mark = pane.mark
+            val start = held
+            if (start != null && mark != null) {
+                val (x, y) = middle(if (start) mark.from else mark.to)
+                shiftX = x - event.x
+                shiftY = y - event.y
+                scroller.forceFinished(true)
+                parent.requestDisallowInterceptTouchEvent(true)
+                invalidate()
+                return true
+            }
+        }
+        val start = held ?: return gestures.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> pane.mark?.let { mark ->
+                val next = cellAt(event.x + shiftX, event.y + shiftY)
+                val still = if (start) mark.to else mark.from
+                if (next != still) held = next < still
+                pane.mark = GridRange(minOf(next, still), maxOf(next, still))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                held = null
+                invalidate()
+            }
+        }
+        return true
+    }
 
     private fun type() {
         requestFocus()
@@ -494,10 +624,32 @@ private class GridView(context: Context, private val pane: GridPane, private val
             val y = pad / 2 + at * high - top
             sheet.line(sheet.lost + at)?.forEach { piece(canvas, it, y) }
         }
-        val at = (if (composing.isNotEmpty()) sheet.inputAt else sheet.cursor) ?: return
-        val x = pad + at.x * cell - left
-        val y = pad / 2 + (sheet.history - sheet.back + at.y) * high - top
-        if (composing.isNotEmpty()) compose(canvas, x, y) else cursor(canvas, at, x, y)
+        (if (composing.isNotEmpty()) sheet.inputAt else sheet.cursor)?.let { at ->
+            val x = pad + at.x * cell - left
+            val y = pad / 2 + (sheet.history - sheet.back + at.y) * high - top
+            if (composing.isNotEmpty()) compose(canvas, x, y) else cursor(canvas, at, x, y)
+        }
+        pane.mark?.let { marking(canvas, it) }
+        placeBar()
+    }
+
+    private fun marking(canvas: Canvas, mark: GridRange) {
+        paint.color = MARKED
+        for (line in mark.from.line..mark.to.line) {
+            val from = if (line == mark.from.line) mark.from.col else 0
+            val to = if (line == mark.to.line) mark.to.col + 1 else sheet.cols
+            canvas.drawRect(cornerX(from), cornerY(line), cornerX(to), cornerY(line) + high, paint)
+        }
+        paint.color = HANDLE
+        val dot = resources.displayMetrics.density * 6
+        val startX = cornerX(mark.from.col)
+        val startY = cornerY(mark.from.line)
+        val endX = cornerX(mark.to.col + 1)
+        val endY = cornerY(mark.to.line)
+        canvas.drawRect(startX - 2, startY, startX + 2, startY + high, paint)
+        canvas.drawCircle(startX, startY - dot, dot, paint)
+        canvas.drawRect(endX - 2, endY, endX + 2, endY + high, paint)
+        canvas.drawCircle(endX, endY + high + dot, dot, paint)
     }
 
     private fun piece(canvas: Canvas, piece: Piece, y: Float) {
@@ -665,12 +817,30 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
                 it.dress(face, size, side)
                 it.renew()
             }
+            Picking(m, pane)
             if (pane is Far) Waiting(m, pane)
         }
         if (pane is Far && pane.exited) Line(Modifier.fillMaxWidth().background(BAR).then(foot).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
             Txt(tr("終了しました"), Modifier.weight(1f), color = DIM, lines = 1)
             Btn(tr("再起動"), "rotate-cw", size = Big.S, tag = "pc-restart") { pane.restart() }
         } else Keys(m, pane, foot)
+    }
+}
+
+@Composable
+private fun BoxScope.Picking(m: Mobile, pane: GridPane) {
+    val at = pane.barAt ?: return
+    val mark = pane.mark ?: return
+    Row(
+        Modifier.align(Alignment.TopCenter).offset { IntOffset(0, at.roundToInt()) }.panel(C.popover, C.border, Round.lg).padding(s(1)),
+        Arrangement.spacedBy(s(1)),
+    ) {
+        Btn(tr("コピー"), "copy", fill = Fill.Ghost, size = Big.S, tag = "pick:copy") {
+            m.copy(pane.sheet.text(mark), tr("コピーしました"))
+            pane.mark = null
+        }
+        Btn(tr("すべて選択"), fill = Fill.Ghost, size = Big.S, tag = "pick:all") { pane.mark = pane.sheet.all() }
+        Btn(tr("貼り付け"), "clipboard-paste", fill = Fill.Ghost, size = Big.S, tag = "pick:paste") { pane.paste(m.clipboard()) }
     }
 }
 

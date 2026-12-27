@@ -92,6 +92,7 @@ pub mod style {
     pub const WIDE: u8 = 1 << 4;
     pub const SPACER: u8 = 1 << 5;
     pub const SELECTED: u8 = 1 << 6;
+    pub const WRAPPED: u8 = 1 << 7;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -972,6 +973,7 @@ impl Terminal {
                 (Flags::ALL_UNDERLINES, style::UNDERLINE),
                 (Flags::STRIKEOUT, style::STRIKE),
                 (Flags::WIDE_CHAR, style::WIDE),
+                (Flags::WRAPLINE, style::WRAPPED),
                 (
                     Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
                     style::SPACER,
