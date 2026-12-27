@@ -4,7 +4,7 @@ use std::time::Duration;
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use gpui_kit::*;
 use malakt_ai::cursor::{self, Control};
-use malakt_ai::provider::{CatalogModel, Compat, Wire};
+use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
 use malakt_ai::wire::{self, Talked};
 use malakt_ai::{acp, keys, Effort, Provider};
@@ -382,7 +382,10 @@ impl Remote {
                     }
                 }
             }
-            while let (false, Ok(events)) = (agent.turn.done(), agent.events.recv().await) {
+            while !agent.turn.done() {
+                let Ok(events) = agent.events.recv().await else {
+                    break;
+                };
                 let before = agent.turn.shown().len();
                 for event in events {
                     match event {
@@ -441,7 +444,7 @@ impl Remote {
                     crate::usage::used(plan, cx);
                 }
                 let done = done.and_then(|text| {
-                    if calls_tools(&text) {
+                    if wire::calls_tools(&text) {
                         let mut agent = agent;
                         agent.talked = Talked::new(request.prompt.clone(), text.clone());
                         this.keeps(agent, cx);
@@ -478,10 +481,6 @@ struct Request {
     launch: acp::Launch,
     seat: kept::Seat,
     prompt: String,
-}
-
-fn calls_tools(text: &str) -> bool {
-    wire::parse(Wire::Cursor, &json!({ "result": text })).is_ok_and(|reply| !reply.calls.is_empty())
 }
 
 #[cfg(test)]

@@ -16,6 +16,18 @@ pub fn adopt(store: &dyn KeyStore, text: &str) -> Result<(), String> {
         .save(store)
 }
 
+pub fn sign_out_online(store: &dyn KeyStore) -> Result<(), String> {
+    sign_out(store, &crate::http::post_form, &crate::http::get_text)
+}
+
+pub fn finish_online(
+    sign_in: SignIn,
+    callback: Callback,
+    store: &dyn KeyStore,
+) -> Result<Account, String> {
+    sign_in.finish(callback, store, &crate::http::post_form)
+}
+
 pub fn endpoint(access_token: &str) -> Endpoint {
     Endpoint {
         wire: Wire::Responses,
