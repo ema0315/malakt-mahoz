@@ -218,3 +218,13 @@ gist のバージョンは 40 文字のリビジョンにしてください	The 
 見えない文字か制御文字があります: {text}	There are hidden or control characters: {text}
 version は 1〜{MAX_NAME_CHARS} 文字にしてください	version must be 1 to {MAX_NAME_CHARS} characters
 保存したあとでファイルが書き換えられています。更新すると取得し直します	The files were changed after they were saved. Update to fetch them again
+request の入力を読めません: {error}	Couldn't read the request input: {error}
+method {method} は使えません	Method {method} isn't available
+https の URL にしてください: {url}	Use an https URL: {url}
+{host} は plugin.toml の hosts にありません	{host} isn't in hosts in plugin.toml
+Host ヘッダーは指定できません	The Host header can't be set
+返事が 8 MB を超えています: {url}	The response is over 8 MB: {url}
+返事を文字として読めません: {url}	Couldn't read the response as text: {url}
+hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください	Write "{host}" in hosts as a lowercase host name like api.example.com
+{host} に接続する	Connect to {host}
+request を呼べません	Couldn't call request

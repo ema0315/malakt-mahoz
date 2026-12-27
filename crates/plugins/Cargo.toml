@@ -9,7 +9,7 @@ repository.workspace = true
 [features]
 default = ["compiled", "net"]
 compiled = ["dep:extism", "dep:wasmtime"]
-net = ["dep:ureq", "malakt-ai/reach"]
+net = ["dep:ureq", "dep:malakt-caldav", "malakt-ai/reach"]
 
 [dependencies]
 base64 = "0.22"
@@ -17,6 +17,7 @@ percent-encoding = "2"
 url = "2"
 extism = { version = "1.41.0", default-features = false, optional = true }
 malakt-ai = { path = "../ai", default-features = false, features = ["files"] }
+malakt-caldav = { path = "../caldav", optional = true }
 malakt-core.workspace = true
 malakt-words.workspace = true
 dirs = "5"

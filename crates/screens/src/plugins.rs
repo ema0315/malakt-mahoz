@@ -89,16 +89,18 @@ fn look(s: &mut Store, asked: &Values, web: Web) -> Result<Value> {
     offer["url"] = json!(fetched.origin.url);
     offer["landed"] = json!(fetched.origin.landed);
     offer["revision"] = json!(fetched.origin.shown_version());
-    offer["permissions"] = m
-        .permissions
-        .iter()
-        .map(|p| {
-            let added = old.is_some_and(|old| !old.allows(*p));
-            json!({"id":p.code(),"name":p.label(),"added":added})
-        })
-        .collect();
+    let allowed = m.permissions.iter().map(|p| {
+        let added = old.is_some_and(|old| !old.allows(*p));
+        json!({"id":p.code(),"name":p.label(),"added":added})
+    });
+    offer["permissions"] = allowed.chain(hosts(m, old)).collect();
     offer["id"] = json!(hold(s, Some((fetched, over))));
     Ok(json!({"offer":offer}))
+}
+
+fn hosts<'a>(m: &'a Manifest, before: Option<&'a Manifest>) -> impl Iterator<Item = Value> + 'a {
+    let lines = m.host_lines(before);
+    lines.map(|(host, name, added)| json!({"id":format!("net:{host}"),"name":name,"added":added}))
 }
 
 fn keep(s: &mut Store, token: &str) -> Result<Value> {
@@ -379,7 +381,7 @@ fn about(m: &Manifest) -> Value {
         .map(|text| json!({"icon":"languages","name":text}));
     let extras: Vec<Value> = materials.into_iter().chain(languages).collect();
     json!({"name":m.name,"version":m.version,"description":m.description,"extras":extras,"commands":commands,
-    "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).collect::<Vec<_>>()})
+    "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).chain(hosts(m,None)).collect::<Vec<_>>()})
 }
 
 fn describe(s: &Store, plugins: &Plugins, plugin: &Found) -> Result<Value> {
@@ -694,7 +696,7 @@ pub fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -> Resul
         .tool(name)
         .with_context(|| say!("{name} というツールはありません", name))?;
     now.approved_hash(plugin).map_err(Error::msg)?;
-    let write = plugin.manifest.allows(Permission::Write);
+    let write = plugin.manifest.changes_things();
     ensure!(!read_only || !write, say!("読み取り専用です"));
     let settings = values(s, plugin).map_err(Error::msg)?;
     let input = json!({"tool":tool,"args":args,"settings":settings});

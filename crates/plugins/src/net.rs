@@ -10,6 +10,7 @@ use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Error};
 
 use crate::fetch::Reply;
+use crate::web::{Answer, Ask, MAX_ANSWER_BYTES};
 
 const TIME: Duration = Duration::from_secs(60);
 
@@ -90,14 +91,7 @@ pub fn ask(roots: RootCerts, url: &str, accept: &str, max: u64) -> Result<Reply,
     ask_by(DefaultResolver::default(), roots, url, accept, max)
 }
 
-fn ask_by(
-    names: impl Resolver,
-    roots: RootCerts,
-    url: &str,
-    accept: &str,
-    max: u64,
-) -> Result<Reply, String> {
-    use std::io::Read;
+fn agent(names: impl Resolver, roots: RootCerts) -> Agent {
     let config = Agent::config_builder()
         .tls_config(TlsConfig::builder().root_certs(roots).build())
         .https_only(true)
@@ -108,9 +102,11 @@ fn ask_by(
         .timeout_global(Some(TIME))
         .user_agent("malakt-mahoz")
         .build();
-    let agent = Agent::with_parts(config, DefaultConnector::default(), Checked(names));
-    let sent = agent.get(url).header("accept", accept).call();
-    let mut response = sent.map_err(|e| match &e {
+    Agent::with_parts(config, DefaultConnector::default(), Checked(names))
+}
+
+fn refused(url: &str, error: &Error) -> String {
+    match error {
         Error::Other(why) if why.is::<NotOnTheInternet>() => {
             let host = url::Url::parse(url).ok();
             let host = host.as_ref().and_then(|url| url.host_str());
@@ -119,8 +115,59 @@ fn ask_by(
                 host = host.unwrap_or(url)
             )
         }
-        _ => malakt_ai::reach::unreached(url, &e),
-    })?;
+        _ => malakt_ai::reach::unreached(url, error),
+    }
+}
+
+pub fn send(roots: RootCerts, ask: &Ask) -> Result<Answer, String> {
+    send_by(DefaultResolver::default(), roots, ask)
+}
+
+fn send_by(names: impl Resolver, roots: RootCerts, ask: &Ask) -> Result<Answer, String> {
+    use std::io::Read;
+    use ureq::http::Request;
+    let url = ask.url.as_str();
+    let agent = agent(names, roots);
+    let mut request = Request::builder().method(ask.method.as_str()).uri(url);
+    for (name, value) in &ask.headers {
+        request = request.header(name, value);
+    }
+    let unsent = |e: ureq::http::Error| say!("request の入力を読めません: {error}", error = e);
+    let sent = match &ask.body {
+        Some(body) => agent.run(request.body(body.as_str()).map_err(unsent)?),
+        None => agent.run(request.body(()).map_err(unsent)?),
+    };
+    let mut response = sent.map_err(|e| refused(url, &e))?;
+    let headers = response.headers().iter().filter_map(|(name, value)| {
+        Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+    });
+    let headers = headers.collect();
+    let status = response.status().as_u16();
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(MAX_ANSWER_BYTES as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| say!("{url} を読めませんでした: {e}", url, e))?;
+    Ok(Answer {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn ask_by(
+    names: impl Resolver,
+    roots: RootCerts,
+    url: &str,
+    accept: &str,
+    max: u64,
+) -> Result<Reply, String> {
+    use std::io::Read;
+    let agent = agent(names, roots);
+    let sent = agent.get(url).header("accept", accept).call();
+    let mut response = sent.map_err(|e| refused(url, &e))?;
     let location = response.headers().get("location");
     let location = location.and_then(|to| to.to_str().ok()).map(str::to_owned);
     let mut body = Vec::new();
@@ -227,6 +274,22 @@ mod tests {
                 "インターネットのホストではありません: q7xk2mvp.example"
             );
         }
+    }
+
+    #[test]
+    fn a_plugin_request_to_a_name_on_the_local_network_is_not_sent() {
+        let ask = Ask {
+            url: "https://q7xk2mvp.example/a".into(),
+            method: "POST".into(),
+            headers: Default::default(),
+            body: Some("t4hz9w".into()),
+        };
+        let names = Names(&["10.0.0.1:443"]);
+        let refused = send_by(names, RootCerts::PlatformVerifier, &ask);
+        assert_eq!(
+            refused.unwrap_err(),
+            "インターネットのホストではありません: q7xk2mvp.example"
+        );
     }
 
     #[test]
