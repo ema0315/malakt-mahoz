@@ -49,7 +49,7 @@ model Sent {
   id: int64 | null;
 }
 
-@doc("送信待ち・並列の発言への操作。now=実行を止めてこの発言を送る、parallel=並列にする、cancel=取り消す、back=並列から続きに戻す")
+@doc("送信待ち・並列の発言への操作。now=実行を止めてこの発言を送る、parallel=並列にする、cancel=キャンセルする、back=並列から続きに戻す")
 union WaitingAct {
   "now",
   "parallel",
@@ -196,7 +196,7 @@ op say(
   @doc("送った側が行を見分けるための印。watch の行にそのまま返る") mark?: string,
 ): Sent;
 
-@doc("考え中の会話に発言を足す。続きにするか並列にするかはアプリが決める。考え中でなければ送らずに idle を返す。")
+@doc("考え中の会話に発言を追加する。続きにするか並列にするかはアプリが決める。考え中でなければ送らずに idle を返す。")
 op steer(
   @doc("会話の ID") chat: string,
   @doc("本文。files があれば空でもよい") text: string,
