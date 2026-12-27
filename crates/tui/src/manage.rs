@@ -138,6 +138,7 @@ pub enum Press {
         value: String,
     },
     Copy(String),
+    CopyCommand(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -230,6 +231,7 @@ pub enum Step {
     Pair,
     Verify(Change),
     Copy(String),
+    CopyCommand(String),
 }
 
 pub struct Manage {
@@ -952,6 +954,9 @@ impl Manage {
             lines.push(line(say!("キー"), secret.clone(), Press::Nothing));
             let copy = Press::Copy(secret.clone());
             lines.push(line(say!("キーをコピー"), "", copy));
+            let command = Press::CopyCommand(secret.clone());
+            let name = say!("Claude Code に HTTP で登録するコマンドをコピー");
+            lines.push(line(name, "", command));
         }
         if !rule {
             let name = text(&row["name"]);
@@ -1305,6 +1310,10 @@ impl Manage {
                 lock::write_while_unlocked(store, |s| s.set_setting(OUTSIDE, value))?;
             }
             Press::Copy(text) => return Ok(Step::Copy(text)),
+            Press::CopyCommand(key) => {
+                let command = keyring::saved_claude_http_command(store, &key)?;
+                return Ok(Step::CopyCommand(command));
+            }
             Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
             Press::Access(change) => {
                 let grave = ["rotate", "revoke", "remove_rule"].contains(&change.command);
@@ -1746,5 +1755,24 @@ mod tests {
             let shown = page.lines.iter().find(|l| l.name == "利用時間").unwrap();
             assert_eq!(shown.value, label);
         }
+    }
+
+    #[test]
+    fn the_command_to_register_over_http_carries_the_issued_key() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(keyring::HTTP_PORT_KEY, Some("40001"))
+            .unwrap();
+        let mut page = Manage::new(Page::Keys);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "アクセスキーを発行");
+        let secret = page.lines[0].value.clone();
+        let name = "Claude Code に HTTP で登録するコマンドをコピー";
+        page.at = page.lines.iter().position(|l| l.name == name).unwrap();
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let Step::CopyCommand(command) = page.key(&mut s, key, typing).unwrap() else {
+            panic!();
+        };
+        assert!(command.contains("http://127.0.0.1:40001/mcp"));
+        assert!(command.contains(&secret));
     }
 }
