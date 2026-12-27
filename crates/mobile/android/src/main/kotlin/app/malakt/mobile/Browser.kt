@@ -190,8 +190,9 @@ class Browsing(app: Context) {
     }
 
     fun visit(url: String) {
-        if (url == asked || url == page) return
-        if (webURL(url) == null) away = url else show(url)
+        if (webURL(url) == null) away = url
+        else if (url == asked || url == page) away = ""
+        else show(url)
     }
 
     fun step(by: Int) {

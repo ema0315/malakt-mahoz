@@ -292,9 +292,9 @@ class Web(id: String = UUID.randomUUID().toString()) : Pane(id) {
         tab = row.optLong("tab")
         called = row.text("name")
         val url = row.text("url")
-        if (url == told) return
+        if (busy || url == told) return
         told = url
-        if (busy || url.isEmpty()) return
+        if (url.isEmpty()) return
         browsing?.visit(url) ?: run { later = url }
     }
 
@@ -314,6 +314,7 @@ class Lead(private val m: Mobile, val pc: String) {
     var told: Any? = null
     var waits = 0
         private set
+    var idle: () -> Unit = {}
 
     fun tab(pane: Pane) = when (pane) {
         is Far -> if (pane.pc == pc) pane.terminal ?: 0L else 0L
@@ -340,7 +341,7 @@ class Lead(private val m: Mobile, val pc: String) {
             catch (failure: Exception) {
                 if (!quiet) m.fail(failure.message ?: tr("PC に送れませんでした"))
                 failed()
-            } finally { if (holds) waits-- }
+            } finally { if (holds && --waits == 0) idle() }
         }
     }
 
@@ -394,7 +395,14 @@ class Terminal {
 
     private fun led(m: Mobile, pc: String) = lead?.takeIf { it.pc == pc } ?: Lead(m, pc).also {
         lead = it
+        it.idle = { replay(it) }
         strip.lead = ::gather
+    }
+
+    private fun replay(lead: Lead) {
+        if (lead.strip.isEmpty()) return
+        val rows = JSONObject(lead.strip).rows("tabs")
+        for (pane in panes) if (pane is Web) rows.firstOrNull { it.optLong("tab") == pane.tab }?.let { pane.follow(it, false) }
     }
 
     private fun settle(lead: Lead) {
@@ -442,10 +450,12 @@ class Terminal {
     }
 
     fun turn(kind: String) {
-        if (kind == pane.kind) return
-        val at = panes.indexOfLast { it.kind == kind }
+        val linked = kind == "browser" && lead != null
+        fun spare(pane: Pane) = pane.starter && pane.unused
+        if (kind == pane.kind && !(linked && spare(pane))) return
+        val at = panes.indexOfLast { it.kind == kind && !(linked && spare(it)) }
         if (at >= 0) return select(at)
-        if (panes.size > 1 || !pane.starter || !pane.unused) return if (kind == "browser") addPage() else add(Console())
+        if (linked || panes.size > 1 || !spare(pane)) return if (kind == "browser") addPage() else add(Console())
         val made = if (kind == "browser") Web() else Console()
         made.starter = true
         place(listOf(made))

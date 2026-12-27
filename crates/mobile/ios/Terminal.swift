@@ -279,6 +279,7 @@ struct Printed: UIViewRepresentable {
     fileprivate var strip = Record()
     fileprivate var told: Int?
     fileprivate var waits = 0
+    fileprivate var idle: () -> Void = {}
 
     init(_ m: Mobile, _ pc: String) {
         self.m = m
@@ -307,7 +308,12 @@ struct Printed: UIViewRepresentable {
     private func send(_ entries: [String: Any?], holds: Bool = false, quiet: Bool = false, failed: @escaping () -> Void = {}, done: @escaping (Record) -> Void = { _ in }) {
         if holds { waits += 1 }
         Task { [self] in
-            defer { if holds { waits -= 1 } }
+            defer {
+                if holds {
+                    waits -= 1
+                    if waits == 0 { idle() }
+                }
+            }
             do { done(try await m.send(linked("ask", ["id": pc, "ask": json(entries)]))) } catch {
                 if !(error is CancellationError) && !quiet { m.fail(error.localizedDescription) }
                 failed()
@@ -366,8 +372,16 @@ struct Printed: UIViewRepresentable {
         if let lead, lead.pc == pc { return lead }
         let made = Lead(m, pc)
         lead = made
+        made.idle = { [weak self, weak made] in if let made { self?.replay(made) } }
         strip.lead = { [weak self] in self?.gather($0) }
         return made
+    }
+
+    private func replay(_ lead: Lead) {
+        let rows = lead.strip.rows("tabs")
+        for case let web as Web in panes {
+            if let row = rows.first(where: { $0.int("tab") == web.tab }) { web.follow(row, false) }
+        }
     }
 
     private func settle(_ lead: Lead) {
@@ -418,9 +432,11 @@ struct Printed: UIViewRepresentable {
     }
 
     func turn(_ kind: String) {
-        guard kind != pane.kind else { return }
-        if let at = panes.lastIndex(where: { $0.kind == kind }) { return select(at) }
-        guard panes.count == 1, pane.starter, pane.unused else { return kind == "browser" ? addPage() : add(Console()) }
+        let linked = kind == "browser" && lead != nil
+        let spare = { (pane: Pane) in pane.starter && pane.unused }
+        guard kind != pane.kind || linked && spare(pane) else { return }
+        if let at = panes.lastIndex(where: { $0.kind == kind && !(linked && spare($0)) }) { return select(at) }
+        guard !linked, panes.count == 1, spare(pane) else { return kind == "browser" ? addPage() : add(Console()) }
         let made: Pane = kind == "browser" ? Web() : Console()
         made.starter = true
         panes = [made]
