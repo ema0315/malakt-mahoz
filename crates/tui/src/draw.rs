@@ -22,12 +22,16 @@ use crate::bot::{Chat, State};
 use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
+use crate::filter::Field;
 use crate::history::History;
 use crate::link::{self, Link};
+use crate::manage::Manage;
 use crate::model::{Chooser, Known};
+use crate::notices;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
+use malakt_ai::talk::WaitingAct;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
 const CARD: Color = Color::Rgb(0x1b, 0x1a, 0x1d);
@@ -272,10 +276,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         }
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
+        (Some(Pane::Notices(_)), Go::Notices) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 15;
+    let others = app.workspaces.len() + app.shells.len() + 16;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -286,6 +291,16 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             None,
         ));
     };
+    let unread = notices::unread(&app.notices);
+    rows.push((
+        say!("通知").into(),
+        if unread > 0 {
+            unread.to_string()
+        } else {
+            String::new()
+        },
+        Some(Go::Notices),
+    ));
     rows.push((
         say!("すべてのタスク").into(),
         String::new(),
@@ -500,6 +515,7 @@ fn name_of(app: &App, id: PaneId) -> String {
             format!("{} {id}", t.name)
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
+        Some(Pane::Notices(_)) => say!("通知").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -584,11 +600,10 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 );
                 spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
-                spots.extend(
-                    choices
-                        .into_iter()
-                        .map(|(r, text)| (r, Spot::Say(id, text))),
-                );
+                spots.extend(choices.into_iter().map(|(r, pressed)| match pressed {
+                    Pressed::Say(text) => (r, Spot::Say(id, text)),
+                    Pressed::Waiting(said, act) => (r, Spot::Waiting(id, said, act)),
+                }));
             }
         }
         Some(Pane::Shell(shell)) => {
@@ -596,7 +611,13 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 terminal(frame, inner, &tab.terminal, on);
             }
         }
-        Some(Pane::Settings { at, bot, editor }) => {
+        Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Settings {
+            page: Some(page), ..
+        }) => rows = managed(frame, padded, page, on),
+        Some(Pane::Settings {
+            at, bot, editor, ..
+        }) => {
             let editing = bot.as_deref().filter(|_| editor.is_some());
             rows = settings(app, frame, padded, *at, (editor.as_ref(), editing), on);
         }
@@ -731,6 +752,75 @@ fn pick(
     rows
 }
 
+fn noticed(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.notices.is_empty() {
+        let empty = say!("通知はありません");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = notices::chosen(&app.notices, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.notices.iter().enumerate().skip(skip);
+    for (y, (ix, notice)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_chat_time(notice.created_at, now);
+        let (mark, color) = match notice.is_unread() {
+            true => ("●", INK),
+            false => (" ", MUTED),
+        };
+        let room = (line.width as usize).saturating_sub(4 + when.width());
+        let text = cut(&notice.headline(), room);
+        put(
+            frame,
+            line,
+            Line::from(vec![
+                Span::styled(format!("{mark} "), ink(GOLD)),
+                Span::styled(text, ink(color)),
+            ]),
+        );
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
+}
+
+fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usize) {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(ink(MUTED));
+    let inner = block.inner(area).inner(Margin::new(1, 0));
+    frame.render_widget(block, area);
+    for (y, field) in Field::ALL.iter().enumerate() {
+        let line = row(inner, y as u16);
+        if line.height == 0 {
+            break;
+        }
+        if y == at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
+        }
+        let value = field.value(&list.query, &app.people);
+        let text = format!("{}  {value}", field.label());
+        put(frame, line, Line::raw(cut(&text, line.width as usize)));
+    }
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -777,7 +867,11 @@ fn tasks(
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
-        Typing::Choose(picking) => picking.shown(&list.editor.text()).len().min(8) as u16 + 3,
+        Typing::Filter(_) => Field::ALL.len() as u16 + 2,
+        Typing::Choose(picking) => {
+            let about = told(picking, area.width as usize).len();
+            (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
+        }
         _ => 3,
     };
     let [head, mut body, bottom] = Split::vertical([
@@ -808,12 +902,23 @@ fn tasks(
             ink(GOLD),
         ));
     }
-    if list.query.sort != view::Sort::default() {
-        let sort = format!("  {}", list.query.sort.label());
+    let filters = list.query.active_count() - usize::from(!list.query.q.trim().is_empty());
+    if filters > 0 {
+        let told = format!("  {} {filters}", say!("絞り込み"));
+        line.push(Span::styled(told, ink(GOLD)));
+    }
+    if list.query.sort != view::Sort::default() || list.query.descending {
+        let turned = match list.query.descending {
+            true => format!(" ({})", say!("逆順")),
+            false => String::new(),
+        };
+        let sort = format!("  {}{turned}", list.query.sort.label());
         line.push(Span::styled(sort, ink(MUTED)));
     }
     put(frame, head, Line::from(line));
-    if list.typing != Typing::None {
+    if let Typing::Filter(filtering) = &list.typing {
+        filters_of(app, frame, bottom, list, filtering.at);
+    } else if list.typing != Typing::None {
         let hint = match list.typing {
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
@@ -821,7 +926,10 @@ fn tasks(
             Typing::Due(_) | Typing::Start(_) => "YYYY-MM-DD",
             Typing::Description(_) => say!("説明"),
             Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
-            Typing::Choose(_) => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Label => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Place => say!("タスクを移動"),
+            Typing::Choose(_) => say!("タスクを削除"),
+            Typing::Subtask(_) => say!("サブタスクを追加"),
             _ => say!("タスクを追加"),
         };
         let mut input = bottom;
@@ -951,8 +1059,20 @@ fn tasks(
     rows
 }
 
+fn told(picking: &Picking, width: usize) -> Vec<String> {
+    let lines = std::iter::once(picking.asked.as_str()).chain(picking.about.iter().copied());
+    let lines = lines.filter(|line| !line.is_empty());
+    lines.flat_map(|line| wrap(line, width)).collect()
+}
+
 fn options(frame: &mut Frame, area: Rect, picking: &Picking, query: &str) {
     frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
+    let lines = told(picking, area.width as usize);
+    let [top, area] =
+        Split::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
+    for (y, line) in lines.into_iter().enumerate() {
+        put(frame, row(top, y as u16), Line::styled(line, ink(GOLD)));
+    }
     let shown = picking.shown(query);
     let at = picking.at.min(shown.len().saturating_sub(1));
     let skip = (at + 1).saturating_sub(area.height as usize);
@@ -1047,10 +1167,42 @@ fn detail(
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+#[derive(Debug, PartialEq)]
+enum Pressed {
+    Say(String),
+    Waiting(u64, WaitingAct),
+}
+
+fn queued(width: usize, said: u64) -> Row {
+    let state = say!("送信待ち");
+    let acts = [
+        (say!("止めて送信"), WaitingAct::Now),
+        (say!("取り消す"; "queue"), WaitingAct::Cancel),
+    ];
+    let taken: usize = acts.iter().map(|(name, _)| name.width() + 4).sum();
+    let mut x = width.saturating_sub(state.width() + taken);
+    let mut spans = vec![Span::raw(" ".repeat(x)), Span::styled(state, ink(MUTED))];
+    x += state.width();
+    let mut pressed = Vec::new();
+    for (name, act) in acts {
+        let label = format!(" {name} ");
+        spans.push(Span::raw("  "));
+        x += 2;
+        let wide = wide(&label);
+        pressed.push((x as u16, wide, Pressed::Waiting(said, act)));
+        x += usize::from(wide);
+        spans.push(Span::styled(label, Style::new().bg(RAISED).fg(INK)));
+    }
+    let mut row = Row::from(Line::from(spans));
+    row.acts = pressed;
+    row
+}
+
 struct Row {
     line: Line<'static>,
     links: Vec<(u16, u16, usize)>,
     choice: Option<String>,
+    acts: Vec<(u16, u16, Pressed)>,
 }
 
 impl From<Line<'static>> for Row {
@@ -1059,6 +1211,7 @@ impl From<Line<'static>> for Row {
             line,
             links: Vec::new(),
             choice: None,
+            acts: Vec::new(),
         }
     }
 }
@@ -1097,6 +1250,7 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
                 line: Line::from(spans),
                 links: places,
                 choice: None,
+                acts: Vec::new(),
             });
         }
         at += 1;
@@ -1299,7 +1453,12 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Places<String>, Places<String>, Places<usize>, Places<usize>) {
+) -> (
+    Places<String>,
+    Places<Pressed>,
+    Places<usize>,
+    Places<usize>,
+) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
         None => {
@@ -1369,9 +1528,8 @@ fn talk(
             };
             lines.push(line.into());
         }
-        if chat.queued.contains(&at) {
-            let line = Line::styled(say!("送信待ち"), ink(MUTED));
-            lines.push(line.alignment(Alignment::Right).into());
+        if let Some(&(_, waiting)) = chat.queued.iter().find(|(row, _)| *row == at) {
+            lines.push(queued(width, waiting));
         }
         before = kind;
     }
@@ -1439,7 +1597,11 @@ fn talk(
     for (y, line) in (0u16..).zip(lines.drain(end.saturating_sub(room)..end)) {
         if let Some(choice) = line.choice {
             let spot = Rect::new(body.x, body.y + y, body.width, 1);
-            choices.push((spot.intersection(body), choice));
+            choices.push((spot.intersection(body), Pressed::Say(choice)));
+        }
+        for (x, width, pressed) in line.acts {
+            let spot = Rect::new(body.x + x, body.y + y, width, 1);
+            choices.push((spot.intersection(body), pressed));
         }
         for (x, width, ix) in line.links {
             if let Some(link) = links.get(ix) {
@@ -1514,10 +1676,21 @@ fn settings(
         put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {
-                let (rows, (x, _)) = editor.rows(usize::MAX);
-                put(frame, right, Line::styled(rows.concat(), ink(GOLD)));
+                let secret = key == crate::shared::KEY;
+                let (mut lines, (x, y)) = editor.rows(usize::MAX);
+                if secret {
+                    lines = lines
+                        .iter()
+                        .map(|l| "•".repeat(l.chars().count()))
+                        .collect();
+                }
+                let before: usize = lines.iter().take(y).map(|l| l.width() + 1).sum();
+                let skipped = (before + x).saturating_sub(usize::from(right.width) - 1);
+                let line = Line::styled(lines.join(" "), ink(GOLD));
+                frame.render_widget(Paragraph::new(line).scroll((0, skipped as u16)), right);
                 if on {
-                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                    let x = (before + x - skipped) as u16;
+                    frame.set_cursor_position(Position::new(right.x + x, right.y));
                 }
             }
             None => {
@@ -1526,8 +1699,51 @@ fn settings(
                 put(
                     frame,
                     right,
-                    Line::styled(app.setting(key, editing), ink(color)),
+                    Line::styled(app.setting(key, editing).replace('\n', " "), ink(color)),
                 );
+            }
+        }
+    }
+    rows
+}
+
+fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect, usize)> {
+    put(
+        frame,
+        row(area, 0),
+        Line::styled(page.of.title().to_owned(), ink(MUTED)),
+    );
+    let below = Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let skip = (page.at + 1).saturating_sub(usize::from(below.height));
+    let widest = page.lines.iter().map(|l| l.name.width()).max().unwrap_or(0);
+    let names = (widest as u16 + 3).min(below.width / 5 * 3);
+    let mut rows = Vec::new();
+    let shown = page.lines.iter().enumerate().skip(skip);
+    for (y, (ix, line)) in shown.take(usize::from(below.height)).enumerate() {
+        let area = row(below, y as u16);
+        rows.push((area, ix));
+        if ix == page.at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let [left, right] =
+            Split::horizontal([Constraint::Length(names), Constraint::Fill(1)]).areas(area);
+        put(frame, left, Line::raw(format!(" {}", line.name)));
+        match page.editor.as_ref().filter(|_| ix == page.at) {
+            Some(editor) => {
+                let (typed, (x, y)) = editor.rows(usize::MAX);
+                let last = typed.get(y).cloned().unwrap_or_default();
+                put(frame, right, Line::styled(last, ink(GOLD)));
+                if on {
+                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                }
+            }
+            None => {
+                let value = line.value.replace('\n', " ⏎ ");
+                put(frame, right, Line::styled(value, ink(MUTED)));
             }
         }
     }
@@ -1613,6 +1829,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         ]
     } else {
         match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Filter(_)) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("変更")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Choose(_)) => vec![
                 ("↑↓", say!("選ぶ")),
                 ("Enter", say!("決定")),
@@ -1646,6 +1867,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("l", say!("ラベル")),
                 ("n", say!("説明")),
                 ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1674,8 +1899,14 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("l", say!("ラベル")),
                 ("n", say!("説明")),
                 ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
+                ("R", say!("逆順")),
+                ("f", say!("絞り込み")),
             ],
             Some(Pane::Bot { react: Some(_), .. }) => vec![
                 ("↑↓", say!("選ぶ")),
@@ -1722,6 +1953,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
                         keys.insert(0, ("Esc", say!("停止")));
                     }
+                    if chat.is_some_and(|chat| !chat.queued.is_empty()) {
+                        keys.insert(0, ("Ctrl+X", say!("取り消す"; "queue")));
+                        keys.insert(0, ("Ctrl+S", say!("止めて送信")));
+                    }
                     if chat.is_some_and(|chat| chat.choices().is_some()) {
                         keys.insert(0, ("↑↓", say!("選ぶ")));
                     }
@@ -1733,9 +1968,22 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             },
             Some(Pane::Settings { .. }) if app.choosing_head => vec![("Esc", say!("キャンセル"))],
             Some(Pane::Settings {
+                page: Some(page), ..
+            }) if page.editor.is_some() => {
+                vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))]
+            }
+            Some(Pane::Settings { page: Some(_), .. }) => {
+                vec![("Enter", say!("変更")), ("Esc", say!("戻る"))]
+            }
+            Some(Pane::Settings {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Notices(_)) => vec![
+                ("Enter", say!("開く")),
+                ("Space", say!("完了")),
+                ("m", say!("すべて既読にする")),
+            ],
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
@@ -1820,6 +2068,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_waiting_message_can_be_pressed_where_its_buttons_are_written() {
+        let row = queued(60, 7);
+        let text: String = row.line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text.width(), 60);
+        let pressed: Vec<_> = row
+            .acts
+            .iter()
+            .map(|(x, wide, act)| {
+                let before: String = text
+                    .chars()
+                    .scan(0, |at, c| {
+                        let start = *at;
+                        *at += c.width().unwrap_or(0);
+                        Some((start, c))
+                    })
+                    .filter(|(at, _)| (usize::from(*x)..usize::from(x + wide)).contains(at))
+                    .map(|(_, c)| c)
+                    .collect();
+                (before, act)
+            })
+            .collect();
+        assert_eq!(
+            pressed,
+            [
+                (
+                    " 止めて送信 ".to_owned(),
+                    &Pressed::Waiting(7, WaitingAct::Now)
+                ),
+                (
+                    " 取り消す ".to_owned(),
+                    &Pressed::Waiting(7, WaitingAct::Cancel)
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn reactions_of_both_sides_are_written_together() {
         let item = serde_json::json!({"k": "assistant", "t": "k3", "r": [
             {"e": "👍"}, {"e": "🎉", "bot": true},
@@ -1899,6 +2184,7 @@ mod tests {
                 at: 0,
                 bot: None,
                 editor: None,
+                page: None,
             },
         );
         let text = shown(&mut app);
