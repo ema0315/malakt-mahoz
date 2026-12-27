@@ -24,18 +24,25 @@ const PRESETS: [(&str, Expiry); 5] = [
 pub fn run(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<Value> {
     lock::write_while_unlocked(s, |s| {
         let (made, secret) = change(s, command, id, v)?;
-        let pair = |id: &str, name: &str| json!({"id":id,"name":name});
-        let modes: Vec<Value> = MODES.map(|(id, mode)| pair(id, mode.label())).into();
-        let mut presets = vec![pair("", say!("期限なし"; "access"))];
-        presets.extend(PRESETS.map(|(id, preset)| pair(id, preset.label())));
-        let rows = |keys: Vec<AccessKey>, rule: bool| -> Vec<Value> {
-            keys.iter().map(|key| row(key, rule)).collect()
-        };
-        Ok(json!({
-            "made":made,"secret":secret,"modes":modes,"presets":presets,"weekdays":WEEKDAYS.map(tell),
-            "keys":rows(s.access_keys()?, false),"rules":rows(s.keyless_rules()?, true)
-        }))
+        let mut shown = listed(s)?;
+        shown["made"] = json!(made);
+        shown["secret"] = json!(secret);
+        Ok(shown)
     })
+}
+
+pub fn listed(s: &Store) -> Result<Value> {
+    let pair = |id: &str, name: &str| json!({"id":id,"name":name});
+    let modes: Vec<Value> = MODES.map(|(id, mode)| pair(id, mode.label())).into();
+    let mut presets = vec![pair("", say!("期限なし"; "access"))];
+    presets.extend(PRESETS.map(|(id, preset)| pair(id, preset.label())));
+    let rows = |keys: Vec<AccessKey>, rule: bool| -> Vec<Value> {
+        keys.iter().map(|key| row(key, rule)).collect()
+    };
+    Ok(json!({
+        "modes":modes,"presets":presets,"weekdays":WEEKDAYS.map(tell),
+        "keys":rows(s.access_keys()?, false),"rules":rows(s.keyless_rules()?, true)
+    }))
 }
 
 fn change(s: &mut Store, command: &str, id: &str, v: &Values) -> Result<(Id, Option<String>)> {

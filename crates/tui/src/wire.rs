@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use malakt_words::say;
 use std::io::{IsTerminal, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -68,6 +69,14 @@ fn frame(stream: &mut TcpStream, kind: u8, bytes: &[u8]) -> std::io::Result<()> 
 
 pub fn ask_verify(stream: &mut TcpStream, action: &str) -> std::io::Result<()> {
     frame(stream, VERIFY, action.as_bytes())
+}
+
+pub fn copy(stream: &mut TcpStream, text: &str) -> std::io::Result<()> {
+    frame(stream, DRAW, clipboard(text).as_bytes())
+}
+
+fn clipboard(text: &str) -> String {
+    format!("\x1b]52;c;{}\x07", STANDARD.encode(text))
 }
 
 pub fn next_shown(stream: &mut impl Read) -> std::io::Result<Shown> {
@@ -418,6 +427,11 @@ pub fn attach(db: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+
+    #[test]
+    fn a_copied_text_is_handed_to_the_terminal_as_osc_52() {
+        assert_eq!(clipboard("q7xk2mvp"), "\x1b]52;c;cTd4azJtdnA=\x07");
+    }
 
     fn keys(text: &str) -> Vec<Event> {
         let key = |c, kind| {

@@ -23,7 +23,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 46] = [
+const IN_A_TERMINAL: [&str; 48] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -70,6 +70,8 @@ const IN_A_TERMINAL: [&str; 46] = [
     manage::EXPORT,
     manage::IMPORT,
     manage::SYNC,
+    manage::KEYS,
+    manage::RULES,
 ];
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -384,8 +386,10 @@ mod tests {
                 manage::PEOPLE,
                 manage::SYNC,
                 LOCK_ON,
-                "LockedNotices",
                 AUTO_LOCK,
+                "LockedNotices",
+                manage::KEYS,
+                manage::RULES,
                 PANE_KEYS,
                 manage::PLUGINS
             ]

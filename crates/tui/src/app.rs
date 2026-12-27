@@ -46,7 +46,7 @@ use crate::filter::{self, Filtering};
 use crate::head::{self, Head};
 use crate::history::History;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
-use crate::manage::{self, Manage, Page};
+use crate::manage::{self, Change, Manage, Page};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::notices;
@@ -80,11 +80,16 @@ pub enum Msg {
     Stop,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum TurningOn {
-    No,
-    Wanted,
-    Asked,
+#[derive(Clone, PartialEq, Debug)]
+pub enum Owner {
+    LockOn,
+    Change(Change),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Verifying {
+    of: Owner,
+    asked: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -554,7 +559,8 @@ pub struct App {
     lockable: bool,
     seen_by_someone: bool,
     used_at: i64,
-    turning_on: TurningOn,
+    verifying: Option<Verifying>,
+    copying: Option<String>,
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
@@ -638,7 +644,8 @@ impl App {
             lockable: false,
             seen_by_someone: false,
             used_at: 0,
-            turning_on: TurningOn::No,
+            verifying: None,
+            copying: None,
             app_open: false,
             desk: None,
             sent: HashMap::new(),
@@ -809,6 +816,7 @@ impl App {
 
     fn lock(&mut self) {
         if self.lockable {
+            self.forget_secrets();
             self.unlock = Unlock::Closed(None);
             let done = self.gate.lock(&mut self.store);
             self.note(done);
@@ -817,7 +825,7 @@ impl App {
 
     fn joined(&mut self) {
         self.seen_by_someone = true;
-        self.turning_on = TurningOn::No;
+        self.verifying = None;
         self.quit_asked = None;
         self.gate = lock::Gate::default();
         self.unlock = Unlock::Closed(None);
@@ -827,7 +835,8 @@ impl App {
 
     fn left(&mut self) {
         self.seen_by_someone = false;
-        self.turning_on = TurningOn::No;
+        self.verifying = None;
+        self.forget_secrets();
         let alone = self.lockable && self.unlock == Unlock::Open && !home::held(&self.db);
         self.unlock = Unlock::Closed(None);
         let done = match alone {
@@ -852,23 +861,34 @@ impl App {
         }
     }
 
-    fn asks_to_turn_on(&mut self) -> bool {
-        let wanted = self.turning_on == TurningOn::Wanted;
-        if wanted {
-            self.turning_on = TurningOn::Asked;
+    fn want_owner(&mut self, of: Owner) {
+        if self.verifying.is_none() {
+            self.verifying = Some(Verifying { of, asked: false });
         }
-        wanted
     }
 
-    fn turn_on(&mut self, answer: Result<(), Refusal>) {
-        self.turning_on = TurningOn::No;
+    fn asks_owner(&mut self) -> Option<&'static str> {
+        let waiting = self.verifying.as_mut().filter(|v| !v.asked)?;
+        waiting.asked = true;
+        Some(match &waiting.of {
+            Owner::LockOn => say!("ロックを有効にする"),
+            Owner::Change(change) => change.asked(),
+        })
+    }
+
+    fn verified(&mut self, of: Owner, answer: Result<(), Refusal>) {
         match answer {
             Ok(()) => {
                 let now = malakt_core::now_ms() / 1000;
                 self.used_at = now;
-                let done = self.write(lock::enable);
-                self.note(done);
-                self.keep_open(now);
+                match of {
+                    Owner::LockOn => {
+                        let done = self.write(lock::enable);
+                        self.note(done);
+                        self.keep_open(now);
+                    }
+                    Owner::Change(change) => self.apply(&change),
+                }
             }
             Err(Refusal::NoPasskey) => {
                 self.notice = Some(say!("この端末にはパスキーがありません").into());
@@ -877,9 +897,39 @@ impl App {
         }
     }
 
+    fn apply(&mut self, change: &Change) {
+        match change.run(&mut self.store) {
+            Ok(done) => {
+                for pane in self.panes.values_mut() {
+                    if let Pane::Settings {
+                        page: Some(page), ..
+                    } = pane
+                    {
+                        if page.shows(&change.id) {
+                            page.took(&done);
+                        }
+                    }
+                }
+                self.note(Ok(()));
+            }
+            Err(error) => self.note(Err(error)),
+        }
+    }
+
+    fn forget_secrets(&mut self) {
+        for pane in self.panes.values_mut() {
+            if let Pane::Settings {
+                page: Some(page), ..
+            } = pane
+            {
+                page.forget_secret();
+            }
+        }
+    }
+
     fn unlocked(&mut self, answer: Result<(), Refusal>) {
-        if self.turning_on == TurningOn::Asked {
-            return self.turn_on(answer);
+        if let Some(waiting) = self.verifying.take_if(|v| v.asked) {
+            return self.verified(waiting.of, answer);
         }
         if self.unlock != Unlock::Asking {
             return;
@@ -2950,8 +3000,8 @@ impl App {
                     return;
                 }
                 if name == LOCK_ON {
-                    if !self.lockable && self.turning_on == TurningOn::No {
-                        self.turning_on = TurningOn::Wanted;
+                    if !self.lockable {
+                        self.want_owner(Owner::LockOn);
                     }
                     return;
                 }
@@ -3021,6 +3071,14 @@ impl App {
             Ok(manage::Step::Said(said)) => {
                 self.note(Ok(()));
                 self.notice = Some(said);
+            }
+            Ok(manage::Step::Verify(change)) => {
+                self.note(Ok(()));
+                self.want_owner(Owner::Change(change));
+            }
+            Ok(manage::Step::Copy(text)) => {
+                self.copying = Some(text);
+                self.notice = Some(say!("アクセスキーをコピーしました。").into());
             }
             Ok(manage::Step::Pair) => {
                 self.note(Ok(()));
@@ -3780,8 +3838,11 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         _ => true,
                     };
                     app.remember_bot();
-                    if app.asks_to_turn_on() {
-                        let _ = wire::ask_verify(&mut on.stream, say!("ロックを有効にする"));
+                    if let Some(action) = app.asks_owner() {
+                        let _ = wire::ask_verify(&mut on.stream, action);
+                    }
+                    if let Some(text) = app.copying.take() {
+                        let _ = wire::copy(&mut on.stream, &text);
                     }
                     if !stay {
                         let _ = on.stream.shutdown(Shutdown::Both);
@@ -3857,14 +3918,14 @@ mod tests {
         settings_at(&mut app, LOCK_ON);
         for (answer, on) in [(Err(Refusal::NoPasskey), false), (Ok(()), true)] {
             press(&mut app, KeyCode::Enter);
-            assert!(app.asks_to_turn_on());
-            assert!(!app.asks_to_turn_on());
+            assert!(app.asks_owner().is_some());
+            assert!(app.asks_owner().is_none());
             app.unlocked(answer);
             assert_eq!(lock::is_enabled(&app.store).unwrap(), on);
             assert!(!app.locked);
         }
         press(&mut app, KeyCode::Enter);
-        assert!(!app.asks_to_turn_on());
+        assert!(app.asks_owner().is_none());
     }
 
     #[test]
