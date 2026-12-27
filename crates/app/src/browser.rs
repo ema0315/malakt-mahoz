@@ -5637,6 +5637,7 @@ pub async fn read_page(
         .and_then(Value::as_u64)
         .map_or(MAX_READ_CHARS, |n| (n as usize).clamp(500, MAX_READ_CHARS));
     let (id, engine, loading) = page_engine(args, cx).await?;
+    wait_for_page_tools(&engine, cx).await;
     let (tx, rx) = async_channel::bounded(1);
     let told = malakt_words::held();
     engine.read(Box::new(move |raw: String| {
@@ -5709,6 +5710,7 @@ pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result
         Some(other) => return Err(format!("input が正しくありません: {other}")),
     };
     let (id, engine, _) = page_engine(args, cx).await?;
+    wait_for_page_tools(&engine, cx).await;
     let start = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}) : null))()",
         json!(name)
@@ -5735,6 +5737,16 @@ pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result
         waited += READER_STEP;
     }
     Err(say!("ページのツールが終わりませんでした").into())
+}
+
+async fn wait_for_page_tools(engine: &Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) {
+    let ready =
+        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.ready() : true))()";
+    let mut waited = Duration::ZERO;
+    while waited < CALL_WAIT && page_answer(engine, ready, cx).await == Ok(Value::Bool(false)) {
+        cx.background_executor().timer(READER_STEP).await;
+        waited += READER_STEP;
+    }
 }
 
 async fn page_answer(
