@@ -742,7 +742,17 @@ impl Bot {
         app: &str,
         hear: impl Fn(Said) + Send + Sync + 'static,
     ) -> Guest {
-        let open = move || Guest::open(keys, &code.host, code.port, &code.addresses, &[], hear);
+        let open = move || {
+            Guest::open(
+                keys,
+                &code.host,
+                code.port,
+                &code.addresses,
+                &[],
+                || false,
+                hear,
+            )
+        };
         during(cx, || {
             let guest = open().unwrap();
             guest

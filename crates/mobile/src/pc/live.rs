@@ -409,7 +409,10 @@ impl Live {
                     self.change(|seen| {
                         seen.bare |= error == PC_NEEDS_LOCK;
                         seen.error = error;
-                        seen.tries += 1;
+                        match seen.hurry {
+                            true => seen.looked = None,
+                            false => seen.tries += 1,
+                        }
                         if refused && seen.wanted {
                             seen.state = "refused";
                             seen.refused = Some(Instant::now());
@@ -465,6 +468,10 @@ impl Live {
             port,
             &addresses,
             &near,
+            || {
+                let seen = held(&self.seen);
+                seen.hurry || !seen.wanted
+            },
             move |said| match said {
                 Said::Event(event) => {
                     if let Some(me) = me.upgrade() {
