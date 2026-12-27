@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::github;
 use malakt_ai::keys::{self, KeyStore};
 use malakt_ai::talk::{Decision, WaitingAct};
 use malakt_core::act::{self, Act, Done};
@@ -69,6 +70,7 @@ pub enum Msg {
     Errand(Told),
     Keyed(Vec<malakt_ai::Provider>),
     Found(Found),
+    Github(Option<String>),
     Listed(Want, Listed),
     Desk(Value),
     DeskGone,
@@ -468,6 +470,7 @@ pub struct App {
     keychain: Arc<dyn KeyStore>,
     profiles: Option<Vec<Profile>>,
     removing_service: bool,
+    github: Option<Option<String>>,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -550,6 +553,7 @@ impl App {
             keychain: Arc::new(keys::Keychain),
             profiles: None,
             removing_service: false,
+            github: None,
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -2606,11 +2610,11 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => match self
-                .listed
-                .iter()
-                .find(|e| e.key == key && (e.field.is_some() || ai_rows::owns(key)))
-            {
+            ai_rows::ACCOUNT => ai_rows::account_text(self.github.as_ref()),
+            _ => match self.listed.iter().find(|e| {
+                e.key == key
+                    && (e.field.is_some() || ai_rows::owns(key) || key == shared::AUTO_UPDATE)
+            }) {
                 Some(entry) => entry.shown(),
                 None => self.store.setting(key).ok().flatten().unwrap_or_default(),
             },
@@ -2709,6 +2713,24 @@ impl App {
                         let next = malakt_ai::Effort::read(next);
                         let done = self.write(|s| seat::choose_effort(s, &bot, next));
                         self.note(done);
+                    }
+                    return;
+                }
+                if name == ai_rows::ACCOUNT {
+                    let out = self.out.clone();
+                    std::thread::spawn(move || {
+                        let login = github::read_login(&github::whoami(true));
+                        let _ = out.send(Msg::Github(login));
+                    });
+                    return;
+                }
+                if name == shared::AUTO_UPDATE {
+                    if let Some(next) = entry.next() {
+                        let next = Some(next).filter(|value| !value.is_empty());
+                        let done = self.write(|s| s.set_setting(name, next));
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
                     }
                     return;
                 }
@@ -3592,6 +3614,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
                 Msg::Found(found) => app.found = Some(found),
+                Msg::Github(login) => app.github = Some(login),
                 Msg::Listed(want, listed) => app.listed(&want, listed),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),

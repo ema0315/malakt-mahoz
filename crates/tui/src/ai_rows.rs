@@ -23,8 +23,19 @@ pub const REMOVE: &str = "ai.custom.remove";
 pub const SHELL: &str = "ai.shell";
 pub const ACP_SHELL: &str = "ai.acp_shell";
 
+pub const ACCOUNT: &str = "ai.github";
+
+pub fn account_text(read: Option<&Option<String>>) -> String {
+    match read {
+        None => say!("Enter で確認").into(),
+        Some(Some(login)) => format!("@{login}"),
+        Some(None) => say!("gh にログインしていません").into(),
+    }
+}
+
 pub fn owns(key: &str) -> bool {
     [
+        ACCOUNT,
         KEY,
         EFFORT,
         COORDINATOR,
@@ -257,6 +268,13 @@ mod tests {
         assert_eq!(Seat::of_bot(&store, &bot).provider, Provider::Claude);
         assert!(seats(&store).unwrap().customs.is_empty());
         assert_eq!(keys.get(added).unwrap(), None);
+    }
+
+    #[test]
+    fn the_github_account_is_shown_after_it_is_read() {
+        assert_eq!(account_text(None), "Enter で確認");
+        assert_eq!(account_text(Some(&Some("q7xk2mvp".into()))), "@q7xk2mvp");
+        assert_eq!(account_text(Some(&None)), "gh にログインしていません");
     }
 
     #[test]
