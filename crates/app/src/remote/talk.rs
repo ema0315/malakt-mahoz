@@ -207,6 +207,7 @@ impl Talking {
             "event": "chat", "chat": self.chat, "running": seen.running(),
             "steps": items.iter().filter_map(step).collect::<Vec<_>>(),
             "asks": asks, "text": seen.streaming.cloned().or(spoken).unwrap_or_default(),
+            "doing": seen.doing(),
             "rows": rows,
             "failed": failed,
             "reacted": self.from.checked_sub(1).map(|at| seen.bot_reactions(at)),

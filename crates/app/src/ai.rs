@@ -1311,6 +1311,7 @@ pub struct Session {
     pub history: Vec<SharedString>,
     running: Option<shell::Handle>,
     cli_thinking: bool,
+    cli_doing: Option<String>,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     desk: Option<wired::Desk>,
@@ -1448,6 +1449,12 @@ macro_rules! glance {
             items: &$from.items,
             busy: $from.busy,
             streaming: $from.streaming.as_ref(),
+            cli_doing: $from
+                .cli_doing
+                .as_deref()
+                .filter(|_| $from.running.is_some()),
+            shelling: $from.running.is_some() && !$from.cli_thinking,
+            agents: $from.agent_handles.iter().any(|h| !h.is_done()),
             reactions: &$from.reactions,
             pending: $from.pending.as_ref(),
             conversation: &$from.conversation,
@@ -1459,10 +1466,24 @@ macro_rules! glance {
     };
 }
 
+fn running_tool(items: &[Item]) -> Option<SharedString> {
+    items.iter().rev().find_map(|item| match item {
+        Item::Tool {
+            summary,
+            state: ToolState::Running,
+            ..
+        } => Some(summary.clone()),
+        _ => None,
+    })
+}
+
 pub(crate) struct Glance<'a> {
     pub items: &'a [Item],
     pub busy: bool,
     pub streaming: Option<&'a String>,
+    cli_doing: Option<&'a str>,
+    shelling: bool,
+    agents: bool,
     reactions: &'a HashMap<usize, Vec<Reaction>>,
     pub pending: Option<&'a Pending>,
     conversation: &'a str,
@@ -1473,6 +1494,18 @@ pub(crate) struct Glance<'a> {
 }
 
 impl<'a> Glance<'a> {
+    pub fn doing(&self) -> String {
+        let tool = running_tool(self.items);
+        let writing = self.streaming.is_some();
+        malakt_ai::doing::line(
+            self.cli_doing,
+            self.shelling,
+            tool.as_deref(),
+            self.agents,
+            writing,
+        )
+    }
+
     pub fn bot_reactions(&self, ix: usize) -> Vec<SharedString> {
         let list = self.reactions.get(&ix).into_iter().flatten();
         list.filter(|r| r.by_bot)
@@ -1564,6 +1597,7 @@ struct Conv {
     task: Option<Task<()>>,
     running: Option<shell::Handle>,
     cli_thinking: bool,
+    cli_doing: Option<String>,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     own_command: bool,
@@ -1620,6 +1654,7 @@ impl Conv {
             task: None,
             running: None,
             cli_thinking: false,
+            cli_doing: None,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
             own_command: false,
@@ -2222,6 +2257,7 @@ impl Session {
             history: Vec::new(),
             running: None,
             cli_thinking: false,
+            cli_doing: None,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
             desk: None,
@@ -4339,14 +4375,21 @@ impl Session {
     }
 
     pub fn doing(&self) -> Option<SharedString> {
-        self.items.iter().rev().find_map(|item| match item {
-            Item::Tool {
-                summary,
-                state: ToolState::Running,
-                ..
-            } => Some(summary.clone()),
-            _ => None,
-        })
+        running_tool(&self.items)
+    }
+
+    pub fn status_line(&self) -> String {
+        malakt_ai::doing::line(
+            self.cli_doing(),
+            self.command_running() && !self.thinking_in_cli(),
+            self.doing().as_deref(),
+            self.agents_running(),
+            self.streaming.is_some(),
+        )
+    }
+
+    pub(crate) fn cli_doing(&self) -> Option<&str> {
+        self.cli_doing.as_deref().filter(|_| self.command_running())
     }
 
     pub fn open_check_in(&mut self, chat: &str, cx: &mut Context<Self>) {
@@ -8940,6 +8983,7 @@ impl Session {
             task,
             running,
             cli_thinking,
+            cli_doing,
             agent_handles,
             agent_wait,
             own_command,
@@ -11359,6 +11403,7 @@ impl Session {
             s.push_shell(LineKind::Command, &format!("$ {display}"));
             s.running = Some(handle);
             s.cli_thinking = true;
+            s.cli_doing = None;
             cx.notify();
         })
         .map_err(gone)?;
@@ -12461,6 +12506,7 @@ impl Session {
         this.update(cx, |s, cx| {
             s.running = Some(handle.clone());
             s.cli_thinking = thinking;
+            s.cli_doing = None;
             cx.notify();
         })
         .map_err(|_| dropped())?;
@@ -12491,6 +12537,11 @@ impl Session {
                                 Some((stream, writing)) => {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
+                                    let changed = s.cli_doing.as_deref() != stream.doing();
+                                    if changed {
+                                        s.cli_doing = stream.doing().map(str::to_owned);
+                                        cx.emit(TextChanged);
+                                    }
                                     if stream.shown().len() != before {
                                         if let Some(writing) = writing {
                                             writing.show(stream.shown());
@@ -12508,6 +12559,7 @@ impl Session {
                                         output.code = Some(0);
                                         finished = true;
                                         s.running = None;
+                                        s.cli_doing = None;
                                         if !stays {
                                             if let Err(e) = handle.kill() {
                                                 s.push_shell(

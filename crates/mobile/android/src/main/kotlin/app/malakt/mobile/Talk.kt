@@ -53,6 +53,8 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         private set
     var fault by mutableStateOf("")
     var writing by mutableStateOf("")
+    var doing by mutableStateOf("")
+        private set
     var steps by mutableStateOf(emptyList<JSONObject>())
         private set
     var asks by mutableStateOf<JSONObject?>(null)
@@ -489,6 +491,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         asks = null
         reacted = emptyList()
         writing = ""
+        doing = ""
         rows = emptyList()
         going = false
         job = m.scope.launch {
@@ -515,6 +518,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                 sentFiles = emptyList()
                 reacted = emptyList()
                 writing = ""
+                doing = ""
                 rows = emptyList()
                 m.load()
                 took(news)
@@ -530,6 +534,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                     steps = emptyList()
                     asks = null
                     writing = ""
+                    doing = ""
                     rows = emptyList()
                     sent = ""
                     sentFiles = emptyList()
@@ -574,6 +579,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             asks = news.optJSONObject("asks")
             reacted = news.strings("reacted")
             writing = news.text("text")
+            doing = news.text("doing")
             if (home == m.profile) show(news.rows("goes"))
             offer()
         }
@@ -612,6 +618,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         sent = ""
         sentFiles = emptyList()
         writing = ""
+        doing = ""
         if (edits.isNotEmpty()) {
             edits.clear()
             load()

@@ -355,6 +355,9 @@ pub trait Follow {
     fn line(&mut self, line: &str) -> bool;
     fn shown(&self) -> &str;
     fn done(&self) -> bool;
+    fn doing(&self) -> Option<&str> {
+        None
+    }
     fn take_writes(&mut self) -> Vec<String> {
         Vec::new()
     }

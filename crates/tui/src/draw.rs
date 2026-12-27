@@ -1806,7 +1806,11 @@ fn talk(
                 Line::from(vec![
                     mark(app, Some(chat)),
                     Span::styled(
-                        format!(" {} {}", say!("考え中"), past.unwrap_or_default()),
+                        format!(
+                            " {} {}",
+                            malakt_ai::doing::of_items(chat.items(), !chat.writing.is_empty()),
+                            past.unwrap_or_default()
+                        ),
                         ink(BLUE),
                     ),
                 ])

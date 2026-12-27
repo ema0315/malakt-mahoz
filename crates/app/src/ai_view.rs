@@ -732,7 +732,7 @@ pub struct AiPane {
     pulse: Entity<Pulse>,
     streaming: Entity<Streaming>,
     stream_text: Entity<gpui_kit::component::text::TextViewState>,
-    stream_seen: (bool, bool),
+    stream_seen: ((bool, bool), Option<String>),
     rows: std::cell::RefCell<crate::part::Rows<AiPane>>,
     row_times: std::cell::RefCell<std::collections::HashMap<usize, i64>>,
     row_shown: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>>,
@@ -1258,7 +1258,7 @@ impl AiPane {
                 cx.new(|_| Streaming { pane })
             },
             stream_text,
-            stream_seen: (false, false),
+            stream_seen: ((false, false), None),
             rows: Default::default(),
             chat_seen: ChatSeen::default(),
             seen_outside: None,
@@ -1718,7 +1718,8 @@ impl AiPane {
         self.follow_held_message(cx);
         self.drop_stale_branch(cx);
         self.sync_branch_marks(cx);
-        self.stream_seen = self.feed_stream(cx);
+        let fed = self.feed_stream(cx);
+        self.stream_seen = (fed, None);
         self.catch_up(cx);
         let now = ChatSeen::of(self.session.read(cx), cx);
         let changed = self.chat_seen.changed_from(&now);
@@ -1761,7 +1762,9 @@ impl AiPane {
     }
 
     fn text_changed(&mut self, cx: &mut Context<Self>) {
-        let seen = self.feed_stream(cx);
+        let fed = self.feed_stream(cx);
+        let doing = self.session.read(cx).cli_doing().map(str::to_owned);
+        let seen = (fed, doing);
         if seen == self.stream_seen {
             return;
         }
@@ -5728,7 +5731,7 @@ impl AiPane {
     }
 
     fn render_streaming(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if !self.stream_seen.1 {
+        if !self.stream_seen.0 .1 {
             return div().into_any_element();
         }
         let bot = self.session.read(cx).current_bot(cx).ok();
@@ -6244,18 +6247,11 @@ impl AiPane {
                         }
                         None => Spinner::new().into_any_element(),
                     })
-                    .child(div().id("ai-working-text").child(crate::shimmer::shimmer(
-                        if (session.command_running() && !session.thinking_in_cli())
-                            || session.agents_running()
-                        {
-                            say!("コマンドを実行中")
-                        } else if session.streaming.is_some() {
-                            say!("書いています")
-                        } else {
-                            say!("考え中")
-                        },
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .id("ai-working-text")
+                            .child(crate::shimmer::shimmer(session.status_line(), cx)),
+                    )
                     .when_some(
                         session.busy_since.and_then(|since| {
                             malakt_core::view::chat_elapsed_label(malakt_core::now_ms() - since)

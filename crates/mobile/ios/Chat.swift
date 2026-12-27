@@ -1019,7 +1019,7 @@ private struct History: View {
     private var working: some View {
         HStack(spacing: s(3)) {
             Face(bot, u(24), busy: true)
-            Shimmer(talk.busy ? tr("コマンドを実行中") : talk.writing.isEmpty ? tr("考え中") : tr("書いています"))
+            Shimmer(talk.doing.isEmpty ? tr("考え中") : talk.doing)
             Elapsed(since: talk.since)
         }
         .padding(s(1))
