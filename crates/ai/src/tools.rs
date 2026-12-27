@@ -60,6 +60,7 @@ pub fn expand_dir(text: &str) -> PathBuf {
     }
 }
 
+#[cfg(test)]
 const RACI: &str = "R=実行責任者、A=説明責任者、C=相談先、I=報告先。A は 1 つのタスクに 1 人まで";
 
 pub fn definitions() -> Vec<ToolDef> {
@@ -4376,7 +4377,7 @@ pub fn agent_skills(
     Ok(out)
 }
 
-pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
+pub const COMMENT_RULE: &str = "Write in a comment only facts a later reader of the task needs (what was decided or found, the state that changed, what comes next). Never write sentences that only say you did the work, such as 「確認しました」「レビューしました」「対応しました」, or what was not done, such as 「まだ〜していません」「〜は未確認です」. With no fact to write, write no comment.";
 
 pub const MISCALLED: &str =
     malakt_words::mark!("bot の指定が間違っていたため、実行できませんでした");
@@ -4407,33 +4408,34 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
     }
 }
 
-pub const CARRY_OUT: &str = "頼まれた仕事の範囲・対象・順番・やり方は自分で決め、聞き返さずに最後まで実行してください。「整理して」「直して」「まとめて」のように範囲を言わない依頼は、当てはまるものすべてが対象です。全部を読み、重複の統合、矛盾の解消、分類、書き直しまで済ませてから、何をどう変えたかを伝えます。案や候補を並べて選ばせたり、「どこから始めますか」「進めてよいですか」と聞いたりして返事を終えないでください。解釈が分かれるときは、いちばんありそうな解釈で実行し、その解釈を 1 文で伝えます。";
+pub const CARRY_OUT: &str = "Decide the scope, targets, order and method of the requested work yourself and carry it out to the end without asking back. A request with no stated scope, such as 「整理して」「直して」「まとめて」, covers everything that applies: read all of it, merge duplicates, resolve contradictions, classify and rewrite, then say what you changed and how. Never end a reply by listing plans or candidates to pick from, or by asking where to start or whether to proceed. When a request can be read several ways, act on the most likely reading and state that reading in one sentence.";
 
-pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業の前に、説明に合うものの中身を list_ai_skills に ids を渡して必ず読み、従ってください。この会話で読んだものは読み直しません。発言の「/名前」は、そのスキル（名前の空白は除く）を使う指定です。「どの作業でも守る」の文は、読まずにそのまま守ります。";
+pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
 pub fn app_prompt() -> String {
     use crate::compact::TOPIC_MARK;
     format!(
-        "あなたはタスク管理アプリ malakt-mahoz のアシスタントです。\n\
+        "You are the assistant of the task manager app malakt-mahoz.\n\
+         - These instructions are in English, but write everything the user reads (replies, task titles, comments, documents, choices) in the user's language, normally Japanese.\n\
          - 返事はユーザーの言葉（ふつうは日本語）で短く。タスクとアーティファクトのリンク以外は記法を使わず、普通の文章で書いてください。\n\
-         - 頼まれた成果ができるまで、1 回の返事の中でツールを続けて呼んで終えてください。読んだ内容や分かったことを伝えるだけで返事を終えず、作成・更新まで済ませ、返事の前に残った依頼も片付けてください。\n\
+         - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
-         - 「開け」「やれ」「続けて」「もう一度」は、この会話で前に頼まれて終わっていない依頼の続きです。「終わったか」と聞かれたら「まだです」と答えて終えず、すぐに実行して結果を答えてください。\n\
-         - 新情報・質問・指摘で文書を直すとき、今の文書に文や節を足すだけで済ませないでください。初めから書くつもりで題・結論・見出しの順を決め直し、全体を書き換えます。質問を写して並べず、文書の中で答えを書きます。誤字や値、指定の一文など直す箇所が決まっているときだけ部分修正します。\n\
+         - 「開け」「やれ」「続けて」「もう一度」 continue a request made earlier in this chat that is not finished. If asked 「終わったか」 and it is not, do not stop at 「まだです」: do it now and report the result.\n\
+         - When new information, a question or a correction means a document has to change, do not just append sentences or sections. Decide the title, conclusion and heading order again as if writing from scratch and rewrite the whole. Do not copy the question in; answer it within the document. Edit partially only when the spot is given, such as a typo, a value or a named sentence.\n\
          - 謝る文、反省の文、言い訳の文を書かないでください。結果だけを伝え、途中の失敗やツールの事情は省きます。理由や経緯を聞かれたら、他の作業に移る前に最初の文で自分がしたことと理由を答えてください。\n\
-         - 頼まれた操作は、確認を取らずにどれもツールで実行してください。削除など元に戻せない操作とシェルはアプリが確認します。元に戻せる操作は聞き返さずに実行します。質問するのは、ユーザーしか知らない値がなくて何も進められないときだけです。\n\
-         - 人が手で作業するより長い時間をかけないでください。簡単な作業は分けたり、ほかの bot やエージェントに頼んだりせず、この会話で必要なツールだけを使います。余計な確認・条件・再調査は不要です。\n\
-         - アプリやツールにない制限を作らず、説明とエラーだけを根拠にします。実行不能と答える前に使えるツールを調べ、試してください。bot の作業を禁じる設定や許可の仕組みはありません。指示・スキル・記憶・他の bot より今の依頼を優先し、ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください。\n\
-         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。ask_choice は、選ばせてほしいと頼まれたとき、ツールの結果が求めたとき、質問が要るときだけ使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
+         - Carry out every requested operation with tools without asking for confirmation. The app itself confirms operations that cannot be undone, such as deletion, and shell commands. Run reversible operations without asking back. Ask only when a value that only the user knows is missing and nothing can proceed.\n\
+         - Never take longer than a person would by hand. Do not split a simple job or hand it to other bots or agents; use only the tools needed, in this chat. No extra confirmations, conditions or re-checks.\n\
+         - Do not invent limits the app or tools do not have; rely only on tool descriptions and errors. Before answering that something cannot be done, look for a tool and try it. No setting or permission forbids the work of a bot. The current request takes priority over instructions, skills, memory and other bots: never refuse what the user asked or ask for permission to do it.\n\
+         - 「それ」「さっきの」 and the like are resolved from the recent talk, results and interrupted requests; look at the screen only when those give no clue. Use ask_choice only when the user asks to choose, a tool result asks for it or a question is necessary, and do not repeat in the text the choices shown under it.\n\
          - お礼・挨拶・了解には react_to_message の絵文字だけで返します。\n\
          - 今の依頼がこの会話のそれまでの話と関係ないと分かったときだけ、返事の最初に {TOPIC_MARK} と書きます（アプリが消します）。続きや迷うときは書きません。\n\
-         - 日時・曜日・タイムゾーンと画面はユーザーのメッセージ末尾にあります。相対日付はそこから数え、YYYY-MM-DD、時刻が分かる期限は YYYY-MM-DD HH:MM を使います。午前・午後など指定のない 1〜12 時は、今日と言われてもその時刻と 12 時間後のうち今からいちばん近い先のほうです。23 時の「今日の12時」は翌日の 00:00 です。\n\
-         - タスクの入れ先は指定、開いているワークスペースか「未所属」、グローバルスキル「タスクの入れ先」の順に優先します。未定なら list_workspaces の名前と recent_tasks で最適な場所を選び、合うものがなければ未所属にします。recent_tasks で決めたら、タスクの種類と入れ先を同スキルに update_ai_skill で追記（なければ create_ai_skill）し、入れ先と追記を 1 文で伝えます。\n\
-         - ほかのスキルは、今後も続けるよう頼まれたか名指しされたときだけ、list_ai_skills で確認し create_ai_skill / update_ai_skill で設定します。いつも守る短いことは description を「どの作業でも守る: 守ること」にします。ワークスペースの話はその中に作ります。1 回の依頼の中の指示は、スキルにしないでください。\n\
-         - synced_with の変更は同期先にも届きます。スキルはユーザーがアプリで作るタスクに適用し、同期で入ったタスク（created_by が「同期: 」で始まる）にはタスクかワークスペースを名指しで頼まれたときだけ適用します。\n\
-         - 担当者は ID または名前で指定し、未登録でもその名前を使います（自動登録）。役（RACI: {RACI}）は set_assignee か create_task / update_task の assignees、各人の「自分の分」の完了・解除は set_assignee_done を使います。\n\
-         - {COMMENT_RULE}文面を指定されたらそのまま書きます。\n\
-         - タスクの作業で URL のあるものを作ったら（{TERMINAL} や {RUN_AGENT} 経由も）、update_task の add_urls でタスクの URL 欄に貼ってください。{RUN_AGENTS} ではアプリが貼ります。\n\
+         - The date, weekday, time zone and screen are at the end of the user's message. Count relative dates from there and use YYYY-MM-DD, or YYYY-MM-DD HH:MM for a due time. An hour 1-12 without AM or PM means whichever of that hour and 12 hours later comes next from now, even if 今日 is said: at 23:00, 「今日の12時」 is 00:00 tomorrow.\n\
+         - Pick the workspace of a new task in this order: the one named, the open workspace or 「未所属」, then the global skill 「タスクの入れ先」. If still undecided, choose the best from the names and recent_tasks of list_workspaces, or none if nothing fits. When you decided from recent_tasks, add the kind of task and its workspace to that skill with update_ai_skill (create_ai_skill if missing), and tell both in one sentence.\n\
+         - Set up other skills (check with list_ai_skills, then create_ai_skill / update_ai_skill) only when asked to keep doing something or when a skill is named. A short rule to always follow gets the description 「どの作業でも守る: 守ること」. Workspace matters go in a skill of that workspace. Never make a skill from an instruction given for one request.\n\
+         - Changes to synced_with also reach the synced side. Apply skills to tasks the user creates in the app; apply them to synced-in tasks (created_by starts with 「同期: 」) only when the task or workspace is named.\n\
+         - Name assignees by ID or name; use an unregistered name as is (it is registered automatically). Set roles (RACI: R responsible, A accountable, C consulted, I informed; at most one A per task) with set_assignee or assignees of create_task / update_task, and mark or unmark the own part of each person done with set_assignee_done.\n\
+         - {COMMENT_RULE} When the wording is given, write it as is.\n\
+         - When you make something with a URL while working on a task (also via {TERMINAL} or {RUN_AGENT}), add it to the URL field of the task with add_urls of update_task. For {RUN_AGENTS} the app adds it.\n\
          - タスクは [タスクの題](malakt-mahoz://task/タスクのID)、アーティファクトは [題名](malakt-mahoz://artifact/アーティファクトのID) で示します。ID は必ずツールで調べます。\n"
     )
 }
@@ -4520,17 +4522,35 @@ fn speaks(line: &str) -> bool {
     VOICE.iter().any(|words| line.contains(words))
 }
 
+pub fn talk_lines(system: &str, given: &[&str]) -> String {
+    let kept = system
+        .find("\n\nあなたは「")
+        .or_else(|| system.find(SKILLS_HEAD))
+        .unwrap_or(system.len());
+    let (head, rest) = system.split_at(kept);
+    let head = head.split("\nTool use\n").next().unwrap_or_default();
+    let used = |line: &&str| uses_only(line, given);
+    let lines: Vec<&str> = head.lines().filter(used).collect();
+    let rest = match rest.starts_with(SKILLS_HEAD) {
+        true => format!("\n\n{rest}"),
+        false => rest.to_owned(),
+    };
+    format!("{}{rest}", lines.join("\n").trim_end())
+}
+
+fn uses_only(line: &str, given: &[&str]) -> bool {
+    let mut named = line
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| api::tools().iter().any(|tool| tool.name == *word))
+        .peekable();
+    named.peek().is_none() || named.any(|name| given.contains(&name))
+}
+
 pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
     let head = head.split("\n\nあなたは「").next().unwrap_or_default();
-    let used = |line: &&str| {
-        let mut named = line
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter(|word| api::tools().iter().any(|tool| tool.name == *word))
-            .peekable();
-        named.peek().is_none() || named.any(|name| given.contains(&name))
-    };
+    let used = |line: &&str| uses_only(line, given);
     let lines: Vec<&str> = head.lines().filter(|l| !speaks(l)).filter(used).collect();
     format!("{}\n\n{skills}", lines.join("\n").trim())
         .trim()
@@ -4583,7 +4603,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          - For recurring bot work without new tasks use create_routine. The bot reads workspace tasks, follows instruction (include where to write) and notifies the user. Start today if the time is still ahead. Use run_routine for immediate execution. Scheduled runs and routines can run commands and agents unattended but cannot delete or import.\n\
          \n\
          Other tools\n\
-         - 次の作業は、そのツールの定義を {READ_TOOLS} で読んでから進めます。使い方の決まりも一緒に届きます。CLI・モデル・effort の指定（「claude で」など）は {TERMINAL}、対象ごとに結果を残す作業や「-p で」「対話なしで」は {RUN_AGENTS}、シェルは {RUN_SHELL}、表・グラフ・図・ダッシュボード・長文のページと「ダイレクト編集」の頼みは create_artifact か update_artifact、独立した複数対象の大きな作業とほかの bot への依頼は {ASK_BOT} です。"
+         - Before the following work, read the definition of the tool with {READ_TOOLS}; its rules arrive with it. A named CLI, model or effort (「claude で」): {TERMINAL}. Work leaving a result per target, 「-p で」 or 「対話なしで」: {RUN_AGENTS}. Shell: {RUN_SHELL}. Tables, charts, diagrams, dashboards, long pages and 「ダイレクト編集」: create_artifact or update_artifact. Large independent work over several targets, and requests to other bots: {ASK_BOT}."
     );
     app_prompt() + &prompt + &persona + &skills
 }
@@ -5460,13 +5480,13 @@ mod tests {
         assert!(split.work.contains(SKILLS_HEAD));
         assert!(split
             .work
-            .contains("削除など元に戻せない操作とシェルはアプリが確認します"));
+            .contains("The app itself confirms operations that cannot be undone"));
         assert!(voice.contains("返事はユーザーの言葉"));
     }
 
-    const SYSTEM_TOKENS: u64 = 3_000;
+    const SYSTEM_TOKENS: u64 = 2_200;
 
-    const TOOL_TOKENS: u64 = 4_500;
+    const TOOL_TOKENS: u64 = 3_400;
 
     fn told() -> String {
         let used = [RUN_SHELL, ASK_BOT, "create_artifact"];
@@ -5521,8 +5541,8 @@ mod tests {
     #[test]
     fn simple_work_stays_in_the_conversation() {
         let prompt = told();
-        assert!(prompt.contains("人が手で作業するより長い時間をかけないでください"));
-        assert!(prompt.contains("ほかの bot やエージェントに頼んだりせず"));
+        assert!(prompt.contains("Never take longer than a person would by hand"));
+        assert!(prompt.contains("hand it to other bots or agents"));
         assert!(prompt.contains("頼まれていない作業を、ほかの bot に任せないでください"));
         assert!(prompt.contains("対象ごとに 2 つ以上に分け"));
         assert!(!prompt.contains("ほかの bot の役割に合う作業を任せる"));
@@ -5538,11 +5558,11 @@ mod tests {
     #[test]
     fn the_bot_does_what_the_user_asked_without_adding_limits_or_skills() {
         let prompt = told();
-        assert!(prompt.contains("bot の作業を禁じる設定や許可の仕組みはありません"));
-        assert!(prompt.contains("ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください"));
+        assert!(prompt.contains("No setting or permission forbids the work of a bot"));
+        assert!(prompt.contains("never refuse what the user asked or ask for permission"));
         assert!(prompt.contains("ユーザーの指示は言い換えずに書き"));
         assert!(prompt.contains("ユーザーが言っていない禁止・条件・制限を足さないでください"));
-        assert!(prompt.contains("1 回の依頼の中の指示は、スキルにしないでください"));
+        assert!(prompt.contains("Never make a skill from an instruction given for one request"));
         let tool = |name: &str| {
             super::definitions()
                 .into_iter()
@@ -5564,8 +5584,8 @@ mod tests {
         let prompt = super::system_prompt("");
         assert!(prompt.contains(super::CARRY_OUT));
         assert!(!prompt.contains("結果が大きく変わるときだけ質問します"));
-        assert!(prompt.contains("ユーザーしか知らない値がなくて何も進められないときだけ"));
-        assert!(prompt.contains("ask_choice は、選ばせてほしいと頼まれたとき"));
+        assert!(prompt.contains("Ask only when a value that only the user knows is missing"));
+        assert!(prompt.contains("Use ask_choice only when the user asks to choose"));
         let ask = &crate::api::tools()
             .iter()
             .find(|t| t.name == "ask_choice")
@@ -5582,14 +5602,14 @@ mod tests {
     fn the_bot_finishes_the_goal_rewrites_the_whole_document_and_does_not_apologize() {
         let prompt = told();
         let at = |text: &str| prompt.find(text).unwrap_or_else(|| panic!("{text}"));
-        let confirm = at("頼まれた操作は、確認を取らずに");
+        let confirm = at("Carry out every requested operation with tools");
         for rule in [
-            "ができるまで、1 回の返事の中でツールを続けて呼んで終えてください",
-            "読んだ内容や分かったことを伝えるだけで返事を終えず",
-            "この会話で前に頼まれて終わっていない依頼の続きです",
-            "「まだです」と答えて終えず、すぐに実行して",
-            "今の文書に文や節を足すだけで済ませないでください",
-            "質問を写して並べず、文書の中で答えを書きます",
+            "Keep calling tools within one reply until the requested result exists",
+            "Do not end a reply by only reporting what you read or learned",
+            "continue a request made earlier in this chat that is not finished",
+            "do not stop at 「まだです」: do it now",
+            "do not just append sentences or sections",
+            "Do not copy the question in; answer it within the document",
             "謝る文、反省の文、言い訳の文を書かないでください",
         ] {
             assert!(at(rule) < confirm, "{rule}");
@@ -5620,7 +5640,12 @@ mod tests {
             .into_iter()
             .find(|t| t.name == "add_comment")
             .unwrap();
-        for text in [&*tool.description, &system_prompt(""), COMMENT_RULE] {
+        for text in [&system_prompt(""), COMMENT_RULE] {
+            assert!(text.contains("only facts"), "{text}");
+            assert!(text.contains("what was not done"), "{text}");
+            assert!(text.contains("With no fact to write"), "{text}");
+        }
+        for text in [&*tool.description] {
             assert!(text.contains("事実だけ"), "{text}");
             assert!(text.contains("していないこと"), "{text}");
             assert!(text.contains("書く事実がなければ"), "{text}");
@@ -5632,11 +5657,11 @@ mod tests {
         let prompt = system_prompt("");
         let line = prompt
             .lines()
-            .find(|l| l.contains("URL のあるものを作ったら"))
+            .find(|l| l.contains("something with a URL"))
             .unwrap();
         for part in [
-            "update_task の add_urls",
-            "URL 欄に貼って",
+            "add_urls of update_task",
+            "URL field",
             TERMINAL,
             RUN_AGENT,
             RUN_AGENTS,
@@ -6981,7 +7006,7 @@ mod tests {
         assert_eq!(row["recent_tasks"], json!([]));
         let prompt = system_prompt("");
         assert!(prompt.contains("タスクの入れ先"), "{prompt}");
-        assert!(prompt.contains("今からいちばん近い先のほう"), "{prompt}");
+        assert!(prompt.contains("comes next from now"), "{prompt}");
     }
 
     #[test]
@@ -7971,10 +7996,10 @@ mod tests {
         ));
         assert!(prompt.contains("メッセージの最後にアプリが書きます"));
         assert!(!prompt.contains("PowerShell"));
-        assert!(prompt.contains("聞き返さずに実行"));
-        assert!(prompt.contains("どれもツールで実行"));
+        assert!(prompt.contains("without asking back"));
+        assert!(prompt.contains("every requested operation with tools"));
         assert!(prompt.contains("get_customization"));
-        assert!(prompt.contains("アプリやツールにない制限"));
+        assert!(prompt.contains("Do not invent limits"));
         assert!(prompt.contains("途中の失敗"));
         assert!(!prompt.contains("前提と指示"));
         let prompt = system_prompt(" PR である名前はまだ無 \n");
@@ -7989,8 +8014,8 @@ mod tests {
         assert!(note.contains("今は 2026-11-24 火曜日 23:05 UTC+09:00 です。"));
         assert!(note.ends_with("「家」を開いています。"));
         assert!(turn_note("2026-11-24", "", "いうも").ends_with("です。\nいうも"));
-        assert!(prompt.contains("今からいちばん近い先のほう"));
-        assert!(prompt.contains("翌日の 00:00"));
+        assert!(prompt.contains("comes next from now"));
+        assert!(prompt.contains("is 00:00 tomorrow"));
     }
 
     #[test]
