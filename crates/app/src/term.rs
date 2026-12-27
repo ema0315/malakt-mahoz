@@ -210,7 +210,7 @@ pub struct Terms {
     pub usage: Option<u64>,
     pub closed_pages: Vec<(String, Option<String>)>,
     pub(crate) browser_focus: Vec<(WindowId, WeakFocusHandle)>,
-    pub(crate) focus_page: Option<u64>,
+    pub focus_page: Option<u64>,
     pub focus_ai: bool,
     pub print_pdf: bool,
     pub(crate) remote: bool,
