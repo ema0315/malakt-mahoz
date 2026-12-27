@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 pub mod bot;
+mod calls;
 mod command;
 mod desk;
 mod dots;
@@ -10,12 +11,16 @@ pub mod errand;
 mod head;
 mod history;
 mod link;
+mod lookup;
 mod manage;
 mod meter;
 mod model;
+mod notices;
+mod react;
 mod seat;
 mod shared;
 mod shell;
+mod side;
 pub mod update;
 mod wire;
 

@@ -9,11 +9,11 @@ use crate::editor::Editor;
 pub const SKILLS: &str = "AiRules";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Of {
+pub enum Page {
     Skills,
 }
 
-impl Of {
+impl Page {
     pub fn from_setting(id: &str) -> Option<Self> {
         match id {
             SKILLS => Some(Self::Skills),
@@ -71,7 +71,7 @@ pub enum Step {
 }
 
 pub struct Manage {
-    pub of: Of,
+    pub of: Page,
     pub at: usize,
     pub lines: Vec<Line>,
     pub editor: Option<Editor>,
@@ -148,7 +148,7 @@ fn fields(field: &Value) -> Vec<Line> {
 }
 
 impl Manage {
-    pub fn new(of: Of) -> Self {
+    pub fn new(of: Page) -> Self {
         Self {
             of,
             at: 0,
@@ -376,7 +376,7 @@ mod tests {
     }
 
     fn skills(s: &mut Store) -> Manage {
-        let mut page = Manage::new(Of::Skills);
+        let mut page = Manage::new(Page::Skills);
         page.read(s).unwrap();
         page
     }

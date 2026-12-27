@@ -2,6 +2,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
 use malakt_core::panes::{Action, PaneId};
+use malakt_core::reactions;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
 use malakt_core::{Status, Task};
 use malakt_term::{style, BACKGROUND};
@@ -15,15 +16,18 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Cursor, Entry, Go, Pane, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
+    App, Cursor, Entry, Go, Of, Pane, Picking, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
 };
 use crate::bot::{Chat, State};
+use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
 use crate::history::History;
 use crate::link::{self, Link};
 use crate::manage::Manage;
-use crate::model::{self, Chooser, Known};
+use crate::model::{Chooser, Known};
+use crate::notices;
+use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
 
@@ -190,7 +194,15 @@ fn input_only(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     };
     frame.render_widget(Block::new().style(Style::new().bg(CARD)), area);
-    seated(app, frame, area, chat, (editor, None), false);
+    seated(
+        app,
+        frame,
+        area,
+        chat,
+        (editor, None),
+        false,
+        &mut Vec::new(),
+    );
     let mut title = vec![Span::raw(" ")];
     if !word(Some(chat)).is_empty() {
         title.extend([mark(app, Some(chat)), Span::raw(" ")]);
@@ -262,10 +274,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         }
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
+        (Some(Pane::Notices(_)), Go::Notices) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 13;
+    let others = app.workspaces.len() + app.shells.len() + 16;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -276,6 +289,16 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             None,
         ));
     };
+    let unread = notices::unread(&app.notices);
+    rows.push((
+        say!("通知").into(),
+        if unread > 0 {
+            unread.to_string()
+        } else {
+            String::new()
+        },
+        Some(Go::Notices),
+    ));
     rows.push((
         say!("すべてのタスク").into(),
         String::new(),
@@ -289,11 +312,24 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     head(&mut rows, say!("ワークスペース"; "page"));
     let mut tree = Vec::new();
     branch(app, None, 0, &mut tree);
+    let mut folds = Vec::new();
     for (depth, id, name) in tree {
-        let name = cut(&name, width.saturating_sub(depth * 2 + 4));
+        let name = cut(&name, width.saturating_sub(depth * 2 + 6));
+        let parent = app
+            .workspaces
+            .iter()
+            .any(|w| w.parent_id.as_deref() == Some(&*id));
+        let fold = match (parent, app.folded.contains(&id)) {
+            (false, _) => "  ",
+            (true, true) => "▸ ",
+            (true, false) => "▾ ",
+        };
+        if parent {
+            folds.push((rows.len(), depth * 2, id.clone()));
+        }
         let count = app.counts.get(&id).copied().unwrap_or(0);
         rows.push((
-            format!("{}{name}", "  ".repeat(depth)).into(),
+            format!("{}{fold}{name}", "  ".repeat(depth)).into(),
             if count > 0 {
                 count.to_string()
             } else {
@@ -302,6 +338,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             Some(Go::Tasks(Place::Workspace(id))),
         ));
     }
+    rows.push((
+        Line::styled(say!("+ 新規"), ink(MUTED)),
+        String::new(),
+        Some(Go::NewWorkspace),
+    ));
     head(&mut rows, "bot");
     for bot in &app.bots {
         let chat = latest(app, &bot.id);
@@ -320,6 +361,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             }
         }
     }
+    rows.push((
+        Line::styled(say!("+ 新規"), ink(MUTED)),
+        String::new(),
+        Some(Go::NewBot),
+    ));
     head(&mut rows, say!("ターミナル"));
     for (id, tab) in &app.shells {
         let seen = app
@@ -342,6 +388,14 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         Some(Go::NewShell),
     ));
     let last = inner.height.saturating_sub(1);
+    for (y, x, id) in folds {
+        if (y as u16) < last.saturating_sub(1) {
+            let mut mark = row(inner, y as u16);
+            mark.x += x as u16;
+            mark.width = 2;
+            app.spots.push((mark.intersection(inner), Spot::Fold(id)));
+        }
+    }
     let mut faces = Vec::new();
     let mut under = None;
     let spots: Vec<_> = rows
@@ -432,7 +486,9 @@ fn branch(app: &App, parent: Option<&str>, depth: usize, out: &mut Vec<(usize, S
     for w in &app.workspaces {
         if w.parent_id.as_deref() == parent {
             out.push((depth, w.id.clone(), w.name.clone()));
-            branch(app, Some(&w.id), depth + 1, out);
+            if !app.folded.contains(&w.id) {
+                branch(app, Some(&w.id), depth + 1, out);
+            }
         }
     }
 }
@@ -457,6 +513,7 @@ fn name_of(app: &App, id: PaneId) -> String {
             format!("{} {id}", t.name)
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
+        Some(Pane::Notices(_)) => say!("通知").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -521,13 +578,16 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             link,
             chooser,
             history,
+            react,
         }) => {
-            if let Some(history) = history {
+            if let Some(react) = react {
+                rows = reacting(frame, padded, react, on);
+            } else if let Some(history) = history {
                 rows = listed(app, frame, padded, history, on);
             } else if let Some(chat) = app.chats.get(chat) {
                 let chooser = chooser.as_deref();
-                let (links, choices);
-                (links, choices, rows) = talk(
+                let (links, choices, called);
+                (links, choices, rows, called) = talk(
                     app,
                     frame,
                     padded,
@@ -536,6 +596,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                     (*back, *link),
                     on,
                 );
+                spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
                 spots.extend(
                     choices
@@ -549,6 +610,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 terminal(frame, inner, &tab.terminal, on);
             }
         }
+        Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
         Some(Pane::Settings {
             page: Some(page), ..
         }) => rows = managed(frame, padded, page, on),
@@ -585,6 +647,35 @@ fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
             inner.y + (y - skip) as u16,
         ));
     }
+}
+
+fn reacting(frame: &mut Frame, area: Rect, react: &React, on: bool) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    let hint = match react.on {
+        Some(_) => say!("絵文字を検索"),
+        None => say!("検索"),
+    };
+    field(frame, top, &react.query, hint, on);
+    let skip = (react.at + 1).saturating_sub(list.height as usize);
+    let shown = react.rows().into_iter().enumerate().skip(skip);
+    for (y, (ix, one)) in shown.take(list.height as usize).enumerate() {
+        let area = row(list, y as u16);
+        rows.push((area, ix));
+        if react.at == ix {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let text = match one {
+            react::Choice::Message(_, line) => format!(" {line}"),
+            react::Choice::Emoji(emoji, mine) => {
+                let mark = if mine { "✓" } else { " " };
+                let name = reactions::name(emoji).unwrap_or_default();
+                format!(" {mark} {emoji}  {name}")
+            }
+        };
+        put(frame, area, Line::raw(cut(&text, area.width as usize)));
+    }
+    rows
 }
 
 fn listed(
@@ -660,6 +751,55 @@ fn pick(
     rows
 }
 
+fn noticed(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.notices.is_empty() {
+        let empty = say!("通知はありません");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = notices::chosen(&app.notices, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.notices.iter().enumerate().skip(skip);
+    for (y, (ix, notice)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_chat_time(notice.created_at, now);
+        let (mark, color) = match notice.is_unread() {
+            true => ("●", INK),
+            false => (" ", MUTED),
+        };
+        let room = (line.width as usize).saturating_sub(4 + when.width());
+        let text = cut(&notice.headline(), room);
+        put(
+            frame,
+            line,
+            Line::from(vec![
+                Span::styled(format!("{mark} "), ink(GOLD)),
+                Span::styled(text, ink(color)),
+            ]),
+        );
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -700,7 +840,18 @@ fn tasks(
     on: bool,
 ) -> Vec<(Rect, usize)> {
     let mut rows = Vec::new();
-    let bar = u16::from(list.typing != Typing::None) * 3;
+    let bar = match &list.typing {
+        Typing::None => 0,
+        Typing::Description(_) => {
+            let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
+            rows.len().min(10) as u16 + 2
+        }
+        Typing::Choose(picking) => {
+            let about = told(picking, area.width as usize).len();
+            (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
+        }
+        _ => 3,
+    };
     let [head, mut body, bottom] = Split::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -739,10 +890,23 @@ fn tasks(
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
             Typing::Title(_) => say!("タイトル"),
-            Typing::Due(_) => "YYYY-MM-DD",
+            Typing::Due(_) | Typing::Start(_) => "YYYY-MM-DD",
+            Typing::Description(_) => say!("説明"),
+            Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
+            Typing::Choose(ref picking) if picking.of == Of::Label => say!("ラベル"),
+            Typing::Choose(ref picking) if picking.of == Of::Place => say!("タスクを移動"),
+            Typing::Choose(_) => say!("タスクを削除"),
+            Typing::Subtask(_) => say!("サブタスクを追加"),
             _ => say!("タスクを追加"),
         };
-        field(frame, bottom, &list.editor, hint, on);
+        let mut input = bottom;
+        if let Typing::Choose(picking) = &list.typing {
+            let [above, below] =
+                Split::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(bottom);
+            options(frame, above, picking, &list.editor.text());
+            input = below;
+        }
+        field(frame, input, &list.editor, hint, on);
     }
     let wide = area.width >= 80;
     if let Some((task, comments)) = list.open.as_ref().filter(|_| wide || !list.on_folder()) {
@@ -860,6 +1024,39 @@ fn tasks(
         put(frame, end, right);
     }
     rows
+}
+
+fn told(picking: &Picking, width: usize) -> Vec<String> {
+    let lines = std::iter::once(picking.asked.as_str()).chain(picking.about.iter().copied());
+    let lines = lines.filter(|line| !line.is_empty());
+    lines.flat_map(|line| wrap(line, width)).collect()
+}
+
+fn options(frame: &mut Frame, area: Rect, picking: &Picking, query: &str) {
+    frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
+    let lines = told(picking, area.width as usize);
+    let [top, area] =
+        Split::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
+    for (y, line) in lines.into_iter().enumerate() {
+        put(frame, row(top, y as u16), Line::styled(line, ink(GOLD)));
+    }
+    let shown = picking.shown(query);
+    let at = picking.at.min(shown.len().saturating_sub(1));
+    let skip = (at + 1).saturating_sub(area.height as usize);
+    let rows = shown.into_iter().enumerate().skip(skip);
+    for (y, (ix, choice)) in rows.take(area.height as usize).enumerate() {
+        let area = row(area, y as u16);
+        if ix == at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let mark = match (choice.new, choice.on) {
+            (true, _) => "＋",
+            (false, true) => "✓",
+            (false, false) => " ",
+        };
+        let name = cut(&choice.name, area.width.saturating_sub(5) as usize);
+        put(frame, area, Line::raw(format!(" {mark} {name}")));
+    }
 }
 
 fn detail(
@@ -1065,6 +1262,7 @@ fn seated(
     chat: &Chat,
     (editor, chooser): (&Editor, Option<&Chooser>),
     on: bool,
+    called: &mut Places<usize>,
 ) -> Vec<(Rect, usize)> {
     let known = Known::read(&app.store);
     let mut spots = Vec::new();
@@ -1075,14 +1273,26 @@ fn seated(
     .areas(area);
     match chooser {
         Some(chooser) => {
-            put(
-                frame,
-                row(above, 0),
-                Line::styled(chooser.title(&known), ink(MUTED)),
-            );
+            let status = chooser.status(&known, app.around());
+            let mut title = chooser.title(&known);
+            if status.busy {
+                title = format!("{title}　{}", say!("読み込み中"));
+            }
+            put(frame, row(above, 0), Line::styled(title, ink(MUTED)));
+            let mut head = 1;
+            if let Some(fault) = &status.fault {
+                let fault = cut(fault, above.width as usize);
+                put(frame, row(above, head), Line::styled(fault, ink(RED)));
+                head += 1;
+            }
+            if status.reloads && !status.busy {
+                let hint = format!("Ctrl+R　{}", say!("モデル一覧を更新"));
+                put(frame, row(above, head), Line::styled(hint, ink(MUTED)));
+                head += 1;
+            }
             let list = Rect {
-                y: above.y + 1,
-                height: above.height.saturating_sub(1),
+                y: above.y + head,
+                height: above.height.saturating_sub(head),
                 ..above
             };
             let rows = chooser.rows(&known, app.around());
@@ -1110,13 +1320,22 @@ fn seated(
             field(frame, input, chooser.query(), say!("検索"), on);
         }
         None => {
-            if model::suggested(&editor.text()) {
-                frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), above);
+            let offered = calls::offered(&app.skills, editor);
+            let at = calls::chosen(&offered, editor);
+            let skip = (at + 1).saturating_sub(above.height.into());
+            for (y, (ix, one)) in (0..above.height).zip(offered.iter().enumerate().skip(skip)) {
+                let area = row(above, y);
+                called.push((area, ix));
+                if ix == at {
+                    frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+                }
+                let name = cut(&format!("/{}", one.name), usize::from(area.width) * 3 / 5);
+                let room = usize::from(area.width).saturating_sub(name.width() + 3);
                 let line = vec![
-                    Span::raw(format!(" {}  ", model::COMMAND)),
-                    Span::styled(say!("モデルを変更"), ink(MUTED)),
+                    Span::raw(format!(" {name}  ")),
+                    Span::styled(cut(&one.about, room), ink(MUTED)),
                 ];
-                put(frame, above, Line::from(line));
+                put(frame, area, Line::from(line));
             }
             field(frame, input, editor, say!("メッセージ"), on);
         }
@@ -1167,10 +1386,13 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Places<String>, Places<String>, Places<usize>) {
+) -> (Places<String>, Places<String>, Places<usize>, Places<usize>) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
-        None => u16::from(model::suggested(&editor.text())),
+        None => {
+            let rows = calls::offered(&app.skills, editor).len().min(calls::ROWS);
+            (rows as u16).min(area.height.saturating_sub(4).max(1))
+        }
     };
     let [body, bottom] = Split::vertical([
         Constraint::Fill(1),
@@ -1316,8 +1538,17 @@ fn talk(
     }
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
-    let rows = seated(app, frame, bottom, chat, (editor, chooser), typing);
-    (spots, choices, rows)
+    let mut called = Vec::new();
+    let rows = seated(
+        app,
+        frame,
+        bottom,
+        chat,
+        (editor, chooser),
+        typing,
+        &mut called,
+    );
+    (spots, choices, rows, called)
 }
 
 fn settings(
@@ -1481,6 +1712,16 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         put(frame, area, Line::styled(notice.clone(), ink(RED)));
         return;
     }
+    if let Some(naming) = &app.naming {
+        let label = format!("{}  ", naming.label());
+        let room = area.width.saturating_sub(wide(&label));
+        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
+        let text = rows.into_iter().nth(y).unwrap_or_default();
+        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
+        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
+        put(frame, area, line);
+        return;
+    }
     let keys: Vec<(&str, &str)> = if app.prefix {
         vec![
             ("?", say!("一覧"; "keys")),
@@ -1502,11 +1743,19 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         ]
     } else {
         match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Choose(_)) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("決定")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if list.typing != Typing::None => {
                 let enter = match list.typing {
                     Typing::Search => say!("検索"),
                     Typing::Comment => say!("送信"),
-                    Typing::Title(_) | Typing::Due(_) => say!("保存"),
+                    Typing::Title(_)
+                    | Typing::Due(_)
+                    | Typing::Start(_)
+                    | Typing::Description(_) => say!("保存"),
                     _ => say!("追加"),
                 };
                 vec![
@@ -1523,6 +1772,14 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("e", say!("タイトル")),
                 ("p", say!("優先度")),
                 ("d", say!("期限")),
+                ("w", say!("担当")),
+                ("l", say!("ラベル")),
+                ("n", say!("説明")),
+                ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1547,8 +1804,21 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("e", say!("タイトル")),
                 ("p", say!("優先度")),
                 ("d", say!("期限")),
+                ("w", say!("担当")),
+                ("l", say!("ラベル")),
+                ("n", say!("説明")),
+                ("b", say!("開始日")),
+                ("t", say!("サブタスクを追加")),
+                ("m", say!("移動")),
+                ("Del", say!("削除")),
+                ("u", say!("元に戻す")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
+            ],
+            Some(Pane::Bot { react: Some(_), .. }) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("決定")),
+                ("Esc", say!("戻る")),
             ],
             Some(Pane::Bot {
                 history: Some(_), ..
@@ -1564,6 +1834,13 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Enter", say!("決定")),
                 ("Esc", say!("戻る")),
             ],
+            Some(Pane::Bot { editor, .. }) if !calls::offered(&app.skills, editor).is_empty() => {
+                vec![
+                    ("↑↓", say!("選ぶ")),
+                    ("Enter", say!("決定")),
+                    ("Esc", say!("閉じる")),
+                ]
+            }
             Some(Pane::Bot { link: Some(_), .. }) => vec![
                 ("Enter", say!("リンクを開く")),
                 ("Tab", say!("前のリンク")),
@@ -1577,6 +1854,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                         ("Alt+Enter", say!("改行")),
                         ("Ctrl+N", say!("新しいチャット")),
                         ("Ctrl+O", say!("会話の一覧")),
+                        ("Ctrl+R", say!("リアクションを付ける")),
                         ("PageUp / PageDown", say!("スクロール")),
                     ];
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
@@ -1604,6 +1882,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Notices(_)) => vec![
+                ("Enter", say!("開く")),
+                ("Space", say!("完了")),
+                ("m", say!("すべて既読にする")),
+            ],
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
@@ -1645,6 +1928,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     keys.push(("i".into(), say!("チャット")));
     keys.push(("Space".into(), say!("中身を変える")));
     keys.push(("s".into(), say!("左のメニュー")));
+    keys.push((",".into(), say!("名前を変更")));
     keys.push(("Ctrl+L".into(), say!("ロック")));
     keys.push(("q / Ctrl+Q".into(), say!("画面を閉じる")));
     keys.push(("Ctrl+C × 2".into(), say!("画面を閉じる")));
@@ -1748,6 +2032,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
         let text = shown(&mut app);
@@ -1836,6 +2121,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
         app.sidebar = false;
@@ -2004,6 +2290,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
     }
