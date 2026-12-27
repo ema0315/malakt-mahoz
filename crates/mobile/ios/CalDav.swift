@@ -257,8 +257,8 @@ struct CalDav: View {
         m.layers.dialog(tr("アカウントを外す"), width: 440) { layer in
             Quiet(tr("「{name}」を本当に外していいですか？", ["name": account.text("name")]), size: Size.SM)
             Foot {
-                Btn(tr("いいえ"), fill: .ghost, tag: "caldav-no") { m.layers.close(layer) }
-                Btn(tr("はい"), fill: .danger, tag: "confirm") {
+                Btn(tr("キャンセル"), fill: .ghost, tag: "caldav-no") { m.layers.close(layer) }
+                Btn(tr("アカウントを外す"), fill: .danger, tag: "confirm") {
                     m.layers.close(layer)
                     accounts.remove(account)
                 }

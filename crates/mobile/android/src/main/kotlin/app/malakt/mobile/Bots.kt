@@ -94,7 +94,7 @@ private fun BotBody(m: Mobile, id: String, ready: JSONObject?) {
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Titled(tr("インストラクション")) {
             val row = bot.obj("instructions")
-            Typed(row.text("value"), Modifier.fillMaxWidth().height(u(140)), tr("例: 敬語で短く答える。タスクの期限には厳しく"), row.text("name"), tag = "bot-instructions", lines = 2, small = false) { m.put(row, it) }
+            Typed(row.text("value"), Modifier.fillMaxWidth().height(u(140)), "", row.text("name"), tag = "bot-instructions", lines = 2, small = false) { m.put(row, it) }
         }
         Titled(tr("アイコン")) { Emblem(m, id, bot) }
         Titled(tr("背景")) {

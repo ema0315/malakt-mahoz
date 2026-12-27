@@ -102,8 +102,8 @@ private fun CustomSetting(m: Mobile, served: Served) {
     }
     if (removing) Wrap(Modifier.fillMaxWidth(), end = true) {
         Txt(tr("「{name}」を本当に削除していいですか？", "name" to served.name))
-        Btn(tr("いいえ"), fill = Fill.Ghost, size = Big.S) { removing = false }
-        Btn(tr("はい"), fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
+        Btn(tr("キャンセル"), fill = Fill.Ghost, size = Big.S) { removing = false }
+        Btn(tr("削除"), fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
             m.forget(served.row)
             m.fitting = ""
             name = ""
@@ -129,8 +129,8 @@ private fun CustomOnPc(m: Mobile, row: JSONObject) {
     val leave = { if (name.trim() != row.text("name") || url.trim() != row.text("url")) save(row.text("shape")) }
     if (removing) Wrap(Modifier.fillMaxWidth(), end = true) {
         Txt(tr("「{name}」を本当に削除していいですか？", "name" to row.text("name")))
-        Btn(tr("いいえ"), fill = Fill.Ghost, size = Big.S) { removing = false }
-        Btn(tr("はい"), fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
+        Btn(tr("キャンセル"), fill = Fill.Ghost, size = Big.S) { removing = false }
+        Btn(tr("削除"), fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") {
             m.put(row, "")
             m.fitting = ""
         }

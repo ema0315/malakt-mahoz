@@ -56,7 +56,6 @@ bot@all	Bots
 ワークスペース 設定 基準日 既定値 ターミナル	workspace settings base date defaults terminal
 ターミナル シェル PC パソコン リモート	terminal shell PC computer remote
 gh ログイン PC パソコン リモート	gh login PC computer remote
-GitHub のアカウント	GitHub account
 期限 通知 リマインダー 分前 時間前	due notification reminder minutes before hours before
 期限 通知 リマインダー 当日 前日	due notification reminder same day day before
 期限 通知 時刻	due notification time

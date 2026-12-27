@@ -180,7 +180,7 @@ private struct BotBody: View {
     }
 
     private func orders(_ row: Record) -> some View {
-        Typed(row.text("value"), hint: tr("例: 敬語で短く答える。タスクの期限には厳しく"), tip: row.text("name"), tag: "bot-instructions", lines: 2, small: false, high: u(140)) { m.put(row, $0) }
+        Typed(row.text("value"), tip: row.text("name"), tag: "bot-instructions", lines: 2, small: false, high: u(140)) { m.put(row, $0) }
     }
 }
 
