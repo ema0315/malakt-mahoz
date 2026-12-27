@@ -6859,6 +6859,18 @@ fn tool(cx: &mut TestAppContext, args: Value) -> (Value, bool) {
 }
 
 #[gpui_kit::test]
+fn the_browser_tool_says_it_cannot_open_a_page_while_locked(cx: &mut TestAppContext) {
+    let (_world, _window, _view) = start_with_chat(cx);
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| db.unlocked = false);
+    });
+    let mut reveal = false;
+    let args = json!({"action": "open", "url": "ij8nrifm.example/q7xk2mvp"});
+    let refused = cx.update(|cx| browser::run_tool(&args, &mut reveal, cx));
+    assert_eq!(refused.unwrap_err(), "ロック中はページを開けません");
+}
+
+#[gpui_kit::test]
 fn every_browser_tool_action_works_on_the_tab_it_names(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);
     let first = open_page(cx, window, "https://ij8nrifm.example/a");
