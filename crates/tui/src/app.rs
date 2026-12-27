@@ -13,6 +13,7 @@ use crossterm::event::{
 use malakt_ai::keys::{self, KeyStore};
 use malakt_ai::talk::{Decision, WaitingAct};
 use malakt_core::act::{self, Act, Done};
+use malakt_core::artifact::Info;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
@@ -25,7 +26,7 @@ use malakt_core::{
     door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
 };
 use malakt_term::keys::{Action as Press, Button};
-use malakt_term::Terminal;
+use malakt_term::{Profile, Terminal};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
@@ -47,6 +48,7 @@ use crate::manage::{self, Manage, Page};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::notices;
+use crate::pages;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
 use crate::shared::{
@@ -90,6 +92,7 @@ pub enum Go {
     NewWorkspace,
     NewBot,
     Notices,
+    Pages,
     Chat(String),
     Task(String),
     Settings,
@@ -120,6 +123,8 @@ pub enum Typing {
     Start(String),
     Description(String),
     Subtask(String),
+    Reply { task: String, root: String },
+    Edit(String),
     Choose(Picking),
     Filter(Filtering),
 }
@@ -366,6 +371,7 @@ pub struct TaskList {
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
     pub related: Related,
+    pub comment: Option<String>,
 }
 
 pub enum Pane {
@@ -385,6 +391,7 @@ pub enum Pane {
     },
     Shell(u32),
     Notices(Option<String>),
+    Pages(Option<String>),
     Settings {
         at: usize,
         bot: Option<String>,
@@ -458,6 +465,8 @@ pub struct App {
     reacting: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
     keychain: Arc<dyn KeyStore>,
+    profiles: Option<Vec<Profile>>,
+    removing_service: bool,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -470,6 +479,7 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
+    pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
@@ -536,6 +546,8 @@ impl App {
             reacting: HashSet::new(),
             keyed: None,
             keychain: Arc::new(keys::Keychain),
+            profiles: None,
+            removing_service: false,
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -548,6 +560,7 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
+            pages: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
@@ -628,6 +641,7 @@ impl App {
         }
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
+        self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
         self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
@@ -675,7 +689,17 @@ impl App {
             .values()
             .any(|pane| matches!(pane, Pane::Settings { .. }));
         let keychain = shown.then_some(&*self.keychain);
-        ai_rows::fill(&mut listed, &self.store, &self.seat(None), keychain)?;
+        if shown && self.profiles.is_none() {
+            self.profiles = Some(malakt_term::profile::detect());
+        }
+        ai_rows::fill(
+            &mut listed,
+            &self.store,
+            &self.seat(None),
+            keychain,
+            self.profiles.as_deref().unwrap_or_default(),
+            self.removing_service,
+        )?;
         self.listed = listed;
         Ok(())
     }
@@ -751,6 +775,11 @@ impl App {
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
             (String::new(), say!("通知").to_owned(), Go::Notices),
+            (
+                String::new(),
+                say!("アーティファクト"; "page").to_owned(),
+                Go::Pages,
+            ),
             (
                 say!("タスク").to_owned(),
                 say!("すべてのタスク").to_owned(),
@@ -1075,6 +1104,7 @@ impl App {
             Go::Bot(bot) => self.bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
             Go::Notices => self.open_notices(),
+            Go::Pages => Pane::Pages(None),
             Go::Chat(chat) => Pane::bot(chat),
             Go::Task(id) => match self.store.task(&id) {
                 Ok(task) => {
@@ -1216,6 +1246,7 @@ impl App {
                     Some(Pane::Tasks(list)) => Some(Go::Tasks(list.place.clone())),
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
                     Some(Pane::Notices(_)) => Some(Go::Notices),
+                    Some(Pane::Pages(_)) => Some(Go::Pages),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
                     Some(Pane::Bot { chat, .. }) => {
                         self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
@@ -1804,7 +1835,7 @@ impl App {
         }
     }
 
-    fn open_link(&mut self, url: &str) {
+    pub(crate) fn open_link(&mut self, url: &str) {
         self.notice = link::open(&self.db, url).err();
     }
 
@@ -1915,6 +1946,7 @@ impl App {
                 },
             },
             Pane::Notices(held) => next = self.key_notices(held, key),
+            Pane::Pages(held) => self.key_pages(held, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -1976,7 +2008,47 @@ impl App {
         }
         let mut left_by_us = false;
         match key.code {
+            KeyCode::Esc if list.chosen_comment().is_some() => list.comment = None,
             KeyCode::Esc => list.open = None,
+            KeyCode::Char('J') => list.step_comment(false),
+            KeyCode::Char('K') => list.step_comment(true),
+            KeyCode::Char('E') => {
+                if let Some(comment) = list.chosen_comment() {
+                    let (id, body) = (comment.id.clone(), comment.body.clone());
+                    list.editor = Editor::with(&body);
+                    list.typing = Typing::Edit(id);
+                }
+            }
+            KeyCode::Char('R') => {
+                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+                    let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
+                    let task = comment.task_id.clone();
+                    list.editor.take();
+                    list.typing = Typing::Reply { task, root };
+                }
+            }
+            KeyCode::Char('V') => {
+                let chosen = list.chosen_comment().filter(|c| c.is_thread_root());
+                if let Some(comment) = chosen {
+                    let act = Act::ResolveComment {
+                        id: comment.id.clone(),
+                        on: comment.resolved_at.is_none(),
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
+            KeyCode::Char('P') => {
+                let chosen = list.chosen_comment().filter(|c| !c.is_completion_report());
+                if let Some(comment) = chosen {
+                    let act = Act::PinComment {
+                        id: comment.id.clone(),
+                        on: !comment.pinned,
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
             KeyCode::Up | KeyCode::Char('k') => list.step(true),
             KeyCode::Down | KeyCode::Char('j') => list.step(false),
@@ -2233,6 +2305,25 @@ impl App {
                 };
                 self.change_task(act).map(|_| ())
             }
+            Typing::Reply { task, root } => {
+                let act = Act::Comment {
+                    id: task.clone(),
+                    body: text.clone(),
+                    review: false,
+                    reply: Some(root.clone()),
+                    status: None,
+                    quote: None,
+                    anchor: None,
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Edit(id) => {
+                let act = Act::EditComment {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
             Typing::Subtask(id) => {
                 let act = Act::Subtask {
                     id: id.clone(),
@@ -2437,9 +2528,11 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => match self.listed.iter().find(|e| {
-                e.key == key && (e.field.is_some() || [KEY, EFFORT, COORDINATOR].contains(&key))
-            }) {
+            _ => match self
+                .listed
+                .iter()
+                .find(|e| e.key == key && (e.field.is_some() || ai_rows::owns(key)))
+            {
                 Some(entry) => entry.shown(),
                 None => self.store.setting(key).ok().flatten().unwrap_or_default(),
             },
@@ -2480,6 +2573,17 @@ impl App {
                         NEW_RULE => value.map_or(Ok(()), |command| shared::add_rule(s, command)),
                         "ai.model" => seat::choose_model(s, &bot, value),
                         COORDINATOR => s.set_setting(&coordinator, value),
+                        ai_rows::NAME | ai_rows::URL => match provider.compat() {
+                            Some(custom) => {
+                                let typed = value.unwrap_or_default();
+                                let (title, url) = match name {
+                                    ai_rows::NAME => (typed, custom.base),
+                                    _ => (custom.name, typed),
+                                };
+                                ai_rows::edit_service(s, provider, title, url, custom.shape)
+                            }
+                            None => Ok(()),
+                        },
                         _ => match &entry.field {
                             Some(field) => shared::change(s, field, value.unwrap_or_default()),
                             None => s.set_setting(name, value),
@@ -2487,11 +2591,14 @@ impl App {
                     });
                     self.note(done);
                     *editor = None;
+                    let listed = self.list_settings();
+                    self.note(listed);
                 }
                 _ => edit(open, key),
             }
             return;
         }
+        let confirmed = std::mem::take(&mut self.removing_service);
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
@@ -2525,6 +2632,54 @@ impl App {
                         let done = self.write(|s| seat::choose_effort(s, &bot, next));
                         self.note(done);
                     }
+                    return;
+                }
+                if name == ai_rows::ADD {
+                    let done = self.write(|s| ai_rows::add_service(s, &bot));
+                    self.note(done);
+                    let listed = self.list_settings();
+                    self.note(listed);
+                    return;
+                }
+                if name == ai_rows::REMOVE {
+                    if confirmed {
+                        let keychain = self.keychain.clone();
+                        let done =
+                            self.write(|s| ai_rows::remove_service(s, &*keychain, &bot, provider));
+                        self.note(done);
+                    } else {
+                        self.removing_service = true;
+                    }
+                    let listed = self.list_settings();
+                    self.note(listed);
+                    return;
+                }
+                if name == ai_rows::SHAPE {
+                    let next = entry.next().and_then(malakt_ai::provider::Shape::parse);
+                    if let (Some(next), Some(custom)) = (next, provider.compat()) {
+                        let done = self.write(|s| {
+                            let (title, url) = (custom.name, custom.base);
+                            ai_rows::edit_service(s, provider, title, url, next)
+                        });
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
+                    }
+                    return;
+                }
+                if name == ai_rows::SHELL || name == ai_rows::ACP_SHELL {
+                    if let Some(next) = entry.next() {
+                        let next = Some(next).filter(|id| !id.is_empty());
+                        let done = self.write(|s| s.set_setting(name, next));
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
+                    }
+                    return;
+                }
+                if name == ai_rows::NAME || name == ai_rows::URL {
+                    *editor = Some(Editor::with(&entry.value));
+                    *held = Some(bot);
                     return;
                 }
                 if name == COORDINATOR {
@@ -2751,6 +2906,9 @@ impl App {
                             *held = Some(self.notices[at].id.clone());
                         }
                     }
+                    Some(Pane::Pages(held)) => {
+                        *held = pages::stepped(&self.pages, held.as_deref(), up);
+                    }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
                             let at = self.place_in(pane, mouse);
@@ -2824,6 +2982,10 @@ impl App {
             Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;
+                true
+            }
+            Some(Pane::Pages(held)) => {
+                *held = self.pages.get(ix).map(|one| one.id.clone());
                 true
             }
             Some(Pane::Notices(held)) => {
@@ -2981,7 +3143,30 @@ impl TaskList {
             editor: Editor::default(),
             open: None,
             related: Related::default(),
+            comment: None,
         }
+    }
+
+    pub fn chosen_comment(&self) -> Option<&Comment> {
+        let (_, comments) = self.open.as_ref()?;
+        let chosen = self.comment.as_deref()?;
+        comments.iter().find(|comment| comment.id == chosen)
+    }
+
+    fn step_comment(&mut self, up: bool) {
+        let Some((_, comments)) = &self.open else {
+            return;
+        };
+        let at = comments
+            .iter()
+            .position(|comment| Some(&comment.id) == self.comment.as_ref());
+        let next = match (at, up) {
+            (Some(at), true) => at.saturating_sub(1),
+            (Some(at), false) => (at + 1).min(comments.len().saturating_sub(1)),
+            (None, true) => comments.len().saturating_sub(1),
+            (None, false) => 0,
+        };
+        self.comment = comments.get(next).map(|comment| comment.id.clone());
     }
 
     pub fn at(&self) -> usize {
@@ -3618,6 +3803,36 @@ mod tests {
         assert!(app.store.task(&id).is_err());
         press(&mut app, KeyCode::Char('u'));
         assert!(app.store.task(&id).is_ok());
+    }
+
+    #[test]
+    fn a_chosen_comment_is_edited_pinned_answered_and_resolved() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let new = malakt_core::NewComment {
+            body: "q7xk2m".into(),
+            review: true,
+            ..Default::default()
+        };
+        let root = app.store.add_comment_with(&id, None, &new).unwrap().id;
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        for code in ['J', 'E'] {
+            press(&mut app, KeyCode::Char(code));
+        }
+        typed(&mut app, "h3");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('P'));
+        press(&mut app, KeyCode::Char('R'));
+        typed(&mut app, "t4hz9w");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('V'));
+        let comments = app.store.comments(&id).unwrap();
+        let first = comments.iter().find(|c| c.id == root).unwrap();
+        assert_eq!(first.body, "q7xk2mh3");
+        assert!(first.pinned && first.resolved_at.is_some());
+        let reply = comments.iter().find(|c| c.id != root).unwrap();
+        assert_eq!(reply.reply_to.as_ref(), Some(&root));
     }
 
     #[test]

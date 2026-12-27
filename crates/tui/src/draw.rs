@@ -29,6 +29,7 @@ use crate::link::{self, Link};
 use crate::manage::Manage;
 use crate::model::{Chooser, Known};
 use crate::notices;
+use crate::pages;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
@@ -278,10 +279,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
         (Some(Pane::Notices(_)), Go::Notices) => true,
+        (Some(Pane::Pages(_)), Go::Pages) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 16;
+    let others = app.workspaces.len() + app.shells.len() + 17;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -301,6 +303,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             String::new()
         },
         Some(Go::Notices),
+    ));
+    rows.push((
+        say!("アーティファクト"; "page").into(),
+        String::new(),
+        Some(Go::Pages),
     ));
     rows.push((
         say!("すべてのタスク").into(),
@@ -517,6 +524,7 @@ fn name_of(app: &App, id: PaneId) -> String {
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
         Some(Pane::Notices(_)) => say!("通知").into(),
+        Some(Pane::Pages(_)) => say!("アーティファクト"; "page").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -613,6 +621,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Pages(held)) => rows = paged(app, frame, padded, held.as_deref(), on),
         Some(Pane::Settings {
             page: Some(page), ..
         }) => rows = managed(frame, padded, page, on),
@@ -822,6 +831,43 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
     }
 }
 
+fn paged(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.pages.is_empty() {
+        let empty = say!("アーティファクトはまだありません。");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = pages::chosen(&app.pages, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.pages.iter().enumerate().skip(skip);
+    for (y, (ix, page)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_relative(page.updated_at, now);
+        let room = (line.width as usize).saturating_sub(2 + when.width());
+        put(frame, line, Line::raw(cut(&page.title, room)));
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -864,7 +910,7 @@ fn tasks(
     let mut rows = Vec::new();
     let bar = match &list.typing {
         Typing::None => 0,
-        Typing::Description(_) => {
+        Typing::Description(_) | Typing::Reply { .. } | Typing::Edit(_) => {
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
@@ -931,6 +977,8 @@ fn tasks(
             Typing::Choose(ref picking) if picking.of == Of::Place => say!("タスクを移動"),
             Typing::Choose(_) => say!("タスクを削除"),
             Typing::Subtask(_) => say!("サブタスクを追加"),
+            Typing::Reply { .. } => say!("返信"),
+            Typing::Edit(_) => say!("コメント"),
             _ => say!("タスクを追加"),
         };
         let mut input = bottom;
@@ -947,7 +995,8 @@ fn tasks(
         let share = if wide { 55 } else { 100 };
         let [rest, right] =
             Split::horizontal([Constraint::Fill(1), Constraint::Percentage(share)]).areas(body);
-        detail(app, frame, right, task, comments, &list.related);
+        let chosen = list.comment.as_deref();
+        detail(app, frame, right, task, comments, &list.related, chosen);
         body = rest;
         if body.width == 0 {
             return rows;
@@ -1159,6 +1208,7 @@ fn detail(
     task: &Task,
     comments: &[malakt_core::Comment],
     related: &Related,
+    chosen: Option<&str>,
 ) {
     frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
     let inner = area.inner(Margin::new(2, 1));
@@ -1207,6 +1257,7 @@ fn detail(
         lines.push(Line::default());
         lines.extend(wrap(&task.description, width).into_iter().map(Line::raw));
     }
+    let mut skip = 0;
     for comment in comments {
         let who = match &comment.actor {
             malakt_core::Actor::Bot { name, .. } => name.clone(),
@@ -1218,13 +1269,39 @@ fn detail(
         };
         let when = view::format_chat_time(comment.created_at, malakt_core::now_ms());
         lines.push(Line::default());
-        lines.push(Line::from(vec![
-            Span::styled(who, ink(GOLD)),
-            Span::styled(format!("  {when}"), ink(MUTED)),
-        ]));
-        lines.extend(wrap(&comment.body, width).into_iter().map(Line::raw));
+        let start = lines.len();
+        let mut marks = String::new();
+        if comment.is_edited() {
+            marks.push_str(say!("（編集済み）"));
+        }
+        if comment.pinned {
+            marks.push_str("  📌");
+        }
+        if comment.resolved_at.is_some() {
+            marks.push_str("  ");
+            marks.push_str(say!("解決済み"));
+        }
+        let reply = if comment.reply_to.is_some() {
+            "↳ "
+        } else {
+            ""
+        };
+        let mut said = vec![Line::from(vec![
+            Span::styled(format!("{reply}{who}"), ink(GOLD)),
+            Span::styled(format!("  {when}{marks}"), ink(MUTED)),
+        ])];
+        said.extend(wrap(&comment.body, width).into_iter().map(Line::raw));
+        if chosen == Some(comment.id.as_str()) {
+            said = said
+                .into_iter()
+                .map(|line| line.style(Style::new().bg(CHOSEN)))
+                .collect();
+            let end = start + said.len();
+            skip = end.saturating_sub(inner.height as usize).min(start);
+        }
+        lines.extend(said);
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines).scroll((skip as u16, 0)), inner);
 }
 
 #[derive(Debug, PartialEq)]
@@ -1906,7 +1983,9 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     Typing::Title(_)
                     | Typing::Due(_)
                     | Typing::Start(_)
-                    | Typing::Description(_) => say!("保存"),
+                    | Typing::Description(_)
+                    | Typing::Edit(_) => say!("保存"),
+                    Typing::Reply { .. } => say!("送信"),
                     _ => say!("追加"),
                 };
                 vec![
@@ -1915,8 +1994,17 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     ("Esc", say!("キャンセル")),
                 ]
             }
+            Some(Pane::Tasks(list)) if list.chosen_comment().is_some() => vec![
+                ("J/K", say!("コメント")),
+                ("E", say!("編集")),
+                ("R", say!("返信")),
+                ("V", say!("解決済みにする")),
+                ("P", say!("ピン留め")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if list.open.is_some() => vec![
                 ("c", say!("コメント")),
+                ("J/K", say!("選ぶ")),
                 ("Space", say!("完了")),
                 ("s", say!("進行中")),
                 ("x", say!("中止")),
@@ -2039,6 +2127,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
             Some(Pane::Notices(_)) => vec![
                 ("Enter", say!("開く")),
                 ("Space", say!("完了")),
@@ -2441,7 +2530,7 @@ mod tests {
         let backend = ratatui::backend::TestBackend::new(60, 30);
         let mut screen = ratatui::Terminal::new(backend).unwrap();
         screen
-            .draw(|frame| detail(&app, frame, frame.area(), &task, &[], &related))
+            .draw(|frame| detail(&app, frame, frame.area(), &task, &[], &related, None))
             .unwrap();
         let cells = screen.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
