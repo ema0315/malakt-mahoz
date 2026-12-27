@@ -1355,7 +1355,10 @@ impl Manage {
                 let ask = json!({"action":"detach","id":id,"parent":parent,"schedule":true});
                 native(store, ask)?;
             }
-            Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
+            Press::Enter { value, .. } => {
+                self.editor = Some(Editor::with(&value));
+                self.typing = Some(chosen.press.clone());
+            }
             Press::Access(change) => {
                 let grave = ["rotate", "revoke", "remove_rule"].contains(&change.command);
                 if grave && armed.as_deref() != Some(change.command) {
@@ -1646,6 +1649,7 @@ mod tests {
         for (locked, pairs) in [(false, false), (true, true)] {
             page.locked = locked;
             page.read(&mut s).unwrap();
+            page.at = page.lines.len() - 1;
             let asked = press(&mut page, &mut s, KeyCode::Enter);
             assert_eq!(matches!(asked, Step::Pair), pairs);
         }
@@ -1701,7 +1705,10 @@ mod tests {
         choose(&mut page, &mut s, "  開始時刻");
         page.editor = Some(Editor::with("8:30"));
         press(&mut page, &mut s, KeyCode::Enter);
-        assert_eq!(s.keyless_rules().unwrap()[0].windows[0].from, 510);
+        assert_eq!(
+            s.keyless_rules().unwrap().pop().unwrap().windows[0].from,
+            510
+        );
     }
 
     #[test]
@@ -1782,7 +1789,10 @@ mod tests {
         page.editor = Some(Editor::with("25"));
         let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
         assert!(page.key(&mut s, key, typing).is_err());
-        assert_eq!(s.keyless_rules().unwrap()[0].windows[0].from, 540);
+        assert_eq!(
+            s.keyless_rules().unwrap().pop().unwrap().windows[0].from,
+            540
+        );
     }
 
     #[test]
