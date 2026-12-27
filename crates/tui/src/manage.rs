@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::access::{self as keyring, HoursMode, WEEKDAYS};
 use malakt_core::phones::OUTSIDE;
 use malakt_core::{lock, view, Error, Store};
-use malakt_screens::native::{access, tied};
+use malakt_screens::native::{access, tied, Action};
 use malakt_screens::screen::View as Screen;
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
@@ -125,6 +125,11 @@ pub enum Press {
         path: String,
     },
     AddFolder,
+    Attach(String),
+    Detach {
+        id: String,
+        parent: String,
+    },
     File(String),
     Share {
         id: String,
@@ -265,6 +270,12 @@ fn failed(error: impl std::fmt::Display) -> Error {
 fn run(store: &mut Store, act: Value) -> malakt_core::Result<Value> {
     let act: malakt_screens::act::Act = serde_json::from_value(act).map_err(failed)?;
     act.run(store)
+        .map_err(|e| Error::Invalid(malakt_screens::told(&e)))
+}
+
+fn native(store: &mut Store, ask: Value) -> malakt_core::Result<Value> {
+    let ask: Action = serde_json::from_value(ask).map_err(failed)?;
+    ask.run(store)
         .map_err(|e| Error::Invalid(malakt_screens::told(&e)))
 }
 
@@ -605,6 +616,7 @@ fn fields(field: &Value) -> Vec<Line> {
             }));
             lines
         }
+        "files" if field["schedule"].is_string() => attached(field, name),
         "files" => {
             let names: Vec<String> = list(&field["rows"])
                 .iter()
@@ -614,6 +626,22 @@ fn fields(field: &Value) -> Vec<Line> {
         }
         _ => Vec::new(),
     }
+}
+
+fn attached(field: &Value, name: String) -> Vec<Line> {
+    let parent = text(&field["schedule"]);
+    let mut lines = vec![line(name, "", Press::Nothing)];
+    lines.extend(list(&field["rows"]).iter().map(|row| {
+        let detach = Press::Detach {
+            id: text(&row["id"]),
+            parent: parent.clone(),
+        };
+        let shown = format!("  × {}", text(&row["text"]));
+        line(shown, text(&row["size"]), detach)
+    }));
+    let add = say!("ファイルを添付");
+    lines.push(line(format!("  + {add}"), "", Press::Attach(parent)));
+    lines
 }
 
 fn held(field: &Value, id: &str, name: String) -> Vec<Line> {
@@ -1191,6 +1219,11 @@ impl Manage {
                 Step::Stay
             }
             _ if typed.trim().is_empty() => Step::Stay,
+            Press::Attach(id) => {
+                let ask = json!({"action":"attach","id":id,"path":path,"schedule":true});
+                native(store, ask)?;
+                Step::Stay
+            }
             Press::Install => {
                 manage(store, "install", [("path", path)])?;
                 Step::Stay
@@ -1305,6 +1338,14 @@ impl Manage {
                 lock::write_while_unlocked(store, |s| s.set_setting(OUTSIDE, value))?;
             }
             Press::Copy(text) => return Ok(Step::Copy(text)),
+            Press::Attach(_) => {
+                self.editor = Some(Editor::default());
+                self.typing = Some(chosen.press.clone());
+            }
+            Press::Detach { id, parent } => {
+                let ask = json!({"action":"detach","id":id,"parent":parent,"schedule":true});
+                native(store, ask)?;
+            }
             Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
             Press::Access(change) => {
                 let grave = ["rotate", "revoke", "remove_rule"].contains(&change.command);
@@ -1746,5 +1787,21 @@ mod tests {
             let shown = page.lines.iter().find(|l| l.name == "利用時間").unwrap();
             assert_eq!(shown.value, label);
         }
+    }
+
+    #[test]
+    fn a_file_is_attached_to_a_scheduled_task_and_taken_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("q7xk2mvp.txt");
+        std::fs::write(&file, "w3hn9tzc").unwrap();
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::Schedules, "定時タスクを追加");
+        let path = file.display().to_string();
+        typed_into(&mut page, &mut s, "  + ファイルを添付", &path);
+        let id = page.open.clone().unwrap();
+        assert_eq!(s.schedule_files(&id).unwrap()[0].name, "q7xk2mvp.txt");
+        choose(&mut page, &mut s, "  × q7xk2mvp.txt");
+        assert!(s.schedule_files(&id).unwrap().is_empty());
     }
 }
