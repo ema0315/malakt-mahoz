@@ -52,6 +52,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -914,43 +916,157 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
 }
 
 @Composable
-private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false, mark: Badged? = null, place: (Rect) -> Unit) {
+private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false, mark: Badged? = null, whole: Boolean = false, place: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press(tag, if (tip == label) label else "$tip: $label", active = C.pressed, corner = Round.md) { place(bounds) }.heightIn(min = TOUCH).widthIn(max = 220.dp).padding(horizontal = s(1.5f)),
+        Modifier.keep { bounds = it }.press(tag, if (tip == label) label else "$tip: $label", active = C.pressed, corner = Round.md) { place(bounds) }.heightIn(min = TOUCH).widthIn(max = if (whole) Dp.Unspecified else 220.dp).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
-        Txt(label, Modifier.weight(1f, fill = false), color = C.secondaryText, lines = 1, leading = 1.25f)
+        Txt(label, if (whole) Modifier else Modifier.weight(1f, fill = false), color = C.secondaryText, lines = 1, leading = 1.25f)
         if (mark != null) Mark(mark, roomy())
         if (busy) Spinner(rem(.875f)) else Icon("chevron-down", size = rem(.875f), tint = C.secondaryText.copy(alpha = C.secondaryText.alpha * .75f))
     }
 }
 
 @Composable
-private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(top = s(2.5f)), s(.5f)) {
+private fun Pills(m: Mobile, talk: Talk) = Row(Modifier.fillMaxWidth().padding(top = s(2.5f)), Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically) {
     val served = talk.served()
     val layers = LocalLayers.current
-    Caret(served.name.ifEmpty { tr("サービス") }, "service", tr("サービス"), mark = served.mark) { at ->
-        layers.popup(at, Corner.BottomLeft) { layer ->
-            ServicePick(m, served.id) { id ->
-                layers.close(layer)
-                m.choose(id, talk.seat)
-            }
+    val label = served.config?.let { m.modelName(it, served.model) } ?: served.name.ifEmpty { tr("サービス") }
+    Box(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())) {
+        Caret(label, "model", tr("モデル"), served.config?.let { m.listed(it)?.busy } ?: false, whole = true) {
+            layers.sheet { layer -> ModelSheet(m, talk) { layers.close(layer) } }
         }
     }
-    served.config?.let { config ->
-        Caret(m.modelName(config, served.model), "model", tr("モデル"), m.listed(config)?.busy ?: false) { at ->
-            layers.popup(at, Corner.BottomLeft) { layer ->
-                ModelPick(m, config, served.model) { id ->
-                    layers.close(layer)
+    Meter(m, talk)
+}
+
+private enum class SheetPage { Main, Tuning, Service, Models }
+
+@Composable
+private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
+    var page by remember { mutableStateOf(SheetPage.Main) }
+    val served = talk.served()
+    val tunedName = if (m.knobs(served).isEmpty()) tr("エフォート") else tr("モデルの設定")
+    BackHandler(page != SheetPage.Main) { page = SheetPage.Main }
+    LaunchedEffect(served.config?.endpoint) { served.config?.let { m.listModels(it, false) } }
+    Box(Modifier.fillMaxWidth().padding(horizontal = s(4))) {
+        Txt(when (page) {
+            SheetPage.Tuning -> tunedName
+            SheetPage.Service -> tr("サービス")
+            else -> tr("モデル")
+        }, Modifier.align(Alignment.Center).heads(), Size.LG, lines = 1)
+        if (page == SheetPage.Main) Btn(icon = "x", size = Big.S, tip = tr("閉じる"), tag = "dialog-close", modifier = Modifier.align(Alignment.CenterStart)) { close() }
+        else Btn(icon = "chevron-left", size = Big.S, tip = tr("戻る"), tag = "sheet-back", modifier = Modifier.align(Alignment.CenterStart)) { page = SheetPage.Main }
+    }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        when (page) {
+            SheetPage.Service -> ServicePick(m, served.id, flat = true) { id ->
+                if (id == "add" || m.unset(id)) close() else page = SheetPage.Main
+                m.choose(id, talk.seat)
+            }
+            SheetPage.Models -> served.config?.let { config ->
+                ModelPick(m, config, served.model, flat = true) { id ->
+                    close()
                     talk.seat.model(id)
+                }
+            }
+            else -> {
+                val scroll = rememberScrollState()
+                Column(Modifier.fillMaxSize().fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)).padding(bottom = s(6)), Arrangement.spacedBy(s(3))) {
+                    if (page == SheetPage.Tuning) Tuning(m, talk, served) { page = SheetPage.Main }
+                    else {
+                        served.config?.let { Favorites(m, talk, served, it, close) }
+                        val tuned = if (served.ready) m.tuned(served) else null
+                        Surface {
+                            if (tuned != null) {
+                                SheetLink("sheet-effort", tunedName, tuned) { page = SheetPage.Tuning }
+                                Rule()
+                            }
+                            SheetLink("sheet-service", tr("サービス"), served.name, served.mark) { page = SheetPage.Service }
+                        }
+                        if (served.config != null) Surface { SheetLink("sheet-models", tr("他のモデル"), "") { page = SheetPage.Models } }
+                    }
                 }
             }
         }
     }
-    val tuned = if (served.ready) m.tuned(served) else null
-    if (tuned != null) Caret(tuned, "effort", m.tunedTip(served)) { at -> layers.menu(at, m.tuning(talk.served(), talk.seat), Corner.BottomLeft) }
-    Meter(m, talk)
+}
+
+@Composable
+private fun Favorites(m: Mobile, talk: Talk, served: Served, config: Connection, close: () -> Unit) {
+    val rows = m.models(config)
+    val first = rows.take(4)
+    val shown = if (served.model.isEmpty() || first.any { it.text("id") == served.model }) first
+    else listOf(rows.firstOrNull { it.text("id") == served.model } ?: json("id" to served.model, "name" to m.modelName(config, served.model))) + first.take(3)
+    val list = m.listed(config)
+    list?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, size = Size.XS, color = C.danger) }
+    if (shown.isEmpty()) {
+        if (list?.busy == true) Box(Modifier.fillMaxWidth().padding(s(4)), Alignment.Center) { Spinner() }
+        return
+    }
+    Surface {
+        for ((index, row) in shown.withIndex()) {
+            val id = row.text("id")
+            if (index > 0) Rule()
+            SheetChoice("model:$id", row.text("name"), id == served.model) {
+                close()
+                talk.seat.model(id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tuning(m: Mobile, talk: Talk, served: Served, back: () -> Unit) {
+    val depths = m.depths(served)
+    if (depths.isNotEmpty()) Surface {
+        for ((index, depth) in depths.withIndex()) {
+            val (id, label) = depth
+            if (index > 0) Rule()
+            SheetChoice("effort:$id", label, id == served.effort) {
+                talk.seat.effort(id)
+                back()
+            }
+        }
+    }
+    for (knob in m.knobs(served)) Stack(gap = s(1)) {
+        Quiet(knob.text("name"), Modifier.padding(start = s(4)))
+        Surface {
+            for ((index, choice) in knob.rows("choices").withIndex()) {
+                val id = choice.text("id")
+                if (index > 0) Rule()
+                SheetChoice("${knob.text("id")}:$id", choice.text("name"), id == knob.text("value")) { talk.seat.param(knob.text("id"), id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Surface(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(u(22))).background(C.muted.copy(alpha = .5f)), content = content)
+
+@Composable
+private fun Rule() = Box(Modifier.fillMaxWidth().padding(horizontal = s(4)).height(1.dp).background(C.border))
+
+@Composable
+private fun SheetChoice(tag: String, label: String, on: Boolean, run: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = TOUCH + s(2)).press(tag, label, active = C.pressed, run = run).semantics { selected = on }.padding(horizontal = s(4), vertical = s(2)),
+    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+) {
+    Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) { Txt(label, lines = 1) }
+    if (on) Icon("check", size = rem(1.25f), tint = C.primary)
+}
+
+@Composable
+private fun SheetLink(tag: String, label: String, value: String, mark: Badged? = null, run: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = TOUCH + s(2)).press(tag, if (value.isEmpty()) label else "$label: $value", active = C.pressed, run = run).padding(horizontal = s(4)),
+    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+) {
+    Txt(label, Modifier.weight(1f), lines = 1)
+    if (value.isNotEmpty()) Quiet(value, lines = 1)
+    if (mark != null) Mark(mark)
+    Icon("chevron-right", size = rem(1), tint = C.mutedText)
 }
 
 @Composable
@@ -965,15 +1081,15 @@ fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", mark: Ba
 }
 
 @Composable
-private fun Picker(find: String, change: (String) -> Unit, more: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.width(u(280)).rise(Rise.Mid, Round.md).panel(C.popover, C.border, Round.md)) {
+private fun Picker(find: String, change: (String) -> Unit, more: @Composable RowScope.() -> Unit = {}, flat: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+    Column(if (flat) Modifier.fillMaxSize().padding(horizontal = s(3)) else Modifier.width(u(280)).rise(Rise.Mid, Round.md).panel(C.popover, C.border, Round.md)) {
         Line(Modifier.fillMaxWidth().bottomLine().padding(s(1)), s(1)) {
             Finder(find, change, tr("検索"), Modifier.weight(1f), "pick-search")
             more()
         }
         val scroll = rememberScrollState()
         val side = rememberScrollState()
-        Column(Modifier.fillMaxWidth().heightIn(max = u(320)).fadingBar(scroll).verticalScroll(scroll)) {
+        Column(Modifier.fillMaxWidth().then(if (flat) Modifier.weight(1f) else Modifier.heightIn(max = u(320))).fadingBar(scroll).verticalScroll(scroll)) {
             CompositionLocalProvider(LocalSide provides side) {
                 Column(Modifier.horizontalScroll(side).widthIn(min = u(280)).width(IntrinsicSize.Max).padding(s(1)).testTag("pick-list"), content = content)
             }
@@ -998,7 +1114,7 @@ private fun Finder(text: String, change: (String) -> Unit, tip: String, modifier
 private fun Heading(text: String) = Box(Modifier.held().fillMaxWidth().heightIn(min = rem(Size.SM * 1.618f) + s(2)).padding(horizontal = s(2)).padding(bottom = s(1)), contentAlignment = Alignment.BottomStart) { Quiet(text, lines = 1) }
 
 @Composable
-fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
+fun ServicePick(m: Mobile, on: String, flat: Boolean = false, pick: (String) -> Unit) {
     if (!m.mirrored) LoadPcs(m)
     LaunchedEffect(m.profile) { m.findAgents() }
     var find by remember { mutableStateOf("") }
@@ -1021,7 +1137,7 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
             limit += 8
         }
     }
-    Picker(find, { find = it }) {
+    Picker(find, { find = it }, flat = flat) {
         for (family in Family.front(groups?.let { m.shelved(rows, it) }.orEmpty(), limit)) {
             Heading(family.name)
             for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = remember(row) { Badged.of(row) }) { pick(row.text("id")) }
@@ -1032,7 +1148,7 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
 }
 
 @Composable
-fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit) {
+fun ModelPick(m: Mobile, config: Connection, on: String, flat: Boolean = false, pick: (String) -> Unit) {
     var find by remember { mutableStateOf("") }
     val models = m.models(config)
     val word = find.trim()
@@ -1040,7 +1156,7 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
     LaunchedEffect(config.endpoint) { m.listModels(config, false) }
     Picker(find, { find = it }, more = {
         Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = tr("モデル一覧を更新"), enabled = m.lists(config), busy = m.listed(config)?.busy ?: false) { m.listModels(config, true) }
-    }) {
+    }, flat = flat) {
         m.listed(config)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.held().width(u(280) - s(2)).padding(horizontal = s(3), vertical = s(2)), Size.XS, C.danger) }
         for ((group, list) in rows.groupBy { it.text("group") }) {
             if (group.isNotEmpty()) Heading(group)

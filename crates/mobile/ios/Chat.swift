@@ -1613,22 +1613,24 @@ private struct Caret: View {
     private let mark: Badged?
     private let spoken: String
     private let busy: Bool
+    private let whole: Bool
     private let place: (CGRect) -> Void
     @Environment(\.look) private var look
 
-    init(_ label: String, _ tag: String, _ tip: String, mark: Badged? = nil, spoken: String? = nil, busy: Bool = false, place: @escaping (CGRect) -> Void) {
+    init(_ label: String, _ tag: String, _ tip: String, mark: Badged? = nil, spoken: String? = nil, busy: Bool = false, whole: Bool = false, place: @escaping (CGRect) -> Void) {
         self.label = label
         self.tag = tag
         self.tip = tip
         self.mark = mark
         self.spoken = spoken ?? label
         self.busy = busy
+        self.whole = whole
         self.place = place
     }
 
     var body: some View {
         let _ = look
-        Limit(max: 260) {
+        Limit(max: whole ? .infinity : 260) {
             HStack(spacing: s(1)) {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
                 if let mark { Mark(mark, named: Mark.roomy).accessibilityHidden(true) }
@@ -1661,42 +1663,183 @@ private struct Pills: View {
     var body: some View {
         let _ = look
         let served = talk.served()
-        Wrap(gap: s(1.5)) {
-            service(served)
-            if let config = served.config { model(served, config) }
-            effort(served)
-            Meter(m: m, talk: talk, usage: talk.usage)
+        HStack(spacing: s(1.5)) {
+            Side { model(served) }
+            Meter(m: m, talk: talk, usage: talk.usage).fixedSize()
         }
         .wide()
         .padding(.top, s(2.5))
     }
 
-    private func service(_ served: Served) -> some View {
-        Caret(served.name.isEmpty ? tr("サービス") : served.name, "service", tr("サービス"), mark: served.mark, spoken: served.spoken) { rect in
-            m.layers.popup(rect, .bottomLeft) { layer in
-                ServicePick(m: m, on: served.id) { id in
-                    m.layers.close(layer)
+    private func model(_ served: Served) -> some View {
+        let label = served.config.map { m.modelName($0, served.model) } ?? (served.name.isEmpty ? tr("サービス") : served.name)
+        return Caret(label, "model", tr("モデル"), busy: served.config.flatMap { m.listed($0)?.busy } ?? false, whole: true) { _ in
+            m.layers.sheet { layer in ModelSheet(m: m, talk: talk, close: { m.layers.close(layer) }) }
+        }
+    }
+}
+
+private enum SheetPage { case main, tuning, service, models }
+
+private struct ModelSheet: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var talk: Talk
+    let close: () -> Void
+    @State private var page = SheetPage.main
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let served = talk.served()
+        VStack(spacing: s(3)) {
+            head(served)
+            switch page {
+            case .main: Scroll(fill: true) { front(served).padding(.horizontal, s(4)).padding(.bottom, s(6)) }
+            case .tuning: Scroll(fill: true) { tuning(served).padding(.horizontal, s(4)).padding(.bottom, s(6)) }
+            case .service:
+                ServicePick(m: m, on: served.id, flat: true) { id in
+                    if id == "add" || m.unset(id) { close() } else { page = .main }
                     m.choose(id, talk.seat)
                 }
+            case .models:
+                if let config = served.config {
+                    ModelPick(m: m, config: config, on: served.model, flat: true) { id in
+                        close()
+                        talk.seat.model(id)
+                    }
+                }
             }
+        }
+        .onAppear { if let config = served.config { m.listModels(config) } }
+    }
+
+    private func head(_ served: Served) -> some View {
+        let title = switch page {
+        case .main, .models: tr("モデル")
+        case .tuning: tunedName(served)
+        case .service: tr("サービス")
+        }
+        return ZStack {
+            Txt(title, size: Size.LG, lines: 1).accessibilityAddTraits(.isHeader)
+            HStack {
+                if page == .main { Btn(icon: "x", size: .s, tip: tr("閉じる"), tag: "dialog-close") { close() } }
+                else { Btn(icon: "chevron-left", size: .s, tip: tr("戻る"), tag: "sheet-back") { page = .main } }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, s(4))
+    }
+
+    private func tunedName(_ served: Served) -> String { m.knobs(served).isEmpty ? tr("エフォート") : tr("モデルの設定") }
+
+    private func front(_ served: Served) -> some View {
+        let tuned = served.ready ? m.tuned(served) : nil
+        return VStack(spacing: s(3)) {
+            if let config = served.config { favorites(served, config) }
+            surface {
+                if let tuned {
+                    link("sheet-effort", tunedName(served), tuned) { page = .tuning }
+                    Divider()
+                }
+                link("sheet-service", tr("サービス"), served.name, mark: served.mark) { page = .service }
+            }
+            if served.config != nil { surface { link("sheet-models", tr("他のモデル"), "") { page = .models } } }
         }
     }
 
-    private func model(_ served: Served, _ config: Connection) -> some View {
-        Caret(m.modelName(config, served.model), "model", tr("モデル"), busy: m.listed(config)?.busy ?? false) { rect in
-            m.layers.popup(rect, .bottomLeft) { layer in
-                ModelPick(m: m, config: config, on: served.model) { id in
-                    m.layers.close(layer)
-                    talk.seat.model(id)
+    private func first(_ served: Served, _ config: Connection, _ rows: [Record]) -> [Record] {
+        let shown = Array(rows.prefix(4))
+        guard !served.model.isEmpty, !shown.contains(where: { $0.selfID == served.model }) else { return shown }
+        let chosen = rows.first { $0.selfID == served.model } ?? ["id": served.model, "name": m.modelName(config, served.model)]
+        return [chosen] + shown.prefix(3)
+    }
+
+    @ViewBuilder private func favorites(_ served: Served, _ config: Connection) -> some View {
+        let rows = m.models(config)
+        let shown = first(served, config, rows)
+        let list = m.listed(config)
+        if let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).wide() }
+        if shown.isEmpty {
+            if list?.busy == true { Spinner().padding(s(4)) }
+        } else {
+            surface {
+                ForEach(shown, id: \.selfID) { row in
+                    if row.selfID != shown.first?.selfID { Divider() }
+                    choice("model:\(row.selfID)", row.text("name"), row.selfID == served.model) {
+                        close()
+                        talk.seat.model(row.selfID)
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder private func effort(_ served: Served) -> some View {
-        if served.ready, let tuned = m.tuned(served) {
-            Caret(tuned, "effort", m.tunedTip(served)) { rect in m.layers.menu(rect, m.tuning(talk.served(), talk.seat), .bottomLeft) }
+    private func tuning(_ served: Served) -> some View {
+        let depths = m.depths(served)
+        return VStack(spacing: s(3)) {
+            if !depths.isEmpty {
+                surface {
+                    ForEach(Array(depths.indices), id: \.self) { index in
+                        if index > 0 { Divider() }
+                        choice("effort:\(depths[index].0)", depths[index].1, depths[index].0 == served.effort) {
+                            talk.seat.effort(depths[index].0)
+                            page = .main
+                        }
+                    }
+                }
+            }
+            ForEach(m.knobs(served), id: \.selfID) { knob in
+                VStack(alignment: .leading, spacing: s(1)) {
+                    Quiet(knob.text("name")).padding(.leading, s(4))
+                    surface {
+                        ForEach(knob.rows("choices"), id: \.selfID) { row in
+                            if row.selfID != knob.rows("choices").first?.selfID { Divider() }
+                            choice("\(knob.selfID):\(row.selfID)", row.text("name"), row.selfID == knob.text("value")) {
+                                talk.seat.param(knob.selfID, row.selfID)
+                            }
+                        }
+                    }
+                }
+                .wide()
+            }
         }
+    }
+
+    private func surface<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        VStack(spacing: 0) { content() }
+            .wide()
+            .background(C.raised)
+            .clipShape(RoundedRectangle(cornerRadius: u(22)))
+    }
+
+    private func choice(_ tag: String, _ label: String, _ on: Bool, run: @escaping () -> Void) -> some View {
+        ViewThatFits(in: .horizontal) {
+            strip(tag, label, on, run: run)
+            Side { strip(tag, label, on, run: run) }
+        }
+    }
+
+    private func strip(_ tag: String, _ label: String, _ on: Bool, run: @escaping () -> Void) -> some View {
+        HStack(spacing: s(2)) {
+            Txt(label, lines: 1).fixedSize().wide()
+            if on { Icon("check", size: rem(1.25), tint: C.primary) }
+        }
+        .padding(.horizontal, s(4)).padding(.vertical, s(2))
+        .frame(minHeight: TOUCH + s(2))
+        .press(tag, active: C.pressed, on: on, run: run)
+    }
+
+    private func link(_ tag: String, _ label: String, _ value: String, mark: Badged? = nil, run: @escaping () -> Void) -> some View {
+        HStack(spacing: s(2)) {
+            Txt(label, lines: 1)
+            Spacer(minLength: s(2))
+            if !value.isEmpty { Quiet(value, lines: 1) }
+            if let mark { Mark(mark) }
+            Icon("chevron-right", size: rem(1), tint: C.mutedText)
+        }
+        .padding(.horizontal, s(4))
+        .frame(minHeight: TOUCH + s(2))
+        .press(tag, label: value.isEmpty ? label : "\(label): \(value)", active: C.pressed, run: run)
     }
 }
 
@@ -1727,12 +1870,14 @@ private struct PickList<More: View, Content: View>: View {
     private let count: Int
     private let more: More
     private let content: (Int) -> Content
+    private let flat: Bool
     @State private var limit = 16
     @Environment(\.look) private var look
 
-    init(_ find: Binding<String>, count: Int = 0, @ViewBuilder more: () -> More, @ViewBuilder content: @escaping (Int) -> Content) {
+    init(_ find: Binding<String>, count: Int = 0, flat: Bool = false, @ViewBuilder more: () -> More, @ViewBuilder content: @escaping (Int) -> Content) {
         _find = find
         self.count = count
+        self.flat = flat
         self.more = more()
         self.content = content
     }
@@ -1746,9 +1891,8 @@ private struct PickList<More: View, Content: View>: View {
             }
             .padding(s(1))
             .bottomLine()
-            Limit(min: u(280) - 2, high: LIST) {
-                Scroll { Side { Spread(least: u(280) - 2) { VStack(alignment: .leading, spacing: 0) { content(limit) }.wide().padding(s(1)) } }.scrollBounceBehavior(.basedOnSize, axes: .horizontal) }
-            }
+            if flat { Scroll(fill: true) { rows } }
+            else { Limit(min: u(280) - 2, high: LIST) { Scroll { rows } } }
         }
         .task(id: count) {
             guard limit < count else { return }
@@ -1758,11 +1902,24 @@ private struct PickList<More: View, Content: View>: View {
                 try? await Task.sleep(nanoseconds: 16_000_000)
             }
         }
-        .frame(width: u(280) - 2)
-        .background(Touch { _ in })
-        .pane(Round.menu, thick: .menu)
+        .modifier(Boxed(flat: flat))
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+    }
+
+    private var rows: some View {
+        Side { Spread(least: u(280) - 2) { VStack(alignment: .leading, spacing: 0) { content(limit) }.wide().padding(s(1)) } }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+}
+
+private struct Boxed: ViewModifier {
+    let flat: Bool
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        let _ = look
+        if flat { content.padding(.horizontal, s(3)) }
+        else { content.frame(width: u(280) - 2).background(Touch { _ in }).pane(Round.menu, thick: .menu) }
     }
 }
 
@@ -1835,6 +1992,7 @@ struct Family: Identifiable {
 struct ServicePick: View {
     @ObservedObject var m: Mobile
     let on: String
+    var flat = false
     let pick: (String) -> Void
     @State private var find = ""
     @State private var groups: [Record]?
@@ -1850,7 +2008,7 @@ struct ServicePick: View {
         let key = line(ask)
         let known = m.shelf.ask == key ? m.shelf.groups : groups
         let shelves = known.map { m.shelved(rows, $0) } ?? []
-        PickList($find, count: rows.count, more: { EmptyView() }) { limit in
+        PickList($find, count: rows.count, flat: flat, more: { EmptyView() }) { limit in
             ForEach(Family.front(shelves, limit)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
@@ -1874,6 +2032,7 @@ struct ModelPick: View {
     @ObservedObject var m: Mobile
     let config: Connection
     let on: String
+    var flat = false
     let pick: (String) -> Void
     @State private var find = ""
 
@@ -1886,7 +2045,7 @@ struct ModelPick: View {
     var body: some View {
         let list = m.listed(config)
         let rows = self.rows
-        PickList($find, count: rows.count, more: {
+        PickList($find, count: rows.count, flat: flat, more: {
             Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("モデル一覧を更新"), enabled: m.lists(config), busy: list?.busy ?? false) { m.listModels(config, again: true) }
         }) { limit in
             if let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).padding(.horizontal, s(3)).padding(.vertical, s(2)).frame(width: u(280) - 2 - s(2), alignment: .leading).modifier(Held()) }

@@ -1717,12 +1717,13 @@ open class NativeTest : Screens() {
         ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertExists()
     }
 
-    @Test fun onlyTheServiceTheModelAndTheEffortAreBelowTheMessage() {
+    @Test fun onlyTheModelAndTheUsageAreBelowTheMessage() {
         answering("cat")
         val bot = mainBot()
         on { openChat(bot) }
-        ui.onNodeWithTag("service").assertIsDisplayed()
         ui.onNodeWithTag("model").assertIsDisplayed()
+        ui.onNodeWithTag("service").assertDoesNotExist()
+        ui.onNodeWithTag("effort").assertDoesNotExist()
         ui.onNodeWithTag("allow").assertDoesNotExist()
         ui.onNodeWithTag("pc").assertDoesNotExist()
         say(bot, NAMELESS)
@@ -2147,7 +2148,7 @@ open class NativeTest : Screens() {
     @Test fun servicesAreFoundByTheirGroup() {
         val bot = mainBot()
         on { openChat(bot) }
-        tap("service")
+        openServices()
         val (group, rows) = services().groupBy { it.text("group") }.entries.first { (name, rows) -> rows.none { name in it.text("name") } }
         type("pick-search", group)
         for (row in rows) await("service:${row.text("id")}")
@@ -2162,7 +2163,7 @@ open class NativeTest : Screens() {
         assertEquals(listOf("q7xk2m", "v4tn8c"), Family.front(families, 10).map { it.name })
         val bot = mainBot()
         on { openChat(bot) }
-        tap("service")
+        openServices()
         for (row in services()) await("service:${row.text("id")}")
     }
 
@@ -2299,7 +2300,7 @@ open class NativeTest : Screens() {
         val last = m.shelved(services()).last()
         assertTrue(last.unset && last.rows.any { it.text("id") == "gemini" })
         val kept = Seat(m).served().id to m.talk(bot).seat.served().id
-        tap("service")
+        openServices()
         type("pick-search", "Gemini")
         tap("service:gemini")
         await("settings")
@@ -3434,6 +3435,11 @@ open class NativeTest : Screens() {
         until(done)
     }
 
+    private fun openServices() {
+        tap("model")
+        tap("sheet-service")
+    }
+
     private fun aiOfThePc() {
         havePc()
         on { settings("AiModel") }
@@ -3447,6 +3453,7 @@ open class NativeTest : Screens() {
         until { ui.onAllNodesWithText("n3v8qd").fetchSemanticsNodes().isNotEmpty() }
         capture("mirror-bot")
         tap("model")
+        tap("sheet-models")
         tap("model:w5t2kr")
         until { ui.onAllNodesWithText("w5t2kr").fetchSemanticsNodes().isNotEmpty() }
     }
@@ -3455,6 +3462,7 @@ open class NativeTest : Screens() {
         havePc()
         on { openChat(base.text("mainBotId")) }
         tap("model")
+        tap("sheet-models")
         await("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
         val row = ui.onNodeWithTag("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
         val before = row.getUnclippedBoundsInRoot()
@@ -3503,25 +3511,28 @@ open class NativeTest : Screens() {
         setOnThePc({ effort("high") }) { minds() == "high" }
         setOnThePc({ param("fast", "on") }) { knob("fast") == "on" }
         on { openChat(base.text("mainBotId")) }
+        tap("model")
         tuned("high · Fast")
     }
 
     @Test fun theSettingsOfTheModelOfThePcAreChosenInTheChat() {
         tunedChatOfThePc()
-        tap("effort")
+        tap("sheet-effort")
         capture("model-settings")
-        tap("menu:1M")
+        tap("context:1m")
+        tap("sheet-back")
         tuned("high · 1M · Fast")
-        tap("effort")
-        tap("menu:Fast")
+        tap("sheet-effort")
+        tap("fast:off")
+        tap("sheet-back")
         tuned("high · 1M")
     }
 
     @Test fun theSettingsOfTheModelOfThePcAreShownInTheDark() {
         tunedChatOfThePc()
         on { act("theme", "value" to "dark") }
-        tap("effort")
-        await("menu:1M")
+        tap("sheet-effort")
+        await("context:1m")
         capture("model-settings-dark")
     }
 
@@ -3534,7 +3545,7 @@ open class NativeTest : Screens() {
     private fun state(told: String) =
         ui.onAllNodes(hasTestTag("sync-now") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
-    private fun tuned(told: String) = until { ui.onAllNodes(hasTestTag("effort") and hasContentDescription("モデルの設定: $told")).fetchSemanticsNodes().isNotEmpty() }
+    private fun tuned(told: String) = until { ui.onAllNodes(hasTestTag("sheet-effort") and hasContentDescription("モデルの設定: $told")).fetchSemanticsNodes().isNotEmpty() }
 
     private fun knob(id: String) = m.minds[m.mindKey()]?.said?.rows("controls")?.firstOrNull { it.text("id") == id }?.text("value")
 

@@ -1513,9 +1513,14 @@ private let turnLimit = 120
         try await m.load()
     }
 
+    private func openServices() async {
+        await tap("model")
+        await tap("sheet-service")
+    }
+
     private func everyService() async throws {
         _ = try await talking("cat")
-        await tap("service")
+        await openServices()
         let families = m.shelved(m.services())
         let ids = families.flatMap(\.rows).map(\.selfID)
         check(Family.front(families, 16).flatMap(\.rows).map(\.selfID) == Array(ids.prefix(16)), "first services")
@@ -2960,7 +2965,7 @@ private let turnLimit = 120
 
     private func serviceGroup() async throws {
         _ = try await talking("cat")
-        await tap("service")
+        await openServices()
         let groups = Dictionary(grouping: m.services()) { $0.text("group") }
         guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
         await enter("pick-search", group.key)
@@ -2972,7 +2977,7 @@ private let turnLimit = 120
         let (usual, own) = (Seat(m: m).served().id, talk.served().id)
         let last = m.shelved(m.services()).last
         check(last?.unset == true && last?.rows.contains { $0.selfID == "gemini" } == true, "services without a key come last")
-        await tap("service")
+        await openServices()
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
         await wait("settings of the service without a key") { m.fitting == "gemini" && shows("service") && field("key") != nil }
@@ -4040,6 +4045,7 @@ private let turnLimit = 120
     private func mirrorModel() async throws {
         try await mirrorBot()
         await tap("model")
+        await tap("sheet-models")
         await seek("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
         check(button("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6").map { $0.bounds.width > ($0.window?.bounds.width ?? .infinity) } == true, "a long model name is whole")
         await tap("model:w5t2kr")
