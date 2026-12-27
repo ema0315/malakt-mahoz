@@ -13,7 +13,6 @@ pub mod artifact_list;
 pub mod artifact_net;
 mod artifact_net_view;
 pub mod artifact_save;
-pub mod artifact_snapshot;
 pub mod attachment_page;
 pub mod autoscroll;
 pub mod autostart;
@@ -130,6 +129,7 @@ pub use ai_view::{AiPane, PaneMode};
 pub use db::{Db, Shared};
 pub use malakt_ai::artifact;
 pub use malakt_ai::artifact::direct as artifact_direct;
+pub use malakt_ai::artifact::snapshot as artifact_snapshot;
 pub use malakt_core::home::{database_path, move_database};
 pub use state::{
     Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav, NOTICE_FADE, NOTICE_LIFE,

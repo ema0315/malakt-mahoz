@@ -128,6 +128,7 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
     @Published var editing = false
     var toggle = 0
     var direct = false
+    weak var web: WKWebView?
     private var quiet = false
     private var directKey: String { "direct:\(id)" }
     private var left = false
@@ -296,11 +297,30 @@ struct ArtifactPage: View {
             TrafficButton(m: m, traffic: m.traffic(id))
             Btn(icon: "history", fill: .ghost, size: .s, tip: tr("版の履歴"), enabled: !page.choices("version").isEmpty, place: versions)
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: tr("ダウンロード", of: "action")) { m.downloadArtifact(id) }
+            Btn(icon: "code-xml", fill: .ghost, size: .s, tip: tr("HTML で保存"), tag: "snapshot-artifact", enabled: page.shown != nil) { snapshot() }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
         }
         .padding(.horizontal, s(1))
         .frame(minHeight: u(30))
         .bottomLine()
+    }
+
+    private func snapshot() {
+        let title = page.values["title"] ?? ""
+        m.run { [m, page] in
+            let script = try await m.send(["snapshot": "script"])
+            guard let web = page.web else { return }
+            web.evaluateJavaScript(script.text("start"), completionHandler: nil)
+            for _ in 0..<100 {
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let answer = try await web.evaluateJavaScript(script.text("poll"), contentWorld: .page) as? String ?? "null"
+                if try await m.send(["snapshot": "look", "answer": answer, "title": title]).flag("ready") {
+                    m.export(title + ".html", ["snapshot": "write", "answer": answer, "title": title])
+                    return
+                }
+            }
+            throw Failure(tr("ページの読み取りが終わりませんでした"))
+        }
     }
 
     private var old: some View {
@@ -474,7 +494,7 @@ private let port = "window.ipc = { postMessage: (text) => window.webkit.messageH
                 var (said, data) = try await page.body(encoded(url))
                 guard live.remove(key) != nil else { return }
                 if !ground.isEmpty, said.text("mime") == "text/html" {
-                    data = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: ground, with: "body{margin:0;").utf8)
+                    data = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: ground, with: "body{margin:0;--malakt-ground:1;").utf8)
                 }
                 let heads = ["Content-Type": said.text("mime") + "; charset=utf-8", "Content-Security-Policy": said.text("policy"), "Cache-Control": "no-store"]
                 guard let reply = HTTPURLResponse(url: url, statusCode: said.int("status"), httpVersion: "HTTP/1.1", headerFields: heads) else { return }
@@ -529,6 +549,7 @@ private struct Paper: UIViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: port + shown.text("script"), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
+        page.web = view
         view.allowsLinkPreview = false
         view.accessibilityIdentifier = "artifact-view"
         if clear {

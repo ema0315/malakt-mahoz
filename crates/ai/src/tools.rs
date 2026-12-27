@@ -29,8 +29,7 @@ pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
 pub const STAGE_FILES: &str = "stage_files";
-#[cfg(feature = "desktop")]
-pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
+pub const IMPORT_STAGED: &str = "import_staged_artifacts";
 pub use crate::peers::ASK_BOT;
 pub const RUN_AGENT: &str = "run_agent";
 pub const RUN_AGENTS: &str = "run_agents";

@@ -26,7 +26,10 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import java.io.File
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -46,6 +49,34 @@ private fun downloads(m: Mobile): (String) -> Unit {
             val values = m.send(native("edit", "kind" to "artifact", "id" to id)).obj("values").with("id" to id)
             wanted = values
             pick.launch(values.text("title") + ".zip")
+        }
+    }
+}
+
+@Composable
+private fun snapshots(m: Mobile): (Document) -> Unit {
+    var wanted by remember { mutableStateOf<JSONObject?>(null) }
+    val pick = rememberLauncherForActivityResult(CreateDocument("text/html")) { uri ->
+        val ask = wanted
+        if (uri != null && ask != null) m.export(uri, ask)
+        wanted = null
+    }
+    return { page ->
+        val title = page.values["title"].orEmpty()
+        m.run {
+            val script = m.send(json("snapshot" to "script"))
+            val web = page.web ?: return@run
+            web.evaluateJavascript(script.text("start"), null)
+            repeat(100) {
+                delay(300)
+                val answer = suspendCoroutine<String> { next -> web.evaluateJavascript(script.text("poll")) { next.resume(it) } }
+                if (m.send(json("snapshot" to "look", "answer" to answer, "title" to title)).getBoolean("ready")) {
+                    wanted = json("snapshot" to "write", "answer" to answer, "title" to title)
+                    pick.launch("$title.html")
+                    return@run
+                }
+            }
+            error(tr("ページの読み取りが終わりませんでした"))
         }
     }
 }
@@ -129,6 +160,7 @@ private class Document(private val m: Mobile, private val id: String) {
     var editing by mutableStateOf(false)
     var toggle by mutableIntStateOf(0)
     var direct = false
+    var web: WebView? = null
     val traffic = m.traffic(id)
     private var quiet = false
     private val directKey = "direct:$id"
@@ -198,6 +230,7 @@ private class Document(private val m: Mobile, private val id: String) {
 fun ArtifactPage(m: Mobile, window: Window, id: String) {
     val page = remember(id, m.profile) { Document(m, id) }
     val download = downloads(m)
+    val snapshot = snapshots(m)
     var fault by remember(page) { mutableStateOf("") }
     fun leave() {
         if (!window.move(true)) window.go(Place())
@@ -245,6 +278,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
                 })
             }) {}
             Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロード", "action")) { download(id) }
+            Btn(icon = "code-xml", fill = Fill.Ghost, size = Big.S, tip = tr("HTML で保存"), tag = "snapshot-artifact", enabled = page.shown != null) { snapshot(page) }
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("削除")) { m.deleteArtifact(id, page.values["title"].orEmpty()) { leave() } }
         }
         if (page.values["version"].orEmpty().isNotEmpty()) Line(Modifier.fillMaxWidth().bottomLine().padding(s(2), s(1)), s(1)) {
@@ -345,6 +379,7 @@ private class Leaf(private val m: Mobile, private val page: Document, private va
                 }
             }
         }
+        page.web = this
         loadUrl(origin + if (page.direct) shown.text("edit") else "/")
         page.direct = false
     }
@@ -402,6 +437,7 @@ private fun Paper(m: Mobile, page: Document, shown: JSONObject, modifier: Modifi
         onRelease = {
             it.stopLoading()
             it.destroy()
+            if (page.web === it) page.web = null
             page.editing = false
         },
     )

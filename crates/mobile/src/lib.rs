@@ -11,6 +11,7 @@ use malakt_words::say;
 mod select;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod shell;
+mod snapshot;
 #[cfg(feature = "stage")]
 mod stage;
 mod strip;
@@ -344,6 +345,9 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     }
     if let Ok(fetched) = serde_json::from_str::<fetched::Fetched>(input) {
         return fetched.run().to_string();
+    }
+    if let Ok(shot) = serde_json::from_str::<snapshot::Snapshot>(input) {
+        return shot.run().to_string();
     }
     if let Ok(take) = serde_json::from_str::<pc::take::Command>(input) {
         return take

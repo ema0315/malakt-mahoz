@@ -7,7 +7,7 @@ use serde_json::Value;
 use url::Url;
 
 pub const ICON: &str = "code-xml";
-pub const START: &str = include_str!("artifact_snapshot.js");
+pub const START: &str = include_str!("snapshot.js");
 pub const POLL: &str = "JSON.stringify(window.__malaktShot || null)";
 
 const LIBRARIES: [&str; 3] = ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"];
@@ -57,6 +57,15 @@ pub fn shot(answer: Value) -> Option<Result<Shot, String>> {
         .filter_map(|want| want.as_str().map(str::to_owned))
         .collect();
     Some(Ok(Shot { html, wants }))
+}
+
+pub fn polled(raw: &str) -> Option<Result<Shot, String>> {
+    let answer = match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(text)) => serde_json::from_str(&text).ok()?,
+        Ok(value) => value,
+        Err(_) => return None,
+    };
+    shot(answer)
 }
 
 fn unread(url: &str, e: &dyn std::fmt::Display) -> String {
@@ -209,6 +218,16 @@ mod tests {
             filled.unwrap(),
             "<img src=\"https://q7xk2mvp.example/a.png\">"
         );
+    }
+
+    #[test]
+    fn an_answer_is_read_both_plain_and_quoted_by_the_web_view() {
+        let plain = r#"{"html":"q7","wants":[]}"#;
+        let quoted = serde_json::to_string(plain).unwrap();
+        for raw in [plain, quoted.as_str()] {
+            assert_eq!(polled(raw).unwrap().unwrap().html, "q7");
+        }
+        assert_eq!(polled("\"null\""), None);
     }
 
     #[test]

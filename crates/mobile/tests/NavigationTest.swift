@@ -672,7 +672,7 @@ private let turnLimit = 120
             ("new profile", profileAdded), ("profile added once", profileOnce), ("light theme", lightTheme), ("new workspace", spaceAdded), ("new bot", botAdded), ("new task", taskAdded), ("new comment", commentAdded),
             ("title kept by the close", titleKept), ("comment kept by the close", commentKept), ("long task", longTask), ("sought comment", soughtComment), ("bot by romaji", botByRomaji),
             ("unfinished text dropped", leftDropped), ("unfinished task", leftTask), ("unfinished workspace", leftSpace), ("unfinished links", leftLinks), ("open workspace deleted", openSpaceDeleted),
-            ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer),
+            ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer), ("page of an artifact saved", artifactSnapshot),
             ("draft on an artifact", artifactDraft), ("text written on an artifact", artifactSaved), ("request of an artifact", artifactAsks), ("certificate of an artifact", artifactCert),
             ("failed check", checkFailed), ("list of runs", runsListed),
             ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
@@ -3654,6 +3654,22 @@ private let turnLimit = 120
         await capture("artifacts")
         await tap("edit:" + made)
         await wait("half-written artifact") { typed("artifact-title") == first }
+    }
+
+    private func artifactSnapshot() async throws {
+        let (_, view) = try await artifactOpen()
+        let script = try await m.send(["snapshot": "script"])
+        _ = await told(view, script.text("start"))
+        var answer = "null"
+        await wait("page read") {
+            answer = await told(view, script.text("poll"))
+            return (try? await m.send(["snapshot": "look", "answer": answer, "title": first]))?.flag("ready") == true
+        }
+        let file = Folder.cache.appendingPathComponent(UUID().uuidString)
+        defer { Folder.remove(file) }
+        _ = try await m.send(["snapshot": "write", "answer": answer, "title": first, "path": file.path])
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        if !saved.contains(second) { throw Failure("saved page") }
     }
 
     private func artifactWritten() async throws {

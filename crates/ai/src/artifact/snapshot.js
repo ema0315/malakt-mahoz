@@ -23,7 +23,7 @@
     if (!ref || ref.startsWith("#") || ref.startsWith("data:")) return ref;
     const url = resolve(ref, base);
     if (!url) return ref;
-    if (url.origin === location.origin && url.protocol !== "blob:") {
+    if (url.protocol === location.protocol && url.host === location.host) {
       const key = url.href.split("#")[0];
       if (!cache.has(key)) {
         cache.set(key, fetch(key).then((reply) => {

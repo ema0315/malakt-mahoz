@@ -2770,6 +2770,19 @@ open class NativeTest : Screens() {
         until { m.drafts["direct:$id"].isEmpty() }
     }
 
+    @Test fun theShownPageOfAnArtifactIsSavedAsOneFile() {
+        val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
+        on { window.go(Place("artifact", id)) }
+        expectPage(CAT)
+        val script = ask(json("snapshot" to "script"))
+        told(script.text("start"))
+        until { ask(json("snapshot" to "look", "answer" to told(script.text("poll")), "title" to CAT)).getBoolean("ready") }
+        val file = File(m.cache, "q7xk2mvp.html")
+        ask(json("snapshot" to "write", "answer" to told(script.text("poll")), "title" to CAT, "path" to file.absolutePath))
+        assertTrue(CAT in file.readText())
+        file.delete()
+    }
+
     @Test fun escapeAsksBeforeAWrittenPageIsLeft() {
         val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
         on { window.go(Place("artifact", id)) }
