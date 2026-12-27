@@ -73,14 +73,14 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
                 Btn(icon = "bookmark", size = Big.S, tip = tr("完了チケット")) { m.tickets(id) }
                 Btn(icon = "ellipsis", size = Big.S, tip = tr("メニュー"), tag = "detail-menu", place = { at ->
-                    m.layers.menu(at, listOf(
+                    m.menuOf(at, "sheet", "id" to id, corner = Corner.TopRight, more = listOf(
                         Choice(tr("タブで出す"), "panels-top-left") {
                             val place = window.place
                             m.addWindow(place)
                             m.window.task = id
                         },
                         Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
-                    ), Corner.TopRight)
+                    ))
                 }) {}
                 Btn(icon = "x", size = Big.S, tip = tr("閉じる"), tag = "detail-close") { window.task = "" }
             }

@@ -113,6 +113,9 @@ pub enum Of {
         #[serde(default)]
         among: Vec<Id>,
     },
+    Sheet {
+        id: Id,
+    },
     Workspace {
         id: Id,
     },
@@ -143,6 +146,15 @@ pub enum Of {
     },
 }
 
+impl Of {
+    pub fn task(&self) -> Option<&str> {
+        match self {
+            Of::Task { id, .. } | Of::Sheet { id } => Some(id),
+            _ => None,
+        }
+    }
+}
+
 pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
     let task = |id: &str| ctx.s.task(id);
     Ok(match of {
@@ -153,6 +165,11 @@ pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
             let task = task(&id)?;
             let mut menu = task_items(&task);
             menu.splice(2..2, moves(ctx, &task, &among)?);
+            menu
+        }
+        Of::Sheet { id } => {
+            let mut menu = task_items(&task(&id)?);
+            menu[0] = line();
             menu
         }
         Of::Workspace { id } => workspace(&ctx.s.workspace(&id)?),
@@ -257,9 +274,25 @@ fn task_items(task: &Task) -> Vec<Entry> {
         item(say!("コピー")).go(json!({
             "go":"copy","text":malakt_core::tasklink::url(&task.id),"notice":say!("リンクをコピーしました。")
         })),
+        item(say!("複製")).act(json!({"act":"duplicate","ids":[task.id]})),
+        item(say!("貼り付け")).go(json!({"go":"paste_tasks"})),
         line(),
-        delete().go(json!({"go":"delete_tasks","ids":[task.id]})),
+        delete().go(json!({
+            "go":"delete_tasks","ids":[task.id],"shared":!task.linked_workspace_ids.is_empty()
+        })),
     ]
+}
+
+pub fn task_commands(menu: &mut Vec<Entry>, id: &str, commands: Vec<(String, String, String)>) {
+    if commands.is_empty() {
+        return;
+    }
+    let mut added = vec![line()];
+    added.extend(commands.into_iter().map(|(plugin, command, title)| {
+        item(title).go(json!({"go":"plugin","plugin":plugin,"command":command,"id":id}))
+    }));
+    let at = menu.len().saturating_sub(2);
+    menu.splice(at..at, added);
 }
 
 fn moves(ctx: &Ctx<'_>, task: &Task, among: &[Id]) -> Result<Vec<Entry>> {

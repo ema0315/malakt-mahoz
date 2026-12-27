@@ -661,6 +661,19 @@ fn field(s: &mut Store, plugin: &Found, field: &str, id: &str, settings: &Value)
     Ok(out["markdown"].as_str().unwrap_or_default().to_owned())
 }
 
+pub fn task_commands(s: &mut Store) -> Result<Vec<(String, String, String)>> {
+    let now = plugins(s)?;
+    let mut commands = Vec::new();
+    for plugin in now.active() {
+        for c in &plugin.manifest.commands {
+            if c.on == manifest::Place::Task {
+                commands.push((plugin.hash.clone(), c.id.clone(), c.title.clone()));
+            }
+        }
+    }
+    Ok(commands)
+}
+
 pub fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
     let mut sections = vec![];
     let now = plugins(s)?;

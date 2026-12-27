@@ -461,11 +461,7 @@ fun PluginFields(m: Mobile, id: String, plugin: JSONObject) {
                     busy = name
                     m.run {
                         try {
-                            val values = json("id" to plugin.text("id"), "command" to name, "export" to "command", "target" to id)
-                            val reply = m.send(native("plugin", "command" to "run", "values" to values))
-                            val notice = reply.text("notice")
-                            if (reply.text("copy").isEmpty()) m.say(notice.ifEmpty { tr("実行しました") }) else m.copy(reply.text("copy"), notice.ifEmpty { tr("コピーしました") })
-                            m.load()
+                            m.runPlugin(plugin.text("id"), name, id)
                         } finally { busy = "" }
                     }
                 }

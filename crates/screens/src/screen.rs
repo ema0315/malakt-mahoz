@@ -151,7 +151,14 @@ impl View {
             View::Space { id } => space::space(&Ctx::new(s)?, &id)?,
             View::Tickets { id } => space::tickets(&Ctx::new(s)?, &id)?,
             View::Carried { text } => chat::carried(&Ctx::new(s)?, &text),
-            View::Menu(of) => json!({"items":menus::menu(&Ctx::new(s)?, of)?}),
+            View::Menu(of) => {
+                let task = of.task().map(str::to_owned);
+                let mut items = menus::menu(&Ctx::new(s)?, of)?;
+                if let Some(id) = task {
+                    menus::task_commands(&mut items, &id, crate::plugins::task_commands(s)?);
+                }
+                json!({"items":items})
+            }
             View::Prose { text } => json!({"blocks":prose::blocks(&Ctx::new(s)?, &text)}),
             View::Settings { q } => settings::settings(&Ctx::new(s)?, &q)?,
             View::Auto { kind, workspace } => {

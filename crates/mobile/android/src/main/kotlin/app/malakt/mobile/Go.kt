@@ -29,8 +29,8 @@ fun steady(row: JSONObject): JSONObject {
     return held[0]
 }
 
-fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>, corner: Corner = Corner.TopLeft) {
-    run { layers.menu(at, choices(read(screen("menu", "of" to of, *entries)).rows("items")), corner) }
+fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>, corner: Corner = Corner.TopLeft, more: List<Choice> = emptyList()) {
+    run { layers.menu(at, more + choices(read(screen("menu", "of" to of, *entries)).rows("items")), corner) }
 }
 
 fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List<Choice> = rows.map { row ->
@@ -61,7 +61,9 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
         }
         "status" -> changeStatus(id)
         "copy" -> copy(to.text("text"), to.text("notice"))
-        "delete_tasks" -> deleteTasks(to.strings("ids"))
+        "delete_tasks" -> deleteTasks(to.strings("ids"), to.optBoolean("shared"))
+        "paste_tasks" -> pasteTasks(window)
+        "plugin" -> run { runPlugin(to.text("plugin"), to.text("command"), id) }
         "delete_workspace" -> deleteWorkspace(id)
         "move_workspace" -> moveWorkspace(id)
         "workspace_icon" -> spaceIcon(id)
@@ -113,6 +115,21 @@ private fun Mobile.openDialog(name: String, id: String, window: Window) {
         "ticket" -> tickets(id)
         "history" -> id.ifEmpty { window.task }.let { if (it.isEmpty()) fail(tr("変更履歴は、タスクを開いているときに出せます")) else history(it) }
     }
+}
+
+fun Mobile.pasteTasks(window: Window) {
+    val lines = clipboard().lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return fail(tr("クリップボードに文字がありません"))
+    val place = window.place
+    act("paste", "scope" to if (place.kind == "list") place.id else "all", "lines" to lines)
+}
+
+suspend fun Mobile.runPlugin(plugin: String, command: String, target: String) {
+    val values = json("id" to plugin, "command" to command, "export" to "command", "target" to target)
+    val reply = send(native("plugin", "command" to "run", "values" to values))
+    val notice = reply.text("notice")
+    if (reply.text("copy").isEmpty()) say(notice.ifEmpty { tr("実行しました") }) else copy(reply.text("copy"), notice.ifEmpty { tr("コピーしました") })
+    load()
 }
 
 fun Mobile.deleteTasks(ids: List<String>, shared: Boolean = false) {
