@@ -1561,6 +1561,7 @@ fn routine_json(store: &Store, r: &malakt_core::routine::Routine) -> Result<Valu
         "instruction": r.prompt,
         "repository": r.repo,
         "branch": r.branch,
+        "webhook": r.hook,
         "enabled": r.enabled,
         "next_at": r.next_at,
         "next_text": malakt_core::repeat::next_label(&r.next_at),
@@ -1588,6 +1589,7 @@ fn routine_patch(args: &Value, from: &str) -> Result<malakt_core::routine::Routi
         prompt: optional(args, "instruction").map(str::to_owned),
         repo: optional(args, "repository").map(str::to_owned),
         branch: optional(args, "branch").map(str::to_owned),
+        hook: args.get("webhook").and_then(Value::as_bool),
         enabled,
     })
 }

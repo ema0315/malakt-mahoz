@@ -140,7 +140,11 @@ fun Mobile.shelved(rows: List<JSONObject>, groups: List<JSONObject> = shelve(she
 
 fun Mobile.unset(id: String) = shelve(shelfAsk()).any { id in it.strings("bare") }
 
-fun Mobile.setUp(id: String) = settings("AiModel", fitting = id)
+fun Mobile.setUp(id: String) {
+    fitting = id
+    val title = services().firstOrNull { it.text("id") == id }?.let(::called) ?: tr("サービス")
+    layers.dialog(title) { ServiceSetup(this@setUp, id) }
+}
 
 fun Mobile.fitKey(id: String) = mindKey("", "fit:$id")
 

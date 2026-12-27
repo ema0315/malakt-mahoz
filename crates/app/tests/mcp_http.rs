@@ -255,6 +255,7 @@ fn a_fixed_port_that_is_taken_is_refused_and_opens_once_free() {
         autostart: false,
         mode: PortMode::Fixed,
         port: busy,
+        ..Config::default()
     };
     let error = slot.open(&path, &fixed).unwrap_err();
     assert_eq!(
@@ -292,6 +293,7 @@ fn an_automatic_port_avoids_a_taken_one_and_stays_when_a_fixed_one_is_refused() 
         autostart: false,
         mode: PortMode::Auto,
         port: busy,
+        ..Config::default()
     };
     let port = slot.open(&path, &auto).unwrap();
     assert_ne!(port, busy);
@@ -320,6 +322,7 @@ fn a_port_taken_by_this_app_is_told_as_ours() {
         autostart: false,
         mode: PortMode::Fixed,
         port: other.port(),
+        ..Config::default()
     };
     assert_eq!(
         slot.open(&path, &theirs).unwrap_err(),
@@ -342,6 +345,7 @@ fn a_taken_port_is_refused_soon_after_closing_another() {
         autostart: false,
         mode: PortMode::Auto,
         port: busy,
+        ..Config::default()
     };
     slot.open(&path, &auto).unwrap();
     slot.close();
@@ -812,4 +816,40 @@ fn a_key_past_its_period_is_refused_until_the_period_is_extended_on_the_same_con
         .collect();
     assert_eq!(titles, vec!["w9hb4kzr".to_owned()]);
     drop(http);
+}
+
+#[test]
+fn a_webhook_queues_its_routine_only_with_a_key_that_may_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut app = Store::open(&path).unwrap();
+    let now = "2099-01-05 08:00";
+    let made = app
+        .create_routine(None, None, "h3nd8wzr", None, now)
+        .unwrap();
+    let patch = malakt_core::routine::RoutinePatch {
+        hook: Some(true),
+        prompt: Some("吾輩は猫である。".into()),
+        ..Default::default()
+    };
+    app.update_routine(&made.id, &patch, now).unwrap();
+    let key = app.issue_access_key("q7xk2m", false, true).unwrap().secret;
+    let reader = app.issue_access_key("t4hz9w", true, true).unwrap().secret;
+    let http = Http::start(path.clone(), 0).unwrap();
+    let id = &made.id;
+    let hook = |query: &str| {
+        send(
+            http.port(),
+            &format!(
+                "POST /webhook/{id}{query} HTTP/1.1\r\nHost: q7xk2mvp.example\r\n\
+                 Content-Length: 6\r\nConnection: close\r\n\r\nw4n9zt"
+            ),
+        )
+        .0
+    };
+    assert_eq!(hook(""), 401);
+    assert_eq!(hook(&format!("?key={reader}")), 403);
+    assert_eq!(app.claim_routine(now).unwrap(), None);
+    assert_eq!(hook(&format!("?key={key}")), 202);
+    assert_eq!(app.claim_routine(now).unwrap().unwrap().id, made.id);
 }

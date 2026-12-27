@@ -158,6 +158,7 @@ pub enum Press {
     Autostart(bool),
     PortMode(PortMode),
     Port(u16),
+    Host,
     Icons,
     Category(Option<usize>),
     Search(String),
@@ -960,13 +961,14 @@ impl Manage {
             PortMode::Fixed => Press::Port(config.port),
         };
         lines.push(line(say!("ポート"), port.to_string(), press));
+        lines.push(line(say!("ホスト"), config.host, Press::Host));
         lines
     }
 
     fn serving(&self, command: &str, config: Config) -> Value {
         json!({
             "do":"mcp","command":command,
-            "fixed":config.mode == PortMode::Fixed,"port":config.port
+            "fixed":config.mode == PortMode::Fixed,"port":config.port,"host":config.host
         })
     }
 
@@ -1388,7 +1390,12 @@ impl Manage {
                     if editor.unchanged()
                         && matches!(
                             self.typing,
-                            Some(Press::Type { .. } | Press::Setting { .. } | Press::Port(_))
+                            Some(
+                                Press::Type { .. }
+                                    | Press::Setting { .. }
+                                    | Press::Port(_)
+                                    | Press::Host
+                            )
                         ) =>
                 {
                     self.editor = None;
@@ -1454,6 +1461,14 @@ impl Manage {
                 }
                 self.at = 0;
                 Step::Stay
+            }
+            Press::Host => {
+                let host = match typed.trim() {
+                    "" => mcp_config::USUAL_HOST.to_owned(),
+                    host => host.to_owned(),
+                };
+                let config = mcp_config::config(store)?;
+                self.serve_with(store, Config { host, ..config })?
             }
             Press::Port(_) => {
                 let typed = typed.trim();
@@ -1639,6 +1654,10 @@ impl Manage {
                         ..config
                     },
                 );
+            }
+            Press::Host => {
+                self.editor = Some(Editor::with(&mcp_config::config(store)?.host));
+                self.typing = Some(Press::Host);
             }
             Press::Port(port) => {
                 self.editor = Some(Editor::with(&port.to_string()));
@@ -1947,8 +1966,19 @@ mod tests {
             autostart: true,
             mode: PortMode::Fixed,
             port: 40001,
+            ..Config::default()
         };
         assert_eq!(mcp_config::config(&s).unwrap(), kept);
+    }
+
+    #[test]
+    fn the_host_of_the_server_is_typed_and_kept() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = http(&mut s, false);
+        choose(&mut page, &mut s, "ホスト");
+        page.editor = Some(Editor::default());
+        typed_and_entered(&mut page, &mut s, "q7xk2mvp.example");
+        assert_eq!(mcp_config::config(&s).unwrap().host, "q7xk2mvp.example");
     }
 
     #[test]

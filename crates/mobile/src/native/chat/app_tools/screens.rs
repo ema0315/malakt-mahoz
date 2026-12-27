@@ -76,7 +76,7 @@ pub(super) fn dialog(s: &Store, args: &Value) -> Result<Value> {
     let text = |key: &str| args[key].as_str().unwrap_or_default();
     let name = text("name");
     let id = match name {
-        "people" | "customize" | "lock" | "notices" | "keys" | "artifacts" => String::new(),
+        "notices" | "keys" | "artifacts" => String::new(),
         "history" if text("task_id").is_empty() => String::new(),
         "workspace_settings" | "workspace_icon" => s.workspace(text("workspace_id"))?.id,
         "history" | "ticket" => s.task(text("task_id"))?.id,

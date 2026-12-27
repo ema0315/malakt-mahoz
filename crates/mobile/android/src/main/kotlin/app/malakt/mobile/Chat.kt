@@ -831,7 +831,7 @@ private fun Blank(m: Mobile, talk: Talk, bot: JSONObject, modifier: Modifier) = 
 ) {
     val id = bot.text("id")
     Column(verticalArrangement = Arrangement.spacedBy(s(1)), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.tap(tag = "bot-face", label = tr("アイコン")) { m.settings("AiBots", id) }) { Face(bot, u(56)) }
+        Box(Modifier.tap(tag = "bot-face", label = tr("アイコン")) { talk.page = "bot" }) { Face(bot, u(56)) }
         Box(Modifier.press("bot-name", active = C.accent, corner = Round.md) { m.naming = id }.heightIn(min = u(28)), contentAlignment = Alignment.Center) {
             Name(m, id, bot.text("name"), Modifier.widthIn(max = 240.dp)) { m.act("rename_bot", "id" to id, "text" to it) }
         }

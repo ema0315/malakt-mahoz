@@ -158,7 +158,7 @@ impl Remote {
         let port = mcp_http::port(cx);
         json!({
             "epoch": 0, "fixed": config.mode == PortMode::Fixed,
-            "port": port.unwrap_or(config.port), "url": port.map(mcp_http::url),
+            "port": port.unwrap_or(config.port), "host": config.host, "url": port.map(mcp_http::url),
         })
     }
 
@@ -172,6 +172,13 @@ impl Remote {
         let asked = ask["port"]
             .as_u64()
             .and_then(|port| u16::try_from(port).ok());
+        let mut config = mcp_http::config(store).unwrap_or_default();
+        if let Some(host) = ask["host"].as_str() {
+            config.host = match host.trim() {
+                "" => mcp_http::USUAL_HOST.to_owned(),
+                host => host.to_owned(),
+            };
+        }
         let config = mcp_http::Config {
             mode: if ask["fixed"] == true {
                 PortMode::Fixed
@@ -181,9 +188,9 @@ impl Remote {
             port: asked
                 .filter(|port| *port > 0)
                 .ok_or(say!("ポートを指定してください"))?,
-            ..mcp_http::config(store).unwrap_or_default()
+            ..config
         };
-        let opening = mcp_http::start(place, config, cx);
+        let opening = mcp_http::start(place, config.clone(), cx);
         Ok(cx.spawn(async move |this, cx| {
             let port = match opening.await {
                 Ok(port) => port,

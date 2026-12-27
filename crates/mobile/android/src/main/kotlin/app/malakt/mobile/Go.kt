@@ -107,9 +107,6 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
 
 private fun Mobile.openDialog(name: String, id: String, window: Window) {
     when (name) {
-        "people" -> settings("People")
-        "customize" -> settings()
-        "lock" -> settings("Security")
         "notices" -> notices()
         "keys" -> keys()
         "artifacts" -> artifacts()

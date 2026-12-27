@@ -182,11 +182,40 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     );
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
-    if !r.watches() {
+    if r.timed() {
         fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     }
-    fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
-    fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
+    if !r.hook {
+        fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
+        fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
+    }
+    let mut states = [(say!("有効"), true), (say!("無効"), false)]
+        .map(|(label, on)| item(label).checked(r.hook == on).act(put.act("hook", on)))
+        .to_vec();
+    let url = if r.hook {
+        let port = malakt_core::mcp_config::config(ctx.s)?.port;
+        let url = format!("http://127.0.0.1:{port}/webhook/{}?key=", r.id);
+        states.push(line());
+        states.push(item(say!("URL をコピー")).go(json!({
+            "go":"copy","text":url,"notice":say!("URL をコピーしました。")
+        })));
+        Some(url)
+    } else {
+        None
+    };
+    let mut hook = menu(
+        "hook",
+        "Webhook",
+        "plug",
+        if r.hook {
+            say!("有効")
+        } else {
+            say!("無効")
+        },
+        states,
+    );
+    hook["note"] = json!(url);
+    fields.push(hook);
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),

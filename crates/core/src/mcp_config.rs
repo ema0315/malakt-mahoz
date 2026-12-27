@@ -5,6 +5,12 @@ use crate::Store;
 pub const DEFAULT_PORT: u16 = 39217;
 const ON_KEY: &str = "mcp.http";
 pub const PORT_KEY: &str = "mcp.http.port";
+pub const HOST_KEY: &str = "mcp.http.host";
+pub const USUAL_HOST: &str = "localhost";
+
+pub fn local_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case(USUAL_HOST) || host == "127.0.0.1"
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortMode {
@@ -21,11 +27,12 @@ impl PortMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     pub autostart: bool,
     pub mode: PortMode,
     pub port: u16,
+    pub host: String,
 }
 
 impl Default for Config {
@@ -34,6 +41,7 @@ impl Default for Config {
             autostart: false,
             mode: PortMode::Auto,
             port: DEFAULT_PORT,
+            host: USUAL_HOST.to_owned(),
         }
     }
 }
@@ -52,6 +60,10 @@ pub fn config(store: &Store) -> crate::Result<Config> {
             .and_then(|p| p.parse().ok())
             .filter(|p| *p != 0)
             .unwrap_or(DEFAULT_PORT),
+        host: store
+            .setting(HOST_KEY)?
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| USUAL_HOST.to_owned()),
     })
 }
 
@@ -60,6 +72,10 @@ pub fn save(store: &mut Store, config: &Config) -> crate::Result<()> {
     store.set_setting(
         MODE_KEY,
         (config.mode == PortMode::Fixed).then_some("fixed"),
+    )?;
+    store.set_setting(
+        HOST_KEY,
+        (config.host != USUAL_HOST).then_some(config.host.as_str()),
     )?;
     let port = config.port.to_string();
     store.set_setting(

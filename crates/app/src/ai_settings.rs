@@ -2188,6 +2188,31 @@ impl AiSettings {
         )
     }
 
+    pub fn wanting(&self, narrow: bool, cx: &mut Context<Self>) -> Option<Div> {
+        self.fitting.as_ref()?;
+        let theme = cx.theme().clone();
+        let asked = [AiRow::Custom, AiRow::Server, AiRow::ChatGpt, AiRow::Key];
+        let rows: Vec<AiRow> = asked
+            .into_iter()
+            .filter(|r| r.shown_for(self.pick.read(cx), cx))
+            .collect();
+        let mut card = crate::render::setting_card(cx);
+        for (ix, row_kind) in rows.into_iter().enumerate() {
+            let control = self.control(row_kind, narrow, cx);
+            card = card.child(crate::render::setting_line(
+                row_kind.name(),
+                row_kind.note(),
+                control,
+                row_kind.wide(),
+                ix == 0,
+                narrow,
+                false,
+                &theme,
+            ));
+        }
+        Some(card)
+    }
+
     pub fn render_all(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut all = col().gap_4();

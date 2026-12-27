@@ -193,9 +193,6 @@ extension Mobile {
 
     private func openDialog(_ name: String, _ id: String, _ window: Window) {
         switch name {
-        case "people": settings("People")
-        case "customize": settings()
-        case "lock": settings("Security")
         case "notices": notices()
         case "keys": keys()
         case "artifacts": artifacts()
