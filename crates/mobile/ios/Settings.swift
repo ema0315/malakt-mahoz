@@ -267,15 +267,16 @@ private struct SettingsList: View {
     private func list(_ reader: ScrollViewProxy, _ seat: Seat, _ slots: [Slot], _ high: CGFloat) -> some View {
         Scroll(fill: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(.horizontal, s(1)) }
+                if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(EdgeInsets(top: 0, leading: s(6), bottom: 0, trailing: s(5))) }
                 ForEach(slots) { slot in
                     SlotView(m: m, seat: seat, slot: slot, compact: arrange == "columns", about: about, close: close) { opened.formSymmetricDifference([$0]) }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .padding(EdgeInsets(top: 0, leading: s(5), bottom: 0, trailing: s(4)))
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
                         .id(slot.id)
                 }
             }
-            .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
+            .padding(.bottom, s(4))
             .background(GeometryReader { spot in
                 Color.clear.onChange(of: spot.frame(in: .named("settings"))) {
                     spots.whole = $0
