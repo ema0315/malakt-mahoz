@@ -19,6 +19,26 @@ AI 시대의 작업 관리 도구
 <tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/pomodoro-dark.webp"><img alt="포모도로" src="docs/images/ko/pomodoro-light.webp" width="320"></picture></td></tr>
 </table>
 
+<div align="center">
+
+## 설치
+
+macOS / Linux
+
+```sh
+curl -fsSL https://malakt-mahoz.ema0315.link/install.sh | sh
+```
+
+Windows PowerShell
+
+```powershell
+irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
+```
+
+**[홈페이지](https://malakt-mahoz.ema0315.link)**
+
+</div>
+
 ## 기능
 
 | 기능 | 내용 |

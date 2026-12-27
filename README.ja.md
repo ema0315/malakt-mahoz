@@ -19,6 +19,26 @@ AI時代のタスク管理ツール
 <tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/pomodoro-dark.webp"><img alt="ポモドーロ" src="docs/images/pomodoro-light.webp" width="320"></picture></td></tr>
 </table>
 
+<div align="center">
+
+## インストール
+
+macOS / Linux
+
+```sh
+curl -fsSL https://malakt-mahoz.ema0315.link/install.sh | sh
+```
+
+Windows PowerShell
+
+```powershell
+irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
+```
+
+**[ホームページ](https://malakt-mahoz.ema0315.link/ja)**
+
+</div>
+
 ## 機能
 
 | 機能 | 内容 |

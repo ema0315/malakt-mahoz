@@ -19,6 +19,26 @@ English | [日本語](README.ja.md) | [한국어](README.ko.md) | [简体中文]
 <tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/pomodoro-dark.webp"><img alt="Pomodoro" src="docs/images/en/pomodoro-light.webp" width="320"></picture></td></tr>
 </table>
 
+<div align="center">
+
+## Install
+
+macOS / Linux
+
+```sh
+curl -fsSL https://malakt-mahoz.ema0315.link/install.sh | sh
+```
+
+Windows PowerShell
+
+```powershell
+irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
+```
+
+**[Website](https://malakt-mahoz.ema0315.link)**
+
+</div>
+
 ## Features
 
 | Feature | Details |

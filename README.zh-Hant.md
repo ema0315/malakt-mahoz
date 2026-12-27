@@ -19,6 +19,26 @@ AI 時代的任務管理工具
 <tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-hant/pomodoro-dark.webp"><img alt="番茄鐘" src="docs/images/zh-hant/pomodoro-light.webp" width="320"></picture></td></tr>
 </table>
 
+<div align="center">
+
+## 安裝
+
+macOS / Linux
+
+```sh
+curl -fsSL https://malakt-mahoz.ema0315.link/install.sh | sh
+```
+
+Windows PowerShell
+
+```powershell
+irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
+```
+
+**[官方網站](https://malakt-mahoz.ema0315.link)**
+
+</div>
+
 ## 功能
 
 | 功能 | 內容 |
