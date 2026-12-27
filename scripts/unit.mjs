@@ -72,22 +72,36 @@ function contents(program) {
   return hash.digest("hex");
 }
 
+function annotate(program, names) {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const binary = basename(program).replace(/-[0-9a-f]+(\.exe)?$/, "");
+  for (const name of names.length > 0 ? names : ["テストの途中で終了"]) {
+    console.log(`::error title=落ちたテスト::${binary} ${name}`);
+  }
+}
+
 async function passes(program, shown) {
   const { passed, text } = await test(program, shown, 0);
   if (!passed) {
     const failed = text.split("\n").filter((line) => /^test .+ \.\.\. FAILED/.test(line));
+    const names = failed.map((line) => /^test (.+?) \.\.\. FAILED/.exec(line)[1]);
     const slow = failed.map((line) => TOO_SLOW.exec(line)?.[1]);
     if (failed.length === 0 || !slow.every(Boolean)) {
       if (!shown) console.error(text);
+      annotate(program, names);
       return false;
     }
     const still = [];
     for (const name of slow) {
       const alone = await test(program, false, STUCK, "--exact", name);
-      if (!alone.passed) still.push(alone.text);
+      if (!alone.passed) still.push({ name, text: alone.text });
     }
     if (still.length > 0) {
-      console.error(still.join("\n"));
+      console.error(still.map((one) => one.text).join("\n"));
+      annotate(
+        program,
+        still.map((one) => one.name),
+      );
       return false;
     }
   }

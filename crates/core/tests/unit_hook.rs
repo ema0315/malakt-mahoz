@@ -2,7 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 struct Target {
     dir: tempfile::TempDir,
@@ -42,6 +42,10 @@ impl Target {
     }
 
     fn checked(&self, mode: &[PathBuf], env: &[(&str, &str)]) -> bool {
+        self.output(mode, env).status.success()
+    }
+
+    fn output(&self, mode: &[PathBuf], env: &[(&str, &str)]) -> Output {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         Command::new("node")
             .arg(here.join("../../scripts/unit.mjs"))
@@ -51,8 +55,6 @@ impl Target {
             .current_dir(here)
             .output()
             .unwrap()
-            .status
-            .success()
     }
 
     fn runs(&self) -> usize {
@@ -82,6 +84,14 @@ fn a_failed_unit_test_fails_every_time() {
     assert!(!target.passes());
     assert!(!target.passes());
     assert_eq!(target.runs(), 2);
+}
+
+#[test]
+fn a_failed_test_is_named_in_an_annotation_on_github_actions() {
+    let target = Target::new("echo 'test zr8w3n ... FAILED <0.001s>'; exit 101");
+    let ran = target.output(&["--run-always".into()], &[("GITHUB_ACTIONS", "true")]);
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(said.contains("::error title=落ちたテスト::q7xk2mvp zr8w3n\n"));
 }
 
 #[test]
