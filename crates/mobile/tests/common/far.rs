@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_link::{key_text, Key, Keys};
 use serde_json::{json, Value};
@@ -23,6 +24,8 @@ pub(crate) struct Front {
     pub fails: Mutex<Option<String>>,
     pub stops: Mutex<Vec<Value>>,
     pub views: Arc<Mutex<Vec<Value>>>,
+    pub copy: Mutex<Vec<u8>>,
+    pub adopts: Mutex<Value>,
 }
 
 impl Desk for Front {
@@ -39,7 +42,31 @@ impl Desk for Front {
     fn asked(&self, line: &Line, ask: Value) {
         let answer = match ask["do"].as_str() {
             Some("hello") => json!({"terminals": [{"id": 7}], "shells": [],
-                "agents": [{"id": "custom-1", "name": "k3vn8rtc"}]}),
+                "agents": [{"id": "custom-1", "name": "k3vn8rtc"}],
+                "profile": {"name": "n4rj9w", "icon": null, "tint": null}, "hand": true}),
+            Some("hand") => {
+                self.ran.lock().unwrap().push(ask.clone());
+                match ask["step"].as_str() {
+                    Some("begin") => json!({"have": 0}),
+                    Some("piece") => {
+                        let data = BASE64_STANDARD
+                            .decode(ask["data"].as_str().unwrap())
+                            .unwrap();
+                        json!({"have": ask["at"].as_u64().unwrap() + data.len() as u64})
+                    }
+                    Some("ready") => json!({"pc": *self.adopts.lock().unwrap()}),
+                    _ => json!({}),
+                }
+            }
+            Some("copy") => {
+                let size = self.copy.lock().unwrap().len();
+                json!({"file": "w8dk3r", "size": size, "token": "k3vn8rtc"})
+            }
+            Some("get") => {
+                let at = ask["at"].as_u64().unwrap() as usize;
+                json!({"data": BASE64_STANDARD.encode(&self.copy.lock().unwrap()[at..])})
+            }
+            Some("mcp") => json!({"url": "http://127.0.0.1:47811/mcp"}),
             Some("tool") => {
                 self.ran.lock().unwrap().push(ask.clone());
                 if self.hold.load(Ordering::SeqCst) {

@@ -1038,4 +1038,18 @@ mod tests {
         t.start(20 * MIN);
         assert_eq!(t.ends_at(), Some(35 * MIN));
     }
+
+    #[test]
+    fn a_work_log_may_end_when_it_starts_but_not_before() {
+        let ending = |ended_at| WorkLog {
+            id: "q7xk2m".into(),
+            task_id: None,
+            started_at: 5 * MIN,
+            ended_at,
+            seconds: 0,
+        };
+        let same = ending(5 * MIN);
+        assert_eq!(clean_log(&same).ok(), Some(same.clone()));
+        assert!(clean_log(&ending(5 * MIN - 1)).is_err());
+    }
 }

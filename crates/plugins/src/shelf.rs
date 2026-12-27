@@ -662,6 +662,10 @@ type = "object"
         assert_eq!(tool.name, "q7xk2mvp__n4rj9w");
         assert_eq!(tool.description, "プラグイン「t4hz9w」のツール。w2hd5qpe");
         assert!(!tool.writes);
+        assert_eq!(
+            now.tool_label(&tool.name).as_deref(),
+            Some("プラグイン「t4hz9w」: n4rj9w")
+        );
         std::fs::write(found.wasm_path(), b"\0asm2").unwrap();
         assert!(found.code(&hash).is_err());
         let now = shelf(&store, dir.path());
@@ -852,6 +856,28 @@ type = "object"
         let hash = found.hash.clone();
         change(&mut store, &now, ShelfChange::Remove { hash }).unwrap();
         assert!(!found.dir.exists());
+    }
+
+    #[test]
+    fn removing_a_folder_keeps_the_other_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let removed = dir.path().join("k3vn8rtc");
+        let kept = dir.path().join("h3nd8wzr");
+        for path in [&removed, &kept] {
+            std::fs::create_dir(path).unwrap();
+            let now = shelf(&store, dir.path());
+            let path = path.clone();
+            change(&mut store, &now, ShelfChange::AddFolder { path }).unwrap();
+        }
+        let now = shelf(&store, dir.path());
+        change(
+            &mut store,
+            &now,
+            ShelfChange::RemoveFolder { path: removed },
+        )
+        .unwrap();
+        assert_eq!(read_settings(&store).unwrap().dirs, [kept]);
     }
 
     #[test]

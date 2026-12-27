@@ -1418,6 +1418,59 @@ fn a_task_added_from_the_shell_pane_shows_in_the_list_and_the_shell_output_stays
     closes(&terminal);
 }
 
+fn shell_beside_the_tasks(desk: &Desk) -> Terminal {
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", task_shown);
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("新しいターミナル")
+    });
+    click(&terminal, place(&terminal, "新しいターミナル"));
+    wait(&terminal, "シェルが開く", |s| {
+        !s.contains("新しいターミナル")
+    });
+    terminal
+}
+
+#[test]
+fn the_cursor_of_a_shell_is_shown_after_what_is_typed_in_it() {
+    let desk = Desk::new();
+    let terminal = shell_beside_the_tasks(&desk);
+    press(&terminal, &["q7xk2mvp"]);
+    wait(
+        &terminal,
+        "打った字の後ろにカーソルが出る",
+        |_| {
+            let shot = terminal.snapshot();
+            shot.cursor.is_some_and(|(x, y, _)| {
+                let end = y * shot.cols + x;
+                let before = shot.cells[..end].iter().rev().take(8);
+                before.map(|cell| cell.c).eq("q7xk2mvp".chars().rev())
+            })
+        },
+    );
+    press(&terminal, &["\x11"]);
+    closes(&terminal);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_click_in_a_shell_reaches_the_program_that_reads_the_mouse() {
+    let desk = Desk::new();
+    let terminal = shell_beside_the_tasks(&desk);
+    let typed = r"printf '\033[?1000h\033[?1006h'; echo q7x'k2m'vp; cat -v";
+    press_and_wait(
+        &terminal,
+        &[typed, "\r"],
+        "マウスを読み始める",
+        |s| s.contains("q7xk2mvp"),
+    );
+    click(&terminal, place(&terminal, "q7xk2mvp"));
+    wait(&terminal, "クリックが届く", |s| s.contains("^[[<0;"));
+    press(&terminal, &["\x11"]);
+    closes(&terminal);
+}
+
 #[test]
 fn a_filter_and_a_commented_row_stay_when_another_pane_opens_beside_them() {
     let desk = Desk::new();

@@ -90,4 +90,12 @@ mod tests {
         assert!(!goes_out(&plugin("list")));
         assert_eq!(kind(&plugin("fetch")), Some(Kind::Write));
     }
+
+    #[test]
+    fn only_a_fetch_of_a_page_goes_out_to_the_net() {
+        let ask = |action: &str, command: &str| json!({"action":action,"command":command});
+        assert!(goes_out(&ask("page_net", "fetch")));
+        assert!(!goes_out(&ask("page_net", "look")));
+        assert!(!goes_out(&ask("caldav", "fetch")));
+    }
 }

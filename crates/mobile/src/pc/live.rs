@@ -906,4 +906,70 @@ mod tests {
         hand.pass(DONE);
         assert!(!live.link().done);
     }
+
+    #[test]
+    fn a_linked_pc_tells_its_agents_and_whether_it_may_be_changed() {
+        let (_, live) = linked("q7xk2mvp");
+        live.change(|seen| {
+            seen.hello = json!({"agents": [{"id": "custom-1", "name": "k3vn8rtc"}]});
+        });
+        assert_eq!(json!(live.agents())[0]["name"], "k3vn8rtc");
+        assert!(live.link().open());
+        assert!(live.link().edit);
+        live.change(|seen| seen.hello = json!({"edit": false}));
+        assert!(!live.link().edit);
+    }
+
+    #[test]
+    fn a_change_of_the_pc_a_write_and_a_press_are_each_told_as_news() {
+        let (_, live) = linked("w4n9zt");
+        let changes = live.link().changes;
+        live.hear(json!({"event": "changed"}));
+        assert_eq!(live.link().changes, changes + 1);
+        for what in [Move::Write, Move::Press] {
+            let before = live.link().revision;
+            let moving = live.moves(what);
+            assert!(live.link().revision > before);
+            drop(moving);
+        }
+    }
+
+    #[test]
+    fn a_screen_of_a_terminal_keeps_the_rows_above_the_ones_it_shows() {
+        let (_, live) = linked("t4hz9w");
+        live.change(|seen| {
+            seen.grids.insert(7, Grid::default());
+        });
+        live.hear(json!({
+            "event": "screen", "terminal": 7, "rows": 2, "more": 1, "lines": [[2, ["h3nd8wzr"]]],
+        }));
+        let screen = live.wait(0, Some(7), 0)["screen"].clone();
+        assert_eq!(
+            screen["lines"],
+            json!([[0, []], [1, []], [2, ["h3nd8wzr"]]])
+        );
+    }
+
+    #[test]
+    fn a_faster_pace_shortens_the_wait_of_the_real_clock() {
+        let (tell, told) = mpsc::channel();
+        PACE.store(60_000, Ordering::Relaxed);
+        Real.after(
+            Duration::from_secs(60),
+            Box::new(move || {
+                let _ = tell.send(());
+            }),
+        );
+        let done = told.recv_timeout(Duration::from_secs(2));
+        PACE.store(1, Ordering::Relaxed);
+        assert!(done.is_ok());
+    }
+
+    #[test]
+    fn an_edit_of_the_pc_is_counted() {
+        let (_, live) = linked("k3vn8rtc");
+        let before = live.link().edited;
+        live.hear(json!({"event": "edited"}));
+        assert_eq!(live.link().edited, before + 1);
+    }
 }

@@ -927,4 +927,53 @@ type="object"
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "名前はまだ無い。");
     }
+
+    #[test]
+    fn a_tool_of_the_app_is_only_a_read_and_a_change_is_asked_about_by_its_words() {
+        let (_dir, mut s, bot) = store();
+        let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+        let turn = super::super::Turn::begin("m3kq9zt");
+        let v = Values::new();
+        let given = Given::of(&s, &v, false, false, false).unwrap();
+        assert!(given.plugins().is_empty());
+        let seat = Seat {
+            bot: s.ai_bot(&bot).unwrap(),
+            values: v,
+            run: Default::default(),
+            pc: None,
+            peers: None,
+            routine: None,
+        };
+        let store: Shared = Mutex::new(&mut s);
+        let hands = Hands::new(&store, &turn, seat, given);
+        assert!(hands.only_reads("find_icons", &json!({})));
+        assert!(!hands.only_reads("delete_task", &json!({})));
+        let call = ToolCall {
+            id: "w4n9zt".into(),
+            name: "delete_task".into(),
+            args: json!({"id": task}),
+        };
+        let (text, pc) = hands.question(&call);
+        assert!(text.contains("吾輩は猫である。"), "{text}");
+        assert_eq!(pc, None);
+    }
+
+    #[test]
+    fn a_tool_of_a_plugin_that_does_not_write_is_only_a_read() {
+        let (_dir, mut s, bot) = store();
+        let turn = super::super::Turn::begin("b8nq3vzt");
+        let v = Values::new();
+        let given = Given::of(&s, &v, false, false, false).unwrap();
+        let seat = Seat {
+            bot: s.ai_bot(&bot).unwrap(),
+            values: v,
+            run: Default::default(),
+            pc: None,
+            peers: None,
+            routine: None,
+        };
+        let store: Shared = Mutex::new(&mut s);
+        let hands = Hands::new(&store, &turn, seat, given);
+        assert!(hands.only_reads("q7xk2mvp__checklist", &json!({})));
+    }
 }

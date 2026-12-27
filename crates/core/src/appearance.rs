@@ -250,4 +250,21 @@ mod tests {
         let midnight = THEMES.iter().find(|t| t.id == "midnight").unwrap();
         assert_eq!((midnight.light, midnight.dark), (None, Some("#0d1424")));
     }
+
+    #[test]
+    fn the_compact_themes_feel_crisp() {
+        let feels: Vec<_> = THEMES
+            .iter()
+            .filter(|t| t.compact)
+            .map(|t| (t.id, t.feel))
+            .collect();
+        assert_eq!(
+            feels,
+            [
+                ("note", Some("crisp")),
+                ("editor", Some("crisp")),
+                ("editor-light", Some("crisp")),
+            ]
+        );
+    }
 }

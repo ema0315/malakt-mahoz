@@ -568,4 +568,13 @@ mod tests {
         assert_eq!(items[0]["t"], "とんと見当がつかぬ");
         assert_eq!(items[1..], old.as_array().unwrap()[1..]);
     }
+
+    #[test]
+    fn a_chat_of_only_files_is_titled_after_the_first_of_them() {
+        let files = |name: &str| json!({"k": "files", "f": [{"name": name}]});
+        assert_eq!(
+            title([files("q7xk2m.png"), files("t4hz9w.png")]),
+            "q7xk2m.png"
+        );
+    }
 }

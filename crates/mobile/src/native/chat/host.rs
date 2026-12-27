@@ -804,4 +804,36 @@ mod tests {
         desk.rooms.stop(id);
         drop(not_ready);
     }
+
+    #[test]
+    fn the_steps_of_a_row_are_shown_with_their_state_and_detail() {
+        let row = Row {
+            steps: vec![malakt_ai::talk::RowStep {
+                text: "q7xk2mvp".into(),
+                state: malakt_ai::talk::StepState::Done,
+                detail: Some("k3vn8rtc".into()),
+            }],
+            ..Row::default()
+        };
+        assert_eq!(
+            steps(&row).collect::<Vec<_>>(),
+            [json!({"t": "q7xk2mvp", "s": "done", "d": "k3vn8rtc"})]
+        );
+    }
+
+    #[test]
+    fn a_call_of_a_talk_without_tools_in_hand_is_asked_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h2m9xw");
+        let phone = Phone::new(path, ureq::Agent::new_with_defaults()).unwrap();
+        let call = ToolCall {
+            id: "w4n9zt".into(),
+            name: "k3vn8rtc".into(),
+            args: json!({}),
+        };
+        assert_eq!(
+            phone.question("m3kq9zt", &call),
+            ("k3vn8rtc".to_owned(), None)
+        );
+    }
 }

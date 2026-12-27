@@ -366,3 +366,28 @@ impl Command {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_is_handed_over_under_the_service_of_its_address() {
+        let catalog = services::catalog(&[]);
+        let rows = catalog.as_array().unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["url"].as_str().is_some_and(|url| !url.is_empty()))
+            .unwrap();
+        let login = |url: &Value| {
+            json!({"service": "", "url": url, "model": "", "name": "", "key": "q7xk2mvp",
+                "chosen": false})
+        };
+        let other = json!("https://q7xk2mvp.example/v1");
+        let keys: Keys =
+            serde_json::from_value(json!({"logins": [login(&row["url"]), login(&other)]})).unwrap();
+        let logins = keys.packed()["logins"].clone();
+        assert_eq!(logins[0]["service"], row["id"]);
+        assert_eq!(logins[1]["service"], "custom");
+    }
+}

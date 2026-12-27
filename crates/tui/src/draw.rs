@@ -2721,6 +2721,79 @@ mod tests {
     }
 
     #[test]
+    fn the_foot_of_a_settings_page_saves_only_while_a_text_is_typed() {
+        let (_dir, mut app) = open_app();
+        for (typing, keys) in [
+            (false, [("Enter", "変更"), ("Esc", "戻る")]),
+            (true, [("Enter", "保存"), ("Esc", "キャンセル")]),
+        ] {
+            let mut page = Manage::new(crate::manage::Page::Skills);
+            page.editor = typing.then(|| Editor::with("k3v8"));
+            app.panes.insert(
+                0,
+                Pane::Settings {
+                    at: 0,
+                    bot: None,
+                    editor: None,
+                    page: Some(Box::new(page)),
+                },
+            );
+            assert_eq!(foot_keys(&app), keys);
+        }
+    }
+
+    #[test]
+    fn the_key_of_links_is_told_only_for_a_chat_with_a_link() {
+        let (_dir, mut app) = open_app();
+        app.panes.insert(
+            0,
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+                link: None,
+                picked: None,
+                chooser: None,
+                history: None,
+                react: None,
+            },
+        );
+        for (said, linked) in [
+            ("k3v8x1", false),
+            ("[k3v8x1](https://q7xk2mvp.example)", true),
+        ] {
+            let mut chat = Chat::new("c4", &app.bots[0].id);
+            chat.push("items", serde_json::json!({"k": "assistant", "t": said}));
+            app.chats.insert("c4".into(), chat);
+            assert_eq!(foot_keys(&app).contains(&("Tab", "リンク")), linked);
+        }
+    }
+
+    #[test]
+    fn the_field_of_a_choice_is_named_by_what_is_chosen() {
+        let (_dir, app) = open_app();
+        for (of, hint) in [(Of::Place, "タスクを移動"), (Of::Delete, "タスクを削除")] {
+            let mut list = TaskList::of(crate::app::Place::All);
+            list.typing = Typing::Choose(Picking {
+                task: "w4n9zt".into(),
+                of,
+                options: Vec::new(),
+                at: 0,
+                about: Vec::new(),
+                asked: String::new(),
+            });
+            let backend = ratatui::backend::TestBackend::new(90, 6);
+            let mut screen = ratatui::Terminal::new(backend).unwrap();
+            screen
+                .draw(|frame| drop(tasks(&app, frame, frame.area(), &list, false)))
+                .unwrap();
+            let cells = screen.backend().buffer().content();
+            let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+            assert!(text.replace(' ', "").contains(hint), "{hint}");
+        }
+    }
+
+    #[test]
     fn long_wide_titles_are_cut_inside_the_width() {
         assert_eq!(cut("吾輩は猫である", 9), "吾輩は猫…");
     }

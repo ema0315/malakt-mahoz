@@ -1168,6 +1168,15 @@ mod tests {
     }
 
     #[test]
+    fn each_skill_that_was_read_is_held_on_its_own() {
+        let first = read_skill("q7xk2m", "吾輩は猫である");
+        let second = read_skill("t4hz9w", "名前はまだ無い");
+        let held = skills_in(&[first, second].concat());
+        let ids: Vec<&Value> = held.iter().map(|skill| &skill["id"]).collect();
+        assert_eq!(ids, ["q7xk2m", "t4hz9w"]);
+    }
+
+    #[test]
     fn a_skill_is_given_once_and_again_only_when_it_changed() {
         let held = skills_in(&read_skill("q7xk2m", "名前はまだ無い"));
         let output = |body: &str| json!([{"id": "q7xk2m", "name": "h3", "body": body}]).to_string();

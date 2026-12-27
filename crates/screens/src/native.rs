@@ -1353,3 +1353,16 @@ fn clock(
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::only_in;
+
+    #[test]
+    fn only_what_the_other_list_does_not_have_is_left() {
+        let these = ["q7xk2m", "t4hz9w"].map(String::from);
+        let others = ["t4hz9w", "b8nq3v"].map(String::from);
+        assert_eq!(only_in(&these, &others), ["q7xk2m"]);
+        assert_eq!(only_in(&others, &these), ["b8nq3v"]);
+    }
+}

@@ -2240,6 +2240,7 @@ mod tests {
             assert_eq!(ChatTime::from_key(Some(kind.key())), kind);
         }
         assert_eq!(ChatTime::from_key(None), ChatTime::Relative);
+        assert_eq!(ChatTime::ALL.map(ChatTime::label), ["相対", "絶対"]);
     }
 
     #[test]

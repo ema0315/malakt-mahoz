@@ -354,6 +354,18 @@ mod tests {
     }
 
     #[test]
+    fn a_long_computation_within_the_limit_runs_to_its_end() {
+        let wasm = wat::parse_str(
+            r#"(module (func (export "tool") (result i32) (local $n i32)
+                (loop $next
+                    (local.set $n (i32.add (local.get $n) (i32.const 1)))
+                    (br_if $next (i32.lt_u (local.get $n) (i32.const 20000000))))
+                (i32.const 0)))"#,
+        );
+        assert_eq!(run(&wasm.unwrap(), "tool", "{}", none()).unwrap(), "");
+    }
+
+    #[test]
     fn a_module_that_must_be_prepared_is_prepared_before_the_call() {
         let wasm = wat::parse_str(
             r#"(module (global $ready (mut i32) (i32.const 4))
