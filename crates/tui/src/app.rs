@@ -629,7 +629,7 @@ impl App {
         };
         let live = || {
             let of_bot = self.chats.iter().filter(|(_, c)| c.bot == bot);
-            let last = of_bot.max_by_key(|(_, c)| (c.busy(), c.since));
+            let last = of_bot.max_by_key(|(_, c)| (c.busy(), c.since, !c.items().is_empty()));
             last.map(|(id, _)| id.clone())
         };
         let chat = docked.or_else(live);

@@ -4642,6 +4642,30 @@ fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext
     assert_eq!(log[0].url, api);
     assert_eq!(log[0].body, "吾輩は猫である");
     assert_eq!(log[0].cert.as_deref(), Some("legacy.p12"));
+}
+every_shell_place!(
+    every_shell_place_lets_an_artifact_talk_to_an_allowed_api,
+    an_artifact_page_talks_to_an_api_the_user_allows_here
+);
+
+fn an_allowed_api_is_refused_and_forgotten_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    cx.executor().allow_parking();
+    let world = start_for(cx, spot);
+    let id = make_artifact(cx, None, "q7xk2mvp", "<p>q7xk2mvp</p>");
+    let (port, got) = web_server(CREATED);
+    let api = format!("http://127.0.0.1:{port}/v1/q7xk2mvp");
+    let origin = format!("http://127.0.0.1:{port}");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    let (tab, page) = open_artifact(cx, window, &id);
+    let fake = world.fake(tab);
+    page_fetch(world, tab, &page, 1, &api);
+    ui(cx, window, |_, _| {});
+    click(cx, window, "net-ask-allow");
+    let answer = page_answer(cx, window, &fake, 1);
+    assert!(answer.starts_with("{\"ok\":"), "{spot:?}: {answer}");
 
     page_fetch(world, tab, &page, 2, &api);
     let answer = page_answer(cx, window, &fake, 2);
@@ -4709,8 +4733,8 @@ fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext
     );
 }
 every_shell_place!(
-    every_shell_place_lets_an_artifact_talk_to_an_allowed_api,
-    an_artifact_page_talks_to_an_api_the_user_allows_here
+    every_shell_place_refuses_and_forgets_an_allowed_api,
+    an_allowed_api_is_refused_and_forgotten_here
 );
 
 fn the_net_panel_keeps_inside_its_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {

@@ -83,6 +83,17 @@ fn wait(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
     }
 }
 
+fn saved_when_the_model_is(terminal: &Terminal, store: &Store, bot: &str, model: &str) -> Value {
+    let saved = || -> Value {
+        let saved = store.setting("ai.bot.ai").unwrap().unwrap();
+        serde_json::from_str(&saved).unwrap()
+    };
+    wait(terminal, "変えたモデルが保存される", |_| {
+        saved()[bot]["model"] == model
+    });
+    saved()
+}
+
 fn press(terminal: &Terminal, keys: &[&str]) {
     for key in keys {
         terminal.write(key.as_bytes().to_vec());
@@ -151,7 +162,9 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     assert!(desk.run(&["add", "k3v8x1"]));
     let first = desk.open();
     wait(&first, "タスクが出る", |s| s.contains("k3v8x1"));
-    assert!(malakt_tui::quiet(&desk.db()));
+    wait(&first, "起動時の確認が終わる", |_| {
+        malakt_tui::quiet(&desk.db())
+    });
 
     let choices = "分けたペインで中身を選べる";
     press_and_wait(&first, &[PREFIX, "v"], choices, |s| {
@@ -539,9 +552,7 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
         s.contains("m9z4q") && s.contains(&heading)
     });
-    let saved = store.setting("ai.bot.ai").unwrap().unwrap();
-    let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved[&bot.id]["model"], "m9z4q");
+    let saved = saved_when_the_model_is(&terminal, &store, &bot.id, "m9z4q");
     assert_eq!(saved["b5"], own["b5"]);
 }
 
@@ -1222,18 +1233,18 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
         |s| !s.contains("w5t2n6") && s.contains("Enter 送信"),
     );
     click(&terminal, place(&terminal, "設定"));
-    wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
+    let heading = format!("{} の AI", bot.name);
+    wait(&terminal, "設定が出る", |s| {
+        s.contains("k3v8x1") && s.contains(&heading)
+    });
     click(&terminal, place(&terminal, "k3v8x1"));
     let erase = "\x7f".repeat(6);
     let keys = [erase.as_str(), "m9z4q", "\r"];
-    let heading = format!("{} の AI", bot.name);
     press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
         s.contains("m9z4q") && s.contains(&heading)
     });
-    let saved = store.setting("ai.bot.ai").unwrap().unwrap();
-    let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved[&bot.id]["model"], "m9z4q");
-    click(&terminal, place(&terminal, &bot.name));
+    saved_when_the_model_is(&terminal, &store, &bot.id, "m9z4q");
+    click(&terminal, sidebar_row(&terminal, &bot.name));
     wait(
         &terminal,
         "前の会話に戻り、新しいモデルが出る",
