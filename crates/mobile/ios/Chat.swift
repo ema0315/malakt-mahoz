@@ -850,7 +850,7 @@ private struct History: View {
     private var ended: Bool { edge.tail <= edge.floor + s(6) || edge.whole && spot.unmoved }
     private var near: Bool { ended || spot.holding || spot.gliding || edge.lifts == spot.lifts && Date() < edge.due }
     private var answered: Bool { talk.working && (talk.sent.isEmpty || !talk.writing.isEmpty) }
-    private var fits: Bool { spot.unmoved && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
+    private var fits: Bool { spot.unmoved && spot.atEnd && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
 
     var body: some View {
         let _ = look

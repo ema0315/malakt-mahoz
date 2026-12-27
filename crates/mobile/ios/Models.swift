@@ -465,6 +465,7 @@ extension Mobile {
     }
 
     private func changeSeats(_ ask: Record, _ next: Record) {
+        picks += 1
         keepSeats(next)
         let target = profile
         let before = picking
@@ -474,7 +475,7 @@ extension Mobile {
                 let seats = try await send(ask, target)
                 if target == profile { keepSeats(seats) }
             } catch {
-                if target == profile { try? await load() }
+                if target == profile { try? await load(afterPicks: false) }
                 throw error
             }
         }

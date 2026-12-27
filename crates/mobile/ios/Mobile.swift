@@ -98,6 +98,7 @@ private let earlierKeys: [String: String] = [
     @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
     @Published var sorting = false
     var picking: Task<Void, Never>?
+    var picks = 0
     @Published var fitting = ""
     @Published var wanted: String {
         didSet {
@@ -316,8 +317,10 @@ private let earlierKeys: [String: String] = [
         do { try block() } catch { fail(error) }
     }
 
-    func load() async throws {
+    func load(afterPicks: Bool = true) async throws {
+        if afterPicks { await picking?.value }
         let target = profile
+        let picked = picks
         let look = try await call(screen("look"), target)
         let nextShell = try await call(screen("shell"), target)
         let nextBase = try await call(screen("base"), target)
@@ -330,12 +333,12 @@ private let earlierKeys: [String: String] = [
         shell = nextShell
         if !gone.isEmpty { for window in windows { window.leave(gone) } }
         let changed = base.text("autoLock") != nextBase.text("autoLock")
-        base = nextBase
+        base = picked == picks ? nextBase : nextBase.with(["seats": base.obj("seats")])
         if changed { resetTimer() }
         awaitClock()
         stamp += 1
         dress()
-        if let moved = await seatsMoved(target), target == profile, !locked {
+        if let moved = await seatsMoved(target), target == profile, !locked, picked == picks {
             keepSeats(moved)
             for talk in talks.values where !talk.running { talk.repick() }
         }
