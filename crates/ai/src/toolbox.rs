@@ -137,10 +137,11 @@ pub fn talking(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
 
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
     let named: &[&str] = if wanted.is_empty() { &CORE } else { wanted };
-    let (sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
+    let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
         .into_iter()
         .filter(|t| !TALK_ONLY.contains(&t.name.as_ref()))
         .partition(|t| named.contains(&t.name.as_ref()));
+    brief(&mut sent);
     if rest.is_empty() {
         return sent;
     }
@@ -445,6 +446,20 @@ mod tests {
                 assert_eq!(described(&short.schema), told, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn the_worker_holds_the_brief_definitions() {
+        let all = crate::api::definitions(crate::api::Group::Data);
+        let held = worker(all.clone(), &["get_task"]);
+        assert_eq!(
+            held[0].description,
+            offered(all)
+                .into_iter()
+                .find(|t| t.name == "get_task")
+                .unwrap()
+                .description
+        );
     }
 
     #[test]
