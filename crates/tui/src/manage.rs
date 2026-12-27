@@ -417,6 +417,24 @@ fn expanded(path: &str) -> String {
     }
 }
 
+fn destinations(store: &Store, chosen: Option<&str>) -> malakt_core::Result<Value> {
+    let none = (None, say!("未分類").to_owned());
+    let all = store.workspaces()?.into_iter();
+    let all = all.map(|space| (Some(space.id.to_string()), space.name));
+    let mut name = none.1.clone();
+    let menu: Vec<Value> = std::iter::once(none)
+        .chain(all)
+        .map(|(id, label)| {
+            let checked = id.as_deref() == chosen;
+            if checked {
+                name = label.clone();
+            }
+            json!({"name":label,"set":{"scope":id},"checked":checked})
+        })
+        .collect();
+    Ok(json!({"scope":{"name":name,"menu":menu}}))
+}
+
 fn people(shown: Value) -> Value {
     let rows: Vec<Value> = list(&shown["rows"])
         .iter()
@@ -549,7 +567,8 @@ impl Manage {
             Page::Plugins => plugins(store)?,
             Page::Sync => phones(store)?,
             Page::Keys | Page::Rules => keys(store, self.of == Page::Rules)?,
-            Page::Export | Page::Import => json!({}),
+            Page::Export => json!({}),
+            Page::Import => destinations(store, self.scope.as_deref())?,
             Page::People => people(see(store, json!({"view":"people"}))?),
             Page::Bots => {
                 let mut shown = see(store, json!({"view":"bots"}))?;
@@ -593,7 +612,13 @@ impl Manage {
                 Page::Export => (say!("保存先"), export_path()),
                 _ => (say!("ファイル"), String::new()),
             };
-            return vec![line(name, path.clone(), Press::File(path))];
+            let mut lines = vec![line(name, path.clone(), Press::File(path))];
+            let scope = &shown["scope"];
+            if !scope.is_null() {
+                let chosen = Press::Choose(scope["menu"].clone());
+                lines.push(line(say!("ワークスペース"), text(&scope["name"]), chosen));
+            }
+            return lines;
         }
         let scope = &shown["scope"];
         let mut lines = Vec::new();
@@ -936,7 +961,10 @@ impl Manage {
                 Step::Said(text(&done["notice"]))
             }
             Press::File(_) => {
-                let done = run(store, json!({"act":"import","scope":"","path":path}))?;
+                let done = run(
+                    store,
+                    json!({"act":"import","scope":self.scope.as_deref().unwrap_or_default(),"path":path}),
+                )?;
                 Step::Said(text(&done["notice"]))
             }
             _ => Step::Stay,
@@ -1209,6 +1237,18 @@ mod tests {
         assert_eq!(s.setting(OUTSIDE).unwrap().as_deref(), Some("1"));
         choose(&mut page, &mut s, "Tailscale で接続");
         assert_eq!(s.setting(OUTSIDE).unwrap(), None);
+    }
+
+    #[test]
+    fn the_workspace_to_import_into_is_chosen_on_the_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        let space = s.create_workspace(None, "q7xk2mvp").unwrap();
+        let mut page = Manage::new(Page::Import);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "ワークスペース");
+        choose(&mut page, &mut s, "q7xk2mvp");
+        assert_eq!(page.scope.as_deref(), Some(&*space.id.to_string()));
+        assert_eq!(page.lines[1].value, "q7xk2mvp");
     }
 
     #[test]
