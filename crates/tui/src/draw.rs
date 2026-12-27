@@ -1,6 +1,7 @@
 use malakt_core::bots::AiBot;
 use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
+use malakt_core::estimate::elapsed_label;
 use malakt_core::panes::{Action, PaneId};
 use malakt_core::reactions;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
@@ -28,6 +29,7 @@ use crate::link::{self, Link};
 use crate::manage::Manage;
 use crate::model::{Chooser, Known};
 use crate::notices;
+use crate::pages;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
@@ -277,10 +279,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
         (Some(Pane::Notices(_)), Go::Notices) => true,
+        (Some(Pane::Pages(_)), Go::Pages) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 16;
+    let others = app.workspaces.len() + app.shells.len() + 17;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -300,6 +303,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             String::new()
         },
         Some(Go::Notices),
+    ));
+    rows.push((
+        say!("アーティファクト"; "page").into(),
+        String::new(),
+        Some(Go::Pages),
     ));
     rows.push((
         say!("すべてのタスク").into(),
@@ -516,6 +524,7 @@ fn name_of(app: &App, id: PaneId) -> String {
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
         Some(Pane::Notices(_)) => say!("通知").into(),
+        Some(Pane::Pages(_)) => say!("アーティファクト"; "page").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -612,6 +621,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Pages(held)) => rows = paged(app, frame, padded, held.as_deref(), on),
         Some(Pane::Settings {
             page: Some(page), ..
         }) => rows = managed(frame, padded, page, on),
@@ -821,6 +831,43 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
     }
 }
 
+fn paged(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.pages.is_empty() {
+        let empty = say!("アーティファクトはまだありません。");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = pages::chosen(&app.pages, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.pages.iter().enumerate().skip(skip);
+    for (y, (ix, page)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_relative(page.updated_at, now);
+        let room = (line.width as usize).saturating_sub(2 + when.width());
+        put(frame, line, Line::raw(cut(&page.title, room)));
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -975,6 +1022,41 @@ fn tasks(
         Entry::Folder { .. } => 0,
     });
     let who_width = whos.max().unwrap_or(0);
+    let now = malakt_core::now_ms();
+    let timing = view::Timing {
+        workspaces: &app.workspaces,
+        standard: app.time_standard,
+        now,
+    };
+    let me = app.me();
+    let timed = [Column::Updated, Column::Estimate, Column::Elapsed];
+    let timed: Vec<Column> = timed.into_iter().filter(|c| roomy && shown(*c)).collect();
+    let value = |task: &Task, column| match column {
+        Column::Updated => (view::format_relative(task.updated_at, now), MUTED),
+        Column::Estimate => {
+            let estimate = task.estimate.map(|e| format!("⏳{}", e.label()));
+            (estimate.unwrap_or_default(), MUTED)
+        }
+        _ => match timing.span(task, me.as_deref()) {
+            Some(span) => {
+                let over = malakt_core::timing::over_estimate(task, Some(span));
+                let color = if over { RED } else { MUTED };
+                (format!("⌛{}", elapsed_label(span.ms())), color)
+            }
+            None => (String::new(), MUTED),
+        },
+    };
+    let timed: Vec<(Column, usize)> = timed
+        .into_iter()
+        .map(|column| {
+            let widths = list.rows.iter().map(|row| match row {
+                Entry::Task { task, .. } => value(task, column).0.width(),
+                Entry::Folder { .. } => 0,
+            });
+            (column, widths.max().unwrap_or(0))
+        })
+        .filter(|(_, width)| *width > 0)
+        .collect();
     let skip = (list.at() + 2).saturating_sub(body.height as usize);
     for (y, (ix, entry)) in list.rows.iter().enumerate().skip(skip).enumerate() {
         let area = row(body, y as u16 + 1);
@@ -1008,6 +1090,12 @@ fn tasks(
         let due = dated(task);
         let pad = Span::raw(" ".repeat(if roomy { due_width - due.width() } else { 0 }));
         let mut right = vec![pad, due, Span::raw(" ")];
+        for (column, width) in &timed {
+            let (text, color) = value(task, *column);
+            let gap = " ".repeat(width - text.width() + 1);
+            let at = right.len() - 1;
+            right.insert(at, Span::styled(format!("{gap}{text}"), ink(color)));
+        }
         if roomy && who_width > 0 {
             let who = who(task);
             let gap = " ".repeat(who_width - who.width() + 2);
@@ -1026,7 +1114,12 @@ fn tasks(
             right.insert(0, Span::styled(format!("{word}{gap}"), ink(color)));
         }
         let right = Line::from(right);
-        let side = (right.width() as u16).min(area.width / 2);
+        let most = if timed.is_empty() {
+            area.width / 2
+        } else {
+            area.width * 2 / 3
+        };
+        let side = (right.width() as u16).min(most);
         let [left, _, end] = Split::horizontal([
             Constraint::Fill(1),
             Constraint::Length(1),
@@ -1039,6 +1132,18 @@ fn tasks(
         };
         let room = (left.width as usize).saturating_sub(3 + depth * 2 + count.width());
         let title = cut(&task.title, room);
+        let said = match (&task.comments.last, roomy && shown(Column::LastComment)) {
+            (Some(last), true) => {
+                let when = view::format_relative(last.created_at, now);
+                let text = format!("  {}  {when}", view::one_line(&last.body));
+                let left_over = room.saturating_sub(title.width());
+                match left_over >= 8 {
+                    true => cut(&text, left_over),
+                    false => String::new(),
+                }
+            }
+            _ => String::new(),
+        };
         let style = if task.status.is_open() {
             ink(INK)
         } else {
@@ -1052,6 +1157,7 @@ fn tasks(
                 status_mark(task.status),
                 Span::styled(format!(" {title}"), style),
                 Span::styled(count, ink(MUTED)),
+                Span::styled(said, ink(MUTED)),
             ]),
         );
         put(frame, end, right);
@@ -1979,6 +2085,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
             Some(Pane::Notices(_)) => vec![
                 ("Enter", say!("開く")),
                 ("Space", say!("完了")),
@@ -2331,6 +2438,36 @@ mod tests {
             assert!(text.contains("未完了7"));
             assert_eq!(text.contains("v8rk3t"), !hidden);
             assert_eq!(text.contains("2020"), !hidden);
+        }
+    }
+
+    #[test]
+    fn a_list_shows_the_estimate_and_the_last_comment_when_the_app_does() {
+        let (_dir, mut app) = open_app();
+        app.sidebar = false;
+        let mut draft = malakt_core::TaskDraft::titled("q7xk2m");
+        draft.estimate = malakt_core::estimate::parse("3h");
+        let task = app.store.create_task(None, &draft).unwrap();
+        app.store.add_comment(&task.id, None, "v8rk3t").unwrap();
+        let mut list = TaskList::of(crate::app::Place::All);
+        list.rows = vec![Entry::Task {
+            task: app.store.listed_tasks(malakt_core::Scope::All).unwrap()[0].clone(),
+            depth: 0,
+        }];
+        for shown in [false, true] {
+            app.columns = match shown {
+                true => vec![Column::Estimate, Column::LastComment],
+                false => Vec::new(),
+            };
+            let backend = ratatui::backend::TestBackend::new(90, 6);
+            let mut screen = ratatui::Terminal::new(backend).unwrap();
+            screen
+                .draw(|frame| drop(tasks(&app, frame, frame.area(), &list, true)))
+                .unwrap();
+            let cells = screen.backend().buffer().content();
+            let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+            assert_eq!(text.contains("v8rk3t"), shown);
+            assert_eq!(text.contains('⏳'), shown);
         }
     }
 
