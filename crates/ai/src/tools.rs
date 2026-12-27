@@ -4000,6 +4000,8 @@ pub fn context_note(size: &str) -> String {
     format!("この会話のコンテキストの大きさは、前の送信の時点で {size} です。")
 }
 
+pub const SCREEN_LIST_HEAD: &str = "一覧に出ているタスク";
+
 pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
 
 const MAX_THREAD_NOTE_CHARS: usize = 6000;

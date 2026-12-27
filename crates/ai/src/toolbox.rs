@@ -82,6 +82,7 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
         .into_iter()
         .partition(|t| CORE.contains(&t.name.as_ref()));
+    shorten_update(&mut sent);
     if rest.is_empty() {
         return sent;
     }
@@ -118,6 +119,31 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
         }),
     });
     sent
+}
+
+const SAME_FIELDS: &str = "項目の意味は create_task と同じ。";
+
+fn shorten_update(sent: &mut [ToolDef]) {
+    if !sent.iter().any(|t| t.name == "create_task") {
+        return;
+    }
+    for tool in sent.iter_mut().filter(|t| t.name == "update_task") {
+        undescribe(&mut tool.schema);
+        tool.description = format!("{}{SAME_FIELDS}", tool.description).into();
+    }
+}
+
+fn undescribe(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            if fields.get("description").is_some_and(Value::is_string) {
+                fields.remove("description");
+            }
+            fields.values_mut().for_each(undescribe);
+        }
+        Value::Array(all) => all.iter_mut().for_each(undescribe),
+        _ => {}
+    }
 }
 
 pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
@@ -243,6 +269,19 @@ mod tests {
             assert_eq!(full["description"], tool.description.as_ref());
             assert_eq!(full["input_schema"], tool.schema);
         }
+    }
+
+    #[test]
+    fn update_task_takes_the_meaning_of_its_fields_from_create_task() {
+        let all = crate::api::definitions(crate::api::Group::Data);
+        let sent = offered(all.clone());
+        let found = |name: &str| sent.iter().find(|t| t.name == name).unwrap();
+        let update = found("update_task");
+        assert!(update.description.ends_with(SAME_FIELDS));
+        let fields = &update.schema["properties"];
+        assert!(fields["description"]["type"].is_string());
+        assert!(fields["due"]["description"].is_null());
+        assert!(found("create_task").schema["properties"]["due"]["description"].is_string());
     }
 
     #[test]
