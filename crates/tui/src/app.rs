@@ -2243,13 +2243,13 @@ mod tests {
     }
 
     #[test]
-    fn a_running_check_counts_as_work() {
+    fn looking_for_changes_before_a_bot_starts_is_not_work() {
         let dir = tempfile::tempdir().unwrap();
         let (out, _inbox) = channel();
         let mut app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         assert!(!app.working());
         app.errands.checking = true;
-        assert!(app.working());
+        assert!(!app.working());
     }
 
     #[test]

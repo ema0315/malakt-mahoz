@@ -138,7 +138,7 @@ impl Errands {
     }
 
     pub fn busy(&self) -> bool {
-        self.checking || !self.running.is_empty()
+        !self.running.is_empty()
     }
 
     pub fn begin(
@@ -374,7 +374,7 @@ mod tests {
 
         fn finish(&mut self) {
             self.begin();
-            while self.errands.busy() {
+            while self.errands.checking || self.errands.busy() {
                 let db = self.room.db();
                 let store = &mut self.room.store;
                 match self.inbox.recv_timeout(Duration::from_secs(2)).unwrap() {
@@ -407,6 +407,15 @@ mod tests {
             };
             store.hear_catch(&caught).unwrap();
         }
+    }
+
+    #[test]
+    fn a_bot_answering_an_outside_notice_is_busy() {
+        let mut table = Table::new("http://q7xk2mvp.example/v1");
+        assert!(!table.errands.busy());
+        table.catch();
+        table.begin();
+        assert!(table.errands.busy());
     }
 
     #[test]
