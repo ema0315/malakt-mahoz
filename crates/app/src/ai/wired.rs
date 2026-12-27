@@ -767,7 +767,7 @@ impl talk::Tools for Wired {
                 .map(|(_, _, reads)| reads);
             let borrows = name == crate::term::bot::TOOL
                 && cx.update(|cx| crate::term::bot::foreign(&asked.args, cx).is_some());
-            let held = live.read_with(cx, |s, _| {
+            let held = live.read_with(cx, |s, cx| {
                 let apart = s.worker && !s.guest;
                 let run = permit::Run {
                     automatic: s.auto,
@@ -778,11 +778,14 @@ impl talk::Tools for Wired {
                     auto_run: s.auto_run,
                     ..permit::Run::default()
                 };
-                (run, apart)
+                let ruled = malakt_core::autonomy::Autonomy::load(&s.db.read(cx).store)
+                    .unwrap_or_default()
+                    .ruled(name, &asked.args);
+                (run, apart, ruled)
             });
             Ok((reads, borrows, held.map_err(gone)?))
         });
-        let (plugin_reads, borrows, (run, relayed)) = known.unwrap_or_default();
+        let (plugin_reads, borrows, (run, relayed, ruled)) = known.unwrap_or_default();
         let call = permit::Call {
             name: &call.name,
             args: &call.args,
@@ -790,6 +793,7 @@ impl talk::Tools for Wired {
             borrows,
             relayed,
             always: false,
+            ruled,
         };
         (run, call)
     }

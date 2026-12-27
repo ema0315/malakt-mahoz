@@ -12,6 +12,7 @@ pub mod artifact;
 pub mod artifact_net;
 pub mod attachment;
 pub mod attachmentlink;
+pub mod autonomy;
 pub mod backdrop;
 pub mod botcall;
 pub mod bots;

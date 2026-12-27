@@ -1,3 +1,4 @@
+use malakt_core::autonomy::{Level, Ruled};
 use malakt_core::Store;
 use malakt_words::{say, tell};
 use serde_json::Value;
@@ -26,6 +27,7 @@ pub struct Call<'a> {
     pub borrows: bool,
     pub relayed: bool,
     pub always: bool,
+    pub ruled: Option<Ruled>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,17 @@ pub fn reads(name: &str) -> bool {
     name.starts_with("list_") || name.starts_with("get_")
 }
 
+pub fn widens(name: &str, args: &Value) -> bool {
+    name == "set_ai_settings" && args.get("auto_run").and_then(Value::as_bool) == Some(true)
+}
+
+pub fn must_ask(call: &Call) -> bool {
+    widens(call.name, call.args)
+        || call
+            .ruled
+            .is_some_and(|r| r.level == Level::Ask && r.by_command)
+}
+
 pub fn judge(run: Run, call: Call) -> Verdict {
     malakt_words::built_in(|| judge_built_in(run, call))
 }
@@ -81,10 +94,46 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
             "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"
         ));
     }
-    let asks = (asks(name, args) && call.plugin_reads != Some(true))
-        || call.borrows
-        || (run.strict && removes(name));
-    if !asks {
+    if widens(name, args) {
+        return if nobody {
+            Verdict::Refuse(say!(
+                "確認できる人がいない実行では、自動で行う範囲を広げられません"
+            ))
+        } else {
+            Verdict::Ask
+        };
+    }
+    let confirmed = asks(name, args) && call.plugin_reads != Some(true);
+    let gated = confirmed || call.borrows || (run.strict && removes(name));
+    let ruled = call
+        .ruled
+        .filter(|_| confirmed || removes(name))
+        .filter(|r| r.level == Level::Deny || !run.auto_run);
+    match ruled {
+        Some(Ruled {
+            level: Level::Deny, ..
+        }) => return Verdict::Refuse(say!("設定で断っている操作です")),
+        Some(Ruled {
+            level: Level::Auto, ..
+        }) if !nobody && !call.borrows => return Verdict::Run,
+        Some(Ruled {
+            level: Level::Ask,
+            by_command,
+        }) => {
+            if nobody {
+                return Verdict::Refuse(say!(
+                    "設定で確認する操作は、確認できる人がいない実行ではできません"
+                ));
+            }
+            return if call.always && !by_command && !call.borrows {
+                Verdict::Run
+            } else {
+                Verdict::Ask
+            };
+        }
+        _ => {}
+    }
+    if !gated {
         return Verdict::Run;
     }
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
@@ -329,6 +378,7 @@ mod tests {
             borrows: false,
             relayed: false,
             always: false,
+            ruled: None,
         }
     }
 
@@ -489,6 +539,88 @@ mod tests {
         };
         assert_eq!(judge(parallel, call(RUN_AGENT, &args)), Verdict::Run);
         assert_eq!(judge(parallel, call("delete_task", &args)), Verdict::Ask);
+    }
+
+    #[test]
+    fn a_rule_of_the_user_comes_before_the_standard() {
+        let args = json!({});
+        let ruled = |level, by_command, name| {
+            let mut one = call(name, &args);
+            one.ruled = Some(Ruled { level, by_command });
+            one
+        };
+        let plain = Run::default();
+        let auto = Run {
+            auto_run: true,
+            ..plain
+        };
+        let parallel = Run {
+            parallel: true,
+            ..plain
+        };
+        let routine = Run {
+            instructed: true,
+            ..plain
+        };
+        let run_auto = ruled(Level::Auto, false, RUN_SHELL);
+        assert_eq!(judge(plain, run_auto), Verdict::Run);
+        let gone = ruled(Level::Auto, false, "delete_task");
+        assert_eq!(judge(plain, gone), Verdict::Run);
+        assert!(refused(judge(routine, gone)).contains("ルーティン"));
+        let ask = ruled(Level::Ask, false, RUN_SHELL);
+        assert_eq!(judge(plain, ask), Verdict::Ask);
+        assert_eq!(judge(parallel, ask), Verdict::Ask);
+        assert_eq!(judge(auto, ask), Verdict::Run);
+        assert!(refused(judge(routine, ask)).contains("確認する操作"));
+        let mut allowed = ask;
+        allowed.always = true;
+        assert_eq!(judge(plain, allowed), Verdict::Run);
+        let mut command = ruled(Level::Ask, true, RUN_SHELL);
+        command.always = true;
+        assert_eq!(judge(plain, command), Verdict::Ask);
+        assert!(must_ask(&command) && !must_ask(&allowed));
+        let deny = ruled(Level::Deny, false, RUN_SHELL);
+        for run in [plain, auto, parallel, routine] {
+            assert!(refused(judge(run, deny)).contains("断っている"));
+        }
+        let artifact = ruled(Level::Ask, false, "delete_artifact");
+        assert_eq!(judge(plain, artifact), Verdict::Ask);
+        let made = ruled(Level::Deny, false, "create_task");
+        assert_eq!(judge(plain, made), Verdict::Run);
+    }
+
+    #[test]
+    fn only_the_user_at_the_card_turns_auto_run_on() {
+        let on = json!({"auto_run": true});
+        let mut one = call("set_ai_settings", &on);
+        one.always = true;
+        one.ruled = Some(Ruled {
+            level: Level::Auto,
+            by_command: false,
+        });
+        for strict in [false, true] {
+            let run = Run {
+                auto_run: true,
+                parallel: true,
+                strict,
+                ..Run::default()
+            };
+            assert_eq!(judge(run, one), Verdict::Ask);
+            for run in [
+                Run {
+                    instructed: true,
+                    ..run
+                },
+                Run {
+                    automatic: true,
+                    instructed: true,
+                    ..run
+                },
+            ] {
+                assert!(refused(judge(run, one)).contains("広げられません"));
+            }
+        }
+        assert!(must_ask(&one));
     }
 
     #[test]

@@ -160,6 +160,7 @@ impl Tools for Mock {
             borrows: false,
             relayed: false,
             always: call.name == tools::RUN_SHELL,
+            ruled: None,
         };
         (permit::Run::default(), asked)
     }

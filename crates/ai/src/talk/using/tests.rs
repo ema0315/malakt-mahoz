@@ -70,6 +70,7 @@ impl Tools for Mock {
             borrows: false,
             relayed: false,
             always: false,
+            ruled: None,
         };
         (self.run, asked)
     }
