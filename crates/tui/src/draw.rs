@@ -723,11 +723,17 @@ fn tasks(
             ink(GOLD),
         ));
     }
+    if list.query.sort != view::Sort::default() {
+        let sort = format!("  {}", list.query.sort.label());
+        line.push(Span::styled(sort, ink(MUTED)));
+    }
     put(frame, head, Line::from(line));
     if list.typing != Typing::None {
         let hint = match list.typing {
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
+            Typing::Title(_) => say!("タイトル"),
+            Typing::Due(_) => "YYYY-MM-DD",
             _ => say!("タスクを追加"),
         };
         field(frame, bottom, &list.editor, hint, on);
@@ -1302,18 +1308,26 @@ fn settings(
     (editor, editing): (Option<&Editor>, Option<&str>),
     on: bool,
 ) -> Vec<(Rect, usize)> {
+    let of_bot = app
+        .ai_bot(editing)
+        .map_or("AI".into(), |bot| say!("{name} の AI", name = bot.name));
     let mut lines: Vec<Result<usize, &str>> = Vec::new();
     for (ix, setting) in app.listed.iter().enumerate() {
         if let Some(heading) = &setting.heading {
             if ix > 0 {
                 lines.push(Err(""));
             }
-            lines.extend(heading.lines().map(Err));
+            match setting.key.as_str() {
+                "ai.provider" => lines.push(Err(of_bot.as_str())),
+                _ => lines.extend(heading.lines().map(Err)),
+            }
         }
         lines.push(Ok(ix));
     }
     let chosen = lines.iter().position(|line| *line == Ok(at)).unwrap_or(0);
     let skip = (chosen + 1).saturating_sub(usize::from(area.height));
+    let widest = app.listed.iter().map(|s| s.name.width()).max().unwrap_or(0);
+    let names = (widest as u16 + 3).min(area.width / 5 * 3);
     let mut rows = Vec::new();
     let shown = lines.iter().skip(skip).take(usize::from(area.height));
     for (y, line) in shown.enumerate() {
@@ -1332,7 +1346,7 @@ fn settings(
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
         let [left, right] =
-            Split::horizontal([Constraint::Length(22), Constraint::Fill(1)]).areas(area);
+            Split::horizontal([Constraint::Length(names), Constraint::Fill(1)]).areas(area);
         put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {
@@ -1429,6 +1443,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 let enter = match list.typing {
                     Typing::Search => say!("検索"),
                     Typing::Comment => say!("送信"),
+                    Typing::Title(_) | Typing::Due(_) => say!("保存"),
                     _ => say!("追加"),
                 };
                 vec![
@@ -1441,6 +1456,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("c", say!("コメント")),
                 ("Space", say!("完了")),
                 ("s", say!("進行中")),
+                ("x", say!("中止")),
+                ("e", say!("タイトル")),
+                ("p", say!("優先度")),
+                ("d", say!("期限")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1462,6 +1481,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("/", say!("検索")),
                 ("o", say!("アプリで開く")),
                 ("Tab", say!("タブを切り替え")),
+                ("e", say!("タイトル")),
+                ("p", say!("優先度")),
+                ("d", say!("期限")),
+                ("x", say!("中止")),
+                ("r", say!("並び順")),
             ],
             Some(Pane::Bot {
                 history: Some(_), ..

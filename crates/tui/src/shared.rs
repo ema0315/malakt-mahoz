@@ -1,7 +1,7 @@
-use malakt_core::Store;
+use malakt_core::{autonomy::Autonomy, settings, Store};
 use malakt_screens::{native, screen::View};
 use malakt_words::say;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::head;
 
@@ -9,8 +9,12 @@ pub const DOTS: &str = "tui.dots";
 pub const PANE_KEYS: &str = "panes.keys";
 pub const AUTO_LOCK: &str = "lock.auto_minutes";
 pub const LOCAL_URL: &str = "ai.local.url";
+pub const LANGUAGE: &str = "Language";
+pub const AUTONOMY: &str = "AiAutonomy";
+pub const NEW_RULE: &str = "autonomy.add";
 
-const IN_A_TERMINAL: [&str; 13] = [
+const IN_A_TERMINAL: [&str; 15] = [
+    LANGUAGE,
     "TaskStatus",
     "TaskPriority",
     "TaskAssignee",
@@ -20,6 +24,7 @@ const IN_A_TERMINAL: [&str; 13] = [
     "DueFormat",
     "AiServer",
     "AiAutoRun",
+    AUTONOMY,
     "AiArrange",
     "AiTrack",
     "AutoLock",
@@ -93,7 +98,51 @@ fn own(key: &str, name: &str) -> Setting {
     }
 }
 
-pub fn entries(store: &mut Store, bot: Option<&str>) -> malakt_core::Result<Vec<Setting>> {
+fn language(found: &mut Setting) {
+    found.field = Some(LANGUAGE.into());
+    found.value = malakt_words::shown().code().into();
+    found.choices = malakt_words::languages()
+        .into_iter()
+        .map(|l| (l.code, l.name))
+        .collect();
+}
+
+fn rules(store: &Store) -> malakt_core::Result<Vec<Setting>> {
+    let view = Autonomy::load(store)?.view();
+    let rule = |kind: &str, target: &str, name: String, level: &str| {
+        let args = |level: &str| json!({ kind: target, "level": level }).to_string();
+        Setting {
+            key: format!("{AUTONOMY}.{kind}.{target}"),
+            name: format!("  {name}"),
+            field: Some(AUTONOMY.into()),
+            value: args(level),
+            choices: list(&view["levels"])
+                .iter()
+                .map(|l| (args(&text(&l["id"])), text(&l["name"])))
+                .collect(),
+            ..Setting::default()
+        }
+    };
+    let mut all: Vec<Setting> = list(&view["operations"])
+        .iter()
+        .map(|o| {
+            let (id, level) = (text(&o["id"]), text(&o["level"]));
+            rule("operation", &id, text(&o["name"]), &level)
+        })
+        .collect();
+    all.extend(list(&view["commands"]).iter().map(|c| {
+        let (prefix, level) = (text(&c["prefix"]), text(&c["level"]));
+        rule("command", &prefix, prefix.clone(), &level)
+    }));
+    all.push(own(NEW_RULE, &format!("  {}", say!("コマンドを追加"))));
+    Ok(all)
+}
+
+pub fn entries(
+    store: &mut Store,
+    bot: Option<&str>,
+    unfolded: bool,
+) -> malakt_core::Result<Vec<Setting>> {
     let whole = native::as_desktop(|| View::Settings { q: String::new() }.read(store))
         .map_err(|e| malakt_core::Error::Invalid(format!("{e:#}")))?;
     let ai = bot.map_or("AI".into(), |name| say!("{name} の AI", name));
@@ -127,13 +176,32 @@ pub fn entries(store: &mut Store, bot: Option<&str>) -> malakt_core::Result<Vec<
                 Some(shared) => format!("{shared}\n{name}"),
                 None => name,
             });
+            if id == LANGUAGE {
+                language(&mut found);
+            }
+            if id == AUTONOMY {
+                found.field = Some(AUTONOMY.into());
+                found.value = if unfolded { "▾" } else { "▸" }.into();
+                found.choices = Vec::new();
+            }
             all.push(found);
+            if id == AUTONOMY && unfolded {
+                all.extend(rules(store)?);
+            }
         }
     }
     Ok(all)
 }
 
+pub fn add_rule(store: &mut Store, command: &str) -> malakt_core::Result<()> {
+    let args = json!({"command": command, "level": "ask"}).to_string();
+    change(store, AUTONOMY, &args)
+}
+
 pub fn change(store: &mut Store, field: &str, value: &str) -> malakt_core::Result<()> {
+    if field == LANGUAGE {
+        return store.set_setting(settings::LANGUAGE, Some(value));
+    }
     native::as_desktop(|| native::change_settings(store, field, value.into()))
 }
 
@@ -142,18 +210,19 @@ mod tests {
     use super::*;
 
     fn named(store: &mut Store, key: &str) -> Setting {
-        let all = entries(store, None).unwrap();
+        let all = entries(store, None, false).unwrap();
         all.into_iter().find(|e| e.key == key).unwrap()
     }
 
     #[test]
     fn the_shared_settings_follow_the_names_and_order_of_the_app() {
         let mut s = Store::open_in_memory().unwrap();
-        let all = entries(&mut s, None).unwrap();
+        let all = entries(&mut s, None, false).unwrap();
         let keys: Vec<&str> = all.iter().skip(4).map(|e| e.key.as_str()).collect();
         assert_eq!(
             keys,
             [
+                LANGUAGE,
                 "TaskStatus",
                 "TaskPriority",
                 "TaskAssignee",
@@ -163,6 +232,7 @@ mod tests {
                 "DueFormat",
                 LOCAL_URL,
                 "AiAutoRun",
+                AUTONOMY,
                 "AiArrange",
                 "AiTrack",
                 AUTO_LOCK,
@@ -175,7 +245,8 @@ mod tests {
             [
                 "ターミナル版",
                 "AI",
-                "アプリと共通\nタスク",
+                "アプリと共通\n言語・Language",
+                "タスク",
                 "AI",
                 "セキュリティ",
                 "キー操作"
@@ -193,5 +264,32 @@ mod tests {
         }
         assert!(malakt_core::settings::AUTO_RUN.read(&s).unwrap());
         assert!(!s.task_prefs().unwrap().all_done_completes);
+    }
+
+    #[test]
+    fn a_rule_of_the_autonomy_is_added_and_goes_round_the_levels() {
+        let mut s = Store::open_in_memory().unwrap();
+        add_rule(&mut s, "q7xk2mvp").unwrap();
+        let key = "AiAutonomy.command.q7xk2mvp";
+        let find = |s: &mut Store| {
+            let all = entries(s, None, true).unwrap();
+            all.into_iter().find(|e| e.key == key)
+        };
+        for shown in ["毎回確認", "拒否"] {
+            let row = find(&mut s).unwrap();
+            assert_eq!(row.shown(), shown);
+            change(&mut s, AUTONOMY, row.next().unwrap()).unwrap();
+        }
+        assert_eq!(find(&mut s), None);
+    }
+
+    #[test]
+    fn the_language_chosen_here_is_the_one_of_the_app() {
+        let mut s = Store::open_in_memory().unwrap();
+        let row = named(&mut s, LANGUAGE);
+        assert_eq!(row.shown(), "日本語");
+        change(&mut s, LANGUAGE, row.next().unwrap()).unwrap();
+        let kept = s.setting(settings::LANGUAGE).unwrap();
+        assert_eq!(kept.as_deref(), Some("en"));
     }
 }

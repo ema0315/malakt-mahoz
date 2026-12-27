@@ -1,6 +1,6 @@
 use malakt_words::{mark, tell};
 
-use crate::provider::{Compat, Provider};
+use crate::provider::{Access, Compat, Provider};
 
 pub const UNSET: &str = mark!("未設定");
 
@@ -42,6 +42,14 @@ pub fn is_set(id: &str, needs: Needs, signs: Signs) -> bool {
             signs.agents.is_none_or(here)
         }
     }
+}
+
+pub fn by_access(services: &mut [Provider], found: &[String]) {
+    services.sort_by_key(|service| {
+        let access = Access::ALL.iter().position(|a| *a == service.access());
+        let place = found.iter().position(|id| id == service.as_str());
+        (access, place.unwrap_or(found.len()))
+    });
 }
 
 pub fn shelve<T, G: PartialEq + From<&'static str>>(
@@ -99,6 +107,17 @@ mod tests {
         assert_eq!(
             shelved(|_| true),
             [("a", vec![1, 3]), ("b", vec![2, 4]), ("c", vec![5])]
+        );
+    }
+
+    #[test]
+    fn services_are_listed_by_plan_agent_api_and_local_with_the_found_ones_first() {
+        let ids = ["claude", "acp-claude", "local", "acp-codex", "chatgpt"];
+        let mut services = ids.map(provider);
+        by_access(&mut services, &["acp-codex".to_owned()]);
+        assert_eq!(
+            services.map(|service| service.as_str().to_owned()),
+            ["chatgpt", "acp-codex", "acp-claude", "claude", "local"]
         );
     }
 
