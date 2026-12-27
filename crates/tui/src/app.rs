@@ -2867,6 +2867,12 @@ impl App {
                 self.note(Ok(()));
                 self.notice = Some(said);
             }
+            Ok(manage::Step::Pair) => {
+                self.note(Ok(()));
+                if let Err(error) = link::open(&self.db, home::SYNC_LINK) {
+                    self.notice = Some(error);
+                }
+            }
             Ok(manage::Step::Ran) => {
                 self.note(Ok(()));
                 if !self.app_open {
