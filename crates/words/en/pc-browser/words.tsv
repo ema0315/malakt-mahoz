@@ -274,3 +274,6 @@ p12 を追加	Add p12
 開けませんでした	Couldn't open
 このタブは閉じられました	This tab was closed
 この URL は開けません	This URL can't be opened
+このページでは、ページのツールを呼べません	Page tools cannot be called on this page
+ページのツールが失敗しました: {e}	The page tool failed: {e}
+ページのツールが終わりませんでした	The page tool did not finish

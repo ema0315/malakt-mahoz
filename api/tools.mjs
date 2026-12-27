@@ -120,6 +120,10 @@ function reader(program) {
 
   function schemaOf(type, where) {
     switch (type.kind) {
+      case "Intrinsic":
+        if (type.name === "unknown") return {};
+        fail(where, `${type.name} は JSON Schema にできません`);
+        return {};
       case "Scalar":
         return { type: scalarType(type, where), ...scalarLimits(type) };
       case "Boolean":

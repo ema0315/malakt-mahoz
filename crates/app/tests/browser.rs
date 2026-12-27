@@ -42,6 +42,7 @@ struct Fake {
     url: RefCell<String>,
     dropped: Cell<bool>,
     poll: RefCell<Option<Value>>,
+    page_tool: RefCell<Option<Value>>,
     print_title: RefCell<Option<String>>,
     hold_print_title: Cell<bool>,
     held_print_title: RefCell<Option<TitleDone>>,
@@ -131,9 +132,13 @@ impl Engine for FakeEngine {
                 serde_json::to_string(&answer.map_or("null".to_owned(), |v| v.to_string()))
                     .unwrap(),
             );
+        } else if script.contains("__malaktWebMcp.poll") {
+            let state = self.0.page_tool.borrow().clone().unwrap_or_default();
+            done(serde_json::to_string(&state.to_string()).unwrap());
         } else {
             self.0.calls.borrow_mut().push(format!("eval {script}"));
-            done("null".into());
+            let started = script.contains("__malaktWebMcp.start");
+            done(if started { r#""1""# } else { "null" }.into());
         }
         Ok(())
     }
@@ -1037,6 +1042,37 @@ fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, 
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     ui(cx, window, |_, _| {});
+}
+
+#[gpui_kit::test]
+fn the_ai_calls_a_tool_that_the_page_offers(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    world.call(
+        "browser",
+        json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
+        "とそれは書",
+    );
+    say(cx, window, &pane, "人間中で一番");
+    let opened: Value = serde_json::from_str(&world.last_result().0).unwrap();
+    let tab = opened["tab"].as_u64().expect("タブが開く");
+    *world.fake(tab).page_tool.borrow_mut() =
+        Some(json!({"done": true, "result": r#"{"added":"q7xk2mvp"}"#}));
+    world.call(
+        "call_page_tool",
+        json!({"tab": tab, "name": "q7xk2mvp", "input": {"v": "w3nd8kfa"}}),
+        "という考も",
+    );
+    say(cx, window, &pane, "名前はまだ無いどこで");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    let answered: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(answered["result"]["added"], "q7xk2mvp");
+    assert!(world
+        .fake(tab)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.contains(r#"start("q7xk2mvp", {"v":"w3nd8kfa"})"#)));
 }
 
 #[gpui_kit::test]

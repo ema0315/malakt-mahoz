@@ -14,6 +14,7 @@ const FOR_WINDOWS_AND_PANES_OF_THE_PC: &[&str] = &[
     "browser",
     "tab_groups",
     "read_browser",
+    "call_page_tool",
     "apply_layout",
     "set_appearance.overlay",
     "terminal.group",
