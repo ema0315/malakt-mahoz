@@ -706,7 +706,7 @@ private let turnLimit = 120
             ("key of a service", bare), ("automatic update", autoUpdate), ("work in the app", pulseOnce),
             ("conditions", conditions), ("forward", forward), ("columns", columns), ("glass", glass), ("quote", quote), ("tracked", tracked), ("history", history),
             ("sync", sync), ("calendars", calendars), ("faults", faults),
-            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
+            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("chats folded", chatsFolded), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
             ("mark of running alone", chatAuto), ("settings of a bot", chatSettings), ("routine", chatRoutine), ("buttons while thinking", heldButtons), ("message taken back", heldTakenBack),
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
@@ -2286,6 +2286,26 @@ private let turnLimit = 120
         await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
     }
 
+    private func chatsFolded() async throws {
+        _ = try await talking("cat")
+        let place = m.window.place
+        await tap("会話の一覧")
+        await wait("list to pull") { m.window.listing && button("chats-shade") != nil }
+        try await pull(.left, -40)
+        check(m.window.listing, "list of chats comes back after a short pull")
+        try await pull(.left, -200)
+        await wait("list folded by the pull") { !m.window.listing && button("chats-shade") == nil }
+        await tap("会話の一覧")
+        await wait("list to fold by the shade") { button("chats-shade") != nil }
+        await tap("chats-shade")
+        await wait("list folded by the shade") { !m.window.listing && button("chats-shade") == nil }
+        await tap("会話の一覧")
+        await wait("list to fold by the button") { button("chats-shade") != nil }
+        await tap("会話の一覧")
+        await wait("list folded by the button") { !m.window.listing && button("chats-shade") == nil }
+        check(m.window.place == place && !m.window.menu, "chat stays after the list")
+    }
+
     private func chatSteady() async throws {
         try await put("bot", bot, "background", "fade:#182134,#31234a,alpha=0.35 sparkle:#ffeedd,shape=star,count=18")
         let talk = try await talking("cat")
@@ -2784,6 +2804,10 @@ private let turnLimit = 120
         await tap("thread-close")
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
+        await tap("thread:\(of.at)")
+        await wait("thread to pull") { button("thread-close") != nil }
+        try await pull(.right, 200)
+        await wait("thread folded by the pull") { talk.branch == nil && button("thread-close") == nil }
     }
 
     private func threadDraft() async throws {

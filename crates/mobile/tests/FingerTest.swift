@@ -284,6 +284,14 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
+        let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.touch("会話の一覧") }]
+        for fold in folds {
+            touch("会話の一覧")
+            wait("list of chats") { thing("chats-shade").exists }
+            fold()
+            wait("list of chats folded") { !thing("chats-shade").exists && thing("message").exists }
+        }
+
         stop("bot").press(forDuration: 0.2, thenDragTo: stop("タスク"))
         wait("page of the tasks") { !thing("message").exists }
     }

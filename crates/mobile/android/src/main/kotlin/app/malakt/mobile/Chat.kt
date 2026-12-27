@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -44,6 +45,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import kotlin.math.floor
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -140,20 +143,39 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
 }
 
 @Composable
+private fun BoxScope.Swept(open: Boolean, side: Float, close: () -> Unit, content: @Composable BoxScope.(Modifier) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var slide by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(open) { if (open) slide = 0f }
+    val pulled = if (!open) Modifier else Modifier.pulls({ true }, {
+        settling?.cancel()
+        slide = side * maxOf(0f, side * it)
+    }) { far, speed ->
+        if (density.flung(side * far, side * speed)) close()
+        else settling = scope.launch { animate(slide, 0f, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> slide = value } }
+    }
+    Box(Modifier.matchParentSize().then(pulled)) { content(Modifier.graphicsLayer { translationX = slide }) }
+}
+
+@Composable
 private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
     val time = Look.span(200)
     BackHandler(open, close)
-    AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = tr("閉じる"), run = close))
-    }
-    AnimatedVisibility(
-        open, Modifier.matchParentSize(),
-        slideInHorizontally(tween(time, easing = Quint)) { -it }, slideOutHorizontally(tween(time, easing = Quint)) { -it },
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            Box(Modifier.width(minOf(u(260), maxWidth * .86f)).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background)) {
-                content()
-                Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(1.dp).background(C.border))
+    Swept(open, -1f, close) { moved ->
+        AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = tr("閉じる"), run = close))
+        }
+        AnimatedVisibility(
+            open, Modifier.matchParentSize(),
+            slideInHorizontally(tween(time, easing = Quint)) { -it }, slideOutHorizontally(tween(time, easing = Quint)) { -it },
+        ) {
+            BoxWithConstraints(moved.fillMaxSize()) {
+                Box(Modifier.width(minOf(u(260), maxWidth * .86f)).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background)) {
+                    content()
+                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(1.dp).background(C.border))
+                }
             }
         }
     }
@@ -167,31 +189,33 @@ private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONOb
     talk.branch?.let { of = it }
     val close = { talk.branch = null }
     BackHandler(open, close)
-    AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = tr("閉じる"), run = close))
-    }
-    AnimatedVisibility(
-        open, Modifier.matchParentSize(),
-        slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
-    ) {
-        val thread = m.thread(talk, of ?: return@AnimatedVisibility, window)
-        LaunchedEffect(thread, m.stamp) { thread.load() }
-        Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
-            Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
-                Snug {
-                    Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
-                        Icon("messages-square", size = rem(1))
-                        Txt(tr("スレッド"), Modifier.weight(1f), lines = 1)
-                        Orb("x", tr("閉じる"), tag = "thread-close", run = close)
+    Swept(open, 1f, close) { moved ->
+        AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = tr("閉じる"), run = close))
+        }
+        AnimatedVisibility(
+            open, Modifier.matchParentSize(),
+            slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
+        ) {
+            val thread = m.thread(talk, of ?: return@AnimatedVisibility, window)
+            LaunchedEffect(thread, m.stamp) { thread.load() }
+            Box(moved.fillMaxSize(), Alignment.CenterEnd) {
+                Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
+                    Snug {
+                        Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
+                            Icon("messages-square", size = rem(1))
+                            Txt(tr("スレッド"), Modifier.weight(1f), lines = 1)
+                            Orb("x", tr("閉じる"), tag = "thread-close", run = close)
+                        }
                     }
-                }
-                val root = thread.form?.text("root").orEmpty()
-                if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
-                    Box(Modifier.fillMaxWidth().bottomLine().padding(horizontal = s(3), vertical = s(2))) {
-                        Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root, lines = 4) }
+                    val root = thread.form?.text("root").orEmpty()
+                    if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
+                        Box(Modifier.fillMaxWidth().bottomLine().padding(horizontal = s(3), vertical = s(2))) {
+                            Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root, lines = 4) }
+                        }
                     }
+                    Conversation(m, window, thread, bot, Modifier.weight(1f))
                 }
-                Conversation(m, window, thread, bot, Modifier.weight(1f))
             }
         }
     }
