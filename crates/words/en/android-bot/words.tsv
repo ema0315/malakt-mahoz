@@ -9,10 +9,10 @@
 {name} の接続を設定してください	Set up the connection to {name}
 「{title}」を削除します。元に戻せません。	"{title}" will be deleted. This can't be undone.
 読み込めませんでした	Couldn't load
-版の履歴	Version history
-今の版	Current version
-この版に戻す	Restore this version
-今の版を表示	Show current version
+バージョン履歴	Version history
+今のバージョン	Current version
+このバージョンに戻す	Restore this version
+今のバージョンを表示	Show current version
 保存して開く	Save and open
 「{name}」のアイコン	Icon for "{name}"
 サービス: {name}	Service: {name}

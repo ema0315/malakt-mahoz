@@ -312,7 +312,10 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
         }
         let _ = malakt_update::discard(&staged);
         if let Err(error) = set_setting(SKIPPED, Some(&staged.version), cx) {
-            eprintln!("{}", say!("見送る版を保存できませんでした: {error}", error));
+            eprintln!(
+                "{}",
+                say!("見送るバージョンを保存できませんでした: {error}", error)
+            );
         }
     }
     Some(result)

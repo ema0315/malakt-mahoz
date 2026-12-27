@@ -546,7 +546,7 @@ op get_artifact(
   @doc("読むファイルのパス")
   path?: string,
 
-  @doc("読む版の番号。list_artifact_versions の n。省くと今の中身")
+  @doc("読むバージョンの番号。list_artifact_versions の n。省くと今の中身")
   revision?: int32,
 ): void;
 
@@ -618,15 +618,15 @@ op update_artifact(
 @writes
 op delete_artifact(id: string): void;
 
-@doc("アーティファクトの版の一覧を、新しい順に返す。アーティファクトは保存のたびに版が 1 つ積まれ、過去の版は消えず、書き換わらない。組み合わせのアーティファクトの ID を渡すと、部品の版も並ぶ。版ごとに、アーティファクトの id、その版の題名 title、番号 n、保存した時刻 at、保存した人 by、本文で足した行の数 added と消した行の数 removed、最新の版かどうか latest を返す。過去の版を戻した版には、戻した版の番号 restored が付く。版の中身は get_artifact に revision を渡して読む。")
+@doc("アーティファクトのバージョンの一覧を、新しい順に返す。アーティファクトは保存のたびにバージョンが 1 つ積まれ、過去のバージョンは消えず、書き換わらない。組み合わせのアーティファクトの ID を渡すと、部品のバージョンも並ぶ。バージョンごとに、アーティファクトの id、そのバージョンの題名 title、番号 n、保存した時刻 at、保存した人 by、本文で足した行の数 added と消した行の数 removed、最新のバージョンかどうか latest を返す。過去のバージョンを戻したバージョンには、戻したバージョンの番号 restored が付く。バージョンの中身は get_artifact に revision を渡して読む。")
 op list_artifact_versions(id: string): void;
 
-@doc("アーティファクトを過去の版の中身に戻す。題名・中身・ファイルがその版と同じになり、新しい版として積まれる。それまでの版は残る。開いているページは読み直される。")
+@doc("アーティファクトを過去のバージョンの中身に戻す。題名・中身・ファイルがそのバージョンと同じになり、新しいバージョンとして積まれる。それまでのバージョンは残る。開いているページは読み直される。")
 @writes
 op restore_artifact_version(
   id: string,
 
-  @doc("戻す版の番号。list_artifact_versions の n")
+  @doc("戻すバージョンの番号。list_artifact_versions の n")
   revision: int32,
 ): void;
 

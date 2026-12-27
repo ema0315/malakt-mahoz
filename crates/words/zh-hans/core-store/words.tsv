@@ -47,8 +47,8 @@
 期限の通知の設定の、タスク {id} がありません	找不到截止日期通知设置对应的任务 {id}
 アーティファクト「{title}」のタスクがありません	找不到 Artifact“{title}”的任务
 アーティファクトのファイル {path} のアーティファクトがありません	找不到 Artifact 文件 {path} 对应的 Artifact
-アーティファクトの版「{title}」のアーティファクトがありません	找不到 Artifact 版本“{title}”对应的 Artifact
-アーティファクト「{title}」の版 {n} の中身がありません	Artifact“{title}”缺少第 {n} 版的内容
+アーティファクトのバージョン「{title}」のアーティファクトがありません	找不到 Artifact 版本“{title}”对应的 Artifact
+アーティファクト「{title}」のバージョン {n} の中身がありません	Artifact“{title}”缺少第 {n} 版的内容
 作業の記録の、タスク {id} がありません	找不到工作记录对应的任务 {id}
 定時タスクの添付「{name}」の、定時タスクがありません	找不到定时任务附件“{name}”对应的定时任务
 Malakt Mahoz のエクスポートではありません	这不是 Malakt Mahoz 的导出文件

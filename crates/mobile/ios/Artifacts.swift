@@ -295,7 +295,7 @@ struct ArtifactPage: View {
             Spacer(minLength: 0)
             Btn(icon: "pencil", fill: .ghost, size: .s, tip: tr("編集"), tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
             TrafficButton(m: m, traffic: m.traffic(id))
-            Btn(icon: "history", fill: .ghost, size: .s, tip: tr("版の履歴"), enabled: !page.choices("version").isEmpty, place: versions)
+            Btn(icon: "history", fill: .ghost, size: .s, tip: tr("バージョン履歴"), enabled: !page.choices("version").isEmpty, place: versions)
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: tr("ダウンロード", of: "action")) { m.downloadArtifact(id) }
             Btn(icon: "code-xml", fill: .ghost, size: .s, tip: tr("HTML で保存"), tag: "snapshot-artifact", enabled: page.shown != nil) { snapshot() }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
@@ -326,8 +326,8 @@ struct ArtifactPage: View {
     private var old: some View {
         HStack(spacing: s(1)) {
             Quiet(page.name("version"), lines: 1).wide()
-            Btn(tr("この版に戻す"), "rotate-ccw", fill: .ghost, size: .s, tag: "restore-version") { restore() }
-            RemoveX(tr("今の版を表示")) { choose("") }
+            Btn(tr("このバージョンに戻す"), "rotate-ccw", fill: .ghost, size: .s, tag: "restore-version") { restore() }
+            RemoveX(tr("今のバージョンを表示")) { choose("") }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .bottomLine()
@@ -357,7 +357,7 @@ struct ArtifactPage: View {
 
     private func versions(_ at: CGRect) {
         m.layers.menu(at, page.choices("version").map { row in
-            Choice(row.selfID.isEmpty ? tr("今の版") : row.text("name"), "", row.selfID == page.values["version"]) { choose(row.selfID) }
+            Choice(row.selfID.isEmpty ? tr("今のバージョン") : row.text("name"), "", row.selfID == page.values["version"]) { choose(row.selfID) }
         })
     }
 

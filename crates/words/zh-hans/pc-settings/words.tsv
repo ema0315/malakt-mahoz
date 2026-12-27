@@ -230,7 +230,7 @@ Tailscale で接続	通过 Tailscale 连接
 取ってきた v{version} を消せませんでした（{dir}）: {e}	无法删除已下载的 v{version}（{dir}）：{e}
 取ってきた v{version} を消せませんでした（{dir}）: {error}	无法删除已下载的 v{version}（{dir}）：{error}
 アプリが動いている印を付け直せませんでした: {error}	无法恢复应用运行标记：{error}
-見送る版を保存できませんでした: {error}	无法保存跳过的版本：{error}
+見送るバージョンを保存できませんでした: {error}	无法保存跳过的版本：{error}
 {text}（保存できませんでした: {error}）	{text}（无法保存：{error}）
 更新の失敗の控えを消せませんでした: {error}	无法清除更新失败记录：{error}
 言語	语言

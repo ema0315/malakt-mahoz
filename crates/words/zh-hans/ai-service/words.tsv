@@ -15,7 +15,7 @@
 {name} の会話を始められませんでした。	无法开始 {name} 的会话。
 {name} のサインインを使えませんでした。	无法使用 {name} 的登录。
 不明@version	未知
-{name} の ACP の版 {version} には対応していません	不支持 {name} 的 ACP 版本 {version}
+{name} の ACP のバージョン {version} には対応していません	不支持 {name} 的 ACP 版本 {version}
 {name} を始められませんでした。	无法启动 {name}。
 {name} が理由を知らせずに返事を途中でやめました。もう一度送ってください	{name} 未说明原因就中途停止了回复。请重新发送
 {name} は{what}を許可されなかったため、返事を途中でやめました	{name} 因未获准{what}，中途停止了回复

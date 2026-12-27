@@ -389,7 +389,7 @@
           },
           "after": {
             "type": "integer",
-            "description": "持っている状態の版。渡すと、これより新しい状態だけを返す"
+            "description": "持っている状態のバージョン。渡すと、これより新しい状態だけを返す"
           }
         },
         "required": [
@@ -402,7 +402,7 @@
         "properties": {
           "version": {
             "type": "integer",
-            "description": "変わるたびに増える版"
+            "description": "変わるたびに増えるバージョン"
           },
           "chat": {
             "type": "string"
