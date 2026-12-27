@@ -485,6 +485,10 @@ impl AiSettings {
         !self.key_input.read(cx).value().is_empty()
     }
 
+    pub(crate) fn editing_catch(&self) -> bool {
+        self.catch_open.is_some()
+    }
+
     pub(crate) fn window(&self) -> AnyWindowHandle {
         self.window
     }

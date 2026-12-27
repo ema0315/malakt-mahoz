@@ -1,3 +1,6 @@
+use crate::ai_settings::AiRow;
+use crate::render::SettingKey;
+use malakt_core::prefs::Arrange;
 use malakt_words::{mark, say, tell};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -841,6 +844,10 @@ pub struct MainView {
     pub motion_frame: bool,
     pub motion_frame_asked: bool,
     pub sub_seen: Option<SubModal>,
+    pub(crate) settings_list: Option<SettingKey>,
+    pub(crate) list_opened: Option<crate::motion::Shown>,
+    pub(crate) list_closing: Option<(crate::motion::Shown, SettingKey)>,
+    pub(crate) list_seen: Option<SettingKey>,
     pub motion_now: std::time::Instant,
     pub panel_closing: Option<(std::time::Instant, Detail)>,
     pub modal_seen: Option<(Modal, Option<crate::panes::PaneOverlay>)>,
@@ -1583,6 +1590,10 @@ impl MainView {
             panel_closing: None,
             sub_closing: None,
             sub_seen: None,
+            settings_list: None,
+            list_opened: None,
+            list_closing: None,
+            list_seen: None,
             motion_now: std::time::Instant::now(),
             parts: Default::default(),
             ai_outside: None,
@@ -3920,6 +3931,7 @@ impl MainView {
     pub fn edit_bot(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
         self.show_appearance_section(CustomizeSection::AiBots, window, cx);
+        self.reveal_list(SettingKey::Ai(AiRow::Bots));
         self.ai_settings
             .update(cx, |s, cx| s.open_bot(id, window, cx));
     }
@@ -4074,6 +4086,7 @@ impl MainView {
         self.sync_color_pickers(window, cx);
         self.focus.focus(window, cx);
         self.sub_modal = None;
+        self.settings_list = None;
         self.fonts = crate::theme::fonts(cx);
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
         self.preset_naming = None;
@@ -4604,6 +4617,7 @@ impl MainView {
         self.open_appearance(window, cx);
         self.person_naming = None;
         self.show_appearance_section(CustomizeSection::People, window, cx);
+        self.reveal_list(SettingKey::People);
     }
 
     fn load_sidebar_width(&mut self, cx: &App) {
@@ -5722,9 +5736,16 @@ impl MainView {
         cx.notify();
     }
 
+    fn reveal_list(&mut self, key: SettingKey) {
+        if self.settings_arrange == Arrange::Rows {
+            self.settings_list = Some(key);
+        }
+    }
+
     pub fn open_workspace_skills(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
         self.show_appearance_section(CustomizeSection::AiSkills, window, cx);
+        self.reveal_list(SettingKey::Ai(AiRow::Skills));
         let id = id.to_owned();
         self.ai_settings
             .update(cx, |s, cx| s.show_skills(Some(id), cx));
@@ -5738,6 +5759,7 @@ impl MainView {
     ) {
         self.open_appearance(window, cx);
         self.show_appearance_section(CustomizeSection::AiRoutines, window, cx);
+        self.reveal_list(SettingKey::Ai(AiRow::Routines));
         let id = id.to_owned();
         self.ai_settings
             .update(cx, |s, cx| s.show_routines(Some(id), cx));
@@ -5761,6 +5783,7 @@ impl MainView {
     ) {
         self.open_appearance(window, cx);
         self.show_appearance_section(CustomizeSection::AiSchedules, window, cx);
+        self.reveal_list(SettingKey::Ai(AiRow::Schedules));
         let id = id.to_owned();
         self.ai_settings
             .update(cx, |s, cx| s.show_schedules(Some(id), cx));
@@ -6606,7 +6629,11 @@ impl MainView {
         if self.refuse_dismiss(cx) {
             return;
         }
+        let listed = self.settings_list.is_some();
         self.dismiss_dialog(window, cx);
+        if listed && self.settings_list.is_none() {
+            self.focus.focus(window, cx);
+        }
         let leave = |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if view.panel.is_none() {
                 view.leave_task_inputs(window, cx);
@@ -6620,6 +6647,7 @@ impl MainView {
 
     fn holds_typed(&self, cx: &App) -> bool {
         match self.sub_modal {
+            None if self.settings_list.is_some() => false,
             Some(SubModal::AddAccount) => self.caldav_settings.read(cx).has_typed(cx),
             Some(SubModal::FetchPlugin) => self.typed_plugin_url(cx),
             Some(_) => false,
@@ -6744,6 +6772,21 @@ impl MainView {
             self.focus.focus(window, cx);
             return;
         }
+        if self.modal == Modal::Appearance && self.settings_list.is_some() {
+            if self.dismiss_dialog_pick(window, cx) {
+                return;
+            }
+            self.ai_settings.update(cx, |s, cx| s.save_open(window, cx));
+            self.person_naming = None;
+            self.key_naming = None;
+            self.key_limit_editing = None;
+            self.close_access_entry();
+            self.issued_access_key = None;
+            self.settings_list = None;
+            self.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         self.person_naming = None;
         self.preset_naming = None;
         self.key_naming = None;
@@ -6801,6 +6844,8 @@ impl MainView {
             || self.key_limit_editing.take().is_some()
             || self.close_access_entry()
         {
+        } else if self.modal == Modal::Appearance && self.settings_list.take().is_some() {
+            self.issued_access_key = None;
         } else if self.modal == Modal::ArtifactEdit {
             self.close_artifact_edit(cx);
         } else if self.modal != Modal::None {

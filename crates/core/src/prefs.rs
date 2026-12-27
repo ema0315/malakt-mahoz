@@ -26,16 +26,23 @@ pub enum Arrange {
     Columns,
     Stacked,
     Fold,
+    Rows,
 }
 
 impl Arrange {
-    pub const ALL: [Arrange; 3] = [Arrange::Columns, Arrange::Stacked, Arrange::Fold];
+    pub const ALL: [Arrange; 4] = [
+        Arrange::Columns,
+        Arrange::Stacked,
+        Arrange::Fold,
+        Arrange::Rows,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
             Arrange::Columns => "columns",
             Arrange::Stacked => "stacked",
             Arrange::Fold => "fold",
+            Arrange::Rows => "rows",
         }
     }
 

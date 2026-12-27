@@ -593,6 +593,43 @@ impl SettingKey {
         )
     }
 
+    fn listed(self) -> bool {
+        use crate::ai_settings::AiRow as Ai;
+        matches!(
+            self,
+            SettingKey::Ai(
+                Ai::Bots
+                    | Ai::Skills
+                    | Ai::Routines
+                    | Ai::Schedules
+                    | Ai::CatchRules
+                    | Ai::CatchRecent
+                    | Ai::WatchInstruction
+            ) | SettingKey::People
+                | SettingKey::McpKeys
+                | SettingKey::Plugins
+        )
+    }
+
+    fn list_title(self) -> &'static str {
+        match self {
+            SettingKey::Ai(row) => row.name(),
+            SettingKey::People => say!("担当者"),
+            SettingKey::McpKeys => say!("アクセスキー"),
+            _ => say!("プラグイン"),
+        }
+    }
+
+    fn list_id(self) -> (&'static str, usize) {
+        let ix = match self {
+            SettingKey::Ai(row) => row as usize,
+            SettingKey::People => crate::ai_settings::AiRow::ALL.len(),
+            SettingKey::McpKeys => crate::ai_settings::AiRow::ALL.len() + 1,
+            _ => crate::ai_settings::AiRow::ALL.len() + 2,
+        };
+        ("settings-list", ix)
+    }
+
     fn nested(self) -> bool {
         matches!(
             self,
@@ -8090,10 +8127,10 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
-        let backdrop = if id == "dialog" {
-            "dialog-backdrop"
-        } else {
-            "dialog-under-backdrop"
+        let backdrop = match id {
+            "dialog" => "dialog-backdrop",
+            "dialog-list" => "dialog-list-backdrop",
+            _ => "dialog-under-backdrop",
         };
         let t = self.dialog_t.get();
         let shake = self
@@ -8586,8 +8623,13 @@ impl MainView {
             .iter()
             .filter(|item| item.section == section)
             .partition(|item| folding && item.key.folds());
+        let listing = laid.arrange == Arrange::Rows && laid.query.is_empty();
         let line = |this: &Self, item: &Setting, first: bool, cx: &mut Context<Self>| {
-            let line = this.setting_row(item, first, cx);
+            let line = if listing && item.key.listed() {
+                this.list_line(item.key, first, cx)
+            } else {
+                this.setting_row(item, first, cx)
+            };
             if item.key.nested() {
                 div().pl_6().child(line).into_any_element()
             } else {
@@ -8652,7 +8694,13 @@ impl MainView {
             .filter(|s| s.page() == section.page())
             .count()
             == 1;
-        let label = !(single && section.label() == section.page().label());
+        let named_row = listing && {
+            let mut own = laid.items.iter().filter(|item| item.section == section);
+            own.next()
+                .is_some_and(|item| item.key.listed() && item.key.list_title() == section.label())
+                && own.next().is_none()
+        };
+        let label = !(named_row || single && section.label() == section.page().label());
         let heading = label.then(|| {
             row()
                 .px_1()
@@ -8680,6 +8728,129 @@ impl MainView {
                 .into_any_element();
         }
         block.children(heading).child(card).into_any_element()
+    }
+
+    fn list_count(&self, key: SettingKey, cx: &App) -> Option<usize> {
+        use crate::ai_settings::AiRow as Ai;
+        let store = &self.db.read(cx).store;
+        match key {
+            SettingKey::Ai(Ai::Bots) => store.ai_bots().ok().map(|list| list.len()),
+            SettingKey::Ai(Ai::Skills) => store.ai_skills(None).ok().map(|list| list.len()),
+            SettingKey::Ai(Ai::Routines) => store.routines(None).ok().map(|list| list.len()),
+            SettingKey::Ai(Ai::Schedules) => store.schedules(None).ok().map(|list| list.len()),
+            SettingKey::Ai(Ai::CatchRules) => store.catch_rules().ok().map(|list| list.len()),
+            SettingKey::Ai(Ai::CatchRecent) => Some(crate::catch::shared(cx).read(cx).recent.len()),
+            SettingKey::People => Some(self.people.len()),
+            SettingKey::McpKeys => Some(self.access_keys(cx).len()),
+            SettingKey::Plugins => Some(crate::plugins::get(cx).found.plugins.len()),
+            _ => None,
+        }
+    }
+
+    fn list_line(&self, key: SettingKey, first: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let count = self.list_count(key, cx);
+        row()
+            .id(key.list_id())
+            .min_h(px(56.))
+            .gap_2()
+            .cursor_pointer()
+            .text_sm()
+            .when(!first, |d| {
+                d.border_t_1().border_color(theme.border.opacity(0.6))
+            })
+            .lit(theme.muted, cx)
+            .child(div().flex_1().min_w_0().truncate().child(key.list_title()))
+            .children(count.map(|n| {
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child(say!("{n} 件", n))
+            }))
+            .child(
+                app_icon("chevron-right")
+                    .small()
+                    .text_color(theme.muted_foreground),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus.focus(window, cx);
+                this.settings_list = Some(key);
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
+    fn list_dialog(&mut self, key: SettingKey, cx: &mut Context<Self>) -> Div {
+        use crate::ai_settings::AiRow as Ai;
+        let theme = cx.theme().clone();
+        let key = match key {
+            SettingKey::Ai(Ai::CatchRecent) if self.ai_settings.read(cx).editing_catch() => {
+                SettingKey::Ai(Ai::CatchRules)
+            }
+            key => key,
+        };
+        let narrow = self.viewport_width < NARROW;
+        let content = match key {
+            SettingKey::Ai(row_kind) => self
+                .ai_settings
+                .update(cx, |settings, cx| settings.control(row_kind, narrow, cx)),
+            SettingKey::People => self.people_editor(cx).into_any_element(),
+            SettingKey::McpKeys => self.access_keys_editor(cx),
+            _ => self.plugins_editor(cx).into_any_element(),
+        };
+        let note = match key {
+            SettingKey::Ai(row_kind) => row_kind.note(),
+            _ => None,
+        };
+        let body = col()
+            .gap_2()
+            .min_h_0()
+            .children(note.map(|note| {
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(note)
+            }))
+            .child(
+                div()
+                    .id("settings-list-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(content),
+            );
+        self.dialog_as("dialog-list", px(640.), key.list_title(), body, cx)
+    }
+
+    fn list_motion(&self, over: Div, fade: f32) -> AnyElement {
+        if self.settings_list.is_none() {
+            over.opacity(fade)
+                .child(
+                    div()
+                        .id("settings-list-closing")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .test_support(),
+                )
+                .into_any_element()
+        } else if fade < 1. {
+            over.opacity(fade).into_any_element()
+        } else {
+            over.into_any_element()
+        }
+    }
+
+    fn list_shown(&self) -> Option<(SettingKey, f32)> {
+        if let Some(key) = self.settings_list {
+            let fade = self
+                .list_opened
+                .map_or(1., |c| ease_out_quint()(c.progress(SUB_OPEN)));
+            return Some((key, fade));
+        }
+        let (clock, key) = self.list_closing?;
+        let progress = clock.progress(DIALOG_CLOSE);
+        (progress < 1.).then(|| (key, 1. - ease_out_quint()(progress)))
     }
 
     fn render_appearance(&mut self, cx: &mut Context<Self>) -> Div {
@@ -8747,6 +8918,10 @@ impl MainView {
             .child(nav)
             .child(content)
             .children(preview);
+        let list = self.list_shown().map(|(key, fade)| {
+            let over = self.list_dialog(key, cx);
+            self.list_motion(over, fade)
+        });
         let sized = |id: &'static str, body: Div, cx: &mut Context<Self>| {
             self.dialog_sized(
                 id,
@@ -8757,9 +8932,16 @@ impl MainView {
                 cx,
             )
         };
+        let under = |body: Div, list: Option<AnyElement>, cx: &mut Context<Self>| {
+            let settings = sized("dialog-under", body, cx);
+            div().absolute().inset_0().child(settings).children(list)
+        };
         let (title, width, over) = match self.sub_shown().map(|(sub, _)| sub) {
             None | Some(SubModal::Skills | SubModal::Routines | SubModal::Schedules) => {
-                return sized("dialog", body, cx);
+                return match list {
+                    Some(list) => under(body, Some(list), cx),
+                    None => sized("dialog", body, cx),
+                };
             }
             Some(SubModal::AppIcon) => (say!("アイコン"), px(520.), self.app_icon_picker(cx)),
             Some(SubModal::Font) => (say!("フォント"), px(440.), self.font_picker(false, cx)),
@@ -8795,11 +8977,7 @@ impl MainView {
                 let (title, inner) = self.plugin_settings_dialog(cx);
                 let over = self.dialog_as("dialog", px(440.), title, inner, cx);
                 let over = self.sub_motion(over);
-                return div()
-                    .absolute()
-                    .inset_0()
-                    .child(sized("dialog-under", body, cx))
-                    .child(over);
+                return under(body, list, cx).child(over);
             }
             Some(sub @ (SubModal::FetchPlugin | SubModal::KeepPlugin)) => {
                 let (title, inner) = match sub {
@@ -8808,21 +8986,13 @@ impl MainView {
                 };
                 let over = self.dialog_as("dialog", px(480.), title, inner, cx);
                 let over = self.sub_motion(over);
-                return div()
-                    .absolute()
-                    .inset_0()
-                    .child(sized("dialog-under", body, cx))
-                    .child(over);
+                return under(body, list, cx).child(over);
             }
             Some(SubModal::EnablePlugin) => {
                 let (title, approval) = self.plugin_approval(cx);
                 let over = self.dialog_as("dialog", px(440.), title, approval, cx);
                 let over = self.sub_motion(over);
-                return div()
-                    .absolute()
-                    .inset_0()
-                    .child(sized("dialog-under", body, cx))
-                    .child(over);
+                return under(body, list, cx).child(over);
             }
             Some(SubModal::ClearBrowser) => {
                 let body = col()
@@ -8897,11 +9067,7 @@ impl MainView {
         };
         let over = self.dialog_as("dialog", width, title, over, cx);
         let over = self.sub_motion(over);
-        div()
-            .absolute()
-            .inset_0()
-            .child(sized("dialog-under", body, cx))
-            .child(over)
+        under(body, list, cx).child(over)
     }
 
     fn appearance_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -9946,6 +10112,7 @@ impl MainView {
                                 Arrange::Columns => say!("2段組"),
                                 Arrange::Stacked => say!("1段"),
                                 Arrange::Fold => say!("詳細を畳む"),
+                                Arrange::Rows => say!("一覧を1行"),
                             },
                             self.settings_arrange == arrange,
                             cx,
@@ -11454,6 +11621,8 @@ impl MainView {
             self.modal_closing.as_mut().map(|(c, ..)| c),
             self.sub_opened.as_mut(),
             self.sub_closing.as_mut().map(|(c, _)| c),
+            self.list_opened.as_mut(),
+            self.list_closing.as_mut().map(|(c, _)| c),
             self.dialog_refused.as_mut(),
         ]
         .into_iter()
@@ -11487,6 +11656,26 @@ impl MainView {
             _ => {}
         }
         self.sub_seen = self.sub_modal;
+        if self.modal != Modal::Appearance {
+            self.settings_list = None;
+            self.list_seen = None;
+            self.list_opened = None;
+            self.list_closing = None;
+        }
+        match (self.list_seen.take(), self.settings_list) {
+            (Some(last), None) => {
+                self.list_opened = None;
+                self.list_closing = Some((Shown::start(now), last));
+            }
+            (last, Some(key)) => {
+                self.list_closing = None;
+                if last != Some(key) {
+                    self.list_opened = Some(Shown::start(now));
+                }
+            }
+            _ => {}
+        }
+        self.list_seen = self.settings_list;
         if self.modal == Modal::None {
             self.sub_opened = None;
             self.sub_closing = None;
@@ -11504,6 +11693,8 @@ impl MainView {
             self.modal_closing = None;
             self.sub_opened = None;
             self.sub_closing = None;
+            self.list_opened = None;
+            self.list_closing = None;
             return;
         }
         if self.sub_opened.is_some_and(|c| c.progress(SUB_OPEN) >= 1.) {
@@ -11514,6 +11705,15 @@ impl MainView {
             .is_some_and(|(c, _)| c.progress(DIALOG_CLOSE) >= 1.)
         {
             self.sub_closing = None;
+        }
+        if self.list_opened.is_some_and(|c| c.progress(SUB_OPEN) >= 1.) {
+            self.list_opened = None;
+        }
+        if self
+            .list_closing
+            .is_some_and(|(c, _)| c.progress(DIALOG_CLOSE) >= 1.)
+        {
+            self.list_closing = None;
         }
         if let Some(clock) = self.modal_opened {
             let progress = clock.progress(DIALOG_OPEN);
@@ -11540,6 +11740,8 @@ impl MainView {
             || self.modal_closing.is_some()
             || self.sub_opened.is_some()
             || self.sub_closing.is_some()
+            || self.list_opened.is_some()
+            || self.list_closing.is_some()
             || self.dialog_refused.is_some()
     }
 

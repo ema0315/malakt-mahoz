@@ -259,3 +259,5 @@ URL から追加	Add from URL
 段組	Columns
 settings_layout は columns / stacked / fold のどれかです: {code}	settings_layout must be columns, stacked or fold: {code}
 詳細を畳む	Fold details
+一覧を1行	One-line lists
+{n} 件	{n} {n|item|items}

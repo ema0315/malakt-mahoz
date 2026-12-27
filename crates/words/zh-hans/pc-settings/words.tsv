@@ -259,3 +259,5 @@ URL から追加	从 URL 添加
 段組	分栏
 settings_layout は columns / stacked / fold のどれかです: {code}	settings_layout 只能是 columns / stacked / fold：{code}
 詳細を畳む	折叠详细项
+一覧を1行	列表单行
+{n} 件	{n} 项
