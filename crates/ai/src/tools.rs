@@ -4520,17 +4520,35 @@ fn speaks(line: &str) -> bool {
     VOICE.iter().any(|words| line.contains(words))
 }
 
+pub fn talk_lines(system: &str, given: &[&str]) -> String {
+    let kept = system
+        .find("\n\nあなたは「")
+        .or_else(|| system.find(SKILLS_HEAD))
+        .unwrap_or(system.len());
+    let (head, rest) = system.split_at(kept);
+    let head = head.split("\nTool use\n").next().unwrap_or_default();
+    let used = |line: &&str| uses_only(line, given);
+    let lines: Vec<&str> = head.lines().filter(used).collect();
+    let rest = match rest.starts_with(SKILLS_HEAD) {
+        true => format!("\n\n{rest}"),
+        false => rest.to_owned(),
+    };
+    format!("{}{rest}", lines.join("\n").trim_end())
+}
+
+fn uses_only(line: &str, given: &[&str]) -> bool {
+    let mut named = line
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|word| api::tools().iter().any(|tool| tool.name == *word))
+        .peekable();
+    named.peek().is_none() || named.any(|name| given.contains(&name))
+}
+
 pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
     let head = head.split("\n\nあなたは「").next().unwrap_or_default();
-    let used = |line: &&str| {
-        let mut named = line
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter(|word| api::tools().iter().any(|tool| tool.name == *word))
-            .peekable();
-        named.peek().is_none() || named.any(|name| given.contains(&name))
-    };
+    let used = |line: &&str| uses_only(line, given);
     let lines: Vec<&str> = head.lines().filter(|l| !speaks(l)).filter(used).collect();
     format!("{}\n\n{skills}", lines.join("\n").trim())
         .trim()

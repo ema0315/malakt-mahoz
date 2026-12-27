@@ -89,9 +89,19 @@ impl Talk {
             }
             fits
         };
+        let light = toolbox::talking(ask.tools, tools.all());
+        let system = light.as_ref().map(|light| {
+            let given: Vec<&str> = light.iter().map(|tool| tool.name.as_ref()).collect();
+            tools::talk_lines(ask.system, &given)
+        });
+        let talking = Ask {
+            system: system.as_deref().unwrap_or(ask.system),
+            tools: light.as_deref().unwrap_or(ask.tools),
+            ..*ask
+        };
         let mut choices = Choices::default();
         loop {
-            let calls = match self.round(ask, line, &tell) {
+            let calls = match self.round(&talking, line, &tell) {
                 Ok(answer) => answer.calls,
                 Err(Halt::Failed(why)) if line.awaits() => {
                     tell(Step::Failed(why));

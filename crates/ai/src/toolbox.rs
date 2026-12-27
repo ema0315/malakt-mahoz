@@ -31,6 +31,21 @@ pub const CORE: [&str; 12] = [
     "read_context_pool",
 ];
 
+const LIGHT: [&str; 12] = [
+    DELEGATE,
+    "list_workspaces",
+    "list_tasks",
+    "get_task",
+    "create_task",
+    "update_task",
+    "add_comment",
+    "remember_for_bot",
+    "react_to_message",
+    "ask_choice",
+    "read_context_pool",
+    "compact_context",
+];
+
 const LINE_CHARS: usize = 60;
 
 pub fn gist(description: &str) -> String {
@@ -99,6 +114,25 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     let mut sent = with_the_rest(sent, &rest);
     sent.push(delegate());
     sent
+}
+
+pub fn is_talking(tools: &[ToolDef]) -> bool {
+    tools.iter().any(|t| t.name == DELEGATE) && !tools.iter().any(|t| t.name == READ_TOOLS)
+}
+
+pub fn talking(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
+    if !sent.iter().any(|t| t.name == DELEGATE) {
+        return None;
+    }
+    let light = |t: &ToolDef| LIGHT.contains(&t.name.as_ref());
+    let mut talking: Vec<ToolDef> = sent.iter().filter(|t| light(t)).cloned().collect();
+    let known = |name: &str| sent.iter().any(|t| t.name == name);
+    let more: Vec<ToolDef> = all
+        .into_iter()
+        .filter(|t| light(t) && !known(&t.name))
+        .collect();
+    talking.extend(more);
+    Some(talking)
 }
 
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
@@ -177,7 +211,7 @@ fn undescribe(schema: &mut Value) {
 fn delegate() -> ToolDef {
     ToolDef {
         name: DELEGATE.into(),
-        description: "For a job that needs tool calls in 3 or more rounds (reading many items, reports, multi-step changes), hand it to your own tool worker instead of calling the tools yourself; for 1-2 light calls, call them directly. This is not another bot. The worker gets the user's latest message verbatim but not this chat or your persona. Returns terse facts: answer the user from them in your own voice. If it replies `question:`, answer it or ask the user, then delegate again.".into(),
+        description: "For a job that needs tool calls in 3 or more rounds (reading many items, reports, multi-step changes), hand it to your own tool worker instead of calling the tools yourself; for 1-2 calls of your own tools, call them directly. Also use it for anything your own tools do not cover: the worker has every tool of the app (screen, settings, artifacts, terminal, shell, browser, GitHub, Slack, schedules, skills, other bots). This is not another bot. The worker gets the user's latest message verbatim but not this chat or your persona. Returns terse facts: answer the user from them in your own voice. If it replies `question:`, answer it or ask the user, then delegate again.".into(),
         schema: json!({
             "type": "object",
             "properties": {
@@ -318,6 +352,27 @@ mod tests {
             assert_eq!(full["description"], tool.description.as_ref());
             assert_eq!(full["input_schema"], tool.schema);
         }
+    }
+
+    #[test]
+    fn the_talking_bot_holds_light_tools_and_no_list_of_the_rest() {
+        let mut every = all();
+        every.push(tool("remember_for_bot", "名前はまだ無い。"));
+        let sent = offered(every.clone());
+        assert!(!is_talking(&sent));
+        let talk = talking(&sent, every).unwrap();
+        let names: Vec<&str> = talk.iter().map(|t| t.name.as_ref()).collect();
+        assert_eq!(
+            names,
+            [
+                "list_tasks",
+                "react_to_message",
+                DELEGATE,
+                "remember_for_bot"
+            ]
+        );
+        assert!(is_talking(&talk));
+        assert_eq!(talking(&all(), all()), None);
     }
 
     #[test]
