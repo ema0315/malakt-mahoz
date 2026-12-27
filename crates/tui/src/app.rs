@@ -36,6 +36,7 @@ use crate::editor::Editor;
 use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
 use crate::history::History;
+use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
 use crate::shared::{self, Setting, AUTONOMY, AUTO_LOCK, DOTS, NEW_RULE, PANE_KEYS};
@@ -253,6 +254,7 @@ pub struct App {
     sent: HashMap<u64, (String, String)>,
     choosing: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
+    pub meters: Meters,
     found: Option<Found>,
     talked: Option<String>,
     pub docked: bool,
@@ -317,6 +319,7 @@ impl App {
             sent: HashMap::new(),
             choosing: HashSet::new(),
             keyed: None,
+            meters: Meters::default(),
             found: None,
             talked: None,
             docked: false,
@@ -1036,6 +1039,9 @@ impl App {
                 }
             }
             _ => {
+                if self.meters.told(told, Instant::now()) {
+                    return;
+                }
                 let id = told["id"].as_u64();
                 if id.is_some_and(|id| self.choosing.remove(&id)) {
                     self.notice = told["error"].as_str().map(str::to_owned);
@@ -1084,6 +1090,37 @@ impl App {
         if let Some(chat) = ended.filter(|c| !c.busy()) {
             let told = chat.end_job(&mut self.store);
             self.note(told);
+        }
+    }
+
+    fn watch_usage(&mut self, now: Instant) {
+        if self.locked {
+            return;
+        }
+        let shown = self.layout.visible().into_iter().map(|(id, _)| id);
+        let shown = shown
+            .chain([DOCK])
+            .filter_map(|id| match self.panes.get(&id) {
+                Some(Pane::Bot { chat, .. }) => Some(chat.clone()),
+                _ => None,
+            });
+        for key in shown.collect::<Vec<_>>() {
+            let Some(chat) = self.chats.get(&key) else {
+                continue;
+            };
+            let seat = Seat::of_chat(&self.store, &chat.bot, &chat.saved);
+            let saved = chat.id().to_owned();
+            if !self.meters.wants(&saved, &seat, chat.busy(), now) {
+                continue;
+            }
+            if self.app_open {
+                let ask = meter::ask(&saved, &chat.bot);
+                let id = self.ask_app(ask);
+                self.meters.asked(id, &saved);
+            } else {
+                let label = meter::recorded(&self.store, &self.db, &seat);
+                self.meters.keep(&saved, label);
+            }
         }
     }
 
@@ -2474,6 +2511,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
         app.end_exited_shells();
         app.keep_open(malakt_core::now_ms() / 1000);
         app.settle_dock();
+        app.watch_usage(Instant::now());
         if let Some(on) = &mut guest {
             if on.screen.draw(|frame| draw::all(app, frame)).is_err() {
                 guest = None;

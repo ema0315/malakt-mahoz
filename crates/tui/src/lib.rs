@@ -10,6 +10,7 @@ pub mod errand;
 mod head;
 mod history;
 mod link;
+mod meter;
 mod model;
 mod seat;
 mod shared;
