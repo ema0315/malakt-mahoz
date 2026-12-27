@@ -8,6 +8,7 @@ mod dots;
 mod draw;
 mod editor;
 pub mod errand;
+mod filter;
 mod head;
 mod history;
 mod link;
