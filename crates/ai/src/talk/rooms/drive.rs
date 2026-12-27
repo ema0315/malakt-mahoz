@@ -3,9 +3,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use malakt_core::{chats, now_ms, reactions};
 use serde_json::{json, Value};
@@ -16,7 +16,10 @@ use crate::api::ToolDef;
 use crate::local::Lack;
 use crate::provider::{Effort, Endpoint};
 use crate::route::{Route, PROMPT};
-use crate::talk::{Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools, REACT};
+use crate::talk::{
+    ended_report, Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools, HEARD_GRACE, REACT,
+    STILL_RUNNING,
+};
 use crate::wire::{Media, ToolCall, Turn};
 use crate::{permit, tools};
 
@@ -120,7 +123,14 @@ impl Stop {
     }
 }
 
+struct Behind {
+    call: ToolCall,
+    done: Receiver<Result<String, String>>,
+    ran: Option<Result<String, String>>,
+}
+
 struct Seat {
+    behind: Mutex<Vec<Behind>>,
     inner: Arc<Inner>,
     chat: String,
     serial: u64,
@@ -128,6 +138,18 @@ struct Seat {
     model: String,
     line: SharedLine,
     uses: SharedTools,
+}
+
+impl Room {
+    fn add_made(&mut self, made: Vec<Value>) {
+        for row in made {
+            let run = &row["run"]["id"];
+            let known = run.is_string() && self.items.iter().any(|one| one["run"]["id"] == *run);
+            if !known {
+                self.items.push(row);
+            }
+        }
+    }
 }
 
 impl Inner {
@@ -334,6 +356,7 @@ fn answer(
         })
         .ok_or(Halt::Stopped)?;
     let seat = Seat {
+        behind: Mutex::default(),
         inner: inner.clone(),
         chat: chat.to_owned(),
         serial,
@@ -559,14 +582,7 @@ impl Seat {
                     item["t"] = opened.into();
                 }
             }
-            for row in made {
-                let run = &row["run"]["id"];
-                let known =
-                    run.is_string() && room.items.iter().any(|one| one["run"]["id"] == *run);
-                if !known {
-                    room.items.push(row);
-                }
-            }
+            room.add_made(made);
         });
     }
 
@@ -621,6 +637,82 @@ impl Seat {
             });
             self.change(|room| show_unread_links(room, failed));
             turns.push(Turn::User(words + &tools::rewritten_note(&edit.old)));
+        }
+        turns
+    }
+
+    fn run_shell(&self, call: &ToolCall) -> Result<String, String> {
+        let (tell, done) = channel();
+        let (inner, uses, asked) = (self.inner.clone(), self.uses.clone(), call.clone());
+        std::thread::spawn(move || {
+            let ran = catch_unwind(AssertUnwindSafe(|| {
+                malakt_words::built_in(|| uses.run(&asked))
+            }));
+            let ran = ran.unwrap_or_else(|_| Err(malakt_words::tell(BROKEN).into()));
+            drop(tell.send(ran));
+            let _rooms = open(&inner.rooms);
+            inner.wake.notify_all();
+        });
+        let mut heard = None;
+        let mut rooms = open(&self.inner.rooms);
+        loop {
+            if self.stop.rung() {
+                return Err(String::new());
+            }
+            match done.try_recv() {
+                Ok(ran) => return ran,
+                Err(TryRecvError::Disconnected) => return Err(malakt_words::tell(BROKEN).into()),
+                Err(TryRecvError::Empty) => {}
+            }
+            let room = self.inner.own(&mut rooms, &self.chat, self.serial);
+            if room.is_some_and(|room| room.queue.first().is_some() || !room.edits.is_empty()) {
+                if heard.get_or_insert_with(Instant::now).elapsed() >= HEARD_GRACE {
+                    break;
+                }
+            } else {
+                heard = None;
+            }
+            let woken = self.inner.wake.wait_timeout(rooms, LOOK);
+            rooms = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        drop(rooms);
+        let call = call.clone();
+        let ran = None;
+        open(&self.behind).push(Behind { call, done, ran });
+        Ok(STILL_RUNNING.into())
+    }
+
+    fn landed(&self) -> bool {
+        let mut behind = open(&self.behind);
+        for one in behind.iter_mut().filter(|one| one.ran.is_none()) {
+            one.ran = match one.done.try_recv() {
+                Ok(ran) => Some(ran),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(malakt_words::tell(BROKEN).into())),
+            };
+        }
+        behind.iter().any(|one| one.ran.is_some())
+    }
+
+    fn take_ended(&self) -> Vec<Turn> {
+        self.landed();
+        let mut ended = Vec::new();
+        open(&self.behind).retain_mut(|one| match one.ran.take() {
+            Some(ran) => {
+                ended.push((one.call.clone(), ran));
+                false
+            }
+            None => true,
+        });
+        let mut turns = Vec::new();
+        for (call, ran) in ended {
+            if let Ok(output) = &ran {
+                let made = self.inner.host.made(&self.chat, &call, output);
+                self.change(|room| room.add_made(made));
+            }
+            let command = call.args["command"].as_str().unwrap_or_default();
+            let text = ran.unwrap_or_else(|why| why);
+            turns.push(Turn::User(ended_report(command, &text)));
         }
         turns
     }
@@ -690,6 +782,7 @@ impl Line for Seat {
         if let Some(report) = self.inner.host.take_report(&self.chat, false) {
             turns.push(Turn::User(report));
         }
+        turns.extend(self.take_ended());
         turns
     }
 
@@ -703,7 +796,7 @@ impl Line for Seat {
     }
 
     fn awaits(&self) -> bool {
-        self.inner.host.awaits_agents(&self.chat)
+        !open(&self.behind).is_empty() || self.inner.host.awaits_agents(&self.chat)
     }
 
     fn awaited(&self) -> Vec<Turn> {
@@ -729,7 +822,7 @@ impl Line for Seat {
                     .take_report(&self.chat, true)
                     .map(Turn::User),
             );
-            if !report.is_empty() || !self.awaits() {
+            if !report.is_empty() || self.landed() || !self.awaits() {
                 break;
             }
             let woken = self.inner.wake.wait(rooms);
@@ -737,6 +830,7 @@ impl Line for Seat {
         }
         drop(rooms);
         awaiting(false);
+        report.extend(self.take_ended());
         report.extend(self.read_waiting());
         report
     }
@@ -789,6 +883,9 @@ impl Tools for Seat {
     fn run(&self, call: &ToolCall) -> Result<String, String> {
         if call.name == REACT {
             return self.react(call.args["emoji"].as_str().unwrap_or_default());
+        }
+        if call.name == tools::RUN_SHELL {
+            return self.run_shell(call);
         }
         let (uses, call) = (self.uses.clone(), call.clone());
         self.stop
