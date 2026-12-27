@@ -759,6 +759,7 @@ impl App {
         self.auto_lock = lock::auto_after(&self.store)?;
         self.locked = self.unlock != Unlock::Open;
         if self.locked {
+            self.forget_secrets();
             return Ok(());
         }
         self.workspaces = self.store.workspaces()?;
@@ -2754,8 +2755,14 @@ impl App {
                 *id = self.new_chat(&bot);
                 *back = 0;
             }
-            KeyCode::PageUp => *back += 10,
-            KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::PageUp | KeyCode::PageDown => {
+                *picked = None;
+                *back = if key.code == KeyCode::PageUp {
+                    *back + 10
+                } else {
+                    back.saturating_sub(10)
+                };
+            }
             KeyCode::Esc if editor.editing.is_some() => *editor = Editor::default(),
             KeyCode::Esc if chat.state == State::Thinking => {
                 if let (Some(stop), Some(desk)) = (chat.app_stop(), &mut self.desk) {
@@ -5109,5 +5116,21 @@ mod tests {
         assert!(app.folded.is_empty());
         press(&mut app, KeyCode::Char('z'));
         assert_eq!(app.folded.len(), 1);
+    }
+
+    #[test]
+    fn paging_back_lets_go_of_the_chosen_reply() {
+        let (_dir, mut app, _bot) = docked_app();
+        let mut chat = Chat::new("c4", "b2");
+        chat.push("items", serde_json::json!({"k": "choices", "c": ["m8x2"]}));
+        app.chats.insert("c4".into(), chat);
+        let (mut id, mut editor) = ("c4".to_owned(), Editor::default());
+        let (mut back, mut picked) = (0, None);
+        for (code, held) in [(KeyCode::Down, true), (KeyCode::PageUp, false)] {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            app.key_bot(&mut id, &mut editor, (&mut back, &mut picked), key);
+            assert_eq!(picked.is_some(), held);
+        }
+        assert_eq!(back, 10);
     }
 }
