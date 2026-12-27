@@ -897,12 +897,13 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
         .border_style(ink(MUTED));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    for (y, field) in Field::ALL.iter().enumerate() {
+    let skip = (at + 1).saturating_sub(usize::from(inner.height));
+    for (y, (ix, field)) in Field::ALL.iter().enumerate().skip(skip).enumerate() {
         let line = row(inner, y as u16);
         if line.height == 0 {
             break;
         }
-        if y == at {
+        if ix == at {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
         }
         let value = field.value(&list.query, &app.people);
@@ -1973,9 +1974,12 @@ fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect,
             Some(editor) => {
                 let (typed, (x, y)) = editor.rows(usize::MAX);
                 let last = typed.get(y).cloned().unwrap_or_default();
-                put(frame, right, Line::styled(last, ink(GOLD)));
+                let skipped = x.saturating_sub(usize::from(right.width).saturating_sub(1));
+                let line = Line::styled(last, ink(GOLD));
+                frame.render_widget(Paragraph::new(line).scroll((0, skipped as u16)), right);
                 if on {
-                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                    let x = (x - skipped) as u16;
+                    frame.set_cursor_position(Position::new(right.x + x, right.y));
                 }
             }
             None => {
@@ -2681,6 +2685,43 @@ mod tests {
         let (out, _inbox) = std::sync::mpsc::channel();
         let app = App::new(&dir.path().join("q7.sqlite3"), Vec::new(), out).unwrap();
         (dir, app)
+    }
+
+    #[test]
+    fn a_low_filter_panel_scrolls_to_the_chosen_field() {
+        let (_dir, app) = open_app();
+        let list = TaskList::of(crate::app::Place::All);
+        let backend = ratatui::backend::TestBackend::new(40, 4);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        let at = Field::ALL.len() - 1;
+        screen
+            .draw(|frame| filters_of(&app, frame, frame.area(), &list, at))
+            .unwrap();
+        let cells = screen.backend().buffer().content();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        assert!(text.replace(' ', "").contains("絞り込みを解除"));
+    }
+
+    #[test]
+    fn a_long_text_typed_in_a_settings_page_stays_in_sight() {
+        let mut page = Manage::new(crate::manage::Page::Skills);
+        page.lines = vec![crate::manage::Line {
+            name: "q7".to_owned(),
+            value: String::new(),
+            press: crate::manage::Press::Nothing,
+        }];
+        let text = format!("{}k3v8", "m".repeat(60));
+        page.editor = Some(crate::editor::Editor::with(&text));
+        let backend = ratatui::backend::TestBackend::new(30, 3);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen
+            .draw(|frame| {
+                managed(frame, frame.area(), &page, true);
+            })
+            .unwrap();
+        let cells = screen.backend().buffer().content();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("k3v8"));
     }
 
     #[test]
