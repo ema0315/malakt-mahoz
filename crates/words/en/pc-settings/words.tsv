@@ -149,7 +149,6 @@ task_id か workspace_id が必要です	task_id or workspace_id is required
 担当者全員の完了	When all assignees are done
 自分の分	My part
 期限の表示	Due date display
-一覧の期限の出し方	How due dates appear in lists
 相対	Relative
 あと	Left
 残り	Remaining

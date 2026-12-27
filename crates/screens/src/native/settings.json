@@ -13,8 +13,8 @@
     ]},
     {"id": "Backdrop", "name": "背景", "icon": "image", "rows": [
       {"id": "Scene", "name": "背景の画像", "look": "scene", "words": "壁紙 ガラス 青い空 森 夕暮れ"},
-      {"id": "Clear", "name": "透明度", "look": "slider", "words": "ガラス 透明", "note": "画像の上の面の透け方", "nested": true},
-      {"id": "Blur", "name": "ぼかし", "look": "slider", "words": "ガラス", "note": "背景の画像のぼかし", "nested": true}
+      {"id": "Clear", "name": "透明度", "look": "slider", "words": "ガラス 透明", "nested": true},
+      {"id": "Blur", "name": "ぼかし", "look": "slider", "words": "ガラス", "nested": true}
     ]},
     {"id": "Look", "name": "色と書体", "icon": "type", "rows": [
       {"id": "Font", "name": "フォント", "look": "font", "words": "書体 文字 優先順 フォールバック"},
@@ -30,7 +30,7 @@
       {"id": "Feel", "name": "ホバー", "look": "chips", "folds": true, "note": "乗せたとき・押したときの見え方"},
       {"id": "ChatTime", "name": "発言の時間", "look": "chips", "folds": true, "words": "発言 時間 相対 絶対", "note": "会話の発言に乗せたとき"},
       {"id": "Cards", "name": "カードで表示", "look": "switch", "words": "カード", "note": "タスクの一覧"},
-      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"},
+      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル"},
       {"id": "SettingsArrange", "name": "設定の並べ方", "look": "chips", "words": "設定 並び 段組 レイアウト"}
     ]},
     {"id": "App", "name": "アプリ", "icon": "shapes", "rows": [
@@ -60,7 +60,7 @@
     ]},
     {"id": "Data", "name": "データ", "icon": "database", "rows": [
       {"id": "Export", "name": "エクスポート", "look": "export", "words": "書き出し バックアップ 保存", "note": "すべてのワークスペースをファイルに書き出す"},
-      {"id": "Import", "name": "インポート", "look": "import", "words": "読み込み 復元", "note": "書き出したファイルを読み込む"}
+      {"id": "Import", "name": "インポート", "look": "import", "words": "読み込み 復元"}
     ]}
   ]},
   {"id": "Tasks", "name": "タスク", "icon": "square-check", "sections": [
@@ -76,7 +76,7 @@
       {"id": "TaskAllDone", "name": "担当者全員の完了", "look": "chips", "words": "タスク 完了 担当者 全員 自分の分"}
     ]},
     {"id": "TaskList", "name": "一覧", "icon": "list-checks", "rows": [
-      {"id": "DueFormat", "name": "期限の表示", "look": "chips", "words": "期限 開始 日付 相対 あと 残り", "note": "一覧の期限の出し方"}
+      {"id": "DueFormat", "name": "期限の表示", "look": "chips", "words": "期限 開始 日付 相対 あと 残り"}
     ]},
     {"id": "Stats", "name": "統計", "icon": "chart-column", "rows": [
       {"id": "TimeBasis", "name": "所要時間の基準", "look": "basis", "words": "統計 アナリティクス 所要時間 基準 開始 完了 PR"},
@@ -95,7 +95,7 @@
   ]},
   {"id": "Ai", "name": "AI", "icon": "bot", "sections": [
     {"id": "AiBots", "name": "bot", "icon": "bot-message-square", "rows": [
-      {"id": "AiBots", "name": "bot", "look": "bots", "words": "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと", "note": "名前・インストラクション・アイコン"}
+      {"id": "AiBots", "name": "bot", "look": "bots", "words": "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと"}
     ]},
     {"id": "AiModel", "name": "モデル", "icon": "brain", "rows": [
       {"id": "AiService", "name": "サービス", "look": "service", "words": "AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi"},
@@ -119,7 +119,7 @@
       {"id": "AiAcpShell", "name": "ACP のシェル", "look": "text", "folds": true, "words": "AI ACP エージェント ターミナル シェル WSL PowerShell", "note": "ACP エージェントを起動する標準のシェル", "phoneHidden": true}
     ]},
     {"id": "AiRules", "name": "スキル", "icon": "scroll-text", "rows": [
-      {"id": "AiRules", "name": "スキル", "look": "rule", "words": "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース", "note": "AI が従う指示と手順"}
+      {"id": "AiRules", "name": "スキル", "look": "rule", "words": "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース"}
     ]},
     {"id": "AiRoutines", "name": "ルーティン", "icon": "calendar-clock", "rows": [
       {"id": "AiRoutines", "name": "ルーティン", "look": "routine", "words": "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース", "note": "決まった時刻に、bot がワークスペースで指示を実行する"}
@@ -128,7 +128,7 @@
       {"id": "AiSchedules", "name": "定時タスク", "look": "schedule", "words": "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース", "note": "決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"}
     ]},
     {"id": "AiGithub", "name": "GitHub", "icon": "github", "rows": [
-      {"id": "AiAccount", "name": "アカウント", "look": "github", "words": "gh ログイン PC パソコン リモート", "note": "gh でログインしているアカウント", "phoneNote": "GitHub のアカウント"},
+      {"id": "AiAccount", "name": "アカウント", "look": "github", "words": "gh ログイン PC パソコン リモート", "note": "gh でログインしているアカウント", "phoneNote": ""},
       {"id": "AiWatch", "name": "定期チェック", "look": "watch", "note": "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"},
       {"id": "AiWatchMinutes", "name": "間隔", "look": "chips", "folds": true},
       {"id": "AiWatchInstruction", "name": "AI への指示", "look": "area", "folds": true}

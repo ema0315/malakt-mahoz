@@ -322,8 +322,8 @@ struct CalendarSetting: View {
                 size: Size.SM
             )
             Foot {
-                Btn(tr("いいえ"), fill: .ghost, tag: "\(tag)-no") { m.layers.close(layer) }
-                Btn(tr("はい"), fill: .danger, tag: "confirm") {
+                Btn(tr("キャンセル"), fill: .ghost, tag: "\(tag)-no") { m.layers.close(layer) }
+                Btn(tr("外す"), fill: .danger, tag: "confirm") {
                     m.layers.close(layer)
                     plan.remove(pair)
                 }

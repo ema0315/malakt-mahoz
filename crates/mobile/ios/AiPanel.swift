@@ -154,8 +154,8 @@ private struct CustomSetting: View {
     private var asked: some View {
         Wrap(gap: s(2), end: true) {
             Txt(tr("「{name}」を本当に削除していいですか？", ["name": served.name]))
-            Btn(tr("いいえ"), fill: .ghost, size: .s) { withAnimation(quint(0.2)) { removing = false } }
-            Btn(tr("はい"), fill: .danger, size: .s, tag: "custom-remove-yes") {
+            Btn(tr("キャンセル"), fill: .ghost, size: .s) { withAnimation(quint(0.2)) { removing = false } }
+            Btn(tr("削除"), fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.forget(served.row)
                 m.fitting = ""
                 name = ""
@@ -214,8 +214,8 @@ private struct CustomOnPc: View {
     private var asked: some View {
         Wrap(gap: s(2), end: true) {
             Txt(tr("「{name}」を本当に削除していいですか？", ["name": row.text("name")]))
-            Btn(tr("いいえ"), fill: .ghost, size: .s) { withAnimation(quint(0.2)) { removing = false } }
-            Btn(tr("はい"), fill: .danger, size: .s, tag: "custom-remove-yes") {
+            Btn(tr("キャンセル"), fill: .ghost, size: .s) { withAnimation(quint(0.2)) { removing = false } }
+            Btn(tr("削除"), fill: .danger, size: .s, tag: "custom-remove-yes") {
                 m.put(row, "")
                 m.fitting = ""
             }

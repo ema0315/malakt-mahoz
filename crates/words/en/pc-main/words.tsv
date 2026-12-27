@@ -109,7 +109,6 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 バージョン	Version
 パネル	Panel
 パネルを浮かせる	Floating panels
-パネルを角丸のカードにする	Show panels as rounded cards
 フォールバック	Fallback
 ブラウザのデータ	Browser data
 ブラウザのデータを消す	Clear browser data
@@ -183,13 +182,11 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 時間前	hours before
 時間帯	Time of day
 書き出し	Export
-書き出したファイルを読み込む	Import an exported file
 書体	Typeface
 期限なしにする	Clear due date
 期限をまとめて変更	Change due dates
 未使用のチケット: {n} 枚	Unused tickets: {n}
 森	Forest
-画像の上の面の透け方	Transparency of surfaces over the image
 発行しました。チケットは今だけ表示されます。	Issued. The ticket is shown only once.
 知らせるとき	When to notify
 知らせるワークスペース	Workspaces to notify about
@@ -199,7 +196,6 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 端末間同期	Peer sync
 等幅フォント	Monospace font
 答えを書いています	Writing a reply
-背景の画像のぼかし	Blur of the background image
 自分の分を完了にする	Finish my part
 自動アップデート	Automatic updates
 自動起動	Auto-start

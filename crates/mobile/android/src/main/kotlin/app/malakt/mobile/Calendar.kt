@@ -316,8 +316,8 @@ private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
                 m.layers.dialog(tr("連携を外す")) { layer ->
                     Quiet(tr("「{name}」の連携を外していいですか？タスクと予定は残ります。", "name" to name), size = Size.SM)
                     Foot {
-                        Btn(tr("いいえ"), fill = Fill.Ghost) { m.layers.close(layer) }
-                        Btn(tr("はい"), fill = Fill.Danger, tag = "confirm") {
+                        Btn(tr("キャンセル"), fill = Fill.Ghost) { m.layers.close(layer) }
+                        Btn(tr("外す"), fill = Fill.Danger, tag = "confirm") {
                             m.layers.close(layer)
                             plan.remove(pair)
                         }

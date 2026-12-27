@@ -128,7 +128,7 @@ fn rule(r: &AiSkill) -> Value {
         "state":switch(&put, r.enabled, say!("無効")),
         "fields":[
             put.text("description", "", r.shown_description(), say!("使うとき")),
-            put.area("body", "", &r.body, say!("例: PR のタスクは優先度を高にする"))
+            put.area("body", "", &r.body, say!("指示"))
         ]
     })
 }
@@ -183,12 +183,7 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
     fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
-    fields.push(put.area(
-        "prompt",
-        say!("指示"),
-        &r.prompt,
-        say!("例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする"),
-    ));
+    fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),
         "note":say!("{name}・{rule}", name, rule = r.rule.label()),
@@ -493,12 +488,7 @@ fn schedule(ctx: &Ctx<'_>, v: &Schedule) -> Result<Value> {
             json!({"id":f.id,"text":f.name,"size":view::format_bytes(f.size)})
         }).collect::<Vec<_>>()
     }));
-    fields.push(put.area(
-        "ai",
-        say!("AI への指示"),
-        &v.ai,
-        say!("例: 先週完了したタスクから、定例の報告を下書きする"),
-    ));
+    fields.push(put.area("ai", say!("AI への指示"), &v.ai, say!("AI への指示")));
     Ok(json!({
         "id":v.id,"name":v.title,"enabled":v.enabled,"tip":say!("定時タスクのタイトル"),
         "note":v.rule.label(),"state":state(&put, v.enabled),"fields":fields

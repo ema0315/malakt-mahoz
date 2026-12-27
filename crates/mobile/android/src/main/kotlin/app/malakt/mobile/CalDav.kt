@@ -200,8 +200,8 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
                 m.layers.dialog(tr("アカウントを外す")) { layer ->
                     Quiet(tr("「{name}」を本当に外していいですか？", "name" to name), size = Size.SM)
                     Foot {
-                        Btn(tr("いいえ"), fill = Fill.Ghost) { m.layers.close(layer) }
-                        Btn(tr("はい"), fill = Fill.Danger, tag = "confirm") {
+                        Btn(tr("キャンセル"), fill = Fill.Ghost) { m.layers.close(layer) }
+                        Btn(tr("アカウントを外す"), fill = Fill.Danger, tag = "confirm") {
                             m.layers.close(layer)
                             accounts.remove(account)
                         }
