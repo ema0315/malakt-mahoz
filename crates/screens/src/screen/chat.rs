@@ -4,7 +4,7 @@ use malakt_core::{
     bots::{AiBot, BubbleLook, Speaker},
     carried,
     chats::{self, ThreadInfo, ThreadOf},
-    now_ms,
+    mention, now_ms,
     palette::Color,
     roots,
     view::{
@@ -60,6 +60,19 @@ pub fn carried(ctx: &Ctx<'_>, text: &str) -> Value {
     json!({"about":about,"rest":carried::without(text, &found)})
 }
 
+fn calls(ctx: &Ctx<'_>, workspace: Option<&str>) -> Result<Value> {
+    let workspace: Vec<&str> = workspace.into_iter().collect();
+    let skills = ctx.s.callable_skills(&workspace)?;
+    let rows = skills.iter().map(|one| {
+        let about = match one.shown_description() {
+            "" => one.about(),
+            written => written,
+        };
+        json!({"name":mention::handle(one.shown_name()),"about":about})
+    });
+    Ok(rows.collect())
+}
+
 pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     let bot = match ctx.bots.iter().find(|b| b.id == talk.bot) {
         Some(bot) => bot,
@@ -93,6 +106,7 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         false => ctx.bot_face(bot),
     };
     out["bubbles"] = bubbles(ctx, bot)?;
+    out["calls"] = calls(ctx, out["workspace"].as_str())?;
     if let Some(space) = out["workspace"].as_str().and_then(|id| ctx.space(id)) {
         out["place"] = super::space_look(space);
     }

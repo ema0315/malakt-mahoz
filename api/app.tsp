@@ -298,13 +298,14 @@ op lock(
   locked_notices?: "title" | "hidden",
 ): void;
 
-@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、pane_keys は herdr か tmux のペインのキー操作。")
+@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む。")
 @view
 op set_app_options(
   reminders?: boolean,
   autostart?: boolean,
   auto_update?: boolean,
   pane_keys?: "herdr" | "tmux",
+  settings_layout?: "columns" | "stacked" | "fold",
 ): void;
 
 @doc("取ってきてある新しい版に入れ替えて、アプリを起動し直す。")

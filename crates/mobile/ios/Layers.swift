@@ -6,6 +6,8 @@ import UIKit
     @Published var shown = false
     @Published var leaving = false
     let arrival = Arrival()
+    var typed = false
+    @Published var refused = 0
     var scrim: Bool { false }
 }
 
@@ -231,8 +233,12 @@ struct Choice {
     @discardableResult
     func back() -> Bool {
         guard let top = stack.last(where: { !$0.leaving && !veiled($0) }) else { return false }
-        leave(top)
+        outside(top)
         return true
+    }
+
+    func outside(_ layer: Layer) {
+        if layer.typed { layer.refused += 1 } else { leave(layer) }
     }
 
     func leave(_ layer: Layer) {
@@ -337,7 +343,7 @@ private struct Show: View {
             if layer.scrim { C.overlay.opacity(layer.shown ? 1 : 0).ignoresSafeArea() }
             Touch(tag: "scrim", enabled: layer.shown, tapOnly: true) { _ in
                 if !(layer is MenuLayer) { dismissKeyboard() }
-                layers.leave(layer)
+                layers.outside(layer)
             }
             .ignoresSafeArea()
             .accessibilityHidden(true)
@@ -365,6 +371,24 @@ private struct Show: View {
     }
 }
 
+private struct Shake: GeometryEffect {
+    var times: CGFloat
+    var animatableData: CGFloat {
+        get { times }
+        set { times = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 10 * sin(times * .pi * 6), y: 0))
+    }
+}
+
+extension View {
+    func holds(_ layer: DialogLayer, _ typed: Bool) -> some View {
+        onAppear { layer.typed = typed }.onChange(of: typed) { layer.typed = $0 }
+    }
+}
+
 private struct Sheetlike: View {
     @ObservedObject var layer: DialogLayer
     let layers: Layers
@@ -377,6 +401,8 @@ private struct Sheetlike: View {
             let most = room.size.height * 0.9
             let wide = min(layer.width, room.size.width * 0.94)
             card(wide, most)
+                .modifier(Shake(times: CGFloat(layer.refused)))
+                .animation(Look.still ? nil : .linear(duration: 0.3), value: layer.refused)
                 .frame(width: room.size.width, height: room.size.height)
                 .fades(layer.shown)
                 .offset(y: pulled + (layer.shown || Look.still ? 0 : 12))
@@ -384,7 +410,7 @@ private struct Sheetlike: View {
     }
 
     private func release(_ far: CGFloat, _ speed: CGFloat) {
-        if Fling.opens(far, speed) { layers.leave(layer) }
+        if Fling.opens(far, speed) { layers.outside(layer) }
         withAnimation(Look.still ? nil : quint(0.2)) { pulled = layer.leaving ? pulled + 160 : 0 }
     }
 

@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDoc
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -67,6 +69,31 @@ fun Mentions(field: TextFieldValue, people: List<JSONObject>, pick: (TextFieldVa
                 Speaker(person.with("main" to false), u(18))
                 Txt("@" + person.text("name"), lines = 1)
                 if (person.optBoolean("main")) MainStar()
+            }
+        }
+    }
+}
+
+@Composable
+fun Calls(field: TextFieldValue, skills: List<JSONObject>, pick: (TextFieldValue) -> Unit) {
+    val before = field.text.take(field.selection.min)
+    val found = remember(before, skills) {
+        if (skills.isEmpty() || before.none { it in "/／" }) emptyList()
+        else JSONObject(Main.call("", json("suggest" to "calls", "before" to before, "names" to skills.map { it.text("name") }).toString())).rows("found")
+    }
+    if (found.isEmpty()) return
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxWidth().heightIn(max = u(192)).fadingBar(scroll).verticalScroll(scroll).testTag("calls")) {
+        for (hit in found) {
+            val skill = skills[hit.getInt("at")]
+            val head = hit.text("before")
+            Row(
+                Modifier.fillMaxWidth().press("call:${skill.text("name")}", active = C.pressed, corner = Round.md) { pick(TextFieldValue(head + field.text.drop(field.selection.max), TextRange(head.length))) }
+                    .heightIn(min = TOUCH).padding(horizontal = s(2)),
+                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+            ) {
+                Txt("/" + skill.text("name"), Modifier.widthIn(max = u(200)), lines = 1)
+                Quiet(skill.text("about"), Modifier.weight(1f), lines = 1)
             }
         }
     }

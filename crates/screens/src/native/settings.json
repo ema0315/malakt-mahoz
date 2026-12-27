@@ -29,7 +29,8 @@
       {"id": "Density", "name": "密度", "look": "chips", "note": "一覧の行の間隔"},
       {"id": "Feel", "name": "ホバー", "look": "chips", "note": "乗せたとき・押したときの見え方"},
       {"id": "Cards", "name": "カードで表示", "look": "switch", "words": "カード", "note": "タスクの一覧"},
-      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"}
+      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"},
+      {"id": "SettingsArrange", "name": "設定の並べ方", "look": "chips", "words": "設定 並び 段組 レイアウト", "phoneHidden": true}
     ]},
     {"id": "App", "name": "アプリ", "icon": "shapes", "rows": [
       {"id": "AppNameShown", "name": "アプリ名", "look": "chips", "words": "アプリ名 名前 ヘッダー タイトル"},

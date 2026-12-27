@@ -850,7 +850,7 @@ private struct History: View {
     private var ended: Bool { edge.tail <= edge.floor + s(6) || edge.whole && spot.unmoved }
     private var near: Bool { ended || spot.holding || spot.gliding || edge.lifts == spot.lifts && Date() < edge.due }
     private var answered: Bool { talk.working && (talk.sent.isEmpty || !talk.writing.isEmpty) }
-    private var fits: Bool { spot.unmoved && spot.atEnd && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
+    private var fits: Bool { spot.unmoved && spot.within(answered ? s(16) : s(6)) && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
 
     var body: some View {
         let _ = look
@@ -1569,6 +1569,7 @@ private struct Talkbox: View {
                     .padding(.horizontal, s(1)).padding(.top, s(1))
                 }
                 Abouts(talk: talk, drafts: m.drafts)
+                Calls(drafts: m.drafts, key: talk.draft, skills: talk.form?.rows("calls") ?? [])
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
                     Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)

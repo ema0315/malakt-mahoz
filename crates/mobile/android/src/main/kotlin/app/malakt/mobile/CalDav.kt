@@ -268,6 +268,7 @@ private fun Reenter(m: Mobile, layer: Layer, accounts: Accounts, account: JSONOb
             finally { busy = false }
         }
     }
+    layer.Holds(token.isNotEmpty())
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Entry(token, { token = it }, Modifier.fillMaxWidth(), tr("パスワード・トークン"), tag = "caldav-token", secret = true, enabled = !busy, action = ImeAction.Go, done = ::save)
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), Size.XS, C.danger)
@@ -282,7 +283,7 @@ private class Adding {
     var service by mutableStateOf<Service?>(null)
     var found by mutableStateOf<JSONObject?>(null)
     var off by mutableStateOf(emptySet<Int>())
-    var syncs by mutableStateOf(false)
+    var syncs by mutableStateOf(true)
     var host by mutableStateOf("")
     var user by mutableStateOf("")
     var secret by mutableStateOf("")
@@ -292,6 +293,8 @@ private class Adding {
     var file by mutableStateOf<Uri?>(null)
     var fault by mutableStateOf("")
     var busy by mutableStateOf(false)
+
+    val typed get() = found != null || busy || file != null || place.isNotEmpty() || listOf(host, user, secret, name).any { it.isNotEmpty() }
 
     fun work(m: Mobile, block: suspend () -> Unit) {
         if (busy || m.locked) return
@@ -309,6 +312,7 @@ private class Adding {
 @Composable
 private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
     val service = form.service
+    layer.Holds(service != null && form.typed)
     if (service != null) return Stack(Modifier.fillMaxWidth(), s(3)) {
         val found = form.found
         if (found == null) AccountForm(m, layer, form, service) else Places(m, layer, form, service.what, found)
@@ -318,7 +322,7 @@ private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
         for (row in services) {
             val choose = {
                 layer.title = row.name
-                form.syncs = row.login
+                form.syncs = true
                 form.service = row
             }
             Line(Modifier.fillMaxWidth().heightIn(min = u(40)).press("caldav-pick:${row.id}", row.name, corner = Round.md, run = choose).padding(horizontal = s(3)), s(3)) {
@@ -402,7 +406,7 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
     @Composable fun Secret() = if (service.slack && m.mirrored) Unit else Labelled(service.secret) { Entry(form.secret, { form.secret = it }, Modifier.fillMaxWidth(), service.secretHint, service.secret, "caldav-password", secret = true) }
     Stack(Modifier.fillMaxWidth()) {
         if (!service.login) Labelled(tr("方法")) {
-            Pick(way(form.syncs), "intake-mode", tr("方法"), listOf(false, true).map { on ->
+            Pick(way(form.syncs), "intake-mode", tr("方法"), listOf(true, false).map { on ->
                 Choice(way(on), checked = on == form.syncs) {
                     form.syncs = on
                     form.fault = ""

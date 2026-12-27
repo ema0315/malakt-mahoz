@@ -5659,7 +5659,7 @@ impl Session {
         self.changed(picked, cx);
     }
 
-    fn skill_places(&self, cx: &App) -> Vec<String> {
+    pub(crate) fn skill_places(&self, cx: &App) -> Vec<String> {
         if !self.auto {
             let own = self.phone_workspace.as_ref().unwrap_or(&self.workspace);
             return own.clone().into_iter().collect();

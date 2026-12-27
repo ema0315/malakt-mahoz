@@ -186,6 +186,7 @@ pub enum AddDialog {
     Close,
     Imported(SharedString),
     AskRemove,
+    Refused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,7 +293,7 @@ impl CalDavSettings {
             file: None,
             import_to: None,
             slack_kind: SlackKind::Reminders,
-            sync_mode: false,
+            sync_mode: true,
             step: None,
             shown: Step::Pick,
             pending: None,
@@ -332,6 +333,23 @@ impl CalDavSettings {
         self.step.is_some()
     }
 
+    pub fn has_typed(&self, cx: &App) -> bool {
+        self.step.is_some()
+            && (self.pending.is_some()
+                || self.connecting
+                || self.file.is_some()
+                || self.import_to.is_some()
+                || [
+                    &self.url,
+                    &self.user,
+                    &self.password,
+                    &self.name,
+                    &self.list,
+                ]
+                .into_iter()
+                .any(|input| !input.read(cx).value().is_empty()))
+    }
+
     pub fn add_title(&self) -> &'static str {
         match self.step.unwrap_or(self.shown) {
             Step::Form(p) | Step::Calendars(p) => p.name(),
@@ -358,7 +376,7 @@ impl CalDavSettings {
         self.file = None;
         self.import_to = None;
         self.slack_kind = SlackKind::Reminders;
-        self.sync_mode = false;
+        self.sync_mode = true;
         cx.emit(AddDialog::Open);
         cx.notify();
     }
@@ -405,6 +423,14 @@ impl CalDavSettings {
         cx.emit(AddDialog::Close);
     }
 
+    fn escape_adding(&mut self, cx: &mut Context<Self>) {
+        if self.has_typed(cx) {
+            cx.emit(AddDialog::Refused);
+        } else {
+            self.close_adding(cx);
+        }
+    }
+
     fn choose(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         if provider == Provider::Reminders {
             match crate::reminders::set_enabled(true, cx) {
@@ -421,6 +447,8 @@ impl CalDavSettings {
         self.add_error = None;
         let first = if provider == Provider::Slack {
             &self.list
+        } else if provider.token_only() {
+            &self.password
         } else if provider.server().is_some() {
             &self.user
         } else {
@@ -1255,7 +1283,7 @@ impl CalDavSettings {
                         .w_full()
                         .pop_menu(move |menu, _, _| {
                             let mut menu = menu;
-                            for on in [false, true] {
+                            for on in [true, false] {
                                 let v = view.clone();
                                 menu = menu.item(
                                     PopupMenuItem::new(label(on)).checked(on == sync).on_click(
@@ -1407,7 +1435,7 @@ impl CalDavSettings {
         ));
         col()
             .key_context("CalDavForm")
-            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.close_adding(cx)))
+            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.escape_adding(cx)))
             .child(fields)
             .child(
                 row()
@@ -1537,7 +1565,7 @@ impl CalDavSettings {
         let slack = provider == Provider::Slack;
         col()
             .key_context("CalDavForm")
-            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.close_adding(cx)))
+            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.escape_adding(cx)))
             .child(
                 col()
                     .gap_2()

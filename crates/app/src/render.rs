@@ -1,4 +1,5 @@
 use malakt_core::act::Act;
+use malakt_core::prefs::Arrange;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -446,6 +447,7 @@ const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::System, "monitor"),
 ];
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
+const SETTINGS_SIDE_WIDTH: Pixels = px(148.);
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
 
@@ -464,6 +466,7 @@ pub(crate) struct SettingsLaid {
     items: Vec<Setting>,
     shown: Vec<crate::state::CustomizeSection>,
     compact: bool,
+    arrange: Arrange,
     with_preview: bool,
 }
 
@@ -541,6 +544,7 @@ pub(crate) enum SettingKey {
     CalDav,
     Keys,
     PaneKeys,
+    SettingsArrange,
     NewWindow,
     Pomodoro,
     Timer,
@@ -562,6 +566,33 @@ pub(crate) enum SettingKey {
 }
 
 impl SettingKey {
+    fn folds(self) -> bool {
+        use crate::ai_settings::AiRow as Ai;
+        use crate::download_settings::DownloadRow as Download;
+        matches!(
+            self,
+            SettingKey::Ai(
+                Ai::Custom
+                    | Ai::Server
+                    | Ai::UsageShell
+                    | Ai::AgentShell
+                    | Ai::Coordinator
+                    | Ai::BrowserLinks
+                    | Ai::SlackBrowser
+                    | Ai::Shell
+                    | Ai::AcpShell
+                    | Ai::WatchMinutes
+                    | Ai::WatchInstruction
+                    | Ai::CatchRecent
+            ) | SettingKey::Download(Download::Ask | Download::Subfolder)
+                | SettingKey::MonoFont
+                | SettingKey::Color(crate::theme::Slot::Light | crate::theme::Slot::Dark)
+                | SettingKey::Density
+                | SettingKey::Feel
+                | SettingKey::McpHttp
+        )
+    }
+
     fn nested(self) -> bool {
         matches!(
             self,
@@ -815,20 +846,39 @@ pub(crate) fn setting_line(
     wide: bool,
     first: bool,
     narrow: bool,
+    tight: bool,
     theme: &gpui_kit::component::Theme,
 ) -> AnyElement {
     let label = col()
         .when(narrow, |d| d.flex_auto().min_w_0())
         .when(!narrow, |d| d.flex_1().min_w(px(160.)))
         .gap_0p5()
-        .child(div().text_sm().child(name))
-        .when_some(note, |d, note| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(note),
-            )
+        .map(|d| match note {
+            Some(note) if tight => d.child(
+                row()
+                    .gap_1()
+                    .child(div().min_w_0().text_sm().child(name))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("setting-note-{name}")))
+                            .flex_none()
+                            .child(app_icon("info").small().text_color(theme.muted_foreground))
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(note).build(window, cx)
+                            })
+                            .test_support(),
+                    ),
+            ),
+            _ => d
+                .child(div().text_sm().child(name))
+                .when_some(note, |d, note| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(note),
+                    )
+                }),
         });
     let control = if narrow && !wide {
         col()
@@ -840,12 +890,27 @@ pub(crate) fn setting_line(
         control
     };
     let line = if wide {
-        col().py_4().gap_3().child(label).child(control)
+        col()
+            .map(|d| {
+                if tight {
+                    d.py_2().gap_2()
+                } else {
+                    d.py_4().gap_3()
+                }
+            })
+            .child(label)
+            .child(control)
     } else {
         row()
             .flex_wrap()
             .justify_end()
-            .py_4()
+            .map(|d| {
+                if tight {
+                    d.py_1p5().min_h(px(44.))
+                } else {
+                    d.py_4()
+                }
+            })
             .gap_x_4()
             .gap_y_2()
             .child(label)
@@ -1355,6 +1420,11 @@ fn appear(ms: u64) -> Animation {
 const DIALOG_OPEN: std::time::Duration = std::time::Duration::from_millis(200);
 const DIALOG_CLOSE: std::time::Duration = std::time::Duration::from_millis(150);
 const SUB_OPEN: std::time::Duration = std::time::Duration::from_millis(140);
+const DIALOG_SHAKE: std::time::Duration = std::time::Duration::from_millis(300);
+
+fn shake_offset(t: f32) -> Pixels {
+    px(10.) * ((t * std::f32::consts::TAU * 3.).sin() * (1. - t))
+}
 
 const PANEL_MOTION_MS: u64 = 200;
 
@@ -8026,6 +8096,10 @@ impl MainView {
             "dialog-under-backdrop"
         };
         let t = self.dialog_t.get();
+        let shake = self
+            .dialog_refused
+            .filter(|_| id == "dialog")
+            .map(|c| shake_offset(c.progress(DIALOG_SHAKE)));
         let dialog = div()
             .id(backdrop)
             .size_full()
@@ -8049,6 +8123,7 @@ impl MainView {
                     .id(id)
                     .occlude()
                     .when(t < 1., |d| d.relative().top(px(12.) * (1. - t)))
+                    .when_some(shake, |d, x| d.relative().left(x))
                     .w(width)
                     .when_some(height, |d, height| d.h(height))
                     .max_w(relative(0.94))
@@ -8230,6 +8305,7 @@ impl MainView {
         };
         SettingsLaid {
             compact: width < SETTINGS_COMPACT_WIDTH,
+            arrange: self.settings_arrange,
             with_preview: !searching && width >= SETTINGS_PREVIEW_WIDTH,
             query,
             pages,
@@ -8401,9 +8477,12 @@ impl MainView {
                 }
             }
         }
-        let changed = before
-            .as_ref()
-            .is_none_or(|b| b.shown != laid.shown || b.query != laid.query);
+        let changed = before.as_ref().is_none_or(|b| {
+            b.shown != laid.shown || b.query != laid.query || b.arrange != laid.arrange
+        });
+        if before.as_ref().is_some_and(|b| b.arrange != laid.arrange) {
+            self.settings_heights.borrow_mut().fill(None);
+        }
         if changed || scroll.item_count() != laid.shown.len() {
             let top = before.as_ref().and_then(|b| {
                 let at = scroll.logical_scroll_top();
@@ -8501,16 +8580,71 @@ impl MainView {
         if let Some(title) = title {
             block = block.child(div().px_1().pb_1().text_xl().child(title));
         }
-        let mut card = setting_card(cx);
-        let mut first = true;
-        for item in laid.items.iter().filter(|item| item.section == section) {
-            let line = self.setting_row(item, first, cx);
-            card = card.child(if item.key.nested() {
+        let folding = laid.arrange == Arrange::Fold && laid.query.is_empty();
+        let (more, usual): (Vec<&Setting>, Vec<&Setting>) = laid
+            .items
+            .iter()
+            .filter(|item| item.section == section)
+            .partition(|item| folding && item.key.folds());
+        let line = |this: &Self, item: &Setting, first: bool, cx: &mut Context<Self>| {
+            let line = this.setting_row(item, first, cx);
+            if item.key.nested() {
                 div().pl_6().child(line).into_any_element()
             } else {
                 line
-            });
+            }
+        };
+        let mut card = setting_card(cx);
+        let mut first = true;
+        for item in usual {
+            card = card.child(line(self, item, first, cx));
             first = false;
+        }
+        if !more.is_empty() {
+            let open = self.unfolded.contains(&section);
+            let names = more.iter().map(|item| item.name).collect::<Vec<_>>();
+            card = card.child(
+                row()
+                    .id(("settings-more", section.index()))
+                    .min_h(px(44.))
+                    .gap_2()
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(!first, |d| {
+                        d.border_t_1().border_color(theme.border.opacity(0.6))
+                    })
+                    .child(
+                        app_icon(if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        })
+                        .small(),
+                    )
+                    .child(div().flex_none().child(say!("詳細")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(names.join(say!("・"))),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !this.unfolded.remove(&section) {
+                            this.unfolded.insert(section);
+                        }
+                        this.appearance_scroll.splice(ix..ix + 1, 1);
+                        cx.notify();
+                    }))
+                    .test_support(),
+            );
+            if open {
+                for item in more {
+                    card = card.child(line(self, item, false, cx));
+                }
+            }
         }
         let single = laid
             .shown
@@ -8519,19 +8653,33 @@ impl MainView {
             .count()
             == 1;
         let label = !(single && section.label() == section.page().label());
-        block
-            .when(label, |d| {
-                d.child(
+        let heading = label.then(|| {
+            row()
+                .px_1()
+                .gap_2()
+                .text_color(theme.muted_foreground)
+                .child(app_icon(section.icon()).small())
+                .child(div().min_w_0().child(section.label()))
+        });
+        if laid.arrange == Arrange::Columns && !laid.compact {
+            return block
+                .child(
                     row()
-                        .px_1()
-                        .gap_2()
-                        .text_color(theme.muted_foreground)
-                        .child(app_icon(section.icon()).small())
-                        .child(section.label()),
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(SETTINGS_SIDE_WIDTH)
+                                .pt_3()
+                                .text_sm()
+                                .children(heading),
+                        )
+                        .child(div().flex_1().min_w_0().child(card)),
                 )
-            })
-            .child(card)
-            .into_any_element()
+                .into_any_element();
+        }
+        block.children(heading).child(card).into_any_element()
     }
 
     fn render_appearance(&mut self, cx: &mut Context<Self>) -> Div {
@@ -9221,6 +9369,18 @@ impl MainView {
         )]);
         all.extend([
             Setting::new(
+                Section::Display,
+                SettingKey::SettingsArrange,
+                say!("設定の並べ方"),
+                None,
+                list(&[
+                    mark!("設定"),
+                    mark!("並び"),
+                    mark!("段組"),
+                    mark!("レイアウト"),
+                ]),
+            ),
+            Setting::new(
                 Section::McpConnection,
                 SettingKey::McpKeyless,
                 say!("キーなしの接続"),
@@ -9560,6 +9720,7 @@ impl MainView {
     fn setting_row(&self, item: &Setting, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let narrow = self.viewport_width < NARROW;
+        let tight = self.settings_arrange == Arrange::Columns;
         let edge = |d: Div| {
             d.when(!first, |d| {
                 d.border_t_1().border_color(theme.border.opacity(0.6))
@@ -9587,6 +9748,7 @@ impl MainView {
                     row_kind.wide(),
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9601,6 +9763,7 @@ impl MainView {
                     row_kind.wide(),
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9622,6 +9785,7 @@ impl MainView {
                     true,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9635,7 +9799,9 @@ impl MainView {
                         .on_click(cx.listener(|this, _, window, cx| this.open_keys(window, cx))),
                 )
                 .into_any_element();
-                return setting_line(item.name, item.note, open, false, first, narrow, &theme);
+                return setting_line(
+                    item.name, item.note, open, false, first, narrow, tight, &theme,
+                );
             }
             SettingKey::PaneKeys => {
                 use malakt_core::panes::Keys;
@@ -9663,6 +9829,7 @@ impl MainView {
                     false,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9684,6 +9851,7 @@ impl MainView {
                     true,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9705,6 +9873,7 @@ impl MainView {
                     true,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9768,6 +9937,25 @@ impl MainView {
                 | SettingKey::PluginFolders
                 | SettingKey::Keys
                 | SettingKey::PaneKeys => unreachable!(),
+                SettingKey::SettingsArrange => row()
+                    .gap_1()
+                    .children(Arrange::ALL.into_iter().map(|arrange| {
+                        chip(
+                            ("settings-arrange", arrange as usize),
+                            match arrange {
+                                Arrange::Columns => say!("2段組"),
+                                Arrange::Stacked => say!("1段"),
+                                Arrange::Fold => say!("詳細を畳む"),
+                            },
+                            self.settings_arrange == arrange,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.set_settings_arrange(arrange, cx)
+                        }))
+                        .test_support()
+                    }))
+                    .into_any_element(),
                 SettingKey::LockNow => feel::gloss(
                     button("lock-now")
                         .icon(app_icon("lock"))
@@ -10414,7 +10602,9 @@ impl MainView {
                 }
             };
         let wide = item.key == SettingKey::AlertHour;
-        setting_line(item.name, item.note, control, wide, first, narrow, &theme)
+        setting_line(
+            item.name, item.note, control, wide, first, narrow, tight, &theme,
+        )
     }
 
     fn due_alert_row(&self, item: &Setting, timed: bool, cx: &mut Context<Self>) -> Div {
@@ -10452,7 +10642,13 @@ impl MainView {
                     .test_support()
             }));
         col()
-            .py_4()
+            .map(|d| {
+                if self.settings_arrange == Arrange::Columns {
+                    d.py_2()
+                } else {
+                    d.py_4()
+                }
+            })
             .gap_2()
             .child(
                 row()
@@ -11267,6 +11463,7 @@ impl MainView {
             self.modal_closing.as_mut().map(|(c, ..)| c),
             self.sub_opened.as_mut(),
             self.sub_closing.as_mut().map(|(c, _)| c),
+            self.dialog_refused.as_mut(),
         ]
         .into_iter()
         .flatten()
@@ -11304,7 +11501,14 @@ impl MainView {
             self.sub_closing = None;
         }
         self.dialog_t.set(1.);
+        if self
+            .dialog_refused
+            .is_some_and(|c| c.progress(DIALOG_SHAKE) >= 1.)
+        {
+            self.dialog_refused = None;
+        }
         if !self.motion {
+            self.dialog_refused = None;
             self.modal_opened = None;
             self.modal_closing = None;
             self.sub_opened = None;
@@ -11345,6 +11549,7 @@ impl MainView {
             || self.modal_closing.is_some()
             || self.sub_opened.is_some()
             || self.sub_closing.is_some()
+            || self.dialog_refused.is_some()
     }
 
     fn ask_motion_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {

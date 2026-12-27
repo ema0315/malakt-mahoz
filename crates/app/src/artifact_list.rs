@@ -228,6 +228,15 @@ impl MainView {
         }
     }
 
+    pub(crate) fn artifact_changed(&self, cx: &App) -> bool {
+        self.artifact_edit.as_ref().is_some_and(|edit| {
+            let opened = &edit.opened;
+            self.inputs.artifact_title.read(cx).value() != opened.title.as_str()
+                || self.inputs.artifact_body.read(cx).value() != opened.body.as_str()
+                || edit.kind != opened.kind
+        })
+    }
+
     pub fn close_artifact_edit(&mut self, cx: &mut Context<Self>) {
         self.artifact_edit = None;
         self.modal = Modal::Artifacts;

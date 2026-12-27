@@ -269,6 +269,7 @@ private struct PluginURL: View {
                 Btn(tr("取得"), "download", fill: .primary, tag: "plugin-url-fetch", enabled: !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy, run: run)
             }
         }
+        .holds(layer, !url.isEmpty || !version.isEmpty)
     }
 
     private func run() {

@@ -61,6 +61,15 @@ impl MainView {
         cx.notify();
     }
 
+    pub(crate) fn typed_plugin_url(&self, cx: &App) -> bool {
+        self.plugin_net
+            .inputs
+            .as_ref()
+            .is_some_and(|(url, version)| {
+                !url.read(cx).value().is_empty() || !version.read(cx).value().is_empty()
+            })
+    }
+
     fn fetch_typed_plugin(&mut self, cx: &mut Context<Self>) {
         let Some((url, version)) = &self.plugin_net.inputs else {
             return;

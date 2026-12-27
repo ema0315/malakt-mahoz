@@ -321,6 +321,7 @@ private struct Reenter: View {
                 Btn(tr("保存"), fill: .primary, tag: "caldav-save", enabled: !token.isEmpty, busy: busy, run: save)
             }
         }
+        .holds(layer, !token.isEmpty)
     }
 
     private func save() {
@@ -371,7 +372,7 @@ private struct AccountForm: View {
     let layer: DialogLayer
     @ObservedObject var accounts: Accounts
     let service: Service
-    @State private var syncs: Bool
+    @State private var syncs = true
     @State private var host = ""
     @State private var user = ""
     @State private var secret = ""
@@ -390,7 +391,6 @@ private struct AccountForm: View {
         self.layer = layer
         self.accounts = accounts
         self.service = service
-        _syncs = State(initialValue: service.login)
     }
 
     var body: some View {
@@ -399,12 +399,15 @@ private struct AccountForm: View {
             if let found { places(found) } else { form }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
         }
+        .holds(layer, typed)
     }
+
+    private var typed: Bool { found != nil || busy || file != nil || !place.isEmpty || [host, user, secret, name].contains { !$0.isEmpty } }
 
     @ViewBuilder private var form: some View {
         VStack(alignment: .leading, spacing: s(2)) {
             if !service.login {
-                Labelled(name: tr("方法")) { pick(way(syncs), "intake-mode", tr("方法"), [false, true].map { on in Choice(way(on), "", on == syncs) { syncs = on } }) }
+                Labelled(name: tr("方法")) { pick(way(syncs), "intake-mode", tr("方法"), [true, false].map { on in Choice(way(on), "", on == syncs) { syncs = on } }) }
             }
             if syncs { account } else { source }
         }

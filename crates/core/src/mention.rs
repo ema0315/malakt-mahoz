@@ -81,6 +81,32 @@ pub fn complete(text: &str, name: &str) -> String {
     }
 }
 
+pub fn calling(text: &str) -> Option<(usize, &str)> {
+    let (at, sign) = text.rmatch_indices(['/', '／']).next()?;
+    let query = &text[at + sign.len()..];
+    let starts_word = text[..at]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace);
+    (starts_word && !query.chars().any(char::is_whitespace)).then_some((at, query))
+}
+
+pub fn callable(text: &str, names: &[&str]) -> Vec<usize> {
+    let Some((_, query)) = calling(text) else {
+        return Vec::new();
+    };
+    (0..names.len())
+        .filter(|ix| matches(query, names[*ix]))
+        .collect()
+}
+
+pub fn call(text: &str, name: &str) -> String {
+    match calling(text) {
+        Some((at, _)) => format!("{}/{} ", &text[..at], handle(name)),
+        None => text.to_owned(),
+    }
+}
+
 pub fn matches(query: &str, name: &str) -> bool {
     let name = handle(name).to_lowercase();
     let query = query.to_lowercase();
@@ -191,7 +217,7 @@ fn romaji(text: &str, hepburn: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidates, complete, find, handle, pending, spans};
+    use super::{call, callable, calling, candidates, complete, find, handle, pending, spans};
 
     #[test]
     fn kana_names_match_romaji_and_hiragana() {
@@ -312,5 +338,18 @@ mod tests {
         );
         assert_eq!(complete("見当、＠e", "えて"), "見当、@えて ");
         assert_eq!(complete("なし", "えて"), "なし");
+    }
+
+    #[test]
+    fn a_skill_is_called_with_a_slash_at_the_start_of_a_word() {
+        assert_eq!(calling("/q7"), Some((0, "q7")));
+        assert_eq!(calling("見当 ／"), Some((7, "")));
+        assert_eq!(calling("q7/xk"), None);
+        assert_eq!(calling("/q7xk2mvp "), None);
+        let names = ["q7xk2mvp", "n3 vy"];
+        assert_eq!(callable("/", &names), [0, 1]);
+        assert_eq!(callable("/n3v", &names), [1]);
+        assert!(callable("見当", &names).is_empty());
+        assert_eq!(call("見当 /n3", names[1]), "見当 /n3vy ");
     }
 }
