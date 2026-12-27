@@ -18,6 +18,33 @@ const WS_AI_ICON: &str = "workspace.ai_icon";
 const STATS_PERIOD: &str = "stats.period";
 const STATS_WEEK: &str = "stats.week";
 
+pub const ARRANGE_SETTING: &str = "settings.arrange";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Arrange {
+    #[default]
+    Columns,
+    Stacked,
+}
+
+impl Arrange {
+    pub const ALL: [Arrange; 2] = [Arrange::Columns, Arrange::Stacked];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Arrange::Columns => "columns",
+            Arrange::Stacked => "stacked",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|a| a.code() == code)
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NewAssignee {

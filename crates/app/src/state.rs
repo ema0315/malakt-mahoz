@@ -783,6 +783,7 @@ pub struct MainView {
     pub pane_resize: bool,
     pub(crate) pane_prefix_back: Option<(FocusHandle, FocusHandle)>,
     pub pane_keys: malakt_core::panes::Keys,
+    pub settings_arrange: malakt_core::prefs::Arrange,
     pub pane_overlay: Option<crate::panes::PaneOverlay>,
     pub keys_help: Option<Entity<crate::keys_help::KeysHelp>>,
     pub pane_presets: Vec<(String, String)>,
@@ -1535,6 +1536,7 @@ impl MainView {
             pane_resize: false,
             pane_prefix_back: None,
             pane_keys: Default::default(),
+            settings_arrange: Default::default(),
             pane_overlay: None,
             keys_help: None,
             sub_modal: None,
@@ -1600,6 +1602,7 @@ impl MainView {
         this.load_panel_width(cx);
         this.load_columns(cx);
         this.load_pane_keys(cx);
+        this.load_settings_arrange(cx);
         this.load_pane_presets(cx);
         this.reload(cx);
         cx.observe_window_appearance(window, |_, window, cx| {
@@ -1686,6 +1689,7 @@ impl MainView {
         self.forgotten = false;
         self.today = view::today();
         self.load_pane_keys(cx);
+        self.load_settings_arrange(cx);
         if !self.quick_touched || self.quick_nav.as_ref() != Some(&self.nav) {
             self.reset_quick(cx);
         }

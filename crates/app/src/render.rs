@@ -1,4 +1,5 @@
 use malakt_core::act::Act;
+use malakt_core::prefs::Arrange;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -446,6 +447,7 @@ const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::System, "monitor"),
 ];
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
+const SETTINGS_SIDE_WIDTH: Pixels = px(148.);
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
 
@@ -464,6 +466,7 @@ pub(crate) struct SettingsLaid {
     items: Vec<Setting>,
     shown: Vec<crate::state::CustomizeSection>,
     compact: bool,
+    columns: bool,
     with_preview: bool,
 }
 
@@ -541,6 +544,7 @@ pub(crate) enum SettingKey {
     CalDav,
     Keys,
     PaneKeys,
+    SettingsArrange,
     NewWindow,
     Pomodoro,
     Timer,
@@ -815,20 +819,39 @@ pub(crate) fn setting_line(
     wide: bool,
     first: bool,
     narrow: bool,
+    tight: bool,
     theme: &gpui_kit::component::Theme,
 ) -> AnyElement {
     let label = col()
         .when(narrow, |d| d.flex_auto().min_w_0())
         .when(!narrow, |d| d.flex_1().min_w(px(160.)))
         .gap_0p5()
-        .child(div().text_sm().child(name))
-        .when_some(note, |d, note| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(note),
-            )
+        .map(|d| match note {
+            Some(note) if tight => d.child(
+                row()
+                    .gap_1()
+                    .child(div().min_w_0().text_sm().child(name))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("setting-note-{name}")))
+                            .flex_none()
+                            .child(app_icon("info").small().text_color(theme.muted_foreground))
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(note).build(window, cx)
+                            })
+                            .test_support(),
+                    ),
+            ),
+            _ => d
+                .child(div().text_sm().child(name))
+                .when_some(note, |d, note| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(note),
+                    )
+                }),
         });
     let control = if narrow && !wide {
         col()
@@ -840,12 +863,27 @@ pub(crate) fn setting_line(
         control
     };
     let line = if wide {
-        col().py_4().gap_3().child(label).child(control)
+        col()
+            .map(|d| {
+                if tight {
+                    d.py_2().gap_2()
+                } else {
+                    d.py_4().gap_3()
+                }
+            })
+            .child(label)
+            .child(control)
     } else {
         row()
             .flex_wrap()
             .justify_end()
-            .py_4()
+            .map(|d| {
+                if tight {
+                    d.py_1p5().min_h(px(44.))
+                } else {
+                    d.py_4()
+                }
+            })
             .gap_x_4()
             .gap_y_2()
             .child(label)
@@ -8230,6 +8268,7 @@ impl MainView {
         };
         SettingsLaid {
             compact: width < SETTINGS_COMPACT_WIDTH,
+            columns: self.settings_arrange == Arrange::Columns,
             with_preview: !searching && width >= SETTINGS_PREVIEW_WIDTH,
             query,
             pages,
@@ -8401,9 +8440,12 @@ impl MainView {
                 }
             }
         }
-        let changed = before
-            .as_ref()
-            .is_none_or(|b| b.shown != laid.shown || b.query != laid.query);
+        let changed = before.as_ref().is_none_or(|b| {
+            b.shown != laid.shown || b.query != laid.query || b.columns != laid.columns
+        });
+        if before.as_ref().is_some_and(|b| b.columns != laid.columns) {
+            self.settings_heights.borrow_mut().fill(None);
+        }
         if changed || scroll.item_count() != laid.shown.len() {
             let top = before.as_ref().and_then(|b| {
                 let at = scroll.logical_scroll_top();
@@ -8519,19 +8561,33 @@ impl MainView {
             .count()
             == 1;
         let label = !(single && section.label() == section.page().label());
-        block
-            .when(label, |d| {
-                d.child(
+        let heading = label.then(|| {
+            row()
+                .px_1()
+                .gap_2()
+                .text_color(theme.muted_foreground)
+                .child(app_icon(section.icon()).small())
+                .child(div().min_w_0().child(section.label()))
+        });
+        if laid.columns && !laid.compact {
+            return block
+                .child(
                     row()
-                        .px_1()
-                        .gap_2()
-                        .text_color(theme.muted_foreground)
-                        .child(app_icon(section.icon()).small())
-                        .child(section.label()),
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(SETTINGS_SIDE_WIDTH)
+                                .pt_3()
+                                .text_sm()
+                                .children(heading),
+                        )
+                        .child(div().flex_1().min_w_0().child(card)),
                 )
-            })
-            .child(card)
-            .into_any_element()
+                .into_any_element();
+        }
+        block.children(heading).child(card).into_any_element()
     }
 
     fn render_appearance(&mut self, cx: &mut Context<Self>) -> Div {
@@ -9221,6 +9277,18 @@ impl MainView {
         )]);
         all.extend([
             Setting::new(
+                Section::Display,
+                SettingKey::SettingsArrange,
+                say!("設定の並べ方"),
+                None,
+                list(&[
+                    mark!("設定"),
+                    mark!("並び"),
+                    mark!("段組"),
+                    mark!("レイアウト"),
+                ]),
+            ),
+            Setting::new(
                 Section::McpConnection,
                 SettingKey::McpKeyless,
                 say!("キーなしの接続"),
@@ -9560,6 +9628,7 @@ impl MainView {
     fn setting_row(&self, item: &Setting, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let narrow = self.viewport_width < NARROW;
+        let tight = self.settings_arrange == Arrange::Columns;
         let edge = |d: Div| {
             d.when(!first, |d| {
                 d.border_t_1().border_color(theme.border.opacity(0.6))
@@ -9587,6 +9656,7 @@ impl MainView {
                     row_kind.wide(),
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9601,6 +9671,7 @@ impl MainView {
                     row_kind.wide(),
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9622,6 +9693,7 @@ impl MainView {
                     true,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9635,7 +9707,9 @@ impl MainView {
                         .on_click(cx.listener(|this, _, window, cx| this.open_keys(window, cx))),
                 )
                 .into_any_element();
-                return setting_line(item.name, item.note, open, false, first, narrow, &theme);
+                return setting_line(
+                    item.name, item.note, open, false, first, narrow, tight, &theme,
+                );
             }
             SettingKey::PaneKeys => {
                 use malakt_core::panes::Keys;
@@ -9663,6 +9737,7 @@ impl MainView {
                     false,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9684,6 +9759,7 @@ impl MainView {
                     true,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9705,6 +9781,7 @@ impl MainView {
                     true,
                     first,
                     narrow,
+                    tight,
                     &theme,
                 );
             }
@@ -9768,6 +9845,24 @@ impl MainView {
                 | SettingKey::PluginFolders
                 | SettingKey::Keys
                 | SettingKey::PaneKeys => unreachable!(),
+                SettingKey::SettingsArrange => row()
+                    .gap_1()
+                    .children(Arrange::ALL.into_iter().map(|arrange| {
+                        chip(
+                            ("settings-arrange", arrange as usize),
+                            match arrange {
+                                Arrange::Columns => say!("2段組"),
+                                Arrange::Stacked => say!("1段"),
+                            },
+                            self.settings_arrange == arrange,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.set_settings_arrange(arrange, cx)
+                        }))
+                        .test_support()
+                    }))
+                    .into_any_element(),
                 SettingKey::LockNow => feel::gloss(
                     button("lock-now")
                         .icon(app_icon("lock"))
@@ -10405,7 +10500,9 @@ impl MainView {
                 }
             };
         let wide = item.key == SettingKey::AlertHour;
-        setting_line(item.name, item.note, control, wide, first, narrow, &theme)
+        setting_line(
+            item.name, item.note, control, wide, first, narrow, tight, &theme,
+        )
     }
 
     fn due_alert_row(&self, item: &Setting, timed: bool, cx: &mut Context<Self>) -> Div {
@@ -10443,7 +10540,13 @@ impl MainView {
                     .test_support()
             }));
         col()
-            .py_4()
+            .map(|d| {
+                if self.settings_arrange == Arrange::Columns {
+                    d.py_2()
+                } else {
+                    d.py_4()
+                }
+            })
             .gap_2()
             .child(
                 row()

@@ -3376,6 +3376,47 @@ fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppContext) {
+    use malakt_core::prefs::Arrange;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "open-settings");
+    let tile = |cx: &mut TestAppContext| {
+        let mut x = px(0.);
+        ui(cx, window, |window, _| {
+            x = window.find(("preset", 0usize)).bounds().origin.x
+        });
+        x
+    };
+    let columns = tile(cx);
+    let search = |cx: &mut TestAppContext, text: &'static str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.inputs
+                    .customize_search
+                    .update(cx, |s, cx| s.set_value(text, window, cx))
+            })
+        })
+    };
+    search(cx, "設定の並べ方");
+    click(cx, window, ("settings-arrange", 1usize));
+    cx.update(|cx| assert_eq!(view.read(cx).settings_arrange, Arrange::Stacked));
+    assert_eq!(
+        store(cx, |s| s.setting("settings.arrange").unwrap()).as_deref(),
+        Some("stacked")
+    );
+    search(cx, "");
+    assert!(tile(cx) < columns);
+    let (_, other) = open(cx, wide());
+    cx.update(|cx| assert_eq!(other.read(cx).settings_arrange, Arrange::Stacked));
+    search(cx, "設定の並べ方");
+    click(cx, window, ("settings-arrange", 0usize));
+    assert_eq!(store(cx, |s| s.setting("settings.arrange").unwrap()), None);
+    search(cx, "");
+    assert_eq!(tile(cx), columns);
+}
+
 fn let_dialogs_settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..12 {
         cx.executor()
