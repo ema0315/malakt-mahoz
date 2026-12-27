@@ -108,7 +108,7 @@ pub fn all(app: &mut App, frame: &mut Frame) {
         let lines = vec![
             Line::styled(say!("ロック中"), ink(GOLD)),
             state,
-            Line::styled(say!("Ctrl+Q で閉じる"), ink(MUTED)),
+            Line::styled(say!("Ctrl+C か Ctrl+Q で閉じる"), ink(MUTED)),
         ];
         frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
         return;
