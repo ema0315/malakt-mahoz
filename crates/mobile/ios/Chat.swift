@@ -190,7 +190,7 @@ private struct Listing: View {
         GeometryReader { room in
             ZStack(alignment: .topLeading) {
                 if window.listing {
-                    C.overlay.tap("chats-shade", label: tr("閉じる"), run: close).ignoresSafeArea().transition(.opacity)
+                    C.overlay.allowsHitTesting(false).tap("chats-shade", label: tr("閉じる"), run: close).ignoresSafeArea().transition(.opacity)
                     Chats(m: m, window: window, close: close)
                         .frame(width: min(u(260), room.size.width * 0.86), height: room.size.height - s(4), alignment: .top)
                         .background(Touch { _ in dismissKeyboard() })
@@ -221,7 +221,7 @@ private struct Threaded: View {
         GeometryReader { room in
             ZStack(alignment: .topTrailing) {
                 if let of = talk.branch {
-                    C.overlay.tap("thread-shade", label: tr("閉じる")) { talk.branch = nil }.ignoresSafeArea().transition(.opacity)
+                    C.overlay.allowsHitTesting(false).tap("thread-shade", label: tr("閉じる")) { talk.branch = nil }.ignoresSafeArea().transition(.opacity)
                     ThreadPanel(m: m, thread: m.thread(talk, of, window), bot: bot) { talk.branch = nil }
                         .frame(width: room.size.width * 0.86, height: room.size.height - s(4), alignment: .top)
                         .background(Touch { _ in dismissKeyboard() })

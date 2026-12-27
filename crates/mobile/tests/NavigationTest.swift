@@ -2598,8 +2598,12 @@ private let turnLimit = 120
         let away = m.window
         await wait("chat of the deleted bot in the third tab") { m.talk(main, away).gone }
         m.openChat(next)
+        await wait("new chat of the other bot in the third tab") { m.talk(next, away).form != nil }
         m.talk(next, away).send(first)
-        await wait("another chat in the third tab", 60) { !m.talk(next, away).running && said(m.talk(next, away), "bot").count == 1 }
+        if await !wait("another chat in the third tab", 60, { !m.talk(next, away).running && said(m.talk(next, away), "bot").count == 1 }) {
+            let now = m.talk(next, away)
+            flaw("third tab: running \(now.running), history \(now.history.map { $0.text("kind") }), fault \(now.fault), failed \(now.failed)")
+        }
         let apart = m.talk(next, away).id
         m.select(0)
         await wait("first tab again") { button("bot-again") != nil }
