@@ -12969,6 +12969,7 @@ every_place!(
 
 #[gpui_kit::test]
 fn a_message_with_a_task_shows_its_time_over_its_words(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt;
     let world = start(cx);
     let here = place(cx, &world, Spot::Right, &world.a.id.clone());
     world.say_back("名前はまだ無い。");
