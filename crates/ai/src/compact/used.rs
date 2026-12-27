@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use super::{skills_of, starts_message, POOL_TOOL};
+use super::{skills_of, starts_message, turn_tokens, POOL_TOOL};
 use crate::toolbox::READ_TOOLS;
 use crate::tools::{NOTE_HEAD, WORKSPACE_SKILLS_HEAD};
 use crate::wire::{strip_thinking, Turn, CONTINUE};
@@ -8,6 +8,8 @@ use crate::wire::{strip_thinking, Turn, CONTINUE};
 const KEPT_CHARS: usize = 200;
 
 const SHORT_CHARS: usize = 600;
+
+const WHOLE_TOKENS: u64 = 16_000;
 
 fn answered(turns: &[Turn], ix: usize) -> bool {
     turns[..ix]
@@ -31,6 +33,29 @@ fn request_start(turns: &[Turn]) -> usize {
         .unwrap_or(0)
 }
 
+fn passed(turns: &[Turn], start: usize) -> Vec<usize> {
+    let latest = turns
+        .iter()
+        .rposition(|turn| matches!(turn, Turn::Assistant { .. }))
+        .unwrap_or(0);
+    let results: Vec<(usize, u64)> = (start..turns.len())
+        .filter(|&ix| matches!(turns[ix], Turn::Tool { .. }))
+        .map(|ix| (ix, turn_tokens(&turns[ix])))
+        .collect();
+    let total: u64 = results.iter().map(|(_, size)| size).sum();
+    let cut = total.saturating_sub(WHOLE_TOKENS) / WHOLE_TOKENS * WHOLE_TOKENS;
+    let mut before = 0;
+    results
+        .into_iter()
+        .take_while(|&(ix, size)| {
+            let passed = before < cut && ix < latest;
+            before += size;
+            passed
+        })
+        .map(|(ix, _)| ix)
+        .collect()
+}
+
 fn brief(ix: usize, turn: &Turn) -> Option<Turn> {
     let Turn::Tool {
         id,
@@ -50,7 +75,7 @@ fn brief(ix: usize, turn: &Turn) -> Option<Turn> {
         id: id.clone(),
         name: name.clone(),
         output: format!(
-            "（前の依頼で使った結果なので省きました。全部（{count} 文字）は {POOL_TOOL} の n{ix} で読めます）\n{head}"
+            "（使い終わった結果なので省きました。全部（{count} 文字）は {POOL_TOOL} の n{ix} で読めます）\n{head}"
         ),
         is_error: *is_error,
     })
@@ -59,7 +84,7 @@ fn brief(ix: usize, turn: &Turn) -> Option<Turn> {
 pub(super) fn without_old_results(turns: &[Turn]) -> Cow<'_, [Turn]> {
     let start = request_start(turns);
     let mut out = Cow::Borrowed(turns);
-    for ix in 0..start {
+    for ix in (0..start).chain(passed(turns, start)) {
         if let Some(shorter) = brief(ix, &turns[ix]) {
             out.to_mut()[ix] = shorter;
         }
@@ -174,6 +199,33 @@ mod tests {
         assert_eq!(output(&sent[8]), long);
         let read = read_pool(&turns, "", &json!({"from": 2})).unwrap();
         assert!(read.contains(&long));
+    }
+
+    #[test]
+    fn a_long_tool_loop_keeps_the_latest_results_whole_and_moves_its_cut_in_steps() {
+        let long = "猫".repeat(4_000);
+        let mut turns = vec![Turn::User("q7xk2mvp".into())];
+        let mut cuts = Vec::new();
+        for n in 0..16 {
+            let id = format!("c{n}");
+            turns.push(said("", &[id.as_str()]));
+            turns.push(result(&id, &long));
+            let sent = without_old_results(&turns);
+            assert_eq!(output(sent.last().unwrap()), long);
+            cuts.push(
+                sent.iter()
+                    .filter(|turn| matches!(turn, Turn::Tool { .. }) && output_len(turn) < 600)
+                    .count(),
+            );
+        }
+        assert_eq!(cuts[..7], [0; 7]);
+        assert!(cuts[15] > 0 && cuts[15] < 14);
+        assert!(cuts.windows(2).all(|two| two[0] <= two[1]));
+        assert!(cuts.windows(2).filter(|two| two[0] != two[1]).count() <= 3);
+    }
+
+    fn output_len(turn: &Turn) -> usize {
+        output(turn).chars().count()
     }
 
     #[test]

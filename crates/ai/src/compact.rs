@@ -89,7 +89,8 @@ pub fn room(window: u64, fixed: u64) -> u64 {
 }
 
 pub fn aimed_room(window: u64, fixed: u64, turns: &[Turn]) -> u64 {
-    let current = turns_tokens(&turns[squeeze_point(turns)..]);
+    let turns = used::without_old_results(turns);
+    let current = turns_tokens(&turns[squeeze_point(&turns)..]);
     let needed = (current + current / 8).next_multiple_of(AIM_STEP);
     AIM_TOKENS
         .saturating_sub(fixed)
@@ -928,25 +929,11 @@ mod tests {
     fn the_request_being_answered_is_sent_whole_even_past_the_aim() {
         let mut turns = talk(40);
         let asked = turns.len();
-        turns.push(Turn::User("k3vn8rtc".into()));
-        for n in 0..30 {
-            let id = format!("d{n}");
-            turns.push(Turn::Assistant {
-                text: String::new(),
-                calls: vec![call(&id, "get_artifact", json!({"id": "y9fz3wqd"}))],
-                raw: None,
-            });
-            turns.push(Turn::Tool {
-                id,
-                name: "get_artifact".into(),
-                output: long(250),
-                is_error: false,
-            });
-        }
+        turns.push(Turn::User(long(8_000)));
         let room = aimed_room(1_000_000, 12_000, &turns);
         assert!(room > turns_tokens(&turns[asked..]));
         let sent = fit(&turns, room).unwrap();
-        assert!(sent.ends_with(&turns[asked + 1..]));
+        assert!(sent.ends_with(&turns[asked..]));
     }
 
     #[test]

@@ -923,7 +923,7 @@ fn cursor_prompt(request: &Request) -> String {
     let mut prompt = Script::new(request.system);
     if !request.tools.is_empty() {
         prompt.add(
-            "Answer normally unless you need the app tools below. For calls, end your reply with one or more blocks in this format and wait for results.\n\
+            "Answer normally unless you need the app tools below. For calls, end your reply with one or more blocks in this format and wait for results. Every round resends the conversation, so put all calls that do not depend on each other in one reply.\n\
              ```malakt-tool\n{\"name\": \"tool_name\", \"arguments\": {}}\n```\n\n# ツール\n",
         );
     }
