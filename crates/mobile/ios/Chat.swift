@@ -1908,7 +1908,13 @@ private struct PickList<More: View, Content: View>: View {
     }
 
     private var rows: some View {
-        Side { Spread(least: u(280) - 2) { VStack(alignment: .leading, spacing: 0) { content(limit) }.wide().padding(s(1)) } }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        Side { Spread(least: u(280) - 2) { VStack(alignment: .leading, spacing: 0) { content(limit) }.wide().padding(s(1)) } }.modifier(Sideways())
+    }
+}
+
+private struct Sideways: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) { content.scrollBounceBehavior(.basedOnSize, axes: .horizontal) } else { content }
     }
 }
 
@@ -1959,7 +1965,9 @@ private struct Heading: View {
 private struct Stuck: ViewModifier {
     func body(content: Content) -> some View {
         let edge = s(1)
-        return content.visualEffect { view, box in view.offset(x: max(0, edge - box.frame(in: .scrollView(axis: .horizontal)).minX)) }
+        if #available(iOS 17.0, *) {
+            content.visualEffect { view, box in view.offset(x: max(0, edge - box.frame(in: .scrollView(axis: .horizontal)).minX)) }
+        } else { content }
     }
 }
 

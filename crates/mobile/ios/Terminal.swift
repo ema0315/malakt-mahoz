@@ -567,6 +567,15 @@ private final class Along: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
+private struct PaneTapped: ViewModifier {
+    let run: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content.gesture(PaneTap(run: run)) } else { content.simultaneousGesture(TapGesture().onEnded { run() }) }
+    }
+}
+
+@available(iOS 18.0, *)
 private struct PaneTap: UIGestureRecognizerRepresentable {
     let run: () -> Void
 
@@ -615,7 +624,7 @@ private struct Consoles: View {
                     .id(terminal.panes[index].id)
                     .pane(tint: terminal.panes[index] is Web ? nil : paperColor, line: terminal.split && index == terminal.index ? C.primary : nil, inset: false)
                     .environment(\.colorScheme, terminal.panes[index] is Web ? scheme : .dark)
-                    .gesture(PaneTap { if terminal.index != index { terminal.select(index) } })
+                    .modifier(PaneTapped { if terminal.index != index { terminal.select(index) } })
             }
         }
         .padding(.horizontal, 6).padding(.bottom, 6)

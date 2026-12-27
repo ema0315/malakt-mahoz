@@ -244,7 +244,7 @@ struct Spoken: ViewModifier {
     }
 
     private var kinds: AccessibilityTraits {
-        if state?.flips == true { return [.isButton, .isToggle] }
+        if #available(iOS 17.0, *), state?.flips == true { return [.isButton, .isToggle] }
         return on == true ? [.isButton, .isSelected] : .isButton
     }
 
@@ -1332,7 +1332,15 @@ struct Side<Content: View>: View {
     }
 
     var body: some View {
-        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()).defaultScrollAnchor(from) }
+        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()).modifier(Leaning(from: from)) }
+    }
+}
+
+private struct Leaning: ViewModifier {
+    let from: UnitPoint?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) { content.defaultScrollAnchor(from) } else { content }
     }
 }
 
