@@ -22,6 +22,14 @@ const OPENCODE_NO_TITLE: (&str, &str) = (
     "OPENCODE_CONFIG_CONTENT",
     r#"{"agent":{"title":{"disable":true}}}"#,
 );
+const GROK_PACKAGE: &str = "@xai-official/grok";
+const GROK_PROGRAMS: [&str; 4] = ["grok", "agent-host", "cursor-agent", "agent"];
+const GROK_NO_EDITOR_LISTS: [&str; 4] = [
+    "GROK_CURSOR_SKILLS_ENABLED",
+    "GROK_CURSOR_MCPS_ENABLED",
+    "GROK_CLAUDE_SKILLS_ENABLED",
+    "GROK_CLAUDE_MCPS_ENABLED",
+];
 pub const MODELS_WAIT: Duration = Duration::from_secs(180);
 pub const MODELS_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const AUTH_REQUIRED: i64 = -32000;
@@ -759,13 +767,26 @@ pub fn window(command: &str) -> Option<u64> {
     (program_name(command)? == AGY).then_some(AGY_WINDOW)
 }
 
-fn env_of(command: &str) -> Option<(String, String)> {
-    let (name, value) = match program_name(command)?.as_str() {
-        MUSE => MUSE_ACP,
-        OPENCODE => OPENCODE_NO_TITLE,
-        _ => return None,
+fn is_grok(command: &str) -> bool {
+    program_name(command).is_some_and(|name| GROK_PROGRAMS.contains(&name.as_str()))
+        || command_words(command)
+            .iter()
+            .any(|word| word.starts_with(GROK_PACKAGE))
+}
+
+fn env_of(command: &str) -> Vec<(String, String)> {
+    if is_grok(command) {
+        return GROK_NO_EDITOR_LISTS
+            .iter()
+            .map(|name| ((*name).to_owned(), "false".to_owned()))
+            .collect();
+    }
+    let (name, value) = match program_name(command).as_deref() {
+        Some(MUSE) => MUSE_ACP,
+        Some(OPENCODE) => OPENCODE_NO_TITLE,
+        _ => return Vec::new(),
     };
-    Some((name.to_owned(), value.to_owned()))
+    vec![(name.to_owned(), value.to_owned())]
 }
 
 #[derive(Debug, Clone)]
@@ -1708,6 +1729,28 @@ mod tests {
         let config: Value = serde_json::from_str(&env[0].1).unwrap();
         assert_eq!(config["agent"]["title"]["disable"], true);
         assert!(agent_spec("qwen --acp", &here, |_| false).env.is_empty());
+    }
+
+    #[test]
+    fn grok_build_and_cursor_start_without_editor_skills_and_mcp_lists_and_keep_the_rules() {
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let off: Vec<(String, String)> = [
+            "GROK_CURSOR_SKILLS_ENABLED",
+            "GROK_CURSOR_MCPS_ENABLED",
+            "GROK_CLAUDE_SKILLS_ENABLED",
+            "GROK_CLAUDE_MCPS_ENABLED",
+        ]
+        .map(|name| (name.to_owned(), "false".to_owned()))
+        .into();
+        for command in [
+            "npx -y @xai-official/grok@latest agent stdio",
+            "agent-host agent stdio",
+            "cursor-agent acp",
+        ] {
+            assert_eq!(agent_spec(command, &here, |_| false).env, off);
+        }
     }
 
     #[test]
