@@ -897,6 +897,9 @@ op create_routine(
   @doc("true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する")
   webhook?: boolean,
 
+  @doc("added か completed。入れると、時刻でなくタスクの追加か完了があったときに実行する。空文字で時刻に戻す")
+  task_trigger?: string,
+
   @doc("false で止めておく。標準は true")
   enabled?: boolean,
 ): void;
@@ -915,6 +918,7 @@ op update_routine(
 
   @doc("true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する")
   webhook?: boolean,
+  task_trigger?: string,
   enabled?: boolean,
 ): void;
 

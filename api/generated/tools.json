@@ -2999,6 +2999,10 @@
             "type": "boolean",
             "description": "true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する"
           },
+          "task_trigger": {
+            "type": "string",
+            "description": "added か completed。入れると、時刻でなくタスクの追加か完了があったときに実行する。空文字で時刻に戻す"
+          },
           "enabled": {
             "type": "boolean",
             "description": "false で止めておく。標準は true"
@@ -3082,6 +3086,9 @@
           "webhook": {
             "type": "boolean",
             "description": "true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する"
+          },
+          "task_trigger": {
+            "type": "string"
           },
           "enabled": {
             "type": "boolean"

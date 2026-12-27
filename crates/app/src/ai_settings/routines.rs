@@ -10,6 +10,7 @@ use gpui_kit::*;
 use malakt_core::bots::AiBot;
 use malakt_core::repeat;
 use malakt_core::routine::{Routine, RoutinePatch};
+use malakt_core::task_events::TaskEventKind;
 use malakt_core::Store;
 use malakt_words::say;
 
@@ -824,6 +825,47 @@ impl AiSettings {
                     }
                 }),
         );
+        let watched = {
+            let (settings, id) = (settings.clone(), id.clone());
+            let now = r.task;
+            let shown = now.map_or_else(|| say!("なし").to_string(), |kind| kind.label());
+            div().flex().child(
+                button("routine-task")
+                    .accessibility_label(say!("タスク: {value}", value = shown))
+                    .outline()
+                    .small()
+                    .child(menu_face("list-todo", shown.into(), cx))
+                    .pop_menu(move |mut menu, _, _| {
+                        let choices = [
+                            None,
+                            Some(TaskEventKind::Added),
+                            Some(TaskEventKind::Completed),
+                        ];
+                        for choice in choices {
+                            let (settings, id) = (settings.clone(), id.clone());
+                            let text = choice
+                                .map_or_else(|| say!("なし").to_string(), TaskEventKind::label);
+                            menu = menu.item(
+                                PopupMenuItem::new(text).checked(choice == now).on_click(
+                                    move |_, _, cx| {
+                                        let _ = settings.update(cx, |this, cx| {
+                                            this.patch_routine(
+                                                &id,
+                                                RoutinePatch {
+                                                    task: Some(choice),
+                                                    ..RoutinePatch::default()
+                                                },
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        menu
+                    }),
+            )
+        };
         let repo = div().id("routine-repo").flex_1().min_w_0().child(
             Input::new(&self.routine_repo)
                 .aria_label(say!("リポジトリ"))
@@ -858,10 +900,11 @@ impl AiSettings {
             .child(field("bot", bot, cx))
             .child(field("AI", ai, cx))
             .when(r.timed(), |d| d.child(field(say!("いつ"), when, cx)))
+            .child(field(say!("タスク"), watched, cx))
             .when(watchable && !r.hook, |d| {
                 d.child(field(say!("プラグイン"), watch, cx))
             })
-            .when(!r.hook && r.watch.is_empty(), |d| {
+            .when(!r.hook && r.watch.is_empty() && r.task.is_none(), |d| {
                 d.child(field(say!("リポジトリ"), repo, cx)).child(field(
                     say!("ブランチ"),
                     branch,

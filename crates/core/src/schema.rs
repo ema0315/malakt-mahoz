@@ -738,6 +738,15 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     "#,
     "ALTER TABLE bot_routines ADD COLUMN watch TEXT NOT NULL DEFAULT '';",
+    r#"
+    ALTER TABLE bot_routines ADD COLUMN on_task TEXT NOT NULL DEFAULT '';
+    CREATE TABLE routine_task (
+        routine_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_routines(id) ON DELETE CASCADE,
+        seen INTEGER NOT NULL,
+        found TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+    CREATE INDEX changes_created ON changes(created_at);
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
