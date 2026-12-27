@@ -16,6 +16,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
 use malakt_core::folders::Home;
+use malakt_core::mention;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
 use malakt_core::{
@@ -29,6 +30,7 @@ use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
 use crate::bot::{self, Chat, Minds, State};
+use crate::calls::{self, Call};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
@@ -80,6 +82,7 @@ pub enum Spot {
     Head,
     Link(String),
     Say(PaneId, String),
+    Call(PaneId, usize),
 }
 
 #[derive(PartialEq)]
@@ -277,6 +280,8 @@ pub struct App {
     pub columns: Vec<Column>,
     pub due_format: view::DueFormat,
     pub keys: Keys,
+    pub skills: Vec<Call>,
+    homes: Vec<Home>,
     pub head: Head,
     pub choosing_head: bool,
     pub prefix: bool,
@@ -305,7 +310,9 @@ impl App {
         let mut app = Self {
             store,
             db: db.to_owned(),
-            minds: Minds::new(db, homes, out.clone())?,
+            minds: Minds::new(db, homes.clone(), out.clone())?,
+            skills: Vec::new(),
+            homes,
             out,
             locked: true,
             unlock: Unlock::Closed(None),
@@ -1086,6 +1093,47 @@ impl App {
         !self.chats.get(chat).is_some_and(answering) && model::asked(&editor.text()).is_some()
     }
 
+    fn load_calls(&mut self, editor: &Editor) {
+        if mention::calling(&editor.head()).is_none() {
+            return;
+        }
+        match calls::skills(&mut self.store, &self.homes) {
+            Ok(skills) => self.skills = skills,
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+    }
+
+    fn key_calls(&mut self, chat: &str, editor: &mut Editor, key: KeyEvent) -> bool {
+        let answering = |c: &Chat| matches!(c.state, State::Asking(_));
+        if self.chats.get(chat).is_some_and(answering) {
+            return false;
+        }
+        let calls = calls::offered(&self.skills, editor);
+        let Some(last) = calls.len().checked_sub(1) else {
+            return false;
+        };
+        let at = calls::chosen(&calls, editor);
+        let model = calls::is_model(&calls[at], editor);
+        match key.code {
+            KeyCode::Up => editor.call_at = at.checked_sub(1).unwrap_or(last),
+            KeyCode::Down => editor.call_at = (at + 1) % calls.len(),
+            KeyCode::Esc => editor.calls_closed = Some(editor.text()),
+            KeyCode::Tab if model => *editor = Editor::with(&format!("{} ", model::COMMAND)),
+            KeyCode::Enter if !newline(key) && !model => editor.call(&calls[at].name),
+            KeyCode::Tab => editor.call(&calls[at].name),
+            _ => return false,
+        }
+        true
+    }
+
+    fn click_call(&mut self, id: PaneId, ix: usize) {
+        self.set_focus(id);
+        if let Some(Pane::Bot { editor, .. }) = self.panes.get_mut(&id) {
+            editor.call_at = ix;
+            self.inside(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        }
+    }
+
     pub fn around(&self) -> Around<'_> {
         Around::of(self.app_open, &self.keyed)
     }
@@ -1243,9 +1291,7 @@ impl App {
                 chooser,
             } => match (key.code, *link) {
                 _ if chooser.is_some() => self.key_chooser(chat, chooser, key),
-                (KeyCode::Tab, _) if model::suggested(&editor.text()) => {
-                    *editor = Editor::with(&format!("{} ", model::COMMAND));
-                }
+                (_, None) if self.key_calls(chat, editor, key) => {}
                 (KeyCode::Enter, None) if !newline(key) && self.asks_model(chat, editor) => {
                     let typed = editor.take();
                     let query = model::asked(&typed).unwrap_or_default();
@@ -1265,7 +1311,11 @@ impl App {
                 (KeyCode::Esc, Some(_)) => *link = None,
                 _ => {
                     *link = None;
+                    let calling = mention::calling(&editor.head()).is_some();
                     self.key_bot(chat, editor, back, key);
+                    if !calling {
+                        self.load_calls(editor);
+                    }
                 }
             },
             Pane::Shell(id) => {
@@ -1655,6 +1705,7 @@ impl App {
                     }
                     Some(Spot::Link(url)) => return self.open_link(&url),
                     Some(Spot::Say(id, text)) => return self.say_choice(id, text),
+                    Some(Spot::Call(id, ix)) => return self.click_call(id, ix),
                     None => {}
                 }
                 match under {
@@ -1851,6 +1902,8 @@ impl App {
             Some(Pane::Bot { editor, link, .. }) => {
                 *link = None;
                 editor.insert(text);
+                let editor = editor.clone();
+                self.load_calls(&editor);
             }
             Some(Pane::Pick { query, .. }) => {
                 query.insert(text);
@@ -2810,6 +2863,34 @@ mod tests {
         assert_eq!(app.bot_in(1), Some(bot.as_str()));
         assert_eq!(bot_text(&app), "k3v8x1");
         assert!(matches!(app.panes.get(&0), Some(Pane::Tasks(_))));
+    }
+
+    #[test]
+    fn a_skill_picked_after_a_slash_goes_into_the_input() {
+        let (_dir, mut app) = open_app();
+        let chat = Chat::new("c4", &app.bots[0].id);
+        app.chats.insert("c4".into(), chat);
+        app.panes.insert(
+            app.layout.focus(),
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+                link: None,
+                chooser: None,
+            },
+        );
+        press(&mut app, KeyCode::Char('/'));
+        app.skills = vec![Call {
+            name: "q7xk2mvp".into(),
+            about: String::new(),
+        }];
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        let Some(Pane::Bot { editor, .. }) = app.panes.get(&app.layout.focus()) else {
+            panic!("bot のペインがない");
+        };
+        assert_eq!(editor.text(), "/q7xk2mvp ");
     }
 
     #[test]
