@@ -17,6 +17,7 @@ const UNREACHED: &str =
 const CUT: &str = mark!("PC との接続が切れました");
 
 const GLANCE: Duration = Duration::from_millis(900);
+const HEED: Duration = Duration::from_millis(50);
 const AT_ONCE: usize = 64;
 
 pub(super) fn reach(addresses: &[IpAddr], port: u16, wait: Duration) -> mpsc::Receiver<TcpStream> {
@@ -54,6 +55,27 @@ fn look_around(near: &[IpAddr], port: u16, keys: &Keys, host: &Key) -> Result<Sh
         }
     }
     bail!(tell(UNREACHED))
+}
+
+fn look_around_until(
+    near: &[IpAddr],
+    port: u16,
+    keys: &Keys,
+    host: &Key,
+    gives_up: impl Fn() -> bool,
+) -> Result<Shaken> {
+    let (tx, rx) = mpsc::channel();
+    let (near, keys, host) = (near.to_vec(), keys.clone(), *host);
+    thread::spawn(move || {
+        let _ = tx.send(look_around(&near, port, &keys, &host));
+    });
+    loop {
+        match rx.recv_timeout(HEED) {
+            Ok(found) => return found,
+            Err(RecvTimeoutError::Timeout) if !gives_up() => {}
+            Err(_) => bail!(tell(UNREACHED)),
+        }
+    }
 }
 
 const TYPED_TRIES: usize = 3;
@@ -175,11 +197,12 @@ impl Guest {
         port: u16,
         addresses: &[IpAddr],
         near: &[IpAddr],
+        gives_up: impl Fn() -> bool,
         heard: impl Fn(Said) + Send + 'static,
     ) -> Result<Self> {
         let shaken = match open_one(reach(addresses, port, REACH), keys, host) {
             Err(e) if e.to_string() != UNKNOWN && !near.is_empty() => {
-                look_around(near, port, keys, host)?
+                look_around_until(near, port, keys, host, gives_up)?
             }
             opened => opened?,
         };
