@@ -34,6 +34,10 @@ const SINGLE_TOPICS: usize = 10;
 
 const ROOM_PERCENT: u64 = 80;
 
+const AIM_TOKENS: u64 = 50_000;
+
+const AIM_STEP: u64 = 8_192;
+
 const MAX_ATTEMPTS: usize = 4;
 
 const POOL_HITS: usize = 20;
@@ -80,6 +84,15 @@ pub fn fixed_tokens(system: &str, tools: &[ToolDef]) -> u64 {
 
 pub fn room(window: u64, fixed: u64) -> u64 {
     (window * ROOM_PERCENT / 100).saturating_sub(fixed)
+}
+
+pub fn aimed_room(window: u64, fixed: u64, turns: &[Turn]) -> u64 {
+    let current = turns_tokens(&turns[squeeze_point(turns)..]);
+    let needed = (current + current / 8).next_multiple_of(AIM_STEP);
+    AIM_TOKENS
+        .saturating_sub(fixed)
+        .max(needed)
+        .min(room(window, fixed))
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -144,7 +157,7 @@ pub fn elide(turn: &Turn) -> Turn {
             let count = output.chars().count();
             let output = if count > 600 {
                 let head: String = output.chars().take(300).collect();
-                format!("（古いツールの結果なので省きました。元は {count} 文字です）\n{head}")
+                format!("（古いツールの結果なので省きました。元は {count} 文字で、{POOL_TOOL} で読めます）\n{head}")
             } else {
                 output.clone()
             };
@@ -429,6 +442,11 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
         .copied()
         .find(|&m| total - cum[m] <= recent)
         .unwrap_or(last);
+    let current = squeeze_point(turns);
+    let keep = match total - cum[current] + room / 10 <= room {
+        true => keep.min(current),
+        false => keep,
+    };
     let elided: Vec<Turn> = turns[..keep].iter().map(elide).collect();
     let mut elided_cum = vec![0u64];
     for turn in &elided {
@@ -876,6 +894,47 @@ mod tests {
         });
         let after = fit(&turns, room).unwrap();
         assert_eq!(&after[..before.len()], &before[..]);
+    }
+
+    #[test]
+    fn a_long_chat_on_a_large_model_is_sent_within_about_fifty_thousand_tokens() {
+        let turns = talk(400);
+        let fixed = 12_000;
+        let room = aimed_room(1_000_000, fixed, &turns);
+        assert_eq!(room, AIM_TOKENS - fixed);
+        let sent = fit(&turns, room).unwrap();
+        assert!(fixed + turns_tokens(&sent) <= AIM_TOKENS);
+    }
+
+    #[test]
+    fn the_request_being_answered_is_sent_whole_even_past_the_aim() {
+        let mut turns = talk(40);
+        let asked = turns.len();
+        turns.push(Turn::User("k3vn8rtc".into()));
+        for n in 0..30 {
+            let id = format!("d{n}");
+            turns.push(Turn::Assistant {
+                text: String::new(),
+                calls: vec![call(&id, "get_artifact", json!({"id": "y9fz3wqd"}))],
+                raw: None,
+            });
+            turns.push(Turn::Tool {
+                id,
+                name: "get_artifact".into(),
+                output: long(250),
+                is_error: false,
+            });
+        }
+        let room = aimed_room(1_000_000, 12_000, &turns);
+        assert!(room > turns_tokens(&turns[asked..]));
+        let sent = fit(&turns, room).unwrap();
+        assert!(sent.ends_with(&turns[asked + 1..]));
+    }
+
+    #[test]
+    fn a_small_model_keeps_the_room_of_its_window() {
+        let turns = talk(2);
+        assert_eq!(aimed_room(32_768, 1_000, &turns), room(32_768, 1_000));
     }
 
     #[test]

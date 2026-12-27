@@ -123,6 +123,8 @@ pub enum Typing {
     Start(String),
     Description(String),
     Subtask(String),
+    Reply { task: String, root: String },
+    Edit(String),
     Choose(Picking),
     Filter(Filtering),
 }
@@ -369,6 +371,7 @@ pub struct TaskList {
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
     pub related: Related,
+    pub comment: Option<String>,
 }
 
 pub enum Pane {
@@ -2014,7 +2017,47 @@ impl App {
         }
         let mut left_by_us = false;
         match key.code {
+            KeyCode::Esc if list.chosen_comment().is_some() => list.comment = None,
             KeyCode::Esc => list.open = None,
+            KeyCode::Char('J') => list.step_comment(false),
+            KeyCode::Char('K') => list.step_comment(true),
+            KeyCode::Char('E') => {
+                if let Some(comment) = list.chosen_comment() {
+                    let (id, body) = (comment.id.clone(), comment.body.clone());
+                    list.editor = Editor::with(&body);
+                    list.typing = Typing::Edit(id);
+                }
+            }
+            KeyCode::Char('R') => {
+                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+                    let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
+                    let task = comment.task_id.clone();
+                    list.editor.take();
+                    list.typing = Typing::Reply { task, root };
+                }
+            }
+            KeyCode::Char('V') => {
+                let chosen = list.chosen_comment().filter(|c| c.is_thread_root());
+                if let Some(comment) = chosen {
+                    let act = Act::ResolveComment {
+                        id: comment.id.clone(),
+                        on: comment.resolved_at.is_none(),
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
+            KeyCode::Char('P') => {
+                let chosen = list.chosen_comment().filter(|c| !c.is_completion_report());
+                if let Some(comment) = chosen {
+                    let act = Act::PinComment {
+                        id: comment.id.clone(),
+                        on: !comment.pinned,
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
             KeyCode::Up | KeyCode::Char('k') => list.step(true),
             KeyCode::Down | KeyCode::Char('j') => list.step(false),
@@ -2266,6 +2309,25 @@ impl App {
             }
             Typing::Description(id) => {
                 let act = Act::Description {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Reply { task, root } => {
+                let act = Act::Comment {
+                    id: task.clone(),
+                    body: text.clone(),
+                    review: false,
+                    reply: Some(root.clone()),
+                    status: None,
+                    quote: None,
+                    anchor: None,
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Edit(id) => {
+                let act = Act::EditComment {
                     id: id.clone(),
                     text: text.clone(),
                 };
@@ -3159,7 +3221,30 @@ impl TaskList {
             editor: Editor::default(),
             open: None,
             related: Related::default(),
+            comment: None,
         }
+    }
+
+    pub fn chosen_comment(&self) -> Option<&Comment> {
+        let (_, comments) = self.open.as_ref()?;
+        let chosen = self.comment.as_deref()?;
+        comments.iter().find(|comment| comment.id == chosen)
+    }
+
+    fn step_comment(&mut self, up: bool) {
+        let Some((_, comments)) = &self.open else {
+            return;
+        };
+        let at = comments
+            .iter()
+            .position(|comment| Some(&comment.id) == self.comment.as_ref());
+        let next = match (at, up) {
+            (Some(at), true) => at.saturating_sub(1),
+            (Some(at), false) => (at + 1).min(comments.len().saturating_sub(1)),
+            (None, true) => comments.len().saturating_sub(1),
+            (None, false) => 0,
+        };
+        self.comment = comments.get(next).map(|comment| comment.id.clone());
     }
 
     pub fn at(&self) -> usize {
@@ -3796,6 +3881,36 @@ mod tests {
         assert!(app.store.task(&id).is_err());
         press(&mut app, KeyCode::Char('u'));
         assert!(app.store.task(&id).is_ok());
+    }
+
+    #[test]
+    fn a_chosen_comment_is_edited_pinned_answered_and_resolved() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let new = malakt_core::NewComment {
+            body: "q7xk2m".into(),
+            review: true,
+            ..Default::default()
+        };
+        let root = app.store.add_comment_with(&id, None, &new).unwrap().id;
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        for code in ['J', 'E'] {
+            press(&mut app, KeyCode::Char(code));
+        }
+        typed(&mut app, "h3");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('P'));
+        press(&mut app, KeyCode::Char('R'));
+        typed(&mut app, "t4hz9w");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('V'));
+        let comments = app.store.comments(&id).unwrap();
+        let first = comments.iter().find(|c| c.id == root).unwrap();
+        assert_eq!(first.body, "q7xk2mh3");
+        assert!(first.pinned && first.resolved_at.is_some());
+        let reply = comments.iter().find(|c| c.id != root).unwrap();
+        assert_eq!(reply.reply_to.as_ref(), Some(&root));
     }
 
     #[test]
