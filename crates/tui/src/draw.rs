@@ -296,7 +296,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             None,
         ));
     };
-    let unread = notices::unread(&app.notices);
+    let unread = app.unread;
     rows.push((say!("ホーム").into(), String::new(), Some(Go::Home)));
     rows.push((
         say!("通知").into(),

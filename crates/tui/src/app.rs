@@ -18,7 +18,7 @@ use malakt_core::artifact::Info;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
-use malakt_core::folders::Home;
+use malakt_core::folders::{self, Home};
 use malakt_core::mention;
 use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
@@ -588,6 +588,7 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
+    pub unread: u32,
     pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
@@ -615,6 +616,7 @@ pub struct App {
     pub folded: HashSet<String>,
     pub naming: Option<Naming>,
     pub(crate) sorting: (view::Sort, bool),
+    sorted: bool,
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
     pub area: Rect,
@@ -673,6 +675,7 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
+            unread: 0,
             pages: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
@@ -698,6 +701,7 @@ impl App {
             folded: HashSet::new(),
             naming: None,
             sorting: Default::default(),
+            sorted: false,
             notice: None,
             spots: Vec::new(),
             area: Rect::default(),
@@ -715,9 +719,6 @@ impl App {
             app.chats.insert(malakt_core::new_id(), chat);
         }
         app.refresh()?;
-        if let Some(Pane::Tasks(list)) = app.panes.get_mut(&0) {
-            (list.query.sort, list.query.descending) = app.sorting;
-        }
         app.note(Ok(()));
         Ok(app)
     }
@@ -754,6 +755,7 @@ impl App {
         }
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
+        self.unread = self.store.unread_notice_count()?;
         self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
@@ -761,6 +763,13 @@ impl App {
         let sort = self.store.setting(filter::SORT)?;
         let descending = self.store.setting(filter::DESCENDING)?;
         self.sorting = filter::sorting(sort.as_deref(), descending.as_deref());
+        if !std::mem::replace(&mut self.sorted, true) {
+            for pane in self.panes.values_mut() {
+                if let Pane::Tasks(list) = pane {
+                    (list.query.sort, list.query.descending) = self.sorting;
+                }
+            }
+        }
         self.folded = side::folded(&self.store.setting(side::FOLDED)?.unwrap_or_default());
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
@@ -1142,8 +1151,11 @@ impl App {
             }
             Pane::Tasks(list) => {
                 let lists = &mut self.drafts.lists;
-                let kept =
-                    |(of, kept): &(PaneId, Box<TaskList>)| kept.place == list.place && mine(*of);
+                let target = list.open.as_ref().map(|(task, _)| task.id.clone());
+                let kept = |(of, kept): &(PaneId, Box<TaskList>)| {
+                    let shows = |id| kept.open.as_ref().is_some_and(|(task, _)| task.id == id);
+                    kept.place == list.place && mine(*of) && target.clone().is_none_or(shows)
+                };
                 if let Some(ix) = lists.iter().rposition(kept) {
                     *list = lists.remove(ix).1;
                 }
@@ -3134,6 +3146,9 @@ impl App {
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
         page.locked = self.lockable;
+        if page.of == Page::Skills {
+            self.store.put_folder_skills(folders::read(&self.homes));
+        }
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
@@ -4001,6 +4016,24 @@ mod tests {
         for _ in 0..at {
             press(app, KeyCode::Down);
         }
+    }
+
+    #[test]
+    fn the_saved_sort_is_applied_to_the_first_list_after_unlocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("q7.sqlite3");
+        let mut store = Store::open(&db).unwrap();
+        lock::enable(&mut store).unwrap();
+        store.set_setting(filter::DESCENDING, Some("1")).unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&db, Vec::new(), out).unwrap();
+        app.unlock = Unlock::Asking;
+        app.unlocked(Ok(()));
+        let descending = app.panes.values().any(|pane| match pane {
+            Pane::Tasks(list) => list.query.descending,
+            _ => false,
+        });
+        assert!(descending);
     }
 
     #[test]

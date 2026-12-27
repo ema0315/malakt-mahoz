@@ -8,10 +8,6 @@ use crate::bot::Chat;
 
 pub const SHOWN: usize = 100;
 
-pub fn unread(notices: &[Notice]) -> usize {
-    notices.iter().filter(|n| n.is_unread()).count()
-}
-
 pub fn chosen(notices: &[Notice], held: Option<&str>) -> Option<usize> {
     let found = held.and_then(|id| notices.iter().position(|n| n.id == id));
     found.or_else(|| (!notices.is_empty()).then_some(0))
@@ -54,6 +50,10 @@ impl App {
         self.note(done);
         if notice.kind == NoticeKind::BotCheckIn {
             let chat = notice.chat_id.filter(|chat| !chat.is_empty())?;
+            let held = self.chats.iter().find(|(_, c)| c.id() == chat);
+            if let Some((key, _)) = held {
+                return Some(Go::Chat(key.clone()));
+            }
             let saved = chats::load(&self.store, &chat).ok().flatten()?;
             let bot = saved.get("bot").and_then(|b| b.as_str())?.to_owned();
             self.chats
@@ -109,8 +109,48 @@ mod tests {
         assert_eq!(app.notices.len(), 1);
         press(&mut app, KeyCode::Char(' '));
         assert!(!app.store.task(&task.id).unwrap().status.is_open());
-        assert_eq!(unread(&app.notices), 0);
+        assert_eq!(app.unread, 0);
         app.go(Go::Task(task.id.clone()));
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) => {
+                let open = list.open.as_ref().map(|(t, _)| t.id.clone());
+                assert_eq!(open, Some(task.id));
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn unread_notices_older_than_the_listed_ones_are_counted() {
+        let (_dir, mut app) = open_app();
+        let task = app
+            .store
+            .create_task(None, &TaskDraft::titled("q7xk2m"))
+            .unwrap();
+        for n in 0..=SHOWN {
+            app.store
+                .add_bot_comment_notice("v8r", &format!("n{n}"), "", "h5pk", &task.id)
+                .unwrap();
+        }
+        app.go(Go::Notices);
+        assert_eq!(app.notices.len(), SHOWN);
+        assert_eq!(app.unread as usize, SHOWN + 1);
+    }
+
+    #[test]
+    fn a_notice_shows_its_task_over_a_search_left_in_the_list() {
+        let (_dir, mut app) = open_app();
+        let task = app
+            .store
+            .create_task(None, &TaskDraft::titled("q7xk2m"))
+            .unwrap();
+        app.store
+            .add_bot_comment_notice("v8r", "n3w", "", "h5pk", &task.id)
+            .unwrap();
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Char('z'));
+        app.go(Go::Notices);
+        press(&mut app, KeyCode::Enter);
         match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) => {
                 let open = list.open.as_ref().map(|(t, _)| t.id.clone());

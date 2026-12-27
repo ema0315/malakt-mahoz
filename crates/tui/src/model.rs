@@ -391,7 +391,9 @@ impl Chooser {
         let (provider, model) = self.asked_of().filter(|(p, _)| p.is_agent())?;
         let used = known.seats.model_of(provider);
         let model = Some(model).filter(|m| !m.is_empty()).unwrap_or(used);
-        Some(self.want(known, provider, model, true))
+        let mut want = self.want(known, provider, model, true);
+        want.picked = matches!(self.page().step, Step::Effort(..));
+        Some(want)
     }
 
     pub fn title(&self, known: &Known) -> String {
@@ -773,5 +775,19 @@ mod tests {
             chooser.enter(&filled, OPEN),
             Next::Look(want) if want.model == "k3v8"
         ));
+    }
+
+    #[test]
+    fn reloading_the_depths_asks_about_the_model_on_the_page() {
+        let provider = Provider::parse("acp-codex").unwrap();
+        let mut model = told("k3v8");
+        model["agent"]["settings"] = Value::Null;
+        let listed = json!({models_key(provider, None): [model]});
+        let known = known(&[(acp_options::MODELS_SETTING, listed)]);
+        let (mut chooser, _) = opened_at_agent(&known);
+        chooser.enter(&known, OPEN);
+        let want = chooser.reload(&known).unwrap();
+        assert_eq!(want.ask()["model"], "k3v8");
+        assert_eq!(want.ask()["again"], true);
     }
 }
