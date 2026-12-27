@@ -9,15 +9,15 @@ AI 시대의 작업 관리 도구
 
 [日本語](README.md) | 한국어 | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/list-dark.webp"><img alt="작업 목록" src="docs/images/list-light.webp"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/list-dark.webp"><img alt="작업 목록" src="docs/images/ko/list-light.webp"></picture>
 <sub>작업 목록</sub>
 
 <table>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp"><img alt="홈" src="docs/images/home-light.webp"></picture><br><sub>홈</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/detail-dark.webp"><img alt="작업 상세" src="docs/images/detail-light.webp"></picture><br><sub>작업 상세</sub></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/date-dark.webp"><img alt="시작일과 기한 입력" src="docs/images/date-light.webp"></picture><br><sub>시작일과 기한 입력</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/panes-dark.webp"><img alt="창 분할" src="docs/images/panes-light.webp"></picture><br><sub>창 분할</sub></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/stats-dark.webp"><img alt="통계" src="docs/images/stats-light.webp"></picture><br><sub>통계</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ai-dark.webp"><img alt="AI bot과 터미널" src="docs/images/ai-light.webp"></picture><br><sub>AI bot과 터미널</sub></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img alt="앱 내 브라우저의 다운로드" src="docs/images/browser-light.webp"></picture><br><sub>앱 내 브라우저의 다운로드</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.webp"><img alt="설정" src="docs/images/settings-light.webp"></picture><br><sub>설정</sub></td></tr>
-<tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/pomodoro-dark.webp"><img alt="포모도로 (별도 창)" src="docs/images/pomodoro-light.webp" width="320"></picture><br><sub>포모도로 (별도 창)</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/home-dark.webp"><img alt="홈" src="docs/images/ko/home-light.webp"></picture><br><sub>홈</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/detail-dark.webp"><img alt="작업 상세" src="docs/images/ko/detail-light.webp"></picture><br><sub>작업 상세</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/date-dark.webp"><img alt="시작일과 기한 입력" src="docs/images/ko/date-light.webp"></picture><br><sub>시작일과 기한 입력</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/panes-dark.webp"><img alt="창 분할" src="docs/images/ko/panes-light.webp"></picture><br><sub>창 분할</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/stats-dark.webp"><img alt="통계" src="docs/images/ko/stats-light.webp"></picture><br><sub>통계</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/ai-dark.webp"><img alt="AI bot과 터미널" src="docs/images/ko/ai-light.webp"></picture><br><sub>AI bot과 터미널</sub></td></tr>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/browser-dark.webp"><img alt="앱 내 브라우저의 다운로드" src="docs/images/ko/browser-light.webp"></picture><br><sub>앱 내 브라우저의 다운로드</sub></td><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/settings-dark.webp"><img alt="설정" src="docs/images/ko/settings-light.webp"></picture><br><sub>설정</sub></td></tr>
+<tr><td colspan="2" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ko/pomodoro-dark.webp"><img alt="포모도로 (별도 창)" src="docs/images/ko/pomodoro-light.webp" width="320"></picture><br><sub>포모도로 (별도 창)</sub></td></tr>
 </table>
 
 ## 기능
