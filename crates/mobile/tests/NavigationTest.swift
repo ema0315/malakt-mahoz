@@ -4509,16 +4509,16 @@ private let turnLimit = 120
         let sent = { (key: String) in pane.sheet.text().components(separatedBy: "[\(key)]").count - 1 }
         await seek("key:left")
         guard let left = button("key:left"), let tab = button("key:tab") else { throw Failure("keys of the PC") }
-        left.touchesBegan([], with: nil)
-        left.touchesCancelled([], with: nil)
+        left.land(nil)
+        left.stop()
         await wait("arrow sent as the finger lands") { sent("left") == 1 }
-        tab.touchesBegan([], with: nil)
+        tab.land(nil)
         await wait("Tab sent as the finger lands") { sent("tab") == 1 }
         await pause(0.6)
-        tab.touchesEnded([], with: nil)
-        left.touchesBegan([], with: nil)
+        tab.stop()
+        left.land(nil)
         await wait("arrow repeated while held") { sent("left") > 3 }
-        left.touchesEnded([], with: nil)
+        left.stop()
         await pause(0.4)
         let all = sent("left")
         await pause(0.2)

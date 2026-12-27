@@ -387,7 +387,8 @@ struct Pin: UIViewRepresentable {
 class TouchView: UIView {
     var enabled = true
     var tapOnly = false
-    var strike = Strike.release
+    var strike = Strike.release { didSet { if strike != .release && finger == nil { watch() } } }
+    private var finger: UILongPressGestureRecognizer?
     var hold: ((CGRect) -> Void)?
     var change: (Bool) -> Void = { _ in }
     var run: (CGRect) -> Void = { _ in }
@@ -414,14 +415,38 @@ class TouchView: UIView {
 
     func fireHold() { if enabled { hold?(rect) } }
 
+    private func watch() {
+        let made = UILongPressGestureRecognizer(target: self, action: #selector(fingered))
+        made.minimumPressDuration = 0
+        made.allowableMovement = .greatestFiniteMagnitude
+        made.cancelsTouchesInView = false
+        made.delegate = self
+        addGestureRecognizer(made)
+        finger = made
+    }
+
+    @objc private func fingered(_ press: UILongPressGestureRecognizer) {
+        switch press.state {
+        case .began: land(press.location(in: self))
+        case .changed: if strayed(press.location(in: self)) { stop() }
+        default: stop()
+        }
+    }
+
+    private func strayed(_ point: CGPoint) -> Bool { !bounds.insetBy(dx: -24, dy: -24).contains(point) }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if strike == .release { land(touches.first?.location(in: self)) }
+    }
+
+    func land(_ point: CGPoint?) {
         guard enabled else { return }
         clock?.cancel()
         down = true
         began = Date()
-        start = touches.first?.location(in: nil) ?? .zero
+        start = point.map { convert($0, to: nil) } ?? .zero
         change(true)
-        lighten(touches.first?.location(in: self))
+        lighten(point)
         if strike != .release { fire() }
         if strike == .repeated { return again() }
         guard hold != nil else { return }
@@ -450,16 +475,15 @@ class TouchView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard down, let touch = touches.first else { return }
-        if !bounds.insetBy(dx: -24, dy: -24).contains(touch.location(in: self)) { return stop() }
+        guard strike == .release, down, let touch = touches.first else { return }
+        if strayed(touch.location(in: self)) { return stop() }
         let now = touch.location(in: nil)
         if tapOnly, hypot(now.x - start.x, now.y - start.y) > 10 { stop() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard down else { return }
+        guard strike == .release, down else { return }
         stop()
-        guard strike == .release else { return }
         if let touch = touches.first, picked(touch.location(in: self)) { return }
         fire()
     }
@@ -468,9 +492,9 @@ class TouchView: UIView {
 
     func lighten(_ point: CGPoint?) {}
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { stop() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { if strike == .release { stop() } }
 
-    private func stop() {
+    func stop() {
         clock?.cancel()
         clock = nil
         guard down else { return }
@@ -491,6 +515,10 @@ class TouchView: UIView {
         change(false)
         lighten(nil)
     }
+}
+
+extension TouchView: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 enum Fill { case ghost, framed, primary, success, danger, dangerFramed }
