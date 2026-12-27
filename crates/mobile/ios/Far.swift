@@ -254,6 +254,7 @@ struct Pointer {
 
     override func push(_ what: String, _ entries: [String: Any?] = [:]) {
         guard let terminal else { return }
+        if what == "type" || what == "press" { m.layers.closeMenus() }
         m.remote.push(pc, what, entries.merging(["terminal": terminal]) { _, next in next })
     }
 
@@ -416,6 +417,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var last = CGPoint.zero
     private var inks: [Int: CGColor] = [:]
     var menu: (CGRect) -> Void = { _ in }
+    var offer: (CGRect) -> Void = { _ in }
 
     init(_ pane: GridPane) {
         self.pane = pane
@@ -435,6 +437,11 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         tap.cancelsTouchesInView = false
         tap.delegate = self
         page.addGestureRecognizer(tap)
+        let again = UITapGestureRecognizer(target: self, action: #selector(doubled))
+        again.numberOfTapsRequired = 2
+        again.cancelsTouchesInView = false
+        again.delegate = self
+        page.addGestureRecognizer(again)
         page.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(held)))
         addSubview(page)
         typing.pane = pane
@@ -470,6 +477,8 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UILongPressGestureRecognizer) }
 
     @objc private func tapped() { _ = typing.becomeFirstResponder() }
+
+    @objc private func doubled(_ gesture: UITapGestureRecognizer) { offer(CGRect(origin: gesture.location(in: nil), size: .zero)) }
 
     @objc private func held(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
@@ -678,11 +687,13 @@ private struct PcGridView: UIViewRepresentable {
     let font: UIFont
     let side: CGFloat
     let menu: (CGRect) -> Void
+    let offer: (CGRect) -> Void
 
     func makeUIView(context: Context) -> PcGrid { PcGrid(pane) }
 
     func updateUIView(_ view: PcGrid, context: Context) {
         view.menu = menu
+        view.offer = offer
         view.dress(font, side)
     }
 
@@ -724,7 +735,7 @@ struct FarView: View {
     var body: some View {
         let _ = look
         VStack(spacing: 0) {
-            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu)
+            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu, offer: { offerPaste($0) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(pane.covered ? 0 : 1)
                 .overlay { FarWaiting(m: m, pane: pane) }
@@ -736,6 +747,11 @@ struct FarView: View {
             try? await Task.sleep(nanoseconds: 120_000_000)
             if !Task.isCancelled { pane.fit() }
         }
+    }
+
+    private func offerPaste(_ at: CGRect) {
+        guard pane.terminal != nil else { return }
+        m.layers.menu(at, [Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }], .free)
     }
 
     private var exited: some View {

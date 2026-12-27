@@ -10,6 +10,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -252,6 +253,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
 
     override fun push(what: String, vararg entries: Pair<String, Any?>) {
         val id = terminal ?: return
+        if (what == "type" || what == "press") m.layers.closeMenus()
         m.remote.push(pc, what, "terminal" to id, *entries)
     }
 
@@ -293,7 +295,7 @@ private fun named(event: KeyEvent): String? = when (event.keyCode) {
 
 private fun letterKey(text: String) = if (text == " ") "space" else text.lowercase()
 
-private class GridView(context: Context, private val pane: GridPane, private val menu: (Rect) -> Unit) : View(context) {
+private class GridView(context: Context, private val pane: GridPane, private val menu: (Rect) -> Unit, private val offer: (Rect) -> Unit) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private var cell = 1f
     private var high = 1f
@@ -332,9 +334,13 @@ private class GridView(context: Context, private val pane: GridPane, private val
 
         override fun onLongPress(event: MotionEvent) {
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            val at = IntArray(2)
-            getLocationInWindow(at)
-            menu(Rect(at[0] + event.x, at[1] + event.y, at[0] + event.x, at[1] + event.y))
+            menu(spot(event))
+        }
+
+        override fun onDoubleTapEvent(event: MotionEvent): Boolean {
+            val brief = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
+            if (event.actionMasked == MotionEvent.ACTION_UP && brief) offer(spot(event))
+            return true
         }
 
         override fun onScroll(first: MotionEvent?, now: MotionEvent, x: Float, y: Float): Boolean {
@@ -351,6 +357,12 @@ private class GridView(context: Context, private val pane: GridPane, private val
             return true
         }
     })
+
+    private fun spot(event: MotionEvent): Rect {
+        val at = IntArray(2)
+        getLocationInWindow(at)
+        return Rect(at[0] + event.x, at[1] + event.y, at[0] + event.x, at[1] + event.y)
+    }
 
     init {
         isFocusable = true
@@ -608,6 +620,9 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
     val density = LocalDensity.current
     val size = with(density) { rem(SHELL).toPx() }
     val side = with(density) { u(12).toPx() }
+    val offer = { at: Rect ->
+        if (pane !is Far || pane.terminal != null) m.layers.menu(at, listOf(Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }), Corner.Free)
+    }
     LaunchedEffect(pane, pane.grid) {
         delay(120)
         pane.fit()
@@ -616,7 +631,7 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
     Column(modifier.background(PAPER)) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
-                { GridView(it, pane, menu) },
+                { GridView(it, pane, menu, offer) },
                 Modifier.fillMaxSize().clipToBounds().testTag("pc-screen").semantics {
                     contentDescription = tr("PC の画面")
                     pane.sheet.stamp
