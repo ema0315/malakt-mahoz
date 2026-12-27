@@ -319,6 +319,7 @@ pub fn pack(path: &Path, out: &Path, name: &str, plugins: &[PathBuf]) -> Result<
     }
     source.execute("VACUUM INTO ?1", [out.to_string_lossy()])?;
     let conn = open(out)?;
+    conn.execute_batch("BEGIN")?;
     for private in PRIVATE {
         conn.execute("DELETE FROM settings WHERE key GLOB ?1", [private])?;
     }
@@ -327,7 +328,7 @@ pub fn pack(path: &Path, out: &Path, name: &str, plugins: &[PathBuf]) -> Result<
     conn.execute("DELETE FROM outbox_packed", [])?;
     set(&conn, TERM, &term.to_string())?;
     take_in(&conn, path, plugins)?;
-    conn.execute_batch("VACUUM")?;
+    conn.execute_batch("COMMIT; VACUUM")?;
     let rows = rows(&conn)?;
     conn.close().map_err(|(_, e)| e)?;
     let (size, hash) = hash(out)?;
@@ -401,6 +402,7 @@ pub fn unpack(path: &Path, place: Place) -> Result<()> {
         Place::Phone => at.strip_prefix(root).map_or(at.clone(), Path::to_owned),
     };
     let text = |at: PathBuf| at.to_string_lossy().into_owned();
+    conn.execute_batch("BEGIN")?;
     let names = conn
         .prepare("SELECT name FROM handover_files ORDER BY name")?
         .query_map([], |row| row.get::<_, String>(0))?
@@ -441,7 +443,7 @@ pub fn unpack(path: &Path, place: Place) -> Result<()> {
             conn.execute("UPDATE client_certs SET path = ?2 WHERE id = ?1", [&id, at])?;
         }
     }
-    conn.execute_batch("DROP TABLE handover_files; VACUUM")?;
+    conn.execute_batch("DROP TABLE handover_files; COMMIT; VACUUM")?;
     Ok(())
 }
 
