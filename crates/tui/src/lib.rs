@@ -8,11 +8,15 @@ mod draw;
 mod editor;
 pub mod errand;
 mod head;
+mod history;
 mod link;
+mod meter;
 mod model;
+mod react;
 mod seat;
 mod shared;
 mod shell;
+mod side;
 pub mod update;
 mod wire;
 

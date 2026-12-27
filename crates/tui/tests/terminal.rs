@@ -173,6 +173,10 @@ fn older_background(db: &Path) {
     });
 }
 
+fn asked(stream: std::net::TcpStream) -> impl Iterator<Item = Value> {
+    door::hear::<Value>(stream).filter(|ask| ask["usage"].is_null())
+}
+
 #[test]
 fn a_background_of_another_version_is_replaced_when_the_screen_opens() {
     let desk = Desk::new();
@@ -246,7 +250,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     press(&terminal, &["m9z4q", "\r"]);
 
     let (mut stream, _) = listener.accept().unwrap();
-    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let mut asks = asked(stream.try_clone().unwrap());
     let mut next = || asks.next().unwrap();
     assert_eq!(next()["token"], "q7xk2mvp");
     assert_eq!(next()["do"], "hello");
@@ -757,7 +761,7 @@ fn the_face_of_an_empty_chat_is_drawn_one_row_down() {
 }
 
 #[test]
-fn enter_changes_the_dots_and_a_paste_goes_into_the_last_setting() {
+fn enter_changes_the_dots_and_a_paste_goes_into_a_text_setting() {
     let desk = Desk::new();
     let store = Store::open(desk.db()).unwrap();
     let terminal = desk.open();
@@ -768,10 +772,10 @@ fn enter_changes_the_dots_and_a_paste_goes_into_the_last_setting() {
     press_and_wait(&terminal, &["\r"], "ドット絵が変わる", |_| {
         saved("tui.dots").as_deref() == Some("2x2")
     });
-    press(&terminal, &[&"\x1b[B".repeat(9), "\r"]);
+    press(&terminal, &[&"\x1b[B".repeat(12), "\r"]);
     terminal.paste("m8x2");
     wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
-    press_and_wait(&terminal, &["\r"], "最後の設定に残る", |_| {
+    press_and_wait(&terminal, &["\r"], "文の設定に残る", |_| {
         saved("ai.local.url").as_deref() == Some("m8x2")
     });
 }
@@ -1188,7 +1192,7 @@ fn a_bot_answer_then_a_tasks_pane_beside_it_completes_and_the_panes_swap_and_clo
     wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     press(&terminal, &["m9z4q", "\r"]);
     let (mut stream, _) = listener.accept().unwrap();
-    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let mut asks = asked(stream.try_clone().unwrap());
     let mut next = || asks.next().unwrap();
     assert_eq!(next()["token"], "q7xk2mvp");
     assert_eq!(next()["do"], "hello");
@@ -1643,7 +1647,7 @@ fn a_model_chosen_while_the_app_is_open_is_asked_of_the_app() {
     wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
     let (mut stream, _) = listener.accept().unwrap();
-    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let mut asks = asked(stream.try_clone().unwrap());
     let ask = asks.find(|ask| ask["do"] == "mind").unwrap();
     assert_eq!(ask["bot"], json!(bot.id));
     assert_eq!(
@@ -1680,7 +1684,7 @@ fn a_model_chosen_while_a_chat_answers_here_is_also_asked_of_the_app_for_the_bot
     let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
     press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
     let (stream, _) = listener.accept().unwrap();
-    let mut asks = door::hear::<Value>(stream);
+    let mut asks = asked(stream);
     let ask = asks.find(|ask| ask["do"] == "mind").unwrap();
     assert_eq!(
         (&ask["chat"], &ask["bot"], &ask["model"], &ask["effort"]),
