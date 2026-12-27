@@ -10,7 +10,7 @@ use crate::{lock, newer, staged, write_ready, Error, Lock, Release, Source, Stag
 
 const SUMS: &str = "SHA256SUMS";
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
-pub(crate) const COMPANIONS: [&str; 2] = ["malakt.exe", "malakt"];
+pub(crate) const COMPANIONS: [&str; 3] = ["malakt.exe", "malakt", "malakt-mahoz.com"];
 const PAYLOADS: [&str; 3] = ["Malakt Mahoz.app", "malakt-mahoz.exe", "malakt-mahoz"];
 
 fn agent(timeout: Duration) -> ureq::Agent {

@@ -83,11 +83,7 @@ impl Chat {
         let Some(job) = &self.job else {
             return Ok(());
         };
-        let said = self.items().iter().rev();
-        let said = said
-            .filter(|item| item["k"] == "assistant")
-            .find_map(|item| item["t"].as_str().filter(|text| !text.is_empty()));
-        let (failed, text) = match (&self.state, said) {
+        let (failed, text) = match (&self.state, self.answer()) {
             (State::Failed(why), _) => (true, why.as_str()),
             (_, Some(said)) => (false, said),
             (_, None) => (true, say!("返事が空でした")),
@@ -98,6 +94,19 @@ impl Chat {
         store.add_bot_check_in_notice(&job.notice(failed), &excerpt, self.id(), &dedupe)?;
         self.job = None;
         Ok(())
+    }
+
+    pub fn answer(&self) -> Option<&str> {
+        let said = self.items().iter().rev();
+        said.filter(|item| item["k"] == "assistant")
+            .find_map(|item| item["t"].as_str().filter(|text| !text.is_empty()))
+    }
+
+    pub fn own_ai(&mut self, store: &Store) {
+        if !self.has_own_ai() {
+            let seats = malakt_ai::seat::Seats::load(store).seats;
+            self.choose(seats.bot(&self.bot).json());
+        }
     }
 
     fn said_links(&self) -> impl DoubleEndedIterator<Item = String> + '_ {

@@ -105,21 +105,22 @@ pub fn open(db: &Path, url: &str) -> Result<(), String> {
     if home::held(db) {
         return Ok(());
     }
-    let app = std::env::current_exe()
-        .map_err(|e| failed(e.to_string()))?
-        .with_file_name(format!("malakt-mahoz{}", std::env::consts::EXE_SUFFIX));
-    if !app.is_file() {
+    launch_app(db).map_err(|e| {
         home::take_opens(dir);
-        return Err(failed(say!(
-            "{path} が見つかりません",
-            path = app.display()
-        )));
+        failed(e)
+    })
+}
+
+pub fn launch_app(db: &Path) -> Result<(), String> {
+    let app = home::beside_this(home::APP_BINARY).map_err(|e| e.to_string())?;
+    if !app.is_file() {
+        return Err(say!("{path} が見つかりません", path = app.display()));
     }
     let mut command = Command::new(app);
     if home::usual_database() == db {
         command.env_remove(home::ENV_DB);
     }
-    spawn(&mut command).map_err(failed)
+    spawn(&mut command)
 }
 
 #[cfg(test)]
