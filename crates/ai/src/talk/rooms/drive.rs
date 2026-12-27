@@ -56,6 +56,7 @@ pub(super) struct Question<'a> {
     pub tool: &'a str,
     pub text: &'a str,
     pub pc: Option<&'a str>,
+    pub once: bool,
 }
 
 enum Event<T> {
@@ -189,7 +190,9 @@ impl Inner {
     }
 
     pub(super) fn asked(&self, question: &Question, runs: &dyn Fn(&All) -> bool) -> bool {
-        let Question { shown_in, by, .. } = *question;
+        let Question {
+            shown_in, by, once, ..
+        } = *question;
         let tool = question.tool.to_owned();
         let id = self.number();
         let tell = |mut rooms: MutexGuard<'_, All>| {
@@ -219,7 +222,7 @@ impl Inner {
                 tell(rooms);
                 return runs && answer != Some(Decision::Deny);
             }
-            if !asks && room.allowed.contains(&tool) {
+            if !asks && !once && room.allowed.contains(&tool) {
                 return true;
             }
             if room.ask.is_none() {
@@ -915,6 +918,7 @@ impl Tools for Seat {
             tool: &call.name,
             text: &text,
             pc: pc.as_deref(),
+            once: permit::must_ask(&self.permit(call).1),
         };
         self.inner.asked(&question, &|rooms| {
             let run = rooms.get(&self.chat).and_then(|room| room.run.as_ref());
