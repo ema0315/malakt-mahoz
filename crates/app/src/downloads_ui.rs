@@ -514,11 +514,7 @@ impl Render for DownloadsBubble {
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.hide(cx);
-                                crate::open_settings_in(
-                                    None,
-                                    Some(crate::state::CustomizeSection::Browser),
-                                    cx,
-                                );
+                                crate::open_section(crate::state::CustomizeSection::Browser, cx);
                             })),
                     ))
                     .child(feel::gloss(

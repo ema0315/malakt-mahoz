@@ -66,7 +66,7 @@ private fun FetchedList(m: Mobile) {
             if (shown.optBoolean("clear")) Btn(icon = "list-x", fill = Fill.Ghost, size = Big.S, tip = tr("一覧を消去"), tag = "downloads-clear") { m.fetched.run(m.profile, "clear") }
             Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロードの設定"), tag = "downloads-settings") {
                 m.layers.closeMenus()
-                m.settings("Browser")
+                m.settingsSection("Browser", tr("ダウンロードの設定"))
             }
         }
         val rows = shown.rows("rows")

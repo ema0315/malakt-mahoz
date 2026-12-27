@@ -25,6 +25,12 @@ extension Mobile {
         }
     }
 
+    func settingsSection(_ id: String, _ title: String) {
+        layers.dialog(title) { [self] layer in
+            SectionSettings(m: self, id: id) { [self] in layers.close(layer) }
+        }
+    }
+
     fileprivate func fits(_ row: Record, _ served: Served, _ caught: Bool) -> Bool {
         let kind = served.kind
         let look = row.text("look")
@@ -531,6 +537,28 @@ struct ServiceSetup: View {
             m.fitting = ""
             m.chooseSetUp()
         }
+    }
+}
+
+private struct SectionSettings: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let close: () -> Void
+    @StateObject private var access = Access()
+    @StateObject private var unsent = Unsent()
+
+    var body: some View {
+        let seat = Seat(m: m)
+        Reading(m, screen("settings", ["q": ""])) { shown in
+            let rows = m.pagesOf(shown, seat, false).flatMap { $0.rows("sections") }.filter { $0.selfID == id }.flatMap { $0.rows("rows") }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.selfID) { at, row in
+                    SettingRow(m: m, seat: seat, row: row, first: at == 0, compact: false, about: "", close: close)
+                }
+            }
+        }
+        .environmentObject(access)
+        .environmentObject(unsent)
     }
 }
 

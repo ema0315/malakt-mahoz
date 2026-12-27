@@ -8329,11 +8329,9 @@ impl AiPane {
                                     })
                             };
                             let settings = |name: &'static str, icon: &'static str, section| {
-                                PopupMenuItem::new(name).icon(app_icon(icon)).on_click(
-                                    move |_, _, cx| {
-                                        crate::open_settings_in(None, Some(section), cx)
-                                    },
-                                )
+                                PopupMenuItem::new(name)
+                                    .icon(app_icon(icon))
+                                    .on_click(move |_, _, cx| crate::open_section(section, cx))
                             };
                             menu.label(say!("MCP に登録"))
                                 .item(typed("Claude Code", Agent::Claude))

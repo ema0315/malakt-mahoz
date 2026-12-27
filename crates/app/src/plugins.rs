@@ -189,8 +189,7 @@ impl MainView {
                 say!("承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。")
                     .into(),
             );
-            self.plugin_approving = None;
-            self.sub_modal = None;
+            self.close_plugin_approval();
             cx.notify();
             return;
         }
@@ -198,17 +197,23 @@ impl MainView {
         let mut approved = plugins.approved.clone();
         approved.insert(id, Approval::of(plugin));
         if self.write(cx, |s| save_approved(s, &approved)).is_some() {
-            self.plugin_approving = None;
-            self.sub_modal = None;
+            self.close_plugin_approval();
             self.show_notice(say!("プラグイン「{name}」を有効にしました。", name).into());
         }
         self.plugins_changed(cx);
     }
 
     pub fn cancel_enable_plugin(&mut self, cx: &mut Context<Self>) {
+        self.close_plugin_approval();
+        cx.notify();
+    }
+
+    fn close_plugin_approval(&mut self) {
         self.plugin_approving = None;
         self.sub_modal = None;
-        cx.notify();
+        if self.modal == crate::state::Modal::PluginApproval {
+            self.modal = crate::state::Modal::None;
+        }
     }
 
     pub fn disable_plugin(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
@@ -573,15 +578,12 @@ impl MainView {
             "set_plugin_enabled" => {
                 let id = text("plugin_id")?;
                 if flag("enabled")? {
-                    if !matches!(self.modal, crate::state::Modal::Appearance) {
-                        self.open_appearance(window, cx);
-                    }
-                    self.show_appearance_section(
-                        crate::state::CustomizeSection::Plugins,
-                        window,
-                        cx,
-                    );
                     self.ask_enable_plugin(id, cx)?;
+                    if self.modal != crate::state::Modal::Appearance {
+                        self.sub_modal = None;
+                        self.modal = crate::state::Modal::PluginApproval;
+                        self.focus.focus(window, cx);
+                    }
                     Ok(json!({"approval_shown": true}))
                 } else {
                     refresh(cx);

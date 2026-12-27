@@ -43,7 +43,6 @@ fn lock_now_without_a_lock_opens_the_lock_settings(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| {
         let view = view.read(cx);
-        assert_eq!(view.modal, Modal::Appearance);
-        assert_eq!(view.appearance_section, CustomizeSection::Lock);
+        assert_eq!(view.modal, Modal::Section(CustomizeSection::Lock));
     });
 }

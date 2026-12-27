@@ -67,6 +67,8 @@ pub enum Modal {
     RemoveProfile(String),
     Artifacts,
     ArtifactEdit,
+    Section(CustomizeSection),
+    PluginApproval,
 }
 
 pub use malakt_core::settings::AI_PROMO_HIDDEN as AI_PROMO_SETTING;
@@ -4144,6 +4146,18 @@ impl MainView {
             Ok(presets) => self.own_presets = presets,
             Err(error) => self.error = Some(error.into()),
         }
+        cx.notify();
+    }
+
+    pub fn open_section(
+        &mut self,
+        section: CustomizeSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_appearance(window, cx);
+        self.modal = Modal::Section(section);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

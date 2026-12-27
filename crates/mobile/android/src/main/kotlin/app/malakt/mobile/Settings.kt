@@ -107,6 +107,24 @@ fun ServiceSetup(m: Mobile, id: String) {
     }
 }
 
+fun Mobile.settingsSection(id: String, title: String) {
+    val access = Access()
+    val unsent = mutableStateMapOf<String, String>()
+    layers.dialog(title) { layer ->
+        CompositionLocalProvider(LocalAccess provides access, LocalUnsent provides unsent) { SectionSettings(this@settingsSection, id) { layers.close(layer) } }
+    }
+}
+
+@Composable
+private fun SectionSettings(m: Mobile, id: String, close: () -> Unit) {
+    val seat = remember { Seat(m) }
+    val shown = view(m, screen("settings", "q" to "")) ?: return
+    val rows = m.fitted(shown, seat, null).flatMap { it.groups }.filter { it.id == id }.flatMap { it.rows }
+    Column {
+        rows.forEachIndexed { at, row -> key(row.text("id")) { SettingRow(m, seat, row, at == 0, false, "", close) } }
+    }
+}
+
 private data class Group(val id: String, val name: String, val icon: String, val rows: List<JSONObject>)
 private data class Page(val id: String, val name: String, val groups: List<Group>)
 private class Slot(val key: String, val page: Int, val show: @Composable () -> Unit)
