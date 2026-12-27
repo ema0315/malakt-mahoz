@@ -1246,7 +1246,7 @@ private let turnLimit = 120
     private func undoStatus(_ again: () -> Void) async throws {
         let before = await sheet(late).obj("status").selfID
         m.act("status", ["id": late, "status": "in_process"])
-        await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" && m.layers.notice?.undo != nil }
+        await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" && m.layers.notice != nil && m.layers.notice?.undo == nil }
         again()
         if !m.layers.stack.isEmpty { await tap("menu:元に戻す") }
         await wait("status that came back") { await sheet(late).obj("status").selfID == before }

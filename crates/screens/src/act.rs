@@ -393,7 +393,13 @@ impl Act {
                 s.set_done_notices(&notices)?;
                 done()
             }
-            Act::Task(act) => Ok(json!(act.run(s)?)),
+            Act::Task(act) => {
+                let reselectable =
+                    matches!(act, act::Act::Status { .. } | act::Act::CheckNotice { .. });
+                let mut done = act.run(s)?;
+                done.undo &= !reselectable;
+                Ok(json!(done))
+            }
         }
     }
 }

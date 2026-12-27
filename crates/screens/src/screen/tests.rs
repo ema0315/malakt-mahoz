@@ -135,12 +135,11 @@ fn every_field_of_a_task_is_saved_from_its_page() {
 }
 
 #[test]
-fn a_status_change_tells_what_happened_and_can_be_taken_back() {
+fn a_status_change_tells_what_happened_without_a_button_to_take_it_back() {
     let mut s = store();
     let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
     let done = act(&mut s, json!({"act":"status","id":id,"status":"completed"}));
-    assert_eq!(done["notice"], "状態を「完了」にしました。");
-    assert_eq!(done["undo"], true);
+    assert_eq!(done, json!({"notice":"状態を「完了」にしました。"}));
     assert_eq!(s.task(&id).unwrap().status, Status::Completed);
     assert_eq!(act(&mut s, json!({"act":"undo"}))["undone"], true);
     assert_eq!(s.task(&id).unwrap().status, Status::NeedsAction);
