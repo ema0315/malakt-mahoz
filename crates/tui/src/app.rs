@@ -454,6 +454,7 @@ pub struct App {
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
     added: HashMap<u64, (String, String)>,
+    edited: HashMap<u64, usize>,
     choosing: HashSet<u64>,
     reacting: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
@@ -531,6 +532,7 @@ impl App {
             desk: None,
             sent: HashMap::new(),
             added: HashMap::new(),
+            edited: HashMap::new(),
             choosing: HashSet::new(),
             reacting: HashSet::new(),
             keyed: None,
@@ -1406,14 +1408,21 @@ impl App {
                 if id.is_some_and(|id| self.choosing.remove(&id)) {
                     self.notice = told["error"].as_str().map(str::to_owned);
                 }
+                let edited = id.and_then(|id| self.edited.remove(&id));
                 let added = id.and_then(|id| self.added.remove(&id));
                 if let (Some((id, text)), Some(why)) = (added, told["error"].as_str()) {
                     self.put_back(&id, &text);
+                    if let Some(at) = edited {
+                        self.reopen(&id, at);
+                    }
                     self.notice = Some(why.to_owned());
                 }
                 let sent = id.and_then(|id| self.sent.remove(&id));
                 if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
                     self.give_back(&id, &text);
+                    if let Some(at) = edited {
+                        self.reopen(&id, at);
+                    }
                     self.notice = Some(why.to_owned());
                 }
             }
@@ -2308,6 +2317,7 @@ impl App {
             }
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::Esc if editor.editing.is_some() => *editor = Editor::default(),
             KeyCode::Esc if chat.state == State::Thinking => {
                 if let (Some(stop), Some(desk)) = (chat.app_stop(), &mut self.desk) {
                     desk.ask(stop);
@@ -2319,8 +2329,15 @@ impl App {
             {
                 *back = 0;
             }
+            KeyCode::Up if editor.is_empty() && editor.editing.is_none() => {
+                if let Some((at, text)) = chat.editable() {
+                    *editor = Editor::with(&text);
+                    editor.editing = Some((id.clone(), at));
+                    *back = 0;
+                }
+            }
             KeyCode::Char('s') if ctrl => self.send_now(id, editor, back),
-            KeyCode::Enter if ctrl => self.send_now(id, editor, back),
+            KeyCode::Enter if ctrl && editor.editing.is_none() => self.send_now(id, editor, back),
             KeyCode::Char('x') if ctrl => {
                 if let Some(&(_, said)) = chat.queued.last() {
                     self.waiting(id, said, WaitingAct::Cancel);
@@ -2336,8 +2353,14 @@ impl App {
                 }
                 chat.picked = None;
                 *back = 0;
+                let editing = editor.editing.take();
                 let text = editor.take();
-                if let Some(text) = self.send(id, text) {
+                if let Some((_, at)) = editing.filter(|(chat, _)| chat == id) {
+                    if let Some(text) = self.rewrite(id, at, text) {
+                        *editor = Editor::with(&text);
+                        editor.editing = Some((id.clone(), at));
+                    }
+                } else if let Some(text) = self.send(id, text) {
                     *editor = Editor::with(&text);
                 }
             }
@@ -2345,7 +2368,62 @@ impl App {
         }
     }
 
+    fn rewrite(&mut self, id: &str, at: usize, text: String) -> Option<String> {
+        let chat = self.chats.get_mut(id)?;
+        let closed = match home::while_app_closed(&self.db) {
+            Ok(closed) => closed,
+            Err(error) => {
+                self.notice = Some(say!("送信できませんでした。{error}", error));
+                return Some(text);
+            }
+        };
+        self.app_open = closed.is_none();
+        if self.app_open && !chat.waiting {
+            let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text, "edit": at});
+            if chat.in_app() {
+                let asked = self.ask_app(ask);
+                self.added.insert(asked, (id.to_owned(), text));
+                self.edited.insert(asked, at);
+                return None;
+            }
+            if !chat.busy() {
+                chat.edit_in_app(at, &text);
+                let asked = self.ask_app(ask);
+                self.sent.insert(asked, (id.to_owned(), text));
+                self.edited.insert(asked, at);
+                return None;
+            }
+        }
+        if !chat.busy() {
+            chat.writing.clear();
+            if let Err(error) = chat.reread(&self.store) {
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
+                return Some(text);
+            }
+        }
+        chat.own_ai(&self.store);
+        if let Err(error) = self.minds.edit(id, chat, at, &text) {
+            self.notice = Some(say!("送信できませんでした。{error}", error));
+            return Some(text);
+        }
+        None
+    }
+
+    fn reopen(&mut self, id: &str, at: usize) {
+        for pane in self.panes.values_mut() {
+            if let Pane::Bot { chat, editor, .. } = pane {
+                if chat == id {
+                    editor.editing = Some((id.to_owned(), at));
+                    return;
+                }
+            }
+        }
+    }
+
     fn send_now(&mut self, id: &str, editor: &mut Editor, back: &mut usize) {
+        if editor.editing.is_some() {
+            return;
+        }
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };

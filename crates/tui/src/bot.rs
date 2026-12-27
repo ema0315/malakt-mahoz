@@ -177,6 +177,37 @@ impl Chat {
         self.since = now;
     }
 
+    pub fn editable(&self) -> Option<(usize, String)> {
+        let text = |item: &Value| item["t"].as_str().map(str::to_owned);
+        if self.in_app() {
+            let &(row, at) = self.queued.last()?;
+            return Some((usize::try_from(at).ok()?, text(self.items().get(row)?)?));
+        }
+        let own = |item: &Value| item["k"] == "user" && !item["from"].is_string();
+        let at = self.items().iter().rposition(own)?;
+        Some((at, text(&self.items()[at])?))
+    }
+
+    pub fn row_of(&self, at: usize) -> usize {
+        let queued = self.queued.iter().find(|(_, one)| *one == at as u64);
+        queued.filter(|_| self.in_app()).map_or(at, |&(row, _)| row)
+    }
+
+    pub fn edit_in_app(&mut self, at: usize, text: &str) {
+        let before = self.saved.clone();
+        if let Some(item) = self.saved["items"].get_mut(at) {
+            item["t"] = json!(text);
+        }
+        self.far = Some(Far {
+            before,
+            said: self.items().len(),
+            ask: Value::Null,
+        });
+        self.writing.clear();
+        self.state = State::Thinking;
+        self.since = malakt_core::now_ms();
+    }
+
     pub fn refused_by_app(&mut self) {
         if let Some(far) = self.far.take() {
             self.saved = far.before;
@@ -706,7 +737,20 @@ impl Minds {
         sent
     }
 
-    fn send(&self, id: &str, chat: &mut Chat, text: &str, place: String) -> Result<(), String> {
+    pub fn edit(&self, id: &str, chat: &mut Chat, at: usize, text: &str) -> Result<(), String> {
+        self.seed(id, chat)?;
+        self.rooms.edit(id, at, text)?;
+        if let Some(item) = chat.saved["items"].get_mut(at) {
+            item["t"] = json!(text);
+        }
+        if self.running(id) && !chat.busy() {
+            chat.state = State::Thinking;
+            chat.since = malakt_core::now_ms();
+        }
+        Ok(())
+    }
+
+    fn seed(&self, id: &str, chat: &mut Chat) -> Result<(), String> {
         if !self.running(id) {
             open(&self.mind.chosen).remove(id);
             let mut store = open(&self.mind.rooms);
@@ -718,6 +762,11 @@ impl Minds {
                 chat.heard = Some(saved.to_string());
             }
         }
+        Ok(())
+    }
+
+    fn send(&self, id: &str, chat: &mut Chat, text: &str, place: String) -> Result<(), String> {
+        self.seed(id, chat)?;
         let message = Message {
             text: text.to_owned(),
             place,
@@ -1011,6 +1060,19 @@ pub(crate) mod tests {
         chat.told_by_app(&json!({"running": true, "text": "w5", "rows": []}));
         assert_eq!(chat.items().len(), 1);
         assert!(chat.queued.is_empty());
+    }
+
+    #[test]
+    fn the_last_thing_the_user_said_can_be_rewritten_and_restored_when_refused() {
+        let mut chat = Chat::new("c4", "b2");
+        chat.push("items", json!({"k": "user", "t": "k3"}));
+        chat.push("items", json!({"k": "assistant", "t": "w5"}));
+        chat.push("items", json!({"k": "user", "t": "h7", "from": "v8"}));
+        assert_eq!(chat.editable(), Some((0, "k3".to_owned())));
+        chat.edit_in_app(0, "m8");
+        assert_eq!(chat.items()[0]["t"], "m8");
+        chat.refused_by_app();
+        assert_eq!(chat.items()[0]["t"], "k3");
     }
 
     #[test]

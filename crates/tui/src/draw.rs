@@ -1528,6 +1528,12 @@ fn talk(
             };
             lines.push(line.into());
         }
+        let editing = editor.editing.as_ref();
+        let editing = editing.filter(|(id, _)| id == chat.id());
+        if editing.is_some_and(|&(_, of)| chat.row_of(of) == at) {
+            let line = Line::styled(say!("編集"), ink(GOLD));
+            lines.push(line.alignment(Alignment::Right).into());
+        }
         if let Some(&(_, waiting)) = chat.queued.iter().find(|(row, _)| *row == at) {
             lines.push(queued(width, waiting));
         }
@@ -1927,6 +1933,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Enter", say!("決定")),
                 ("Esc", say!("戻る")),
             ],
+            Some(Pane::Bot { editor, .. })
+                if editor.editing.is_some() && calls::offered(&app.skills, editor).is_empty() =>
+            {
+                vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))]
+            }
             Some(Pane::Bot { editor, .. }) if !calls::offered(&app.skills, editor).is_empty() => {
                 vec![
                     ("↑↓", say!("選ぶ")),
