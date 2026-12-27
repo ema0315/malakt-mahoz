@@ -44,6 +44,10 @@ pub fn is_set(id: &str, needs: Needs, signs: Signs) -> bool {
     }
 }
 
+pub fn asks_setup(needs: Needs, set: bool) -> bool {
+    !set && needs != Needs::Agent
+}
+
 pub fn by_access(services: &mut [Provider], found: &[String]) {
     services.sort_by_key(|service| {
         let access = Access::ALL.iter().position(|a| *a == service.access());
@@ -142,6 +146,14 @@ mod tests {
         };
         assert!(is_set("local", Needs::Address, addressed(true)));
         assert!(!is_set("local", Needs::Address, addressed(false)));
+    }
+
+    #[test]
+    fn only_a_missing_key_or_address_is_asked_for_before_a_service_is_chosen() {
+        assert!(asks_setup(Needs::Key, false));
+        assert!(asks_setup(Needs::Address, false));
+        assert!(!asks_setup(Needs::Agent, false));
+        assert!(!asks_setup(Needs::Key, true));
     }
 
     #[test]

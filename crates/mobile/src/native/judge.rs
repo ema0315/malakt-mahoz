@@ -1,6 +1,6 @@
 use super::chat::services;
 use malakt_ai::seat::{seated, Offered, Wish};
-use malakt_ai::shelf::{is_set, shelve, Needs, Signs, UNSET};
+use malakt_ai::shelf::{asks_setup, is_set, shelve, Needs, Signs, UNSET};
 use malakt_words::{say, tell};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -61,19 +61,26 @@ pub(crate) struct Shown {
     group: String,
     #[serde(default)]
     unset: bool,
+    #[serde(default)]
+    agent: bool,
     link: Option<Link>,
 }
 
 impl Shown {
+    fn needs(&self) -> Needs {
+        match self.link.as_ref().map(|link| link.kind.as_str()) {
+            Some("plan" | "api") => Needs::Key,
+            Some("agent") => Needs::Agent,
+            None if self.agent => Needs::Agent,
+            _ => Needs::Address,
+        }
+    }
+
     fn set(&self, signed: bool, agents: Option<&[String]>) -> bool {
         let Some(link) = &self.link else {
             return !self.unset;
         };
-        let needs = match link.kind.as_str() {
-            "plan" | "api" => Needs::Key,
-            "agent" => Needs::Agent,
-            _ => Needs::Address,
-        };
+        let needs = self.needs();
         let signs = Signs {
             keyed: if link.kind == "plan" {
                 signed
@@ -144,8 +151,11 @@ impl Judge {
                 let set = |row: &Shown| row.set(signed, agents.as_deref());
                 let groups = shelve(services, |row| row.group.clone(), set).into_iter();
                 let groups = groups.map(|(name, rows)| {
+                    let asked = rows.iter().filter(|row| asks_setup(row.needs(), set(row)));
+                    let bare: Vec<_> = asked.map(|row| row.id.clone()).collect();
                     let ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
-                    json!({"unset": name == malakt_words::tell(UNSET), "name": name, "ids": ids})
+                    let unset = name == malakt_words::tell(UNSET);
+                    json!({"unset": unset, "name": name, "ids": ids, "bare": bare})
                 });
                 json!({ "groups": groups.collect::<Vec<_>>() })
             }
@@ -246,6 +256,24 @@ mod tests {
         let signed = json!([row("chatgpt", "g1", link("plan", at, false))]);
         let ask = json!({"judge": "shelf", "services": signed, "signed": true});
         assert_eq!(shelved(ask), json!([["g1", ["chatgpt"], false]]));
+    }
+
+    #[test]
+    fn an_agent_without_a_sign_of_it_is_chosen_without_asking_for_settings() {
+        let at = "https://y9fz3wqd.example/v1";
+        let services = json!([
+            {"id": "claude", "group": "g1", "link": link("api", at, false)},
+            {"id": "acp-claude", "group": "g2", "link": link("agent", services::AGENT, false)},
+            {"id": "acp-opencode", "group": "g2", "unset": true, "agent": true},
+            {"id": "openai", "group": "g1", "unset": true},
+        ]);
+        let ask = json!({"judge": "shelf", "services": services, "agents": []});
+        let told = serde_json::from_value::<Judge>(ask).unwrap().run();
+        assert_eq!(
+            told["groups"][0]["ids"],
+            json!(["claude", "acp-claude", "acp-opencode", "openai"])
+        );
+        assert_eq!(told["groups"][0]["bare"], json!(["claude", "openai"]));
     }
 
     #[test]

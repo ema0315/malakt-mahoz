@@ -100,7 +100,12 @@ const TRACES: [Trace; 11] = [
     },
     Trace {
         id: "acp-opencode",
-        signs: &[at(DATA, ".local/share", "opencode/auth.json")],
+        signs: &[
+            at(DATA, ".local/share", "opencode/auth.json"),
+            at(DATA, ".local/share", "opencode/opencode.db"),
+            at(CONFIG, ".config", "opencode/opencode.json"),
+            at(CONFIG, ".config", "opencode/opencode.jsonc"),
+        ],
         uses: &[
             at(DATA, ".local/share", "opencode/opencode.db"),
             at(DATA, ".local/share", "opencode/opencode.db-wal"),
@@ -279,6 +284,17 @@ mod tests {
         assert!(found(&["npx"], &signed_in).is_empty());
         assert_eq!(found(&["agent"], &signed_in), ["acp-cursor"]);
         assert!(found(&["agent", "npx"], &[(".cursor/chats", 1)]).is_empty());
+    }
+
+    #[test]
+    fn opencode_is_found_without_a_sign_in_once_it_has_run_or_been_configured() {
+        for file in [
+            ".local/share/opencode/opencode.db",
+            ".config/opencode/opencode.json",
+            ".config/opencode/opencode.jsonc",
+        ] {
+            assert_eq!(found(&["opencode"], &[(file, 1)]), ["acp-opencode"]);
+        }
     }
 
     #[test]

@@ -360,7 +360,11 @@ impl AiPicker {
             Entry::Service(p) | Entry::Model { provider: p, .. } => Some(*p),
             _ => None,
         };
-        if let Some(unset) = service.filter(|p| !self.session.read(cx).is_set(*p)) {
+        let asks = |p: &Provider| {
+            let session = self.session.read(cx);
+            session.asks_setup(*p, session.shell_beside(*p).as_deref())
+        };
+        if let Some(unset) = service.filter(asks) {
             self.input.update(cx, |s, cx| s.set_value("", window, cx));
             self.close(cx);
             cx.emit(PickerEvent::Unset(unset));
