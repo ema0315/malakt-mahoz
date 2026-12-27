@@ -480,6 +480,7 @@ pub struct App {
     pub tall: f32,
     pub people: Vec<Person>,
     pub columns: Vec<Column>,
+    pub time_standard: malakt_core::timing::Basis,
     pub due_format: view::DueFormat,
     pub keys: Keys,
     pub skills: Vec<Call>,
@@ -554,6 +555,7 @@ impl App {
             tall: 2.,
             people: Vec::new(),
             columns: Vec::new(),
+            time_standard: Default::default(),
             due_format: view::DueFormat::default(),
             keys,
             listed: Vec::new(),
@@ -635,6 +637,7 @@ impl App {
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
         self.columns = columns::shown(&self.store)?;
+        self.time_standard = self.store.time_basis_standard()?;
         let due_format = self.store.setting(settings::DUE_FORMAT)?;
         self.due_format = view::DueFormat::from_key(due_format.as_deref());
         self.head = Head::from_setting(self.store.setting(head::SETTING)?);
