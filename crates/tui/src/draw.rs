@@ -2006,6 +2006,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("R", say!("返信")),
                 ("V", say!("解決済みにする")),
                 ("P", say!("ピン留め")),
+                ("Delete", say!("削除")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.open.is_some() => vec![

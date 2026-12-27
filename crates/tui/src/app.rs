@@ -2062,6 +2062,15 @@ impl App {
                     self.note(done);
                 }
             }
+            KeyCode::Delete | KeyCode::Backspace if list.chosen_comment().is_some() => {
+                if let Some(comment) = list.chosen_comment() {
+                    let act = Act::DeleteComment {
+                        id: comment.id.clone(),
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
             KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
             KeyCode::Up | KeyCode::Char('k') => list.step(true),
             KeyCode::Down | KeyCode::Char('j') => list.step(false),
@@ -3939,6 +3948,21 @@ mod tests {
         assert!(first.pinned && first.resolved_at.is_some());
         let reply = comments.iter().find(|c| c.id != root).unwrap();
         assert_eq!(reply.reply_to.as_ref(), Some(&root));
+    }
+
+    #[test]
+    fn delete_on_a_chosen_comment_removes_only_the_comment_and_undo_brings_it_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        app.store.add_comment(&id, None, "q7xk2m").unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('J'));
+        press(&mut app, KeyCode::Delete);
+        assert!(app.store.comments(&id).unwrap().is_empty());
+        assert!(app.store.task(&id).is_ok());
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.store.comments(&id).unwrap().len(), 1);
     }
 
     #[test]
