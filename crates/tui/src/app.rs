@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use malakt_ai::talk::Decision;
+use malakt_ai::talk::{Decision, WaitingAct};
 use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
@@ -94,6 +94,7 @@ pub enum Spot {
     Fold(String),
     Link(String),
     Say(PaneId, String),
+    Waiting(PaneId, u64, WaitingAct),
     Call(PaneId, usize),
 }
 
@@ -1900,6 +1901,13 @@ impl App {
             {
                 *back = 0;
             }
+            KeyCode::Char('s') if ctrl => self.send_now(id, editor, back),
+            KeyCode::Enter if ctrl => self.send_now(id, editor, back),
+            KeyCode::Char('x') if ctrl => {
+                if let Some(&(_, said)) = chat.queued.last() {
+                    self.waiting(id, said, WaitingAct::Cancel);
+                }
+            }
             KeyCode::Enter if !newline(key) => {
                 let picked = editor.is_empty().then(|| chat.take_picked()).flatten();
                 if let Some(text) = picked {
@@ -1916,6 +1924,49 @@ impl App {
                 }
             }
             _ => edit(editor, key),
+        }
+    }
+
+    fn send_now(&mut self, id: &str, editor: &mut Editor, back: &mut usize) {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        if chat.in_app() {
+            return;
+        }
+        let typed = !editor.text().trim().is_empty();
+        let first = chat.queued.first().map(|&(_, said)| said);
+        if !typed {
+            if let Some(said) = first.filter(|_| chat.busy()) {
+                self.waiting(id, said, WaitingAct::Now);
+            }
+            return;
+        }
+        chat.picked = None;
+        *back = 0;
+        let busy = chat.busy();
+        let text = editor.take();
+        if !busy {
+            if let Some(text) = self.send(id, text) {
+                *editor = Editor::with(&text);
+            }
+        } else if let Err(error) = self.minds.say_now(id, &text) {
+            self.notice = Some(say!("送信できませんでした。{error}", error));
+            *editor = Editor::with(&text);
+        }
+    }
+
+    fn waiting(&mut self, id: &str, said: u64, act: WaitingAct) {
+        if let Err(error) = self.minds.waiting(id, said, act) {
+            self.notice = Some(error);
+        }
+    }
+
+    fn click_waiting(&mut self, pane: PaneId, said: u64, act: WaitingAct) {
+        self.set_focus(pane);
+        if let Some(Pane::Bot { chat, .. }) = self.panes.get(&pane) {
+            let chat = chat.clone();
+            self.waiting(&chat, said, act);
         }
     }
 
@@ -2097,6 +2148,7 @@ impl App {
                     Some(Spot::Fold(id)) => return self.toggle_fold(&id),
                     Some(Spot::Link(url)) => return self.open_link(&url),
                     Some(Spot::Say(id, text)) => return self.say_choice(id, text),
+                    Some(Spot::Waiting(id, said, act)) => return self.click_waiting(id, said, act),
                     Some(Spot::Call(id, ix)) => return self.click_call(id, ix),
                     None => {}
                 }
