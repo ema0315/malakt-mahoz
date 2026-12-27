@@ -12,6 +12,8 @@ use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 mod terminal;
 mod topic;
 
+pub use topic::MARK as TOPIC_MARK;
+
 pub use terminal::clip_terminal_output;
 
 pub const FALLBACK_WINDOW: u64 = 200_000;
