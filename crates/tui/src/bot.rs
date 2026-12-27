@@ -42,6 +42,7 @@ pub struct Chat {
     pub queued: Vec<usize>,
     pub since: i64,
     pub waiting: bool,
+    pub picked: Option<usize>,
     pub job: Option<Begun>,
     ask: Option<u64>,
     known: Value,
@@ -71,6 +72,7 @@ impl Chat {
             queued: Vec::new(),
             since: 0,
             waiting: false,
+            picked: None,
             job: None,
             ask: None,
             chosen: None,
@@ -125,6 +127,40 @@ impl Chat {
 
     pub fn items(&self) -> &[Value] {
         self.saved["items"].as_array().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn choices(&self) -> Option<(usize, Vec<&str>)> {
+        let items = self.items();
+        let at = items.iter().rposition(|item| item["k"] == "choices")?;
+        let reply = items.get(at.checked_sub(1)?)?;
+        let asked =
+            reply["k"] == "assistant" && reply["t"].as_str().is_some_and(|t| !t.trim().is_empty());
+        let answered = items[at..]
+            .iter()
+            .any(|item| matches!(item["k"].as_str(), Some("user" | "files" | "refs")));
+        let options = items[at]["c"].as_array()?;
+        (!self.busy() && asked && !answered)
+            .then(|| (at, options.iter().filter_map(Value::as_str).collect()))
+    }
+
+    pub fn pick(&mut self, up: bool) -> bool {
+        let Some(all) = self.choices().map(|(_, options)| options.len()) else {
+            return false;
+        };
+        let last = all.saturating_sub(1);
+        self.picked = Some(match self.picked {
+            Some(at) if up => at.saturating_sub(1),
+            Some(at) => (at + 1).min(last),
+            None if up => last,
+            None => 0,
+        });
+        true
+    }
+
+    pub fn take_picked(&mut self) -> Option<String> {
+        let at = self.picked.take()?;
+        let (_, options) = self.choices()?;
+        options.get(at).map(|one| (*one).to_owned())
     }
 
     pub fn say_in_app(&mut self, text: &str) {
@@ -913,6 +949,21 @@ pub(crate) mod tests {
             let ask = chat.app_answer(answer).unwrap();
             assert_eq!(ask["answer"], said);
         }
+    }
+
+    #[test]
+    fn choices_can_be_picked_until_the_user_answers() {
+        let mut chat = Chat::new("c4", "b2");
+        chat.push("items", json!({"k": "assistant", "t": "k3"}));
+        chat.push("items", json!({"k": "choices", "c": ["m8x2", "w5t2"]}));
+        assert_eq!(chat.choices(), Some((1, vec!["m8x2", "w5t2"])));
+        assert!(chat.pick(false));
+        assert!(chat.pick(false));
+        assert!(chat.pick(false));
+        assert_eq!(chat.take_picked().as_deref(), Some("w5t2"));
+        chat.push("items", json!({"k": "user", "t": "w5t2"}));
+        assert_eq!(chat.choices(), None);
+        assert!(!chat.pick(false));
     }
 
     #[test]
