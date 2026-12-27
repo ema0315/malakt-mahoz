@@ -494,6 +494,12 @@ private struct Page: View {
 
     private var beside: Bool { Look.beside && window.place.kind == "list" && Look.wide >= 700 }
 
+    private var aside: Bool {
+        guard window.place.kind == "bot", let bot = m.bot(window.place.id) else { return false }
+        let talk = m.talk(bot.selfID, window, chat: window.place.chat)
+        return talk.page.isEmpty && (window.listing || talk.branch != nil)
+    }
+
     private var across: CGFloat { pulled == .back || pulled == .ahead ? slide : 0 }
 
     private func pulling(_ way: Way, _ edge: Bool) -> Pulled {
@@ -501,6 +507,7 @@ private struct Page: View {
         if !m.layers.quiet { return way == .right && edge ? .layer : .none }
         if window.menu { return way == .left ? .close : .none }
         if !window.task.isEmpty { return way == .right ? .task : .none }
+        if aside { return .none }
         if way == .right {
             if window.place.kind == "browser" && window.browser.back { return .none }
             return window.back.isEmpty ? .menu : .back

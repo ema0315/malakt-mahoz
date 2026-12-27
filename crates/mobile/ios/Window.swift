@@ -27,6 +27,7 @@ struct Place: Hashable {
     }
     @Published var comment = ""
     @Published var menu = false
+    @Published var listing = false
     @Published var mine = false
     @Published private var titles: [Place: String] = [:]
     @Published var name = ""
@@ -96,6 +97,7 @@ struct Place: Hashable {
         dismissKeyboard()
         carry(next)
         place = next
+        listing = false
         picked = []
     }
 

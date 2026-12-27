@@ -133,7 +133,6 @@ private struct BotRoom: View {
     @ObservedObject var talk: Talk
     let place: Place
     let bot: Record
-    @State private var listing = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -147,9 +146,9 @@ private struct BotRoom: View {
                 Runs(m: m).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .bar(.top) { SideBar(title: tr("AI の実行履歴")) { talk.page = "" } }
             default:
-                Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() } }
+                Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { window.listing.toggle() } }
                     .overlay(Threaded(m: m, window: window, talk: talk, bot: bot))
-                    .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } }.environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
+                    .overlay(Listing(m: m, window: window).padding(.top, ORB + 15).environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
             }
         }
         .accessibilityElement(children: .contain)
@@ -160,31 +159,54 @@ private struct BotRoom: View {
     }
 }
 
-private struct Listing<Content: View>: View {
-    let open: Bool
+private struct Swept: ViewModifier {
+    let m: Mobile
+    let window: Window
+    let way: Way
     let close: () -> Void
-    @ViewBuilder let content: () -> Content
+    @State private var slide: CGFloat = 0
+
+    private func along(_ far: CGFloat) -> CGFloat { way == .left ? -far : far }
+
+    func body(content: Content) -> some View {
+        content.offset(x: slide).background(Pull(
+            ready: { go, _ in go == way && m.layers.quiet && !window.menu && window.task.isEmpty },
+            start: { _, _ in },
+            drag: { slide = along(max(0, along($0))) },
+            release: { far, speed in
+                if Fling.opens(along(far), along(speed)) { close() } else { withAnimation(Look.still ? nil : quint(0.2)) { slide = 0 } }
+            }
+        ))
+    }
+}
+
+private struct Listing: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         GeometryReader { room in
             ZStack(alignment: .topLeading) {
-                if open {
+                if window.listing {
                     C.overlay.tap("chats-shade", label: tr("閉じる"), run: close).ignoresSafeArea().transition(.opacity)
-                    content()
+                    Chats(m: m, window: window, close: close)
                         .frame(width: min(u(260), room.size.width * 0.86), height: room.size.height - s(4), alignment: .top)
                         .background(Touch { _ in dismissKeyboard() })
                         .pane(Round.sheet, thick: .sheet, inset: false)
                         .padding(s(2))
+                        .modifier(Swept(m: m, window: window, way: .left, close: close))
                         .transition(Look.still ? .opacity : .move(edge: .leading))
                 }
             }
             .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
-            .animation(quint(0.2), value: open)
+            .animation(quint(0.2), value: window.listing)
         }
-        .allowsHitTesting(open)
+        .allowsHitTesting(window.listing)
     }
+
+    private func close() { window.listing = false }
 }
 
 private struct Threaded: View {
@@ -206,6 +228,7 @@ private struct Threaded: View {
                         .pane(Round.sheet, thick: .sheet, inset: false)
                         .clipShape(RoundedRectangle(cornerRadius: Round.sheet, style: .circular))
                         .padding(s(2))
+                        .modifier(Swept(m: m, window: window, way: .right) { talk.branch = nil })
                         .transition(Look.still ? .opacity : .move(edge: .trailing))
                 }
             }

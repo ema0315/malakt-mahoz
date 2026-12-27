@@ -752,6 +752,33 @@ open class NativeTest : Screens() {
         until { m.talk(bot).id == kept }
     }
 
+    @Test fun theListOfChatsFoldsBySwipeShadeAndButton() {
+        val bot = namedBot()
+        on { openChat(bot) }
+        val place = m.window.place
+        val gone = { until { ui.onAllNodesWithTag("chats").fetchSemanticsNodes().isEmpty() } }
+        tap("会話の一覧")
+        await("chats")
+        ready()
+        ui.onNodeWithTag("chats").performTouchInput { swipeRight() }
+        ready()
+        ui.onNodeWithTag("chats").assertIsDisplayed()
+        ui.onNodeWithTag("chats").performTouchInput { swipeLeft() }
+        gone()
+        tap("会話の一覧")
+        await("chats")
+        ready()
+        ui.onNodeWithTag("chats-shade").performTouchInput { click(centerRight - Offset(8f, 0f)) }
+        gone()
+        tap("会話の一覧")
+        await("chats")
+        ready()
+        tap("会話の一覧")
+        gone()
+        assertEquals(place, m.window.place)
+        assertFalse(m.window.menu)
+    }
+
     @Test fun theButtonsAboveAChatDoNotOverlap() {
         val bot = namedBot()
         on { openChat(bot) }
@@ -1155,6 +1182,10 @@ open class NativeTest : Screens() {
         await("thread-root")
         ui.onNode(hasText("k92cvb") and inside, useUnmergedTree = true).assertExists()
         capture("thread-dark")
+        ready()
+        ui.onNodeWithTag("thread-root").performTouchInput { swipeRight() }
+        until { talk.branch == null && !shown("thread") }
+        assertFalse(m.window.menu)
     }
 
     @Test fun aThreadDraftKeptByPositionOpensAfterARestart() {
