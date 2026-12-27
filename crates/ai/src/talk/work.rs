@@ -129,6 +129,10 @@ fn brief(turns: &[Turn], context: Option<&str>) -> Vec<Turn> {
     if let Some(context) = context.map(str::trim).filter(|c| !c.is_empty()) {
         text = format!("context: {context}\n\nuser's message:\n{text}");
     }
+    let added = turns[asked..]
+        .iter()
+        .filter(|turn| matches!(turn, Turn::Files(_)));
+    brief.extend(added.cloned());
     brief.push(Turn::User(text));
     brief
 }
@@ -144,5 +148,27 @@ fn log(turns: &[Turn]) -> String {
     match results.is_empty() {
         true => String::new(),
         false => format!("{WORK_MARK}{}", results.join("\n")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_added_while_working_reaches_the_worker() {
+        let asked = Turn::User(format!("q7xk2mvp{NOTE_HEAD}"));
+        let turns = [
+            asked,
+            Turn::Files(Vec::new()),
+            Turn::User("zr4n8wdc".into()),
+        ];
+        assert_eq!(
+            brief(&turns, None),
+            [
+                Turn::Files(Vec::new()),
+                Turn::User(format!("q7xk2mvp{NOTE_HEAD}\n\nzr4n8wdc")),
+            ]
+        );
     }
 }
