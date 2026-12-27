@@ -175,10 +175,19 @@ impl Chat {
         }
     }
 
-    pub fn app_answer(&mut self, allow: bool) -> Option<Value> {
+    pub fn app_answer(&mut self, answer: Decision) -> Option<Value> {
         let ask = std::mem::take(&mut self.far.as_mut()?.ask);
-        let answer = if allow { "allow" } else { "deny" };
+        let answer = match answer {
+            Decision::Allow => "allow",
+            Decision::Always => "always",
+            Decision::Deny => "deny",
+        };
         Some(json!({"do": "decide", "chat": self.id(), "ask": ask, "answer": answer}))
+    }
+
+    pub fn app_stop(&self) -> Option<Value> {
+        let stop = || json!({"do": "stop_chat", "chat": self.id()});
+        self.far.as_ref().map(|_| stop())
     }
 
     pub fn choose(&mut self, ai: Value) {
@@ -649,15 +658,15 @@ impl Minds {
         chat.choose(ai);
     }
 
-    pub fn decide(&self, id: &str, chat: &mut Chat, allow: bool) -> Result<(), String> {
+    pub fn decide(&self, id: &str, chat: &mut Chat, answer: Decision) -> Result<(), String> {
         let Some(ask) = chat.ask.take() else {
             return Ok(());
         };
-        let answer = match allow {
-            true => Decision::Allow,
-            false => Decision::Deny,
-        };
         self.rooms.decide(id, ask, answer)
+    }
+
+    pub fn stop(&self, id: &str) {
+        self.rooms.stop(id);
     }
 
     pub fn running(&self, id: &str) -> bool {
@@ -879,6 +888,31 @@ pub(crate) mod tests {
         chat.reread(&desk.store).unwrap();
         assert_eq!(chat.saved, other.saved);
         assert!(chat.writing.is_empty());
+    }
+
+    #[test]
+    fn stopping_is_asked_of_the_app_only_while_the_app_answers() {
+        let mut chat = Chat::new("c4", "b2");
+        assert_eq!(chat.app_stop(), None);
+        chat.say_in_app("k3");
+        assert_eq!(
+            chat.app_stop(),
+            Some(json!({"do": "stop_chat", "chat": "c4"}))
+        );
+    }
+
+    #[test]
+    fn an_answer_to_the_app_names_allow_always_or_deny() {
+        let mut chat = Chat::new("c4", "b2");
+        chat.say_in_app("k3");
+        for (answer, said) in [
+            (Decision::Allow, "allow"),
+            (Decision::Always, "always"),
+            (Decision::Deny, "deny"),
+        ] {
+            let ask = chat.app_answer(answer).unwrap();
+            assert_eq!(ask["answer"], said);
+        }
     }
 
     #[test]
