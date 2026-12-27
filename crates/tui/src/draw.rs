@@ -29,6 +29,7 @@ use crate::link::{self, Link};
 use crate::manage::Manage;
 use crate::model::{Chooser, Known};
 use crate::notices;
+use crate::pages;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
@@ -278,10 +279,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         (Some(Pane::Shell(a)), Go::Shell(b)) => a == b,
         (Some(Pane::Settings { .. }), Go::Settings) => true,
         (Some(Pane::Notices(_)), Go::Notices) => true,
+        (Some(Pane::Pages(_)), Go::Pages) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 16;
+    let others = app.workspaces.len() + app.shells.len() + 17;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -301,6 +303,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             String::new()
         },
         Some(Go::Notices),
+    ));
+    rows.push((
+        say!("アーティファクト"; "page").into(),
+        String::new(),
+        Some(Go::Pages),
     ));
     rows.push((
         say!("すべてのタスク").into(),
@@ -517,6 +524,7 @@ fn name_of(app: &App, id: PaneId) -> String {
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
         Some(Pane::Notices(_)) => say!("通知").into(),
+        Some(Pane::Pages(_)) => say!("アーティファクト"; "page").into(),
         _ => say!("中身を選ぶ").into(),
     }
 }
@@ -613,6 +621,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Pages(held)) => rows = paged(app, frame, padded, held.as_deref(), on),
         Some(Pane::Settings {
             page: Some(page), ..
         }) => rows = managed(frame, padded, page, on),
@@ -820,6 +829,43 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
         let text = format!("{}  {value}", field.label());
         put(frame, line, Line::raw(cut(&text, line.width as usize)));
     }
+}
+
+fn paged(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    held: Option<&str>,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    if app.pages.is_empty() {
+        let empty = say!("アーティファクトはまだありません。");
+        put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
+    }
+    let chosen = pages::chosen(&app.pages, held);
+    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
+    let now = malakt_core::now_ms();
+    let shown = app.pages.iter().enumerate().skip(skip);
+    for (y, (ix, page)) in shown.take(area.height as usize).enumerate() {
+        let line = row(area, y as u16);
+        rows.push((line, ix));
+        if chosen == Some(ix) {
+            let back = if on { CHOSEN } else { RAISED };
+            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        }
+        let when = view::format_relative(page.updated_at, now);
+        let room = (line.width as usize).saturating_sub(2 + when.width());
+        put(frame, line, Line::raw(cut(&page.title, room)));
+        let side = (wide(&when)).min(line.width);
+        let right = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
 }
 
 fn status_mark(status: Status) -> Span<'static> {
@@ -2039,6 +2085,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
+            Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
             Some(Pane::Notices(_)) => vec![
                 ("Enter", say!("開く")),
                 ("Space", say!("完了")),

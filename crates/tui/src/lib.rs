@@ -18,6 +18,7 @@ mod manage;
 mod meter;
 mod model;
 mod notices;
+mod pages;
 mod react;
 mod seat;
 mod shared;

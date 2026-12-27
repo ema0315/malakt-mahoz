@@ -13,6 +13,7 @@ use crossterm::event::{
 use malakt_ai::keys::{self, KeyStore};
 use malakt_ai::talk::{Decision, WaitingAct};
 use malakt_core::act::{self, Act, Done};
+use malakt_core::artifact::Info;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
@@ -47,6 +48,7 @@ use crate::manage::{self, Manage, Page};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::notices;
+use crate::pages;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
 use crate::shared::{
@@ -90,6 +92,7 @@ pub enum Go {
     NewWorkspace,
     NewBot,
     Notices,
+    Pages,
     Chat(String),
     Task(String),
     Settings,
@@ -385,6 +388,7 @@ pub enum Pane {
     },
     Shell(u32),
     Notices(Option<String>),
+    Pages(Option<String>),
     Settings {
         at: usize,
         bot: Option<String>,
@@ -472,6 +476,7 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
+    pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
@@ -552,6 +557,7 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
+            pages: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
@@ -632,6 +638,7 @@ impl App {
         }
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
+        self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
         self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
@@ -765,6 +772,11 @@ impl App {
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
             (String::new(), say!("通知").to_owned(), Go::Notices),
+            (
+                String::new(),
+                say!("アーティファクト"; "page").to_owned(),
+                Go::Pages,
+            ),
             (
                 say!("タスク").to_owned(),
                 say!("すべてのタスク").to_owned(),
@@ -1089,6 +1101,7 @@ impl App {
             Go::Bot(bot) => self.bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
             Go::Notices => self.open_notices(),
+            Go::Pages => Pane::Pages(None),
             Go::Chat(chat) => Pane::bot(chat),
             Go::Task(id) => match self.store.task(&id) {
                 Ok(task) => {
@@ -1230,6 +1243,7 @@ impl App {
                     Some(Pane::Tasks(list)) => Some(Go::Tasks(list.place.clone())),
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
                     Some(Pane::Notices(_)) => Some(Go::Notices),
+                    Some(Pane::Pages(_)) => Some(Go::Pages),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
                     Some(Pane::Bot { chat, .. }) => {
                         self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
@@ -1818,7 +1832,7 @@ impl App {
         }
     }
 
-    fn open_link(&mut self, url: &str) {
+    pub(crate) fn open_link(&mut self, url: &str) {
         self.notice = link::open(&self.db, url).err();
     }
 
@@ -1929,6 +1943,7 @@ impl App {
                 },
             },
             Pane::Notices(held) => next = self.key_notices(held, key),
+            Pane::Pages(held) => self.key_pages(held, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -2829,6 +2844,9 @@ impl App {
                             *held = Some(self.notices[at].id.clone());
                         }
                     }
+                    Some(Pane::Pages(held)) => {
+                        *held = pages::stepped(&self.pages, held.as_deref(), up);
+                    }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
                             let at = self.place_in(pane, mouse);
@@ -2902,6 +2920,10 @@ impl App {
             Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;
+                true
+            }
+            Some(Pane::Pages(held)) => {
+                *held = self.pages.get(ix).map(|one| one.id.clone());
                 true
             }
             Some(Pane::Notices(held)) => {
