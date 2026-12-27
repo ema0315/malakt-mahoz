@@ -679,7 +679,7 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("page in an empty row of a PC", pcFirstPage), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
             ("Ctrl on a PC", pcCtrl), ("held keys on a PC", pcHeldKeys), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
@@ -4310,6 +4310,12 @@ private let turnLimit = 120
         await wait("prompt of the PC") { rows(pane) == ["$"] }
     }
 
+    private func pcFirstPage() async throws {
+        _ = try await mirroring()
+        m.window.go(Place("browser"))
+        await wait("first page in the row of the PC", 30) { ((m.window.terminal.pane as? Web)?.tab ?? 0) > 0 }
+    }
+
     private func pcRow() async throws {
         _ = try await mirroring()
         m.window.go(Place("terminal"))
@@ -4327,8 +4333,18 @@ private let turnLimit = 120
         let ask = { (what: Record) in _ = try await self.m.send(linked("ask", ["id": far.pc, "ask": what.with(["do": "strip"])])) }
         try await ask(["strip": "show", "tab": tab])
         await wait("tab chosen on the PC") { shell.pane === far && m.window.place == Place("terminal") }
-        try await ask(["strip": "page", "tab": page.tab, "url": "http://q7xk2mvp.example/"])
-        await wait("page moved on the PC") { shell.pane === page && page.browsing.away == "http://q7xk2mvp.example/" }
+        let move = { (url: String) in try await ask(["strip": "page", "tab": page.tab, "url": url]) }
+        try await move("https://q7xk2mvp.example/")
+        await wait("page moved on the PC") { shell.pane === page && !page.browsing.fresh }
+        try await move("http://q7xk2mvp.example/")
+        await wait("page only the PC opens") { page.browsing.away == "http://q7xk2mvp.example/" }
+        try await move("https://q7xk2mvp.example/")
+        await wait("page the phone opens again") { page.browsing.away.isEmpty }
+        var moved = try await m.send(linked("wait", ["id": far.pc])).obj("strip")
+        moved["tabs"] = moved.rows("tabs").map { row -> Record in row.int("tab") == page.tab ? row.with(["url": "http://w8dk3r.example/"]) : row }
+        shell.select(1)
+        shell.follow(m, far.pc, moved)
+        await wait("page moved while asking the PC") { page.browsing.away == "http://w8dk3r.example/" }
         shell.close(1)
         await wait("page closed on both") { shell.panes.count == 1 && shell.pane === far }
         shell.close(0)

@@ -3637,8 +3637,20 @@ open class NativeTest : Screens() {
         capture("pc-row")
         ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "show", "tab" to far.terminal)))
         until { terminal.pane === far && m.window.place == Place("terminal") }
-        ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "page", "tab" to page.tab, "url" to "http://q7xk2mvp.example/")))
-        until { terminal.pane === page && browsing(ui.activity, m.window).away == "http://q7xk2mvp.example/" }
+        fun move(url: String) = ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "page", "tab" to page.tab, "url" to url)))
+        move("https://q7xk2mvp.example/")
+        until { terminal.pane === page && browsing(ui.activity, m.window).aim == "https://q7xk2mvp.example/" }
+        move("http://q7xk2mvp.example/")
+        until { browsing(ui.activity, m.window).away == "http://q7xk2mvp.example/" }
+        move("https://q7xk2mvp.example/")
+        until { browsing(ui.activity, m.window).away.isEmpty() }
+        val moved = ask(link("wait", "id" to far.pc)).obj("strip")
+        moved.rows("tabs").first { it.getLong("tab") == page.tab }.put("url", "http://w8dk3r.example/")
+        on {
+            terminal.select(1)
+            terminal.follow(m, far.pc, moved)
+        }
+        until { browsing(ui.activity, m.window).away == "http://w8dk3r.example/" }
         tap("pane-close:1")
         until { terminal.panes.toList() == listOf(far) }
         val row = ask(link("wait", "id" to far.pc)).obj("strip")
@@ -3648,6 +3660,13 @@ open class NativeTest : Screens() {
         tap("pane-background")
         tap("behind:${far.terminal}")
         until { (terminal.pane as? Far)?.terminal == far.terminal }
+    }
+
+    @Test fun aPageOpensOnThePcWhoseRowIsEmpty() {
+        havePc()
+        on { window.go(Place("browser")) }
+        until { ((m.window.terminal.pane as? Web)?.tab ?: 0L) > 0 }
+        assertEquals(listOf("browser"), m.window.terminal.panes.map { it.kind })
     }
 
     @Test fun aTaskInAChatOfThePcIsOpened() {

@@ -118,11 +118,16 @@ let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
     }
 
     func follow(_ url: String, _ busy: Bool) {
-        guard url != told else { return }
+        guard !busy, url != told else { return }
         told = url
-        guard !busy, !url.isEmpty, url != asked?.absoluteString, url != page?.absoluteString else { return }
+        guard !url.isEmpty else { return }
         guard let to = webURL(url) else {
             away = url
+            later = nil
+            return
+        }
+        guard url != asked?.absoluteString, url != page?.absoluteString else {
+            away = ""
             return
         }
         if built { show(to) } else {
