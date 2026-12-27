@@ -277,11 +277,11 @@ fn option_title(label: &str, params: &[Param]) -> String {
         .iter()
         .map(param_for_ui)
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("　");
     if label.contains(&suffix) {
         return label.to_owned();
     }
-    format!("{label} · {suffix}")
+    format!("{label}　{suffix}")
 }
 
 fn variant_label(base: &str, params: &[Param], parameters: &[ParamDef]) -> String {
@@ -1200,7 +1200,7 @@ mod tests {
         assert_eq!(value_label(&thinking, "false"), "Thinking なし");
         assert_eq!(
             entry.variants[0].label,
-            "Q7xk 2mvp · Effort: low · Fast: false"
+            "Q7xk 2mvp　Effort: low　Fast: false"
         );
 
         let first = chosen(entry, None);

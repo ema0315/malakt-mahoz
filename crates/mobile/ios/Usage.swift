@@ -144,7 +144,7 @@ private struct UsagePanel: View {
             HStack(spacing: s(1)) {
                 Txt(head.text("name"), lines: 1)
                 if let mark = Badged(head) { Mark(mark) }
-                if !head.text("sub").isEmpty { Quiet("· \(head.text("sub"))", size: Size.SM, lines: 1) }
+                if !head.text("sub").isEmpty { Quiet(head.text("sub"), size: Size.SM, lines: 1) }
                 Spacer(minLength: 0)
                 if !head.text("page").isEmpty {
                     Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("使用量のページ"), tag: "usage-page") { m.browse(head.text("page")) }

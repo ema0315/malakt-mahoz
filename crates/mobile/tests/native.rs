@@ -2285,7 +2285,7 @@ fn a_page_sends_only_where_it_is_allowed_and_keeps_its_certificates() {
     let ready = net(&mut m, "ask", json!({"text":text}));
     assert_eq!(ready["row"]["state"], "送信中");
     let got = net(&mut m, "fetch", json!({"text":text}));
-    assert_eq!(got["row"]["state"], "200 · 6 B");
+    assert_eq!(got["row"]["state"], "200　6 B");
     assert!(got["script"].as_str().unwrap().contains("\"status\":200"));
     assert!(served.join().unwrap().contains("x-w5hk8d: n4rj9w"));
 

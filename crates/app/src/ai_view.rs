@@ -3085,7 +3085,7 @@ impl AiPane {
                 })
                 .child({
                     let label = match doing {
-                        Some(doing) => say!("並列: {title} ・ {doing}", title, doing),
+                        Some(doing) => say!("並列: {title}　{doing}", title, doing),
                         None => say!("並列: {title}", title),
                     };
                     match error.as_ref().filter(|_| done) {
@@ -5607,7 +5607,9 @@ impl AiPane {
             profile: agent_profile.clone(),
         });
         let talk = self.session.downgrade();
-        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, agent, talk, cx) {
+        if let Some(usage) =
+            crate::usage::pill(provider, &model, &usage_key, context, agent, talk, cx)
+        {
             pills.push(usage);
         }
         pills

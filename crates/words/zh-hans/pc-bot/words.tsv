@@ -35,7 +35,7 @@ message が必要です	需要 message
 並列の会話の結果を、元の会話に書けませんでした: {error}	无法将并行会话的结果写入原会话：{error}
 「{text}」を通知に出せませんでした: {e}	无法将“{text}”显示为通知：{e}
 声かけの会話が見つかりません（会話の一覧から消えています）	找不到问候会话（它已从会话列表中消失）
-並列: {title} ・ {doing}	并行：{title} · {doing}
+並列: {title}　{doing}	并行：{title}　{doing}
 並列: {title}	并行：{title}
 「{text}」を取り消しました	已取消“{text}”
 外部通知の実行を読めませんでした: {e}	无法读取外部通知的执行记录：{e}
@@ -271,7 +271,7 @@ AI に接続できませんでした	无法连接到 AI
 Slack の読み取りが時間切れになりました	读取 Slack 超时
 Slack CLI が見つかりません	找不到 Slack CLI
 Slack が断りました	Slack 拒绝了请求
-中止しました・{elapsed}	已中止・{elapsed}
+中止しました　{elapsed}	已中止　{elapsed}
 裏で動いている会話の「{what}」を送れませんでした{why}	无法在后台会话中发送“{what}”{why}
 「{what}」を送れませんでした{why}	无法发送“{what}”{why}
 止めて送信（⌘Enter）	停止并发送（⌘Enter）

@@ -4307,7 +4307,7 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
     };
     until(cx, "選んだ速さ", &|s| fast(s).as_deref() == Some("on"));
     let shown = on.update(|cx| talk.read(cx).settings_label());
-    assert_eq!(shown, "ultra · Fast", "{spot:?}");
+    assert_eq!(shown, "ultra　Fast", "{spot:?}");
 
     say_here(cx, &here, "吾輩は猫である");
     wait_here(cx, &here, "ACP の返事");

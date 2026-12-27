@@ -627,7 +627,7 @@ private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
         else m.layers.menu(at, link.shells.map { shell -> Choice(shell.text("name"), checked = shell.text("id") == link.shell) { add(shell.text("id")) } })
     }
     for (row in link.terminals.orEmpty()) key(row.optLong("id")) {
-        PlaceLine(if (row.optBoolean("bot")) "sparkles" else "terminal", row.text("name"), "pc-terminal:${row.optLong("id")}") {
+        PlaceLine(if (row.optBoolean("bot")) "bot" else "terminal", row.text("name"), "pc-terminal:${row.optLong("id")}") {
             m.layers.closeMenus()
             terminal.show(m, pc, row.getLong("id"), row.text("name"))
         }

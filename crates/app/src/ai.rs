@@ -217,7 +217,7 @@ pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
         let (stopped, after) = showing(shown, || {
             (
                 say!("中止しました。"),
-                say!("中止しました・{elapsed}", elapsed = ""),
+                say!("中止しました　{elapsed}", elapsed = ""),
             )
         });
         if text == stopped {
@@ -4361,7 +4361,7 @@ impl Session {
                 let bot = owner(p.asked_by.as_deref().or(worker.bot.as_deref()));
                 let doing = worker.doing().filter(|_| !p.done);
                 let title = match doing {
-                    Some(doing) => say!("並列: {title} ・ {doing}", title = p.title, doing),
+                    Some(doing) => say!("並列: {title}　{doing}", title = p.title, doing),
                     None => say!("並列: {title}", title = p.title),
                 };
                 serde_json::json!({
@@ -7138,7 +7138,7 @@ impl Session {
                             say!(
                                 "{time} のチェックに失敗しました: {error}",
                                 time = now_label(),
-                                error
+                                error = brief_note(&error)
                             )
                             .into(),
                         );
@@ -7972,7 +7972,7 @@ impl Session {
         if parts.is_empty() {
             return Effort::Default.label().into();
         }
-        parts.join(" · ").into()
+        parts.join("　").into()
     }
 
     pub fn default_model_label(&self) -> SharedString {
@@ -11151,6 +11151,7 @@ impl Session {
         ask: CliAsk<'_>,
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
+        let model = ask.model;
         let (provider, value) = match cli {
             Cli::Acp(provider, compat) => (
                 provider,
@@ -11162,7 +11163,7 @@ impl Session {
             ),
         };
         wire::parse(Wire::Cursor, &value)?;
-        if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider) {
+        if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider, model) {
             cx.update(|cx| crate::usage::used(plan, cx));
         }
         Ok(value)
@@ -12410,7 +12411,7 @@ fn lack_notice(label: &str, lack: Lack) -> String {
 
 fn count_use(provider: Provider, model: &str, wire: Wire, response: &Value, cx: &mut App) {
     use crate::usage::{self, Billing};
-    match usage::billing(provider) {
+    match usage::billing(provider, model) {
         Billing::Api(service) => {
             if let Some(tokens) = malakt_ai::usage::tokens(wire, response) {
                 usage::record(service, model, tokens, cx);
@@ -12718,7 +12719,7 @@ mod tests {
             let (stopped, after) = within(saved, || {
                 (
                     say!("中止しました。"),
-                    say!("中止しました・{elapsed}", elapsed = "12s"),
+                    say!("中止しました　{elapsed}", elapsed = "12s"),
                 )
             });
             assert_eq!(stopped_parts(stopped), Some(("中止しました。", None)));

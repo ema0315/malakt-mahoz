@@ -47,11 +47,11 @@ impl Shown {
         };
         let at = self
             .at
-            .map(|at| say!(" · 最終同期 {time}", time = format_chat_time(at, now)));
+            .map(|at| say!("　最終同期 {time}", time = format_chat_time(at, now)));
         let only = if self.edits {
             ""
         } else {
-            say!(" · 閲覧のみ")
+            say!("　閲覧のみ")
         };
         format!("{name}{}{only}", at.unwrap_or_default())
     }
@@ -318,11 +318,11 @@ mod tests {
         let now = now_ms();
         assert_eq!(
             shown(Signal::Offline, None, false).told(now),
-            "オフライン · 閲覧のみ"
+            "オフライン　閲覧のみ"
         );
         assert_eq!(
             shown(Signal::Synced, Some(now), true).told(now),
-            format!("同期完了 · 最終同期 {}", format_chat_time(now, now))
+            format!("同期完了　最終同期 {}", format_chat_time(now, now))
         );
     }
 }

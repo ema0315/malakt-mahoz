@@ -1668,7 +1668,7 @@ open class NativeTest : Screens() {
             window.ask("all", json("q" to "吾輩"))
             window.menu = true
         }
-        ui.onNodeWithTag("window-place:1", true).assertTextContains("すべてのタスク · 吾輩")
+        ui.onNodeWithTag("window-place:1", true).assertTextContains("すべてのタスク　吾輩")
         capture("menu-windows")
         tap("window:0")
         until { m.active == 0 && !m.window.menu }
@@ -3526,7 +3526,7 @@ open class NativeTest : Screens() {
         setOnThePc({ param("fast", "on") }) { knob("fast") == "on" }
         on { openChat(base.text("mainBotId")) }
         tap("model")
-        tuned("high · Fast")
+        tuned("high　Fast")
     }
 
     @Test fun theSettingsOfTheModelOfThePcAreChosenInTheChat() {
@@ -3535,11 +3535,11 @@ open class NativeTest : Screens() {
         capture("model-settings")
         tap("context:1m")
         tap("sheet-back")
-        tuned("high · 1M · Fast")
+        tuned("high　1M　Fast")
         tap("sheet-effort")
         tap("fast:off")
         tap("sheet-back")
-        tuned("high · 1M")
+        tuned("high　1M")
     }
 
     @Test fun theSettingsOfTheModelOfThePcAreShownInTheDark() {
@@ -4218,12 +4218,25 @@ open class NativeTest : Screens() {
         fun pinch(from: Float, to: Float) = ui.onNodeWithTag("pc-screen").performTouchInput {
             pinch(center - Offset(width * from, 0f), center - Offset(width * to, 0f), center + Offset(width * from, 0f), center + Offset(width * to, 0f))
         }
+        fun letters() = screenOfPc().let { view -> view.javaClass.getDeclaredField("cell").apply { isAccessible = true }.getFloat(view) }
+        val usual = letters()
         pinch(.1f, .2f)
         until { TerminalZoom.kept(context) > 1.5f }
         assertEquals(grid, pane.grid)
+        val spread = letters()
+        assertTrue(spread > usual)
+        val kept = TerminalZoom.kept(context)
+        on { window.go(Place("list", "all")) }
+        until { !shown("pc-screen") }
+        on { window.go(Place("terminal")) }
+        await("pc-screen")
+        assertEquals(spread, letters())
+        assertEquals(kept, TerminalZoom.kept(context))
         pinch(.4f, .1f)
         until { TerminalZoom.kept(context) < 1f }
         assertEquals(grid, pane.grid)
+        ui.runOnUiThread { pane.type("seq 90\n") }
+        until { pane.sheet.back > 0 && pane.sheet.cursor?.let { it.y >= pane.sheet.rows } == true }
         context.getSharedPreferences("profiles", 0).edit().remove(TerminalZoom.KEY).apply()
     }
 
@@ -4408,7 +4421,7 @@ open class NativeTest : Screens() {
         val pc = m.remote.pcs.single().text("id")
         until { talk.pc == pc }
         on { settings("AiBehavior") }
-        for ((tag, text, used) in listOf(Triple("shell:off", "使わない", ""), Triple("shell:$pc:sh", "t4hz9wqm · sh", pc), Triple("shell:auto", "自動", pc))) {
+        for ((tag, text, used) in listOf(Triple("shell:off", "使わない", ""), Triple("shell:$pc:sh", "t4hz9wqm　sh", pc), Triple("shell:auto", "自動", pc))) {
             tap("menu:AiShell")
             await(tag)
             if (tag == "shell:$pc:sh") capture("ai-shell")

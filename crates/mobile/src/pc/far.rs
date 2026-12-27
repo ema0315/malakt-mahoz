@@ -9,7 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::notice::HIDDEN_NOTICE;
 use malakt_core::{new_id, now_ms, snapshot, Store};
-use malakt_link::cookies::{merge, Base, Cookie};
+use malakt_link::cookies::{merge, places, Base, Cookie};
 use malakt_link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use malakt_screens::reach::{beside, carry, kind, Carry, Kind};
 use malakt_words::{mark, say};
@@ -105,6 +105,7 @@ enum Command {
         sync: bool,
     },
     Forget,
+    CookiePlaces,
     Cookies {
         cookies: Vec<Cookie>,
         run: u64,
@@ -236,7 +237,7 @@ fn told(signal: &str, state: &str, when: Option<&str>, edit: bool) -> String {
     let mut parts = vec![name.to_owned()];
     parts.extend(when.map(|when| say!("最終同期 {when}", when)));
     parts.extend((!edit).then(|| say!("閲覧のみ").to_owned()));
-    parts.join(" · ")
+    parts.join("　")
 }
 
 fn info(path: &Path, far: Far) -> Result<Value> {
@@ -338,6 +339,10 @@ impl Command {
                 );
                 info(path, change(path, |far| (far.own, far.sync) = (own, sync))?)
             }
+            Self::CookiePlaces => {
+                let pc = pc_cookies(path, far)?;
+                Ok(json!({"places": places(&pc.base, &pc.cookies)}))
+            }
             Self::Cookies { cookies, run } => swap(path, far, &cookies, run),
             Self::CookiesKept { base } => {
                 let next = beside(path, ".cookies.new");
@@ -363,7 +368,14 @@ impl Command {
     }
 }
 
-fn swap(path: &Path, far: Far, cookies: &[Cookie], run: u64) -> Result<Value> {
+struct PcCookies {
+    live: Arc<Live>,
+    base: Base,
+    cookies: Vec<Cookie>,
+    run: u64,
+}
+
+fn pc_cookies(path: &Path, far: Far) -> Result<PcCookies> {
     ensure!(far.lock, NEEDS_LOCK);
     let far = follow(path, far)?;
     ensure!(far.edit, malakt_words::tell(VIEW_ONLY));
@@ -375,11 +387,26 @@ fn swap(path: &Path, far: Far, cookies: &[Cookie], run: u64) -> Result<Value> {
         Err(e) => return Err(e.into()),
     };
     let said = live.long(json!({"do": "cookies"}), LONG)?;
-    let theirs: Vec<Cookie> = serde_json::from_value(said["cookies"].clone())?;
-    let pc_run = said["run"].as_u64().unwrap_or_default();
-    let plan = merge(&base, (cookies, run), (&theirs, pc_run), now_ms() / 1000);
+    let cookies = serde_json::from_value(said["cookies"].clone())?;
+    let run = said["run"].as_u64().unwrap_or_default();
+    Ok(PcCookies {
+        live,
+        base,
+        cookies,
+        run,
+    })
+}
+
+fn swap(path: &Path, far: Far, cookies: &[Cookie], run: u64) -> Result<Value> {
+    let pc = pc_cookies(path, far)?;
+    let plan = merge(
+        &pc.base,
+        (cookies, run),
+        (&pc.cookies, pc.run),
+        now_ms() / 1000,
+    );
     if !plan.pc.is_empty() {
-        live.long(
+        pc.live.long(
             json!({"do": "cookies", "set": plan.pc.set, "delete": plan.pc.delete}),
             LONG,
         )?;

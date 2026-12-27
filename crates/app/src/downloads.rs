@@ -1283,7 +1283,7 @@ mod tests {
         done.received = 2048;
         done.started_at = 0;
         let shown = done.detail(0);
-        assert!(shown.starts_with("2.0 KB · "), "{shown}");
+        assert!(shown.starts_with("2.0 KB　"), "{shown}");
         let failed = item(
             3,
             "https://x/c",

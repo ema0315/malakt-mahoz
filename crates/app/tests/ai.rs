@@ -867,8 +867,8 @@ fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppCon
         assert!(window.try_find("ai-chatgpt-state").is_none());
         assert!(window.try_find("ai-chatgpt-sign-in").is_none());
     });
-    assert_eq!(Provider::ChatGpt.full_label(), "ChatGPT · サブスク");
-    assert_eq!(Provider::OpenAi.full_label(), "ChatGPT · API");
+    assert_eq!(Provider::ChatGpt.full_label(), "ChatGPT　サブスク");
+    assert_eq!(Provider::OpenAi.full_label(), "ChatGPT　API");
     world.reply(json!({"status": "completed", "output": [
         {"type": "message", "content": [{"type": "output_text", "text": "恐ろ"}]},
     ]}));
@@ -7534,6 +7534,68 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
     assert!(found(cx, window, "ai-context-shell"));
 }
 
+#[gpui_kit::test]
+fn a_go_model_of_opencode_over_acp_shows_what_is_left_of_go(cx: &mut TestAppContext) {
+    use malakt_mahoz::usage::Plan;
+
+    agents_do_not_start(cx);
+    let world = start(cx);
+    let asked: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let seen = asked.clone();
+    let mut config = world.config.clone().unwrap();
+    config.get = Arc::new(move |url: &str, headers: &[(&'static str, String)]| {
+        let key = headers.iter().map(|(_, v)| v.clone()).collect();
+        seen.lock().unwrap().push((url.to_owned(), key));
+        Ok(json!({"usage": {"weekly": {"percent": 20}}}).to_string())
+    });
+    cx.update(|cx| {
+        ai::init(config.clone(), cx);
+        agents_do_not_start(cx);
+        malakt_mahoz::usage::init(config.clone(), cx);
+        malakt_mahoz::usage::set_claude_credentials(
+            Arc::new(
+                |sign_in: &malakt_ai::usage::SignIn, _: &malakt_ai::shell::Shell| {
+                    assert_eq!(sign_in.name, "OpenCode");
+                    Ok(json!({"opencode-go": {"type": "api", "key": "q7xk2mvp"}}).to_string())
+                },
+            ),
+            cx,
+        );
+    });
+    let opencode = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-opencode")
+        .unwrap();
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider(opencode, cx);
+            s.set_model("opencode-go/h3nd8wzr", cx);
+        })
+    });
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    for _ in 0..200 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    assert!(found(cx, window, "ai-usage-face"));
+    let percent = cx.update(|cx| {
+        malakt_mahoz::usage::shared(cx)
+            .read(cx)
+            .meter(Plan::OpenCode)
+            .map(|m| m.windows[0].percent)
+    });
+    assert_eq!(percent, Some(20.));
+    assert_eq!(
+        asked.lock().unwrap().last().unwrap(),
+        &(
+            malakt_ai::usage::GO_USAGE_URL.to_owned(),
+            "Bearer q7xk2mvp".to_owned()
+        )
+    );
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
@@ -13484,7 +13546,7 @@ fn choose_a_model_of_the_agent(
     names: [&'static str; 4],
 ) {
     click(cx, window, names[0]);
-    pick_menu_item(cx, window, "k3vn8rtc · ACP");
+    pick_menu_item(cx, window, "k3vn8rtc　ACP");
     for _ in 0..1500 {
         cx.run_until_parked();
         if found(cx, window, names[3]) && !found(cx, window, names[2]) {
@@ -13631,7 +13693,7 @@ fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
     let (window, view) = open(b, wide());
     open_chat(b, window, &view);
     assert!(found(b, window, "ai-pick-effort"));
-    assert_eq!(read(b, |s| s.settings_label()), "ultra · Fast");
+    assert_eq!(read(b, |s| s.settings_label()), "ultra　Fast");
     wait(b, "取り直しの失敗", |s| s.models_fault().is_some());
     assert_eq!(read(b, shown), before);
     assert_eq!(store(b, |s| s.setting("ai.agent_models").unwrap()), saved);
@@ -16404,7 +16466,7 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
     click(cx, window, "ai-pick-provider");
     let mut shown = 0;
     ui(cx, window, |window, _| {
-        shown = window.find_all_by_label("q7xk2mvp · API").len();
+        shown = window.find_all_by_label("q7xk2mvp　API").len();
     });
     assert!(shown > 0);
 }

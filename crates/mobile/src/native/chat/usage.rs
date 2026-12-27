@@ -90,7 +90,7 @@ pub(super) fn spent(place: Option<&agent::Place>, v: &Values, model: &str, token
     let Some(provider) = provider(v) else {
         return;
     };
-    match (gauge::billing(provider), tokens) {
+    match (gauge::billing(provider, model), tokens) {
         (Billing::Api(service), Some(tokens)) => {
             PAID.with_borrow_mut(|paid| paid.push((service, model.to_owned(), tokens)));
         }
@@ -281,6 +281,7 @@ pub(in crate::native) fn drawn(
     let runs = agent::is_agent(&v);
     let provider = provider(&v);
     let mut gauge = Gauge::of(provider.unwrap_or(Provider::Local));
+    gauge.model = v["model"].trim().to_owned();
     gauge.keyed = runs || !v["token"].trim().is_empty();
     if context(s, chat, None)?.is_some() {
         let window = window(&v, how);
@@ -288,7 +289,7 @@ pub(in crate::native) fn drawn(
         gauge.loading = window.is_err();
     }
     let billing = match provider {
-        Some(provider) if gauge.keyed => gauge::billing(provider),
+        Some(provider) if gauge.keyed => gauge::billing(provider, &gauge.model),
         _ => Billing::Free,
     };
     match billing {

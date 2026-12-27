@@ -9,7 +9,6 @@ Cursor に登録できませんでした: {reason}	无法注册到 Cursor：{rea
 Cursor に登録済みです。	已注册到 Cursor。
 Cursor のフォルダー（~/.cursor）が見つかりません。	找不到 Cursor 文件夹（~/.cursor）。
 PR の時刻を読み直す	重新读取 PR 时间
-Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧	用 Tab 或方向键选择后按 Enter。按 Ctrl+B ? 查看键盘操作一览
 URL の欄	URL 栏
 malakt-mahoz コマンド: {reason}	malakt-mahoz 命令：{reason}
 {bot}（ターミナル）	{bot}（终端）

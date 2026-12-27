@@ -345,7 +345,7 @@ pub fn charge(
     model: &str,
     tokens: &Tokens,
 ) -> Result<(), String> {
-    match crate::gauge::billing(provider) {
+    match crate::gauge::billing(provider, model) {
         crate::gauge::Billing::Api(service) => record(store, service, model, tokens),
         _ => Ok(()),
     }
@@ -811,6 +811,22 @@ pub const GROK_SIGN_IN: SignIn = SignIn {
     file: "auth.json",
     name: "Grok Build",
 };
+
+pub const OPENCODE_SIGN_IN: SignIn = SignIn {
+    env: "XDG_DATA_HOME",
+    dir: ".local/share",
+    file: "opencode/auth.json",
+    name: "OpenCode",
+};
+
+pub fn opencode_key(credentials: &str) -> Option<String> {
+    let saved: Value = serde_json::from_str(credentials.trim()).ok()?;
+    ["opencode-go", "opencode"].iter().find_map(|service| {
+        let entry = &saved[*service];
+        let key = entry["key"].as_str().or_else(|| entry["access"].as_str());
+        key.filter(|key| !key.is_empty()).map(str::to_owned)
+    })
+}
 
 pub const CURSOR_SIGN_IN: SignIn = SignIn {
     env: "XDG_CONFIG_HOME",
@@ -1627,6 +1643,15 @@ mod tests {
             CURSOR_SIGN_IN.command(),
             "cat \"${XDG_CONFIG_HOME:-$HOME/.config}/cursor/auth.json\""
         );
+    }
+
+    #[test]
+    fn the_key_of_go_is_read_from_the_sign_in_of_opencode() {
+        let saved = r#"{"opencode":{"type":"api","key":"t6wy8k"},"opencode-go":{"type":"api","key":"q7xk2m"}}"#;
+        assert_eq!(opencode_key(saved).as_deref(), Some("q7xk2m"));
+        let zen = r#"{"opencode":{"type":"oauth","access":"t6wy8k"}}"#;
+        assert_eq!(opencode_key(zen).as_deref(), Some("t6wy8k"));
+        assert_eq!(opencode_key("{}"), None);
     }
 
     #[test]

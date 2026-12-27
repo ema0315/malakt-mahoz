@@ -4238,10 +4238,10 @@ impl MainView {
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("　");
         let head = match author.is_empty() {
             true => rest,
-            false => format!("{author} · {rest}"),
+            false => format!("{author}　{rest}"),
         };
         let body = last.body.clone();
         let shown = row()
@@ -5437,18 +5437,7 @@ impl MainView {
                 })
                 .test_support()
         });
-        let attach = row()
-            .gap_3()
-            .flex_wrap()
-            .child(self.attach_button(which, cx))
-            .child(
-                div()
-                    .max_w_full()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(say!("貼り付けやドラッグ＆ドロップでも添付できます（{size} を超えるファイルは zip に圧縮）", size = view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
-                    )),
-            );
+        let attach = row().child(self.attach_button(which, cx));
         col()
             .gap_2()
             .rounded(feel::md())
@@ -5497,6 +5486,7 @@ impl MainView {
             button(SharedString::from(format!("{key}-attach")))
                 .icon(app_icon("paperclip"))
                 .label(say!("ファイルを添付"))
+                .tooltip(say!("貼り付けやドラッグ＆ドロップでも添付できます（{size} を超えるファイルは zip に圧縮）", size = view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)))
                 .framed(cx)
                 .xsmall()
                 .loading(self.attaching > 0)
@@ -5881,7 +5871,6 @@ impl MainView {
     }
 
     fn render_comment_edit(&self, ix: usize, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme().clone();
         let wide = self.shown_wide() == Some(Compose::Edit);
         col()
             .gap_2()
@@ -5908,6 +5897,7 @@ impl MainView {
                     .child(feel::gloss(
                         button(("comment-edit-save", ix))
                             .label(say!("保存"))
+                            .tooltip(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル"))
                             .primary()
                             .xsmall()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -5922,13 +5912,7 @@ impl MainView {
                                 this.cancel_comment_edit(window, cx)
                             })),
                     ))
-                    .child(self.attach_button(Compose::Edit, cx))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル")),
-                    ),
+                    .child(self.attach_button(Compose::Edit, cx)),
             )
     }
 
@@ -6889,6 +6873,7 @@ impl MainView {
                         .child(feel::gloss(
                             button("desc-save")
                                 .label(say!("保存"))
+                                .tooltip(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル"))
                                 .primary()
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6903,13 +6888,7 @@ impl MainView {
                                     this.editing = None;
                                     cx.notify();
                                 })),
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル")),
-                        ),
+                        )),
                 )
         } else if task.description.is_empty() {
             div().child(
@@ -7559,6 +7538,7 @@ impl MainView {
                                     CommentMode::Reply(_) => say!("返信する"),
                                     _ => say!("コメントする"),
                                 })
+                                .tooltip(say!("Ctrl / ⌘ + Enter で送信"))
                                 .primary()
                                 .small()
                                 .disabled(comment_empty)
@@ -7590,20 +7570,15 @@ impl MainView {
                                 .icon(app_icon(status_icon(status)))
                                 .label(label)
                                 .small()
-                                .disabled(reporting && comment_empty),
+                                .disabled(reporting && comment_empty)
+                                .when(reporting, |b| b.tooltip(say!("Ctrl / ⌘ + Enter で送信"))),
                             status,
                             cx,
                         );
                         feel::gloss(button.on_click(cx.listener(move |this, _, window, cx| {
                             this.submit_comment_status(status, window, cx)
                         })))
-                    }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(say!("Ctrl / ⌘ + Enter で送信")),
-                    ),
+                    })),
             );
         let (composer_here, composer_wide) = if comment_wide {
             (None, Some(composer))
@@ -9045,7 +9020,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("account-remove-no")
-                                    .label(say!("いいえ"))
+                                    .label(say!("キャンセル"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
@@ -9053,15 +9028,14 @@ impl MainView {
                                     })),
                             ))
                             .child(feel::gloss(
-                                button("account-remove-yes")
-                                    .label(say!("はい"))
-                                    .danger()
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                button("account-remove-yes").label(title).danger().on_click(
+                                    cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
                                         this.caldav_settings
                                             .update(cx, |s, cx| s.confirm_remove(cx));
                                         cx.notify();
-                                    })),
+                                    }),
+                                ),
                             )),
                     );
                 (title, px(440.), body)
@@ -9358,14 +9332,14 @@ impl MainView {
                 Section::Backdrop,
                 SettingKey::Clear,
                 say!("透明度"),
-                Some(say!("画像の上の面の透け方")),
+                None,
                 list(&[mark!("ガラス"), mark!("透明")]),
             ));
             all.push(Setting::new(
                 Section::Backdrop,
                 SettingKey::Blur,
                 say!("ぼかし"),
-                Some(say!("背景の画像のぼかし")),
+                None,
                 list(&[mark!("ガラス")]),
             ));
         }
@@ -9450,7 +9424,7 @@ impl MainView {
                 Section::Display,
                 SettingKey::Float,
                 say!("パネルを浮かせる"),
-                Some(say!("パネルを角丸のカードにする")),
+                None,
                 list(&[mark!("カード"), mark!("パネル")]),
             ),
         ]);
@@ -9843,7 +9817,7 @@ impl MainView {
                 Section::Data,
                 SettingKey::Import,
                 say!("インポート"),
-                Some(say!("書き出したファイルを読み込む")),
+                None,
                 list(&[mark!("読み込み"), mark!("復元")]),
             ),
             Setting::new(
@@ -12070,7 +12044,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("remove-profile-no")
-                                    .label(say!("いいえ"))
+                                    .label(say!("キャンセル"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.modal = Modal::None;
@@ -12080,7 +12054,7 @@ impl MainView {
                             ))
                             .child(feel::gloss(
                                 button("remove-profile-yes")
-                                    .label(say!("はい"))
+                                    .label(say!("削除"))
                                     .danger()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.confirm_remove_profile(cx)
@@ -12115,7 +12089,7 @@ impl MainView {
                                 })),
                         )),
                     );
-                self.dialog_as("dialog", px(680.), say!("見た目を選びましょう"), body, cx)
+                self.dialog_as("dialog", px(680.), say!("見た目を選ぶ"), body, cx)
             }
             Modal::AiPromo => {
                 let about = row()
@@ -12132,7 +12106,7 @@ impl MainView {
                         ),
                     )
                     .child(muted(
-                        say!("ボットがタスクの追加・管理・更新をしてくれます。").to_owned(),
+                        say!("bot がタスクを追加・管理・更新します。").to_owned(),
                     ));
                 let scroll = self.ai_promo_scroll.clone();
                 let body = col()
@@ -12176,7 +12150,7 @@ impl MainView {
                                     })),
                             )),
                     );
-                self.dialog(say!("あなただけのボットです"), body, cx)
+                self.dialog(say!("AI bot"), body, cx)
             }
             Modal::DeleteWorkspace(id) => {
                 let name = self.workspace_name(Some(id));

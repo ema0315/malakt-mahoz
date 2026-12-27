@@ -367,7 +367,7 @@ impl Provider {
         if label.contains(badge) {
             label.to_owned()
         } else {
-            format!("{label} · {badge}")
+            format!("{label}　{badge}")
         }
     }
 
@@ -1402,18 +1402,18 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("claude", Access::Api, "Claude · API".to_owned()),
-                ("chatgpt", Access::Plan, "ChatGPT · サブスク".to_owned()),
-                ("openai", Access::Api, "ChatGPT · API".to_owned()),
+                ("claude", Access::Api, "Claude　API".to_owned()),
+                ("chatgpt", Access::Plan, "ChatGPT　サブスク".to_owned()),
+                ("openai", Access::Api, "ChatGPT　API".to_owned()),
                 (
                     "opencode-go",
                     Access::Plan,
-                    "OpenCode Go · サブスク".to_owned()
+                    "OpenCode Go　サブスク".to_owned()
                 ),
-                ("cursor", Access::Plan, "Cursor · サブスク".to_owned()),
+                ("cursor", Access::Plan, "Cursor　サブスク".to_owned()),
                 ("local", Access::Local, "ローカル AI".to_owned()),
-                ("gemini", Access::Api, "Gemini · API".to_owned()),
-                ("acp-claude", Access::Acp, "Claude Code · ACP".to_owned()),
+                ("gemini", Access::Api, "Gemini　API".to_owned()),
+                ("acp-claude", Access::Acp, "Claude Code　ACP".to_owned()),
             ]
         );
         let groups: Vec<(&str, &str, &str, String)> = Access::ALL
