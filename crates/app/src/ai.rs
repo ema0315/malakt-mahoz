@@ -2819,8 +2819,10 @@ impl Session {
         );
         let local = (self.local_server.clone(), self.local_lacks.clone());
         let choice = bot.as_ref().map(|id| self.bot_choice(id));
+        let shell = self.agent_profile.clone();
         let worker = cx.new(|cx| {
             let mut w = Session::create(db, config, true, cx);
+            w.agent_profile = shell;
             (
                 w.provider,
                 w.effort,
@@ -4632,6 +4634,18 @@ impl Session {
             Some(locked) => &locked.id,
             None => &self.conversation,
         }
+    }
+
+    pub fn said_at(&self, ix: usize) -> Option<i64> {
+        let items = self.shown_items();
+        let mut at = ix;
+        while !self.item_times.contains_key(&at)
+            && at > 0
+            && matches!(items.get(at - 1), Some(Item::Files(_) | Item::Refs(_)))
+        {
+            at -= 1;
+        }
+        self.item_times.get(&at).copied()
     }
 
     pub fn shown_items(&self) -> &[Item] {

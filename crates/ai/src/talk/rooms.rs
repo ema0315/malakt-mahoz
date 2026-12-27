@@ -353,6 +353,7 @@ impl Room {
         for item in &mut items {
             if let Some(item) = item.as_object_mut() {
                 item.remove("un");
+                item.remove("behind");
                 if item.get("s").is_some_and(|state| state == "running") {
                     item.insert("s".into(), "failed".into());
                     item.insert("d".into(), tell(INTERRUPTED).into());
