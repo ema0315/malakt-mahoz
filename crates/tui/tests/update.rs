@@ -152,6 +152,11 @@ fn the_newest_version_is_left_as_it_is() {
 fn the_app_and_the_command_are_replaced_and_an_idle_background_ends() {
     let desk = Desk::new();
     let mut background = serving(&desk.db());
+    let start = Instant::now();
+    while !malakt_tui::quiet(&desk.db()) {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let done = desk.install("0.1.0").update(never_asked).unwrap();
     assert_eq!(done.as_deref(), Some("v0.2.0 に更新しました"));
     assert_eq!(desk.installed(), ["new app", "new command"]);

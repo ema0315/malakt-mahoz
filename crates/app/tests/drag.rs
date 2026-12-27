@@ -482,7 +482,11 @@ fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowH
     ui(cx, window, |_, _| {});
 }
 
-fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os_window: bool) {
+fn the_carried_chips_keep_inside_their_round_corners(
+    cx: &mut TestAppContext,
+    os_window: bool,
+    kinds: &[&str],
+) {
     use malakt_core::panes::Action;
     use malakt_mahoz::theme::{self, Choice};
     let seed = start(cx);
@@ -522,7 +526,7 @@ fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os
         ("workspace", center(cx, left, ("ws", ws))),
         ("tab", center(cx, left, ("pane-tab", 1usize))),
     ];
-    for (kind, from) in grips {
+    for (kind, from) in grips.into_iter().filter(|(kind, _)| kinds.contains(kind)) {
         drag(cx, left, from, over, false);
         let drawn = match os_window {
             true => carried_in_the_os_window(cx).expect(kind).0,
@@ -553,12 +557,24 @@ fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os
 
 #[gpui_kit::test]
 fn the_carried_chip_keeps_inside_its_round_corners_in_its_own_os_window(cx: &mut TestAppContext) {
-    the_carried_chips_keep_inside_their_round_corners(cx, true);
+    the_carried_chips_keep_inside_their_round_corners(cx, true, &["task", "workspace", "tab"]);
 }
 
 #[gpui_kit::test]
-fn the_carried_chip_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
-    the_carried_chips_keep_inside_their_round_corners(cx, false);
+fn the_carried_task_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false, &["task"]);
+}
+
+#[gpui_kit::test]
+fn the_carried_workspace_keeps_inside_its_round_corners_in_the_other_window(
+    cx: &mut TestAppContext,
+) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false, &["workspace"]);
+}
+
+#[gpui_kit::test]
+fn the_carried_tab_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false, &["tab"]);
 }
 
 #[gpui_kit::test]

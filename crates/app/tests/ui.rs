@@ -3091,19 +3091,29 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(port));
     }
     click(cx, window, "mcp-http-stop");
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| {
-            mcp_http::save(
-                &mut db.store,
-                &Config {
-                    autostart: true,
-                    mode: PortMode::Fixed,
-                    port: busy,
-                },
-            )
-            .unwrap()
-        })
-    });
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
+    drop(taken);
+}
+
+#[gpui_kit::test]
+fn mcp_http_started_at_launch_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
+    use malakt_mahoz::mcp_http::{self, Config, PortMode};
+    use malakt_mahoz::state::CustomizeSection;
+    let dir = tempfile::tempdir().unwrap();
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut opened = Store::open(dir.path().join("data.sqlite3")).unwrap();
+    mcp_http::save(
+        &mut opened,
+        &Config {
+            autostart: true,
+            mode: PortMode::Fixed,
+            port: taken.local_addr().unwrap().port(),
+        },
+    )
+    .unwrap();
+    cx.update(|cx| malakt_mahoz::init(opened, cx));
+    let (window, view) = open(cx, wide());
+    open_section(cx, window, &view, CustomizeSection::McpConnection);
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
