@@ -910,11 +910,13 @@ private let turnLimit = 120
 
     private func dockTerminal() async throws {
         m.window.go(Place("terminal"))
-        await wait("no dock on the terminal") { docked == nil }
-        m.window.go(Place())
-        await wait("dock again") { docked != nil }
+        await wait("dock on the terminal") { docked != nil && field("terminal-input") != nil }
         await pause(0.4)
-        settled("dock back in place after the terminal")
+        settled("dock in place on the terminal")
+        let input = field("terminal-input").map { $0.convert($0.bounds, to: window) } ?? .zero
+        check(input.height > 0 && input.maxY <= window.bounds.maxY - Dock.height, "terminal input above the dock: \(input)")
+        m.window.go(Place())
+        await wait("home after the terminal") { docked != nil && m.window.place == Place() }
         await choose(.tasks)
         check(m.window.place == Place(), "home from the dock")
         m.window.go(Place("list", space))
