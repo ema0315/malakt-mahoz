@@ -523,6 +523,9 @@ impl Tools for Hands {
             borrows: false,
             relayed: false,
             always: false,
+            ruled: malakt_core::autonomy::Autonomy::load(&open(&self.store))
+                .unwrap_or_default()
+                .ruled(&call.name, &call.args),
         };
         (run, call)
     }

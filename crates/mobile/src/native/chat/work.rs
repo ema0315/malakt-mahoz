@@ -373,6 +373,7 @@ pub(super) fn permitted(
     (place, name): (&str, &str),
     tool: &str,
     text: &str,
+    once: bool,
 ) -> bool {
     let pc = Some(name).filter(|name| !name.is_empty());
     if let Some(answer) = host::confirm(at, turn, (tool, text, pc)) {
@@ -390,7 +391,7 @@ pub(super) fn permitted(
             if let Some(answer) = work.answer.take() {
                 break answer;
             }
-        } else if work.always.contains(&always) {
+        } else if !once && work.always.contains(&always) {
             return true;
         } else if work.asks.is_null() && work.answer.is_none() {
             work.revision += 1;

@@ -415,13 +415,17 @@ impl Tools for Hands<'_, '_> {
             borrows: false,
             relayed: false,
             always: false,
+            ruled: malakt_core::autonomy::Autonomy::load(&held(self.store))
+                .unwrap_or_default()
+                .ruled(&call.name, &call.args),
         };
         (run, call)
     }
 
     fn confirm(&self, call: &ToolCall) -> bool {
         let (text, place) = self.asked(call);
-        work::permitted(&self.turn, &self.asker, place, &call.name, &text)
+        let once = permit::must_ask(&self.permit(call).1);
+        work::permitted(&self.turn, &self.asker, place, &call.name, &text, once)
     }
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {

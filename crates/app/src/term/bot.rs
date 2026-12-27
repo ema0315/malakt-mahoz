@@ -20,6 +20,27 @@ const LINES: usize = 200;
 const WAIT: f64 = 15.;
 const IDLE: f64 = 2.;
 const PROMPT_WAIT: f64 = 5.;
+const IDLE_LOOK: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    bot: bool,
+    lent: bool,
+    hidden: bool,
+    exited: bool,
+}
+
+impl Kept {
+    fn may_release(self) -> bool {
+        self.bot && !self.lent && self.hidden && !self.exited
+    }
+}
+
+struct Quiet {
+    id: u64,
+    job: String,
+    screen: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
@@ -105,8 +126,94 @@ impl Terms {
             tab.bot_given = given.map(|name| name.to_owned().into());
             tab.bot_number = number;
         }
+        self.watch_idle(cx);
         cx.notify();
         Ok(id)
+    }
+
+    fn kept(&self, tab: &Tab) -> Kept {
+        Kept {
+            bot: tab.bot.is_some(),
+            lent: tab.lent,
+            hidden: self.hidden.contains(&tab.id),
+            exited: tab.exit.is_some(),
+        }
+    }
+
+    pub(super) fn watch_idle(&mut self, cx: &mut Context<Self>) {
+        let wanted = |tab: &Tab| tab.bot.is_some() && tab.job.is_some() && tab.exit.is_none();
+        if self.idle_watch.is_some() || !self.tabs.iter().any(wanted) {
+            return;
+        }
+        self.idle_watch = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(IDLE_LOOK).await;
+            let Ok(Some(asked)) = this.update(cx, |this, _| this.quiet_tabs()) else {
+                break;
+            };
+            for (distro, quiet) in asked {
+                let jobs: Vec<String> = quiet.iter().map(|tab| tab.job.clone()).collect();
+                let idle = cx
+                    .background_executor()
+                    .spawn(async move { malakt_ai::shell::wsl_idle(&distro, &jobs) })
+                    .await;
+                let released = match idle {
+                    Ok(idle) => this.update(cx, |this, cx| this.release(&quiet, &idle, cx)),
+                    Err(error) => {
+                        eprintln!("WSL のターミナルを調べられませんでした: {error}");
+                        continue;
+                    }
+                };
+                if released.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    fn quiet_tabs(&mut self) -> Option<std::collections::BTreeMap<String, Vec<Quiet>>> {
+        let mut asked = std::collections::BTreeMap::<String, Vec<Quiet>>::new();
+        let mut left = false;
+        let kept: Vec<Kept> = self.tabs.iter().map(|tab| self.kept(tab)).collect();
+        for (tab, kept) in self.tabs.iter_mut().zip(kept) {
+            let Some(job) = tab.job.clone().filter(|_| kept.bot && !kept.exited) else {
+                continue;
+            };
+            left = true;
+            let screen = tab.terminal.check();
+            if tab.quiet.replace(screen) == Some(screen) && kept.may_release() {
+                asked
+                    .entry(tab.profile.name.clone())
+                    .or_default()
+                    .push(Quiet {
+                        id: tab.id,
+                        job,
+                        screen,
+                    });
+            }
+        }
+        if !left {
+            self.idle_watch = None;
+        }
+        left.then_some(asked)
+    }
+
+    fn release(&mut self, quiet: &[Quiet], idle: &[String], cx: &mut Context<Self>) {
+        for asked in quiet.iter().filter(|asked| idle.contains(&asked.job)) {
+            let may = self.tab(asked.id).is_some_and(|tab| {
+                self.kept(tab).may_release() && tab.terminal.check() == asked.screen
+            });
+            let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == asked.id) else {
+                continue;
+            };
+            if !may {
+                continue;
+            }
+            tab.exit = Some(Some(0));
+            tab.load = None;
+            tab.terminal.set_exited();
+            tab.terminal.kill();
+            cx.notify();
+        }
     }
 
     pub(super) fn open_behind(
@@ -922,7 +1029,7 @@ pub async fn run(
 mod tests {
     use super::{
         bot_label, free_number, opened_summary, parse_key, summary, summary_of, summary_tab,
-        tab_in, ticks,
+        tab_in, ticks, Kept,
     };
     use serde_json::json;
 
@@ -965,6 +1072,29 @@ mod tests {
             opened_summary(&args, &output).unwrap(),
             "ターミナル q7xk2mvp#2 を開く"
         );
+    }
+
+    #[test]
+    fn only_a_running_bot_terminal_in_the_background_is_released() {
+        let kept = Kept {
+            bot: true,
+            lent: false,
+            hidden: true,
+            exited: false,
+        };
+        assert!(kept.may_release());
+        assert!(!Kept { bot: false, ..kept }.may_release());
+        assert!(!Kept { lent: true, ..kept }.may_release());
+        assert!(!Kept {
+            hidden: false,
+            ..kept
+        }
+        .may_release());
+        assert!(!Kept {
+            exited: true,
+            ..kept
+        }
+        .may_release());
     }
 
     #[test]
