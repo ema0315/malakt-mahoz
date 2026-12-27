@@ -310,7 +310,7 @@ fn large_files_reach_a_pc_that_does_not_tell_what_it_holds() {
         return;
     }
     let mut room = room();
-    let mut chat = with_a_small_and_a_large_file(&room);
+    let mut chat = with_two_files_too_large_together(&room);
     room.far.front.silent.store(true, Ordering::SeqCst);
     let web = ureq::Agent::new_with_defaults();
     ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
@@ -330,7 +330,7 @@ fn large_files_go_to_the_pc_in_pieces_before_the_message() {
         return;
     }
     let mut room = room();
-    let mut chat = with_a_small_and_a_large_file(&room);
+    let mut chat = with_two_files_too_large_together(&room);
     room.far.front.forgets.store(true, Ordering::SeqCst);
     let web = ureq::Agent::new_with_defaults();
     ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
@@ -349,9 +349,9 @@ fn large_files_go_to_the_pc_in_pieces_before_the_message() {
     assert_eq!(ran.last().unwrap()["last"], true);
 }
 
-fn with_a_small_and_a_large_file(room: &Room) -> Value {
+fn with_two_files_too_large_together(room: &Room) -> Value {
     let mut files = Vec::new();
-    for (name, lines) in [("m5hq2z.txt", 1), ("w8dk3r.txt", 1_200_000)] {
+    for (name, lines) in [("m5hq2z.txt", 620_000), ("w8dk3r.txt", 620_000)] {
         let path = room.dir.path().join(name);
         let line = format!("{name}\n");
         std::fs::write(&path, line.repeat(lines)).unwrap();
