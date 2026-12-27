@@ -83,6 +83,7 @@ pub mod snapshot;
 pub mod store;
 pub mod tab_groups;
 pub mod talks;
+pub mod task_events;
 pub mod tasklink;
 pub mod text;
 pub mod themes;
