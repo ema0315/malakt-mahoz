@@ -570,6 +570,23 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheModelListOfAPcFollowsTheFinger() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_PICKER"] = "1"
+        app.launch()
+        guard wait("bot of the PC", 120, { thing("model").exists && thing("model").label.contains("n3v8qd") }) else { return }
+        touch("model")
+        touch("sheet-models")
+        let row = thing("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
+        guard wait("long model name", 30, { row.exists }) else { return }
+        let before = row.frame.minX
+        let height = row.frame.midY / app.frame.height
+        drag(CGVector(dx: 0.8, dy: height), CGVector(dx: 0.2, dy: height), .slow)
+        wait("rest of the long name under the finger") { row.frame.minX < before - 50 }
+    }
+
+    @MainActor
     func testTheRowOfBotsRolls() {
         continueAfterFailure = true
         launch()
