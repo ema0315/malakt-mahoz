@@ -229,7 +229,7 @@ fn segments(turns: &[Turn]) -> Vec<Segment> {
     done
 }
 
-fn recalled(turns: &[Turn], old: &[Segment], words: &str) -> Vec<usize> {
+fn recalled(turns: &[Turn], old: &[Segment], words: &str, room: u64) -> Vec<usize> {
     let said = terms(words);
     let enough = if RECALLING.iter().any(|w| words.contains(w)) {
         1
@@ -243,7 +243,7 @@ fn recalled(turns: &[Turn], old: &[Segment], words: &str) -> Vec<usize> {
         .filter(|(score, _)| *score >= enough)
         .collect();
     related.sort_by(|a, b| b.cmp(a));
-    let mut left = RECALL_TOKENS;
+    let mut left = RECALL_TOKENS.min(room);
     let mut taken: Vec<usize> = Vec::new();
     for (_, ix) in related {
         let elided: Vec<Turn> = turns[old[ix].range.clone()].iter().map(elide).collect();
@@ -257,7 +257,7 @@ fn recalled(turns: &[Turn], old: &[Segment], words: &str) -> Vec<usize> {
     taken
 }
 
-pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64, skills: u64) -> Option<Vec<Turn>> {
+pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64) -> Option<Vec<Turn>> {
     let mut old = segments(turns);
     let current = old.pop()?;
     let start = current.range.start;
@@ -268,7 +268,7 @@ pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64, skills: u64) -> O
         .iter()
         .find_map(request)
         .map_or("", |(words, _)| words);
-    let taken = recalled(turns, &old, words);
+    let taken = recalled(turns, &old, words, room / 2);
     let before = &turns[..start];
     let kept: Vec<Turn> = taken
         .iter()
@@ -278,7 +278,7 @@ pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64, skills: u64) -> O
         .into_iter()
         .filter(|(at, _, _)| !taken.iter().any(|&ix| old[ix].range.contains(at)))
         .collect();
-    let head = digest_of(before, &dropped, room, skills);
+    let head = digest_of(before, &dropped, (room / 10).max(1), room / 4);
     if turns_tokens(before) < turns_tokens(&kept) + tokens_of(&head) + WORTH_DROPPING {
         return None;
     }
