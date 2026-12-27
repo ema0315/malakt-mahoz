@@ -48,6 +48,30 @@ pub struct Base {
     pub pc: u64,
 }
 
+impl Mark {
+    fn names(&self, cookie: &Cookie) -> bool {
+        self.domain == cookie.domain && self.path == cookie.path && self.name == cookie.name
+    }
+}
+
+impl Base {
+    pub fn keep_phone(&mut self, applied: &[Cookie]) {
+        for mark in &mut self.marks {
+            if let Some(held) = applied.iter().find(|c| mark.names(c)) {
+                mark.phone = Some(flags(held));
+            }
+        }
+    }
+
+    pub fn keep_pc(&mut self, sent: &[Cookie], now: &[Cookie]) {
+        for mark in &mut self.marks {
+            if sent.iter().any(|c| mark.names(c)) {
+                mark.pc = now.iter().find(|c| mark.names(c)).map(flags);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub set: Vec<Cookie>,
@@ -169,7 +193,7 @@ pub fn merge(
             }
         };
         let flagged = p_flagged || c_flagged;
-        let to_phone = plan.phone.toward(p, keep, flagged);
+        plan.phone.toward(p, keep, flagged);
         let to_pc = plan.pc.toward(c, keep, flagged);
         if let Some(kept) = keep {
             plan.base.marks.push(Mark {
@@ -178,7 +202,7 @@ pub fn merge(
                 name: key.2.clone(),
                 print: print(kept),
                 session: kept.expires.is_none(),
-                phone: p.filter(|_| !to_phone).map(flags),
+                phone: p.map(flags),
                 pc: c.filter(|_| !to_pc).map(flags),
             });
         }
@@ -273,6 +297,44 @@ mod tests {
         assert!(next.phone.is_empty() && next.pc.is_empty());
         let after = merge(&next.base, (&held, 1), (&given, 1), NOW);
         assert!(after.phone.is_empty() && after.pc.is_empty());
+    }
+
+    #[test]
+    fn a_policy_changed_after_arriving_reaches_the_other() {
+        let given = [cookie("k3f9", None)];
+        let changed = [Cookie {
+            secure: true,
+            ..given[0].clone()
+        }];
+        let mut to_phone = merge(&Base::default(), (&[], 1), (&given, 1), NOW).base;
+        to_phone.keep_phone(&given);
+        assert_eq!(
+            merge(&to_phone, (&changed, 1), (&given, 1), NOW).pc.set,
+            changed
+        );
+        let mut to_pc = merge(&Base::default(), (&given, 1), (&[], 1), NOW).base;
+        to_pc.keep_pc(&given, &given);
+        assert_eq!(
+            merge(&to_pc, (&given, 1), (&changed, 1), NOW).phone.set,
+            changed
+        );
+    }
+
+    #[test]
+    fn a_policy_changed_while_syncing_reaches_the_other_next_time() {
+        let before = [cookie("k3f9", None)];
+        let pc = [Cookie {
+            secure: true,
+            ..before[0].clone()
+        }];
+        let meanwhile = [Cookie {
+            http: true,
+            ..before[0].clone()
+        }];
+        let sent = merge(&synced(&before[0]), (&before, 1), (&pc, 1), NOW);
+        assert_eq!(sent.phone.set, pc);
+        let next = merge(&sent.base, (&meanwhile, 1), (&pc, 1), NOW);
+        assert_eq!(next.pc.set, meanwhile);
     }
 
     #[test]
