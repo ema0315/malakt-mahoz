@@ -10452,7 +10452,7 @@ fn opens_a_page_behind_and_shows_it_from_the_tool_row_here(cx: &mut TestAppConte
             .contains(&page)),
         "{spot:?}"
     );
-    let summary = format!("ブラウザのタブ {page} で開く: {url}");
+    let summary = format!("PC のブラウザのタブ {page} で開く: {url}");
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
     let row = on
         .update(|cx| {
