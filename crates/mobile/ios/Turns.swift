@@ -37,6 +37,7 @@ struct Turned: View {
     @ObservedObject var talk: Talk
     let bot: Record
     let row: Record
+    let coat: Dress
     @Environment(\.look) private var look
 
     var body: some View {
@@ -52,11 +53,11 @@ struct Turned: View {
         case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"), seat: row.text("seat"))
         case "agent": Continue(m: m, row: row)
         case "talk":
-            Replied(m: m, row: row, icon: "terminal", end: "chevron-right", copies: tr("返事をコピー"), open: { m.exchange(talk, bot, row) }) {
+            Replied(m: m, row: row, coat: coat, icon: "terminal", end: "chevron-right", copies: tr("返事をコピー"), open: { m.exchange(talk, bot, row) }) {
                 if last { Continue(m: m, row: row) }
             }
         case "thread":
-            Replied(m: m, row: row, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: tr("結果をコピー"), open: { m.openChat(row.text("bot").isEmpty ? talk.bot : row.text("bot"), row.text("chat")) }) { EmptyView() }
+            Replied(m: m, row: row, coat: coat, icon: row.flag("failed") ? "circle-x" : "circle-check", end: "", copies: tr("結果をコピー"), open: { m.openChat(row.text("bot").isEmpty ? talk.bot : row.text("bot"), row.text("chat")) }) { EmptyView() }
         default: Batch(m: m, talk: talk, row: row)
         }
     }
@@ -240,6 +241,7 @@ struct Continue: View {
 private struct Replied<More: View>: View {
     let m: Mobile
     let row: Record
+    let coat: Dress
     let icon: String
     let end: String
     let copies: String
@@ -254,13 +256,13 @@ private struct Replied<More: View>: View {
         VStack(alignment: .leading, spacing: s(2)) {
             head.frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 0) {
-                if blocks.isEmpty { Txt(row.text("text"), color: failed ? C.danger : nil) } else { Prose(m, blocks, wide: true) }
+                if blocks.isEmpty { Txt(row.text("text"), color: failed ? C.danger : nil) } else { Prose(m, blocks, color: coat.text, wide: true) }
             }
             .wide()
-            .padding(.leading, s(3))
-            .overlay(alignment: .leading) { (failed ? C.danger : C.border).frame(width: 2) }
-            .padding(.leading, s(2))
+            .ink(coat.text)
+            .padding(.horizontal, s(4)).padding(.vertical, s(3))
             .tap("reply", hold: { m.layers.menu($0, [Choice(copies, "copy") { m.copy(row.text("text"), tr("コピーしました")) }], .free) }, run: {})
+            .pane(u(18), tint: coat.fill, line: coat.line, long: true, inset: false)
             more()
         }
     }

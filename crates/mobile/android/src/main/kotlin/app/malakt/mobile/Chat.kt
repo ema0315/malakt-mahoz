@@ -562,7 +562,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 "note" -> Noted(row.text("text"))
                 "tools" -> Tools(talk, row)
                 "me" -> if (talk.editing?.same(talk.of(row)) == true) Rewriting(talk, row) else Said(m, row, mine, true, talk)
-                in TURNS -> Turned(m, window, talk, bot, row)
+                in TURNS -> Turned(m, window, talk, bot, row, theirs)
                 else -> Said(m, row, theirs, false, talk)
             }
         }

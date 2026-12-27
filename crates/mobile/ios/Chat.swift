@@ -563,7 +563,7 @@ private struct Runs: View {
     }
 }
 
-private struct Dress: Equatable {
+struct Dress: Equatable {
     let fill: Color?
     let text: Color
     let line: Color?
@@ -992,7 +992,7 @@ private struct History: View {
         case "time": Dim(row.text("text")).padding(.top, s(2))
         case "note": Noted(text: row.text("text"))
         case "tools": Tools(talk: talk, row: row)
-        case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row)
+        case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row, coat: theirs)
         case "me" where talk.of(row).same(talk.editing): Rewriting(talk: talk, row: row, wide: wide)
         case "me": Said(m: m, talk: talk, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
         default: Said(m: m, talk: talk, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()

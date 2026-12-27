@@ -4061,6 +4061,20 @@ impl AiPane {
         list.test_support().into_any_element()
     }
 
+    fn reply_bubble(&self, id: (&'static str, usize), cx: &App) -> Stateful<Div> {
+        let colors = self.bubble_colors(Speaker::Bot, cx);
+        div()
+            .id(id)
+            .relative()
+            .min_w_0()
+            .px_4()
+            .py_3()
+            .rounded(BUBBLE)
+            .bubble(colors)
+            .text_sm()
+            .children(crate::bubbles::outline(colors, BUBBLE))
+    }
+
     fn render_talk(
         &self,
         ix: usize,
@@ -4106,19 +4120,14 @@ impl AiPane {
                 ),
             )
             .child(
-                div()
-                    .id(("ai-talk-reply", ix))
-                    .ml_2()
-                    .pl_3()
-                    .border_l_2()
-                    .border_color(theme.border)
-                    .text_sm()
+                self.reply_bubble(("ai-talk-reply", ix), cx)
                     .child(
                         crate::md_copy::markdown(
                             ("ai-talk-text", ix),
                             self.md_text(ix, reply, false, cx),
                         )
                         .style(crate::render::md_style())
+                        .follow_text_color(true)
                         .markdown_extensions(chips)
                         .on_link_click(crate::browser::on_link),
                     )
@@ -4166,6 +4175,7 @@ impl AiPane {
                 self.md_text(ix, &result.reply, false, cx),
             )
             .style(crate::render::md_style())
+            .follow_text_color(true)
             .markdown_extensions(crate::task_chip::extensions_in(&pane))
             .on_link_click(crate::browser::on_link)
             .into_any_element(),
@@ -4210,13 +4220,7 @@ impl AiPane {
                 ),
             )
             .child(
-                div()
-                    .id(("ai-thread-reply", ix))
-                    .ml_2()
-                    .pl_3()
-                    .border_l_2()
-                    .border_color(if failed { theme.danger } else { theme.border })
-                    .text_sm()
+                self.reply_bubble(("ai-thread-reply", ix), cx)
                     .child(body)
                     .test_support()
                     .right_menu(move |menu, window, cx| {
@@ -4815,20 +4819,8 @@ impl AiPane {
             Item::Assistant(text) => row()
                 .items_start()
                 .child(
-                    div()
-                        .id(("ai-assistant", ix))
-                        .relative()
+                    self.reply_bubble(("ai-assistant", ix), cx)
                         .flex_1()
-                        .min_w_0()
-                        .px_4()
-                        .py_3()
-                        .rounded(BUBBLE)
-                        .bubble(self.bubble_colors(Speaker::Bot, cx))
-                        .text_sm()
-                        .children(crate::bubbles::outline(
-                            self.bubble_colors(Speaker::Bot, cx),
-                            BUBBLE,
-                        ))
                         .child(
                             crate::md_copy::markdown(
                                 ("ai-text", ix),
