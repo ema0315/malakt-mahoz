@@ -11,6 +11,8 @@ pub struct Editor {
     pub call_at: usize,
     pub calls_closed: Option<String>,
     pub editing: Option<(String, usize)>,
+    opened: Option<String>,
+    pub row: Option<(String, String)>,
 }
 
 impl Editor {
@@ -18,6 +20,7 @@ impl Editor {
         let text: Vec<char> = text.chars().collect();
         Self {
             at: text.len(),
+            opened: Some(text.iter().collect()),
             text,
             ..Self::default()
         }
@@ -25,6 +28,10 @@ impl Editor {
 
     pub fn text(&self) -> String {
         self.text.iter().collect()
+    }
+
+    pub fn unchanged(&self) -> bool {
+        self.opened.as_ref().is_some_and(|was| *was == self.text())
     }
 
     pub fn head(&self) -> String {
@@ -181,6 +188,15 @@ mod tests {
         assert!(editor.press("end"));
         editor.insert("は");
         assert_eq!(editor.text(), "吾輩は");
+    }
+
+    #[test]
+    fn a_text_is_unchanged_until_it_is_edited() {
+        let mut editor = Editor::with("猫");
+        assert!(editor.unchanged());
+        editor.insert("だ");
+        assert!(!editor.unchanged());
+        assert!(!Editor::default().unchanged());
     }
 
     #[test]
