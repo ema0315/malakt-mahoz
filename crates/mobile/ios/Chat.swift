@@ -806,7 +806,7 @@ struct Run: View {
                 HStack(alignment: .top, spacing: s(1)) {
                     Txt(detail, size: Size.XS, color: C.mutedText, mono: true).wide().padding(s(2))
                         .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.muted))
-                    Btn(icon: "copy", fill: .ghost, size: .xs, tip: tr("コピー"), tag: "run-copy:\(row.selfID)") { m.copy(detail, tr("エラーをコピーしました。")) }
+                    Btn(icon: "copy", fill: .ghost, size: .xs, tip: tr("コピー"), tag: "run-copy:\(row.selfID)") { m.copy(detail) }
                 }
             }
         }
@@ -1215,7 +1215,7 @@ private struct Said: View {
     private func tools(_ rect: CGRect) {
         let body = row.text("text")
         let items = [
-            Choice(mine ? tr("発言をコピー") : tr("回答をコピー"), "copy") { m.copy(body, tr("コピーしました")) },
+            Choice(mine ? tr("発言をコピー") : tr("回答をコピー"), "copy") { m.copy(body) },
             Choice(tr("一部を選択"), "text-cursor") {
                 m.layers.dialog(tr("本文")) { _ in Printed(printed(body, UIColor(C.foreground))).frame(maxWidth: .infinity).accessibilityIdentifier("selectable") }
             },

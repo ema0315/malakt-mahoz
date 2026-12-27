@@ -2,8 +2,6 @@
 カレンダーへのアクセスを許可してください	Allow access to Calendar
 リマインダーのリストがありません	No reminder lists
 カレンダーがありません	No calendars
-追加 {n} 件	{n} added
-更新 {n} 件	{n} updated
 「{title}」の日時を読めませんでした	Couldn't read the date of "{title}"
 連携@button	Connect
 連携を外す	Disconnect
@@ -90,7 +88,6 @@ AI の更新（{what}）を元に戻す	Undo AI update ({what})
 コメントからの更新	Update from comments
 タスクの整理	Organize task
 {name} の接続を設定してください	Set up the connection to {name}
-{name}がタスクを更新しました	{name} updated the task
 保存しました。	Saved.
 リンクを開けるアプリがありません	No app can open this link
 「{name}」のアイコン	Icon for "{name}"
@@ -117,7 +114,6 @@ AI の更新（{what}）を元に戻す	Undo AI update ({what})
 完了チケットをコピーしました。	Completion ticket copied.
 破棄	Discard
 続ける	Continue
-「{title}」を保存しました。	Saved "{title}".
 完了報告（任意）	Completion report (optional)
 {status}にする	Change to {status}
 データを開けません	Can't open data

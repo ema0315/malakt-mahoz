@@ -1154,7 +1154,7 @@ struct FarView: View {
         if let at = pane.barAt, let mark = pane.mark {
             HStack(spacing: s(1)) {
                 Btn(tr("コピー"), "copy", fill: .ghost, size: .s, tag: "pick:copy") {
-                    m.copy(pane.sheet.text(mark), tr("コピーしました"))
+                    m.copy(pane.sheet.text(mark))
                     pane.unmark()
                 }
                 Btn(tr("すべて選択"), "", fill: .ghost, size: .s, tag: "pick:all") { pane.mark = pane.sheet.all() }

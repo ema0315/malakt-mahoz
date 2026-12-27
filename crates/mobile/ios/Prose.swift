@@ -227,7 +227,7 @@ struct Code: View {
             .padding(EdgeInsets(top: 36, leading: s(4), bottom: 14, trailing: s(4)))
             .panel(C.muted, C.border, Round.md)
             .overlay(alignment: .topTrailing) {
-                Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(text, tr("コピーしました。")) }
+                Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(text) }
             }
     }
 }

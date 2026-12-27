@@ -530,7 +530,7 @@ fun Mobile.tickets(id: String) = layers.dialog(tr("完了チケット")) {
             Txt(tr("発行しました。チケットは今だけ表示されます。"))
             Txt(ticket.text("secret"), Modifier.testTag("ticket"), mono = true)
             Quiet(tr("使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（{until} まで有効）", "until" to ticket.text("until")), size = Size.SM)
-            Btn(tr("コピー"), size = Big.S) { m.copy(ticket.text("secret"), tr("完了チケットをコピーしました。")) }
+            Btn(tr("コピー"), size = Big.S) { m.copy(ticket.text("secret")) }
         }
     }
     val active = shown.optInt("active")
@@ -614,7 +614,7 @@ fun Mobile.unfinished() = layers.dialog(tr("書きかけ"), bare = true) { layer
                                     "workspace" -> m.window.go(Place("list", id))
                                     "bot" -> m.window.go(Place("bot", id))
                                     "artifact" -> m.window.go(Place("artifact", id))
-                                    else -> m.say(tr("「{title}」を保存しました。", "title" to about.text("title")))
+                                    else -> {}
                                 }
                             } finally { going = false }
                         }

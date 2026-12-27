@@ -89,7 +89,6 @@ class Sync(private val m: Mobile) {
         if (turn == session) {
             cancel()
             m.load()
-            m.say(tr("同期しました"))
         }
     }
 

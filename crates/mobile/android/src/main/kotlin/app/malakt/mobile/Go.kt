@@ -127,8 +127,7 @@ fun Mobile.pasteTasks(window: Window) {
 suspend fun Mobile.runPlugin(plugin: String, command: String, target: String) {
     val values = json("id" to plugin, "command" to command, "export" to "command", "target" to target)
     val reply = send(native("plugin", "command" to "run", "values" to values))
-    val notice = reply.text("notice")
-    if (reply.text("copy").isEmpty()) say(notice.ifEmpty { tr("実行しました") }) else copy(reply.text("copy"), notice.ifEmpty { tr("コピーしました") })
+    if (reply.text("copy").isNotEmpty()) copy(reply.text("copy"))
     load()
 }
 

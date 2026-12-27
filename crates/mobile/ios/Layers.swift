@@ -109,9 +109,8 @@ final class DialogLayer: Layer {
 
 struct Notice: Identifiable {
     let id = UUID()
-    let text: String
-    let danger: Bool
-    let undo: (() -> Void)?
+    let texts: [String]
+    var text: String { texts.last ?? "" }
 }
 
 struct Tip: Identifiable {
@@ -158,7 +157,6 @@ struct Choice {
     @Published private(set) var notice: Notice?
     @Published private(set) var tip: Tip?
     @Published private(set) var keyRows = 0
-    private var clock: Task<Void, Never>?
     private var hint: Task<Void, Never>?
     @Published private var kept: Set<ObjectIdentifier> = []
 
@@ -254,26 +252,25 @@ struct Choice {
         close(layer)
     }
 
-    func say(_ text: String, danger: Bool = false, undo: (() -> Void)? = nil) {
+    func say(_ text: String) {
         guard !text.isEmpty else { return }
-        clock?.cancel()
-        withAnimation(quint(0.16)) { notice = Notice(text: text, danger: danger, undo: undo) }
+        let texts = (notice?.texts ?? []).filter { $0 != text } + [text]
+        withAnimation(quint(0.16)) { notice = Notice(texts: texts) }
         UIAccessibility.post(notification: .announcement, argument: text)
-        let time: UInt64 = danger || undo != nil ? 60_000 : 10_000
-        clock = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: time * 1_000_000)
-            if !Task.isCancelled { self?.hush() }
-        }
     }
 
-    func settle() {
-        if notice?.undo != nil { hush() }
+    func unfold() {
+        guard let texts = notice?.texts else { return }
+        hush()
+        dialog(tr("エラー")) { _ in
+            ForEach(texts.reversed(), id: \.self) { Txt($0).textSelection(.enabled) }
+            Foot { Btn(tr("コピー"), "copy", tag: "fault-copy") { UIPasteboard.general.string = texts.joined(separator: "\n") } }
+        }
     }
 
     func keys(shown: Bool) { keyRows += shown ? 1 : -1 }
 
     func hush() {
-        clock?.cancel()
         withAnimation(quint(0.12)) { notice = nil }
     }
 
@@ -336,7 +333,7 @@ struct Host<Content: View>: View {
                 Show(layer: layer, layers: layers).opacity(veiled ? 0 : 1).allowsHitTesting(!veiled).accessibilityHidden(veiled)
             }
             if let tip = layers.tip { TipBubble(tip: tip).id(tip.id) }
-            if let notice = layers.notice { Toast(notice: notice, layers: layers, above: layers.keyRows > 0 ? keyRow : 0).transition(rising) }
+            if let notice = layers.notice { Toast(notice: notice, layers: layers).transition(.opacity) }
         }
         .environment(\.layers, layers)
     }
@@ -631,34 +628,25 @@ private struct TipBubble: View {
     }
 }
 
-private var keyRow: CGFloat { TOUCH + s(3) }
-
 private struct Toast: View {
     let notice: Notice
     let layers: Layers
-    let above: CGFloat
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        let fill = notice.danger ? C.dangerFill : C.primaryFill
-        let text = notice.danger ? C.dangerText : C.primaryText
         VStack {
-            Spacer(minLength: 0)
             HStack(spacing: s(2)) {
-                Txt(notice.text, color: text)
-                if let undo = notice.undo {
-                    Icon("undo-2", size: grip(rem(1)), tint: text).frame(width: reach(s(7)), height: reach(s(7)))
-                        .press("undo", label: tr("元に戻す"), active: text.opacity(0.2), corner: Round.md) {
-                            layers.hush()
-                            undo()
-                        }
-                }
+                Txt(notice.text, color: C.popoverText, lines: 2)
+                if notice.texts.count > 1 { Txt("+\(notice.texts.count - 1)", size: Size.XS, color: C.popoverText) }
+                RemoveX(tr("閉じる"), tag: "toast-close") { layers.hush() }
             }
             .padding(.horizontal, s(3)).padding(.vertical, s(2))
-            .background(Touch(tag: "toast") { _ in layers.hush() })
-            .pane(tint: fill, inset: false)
-            .padding(s(4)).padding(.bottom, Dock.height + above)
+            .background(Touch(tag: "toast") { _ in layers.unfold() })
+            .pane(Round.menu, thick: .menu)
+            .overlay(RoundedRectangle(cornerRadius: Round.menu).stroke(C.danger).allowsHitTesting(false))
+            .padding(.horizontal, s(4)).padding(.top, TOUCH + s(4))
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
     }

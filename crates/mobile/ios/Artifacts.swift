@@ -200,7 +200,7 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
         let kept = m.drafts[directKey]
         let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": kept.isEmpty ? nil : try parsed(kept)]), home)
         if said["draft"] != nil, !left { try m.keepDraft(home, directKey, (said["draft"] as? Record).map(line) ?? "") }
-        if said["copy"] != nil { m.copy(said.text("copy"), tr("コピーしました。")) }
+        if said["copy"] != nil { m.copy(said.text("copy")) }
         if said.flag("wrote") {
             quiet = said.flag("quiet")
             m.run { [m] in try await m.load() }

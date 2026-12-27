@@ -80,7 +80,7 @@ private struct Fault: View {
         Txt(text, color: C.dangerText)
             .wide()
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            .tap("turn-error", hold: { m.layers.menu($0, [Choice(tr("エラーをコピー"), "copy") { m.copy(text, tr("コピーしました")) }], .free) }, run: {})
+            .tap("turn-error", hold: { m.layers.menu($0, [Choice(tr("エラーをコピー"), "copy") { m.copy(text) }], .free) }, run: {})
             .pane(Round.md, tint: C.danger, inset: false)
     }
 }
@@ -233,7 +233,7 @@ struct Continue: View {
                     m.window.go(Place("terminal"))
                 }
             }
-            .holding { m.layers.menu($0, [Choice(tr("再開のコマンドをコピー"), "copy") { m.copy(row.text("command"), tr("コピーしました")) }], .free) }
+            .holding { m.layers.menu($0, [Choice(tr("再開のコマンドをコピー"), "copy") { m.copy(row.text("command")) }], .free) }
         }
     }
 }
@@ -261,7 +261,7 @@ private struct Replied<More: View>: View {
             .wide()
             .ink(coat.text)
             .padding(.horizontal, s(4)).padding(.vertical, s(3))
-            .tap("reply", hold: { m.layers.menu($0, [Choice(copies, "copy") { m.copy(row.text("text"), tr("コピーしました")) }], .free) }, run: {})
+            .tap("reply", hold: { m.layers.menu($0, [Choice(copies, "copy") { m.copy(row.text("text")) }], .free) }, run: {})
             .pane(u(18), tint: coat.fill, line: coat.line, long: true, inset: false)
             more()
         }

@@ -16,6 +16,7 @@ pub enum NoticeKind {
     Pomodoro,
     BotCheckIn,
     Missed,
+    Fault,
 }
 
 impl NoticeKind {
@@ -31,6 +32,7 @@ impl NoticeKind {
             NoticeKind::Pomodoro => "pomodoro",
             NoticeKind::BotCheckIn => "bot_check_in",
             NoticeKind::Missed => "missed",
+            NoticeKind::Fault => "fault",
         }
     }
 
@@ -46,6 +48,7 @@ impl NoticeKind {
             "pomodoro" => NoticeKind::Pomodoro,
             "bot_check_in" => NoticeKind::BotCheckIn,
             "missed" => NoticeKind::Missed,
+            "fault" => NoticeKind::Fault,
             _ => return None,
         })
     }
@@ -103,7 +106,8 @@ impl Notice {
             NoticeKind::Timer
             | NoticeKind::Pomodoro
             | NoticeKind::BotCheckIn
-            | NoticeKind::Missed => self.text.clone(),
+            | NoticeKind::Missed
+            | NoticeKind::Fault => self.text.clone(),
             NoticeKind::DueToday => say!("「{title}」の期限は今日です", title),
             NoticeKind::Due => match self.due.as_deref() {
                 Some(due) => crate::alert::headline(title, due, self.created_at),
@@ -289,6 +293,26 @@ impl Store {
         }
         tx.commit()?;
         Ok(made)
+    }
+
+    pub fn add_fault_notice(&mut self, text: &str) -> Result<bool> {
+        let tx = crate::store::writing(&mut self.conn)?;
+        let told: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM notices WHERE kind = ?1 AND text = ?2 AND read_at IS NULL)",
+            params![NoticeKind::Fault.as_str(), text],
+            |r| r.get(0),
+        )?;
+        if told {
+            return Ok(false);
+        }
+        let dedupe = new_id();
+        insert_plain(&tx, NoticeKind::Fault, text, "", &dedupe, now_ms())?;
+        tx.execute(
+            "UPDATE notices SET delivered_at = created_at WHERE dedupe = ?1",
+            params![dedupe],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn notices(&self, limit: usize) -> Result<Vec<Notice>> {
@@ -1167,5 +1191,16 @@ mod tests {
         assert_eq!(statuses.len(), 2);
         assert_eq!(statuses[&a.id], Status::NeedsAction);
         assert_eq!(statuses[&b.id], Status::Completed);
+    }
+
+    #[test]
+    fn a_failure_is_listed_once_until_read_and_never_rings() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert!(s.add_fault_notice("q7xk2mvp").unwrap());
+        assert!(!s.add_fault_notice("q7xk2mvp").unwrap());
+        assert_eq!(s.notices(9).unwrap()[0].headline(), "q7xk2mvp");
+        assert!(s.undelivered_notices().unwrap().is_empty());
+        s.mark_all_notices_read().unwrap();
+        assert!(s.add_fault_notice("q7xk2mvp").unwrap());
     }
 }

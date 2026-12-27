@@ -92,15 +92,12 @@ fun Plugins(m: Mobile) {
     }
     fun offer(reply: JSONObject) {
         val offer = reply.obj("offer")
-        if (offer.length() == 0) return m.say(reply.text("notice"))
+        if (offer.length() == 0) return
         val before = offer.text("before")
         val version = if (before.isEmpty()) offer.text("version") else "$before → ${offer.text("version")}"
         m.layers.dialog("${offer.text("name")} $version") { layer ->
             PluginOffer(m, layer, offer) {
-                change("keep", "id" to offer.text("id"))?.let {
-                    m.layers.close(layer)
-                    m.say(it.text("notice"))
-                }
+                change("keep", "id" to offer.text("id"))?.let { m.layers.close(layer) }
             }
         }
     }
@@ -143,7 +140,6 @@ fun Plugins(m: Mobile) {
             Btn(tr("読み直す"), "refresh-cw", tag = "plugins-reload", busy = busy) {
                 run {
                     change("list")
-                    m.say(tr("プラグインを読み直しました"))
                 }
             }
             Btn(tr("追加"), "plus", tag = "plugin-add", enabled = !busy, more = true, place = { at ->
@@ -422,7 +418,7 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
         }
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Foot {
-            if (output.isNotEmpty()) Btn(tr("コピー"), "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output, tr("コピーしました")) }
+            if (output.isNotEmpty()) Btn(tr("コピー"), "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output) }
             Btn(tr("実行"), "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty(), busy = busy) {
                 busy = true
                 fault = ""
@@ -431,7 +427,6 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
                     try {
                         val values = json("id" to plugin.text("id"), "command" to command.text("id"), "export" to command.text("export"), "target" to target)
                         output = m.send(native("plugin", "command" to "run", "values" to values)).text("output")
-                        if (output.isEmpty()) m.say(tr("実行しました"))
                         m.load()
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) { fault = failure.message ?: tr("実行できませんでした") }

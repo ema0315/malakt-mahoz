@@ -84,7 +84,6 @@ p12 を追加	Add p12
 パスワード・トークン	Password or token
 ファイルから取り込む	Import from file
 ファイルを選んでください	Choose a file
-ブラウザのデータを消しました	Browser data cleared
 ブラウザのデータを消す	Clear browser data
 プラグインが見つかりません	Plugin not found
 プラグインを削除	Delete plugin
@@ -126,7 +125,6 @@ p12 を追加	Add p12
 変更 {n} 件	{n} {n|change|changes}
 始まりの時刻	Start time
 定時タスク@all	Scheduled tasks
-実行しました	Done
 待機@listen	Listen
 拒否@state	Denied
 拒否にする	Deny

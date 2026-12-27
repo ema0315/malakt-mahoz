@@ -60,7 +60,7 @@ private fun Fault(m: Mobile, text: String) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(
         Modifier.fillMaxWidth().keep { bounds = it }.clip(RoundedCornerShape(Round.md)).background(C.danger)
-            .tap(tag = "turn-error", hold = { layers.menu(bounds, listOf(Choice(tr("エラーをコピー"), "copy") { m.copy(text, tr("コピーしました")) }), Corner.Free) }) {}
+            .tap(tag = "turn-error", hold = { layers.menu(bounds, listOf(Choice(tr("エラーをコピー"), "copy") { m.copy(text) }), Corner.Free) }) {}
             .padding(horizontal = s(2), vertical = s(1)),
     ) { Txt(text, color = C.dangerText) }
 }
@@ -136,7 +136,7 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
 
 @Composable
 fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M, done: () -> Unit = {}) {
-    val copy = { at: Rect -> m.layers.menu(at, listOf(Choice(tr("再開のコマンドをコピー"), "copy") { m.copy(row.text("command"), tr("コピーしました")) }), Corner.Free) }
+    val copy = { at: Rect -> m.layers.menu(at, listOf(Choice(tr("再開のコマンドをコピー"), "copy") { m.copy(row.text("command")) }), Corner.Free) }
     if (m.mirrored && m.writes) Btn(tr("{name} で続ける", "name" to row.text("name")), "terminal", size = size, tag = "continue-run", hold = copy) {
         m.run {
             val made = m.send(native("continue_run", "run" to row.obj("run")))
@@ -168,7 +168,7 @@ private fun Replied(m: Mobile, title: String, icon: String, row: JSONObject, loo
         }
         Column(
             Modifier.fillMaxWidth().keep { bounds = it }.clip(shape).background(fill).then(line?.let { Modifier.edge(1.dp, it, shape) } ?: Modifier)
-                .tap(tag = "reply", hold = { layers.menu(bounds, listOf(Choice(copies, "copy") { m.copy(row.text("text"), tr("コピーしました")) }), Corner.Free) }) {}
+                .tap(tag = "reply", hold = { layers.menu(bounds, listOf(Choice(copies, "copy") { m.copy(row.text("text")) }), Corner.Free) }) {}
                 .padding(horizontal = s(4), vertical = s(3)),
         ) {
             CompositionLocalProvider(LocalInk provides text) {

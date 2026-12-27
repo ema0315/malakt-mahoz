@@ -236,9 +236,28 @@ private let earlierKeys: [String: String] = [
 
     func fail(_ error: Error) { if error is Away { nudge() } else { fail(error.localizedDescription) } }
 
-    func fail(_ text: String) { layers.say(text, danger: true) }
+    private var unsaid: [String] = []
 
-    func say(_ text: String, undo: (() -> Void)? = nil) { layers.say(text, undo: undo) }
+    func fail(_ text: String) {
+        guard !text.isEmpty else { return }
+        layers.say(text)
+        unsaid.append(text)
+        record()
+    }
+
+    func record() {
+        guard !locked, !unsaid.isEmpty else { return }
+        let target = profile
+        let texts = unsaid
+        unsaid = []
+        Task {
+            do {
+                var made = false
+                for text in texts { made = try await call(native("fault", ["text": text]), target).flag("made") || made }
+                if made { try await load() }
+            } catch { unsaid += texts }
+        }
+    }
 
     private func call(_ request: Record, _ target: String) async throws -> Record {
         #if NAVIGATION_TEST
@@ -489,20 +508,13 @@ private let earlierKeys: [String: String] = [
         }
     }
 
-    private func tell(_ done: Record) {
-        let notice = done.text("notice")
-        if !notice.isEmpty { say(notice, undo: done.flag("undo") ? { [weak self] in self?.undo() } : nil) }
-    }
-
     func undo() { act("undo") }
 
     func act(_ request: Record, then: @escaping (Record) -> Void = { _ in }) {
-        layers.settle()
         run { [self] in
             let target = profile
             let done = try await call(request.with(["op": "act"]), target)
             guard !locked, target == profile else { return }
-            tell(done)
             then(done)
             try await load()
             if request.text("act") == "app_icon" || request.text("key") == "AppIcon" { wear() }
@@ -613,6 +625,7 @@ private let earlierKeys: [String: String] = [
         }
         let closed = locked
         locked = false
+        record()
         asks = false
         opened = true
         layers.unveil()
@@ -820,7 +833,6 @@ private let earlierKeys: [String: String] = [
             }
             let result = try await send(native("job", ["command": command, "values": values]), target)
             guard !locked, profile == target else { return false }
-            if !result.text("message").isEmpty && (command != "release" || result.flag("changed")) { say(result.text("message")) }
             if result.flag("changed") { try await load() }
             told[command] = nil
             return true
@@ -877,7 +889,6 @@ private let earlierKeys: [String: String] = [
                 guard target == profile else { return }
                 arranging[id] = nil
                 guard !locked else { return }
-                if result.flag("changed") { say(tr("{name}がタスクを更新しました", ["name": result.text("bot")])) }
                 try await load()
             } catch {
                 guard target == profile else { return }
@@ -1110,8 +1121,7 @@ private let earlierKeys: [String: String] = [
 
     func detach(_ id: String, _ parent: String, schedule: Bool = false) {
         run { [self] in
-            layers.settle()
-            tell(try await send(native("detach", ["id": id, "parent": parent, "schedule": schedule])))
+            _ = try await send(native("detach", ["id": id, "parent": parent, "schedule": schedule]))
             try await load()
         }
     }
@@ -1128,8 +1138,7 @@ private let earlierKeys: [String: String] = [
 
     func importTasks(_ url: URL, _ scope: String) {
         run { [self] in
-            let done = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
-            say(done.text("notice"))
+            _ = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
             try await load()
         }
     }
@@ -1146,15 +1155,12 @@ private let earlierKeys: [String: String] = [
             let folder = try Folder.fresh()
             let file = folder.appendingPathComponent(safeName(name))
             do {
-                let done = try await send(request.with(["path": file.path]))
+                _ = try await send(request.with(["path": file.path]))
                 guard !locked else {
                     Folder.remove(folder)
                     return
                 }
-                Share.open(self, file) { [weak self] kept in
-                    Folder.remove(folder)
-                    if kept { self?.say(done.text("notice").isEmpty ? tr("保存しました。") : done.text("notice")) }
-                }
+                Share.open(self, file) { _ in Folder.remove(folder) }
             } catch {
                 Folder.remove(folder)
                 throw error
@@ -1162,9 +1168,8 @@ private let earlierKeys: [String: String] = [
         }
     }
 
-    func copy(_ text: String, _ notice: String) {
+    func copy(_ text: String) {
         UIPasteboard.general.string = text
-        say(notice)
     }
 
     func clipboard() -> String { UIPasteboard.general.string ?? "" }

@@ -896,7 +896,7 @@ open class NativeTest : Screens() {
         on { act("delete_bot", "id" to bot) }
         until { bot !in bots() }
         capture("deleted")
-        tap("undo")
+        on { m.undo() }
         until { bot in bots() }
         val task = write(CAT)
         val note = File(app.cacheDir, "g3k4v.txt").apply { writeText(NAMELESS) }
@@ -908,7 +908,7 @@ open class NativeTest : Screens() {
         fun files() = ask(screen("task", "id" to task)).rows("files").map { it.text("id") }
         tap("file-delete:g3k4v.txt")
         until { files().isEmpty() }
-        tap("undo")
+        on { m.undo() }
         until { files() == listOf(file) }
         fun status() = ask(screen("task", "id" to task)).obj("status").text("label")
         val before = status()
@@ -3989,7 +3989,7 @@ open class NativeTest : Screens() {
         val nudges = m.nudges
         on { act("theme", "value" to "dark") }
         until { m.nudges > nudges }
-        assertTrue(m.layers.notice?.danger != true)
+        assertNull(m.layers.notice)
         capture("mirror-away-told")
     }
 

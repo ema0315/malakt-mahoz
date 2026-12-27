@@ -88,6 +88,6 @@ class Plan(private val m: Mobile) {
         val done = ask("logout")
         m.connections.write("plan.${m.profile}", null)
         row()?.let { m.lists.keys.removeAll { key -> key.startsWith("${m.profile}.${it.text("id")}.") } }
-        m.say(if (done.optBoolean("revoked")) tr("サインアウトしました") else tr("端末から削除しました。ChatGPT 側でも接続を解除してください。"))
+        if (!done.optBoolean("revoked")) m.fail(tr("端末から削除しました。ChatGPT 側でも接続を解除してください。"))
     }
 }

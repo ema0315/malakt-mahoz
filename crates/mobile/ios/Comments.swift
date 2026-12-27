@@ -333,8 +333,8 @@ struct Bubble: View {
     private func tools(_ rect: CGRect) {
         m.layers.popup(rect, .free) { layer in
             HStack(spacing: s(0.5)) {
-                tool(layer, "link", tr("リンク")) { m.copy(row.text("url"), tr("リンクをコピーしました。")) }
-                tool(layer, "copy", tr("コピー")) { m.copy(row.text("body"), tr("コピーしました。")) }
+                tool(layer, "link", tr("リンク")) { m.copy(row.text("url")) }
+                tool(layer, "copy", tr("コピー")) { m.copy(row.text("body")) }
                 tool(layer, "pen", tr("編集")) { editing = true }
                 if !row.flag("report") {
                     let pinned = row.flag("pinned")
