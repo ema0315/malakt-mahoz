@@ -448,6 +448,9 @@ pub struct AiSettings {
     routine_open: Option<String>,
     routine_loaded: (String, String),
     routine_name: Entity<InputState>,
+    routine_branch_loaded: (String, String),
+    routine_repo: Entity<InputState>,
+    routine_branch: Entity<InputState>,
     routine_prompt: Entity<TextareaState>,
     routines_error: Option<SharedString>,
     catch_open: Option<String>,
@@ -539,6 +542,8 @@ impl AiSettings {
         let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("使うとき")));
         let skill_body = cx.new(|cx| TextareaState::new(window, cx).placeholder(mark!("指示")));
         let routine_name = cx.new(|cx| InputState::new(window, cx));
+        let routine_repo = cx.new(|cx| InputState::new(window, cx).placeholder("owner/name"));
+        let routine_branch = cx.new(|cx| InputState::new(window, cx).placeholder("main"));
         let routine_prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
@@ -565,6 +570,24 @@ impl AiSettings {
                 |this, _, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                         this.save_routine_name(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &routine_repo,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        this.save_routine_branch(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &routine_branch,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        this.save_routine_branch(cx);
                     }
                 },
             ),
@@ -783,6 +806,9 @@ impl AiSettings {
             routine_open: None,
             routine_loaded: Default::default(),
             routine_name,
+            routine_branch_loaded: Default::default(),
+            routine_repo,
+            routine_branch,
             routine_prompt,
             routines_error: None,
             catch_open: None,

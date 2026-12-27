@@ -9961,6 +9961,36 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_branch_routine_runs_when_the_branch_moves(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = store
+        .create_routine(None, None, "h3nd8wzr", None, "2099-01-05 08:00")
+        .unwrap();
+    let made = store
+        .update_routine(
+            &made.id,
+            &malakt_core::routine::RoutinePatch {
+                prompt: Some("吾輩は猫である。".into()),
+                repo: Some("q7xk2m/t4hz9w".into()),
+                ..Default::default()
+            },
+            "2099-01-05 08:00",
+        )
+        .unwrap();
+    assert!(!store.see_head(&made, "w4n9zt").unwrap());
+    let _world = start_with(cx, store);
+    let printer = Printer::default();
+    session(cx).update(cx, |s, cx| {
+        s.head_command =
+            Arc::new(move |_, _| printer.print(r#"{"object":{"sha":"h8mk45"}}"#, Spec::default()));
+        s.watch_branches(cx);
+    });
+    wait(cx, "branch routine", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+}
+
+#[gpui_kit::test]
 fn a_failed_routine_is_reported_in_a_notice(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let made = store

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::Duration;
 use malakt_words::{mark, say, tell};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -10,6 +12,24 @@ use crate::{Error, Result, Store};
 
 pub const NEW_NAME: &str = mark!("新規ルーティン");
 pub const NEW_TIME: &str = "09:00";
+pub const USUAL_BRANCH: &str = "main";
+pub const BRANCH_CHECK_SECS: i64 = 300;
+
+#[derive(Debug, Default)]
+pub struct Looked(HashMap<Id, i64>);
+
+impl Looked {
+    pub fn due(&mut self, id: &str, now: i64) -> bool {
+        let due = self
+            .0
+            .get(id)
+            .is_none_or(|at| now - at >= BRANCH_CHECK_SECS);
+        if due {
+            self.0.insert(id.to_owned(), now);
+        }
+        due
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
@@ -20,6 +40,10 @@ pub struct Routine {
     pub rule: Rule,
     #[serde(default)]
     pub prompt: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
     pub enabled: bool,
     pub next_at: String,
     pub position: i64,
@@ -33,6 +57,8 @@ pub struct RoutinePatch {
     pub bot_id: Option<Id>,
     pub rule: Option<Rule>,
     pub prompt: Option<String>,
+    pub repo: Option<String>,
+    pub branch: Option<String>,
     pub enabled: Option<bool>,
 }
 
@@ -51,7 +77,7 @@ struct Round {
 }
 
 const COLUMNS: &str = "id, workspace_id, bot_id, name, rule, prompt, enabled, next_at, \
-                       position, created_at, updated_at";
+                       position, created_at, updated_at, repo, branch";
 
 fn from_row(r: &Row) -> rusqlite::Result<Routine> {
     let rule: String = r.get(4)?;
@@ -69,18 +95,20 @@ fn from_row(r: &Row) -> rusqlite::Result<Routine> {
         position: r.get(8)?,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
+        repo: r.get(11)?,
+        branch: r.get(12)?,
     })
 }
 
 pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO bot_routines({COLUMNS}) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
          ON CONFLICT(id) DO UPDATE SET workspace_id = excluded.workspace_id, \
          bot_id = excluded.bot_id, name = excluded.name, rule = excluded.rule, \
          prompt = excluded.prompt, enabled = excluded.enabled, next_at = excluded.next_at, \
          position = excluded.position, created_at = excluded.created_at, \
-         updated_at = excluded.updated_at"
+         updated_at = excluded.updated_at, repo = excluded.repo, branch = excluded.branch"
     ))?
     .execute(params![
         r.id,
@@ -93,7 +121,9 @@ pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
         r.next_at,
         r.position,
         r.created_at,
-        r.updated_at
+        r.updated_at,
+        r.repo,
+        r.branch
     ])?;
     Ok(())
 }
@@ -110,6 +140,78 @@ fn clean_prompt(text: &str) -> String {
     normalize(text).trim().to_owned()
 }
 
+fn clean_repo(text: &str) -> Result<String> {
+    let text = text.trim();
+    let slug = text
+        .strip_prefix("https://github.com/")
+        .unwrap_or(text)
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let part = |p: &str| {
+        !p.is_empty()
+            && p != ".."
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    let named = slug
+        .split_once('/')
+        .is_some_and(|(owner, name)| part(owner) && part(name));
+    if !text.is_empty() && !named {
+        return Err(Error::Invalid(say!(
+            "リポジトリは owner/name か GitHub の URL で指定してください: {repo}",
+            repo = text
+        )));
+    }
+    Ok(slug.to_owned())
+}
+
+fn clean_branch(repo: &str, text: &str) -> Result<String> {
+    let text = text.trim();
+    if text.contains(|c: char| c.is_whitespace() || "?#%\\".contains(c)) || text.contains("..") {
+        return Err(Error::Invalid(say!(
+            "ブランチの名前が正しくありません: {branch}",
+            branch = text
+        )));
+    }
+    Ok(match text {
+        "" if !repo.is_empty() => USUAL_BRANCH.to_owned(),
+        _ => text.to_owned(),
+    })
+}
+
+pub fn head_args(repo: &str, branch: &str) -> Vec<String> {
+    vec!["api".into(), format!("repos/{repo}/git/ref/heads/{branch}")]
+}
+
+pub fn parse_head(output: &str) -> Result<String> {
+    serde_json::from_str::<serde_json::Value>(output)
+        .ok()
+        .and_then(|told| told["object"]["sha"].as_str().map(str::to_owned))
+        .ok_or_else(|| Error::Invalid(say!("最新のコミットを読み取れませんでした").into()))
+}
+
+impl Routine {
+    pub fn watches(&self) -> bool {
+        !self.repo.is_empty()
+    }
+
+    pub fn trigger_label(&self) -> String {
+        if self.watches() {
+            say!(
+                "{repo} の {branch} の更新",
+                repo = self.repo,
+                branch = self.branch
+            )
+        } else {
+            self.rule.label()
+        }
+    }
+
+    fn watched(&self) -> String {
+        format!("{} {}", self.repo, self.branch)
+    }
+}
+
 pub fn clean(r: &Routine) -> Result<Routine> {
     if r.id.is_empty() || r.bot_id.is_empty() || !is_valid_when(&r.next_at) {
         return Err(Error::Invalid(say!(
@@ -121,6 +223,8 @@ pub fn clean(r: &Routine) -> Result<Routine> {
         name: clean_name(&r.name)?,
         rule: r.rule.clean()?,
         prompt: clean_prompt(&r.prompt),
+        repo: clean_repo(&r.repo)?,
+        branch: clean_branch(&r.repo, &r.branch)?,
         ..r.clone()
     })
 }
@@ -205,6 +309,8 @@ impl Store {
             name,
             rule,
             prompt: String::new(),
+            repo: String::new(),
+            branch: String::new(),
             enabled: true,
             next_at,
             position: last.map_or(0, |p| p + 1),
@@ -233,7 +339,16 @@ impl Store {
         if let Some(enabled) = patch.enabled {
             r.enabled = enabled;
         }
-        if r.rule != before.rule || (r.enabled && !before.enabled) {
+        if let Some(repo) = &patch.repo {
+            r.repo = clean_repo(repo)?;
+        }
+        if patch.repo.is_some() || patch.branch.is_some() {
+            let branch = patch.branch.as_deref().unwrap_or(&r.branch);
+            r.branch = clean_branch(&r.repo, branch)?;
+        }
+        let moved = r.watched() != before.watched();
+        let resumed = r.enabled && !before.enabled;
+        if r.rule != before.rule || resumed || (moved && !r.watches()) {
             r.next_at = next_at(&r.rule, now)?;
         }
         if r == before {
@@ -241,7 +356,68 @@ impl Store {
         }
         r.updated_at = now_ms();
         save(&self.conn, &r)?;
+        if moved || resumed {
+            self.conn.execute(
+                "DELETE FROM routine_head WHERE routine_id = ?1",
+                params![id],
+            )?;
+        }
         Ok(r)
+    }
+
+    pub fn watched_routines(&self) -> Result<Vec<Routine>> {
+        let listed: Vec<Routine> = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM bot_routines \
+                 WHERE enabled = 1 AND repo != '' AND prompt != '' ORDER BY position, id"
+            ))?
+            .query_map([], from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(listed)
+    }
+
+    pub fn see_head(&mut self, read: &Routine, head: &str) -> Result<bool> {
+        let now = self.routine(&read.id)?;
+        if !now.enabled || now.watched() != read.watched() {
+            return Ok(false);
+        }
+        let seen: Option<String> = self
+            .conn
+            .prepare_cached("SELECT head FROM routine_head WHERE routine_id = ?1 AND watched = ?2")?
+            .query_row(params![now.id, now.watched()], |row| row.get(0))
+            .optional()?;
+        if seen.as_deref() == Some(head) {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO routine_head(routine_id, watched, head, before) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(routine_id) DO UPDATE SET watched = excluded.watched, \
+             head = excluded.head, before = excluded.before",
+            params![
+                now.id,
+                now.watched(),
+                head,
+                seen.as_deref().unwrap_or_default()
+            ],
+        )?;
+        if seen.is_none() {
+            return Ok(false);
+        }
+        self.run_routine_now(&now.id)?;
+        Ok(true)
+    }
+
+    pub(crate) fn routine_heads(&self, r: &Routine) -> Result<Option<(String, String)>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT before, head FROM routine_head WHERE routine_id = ?1 AND watched = ?2",
+            )?
+            .query_row(params![r.id, r.watched()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?)
     }
 
     pub fn delete_routine(&mut self, id: &str) -> Result<()> {
@@ -276,7 +452,7 @@ impl Store {
         Ok(self
             .conn
             .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM bot_routines WHERE enabled = 1 AND next_at <= ?1) \
+                "SELECT EXISTS(SELECT 1 FROM bot_routines WHERE enabled = 1 AND repo = '' AND next_at <= ?1) \
                  OR EXISTS(SELECT 1 FROM routine_now)",
             )?
             .query_row(params![now], |r| r.get(0))?)
@@ -305,7 +481,7 @@ impl Store {
         let due: Vec<Routine> = self
             .conn
             .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND next_at <= ?1 \
+                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND repo = '' AND next_at <= ?1 \
                  ORDER BY next_at, id"
             ))?
             .query_map(params![now], from_row)?
@@ -498,6 +674,83 @@ mod tests {
         assert!(!s.take_asked_routine(&due.id).unwrap());
         assert!(s.finish_due_routine(&due.id, &due.next_at, later).unwrap());
         assert_eq!(s.next_routine(later).unwrap(), None);
+    }
+
+    #[test]
+    fn a_branch_routine_runs_only_when_the_head_moves() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 08:00";
+        let r = s
+            .create_routine(Some(&ws), None, "h3nd8wzr", None, now)
+            .unwrap();
+        let patch = RoutinePatch {
+            repo: Some("https://github.com/q7xk2m/t4hz9w.git".into()),
+            ..prompt("吾輩は猫である。")
+        };
+        let r = s.update_routine(&r.id, &patch, now).unwrap();
+        assert_eq!(
+            (r.repo.as_str(), r.branch.as_str()),
+            ("q7xk2m/t4hz9w", "main")
+        );
+        let later = "2026-12-30 09:00";
+        assert!(!s.routine_due(later).unwrap());
+        assert_eq!(s.watched_routines().unwrap(), [r.clone()]);
+        assert!(!s.see_head(&r, "w4n9zt").unwrap());
+        assert!(!s.see_head(&r, "w4n9zt").unwrap());
+        assert_eq!(s.next_routine(later).unwrap(), None);
+        assert!(s.see_head(&r, "h8mk45").unwrap());
+        let place = r.place(&s).unwrap();
+        assert!(place.contains("w4n9zt") && place.contains("h8mk45"));
+        assert_eq!(s.claim_routine(later).unwrap(), Some(r.clone()));
+        assert_eq!(s.claim_routine(later).unwrap(), None);
+        let other = RoutinePatch {
+            branch: Some("k3vn8rtc".into()),
+            ..RoutinePatch::default()
+        };
+        let moved = s.update_routine(&r.id, &other, now).unwrap();
+        assert!(!s.see_head(&r, "m2kx9pqa").unwrap());
+        assert!(!s.see_head(&moved, "m2kx9pqa").unwrap());
+        let off = RoutinePatch {
+            enabled: Some(false),
+            ..RoutinePatch::default()
+        };
+        s.update_routine(&r.id, &off, now).unwrap();
+        assert!(!s.see_head(&moved, "t4hz9w").unwrap());
+        assert!(s.watched_routines().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_repository_that_is_not_a_slug_is_refused() {
+        for bad in ["q7xk2m", "q7xk2m/t4hz9w/pull", "q7xk2m/..", "q7 xk/t4"] {
+            assert!(clean_repo(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            clean_repo(" q7xk2m/t4.hz_9-w/ ").unwrap(),
+            "q7xk2m/t4.hz_9-w"
+        );
+        assert!(clean_branch("q7xk2m/t4hz9w", "a?b").is_err());
+        assert_eq!(clean_branch("", "").unwrap(), "");
+    }
+
+    #[test]
+    fn a_branch_is_looked_at_again_after_five_minutes() {
+        let mut looked = Looked::default();
+        assert!(looked.due("q7xk2m", 1000));
+        assert!(!looked.due("q7xk2m", 1299));
+        assert!(looked.due("q7xk2m", 1300));
+    }
+
+    #[test]
+    fn the_head_is_read_from_the_ref() {
+        assert_eq!(
+            head_args("q7xk2m/t4hz9w", "main")[1],
+            "repos/q7xk2m/t4hz9w/git/ref/heads/main"
+        );
+        assert_eq!(
+            parse_head(r#"{"object":{"sha":"w4n9zt"}}"#).unwrap(),
+            "w4n9zt"
+        );
+        assert!(parse_head(r#"[{"ref":"x"}]"#).is_err());
     }
 
     #[test]

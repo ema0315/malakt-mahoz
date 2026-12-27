@@ -2983,6 +2983,14 @@
             "type": "string",
             "description": "bot に頼むこと。空の間は実行しない"
           },
+          "repository": {
+            "type": "string",
+            "description": "GitHub のリポジトリ。owner/name か URL。入れると、時刻でなくブランチに新しいコミットがあったときに実行する。空文字で時刻に戻す"
+          },
+          "branch": {
+            "type": "string",
+            "description": "見るブランチ。省くと main"
+          },
           "enabled": {
             "type": "boolean",
             "description": "false で止めておく。標準は true"
@@ -3052,6 +3060,12 @@
             ]
           },
           "instruction": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
             "type": "string"
           },
           "enabled": {
