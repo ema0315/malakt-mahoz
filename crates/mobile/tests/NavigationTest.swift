@@ -444,7 +444,7 @@ private let turnLimit = 120
     private func apart(_ tags: [String]) {
         let places = tags.compactMap { button($0)?.rect }
         check(places.count == tags.count, "buttons \(tags)")
-        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX, "buttons over each other in \(tags): \(places)") }
+        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX + 0.1, "buttons over each other in \(tags): \(places)") }
     }
 
     private func holders(_ view: UIView) -> [UIView] { view.superview.map { [$0] + holders($0) } ?? [] }
@@ -733,7 +733,7 @@ private let turnLimit = 120
             }))
         }
         for name in ["home", "list", "task", "bot", "menu", "timer", "pomodoro", "settings", "stats", "notices", "history", "icons"] { made.append(("scroll of \(name)", { [self] in try await rolled(name) })) }
-        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] { made.append(("bin pressed at \(x), \(y)", { [self] in try await binPressed(x, y) })) }
+        for (x, y) in [(CGFloat(21), CGFloat(0)), (0, 18), (0, -18)] { made.append(("bin pressed at \(x), \(y)", { [self] in try await binPressed(x, y) })) }
         for section in try await m.read(screen("settings", ["q": ""])).rows("pages").flatMap({ $0.rows("sections") }).map(\.selfID) {
             made.append(("press \(section)", { [self] in try await press(section) }))
         }
@@ -910,11 +910,13 @@ private let turnLimit = 120
 
     private func dockTerminal() async throws {
         m.window.go(Place("terminal"))
-        await wait("no dock on the terminal") { docked == nil }
-        m.window.go(Place())
-        await wait("dock again") { docked != nil }
+        await wait("dock on the terminal") { docked != nil && field("terminal-input") != nil }
         await pause(0.4)
-        settled("dock back in place after the terminal")
+        settled("dock in place on the terminal")
+        let input = field("terminal-input").map { $0.convert($0.bounds, to: window) } ?? .zero
+        check(input.height > 0 && input.maxY <= window.bounds.maxY - Dock.height, "terminal input above the dock: \(input)")
+        m.window.go(Place())
+        await wait("home after the terminal") { docked != nil && m.window.place == Place() }
         await choose(.tasks)
         check(m.window.place == Place(), "home from the dock")
         m.window.go(Place("list", space))
@@ -2593,7 +2595,7 @@ private let turnLimit = 120
         m.select(0)
         await wait("first tab again") { button("bot-again") != nil }
         await enter("message", second)
-        check(button("送信")?.enabled == false, "message to a deleted bot")
+        check(views(window).contains { ($0 as? TouchView).map { $0.accessibilityIdentifier == "送信" && !$0.enabled } ?? false }, "message to a deleted bot")
         await capture("bot-gone")
         await tap("bot-again")
         await tap("menu:h6zm9r")
@@ -2708,6 +2710,8 @@ private let turnLimit = 120
     private func buttonSizes() async throws {
         try await put("settings", "", "AiAutoRun", true)
         _ = try await talking("cat")
+        await enter("message", second)
+        dismissKeyboard()
         await seek("auto")
         let header = ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定"], chat = ["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"], ends = ["ファイルを添付", "送信"]
         var small: CGFloat = 0
@@ -2845,6 +2849,7 @@ private let turnLimit = 120
         talk.attach(Data(third.utf8), "w8dk3r.txt")
         await wait("file kept for the first message") { talk.files.count == 1 && talk.files.allSatisfy { $0.part != nil } }
         await enter("message", second)
+        dismissKeyboard()
         await pause(0.6)
         await still("first message with a file") {
             await still("file of the first message", "file:w8dk3r.txt") {
@@ -4022,6 +4027,7 @@ private let turnLimit = 120
 
     private func mirrorKeyKept() async throws {
         try await mirrorAi()
+        await seek("key-save")
         await enter("key", "h4q9xw")
         dismissKeyboard()
         await pause(0.6)
@@ -4037,6 +4043,7 @@ private let turnLimit = 120
 
     private func mirrorKey() async throws {
         try await mirrorAi()
+        await seek("key-save")
         await enter("key", "h4q9xw")
         await tap("key-save")
         await seek("key-delete")

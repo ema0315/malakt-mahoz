@@ -492,7 +492,7 @@ private struct DockPill: ViewModifier {
 }
 
 struct Dock: View {
-    static var height: CGFloat { (40 + 22 * Look.dock).rounded() }
+    static let height: CGFloat = 62
 
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -500,7 +500,7 @@ struct Dock: View {
     @State private var typing = false
     @Environment(\.look) private var look
 
-    private var shown: Bool { !typing && window.place.kind != "terminal" }
+    private var shown: Bool { !typing }
 
     var body: some View {
         let _ = look
@@ -517,7 +517,6 @@ struct Dock: View {
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
         .frame(maxWidth: .infinity)
-        .animation(Look.still ? nil : quint(0.2), value: window.place.kind == "terminal")
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { type(true, $0) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { type(false, $0) }
         .onChange(of: window.place) { _ in settle(0.4) }

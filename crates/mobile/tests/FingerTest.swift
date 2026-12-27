@@ -314,6 +314,8 @@ final class FingerTest: XCTestCase {
             }
         }
         touch("page-nav:Ai")
+        wait("key of the settings") { thing("key").exists }
+        if !thing("key").isHittable { drag(CGVector(dx: 0.6, dy: 0.6), CGVector(dx: 0.6, dy: 0.4)) }
         touch("key")
         wait("keyboard in the settings") { keyboard.exists }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
