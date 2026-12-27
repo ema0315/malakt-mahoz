@@ -217,7 +217,7 @@ private class Document(private val m: Mobile, private val id: String) {
         val home = m.profile
         val said = m.send(native("page_say", "host" to shown?.text("host"), "at" to path, "text" to text, "draft" to m.drafts[directKey].takeIf { it.isNotEmpty() }?.let(::JSONObject)), home)
         if (said.has("draft") && !left) m.keepDraft(home, directKey, said.optJSONObject("draft")?.toString().orEmpty())
-        if (said.has("copy")) m.copy(said.text("copy"), tr("コピーしました。"))
+        if (said.has("copy")) m.copy(said.text("copy"))
         if (said.optBoolean("wrote")) {
             quiet = said.optBoolean("quiet")
             m.run { m.load() }

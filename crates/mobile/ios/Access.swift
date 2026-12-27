@@ -364,21 +364,17 @@ private struct KeyDetail: View {
     }
 
     private func rotate() {
-        let name = key.text("name")
         owned(key.flag("while_locked"), tr("ロック中も使えるアクセスキーをローテートする")) {
             m.access("rotate", id) { told in
                 withAnimation(quint(0.2)) { access.issued = Fresh(id: told.text("made"), secret: told.text("secret")) }
-                m.say(tr("アクセスキー「{name}」をローテートしました。", ["name": name]))
             }
         }
     }
 
     private func revoke() {
-        let name = key.text("name")
         m.access("revoke", id) { _ in
             access.show("")
             access.issued = nil
-            m.say(tr("アクセスキー「{name}」を失効させました。", ["name": name]))
         }
     }
 
@@ -455,9 +451,9 @@ private struct Issued: View {
             }
             Txt(secret, mono: true).textSelection(.enabled).accessibilityIdentifier("key-secret")
             Wrap(gap: s(1.5)) {
-                Plain(tr("キーをコピー"), "copy", tag: "key-copy") { _ in m.copy(secret, tr("アクセスキーをコピーしました。")) }
+                Plain(tr("キーをコピー"), "copy", tag: "key-copy") { _ in m.copy(secret) }
                 if !url.isEmpty {
-                    Plain(tr("MCP の設定（JSON）"), "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret), tr("MCP の設定をコピーしました。")) }
+                    Plain(tr("MCP の設定（JSON）"), "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret)) }
                 }
             }
         }
@@ -526,9 +522,9 @@ struct HttpSetting<Label: View>: View {
         VStack(alignment: .leading, spacing: s(1)) {
             Txt(url, mono: true).textSelection(.enabled).accessibilityIdentifier("http-url")
             Wrap(gap: s(1)) {
-                Btn(tr("URL をコピー"), "copy", fill: .ghost, size: .s, tag: "http-copy") { m.copy(url, tr("URL をコピーしました。")) }
+                Btn(tr("URL をコピー"), "copy", fill: .ghost, size: .s, tag: "http-copy") { m.copy(url) }
                 Btn(tr("MCP の設定（JSON）"), "braces", fill: .ghost, size: .s, tag: "http-config") {
-                    m.copy(clientText(url, "<ACCESS_KEY>"), tr("MCP の設定をコピーしました。"))
+                    m.copy(clientText(url, "<ACCESS_KEY>"))
                 }
             }
         }

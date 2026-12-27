@@ -47,6 +47,9 @@ const CHIME_MS: i64 = 5000;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Fault {
+        text: String,
+    },
     News {
         #[serde(default)]
         quiet: bool,
@@ -515,6 +518,7 @@ impl Action {
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
+            Self::Fault { text } => json!({"made":s.add_fault_notice(&text)?}),
             Self::ChatAttach { path } => {
                 return talk::attached::put(s, std::path::Path::new(&path))
             }

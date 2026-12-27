@@ -105,7 +105,7 @@ extension Connections {
                 let lead = "\(m.profile).\(row.selfID)."
                 m.lists = m.lists.filter { !$0.key.hasPrefix(lead) }
             }
-            m.say(done.flag("revoked") ? tr("サインアウトしました") : tr("端末から削除しました。ChatGPT 側でも接続を解除してください。"))
+            if !done.flag("revoked") { m.fail(tr("端末から削除しました。ChatGPT 側でも接続を解除してください。")) }
         }
     }
 }

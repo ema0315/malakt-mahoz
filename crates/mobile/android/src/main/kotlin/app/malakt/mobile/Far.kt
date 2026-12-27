@@ -930,7 +930,7 @@ private fun BoxScope.Picking(m: Mobile, pane: GridPane) {
         Arrangement.spacedBy(s(1)),
     ) {
         Btn(tr("コピー"), "copy", fill = Fill.Ghost, size = Big.S, tag = "pick:copy") {
-            m.copy(pane.sheet.text(mark), tr("コピーしました"))
+            m.copy(pane.sheet.text(mark))
             pane.mark = null
         }
         Btn(tr("すべて選択"), fill = Fill.Ghost, size = Big.S, tag = "pick:all") { pane.mark = pane.sheet.all() }

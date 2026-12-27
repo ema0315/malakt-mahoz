@@ -46,9 +46,7 @@ fun Mobile.automation(kind: String, workspace: String) {
     }
 }
 
-fun Mobile.drop(kind: String, id: String, name: String) = act("drop", "kind" to kind, "id" to id) { done ->
-    if (done.text("notice").isEmpty()) say(tr("「{name}」を削除しました。", "name" to name)) { undo() }
-}
+fun Mobile.drop(kind: String, id: String) = act("drop", "kind" to kind, "id" to id)
 
 @Composable
 fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, label: @Composable () -> Unit, content: @Composable () -> Unit) =
@@ -311,7 +309,7 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
                 m.runRoutine(row.text("bot"), id, workspace)
             }
         }
-        if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
+        if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "$kind-delete:$id") { m.drop(kind, id) }
         else Spacer(Modifier.size(TOUCH))
     }, if (kind == "rule") 0.dp else s(1)) {
         Stack(Modifier.fillMaxWidth()) {

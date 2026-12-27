@@ -954,7 +954,7 @@ private struct Tickets: View {
             Txt(tr("発行しました。チケットは今だけ表示されます。"))
             Txt(ticket.text("secret"), mono: true).accessibilityIdentifier("ticket")
             Quiet(tr("使い方: malakt-mahoz redeem <チケット> --message \"完了報告\"　（{until} まで有効）", ["until": ticket.text("until")]), size: Size.SM)
-            Btn(tr("コピー"), size: .s) { m.copy(ticket.text("secret"), tr("完了チケットをコピーしました。")) }
+            Btn(tr("コピー"), size: .s) { m.copy(ticket.text("secret")) }
         }
         .wide()
         .padding(s(2))
@@ -1069,7 +1069,7 @@ private struct Unfinished: View {
             case "workspace": m.window.go(Place("list", id))
             case "bot": m.window.go(Place("bot", id))
             case "artifact": m.window.go(Place("artifact", id))
-            default: m.say(tr("「{title}」を保存しました。", ["title": title]))
+            default: break
             }
         }
     }

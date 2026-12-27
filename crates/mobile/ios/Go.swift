@@ -216,8 +216,7 @@ extension Mobile {
     func runPlugin(_ plugin: String, _ command: String, _ target: String) async throws {
         let values: Record = ["id": plugin, "command": command, "export": "command", "target": target]
         let reply = try await send(native("plugin", ["command": "run", "values": values]))
-        let notice = reply.text("notice")
-        if reply.text("copy").isEmpty { say(notice.isEmpty ? tr("実行しました") : notice) } else { copy(reply.text("copy"), notice.isEmpty ? tr("コピーしました") : notice) }
+        if !reply.text("copy").isEmpty { copy(reply.text("copy")) }
         try await load()
     }
 

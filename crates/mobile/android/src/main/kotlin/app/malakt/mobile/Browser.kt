@@ -334,7 +334,7 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier) {
     val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) m.run {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            m.say(tr("{name} を保存しました", "name" to browsing.save(m) { _, _ -> uri }))
+            browsing.save(m) { _, _ -> uri }
         }
     }
     fun save() {
@@ -346,7 +346,6 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier) {
             val name = browsing.save(m) { name, type ->
                 DocumentsContract.createDocument(context.contentResolver, folder(context, Uri.parse(tree), jobs.text("folder")), type, name) ?: error(tr("ファイルを作成できませんでした"))
             }
-            m.say(tr("{name} を保存しました", "name" to name))
         }
     }
     Column(modifier.testTag("browser-page")) {
@@ -421,7 +420,7 @@ private fun choices(m: Mobile, browsing: Browsing, context: Context, translation
     Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
     Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
     Choice(tr("印刷"), "printer") { m.attempt { browsing.print(context) } },
-    Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page.orEmpty(), tr("コピーしました")) },
+    Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page.orEmpty()) },
     Choice(tr("保存"), "file-down") { browsing.offer(browsing.page) },
 )
 

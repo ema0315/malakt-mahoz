@@ -681,7 +681,7 @@ private struct Consoles: View {
         guard pane.terminal != nil else { return [] }
         var made = [Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }]
         if !pane.blank {
-            made.append(Choice(tr("画面をコピー"), "copy") { m.copy(pane.sheet.text(), tr("コピーしました")) })
+            made.append(Choice(tr("画面をコピー"), "copy") { m.copy(pane.sheet.text()) })
         }
         return made + [Choice.line, Choice(tr("ターミナルを終了"), "power", danger: true) {
             m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", ["name": pane.title]), tr("終了する", of: "terminal")) { pane.end() }
@@ -691,7 +691,7 @@ private struct Consoles: View {
     private func choices(_ pane: Console) -> [Choice] {
         guard !pane.parts.isEmpty else { return [] }
         return [
-            Choice(tr("出力をコピー"), "copy") { m.copy(pane.output, tr("コピーしました")) },
+            Choice(tr("出力をコピー"), "copy") { m.copy(pane.output) },
             Choice(tr("画面を消す"), "eraser") { pane.wipe() },
         ]
     }

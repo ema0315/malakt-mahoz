@@ -84,7 +84,6 @@ import SwiftUI
             guard turn == session else { return }
             cancel()
             try await m.load()
-            m.say(tr("同期しました"))
         }
     }
 

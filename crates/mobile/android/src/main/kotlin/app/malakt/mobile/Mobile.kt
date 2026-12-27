@@ -255,12 +255,26 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (failure is Away) nudge() else fail(failure.message ?: otherwise)
     }
 
+    private val unsaid = mutableListOf<String>()
+
     fun fail(text: String) {
-        layers.say(text, true)
+        if (text.isEmpty()) return
+        layers.say(text)
+        unsaid.add(text)
+        record()
     }
 
-    fun say(text: String, undo: (() -> Unit)? = null) {
-        layers.say(text, false, undo)
+    fun record() {
+        if (locked || unsaid.isEmpty()) return
+        val target = profile
+        val texts = unsaid.toList()
+        unsaid.clear()
+        scope.launch {
+            try {
+                if (texts.count { call(native("fault", "text" to it), target).optBoolean("made") } > 0) load()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { unsaid.addAll(texts) }
+        }
     }
 
     private fun reply(request: JSONObject, target: String): JSONObject {
@@ -520,20 +534,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!locked) refresh()
     }
 
-    private fun tell(done: JSONObject) {
-        val notice = done.text("notice")
-        if (notice.isNotEmpty()) say(notice, if (done.optBoolean("undo")) ({ undo() }) else null)
-    }
-
     fun undo() = act("undo")
 
     fun act(request: JSONObject, then: (JSONObject) -> Unit = {}) {
-        layers.settle()
         run {
             val target = profile
             val done = call(request.with("op" to "act"), target)
             if (locked || target != profile) return@run
-            tell(done)
             then(done)
             load()
             if (request.text("act") == "app_icon" || request.text("key") == "AppIcon") wear()
@@ -638,6 +645,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         asks = false
         opened = true
         layers.unveil()
+        record()
         awake = true
         resetTimer()
         if (closed) open()
@@ -806,7 +814,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             if (command in setOf("watch", "pr") && !mirrored) github.values(target).forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
-            if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
             if (result.optBoolean("changed")) load()
             told.remove(command)
             return true
@@ -891,7 +898,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                 val result = send(native("arrange", "id" to id, "comment" to comment, "values" to values), target)
                 arranging.remove(id)
                 if (target == profile && !locked) {
-                    if (result.optBoolean("changed")) say(tr("{name}がタスクを更新しました", "name" to result.text("bot")))
                     load()
                 }
             } catch (cancelled: CancellationException) {
@@ -1114,8 +1120,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun detach(id: String, parent: String, schedule: Boolean = false) = run {
-        layers.settle()
-        tell(send(native("detach", "id" to id, "parent" to parent, "schedule" to schedule)))
+        send(native("detach", "id" to id, "parent" to parent, "schedule" to schedule))
         load()
     }
 
@@ -1128,7 +1133,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun importTasks(uri: Uri, scope: String) = run {
-        staged(uri) { file -> say(send(edit("import", "scope" to scope, "path" to file.absolutePath)).text("notice")) }
+        staged(uri) { file -> send(edit("import", "scope" to scope, "path" to file.absolutePath)) }
         load()
     }
 
@@ -1140,13 +1145,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun export(uri: Uri, request: JSONObject) = run {
         copied(request) { file, done ->
             offMain { file.inputStream().use { from -> checkNotNull(resolver.openOutputStream(uri, "wt")).use { from.copyTo(it) } } }
-            say(done.text("notice").ifEmpty { tr("保存しました。") })
         }
     }
 
-    fun copy(text: String, notice: String) {
+    fun copy(text: String) {
         getApplication<Application>().getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
-        say(notice)
     }
 
     fun clipboard(): String = getApplication<Application>().let { app ->
