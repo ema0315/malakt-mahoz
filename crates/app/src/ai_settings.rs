@@ -282,8 +282,6 @@ impl AiRow {
         Some(match self {
             AiRow::Coordinator => say!("考え中に送ったメッセージを、続きか並列かに振り分ける"),
             AiRow::AutoRun => say!("コマンド実行とタスク削除を確認なしで行う"),
-            AiRow::Bots => say!("名前・インストラクション・アイコン"),
-            AiRow::Skills => say!("AI が従う指示と手順"),
             AiRow::Routines => say!("決まった時刻に、bot がワークスペースで指示を実行する"),
             AiRow::Schedules => {
                 say!("決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する")
@@ -524,31 +522,24 @@ impl AiSettings {
             state
         });
         let bot_name = cx.new(|cx| InputState::new(window, cx));
-        let bot_text = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(mark!("例: 敬語で短く答える。タスクの期限には厳しく"))
-        });
+        let bot_text = cx.new(|cx| TextareaState::new(window, cx));
         let bot_icon_query = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
         let skill_name = cx.new(|cx| InputState::new(window, cx));
         let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("使うとき")));
-        let skill_body = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(mark!("例: PR のタスクは優先度を高にする"))
-        });
+        let skill_body = cx.new(|cx| TextareaState::new(window, cx).placeholder(mark!("指示")));
         let routine_name = cx.new(|cx| InputState::new(window, cx));
         let routine_prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(2, 8)
-                .placeholder(mark!(
-                    "例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする"
-                ))
+                .placeholder(mark!("bot への指示"))
         });
         let schedule_title = cx.new(|cx| InputState::new(window, cx));
         let schedule_ai = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
                 .auto_grow(2, 8)
-                .placeholder(mark!("例: 先週完了したタスクから、定例の報告を下書きする"))
+                .placeholder(mark!("AI への指示"))
         });
         let schedule_inputs = schedules::TemplateInputs::new(window, cx);
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
@@ -1286,7 +1277,7 @@ impl AiSettings {
                         )
                         .child(
                             button("ai-custom-keep")
-                                .label(say!("いいえ"))
+                                .label(say!("キャンセル"))
                                 .ghost()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1296,7 +1287,7 @@ impl AiSettings {
                         )
                         .child(
                             button("ai-custom-remove-yes")
-                                .label(say!("はい"))
+                                .label(say!("削除"))
                                 .danger()
                                 .small()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1626,6 +1617,7 @@ impl AiSettings {
                 ]
                 .into_iter()
                 .flatten()
+                .map(|e| ai::brief_note(&e))
                 .collect();
                 col()
                     .flex_1()

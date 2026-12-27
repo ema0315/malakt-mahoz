@@ -711,9 +711,20 @@ impl MainView {
                     } else {
                         div().text_sm().truncate().child(title)
                     })
-                    .child(fact(facts.join(say!("・"))))
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap_x_2()
+                            .children(facts.into_iter().map(fact)),
+                    )
                     .when(!rule, |d| {
-                        d.child(fact([key.masked(), key.used_label()].join(say!("・"))))
+                        d.child(
+                            row()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .child(fact(key.masked()))
+                                .child(fact(key.used_label())),
+                        )
                     }),
             )
             .when(!slim, |d| d.child(status_badge(key, &theme)))

@@ -116,7 +116,7 @@ pub(crate) fn settings(list: impl Fn(&[&str]) -> String) -> Vec<Setting> {
             Section::TaskList,
             SettingKey::DueFormat,
             say!("期限の表示"),
-            Some(say!("一覧の期限の出し方")),
+            None,
             list(&[
                 say!("期限"),
                 say!("開始"),
