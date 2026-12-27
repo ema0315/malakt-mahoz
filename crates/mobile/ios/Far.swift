@@ -1263,6 +1263,8 @@ private struct FarKeys: View {
         .background(barColor)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pc-keys")
+        .onAppear { m.layers.keys(shown: true) }
+        .onDisappear { m.layers.keys(shown: false) }
     }
 
     private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, repeats: Bool = false, run: @escaping () -> Void) -> some View {

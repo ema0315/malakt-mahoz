@@ -334,7 +334,7 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
-    func testADialogWithWordsStaysUnderTheFinger() {
+    func testTheDialogWithWordsStaysUnderTheFinger() {
         guard ready() else { return }
         choose("タスク")
         touch("設定")
@@ -359,8 +359,8 @@ final class FingerTest: XCTestCase {
         choose("タスク")
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
-        touch("page-nav:Appearance")
-        rollTo(thing("note:Cards"))
+        touch("page-nav:General")
+        rollTo(thing("note:Cards"), [down, down, down, down, down, down])
         touch("note:Cards")
         wait("note of the cards") { app.staticTexts["タスクの一覧"].exists }
         let folded = app.buttons["詳細を畳む"].firstMatch
@@ -381,8 +381,8 @@ final class FingerTest: XCTestCase {
         wait("closed settings") { !thing("dialog-title").exists }
     }
 
-    @MainActor private func rollTo(_ element: XCUIElement) {
-        for move in [up, up, up, down, down, down, down, down, down, up, up, up] {
+    @MainActor private func rollTo(_ element: XCUIElement, _ moves: [@MainActor () -> Void]? = nil) {
+        for move in moves ?? [up, up, up, down, down, down, down, down, down, up, up, up] {
             if element.exists && element.isHittable { return }
             move()
         }
@@ -498,12 +498,18 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away before the thread") { !keyboard.exists }
         let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'said-bot'"))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         var row: XCUIElement?
         wait("an answer to hold") {
-            row = said.allElementsBoundByIndex.last { $0.isHittable }
+            let top = thing("会話の一覧").frame.maxY
+            let bottom = thing("message").frame.minY
+            let button = thing("to-bottom").frame
+            row = said.allElementsBoundByIndex.last { $0.frame.minY >= top && $0.frame.maxY <= bottom && !$0.frame.intersects(button) }
             return row != nil
         }
+        say("answer held at \(row?.frame ?? .zero)")
         row?.press(forDuration: 1.2)
+        say("menu after holding \(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menu:'")).allElementsBoundByIndex.map(\.identifier))")
         touch("menu:スレッド")
         wait("thread") { slidIn(thing("thread-close")) }
         pullRight()

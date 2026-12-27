@@ -1,5 +1,6 @@
 mod agent;
 mod autos;
+mod cookies;
 pub mod feed;
 mod hand;
 mod live;
@@ -1152,6 +1153,10 @@ impl Remote {
                 self.turn(line, ask, cx);
             }
             "feed" => self.feed(line, ask, cx),
+            "cookies" if self.edits(&line) && db::locked(cx) => {
+                line.answer(&ask, Err(tell(LOCKED).into()));
+            }
+            "cookies" if self.edits(&line) => self.cookies(line, ask, cx),
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(tell(VIEW_ONLY).into())),
