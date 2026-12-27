@@ -429,7 +429,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 ],
             }
         }),
-        agents: Arc::new(move |_| agents.lock().unwrap().clone()),
+        agents: Arc::new(move |_| Some(agents.lock().unwrap().clone())),
         whoami: Arc::new(move |_| match &*account.lock().unwrap() {
             Some(login) => vec![fails(), whoami.print(login, Spec::default())],
             None => vec![fails()],

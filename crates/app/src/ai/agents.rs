@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 const FRESH_FOR: Duration = acp::MODELS_FRESH_FOR;
+pub const SOUGHT_FOR: Duration = Duration::from_secs(60);
 
 type Models = Arc<Vec<CatalogModel>>;
 
@@ -49,6 +50,7 @@ struct Known {
     models: HashMap<String, Models>,
     fresh: HashMap<String, Instant>,
     asked: HashMap<(String, String), Instant>,
+    sought_at: HashMap<Option<String>, Instant>,
     news: News,
     standard_moves: u64,
     running: Vec<Running>,
@@ -73,6 +75,8 @@ pub struct News {
     elsewhere: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default)]
     keyed: Option<Vec<String>>,
+    #[serde(default)]
+    linked: std::collections::BTreeSet<String>,
 }
 
 impl News {
@@ -85,6 +89,11 @@ impl News {
             Some(shell) => self.elsewhere.get(shell).map(Vec::as_slice),
             None => self.sought.then_some(&self.found),
         }
+    }
+
+    pub fn is_linked(&self, provider: Provider, shell: Option<&str>) -> bool {
+        self.linked
+            .contains(&acp_options::models_key(provider, shell))
     }
 
     pub fn has_key(&self, provider: Provider) -> bool {
@@ -203,6 +212,34 @@ pub fn models(session: &Session, target: &Target, cx: &App) -> Option<Models> {
     known.models.get(&target.key()).cloned()
 }
 
+pub fn load(session: &Session, cx: &mut App) {
+    if session.is_mirror() {
+        return;
+    }
+    cx.default_global::<Agents>();
+    let any = Target {
+        provider: session.provider,
+        shell: None,
+        model: String::new(),
+    };
+    models(session, &any, cx);
+    {
+        let mut known = cx.default_global::<Agents>().0.borrow_mut();
+        let linked = known.models.keys().cloned().collect();
+        if known.news.linked == linked {
+            return;
+        }
+        known.news.linked = linked;
+    }
+    tell(cx);
+}
+
+pub fn connected(target: &Target, cx: &mut App) {
+    if models(shared(cx).read(cx), target, cx).is_none() {
+        learn(target, Vec::new(), cx);
+    }
+}
+
 pub fn is_fresh(target: &Target, cx: &App) -> bool {
     cx.try_global::<Agents>()
         .is_some_and(|agents| agents.0.borrow().fresh.contains_key(&target.key()))
@@ -212,6 +249,18 @@ pub fn news(cx: &App) -> News {
     cx.try_global::<Agents>()
         .map(|agents| agents.0.borrow().news.clone())
         .unwrap_or_default()
+}
+
+pub fn search_due(place: Option<&str>, cx: &mut App) -> bool {
+    let now = cx.background_executor().now();
+    let mut known = cx.default_global::<Agents>().0.borrow_mut();
+    let place = place.map(str::to_owned);
+    let sought = known.sought_at.get(&place);
+    if sought.is_some_and(|at| now - *at < SOUGHT_FOR) {
+        return false;
+    }
+    known.sought_at.insert(place, now);
+    true
 }
 
 pub fn found_here(found: Vec<String>, cx: &mut App) {
@@ -365,6 +414,7 @@ pub fn standard_shell_moved(cx: &mut App) {
     known.news.asking.retain(|(key, _)| !key.ends_with('|'));
     known.standard_moves += 1;
     known.news.sought = false;
+    known.sought_at.remove(&None);
     let (outdated, running) = std::mem::take(&mut known.running)
         .into_iter()
         .partition::<Vec<_>, _>(|running| running.target.shell.is_none());
@@ -397,6 +447,7 @@ pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {
         .map(|m| (m.id.clone(), m.name.clone()))
         .collect();
     let now = cx.background_executor().now();
+    let told = !merged.is_empty();
     let (json, healed) = {
         let mut known = cx.default_global::<Agents>().0.borrow_mut();
         known.fresh.insert(key.clone(), now);
@@ -406,6 +457,7 @@ pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {
                 .retain(|(asked, model), _| *asked != key || *model == target.model);
         }
         let healed = known.news.faults.remove(&key);
+        known.news.linked.insert(key.clone());
         if changed {
             known.models.insert(key, Arc::new(merged));
             known.news.changes += 1;
@@ -428,7 +480,7 @@ pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {
         }),
         None => {}
     }
-    if changed {
+    if changed && told {
         root.update(cx, |s, cx| {
             let ids = named.iter().map(|(id, _)| id.clone()).collect();
             s.save_listed(target.provider, Some(ids), None, cx);

@@ -867,7 +867,7 @@ pub type ForgeLoginFn = dyn Fn(&forge::Link) -> Option<Spec> + Send + Sync;
 
 pub type SlackFn = dyn Fn(&slack::Link) -> Vec<Spec> + Send + Sync;
 
-pub type AgentsFn = dyn Fn(&Shell) -> Vec<String> + Send + Sync;
+pub type AgentsFn = dyn Fn(&Shell) -> Option<Vec<String>> + Send + Sync;
 
 #[derive(Clone)]
 pub struct AiConfig {
@@ -7385,6 +7385,7 @@ impl Session {
         let signs = Signs {
             keyed: self.agents_news.has_key(provider),
             addressed,
+            linked: self.agents_news.is_linked(provider, shell),
             agents: self.agents_news.agents(shell),
         };
         shelf::is_set(provider.as_str(), Needs::of(provider), signs)
@@ -7414,12 +7415,13 @@ impl Session {
 
     fn read_ready(&self, cx: &mut Context<Self>) {
         self.read_keyed(cx);
+        agents::load(self, cx);
         self.look_in(self.agent_profile.clone(), cx);
     }
 
     fn look_in(&self, place: Option<String>, cx: &mut Context<Self>) {
         let shell = crate::term::agent_shell(place.as_deref(), cx);
-        if shell.is_wsl() && agents::news(cx).agents(place.as_deref()).is_some() {
+        if shell.is_wsl() && !agents::search_due(place.as_deref(), cx) {
             return;
         }
         let search = self.agent_search();
@@ -7428,7 +7430,9 @@ impl Session {
                 .background_executor()
                 .spawn(async move { search(&shell) })
                 .await;
-            cx.update(|cx| agents::found_in(place.as_deref(), found, cx));
+            if let Some(found) = found {
+                cx.update(|cx| agents::found_in(place.as_deref(), found, cx));
+            }
         })
         .detach();
     }
@@ -7448,6 +7452,7 @@ impl Session {
 
     pub fn find_agents(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         self.read_keyed(cx);
+        agents::load(self, cx);
         let shell = crate::term::agent_shell(None, cx);
         let first = self.untouched(cx);
         if shell.is_wsl() && !first {
@@ -7460,7 +7465,7 @@ impl Session {
                 .spawn(async move {
                     let found = (config.agents)(&shell);
                     let keyed = first
-                        && !found.is_empty()
+                        && found.as_ref().is_some_and(|found| !found.is_empty())
                         && matches!(
                             keys::lookup(&*config.keys, Provider::Claude, |n| (config.env)(n)),
                             Ok(Some(_))
@@ -7469,6 +7474,9 @@ impl Session {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                let Some(found) = found else {
+                    return false;
+                };
                 let best = found.first().cloned();
                 agents::found_here(found, cx);
                 this.agents_news = agents::news(cx);
@@ -11300,6 +11308,7 @@ impl Session {
             cx.update(|cx| agents::learn(&target, listed, cx));
         }
         let text = acp_text(compat, &missing, &agent.turn, output)?;
+        cx.update(|cx| agents::connected(&target, cx));
         agent.talked = Talked::new(prompt, text.clone());
         if let Some(keep) = &keep {
             kept::lock(keep).agent = Some(agent);

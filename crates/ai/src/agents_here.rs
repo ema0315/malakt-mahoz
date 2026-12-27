@@ -235,15 +235,23 @@ fn told(output: &str) -> Vec<String> {
     latest_first(found.collect())
 }
 
-pub fn find(shell: &Shell) -> Vec<String> {
+fn answered(code: Option<i32>, output: &str) -> Option<Vec<String>> {
+    (code == Some(0)).then(|| told(output))
+}
+
+pub fn find(shell: &Shell) -> Option<Vec<String>> {
     if !shell.is_wsl() {
-        return ranked(shell::installed, Place::changed);
+        return Some(ranked(shell::installed, Place::changed));
     }
+    let failed = |why: &str| eprintln!("{} のエージェントを探せませんでした: {why}", shell.name());
     match shell::run(&shell.spec(&script())) {
-        Ok((_, output, _)) => told(&output),
+        Ok((code, output, all)) => answered(code, &output).or_else(|| {
+            failed(&all);
+            None
+        }),
         Err(error) => {
-            eprintln!("{} のエージェントを探せませんでした: {error}", shell.name());
-            Vec::new()
+            failed(&error.to_string());
+            None
         }
     }
 }
@@ -309,6 +317,13 @@ mod tests {
         let listed: Vec<&str> = Compat::AGENTS.iter().map(|agent| agent.id).collect();
         assert_eq!(traced, listed);
         assert!(TRACES.iter().all(|t| !programs_of(t.id).is_empty()));
+    }
+
+    #[test]
+    fn a_search_that_failed_is_not_the_same_as_finding_nothing() {
+        assert_eq!(answered(Some(0), ""), Some(Vec::new()));
+        assert_eq!(answered(Some(1), ""), None);
+        assert_eq!(answered(None, "acp-codex 1\n"), None);
     }
 
     #[test]

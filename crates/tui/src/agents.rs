@@ -65,9 +65,9 @@ impl Shells {
 }
 
 pub fn find(shells: Shells) -> Found {
-    let found = shells.chosen.iter().map(|id| {
+    let found = shells.chosen.iter().filter_map(|id| {
         let shell = shells.shell(id.as_deref());
-        (id.clone(), agents_here::find(&shell))
+        Some((id.clone(), agents_here::find(&shell)?))
     });
     found.collect()
 }

@@ -43,7 +43,7 @@ fn desk(cx: &mut TestAppContext, answers: Vec<Value>) -> (Desk, String, Bodies) 
             Ok(answer)
         }),
         get: Arc::new(|_, _| Err("m9z4q".into())),
-        agents: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Some(Vec::new())),
         whoami: Arc::new(|_| Vec::new()),
         ..AiConfig::default()
     };
@@ -260,7 +260,7 @@ impl Screen {
                 Ok(ready[own].pop_front().unwrap())
             }),
             get: Arc::new(|_, _| Err("m9z4q".into())),
-            agents: Arc::new(|_| Vec::new()),
+            agents: Arc::new(|_| Some(Vec::new())),
             whoami: Arc::new(|_| Vec::new()),
             ..AiConfig::default()
         };
@@ -499,7 +499,7 @@ fn two_chats(cx: &mut TestAppContext) -> (Entity<Session>, Rooms, Lines, Bodies)
             }
         }),
         get: Arc::new(|_, _| Err("m9z4q".into())),
-        agents: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Some(Vec::new())),
         whoami: Arc::new(|_| Vec::new()),
         ..AiConfig::default()
     };

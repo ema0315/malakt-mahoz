@@ -338,3 +338,4 @@ AI のおすすめの設定を読めませんでした: {e}	Couldn't read the AI
 表示言語のプラグインを作る: {code}	Create a display language plugin: {code}
 次の表示言語を追加して: 	Add this display language: 
 ホームのフォルダーがありません	No home folder
+エージェントを探せませんでした	Couldn't search for agents

@@ -218,7 +218,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
             move |_| Spec::shell(&gh.lock().unwrap())
         }),
         slack: Arc::new(|_| Vec::new()),
-        agents: Arc::new(|_| Vec::new()),
+        agents: Arc::new(|_| Some(Vec::new())),
         whoami: Arc::new(|_| vec![Spec::shell("exit 1")]),
         gh_progress: Arc::new(|_| vec![Spec::shell("exit 1")]),
         forge: Arc::new(|_, _| vec![Spec::shell("exit 1")]),
@@ -12479,7 +12479,7 @@ fn the_wheel_moves_only_the_open_list(
 fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppContext, spot: Spot) {
     let mut world = start(cx);
     sign_in_to_openai(&world);
-    world.config.agents = Arc::new(|_| vec!["acp-claude".into()]);
+    world.config.agents = Arc::new(|_| Some(vec!["acp-claude".into()]));
     cx.update(|cx| {
         ai::init(world.config.clone(), cx);
         agents_do_not_start(cx);
@@ -13370,7 +13370,7 @@ fn keeps_services_without_settings_below_and_opens_their_settings_here(
     use malakt_mahoz::ai_pick::{entries, Entry, Kind};
     let world = start(cx);
     let mut config = world.config.clone();
-    config.agents = Arc::new(|_| vec!["acp-codex".into()]);
+    config.agents = Arc::new(|_| Some(vec!["acp-codex".into()]));
     cx.update(|cx| malakt_mahoz::ai::init(config, cx));
     let here = place(cx, &world, spot, &world.a.id.clone());
     click_here(cx, &here, "ai-pick-provider");
@@ -13466,7 +13466,7 @@ fn an_agent_is_set_up_only_in_the_shell_that_has_it(cx: &mut TestAppContext) {
             true => "acp-codex",
             false => "acp-claude",
         };
-        vec![agent.into()]
+        Some(vec![agent.into()])
     });
     cx.update(|cx| {
         ai::init(config, cx);
@@ -13541,8 +13541,8 @@ const WSL_PLACE: &str = "wsl:h3nd8wzr";
 fn agents_only_in_wsl(cx: &mut TestAppContext, world: &World, agents: &'static [&'static str]) {
     let mut config = world.config.clone();
     config.agents = Arc::new(move |shell| match shell.is_wsl() {
-        true => agents.iter().map(|id| (*id).to_owned()).collect(),
-        false => Vec::new(),
+        true => Some(agents.iter().map(|id| (*id).to_owned()).collect()),
+        false => Some(Vec::new()),
     });
     cx.update(|cx| {
         ai::init(config, cx);
@@ -13555,6 +13555,79 @@ fn agents_only_in_wsl(cx: &mut TestAppContext, world: &World, agents: &'static [
             args: vec!["-d".into(), "h3nd8wzr".into()],
         };
         malakt_mahoz::term::shared(cx).update(cx, |t, cx| t.set_profiles(vec![profile], cx));
+    });
+}
+
+#[gpui_kit::test]
+fn agents_of_wsl_are_sought_again_after_a_minute_and_a_failed_search_keeps_them(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let answer = Arc::new(std::sync::Mutex::new(Some(vec!["acp-codex".to_owned()])));
+    let mut config = world.config.clone();
+    let told = answer.clone();
+    config.agents = Arc::new(move |shell| match shell.is_wsl() {
+        true => told.lock().unwrap().clone(),
+        false => Some(Vec::new()),
+    });
+    cx.update(|cx| {
+        ai::init(config, cx);
+        agents_do_not_start(cx);
+        let profile = malakt_term::Profile {
+            id: WSL_PLACE.into(),
+            name: "h3nd8wzr".into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), "h3nd8wzr".into()],
+        };
+        malakt_mahoz::term::shared(cx).update(cx, |t, cx| t.set_profiles(vec![profile], cx));
+    });
+    let shared = session(cx);
+    let set = |s: &Session, id: &str| s.is_set_in(s.provider_named(id).unwrap(), Some(WSL_PLACE));
+    let seek = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            shared.update(cx, |s, cx| {
+                s.set_agent_profile(Some(WSL_PLACE), cx);
+                s.want_saved_models(cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    seek(cx);
+    until_shared(cx, "最初の結果", |s| !set(s, "acp-opencode"));
+
+    *answer.lock().unwrap() = Some(vec!["acp-opencode".to_owned()]);
+    seek(cx);
+    assert!(read(cx, |s| !set(s, "acp-opencode")));
+
+    cx.executor().advance_clock(Duration::from_secs(60));
+    seek(cx);
+    until_shared(cx, "探し直した結果", |s| set(s, "acp-opencode"));
+
+    *answer.lock().unwrap() = None;
+    cx.executor().advance_clock(Duration::from_secs(60));
+    seek(cx);
+    assert!(read(cx, |s| set(s, "acp-opencode") && !set(s, "acp-codex")));
+}
+
+#[gpui_kit::test]
+fn an_agent_whose_models_were_read_is_set_up_though_no_sign_of_it_was_found(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-codex"]);
+    cx.update(|cx| {
+        malakt_mahoz::ai::agents::set_ask(Arc::new(|_, _, _| Ok(Vec::new())), cx);
+    });
+    let shared = session(cx);
+    let opencode = |s: &Session| s.provider_named("acp-opencode").unwrap();
+    cx.update(|cx| shared.update(cx, |s, cx| s.want_saved_models(cx)));
+    until_shared(cx, "未設定になる", |s| !s.is_set(opencode(s)));
+
+    let choice = read(cx, |s| s.choice_of(opencode(s), None));
+    cx.update(|cx| shared.update(cx, |s, cx| s.want_choice_models(&choice, true, cx)));
+    until_shared(cx, "つながったので設定済み", |s| {
+        s.is_set(opencode(s))
     });
 }
 
