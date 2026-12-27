@@ -13,6 +13,8 @@ pub struct Door {
     pub token: String,
     #[serde(default)]
     pub protocol: u32,
+    #[serde(default)]
+    pub build: String,
 }
 
 pub fn of_app(db: &Path) -> PathBuf {
@@ -20,11 +22,16 @@ pub fn of_app(db: &Path) -> PathBuf {
 }
 
 pub fn open(path: &Path, token: &str, protocol: u32) -> Result<TcpListener> {
+    open_built(path, token, protocol, "")
+}
+
+pub fn open_built(path: &Path, token: &str, protocol: u32, build: &str) -> Result<TcpListener> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let door = Door {
         port: listener.local_addr()?.port(),
         token: token.to_owned(),
         protocol,
+        build: build.to_owned(),
     };
     let _ = std::fs::remove_file(path);
     let mut open = std::fs::OpenOptions::new();

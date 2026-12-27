@@ -1,5 +1,6 @@
 + 新規	+ 새로 만들기
 Ctrl+C か Ctrl+Q で閉じる	Ctrl+C 또는 Ctrl+Q로 닫기
+もう一度 Ctrl+C で閉じる	Ctrl+C를 한 번 더 누르면 닫힘
 IPv4 アドレスとポートを確認してください	IPv4 주소와 포트를 확인해 주세요
 OS がメディアの操作を断りました: {text}	OS가 미디어 조작을 거부했습니다: {text}
 PC との接続が切れました	PC와의 연결이 끊겼습니다
@@ -13,6 +14,8 @@ PC を確認できません	PC를 확인할 수 없습니다
 Tailscale に接続していません	Tailscale에 연결되어 있지 않습니다
 Wi-Fi か有線のネットワークに接続していません	Wi-Fi 또는 유선 네트워크에 연결되어 있지 않습니다
 bot が見つかりません	bot을 찾을 수 없습니다
+malakt {here}、バックグラウンドは {there}	malakt {here}, 백그라운드는 {there}
+malakt {here}、バックグラウンドは古いバージョン	malakt {here}, 백그라운드는 이전 버전
 v{version} にこの OS 用のファイルがありません	v{version}에는 이 OS용 파일이 없습니다
 v{version} に更新しました	v{version}(으)로 업데이트했습니다
 v{version} に更新できませんでした。{why}	v{version}(으)로 업데이트하지 못했습니다. {why}
@@ -148,7 +151,7 @@ Ctrl か Alt と文字キーの組み合わせにしてください	Ctrl 또는 
 スクロール	스크롤
 アプリと共通	앱과 공통
 {name} の AI	{name}의 AI
-使い方:\n  malakt                                            画面を開く\n  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加\n  malakt list [--workspace <名前か ID>] [--query <文字>] [--all]\n                                                    タスクの一覧（--all で完了・中止も含める）\n  malakt show <ID>                                  タスクの中身とコメント\n  malakt done <ID>                                  タスクを完了にする\n  malakt -p <文>                                    bot に送り、返事を出して終了\n  malakt app                                        アプリを開く\n  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）\n  malakt stop                                       画面を閉じ、bot とシェルも終了\n  malakt update                                     最新のバージョンに更新\n\n  --profile <ID>                                    プロファイルを指定\n\nmalakt-mahoz でも同じです。workspaces・people・tasks・task・call・api・mcp・language・redeem・ticket は JSON などを出すエージェント向けのコマンドです。\n	사용법:\n  malakt                                            화면 열기\n  malakt add <작업 이름> [--workspace <이름 또는 ID>]       작업 추가\n  malakt list [--workspace <이름 또는 ID>] [--query <문자>] [--all]\n                                                    작업 목록(--all은 완료·중지도 포함)\n  malakt show <ID>                                  작업 내용과 댓글\n  malakt done <ID>                                  작업을 완료로 표시\n  malakt -p <글>                                     bot에게 보내고 답장을 출력한 뒤 종료\n  malakt app                                        앱 열기\n  malakt prefix [<키>]                               접두 키 표시 및 변경(예: ctrl+g)\n  malakt stop                                       화면을 닫고 bot과 셸도 종료\n  malakt update                                     최신 버전으로 업데이트\n\n  --profile <ID>                                    프로필 지정\n\nmalakt-mahoz로도 똑같이 쓸 수 있습니다. workspaces・people・tasks・task・call・api・mcp・language・redeem・ticket은 JSON 등을 출력하는 에이전트용 명령입니다.\n
+使い方:\n  malakt                                            画面を開く\n  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加\n  malakt list [--workspace <名前か ID>] [--query <文字>] [--all]\n                                                    タスクの一覧（--all で完了・中止も含める）\n  malakt show <ID>                                  タスクの中身とコメント\n  malakt done <ID>                                  タスクを完了にする\n  malakt -p <文>                                    bot に送り、返事を出して終了\n  malakt app                                        アプリを開く\n  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）\n  malakt stop                                       画面を閉じ、bot とシェルも終了\n  malakt update                                     最新のバージョンに更新\n  malakt version                                    バージョンを表示（--version、-V も同じ）\n\n  --profile <ID>                                    プロファイルを指定\n\nmalakt-mahoz でも同じです。workspaces・people・tasks・task・call・api・mcp・language・redeem・ticket は JSON などを出すエージェント向けのコマンドです。\n	사용법:\n  malakt                                            화면 열기\n  malakt add <작업 이름> [--workspace <이름 또는 ID>]       작업 추가\n  malakt list [--workspace <이름 또는 ID>] [--query <문자>] [--all]\n                                                    작업 목록(--all은 완료·중지도 포함)\n  malakt show <ID>                                  작업 내용과 댓글\n  malakt done <ID>                                  작업을 완료로 표시\n  malakt -p <글>                                     bot에게 보내고 답장을 출력한 뒤 종료\n  malakt app                                        앱 열기\n  malakt prefix [<키>]                               접두 키 표시 및 변경(예: ctrl+g)\n  malakt stop                                       화면을 닫고 bot과 셸도 종료\n  malakt update                                     최신 버전으로 업데이트\n  malakt version                                    버전 표시(--version, -V도 동일)\n\n  --profile <ID>                                    프로필 지정\n\nmalakt-mahoz로도 똑같이 쓸 수 있습니다. workspaces・people・tasks・task・call・api・mcp・language・redeem・ticket은 JSON 등을 출력하는 에이전트용 명령입니다.\n
 アプリが必要	앱 필요
 アプリに接続できず、モデルを変更できませんでした	앱에 연결하지 못해 모델을 바꾸지 못했습니다
 モデルを変更	모델 변경

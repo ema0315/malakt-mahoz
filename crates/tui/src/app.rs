@@ -1,22 +1,26 @@
-use malakt_words::{mark, say};
+use malakt_words::say;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::talk::Decision;
 use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
+use malakt_core::columns::{self, Column};
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
-use malakt_core::{door, home, lock, view, Comment, Person, Scope, Status, Store, Task, Workspace};
+use malakt_core::{
+    door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
+};
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -33,6 +37,7 @@ use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
+use crate::shared::{self, Setting, AUTO_LOCK, DOTS, PANE_KEYS};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
 
@@ -77,6 +82,7 @@ pub enum Spot {
     Tab(PaneId),
     Head,
     Link(String),
+    Say(PaneId, String),
 }
 
 #[derive(PartialEq)]
@@ -150,10 +156,18 @@ impl Entry {
     }
 }
 
+#[derive(Default)]
+pub struct Related {
+    pub parent: Option<String>,
+    pub subtasks: Vec<(Status, String)>,
+    pub attached: Vec<String>,
+}
+
 pub struct TaskList {
     pub place: Place,
     pub rows: Vec<Entry>,
     pub empty: &'static str,
+    pub counts: view::Counts,
     folded_out: HashSet<String>,
     cursor: Cursor<String>,
     pub query: view::ListQuery,
@@ -161,6 +175,7 @@ pub struct TaskList {
     pub typing: Typing,
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
+    pub related: Related,
 }
 
 pub enum Pane {
@@ -215,18 +230,7 @@ pub struct Tab {
 }
 
 pub const DOCK: PaneId = PaneId::MAX;
-const AUTO_LOCK: &str = "lock.auto_minutes";
-pub const OWN_SETTINGS: usize = 2;
-pub const BOT_SETTINGS: usize = 2;
-pub const SETTINGS: [(&str, &str); 7] = [
-    ("tui.dots", mark!("ドット絵")),
-    (head::SETTING, mark!("プレフィックスキー")),
-    ("ai.provider", mark!("サービス")),
-    ("ai.model", mark!("モデル")),
-    ("panes.keys", mark!("ペインのキー")),
-    (AUTO_LOCK, mark!("自動でロック")),
-    ("ai.local.url", mark!("ローカル AI の URL")),
-];
+const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 pub struct App {
     pub store: Store,
@@ -257,16 +261,21 @@ pub struct App {
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
+    pub main_bot: Option<String>,
     pub album: Album,
     pub grain: Option<Grain>,
+    pub listed: Vec<Setting>,
     pub tall: f32,
     pub people: Vec<Person>,
+    pub columns: Vec<Column>,
+    pub due_format: view::DueFormat,
     pub keys: Keys,
     pub head: Head,
     pub choosing_head: bool,
     pub prefix: bool,
     pub resizing: bool,
     pub help: bool,
+    pub quit_asked: Option<Instant>,
     pub sidebar: bool,
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
@@ -315,16 +324,21 @@ impl App {
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
+            main_bot: None,
             album: Album::default(),
             grain: None,
             tall: 2.,
             people: Vec::new(),
+            columns: Vec::new(),
+            due_format: view::DueFormat::default(),
             keys,
+            listed: Vec::new(),
             head: Head::default(),
             choosing_head: false,
             prefix: false,
             resizing: false,
             help: false,
+            quit_asked: None,
             sidebar: true,
             notice: None,
             spots: Vec::new(),
@@ -379,9 +393,13 @@ impl App {
         self.workspaces = self.store.workspaces()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
+        self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
+        self.columns = columns::shown(&self.store)?;
+        let due_format = self.store.setting(settings::DUE_FORMAT)?;
+        self.due_format = view::DueFormat::from_key(due_format.as_deref());
         self.head = Head::from_setting(self.store.setting(head::SETTING)?);
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
@@ -393,7 +411,15 @@ impl App {
         for chat in self.chats.values_mut() {
             chat.reread(&self.store)?;
         }
+        malakt_plugins::languages::speak_own(&self.store, malakt_words::os_locale().as_deref());
+        self.list_settings()?;
         self.seen = self.store.data_version()?;
+        Ok(())
+    }
+
+    fn list_settings(&mut self) -> malakt_core::Result<()> {
+        let bot = self.ai_bot(None).map(|bot| bot.name.clone());
+        self.listed = shared::entries(&mut self.store, bot.as_deref())?;
         Ok(())
     }
 
@@ -407,6 +433,7 @@ impl App {
 
     fn joined(&mut self) {
         self.seen_by_someone = true;
+        self.quit_asked = None;
         self.gate = lock::Gate::default();
         self.unlock = Unlock::Closed(None);
         self.used_at = malakt_core::now_ms() / 1000;
@@ -984,8 +1011,14 @@ impl App {
         }
     }
 
+    fn lapse(&mut self, now: Instant) -> bool {
+        let over = |at: &mut Instant| now.duration_since(*at) >= QUIT_WAIT;
+        self.quit_asked.take_if(over).is_some()
+    }
+
     fn key(&mut self, key: KeyEvent) -> bool {
         self.notice = None;
+        let asked = self.quit_asked.take();
         if self.choosing_head {
             self.choose_head(key);
             return true;
@@ -995,6 +1028,14 @@ impl App {
         }
         if self.help {
             self.help = false;
+            return true;
+        }
+        let in_shell = matches!(self.panes.get(&self.focus()), Some(Pane::Shell(_)));
+        if head::interrupts(key) && !self.prefix && !in_shell {
+            if asked.is_some_and(|at| at.elapsed() < QUIT_WAIT) {
+                return false;
+            }
+            self.quit_asked = Some(Instant::now());
             return true;
         }
         if self.resizing {
@@ -1416,16 +1457,17 @@ impl App {
             return;
         };
         if let State::Asking(_) = chat.state {
-            let allow = match key.code {
-                KeyCode::Char('y') => true,
-                KeyCode::Char('n') | KeyCode::Esc => false,
+            let answer = match key.code {
+                KeyCode::Char('y') => Decision::Allow,
+                KeyCode::Char('a') => Decision::Always,
+                KeyCode::Char('n') | KeyCode::Esc => Decision::Deny,
                 _ => return,
             };
             chat.state = State::Thinking;
-            if let (Some(answer), Some(desk)) = (chat.app_answer(allow), &mut self.desk) {
+            if let (Some(answer), Some(desk)) = (chat.app_answer(answer), &mut self.desk) {
                 desk.ask(answer);
             }
-            if let Err(error) = self.minds.decide(id, chat, allow) {
+            if let Err(error) = self.minds.decide(id, chat, answer) {
                 self.notice = Some(error);
             }
             return;
@@ -1438,10 +1480,26 @@ impl App {
             }
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::Esc if chat.state == State::Thinking => {
+                if let (Some(stop), Some(desk)) = (chat.app_stop(), &mut self.desk) {
+                    desk.ask(stop);
+                }
+                self.minds.stop(id);
+            }
+            KeyCode::Up | KeyCode::Down
+                if editor.is_empty() && chat.pick(key.code == KeyCode::Up) =>
+            {
+                *back = 0;
+            }
             KeyCode::Enter if !newline(key) => {
+                let picked = editor.is_empty().then(|| chat.take_picked()).flatten();
+                if let Some(text) = picked {
+                    *editor = Editor::with(&text);
+                }
                 if chat.in_app() || editor.text().trim().is_empty() {
                     return;
                 }
+                chat.picked = None;
                 *back = 0;
                 let text = editor.take();
                 if let Some(text) = self.send(id, text) {
@@ -1450,6 +1508,15 @@ impl App {
             }
             _ => edit(editor, key),
         }
+    }
+
+    fn say_choice(&mut self, id: PaneId, text: String) {
+        self.set_focus(id);
+        let Some(Pane::Bot { chat, .. }) = self.panes.get(&id) else {
+            return;
+        };
+        let chat = chat.clone();
+        self.send(&chat, text);
     }
 
     fn remember_bot(&mut self) {
@@ -1473,8 +1540,8 @@ impl App {
         match key {
             head::SETTING if self.choosing_head => say!("新しいキーを入力").into(),
             head::SETTING => self.head.label(),
-            "panes.keys" => self.keys.label().to_owned(),
-            "tui.dots" => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
+            PANE_KEYS => self.keys.label().to_owned(),
+            DOTS => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
             AUTO_LOCK => match self.auto_lock {
                 _ if !self.lockable => say!("ロックなし").into(),
                 Some(minutes) => say!("{minutes} 分後", minutes),
@@ -1482,7 +1549,14 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
+            _ => match self
+                .listed
+                .iter()
+                .find(|e| e.key == key && e.field.is_some())
+            {
+                Some(entry) => entry.shown(),
+                None => self.store.setting(key).ok().flatten().unwrap_or_default(),
+            },
         }
     }
 
@@ -1494,7 +1568,11 @@ impl App {
         key: KeyEvent,
     ) {
         let editing = held.as_deref().filter(|_| editor.is_some());
-        let (name, _) = SETTINGS[*at];
+        *at = (*at).min(self.listed.len().saturating_sub(1));
+        let Some(entry) = self.listed.get(*at).cloned() else {
+            return;
+        };
+        let name = entry.key.as_str();
         let provider = self.seat(editing).provider;
         let bot = self.ai_bot(editing).map_or(String::new(), |b| b.id.clone());
         if let Some(open) = editor {
@@ -1516,7 +1594,7 @@ impl App {
         }
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(SETTINGS.len() - 1),
+            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
                 if name == head::SETTING {
@@ -1534,15 +1612,20 @@ impl App {
                     }
                     return;
                 }
+                if let (Some(field), Some(next)) = (&entry.field, entry.next()) {
+                    let done = self.write(|s| shared::change(s, field, next));
+                    self.note(done);
+                    return;
+                }
                 let next = match (name, provider) {
-                    ("tui.dots", _) => match self.grain {
+                    (DOTS, _) => match self.grain {
                         None => Grain::Sixth.code(),
                         Some(Grain::Sixth) => Grain::Quarter.code(),
                         Some(Grain::Quarter) => Grain::Half.code(),
                         Some(Grain::Half) => "none",
                     },
-                    ("panes.keys", _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
-                    ("panes.keys", _) => Keys::Herdr.code(),
+                    (PANE_KEYS, _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
+                    (PANE_KEYS, _) => Keys::Herdr.code(),
                     ("ai.provider", now) => {
                         let next = match now {
                             Claude => OpenAi,
@@ -1567,6 +1650,9 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        if matches!(mouse.kind, MouseEventKind::Down(_)) {
+            self.quit_asked = None;
+        }
         let at = (mouse.column, mouse.row).into();
         let under = self
             .inner
@@ -1592,6 +1678,7 @@ impl App {
                         return;
                     }
                     Some(Spot::Link(url)) => return self.open_link(&url),
+                    Some(Spot::Say(id, text)) => return self.say_choice(id, text),
                     None => {}
                 }
                 match under {
@@ -1671,7 +1758,7 @@ impl App {
                     Some(Pane::Settings {
                         at, editor: None, ..
                     }) => {
-                        *at = (*at + 1).min(SETTINGS.len() - 1);
+                        *at = (*at + 1).min(self.listed.len().saturating_sub(1));
                     }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
@@ -1768,6 +1855,7 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        self.quit_asked = None;
         let text = &text.replace("\r\n", "\n").replace('\r', "\n");
         let focus = self.focus();
         match self.panes.get_mut(&focus) {
@@ -1848,6 +1936,7 @@ impl TaskList {
             place,
             rows: Vec::new(),
             empty: "",
+            counts: view::Counts::default(),
             folded_out: HashSet::new(),
             cursor: Cursor::default(),
             query: view::ListQuery::default(),
@@ -1855,6 +1944,7 @@ impl TaskList {
             typing: Typing::None,
             editor: Editor::default(),
             open: None,
+            related: Related::default(),
         }
     }
 
@@ -1943,7 +2033,7 @@ impl TaskList {
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
         let workspaces = store.workspaces()?;
-        let (_, outline) = self.listing.read(&view::Source {
+        let (counts, outline) = self.listing.read(&view::Source {
             tasks: &tasks,
             inner_texts: store.searched_texts(&self.query)?.as_ref(),
             people: &people,
@@ -1961,6 +2051,7 @@ impl TaskList {
             open: &self.folded_out,
         });
         self.empty = view::empty_text(&tasks, &self.query);
+        self.counts = counts;
         self.rows = outline
             .rows
             .iter()
@@ -1991,6 +2082,14 @@ impl TaskList {
                 found => {
                     *task = found?;
                     *comments = store.comments(&task.id)?;
+                    let parent = task.parent_id.as_deref();
+                    let subtasks = store.subtasks(&task.id)?.into_iter();
+                    let attached = store.attachments(&task.id)?.into_iter();
+                    self.related = Related {
+                        parent: parent.and_then(|id| store.task(id).ok()).map(|t| t.title),
+                        subtasks: subtasks.map(|t| (t.status, t.title)).collect(),
+                        attached: attached.map(|file| file.name).collect(),
+                    };
                 }
             }
         }
@@ -2106,19 +2205,20 @@ pub fn serve(db: &Path) -> Result<(), String> {
 fn run(app: &mut App, inbox: &Receiver<Msg>) {
     let mut guest: Option<Guest> = None;
     loop {
-        let wait = match (&guest, app.busy()) {
+        let wait = match (&guest, app.busy() || app.quit_asked.is_some()) {
             (Some(_), true) => Duration::from_millis(120),
             _ => Duration::from_secs(1),
         };
         let first = inbox.recv_timeout(wait).ok();
         app.beat(&view::now());
+        let lapsed = app.lapse(Instant::now());
         if first.is_none() {
             app.tick += 1;
             let changed = app.store.data_version().is_ok_and(|v| v != app.seen);
             let changed = changed || home::held(&app.db) != app.app_open;
             if changed || app.locked || app.tick.is_multiple_of(30) {
                 app.note(Ok(()));
-            } else if !app.busy() {
+            } else if !app.busy() && !lapsed {
                 continue;
             }
         }
@@ -2248,6 +2348,45 @@ mod tests {
         list.choose(1);
         list.enter_row();
         assert_eq!(list.open.as_ref().unwrap().0.title, "a1");
+    }
+
+    fn ctrl_c(app: &mut App) -> bool {
+        app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+    }
+
+    #[test]
+    fn a_second_ctrl_c_closes_the_screen_and_another_input_starts_over() {
+        let (_dir, mut app) = open_app();
+        assert!(ctrl_c(&mut app));
+        assert!(!ctrl_c(&mut app));
+        assert!(ctrl_c(&mut app));
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.quit_asked, None);
+        assert!(ctrl_c(&mut app));
+        app.paste("q7");
+        assert_eq!(app.quit_asked, None);
+    }
+
+    #[test]
+    fn the_wait_for_a_second_ctrl_c_ends_after_two_seconds() {
+        let (_dir, mut app) = open_app();
+        assert!(ctrl_c(&mut app));
+        let at = app.quit_asked.unwrap();
+        assert!(!app.lapse(at + QUIT_WAIT - Duration::from_millis(1)));
+        assert!(app.lapse(at + QUIT_WAIT));
+        assert_eq!(app.quit_asked, None);
+        app.quit_asked = Instant::now().checked_sub(QUIT_WAIT);
+        assert!(ctrl_c(&mut app));
+    }
+
+    #[test]
+    fn ctrl_c_in_a_shell_pane_never_closes_the_screen() {
+        let (_dir, mut app) = open_app();
+        let focus = app.focus();
+        app.panes.insert(focus, Pane::Shell(7));
+        assert!(ctrl_c(&mut app));
+        assert!(ctrl_c(&mut app));
+        assert_eq!(app.quit_asked, None);
     }
 
     #[test]

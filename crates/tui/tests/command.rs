@@ -142,3 +142,13 @@ fn an_app_command_typed_here_is_handed_to_the_app_beside_it() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("malakt-mahoz"));
 }
+
+#[test]
+fn the_version_is_one_line_however_it_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("q7.sqlite3");
+    let wanted = format!("malakt {}\n", env!("CARGO_PKG_VERSION"));
+    for args in ["version", "--version", "-V"] {
+        assert_eq!(malakt(&db, &[args], ""), wanted);
+    }
+}
