@@ -5530,9 +5530,7 @@ impl Session {
     pub fn choice_beside(&self, provider: Provider, now: Option<&Choice>) -> Choice {
         let mut choice = self.choice_of(provider, None);
         if provider.is_agent() {
-            let agent = now.filter(|now| self.on_agent(now)).map(|now| &now.shell);
-            let start = self.seats.start_shells.get(provider.as_str());
-            choice.shell = agent.or(start).unwrap_or(&self.agent_profile).clone();
+            choice.shell = self.seats.shell_beside(provider, now, &self.agent_profile);
         }
         choice
     }

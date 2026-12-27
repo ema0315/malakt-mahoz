@@ -978,10 +978,9 @@ impl App {
         match next {
             Next::Stay => {}
             Next::Close => *open = None,
-            Next::Look(provider) => {
+            Next::Look(ask) => {
                 if self.app_open {
-                    let of = format!("fit:{}", provider.as_str());
-                    self.ask_app(json!({"do": "mind", "chat": of, "models": true}));
+                    self.ask_app(ask);
                 }
             }
             Next::Choose(choice) => {
@@ -1011,19 +1010,21 @@ impl App {
         };
         self.app_open = closed.is_none();
         let ours = chat.waiting || (chat.busy() && !chat.in_app());
-        if self.app_open && !ours {
+        if self.app_open {
             if chat.in_app() {
                 chat.saved["ai"] = choice.json();
             }
+            let of = if ours { "" } else { id };
             let ask = json!({
-                "do": "mind", "chat": id, "bot": bot, "service": choice.provider,
+                "do": "mind", "chat": of, "bot": bot, "service": choice.provider,
                 "model": choice.model, "effort": choice.effort.as_str(),
             });
             let asked = self.ask_app(ask);
             self.choosing.insert(asked);
-            return;
-        }
-        if !self.app_open {
+            if !ours {
+                return;
+            }
+        } else {
             let done = self.write(|s| seat::choose_all(s, &bot, choice));
             let failed = done.is_err();
             self.note(done);

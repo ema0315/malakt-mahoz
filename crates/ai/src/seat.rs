@@ -506,6 +506,21 @@ impl Seats {
         }
     }
 
+    pub fn shell_beside(
+        &self,
+        provider: Provider,
+        now: Option<&Choice>,
+        otherwise: &Option<String>,
+    ) -> Option<String> {
+        let on_agent = |now: &&Choice| {
+            self.provider_named(&now.provider)
+                .is_some_and(|p| p.is_agent())
+        };
+        let agent = now.filter(on_agent).map(|now| &now.shell);
+        let start = self.start_shells.get(provider.as_str());
+        agent.or(start).unwrap_or(otherwise).clone()
+    }
+
     fn known(&self, choices: &Choices, id: &str) -> Option<Choice> {
         choices
             .get(id)
@@ -1052,6 +1067,24 @@ mod tests {
         }
         seats.forget_model(&mut store, agent).unwrap();
         assert!(reopened(&store).start_shells.is_empty());
+    }
+
+    #[test]
+    fn an_agent_runs_in_the_shell_of_the_agent_before_it_or_in_the_one_it_starts_with() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let agent = Provider::parse("acp-codex").unwrap();
+        let shell = |name: &str| Some(name.to_owned());
+        let mut on_agent = choice(agent, "", Effort::Default);
+        on_agent.shell = shell("w5t2");
+        let on_api = choice(Provider::OpenAi, "m8x2", Effort::Default);
+        let beside = |seats: &Seats, now| seats.shell_beside(agent, now, &shell("h3nd8wzr"));
+        assert_eq!(beside(&seats, Some(&on_api)), shell("h3nd8wzr"));
+        seats
+            .save_start_shell(&mut store, agent, shell("q7xk2mvp"))
+            .unwrap();
+        assert_eq!(beside(&seats, Some(&on_agent)), shell("w5t2"));
+        assert_eq!(beside(&seats, Some(&on_api)), shell("q7xk2mvp"));
     }
 
     #[test]
