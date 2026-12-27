@@ -18,7 +18,7 @@ use malakt_core::artifact::Info;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
-use malakt_core::folders::Home;
+use malakt_core::folders::{self, Home};
 use malakt_core::mention;
 use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
@@ -39,7 +39,7 @@ use malakt_ai::chatgpt;
 use crate::agents::{self, Found, Shells};
 use crate::ai_rows;
 use crate::ai_rows::SigningIn;
-use crate::bot::{self, Chat, Minds, State};
+use crate::bot::{self, Chat, Minds, Picked, State};
 use crate::calls::{self, Call};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
@@ -493,6 +493,7 @@ pub enum Pane {
         editor: Editor,
         back: usize,
         link: Option<usize>,
+        picked: Picked,
         chooser: Option<Box<Chooser>>,
         history: Option<Box<History>>,
         react: Option<Box<React>>,
@@ -516,6 +517,7 @@ impl Pane {
             editor: Editor::default(),
             back: 0,
             link: None,
+            picked: None,
             chooser: None,
             history: None,
             react: None,
@@ -593,6 +595,7 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
+    pub unread: u32,
     pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
@@ -620,6 +623,7 @@ pub struct App {
     pub folded: HashSet<String>,
     pub naming: Option<Naming>,
     pub(crate) sorting: (view::Sort, bool),
+    sorted: bool,
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
     pub area: Rect,
@@ -679,6 +683,7 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
+            unread: 0,
             pages: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
@@ -704,6 +709,7 @@ impl App {
             folded: HashSet::new(),
             naming: None,
             sorting: Default::default(),
+            sorted: false,
             notice: None,
             spots: Vec::new(),
             area: Rect::default(),
@@ -721,9 +727,6 @@ impl App {
             app.chats.insert(malakt_core::new_id(), chat);
         }
         app.refresh()?;
-        if let Some(Pane::Tasks(list)) = app.panes.get_mut(&0) {
-            (list.query.sort, list.query.descending) = app.sorting;
-        }
         app.note(Ok(()));
         Ok(app)
     }
@@ -760,6 +763,7 @@ impl App {
         }
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
+        self.unread = self.store.unread_notice_count()?;
         self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
@@ -767,6 +771,13 @@ impl App {
         let sort = self.store.setting(filter::SORT)?;
         let descending = self.store.setting(filter::DESCENDING)?;
         self.sorting = filter::sorting(sort.as_deref(), descending.as_deref());
+        if !std::mem::replace(&mut self.sorted, true) {
+            for pane in self.panes.values_mut() {
+                if let Pane::Tasks(list) = pane {
+                    (list.query.sort, list.query.descending) = self.sorting;
+                }
+            }
+        }
         self.folded = side::folded(&self.store.setting(side::FOLDED)?.unwrap_or_default());
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
@@ -1151,8 +1162,11 @@ impl App {
             }
             Pane::Tasks(list) => {
                 let lists = &mut self.drafts.lists;
-                let kept =
-                    |(of, kept): &(PaneId, Box<TaskList>)| kept.place == list.place && mine(*of);
+                let target = list.open.as_ref().map(|(task, _)| task.id.clone());
+                let kept = |(of, kept): &(PaneId, Box<TaskList>)| {
+                    let shows = |id| kept.open.as_ref().is_some_and(|(task, _)| task.id == id);
+                    kept.place == list.place && mine(*of) && target.clone().is_none_or(shows)
+                };
                 if let Some(ix) = lists.iter().rposition(kept) {
                     *list = lists.remove(ix).1;
                 }
@@ -1224,7 +1238,37 @@ impl App {
         }
     }
 
-    fn key_history(&mut self, id: &mut String, open: &mut Option<Box<History>>, key: KeyEvent) {
+    fn move_draft(&mut self, from: &str, to: &str, editor: &mut Editor) {
+        let bot = |id| self.chats.get(id).map(|c| c.bot.clone());
+        let (Some(old), Some(new)) = (bot(from), bot(to)) else {
+            return;
+        };
+        if editor.editing.as_ref().is_some_and(|(of, _)| of != to) {
+            *editor = Editor::default();
+        }
+        if old == new {
+            return;
+        }
+        let pane = self.focus();
+        let left = std::mem::take(editor);
+        if !left.is_empty() {
+            self.drafts.bots.push((Some(pane), old, left));
+        }
+        let open = &self.panes;
+        let mine = |of: PaneId| [pane, of].contains(&DOCK) || of == pane || !open.contains_key(&of);
+        let mut kept = self.drafts.bots.iter();
+        if let Some(ix) = kept.rposition(|(of, b, _)| *b == new && of.is_none_or(mine)) {
+            *editor = self.drafts.bots.remove(ix).2;
+        }
+    }
+
+    fn key_history(
+        &mut self,
+        id: &mut String,
+        open: &mut Option<Box<History>>,
+        editor: &mut Editor,
+        key: KeyEvent,
+    ) {
         let Some(history) = open else {
             return;
         };
@@ -1238,6 +1282,7 @@ impl App {
             KeyCode::Enter => {
                 let chosen = found.get(history.at).map(|row| (*row).clone());
                 if let Some(chat) = chosen.and_then(|row| self.open_listed(&row)) {
+                    self.move_draft(id, &chat, editor);
                     *id = chat;
                     *open = None;
                 }
@@ -1663,13 +1708,17 @@ impl App {
                     self.notice = told["error"].as_str().map(str::to_owned);
                 }
                 let edited = id.and_then(|id| self.edited.remove(&id));
-                let added = id.and_then(|id| self.added.remove(&id));
-                if let (Some((id, text)), Some(why)) = (added, told["error"].as_str()) {
-                    self.put_back(&id, &text);
-                    if let Some(at) = edited {
-                        self.reopen(&id, at);
+                if let Some((id, text)) = id.and_then(|id| self.added.remove(&id)) {
+                    match told["error"].as_str() {
+                        Some(why) => {
+                            self.put_back(&id, &text);
+                            if let Some(at) = edited {
+                                self.reopen(&id, at);
+                            }
+                            self.notice = Some(why.to_owned());
+                        }
+                        None => self.follow_again(&id, &text, edited),
                     }
-                    self.notice = Some(why.to_owned());
                 }
                 let sent = id.and_then(|id| self.sent.remove(&id));
                 if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
@@ -1683,9 +1732,20 @@ impl App {
         }
     }
 
+    fn follow_again(&mut self, id: &str, text: &str, edited: Option<usize>) {
+        let Some(chat) = self.chats.get_mut(id).filter(|c| !c.in_app()) else {
+            return;
+        };
+        match edited {
+            Some(at) => chat.edit_in_app(at, text),
+            None => chat.say_in_app(text),
+        }
+    }
+
     fn desk_gone(&mut self) {
         self.desk = None;
         self.lookups.app_gone();
+        self.meters.app_gone();
         let sent = std::mem::take(&mut self.sent);
         if !std::mem::take(&mut self.reacting).is_empty() {
             self.notice =
@@ -1740,6 +1800,7 @@ impl App {
         if self.locked {
             return;
         }
+        self.meters.follow(self.app_open);
         let shown = self.layout.visible().into_iter().map(|(id, _)| id);
         let shown = shown
             .chain([DOCK])
@@ -2112,6 +2173,7 @@ impl App {
                 editor,
                 back,
                 link,
+                picked,
                 chooser,
                 history,
                 react,
@@ -2125,7 +2187,10 @@ impl App {
                     *react = self.open_react(chat).map(Box::new);
                 }
                 _ if history.is_some() => {
-                    self.key_history(chat, history, key);
+                    self.key_history(chat, history, editor, key);
+                    if history.is_none() && key.code == KeyCode::Enter {
+                        *chooser = None;
+                    }
                     *back = 0;
                     *link = None;
                 }
@@ -2154,7 +2219,7 @@ impl App {
                 _ => {
                     *link = None;
                     let calling = mention::calling(&editor.head()).is_some();
-                    self.key_bot(chat, editor, back, key);
+                    self.key_bot(chat, editor, (back, picked), key);
                     if !calling {
                         self.load_calls(editor);
                     }
@@ -2653,7 +2718,13 @@ impl App {
         self.note(done.and_then(|()| list.read(&self.store, me.as_deref())));
     }
 
-    fn key_bot(&mut self, id: &mut String, editor: &mut Editor, back: &mut usize, key: KeyEvent) {
+    fn key_bot(
+        &mut self,
+        id: &mut String,
+        editor: &mut Editor,
+        (back, picked): (&mut usize, &mut Picked),
+        key: KeyEvent,
+    ) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let Some(chat) = self.chats.get_mut(id) else {
             return;
@@ -2693,7 +2764,7 @@ impl App {
                 self.minds.stop(id);
             }
             KeyCode::Up | KeyCode::Down
-                if editor.is_empty() && chat.pick(key.code == KeyCode::Up) =>
+                if editor.is_empty() && chat.pick(picked, key.code == KeyCode::Up) =>
             {
                 *back = 0;
             }
@@ -2712,14 +2783,14 @@ impl App {
                 }
             }
             KeyCode::Enter if !newline(key) => {
-                let picked = editor.is_empty().then(|| chat.take_picked()).flatten();
-                if let Some(text) = picked {
+                let chosen = editor.is_empty().then(|| chat.picked_text(picked));
+                if let Some(text) = chosen.flatten() {
                     *editor = Editor::with(&text);
                 }
                 if editor.text().trim().is_empty() {
                     return;
                 }
-                chat.picked = None;
+                *picked = None;
                 *back = 0;
                 let editing = editor.editing.take();
                 let text = editor.take();
@@ -2803,15 +2874,10 @@ impl App {
             }
             return;
         }
-        chat.picked = None;
         *back = 0;
         let (busy, far) = (chat.busy(), chat.in_app());
         let text = editor.take();
-        if !busy {
-            if let Some(text) = self.send(id, text) {
-                *editor = Editor::with(&text);
-            }
-        } else if far {
+        if !busy || far {
             if let Some(text) = self.send(id, text) {
                 *editor = Editor::with(&text);
             }
@@ -3208,6 +3274,9 @@ impl App {
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
         page.locked = self.lockable;
+        if page.of == Page::Skills {
+            self.store.put_folder_skills(folders::read(&self.homes));
+        }
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
@@ -3344,8 +3413,11 @@ impl App {
                             chooser.step(up, &known, around);
                         }
                     }
-                    Some(Pane::Bot { back, link, .. }) => {
+                    Some(Pane::Bot {
+                        back, link, picked, ..
+                    }) => {
                         *link = None;
+                        *picked = None;
                         *back = if up {
                             *back + 3
                         } else {
@@ -4079,6 +4151,73 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_sort_is_applied_to_the_first_list_after_unlocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("q7.sqlite3");
+        let mut store = Store::open(&db).unwrap();
+        lock::enable(&mut store).unwrap();
+        store.set_setting(filter::DESCENDING, Some("1")).unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&db, Vec::new(), out).unwrap();
+        app.unlock = Unlock::Asking;
+        app.unlocked(Ok(()));
+        let descending = app.panes.values().any(|pane| match pane {
+            Pane::Tasks(list) => list.query.descending,
+            _ => false,
+        });
+        assert!(descending);
+    }
+
+    #[test]
+    fn a_skill_in_a_folder_is_listed_in_the_settings() {
+        let (dir, mut app) = open_app();
+        let skill = dir.path().join(".claude/skills/q7xk2m");
+        std::fs::create_dir_all(&skill).unwrap();
+        let text = "---\nname: q7xk2m\ndescription: 名前はまだ無い。\n---\n吾輩は猫である。";
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+        app.homes = vec![Home::at(dir.path())];
+        app.go(Go::Settings);
+        let at = app.listed.iter().position(|e| e.key == manage::SKILLS);
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let page = app.opened_page(at.unwrap(), enter).unwrap();
+        assert!(page.lines.iter().any(|line| line.name == "q7xk2m"));
+    }
+
+    #[test]
+    fn the_filter_panel_narrows_the_list_and_closes() {
+        let (_dir, mut app) = open_app();
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) => {
+                assert_eq!(list.query.status, Some(malakt_core::Status::ALL[0]));
+                assert!(list.typing == Typing::None);
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_model_list_that_arrives_is_saved_and_the_lookup_ends() {
+        let (_dir, mut app) = open_app();
+        let want = Want {
+            provider: malakt_ai::Provider::parse("acp-codex").unwrap(),
+            shell: None,
+            model: String::new(),
+            picked: false,
+            again: false,
+        };
+        app.lookups.start(&want, Instant::now());
+        let told = serde_json::json!([{"id": "k3v8", "name": null, "api": null, "efforts": [],
+            "tools": null, "vision": null, "context": null}]);
+        app.listed(&want, Ok(serde_json::from_value(told).unwrap()));
+        let saved = app.store.setting(malakt_ai::acp_options::MODELS_SETTING);
+        assert!(saved.unwrap().unwrap().contains("k3v8"));
+        assert!(!app.lookups.busy(&want.key()));
+    }
+
+    #[test]
     fn the_lock_turns_on_only_after_the_passkey_passes() {
         let (_dir, mut app) = open_app();
         settings_at(&mut app, LOCK_ON);
@@ -4107,6 +4246,50 @@ mod tests {
         assert_eq!(app.setting(KEY, None), "••••w2ze");
         press(&mut app, KeyCode::Delete);
         assert_eq!(app.keychain.get(provider).unwrap(), None);
+    }
+
+    fn saved_chat(app: &mut App, id: &str, bot: &str, title: &str) {
+        let item = json!({"k": "user", "t": title});
+        let chat = json!({"id": id, "bot": bot, "items": [item]});
+        chats::save(&mut app.store, id, &chat).unwrap();
+        app.note(Ok(()));
+    }
+
+    fn open_from_history(app: &mut App, title: &str) {
+        ctrl(app, 'o');
+        typed(app, title);
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn a_draft_stays_with_its_bot_when_a_chat_of_another_bot_is_opened() {
+        let (_dir, mut app) = open_app();
+        let first = app.bots[0].id.clone();
+        let second = app.store.create_ai_bot("w5t2n6", "").unwrap().id;
+        saved_chat(&mut app, "q7xk", &first, "h3vz");
+        saved_chat(&mut app, "m8k3", &second, "v9p4");
+        app.go(Go::Chat("c4".into()));
+        app.chats.insert("c4".into(), Chat::new("c4", &first));
+        typed(&mut app, "k3v8x1");
+        for (title, chat, draft) in [("v9p4", "m8k3", ""), ("h3vz", "q7xk", "k3v8x1")] {
+            open_from_history(&mut app, title);
+            assert_eq!(bot_chat(&app), chat);
+            assert_eq!(bot_text(&app), draft);
+        }
+    }
+
+    #[test]
+    fn a_follow_up_taken_after_the_answer_ended_is_followed_again() {
+        let (_dir, mut app) = open_app();
+        let mut chat = Chat::new("c4", &app.bots[0].id);
+        chat.say_in_app("q7xk");
+        chat.told_by_app(&json!({"running": false, "steps": [], "text": "w5t2"}));
+        app.chats.insert("c4".into(), chat);
+        app.added.insert(7, ("c4".into(), "m8k3".into()));
+        app.told(&json!({"id": 7, "ok": null}));
+        assert!(app.chats["c4"].in_app() && app.chats["c4"].busy());
+        let last = app.chats["c4"].items().last().unwrap();
+        assert_eq!(last["t"], "m8k3");
     }
 
     #[test]
@@ -4870,6 +5053,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,

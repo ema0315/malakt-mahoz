@@ -19,7 +19,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::{
     App, Cursor, Entry, Go, Of, Pane, Picking, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
 };
-use crate::bot::{Chat, State};
+use crate::bot::{Chat, Picked, State};
 use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
@@ -296,7 +296,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             None,
         ));
     };
-    let unread = notices::unread(&app.notices);
+    let unread = app.unread;
     rows.push((say!("ホーム").into(), String::new(), Some(Go::Home)));
     rows.push((
         say!("通知").into(),
@@ -591,6 +591,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             editor,
             back,
             link,
+            picked,
             chooser,
             history,
             react,
@@ -608,7 +609,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                     padded,
                     chat,
                     (editor, chooser),
-                    (*back, *link),
+                    (*back, *link, picked),
                     on,
                 );
                 spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
@@ -897,12 +898,13 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
         .border_style(ink(MUTED));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    for (y, field) in Field::ALL.iter().enumerate() {
+    let skip = (at + 1).saturating_sub(usize::from(inner.height));
+    for (y, (ix, field)) in Field::ALL.iter().enumerate().skip(skip).enumerate() {
         let line = row(inner, y as u16);
         if line.height == 0 {
             break;
         }
-        if y == at {
+        if ix == at {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
         }
         let value = field.value(&list.query, &app.people);
@@ -1433,6 +1435,7 @@ struct Row {
     line: Line<'static>,
     links: Vec<(u16, u16, usize)>,
     choice: Option<String>,
+    selected: bool,
     acts: Vec<(u16, u16, Pressed)>,
 }
 
@@ -1442,6 +1445,7 @@ impl From<Line<'static>> for Row {
             line,
             links: Vec::new(),
             choice: None,
+            selected: false,
             acts: Vec::new(),
         }
     }
@@ -1481,12 +1485,26 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
                 line: Line::from(spans),
                 links: places,
                 choice: None,
+                selected: false,
                 acts: Vec::new(),
             });
         }
         at += 1;
     }
     (rows, links)
+}
+
+fn marked(item: &Value, width: usize) -> Vec<Line<'static>> {
+    let marks = reactions(item);
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let rows = wrap(&marks, width).into_iter();
+    let rows = rows.map(|text| Line::styled(text, ink(MUTED)));
+    match item["k"].as_str() {
+        Some("user") => rows.map(|line| line.alignment(Alignment::Right)).collect(),
+        _ => rows.collect(),
+    }
 }
 
 fn reactions(item: &Value) -> String {
@@ -1682,7 +1700,7 @@ fn talk(
     area: Rect,
     chat: &Chat,
     (editor, chooser): (&Editor, Option<&Chooser>),
-    (back, chosen): (usize, Option<usize>),
+    (back, chosen, picked): (usize, Option<usize>, &Picked),
     on: bool,
 ) -> (
     Places<String>,
@@ -1737,28 +1755,22 @@ fn talk(
             links.extend(found);
         } else if let Some((_, options)) = open.as_ref().filter(|(of, _)| *of == at) {
             for (ix, one) in options.iter().enumerate() {
-                let style = match chat.picked == Some(ix) {
+                let selected = chat.picked_at(picked) == Some(ix);
+                let style = match selected {
                     true => Style::new().bg(CHOSEN).fg(INK),
                     false => ink(BLUE),
                 };
                 for text in wrap(one, width.saturating_sub(2)) {
                     let mut row = Row::from(Line::styled(format!(" {text} "), style));
                     row.choice = Some((*one).to_owned());
+                    row.selected = selected;
                     lines.push(row);
                 }
             }
         } else {
             lines.extend(said(item, width).into_iter().map(Row::from));
         }
-        let marks = reactions(item);
-        if !marks.is_empty() {
-            let line = Line::styled(marks, ink(MUTED));
-            let line = match kind {
-                "user" => line.alignment(Alignment::Right),
-                _ => line,
-            };
-            lines.push(line.into());
-        }
+        lines.extend(marked(item, width).into_iter().map(Row::from));
         let editing = editor.editing.as_ref();
         let editing = editing.filter(|(id, _)| id == chat.id());
         if editing.is_some_and(|&(_, of)| chat.row_of(of) == at) {
@@ -1822,7 +1834,7 @@ fn talk(
         }
     }
     let room = body.height.saturating_sub(1) as usize;
-    let has = |row: &Row| row.links.iter().any(|l| Some(l.2) == chosen);
+    let has = |row: &Row| row.selected || row.links.iter().any(|l| Some(l.2) == chosen);
     let back = match lines.iter().position(has) {
         Some(at) => (lines.len() - at).saturating_sub(room.max(1)),
         None => back,
@@ -1973,9 +1985,12 @@ fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect,
             Some(editor) => {
                 let (typed, (x, y)) = editor.rows(usize::MAX);
                 let last = typed.get(y).cloned().unwrap_or_default();
-                put(frame, right, Line::styled(last, ink(GOLD)));
+                let skipped = x.saturating_sub(usize::from(right.width).saturating_sub(1));
+                let line = Line::styled(last, ink(GOLD));
+                frame.render_widget(Paragraph::new(line).scroll((0, skipped as u16)), right);
                 if on {
-                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                    let x = (x - skipped) as u16;
+                    frame.set_cursor_position(Position::new(right.x + x, right.y));
                 }
             }
             None => {
@@ -2366,6 +2381,16 @@ mod tests {
     }
 
     #[test]
+    fn many_reactions_are_wrapped_to_the_pane() {
+        let item = serde_json::json!({"k": "user", "t": "k3", "r": [
+            {"e": "👍"}, {"e": "🎉"}, {"e": "👀"}, {"e": "🚀"},
+        ]});
+        let rows = marked(&item, 6);
+        assert!(rows.len() > 1);
+        assert!(rows.iter().all(|row| row.width() <= 6));
+    }
+
+    #[test]
     fn reactions_of_both_sides_are_written_together() {
         let item = serde_json::json!({"k": "assistant", "t": "k3", "r": [
             {"e": "👍"}, {"e": "🎉", "bot": true},
@@ -2425,6 +2450,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,
@@ -2514,6 +2540,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,
@@ -2636,6 +2663,7 @@ mod tests {
         let task = store.create_task(None, &draft).unwrap();
         let related = Related {
             parent: Some("h3nd8w".into()),
+            repeat: None,
             subtasks: vec![(Status::Completed, "t4hz9w".into())],
             attached: vec!["m2kx9p".into()],
         };
@@ -2683,6 +2711,43 @@ mod tests {
     }
 
     #[test]
+    fn a_low_filter_panel_scrolls_to_the_chosen_field() {
+        let (_dir, app) = open_app();
+        let list = TaskList::of(crate::app::Place::All);
+        let backend = ratatui::backend::TestBackend::new(40, 4);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        let at = Field::ALL.len() - 1;
+        screen
+            .draw(|frame| filters_of(&app, frame, frame.area(), &list, at))
+            .unwrap();
+        let cells = screen.backend().buffer().content();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        assert!(text.replace(' ', "").contains("絞り込みを解除"));
+    }
+
+    #[test]
+    fn a_long_text_typed_in_a_settings_page_stays_in_sight() {
+        let mut page = Manage::new(crate::manage::Page::Skills);
+        page.lines = vec![crate::manage::Line {
+            name: "q7".to_owned(),
+            value: String::new(),
+            press: crate::manage::Press::Nothing,
+        }];
+        let text = format!("{}k3v8", "m".repeat(60));
+        page.editor = Some(crate::editor::Editor::with(&text));
+        let backend = ratatui::backend::TestBackend::new(30, 3);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen
+            .draw(|frame| {
+                managed(frame, frame.area(), &page, true);
+            })
+            .unwrap();
+        let cells = screen.backend().buffer().content();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("k3v8"));
+    }
+
+    #[test]
     fn the_thinking_mark_turns_with_the_time() {
         let (_dir, mut app) = open_app();
         let mut chat = Chat::new("c4", &app.bots[0].id);
@@ -2713,6 +2778,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,
