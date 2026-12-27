@@ -393,6 +393,7 @@ fun Mobile.bulkLabels(ids: List<String>) = layers.dialog(tr("ラベルをまと�
         act("bulk", "ids" to ids, "to" to json("labels" to json("add" to add, "text" to text)))
         Unit
     }
+    layer.Holds(text.isNotEmpty())
     Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
         Chip(tr("追加"), add) { add = true }
         Chip(tr("外す"), !add) { add = false }
@@ -448,6 +449,12 @@ fun Mobile.spaceSettings(id: String) {
         var body by remember { mutableStateOf(start.text("description")) }
         var folder by remember { mutableStateOf(start.text("folder")) }
         val toggle = { list: MutableList<String>, item: String -> if (item in list) list.remove(item) else list.add(item) }
+        fun on(rows: String) = start.rows(rows).filter { it.optBoolean("on") }.map { it.text("id") }.toSet()
+        layer.Holds(
+            date != start.text("date") || people.toSet() != on("people") || links.toSet() != on("links") || kind != due.text("kind") ||
+                days != due.text("days") || fixed != due.text("date") || time != due.text("time") || priority != start.text("priority") ||
+                labels != start.text("labels") || body != start.text("description") || folder != start.text("folder"),
+        )
         Column(Modifier.weight(1f, false).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)), Arrangement.spacedBy(s(3))) {
             Part(tr("基準日")) { DateField(date, "space-date") { m.pickDate(it, date, JSONObject()) { next -> date = next } } }
             Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))

@@ -255,6 +255,7 @@ URL から追加	Add from URL
 2段組	Two columns
 1段	One column
 並び	Columns
-settings_layout は columns / stacked のどれかです: {code}	settings_layout must be columns or stacked: {code}
 設定の並べ方を保存できませんでした	Couldn't save the settings layout
 段組	Columns
+settings_layout は columns / stacked / fold のどれかです: {code}	settings_layout must be columns, stacked or fold: {code}
+詳細を畳む	Fold details

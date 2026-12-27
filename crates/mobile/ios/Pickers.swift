@@ -688,6 +688,7 @@ private struct BulkLabels: View {
                 Btn(tr("変更する"), fill: .primary, enabled: !blank, run: save)
             }
         }
+        .holds(layer, !text.isEmpty)
     }
 
     private func save() {
@@ -819,6 +820,16 @@ private struct SpaceForm: View {
             Scroll { form.padding(.horizontal, s(4)) }
             foot.padding(.horizontal, s(4))
         }
+        .holds(layer, typed)
+    }
+
+    private var typed: Bool {
+        let due = shown.obj("due")
+        func on(_ rows: String) -> Set<String> { Set(shown.rows(rows).filter { $0.flag("on") }.map(\.selfID)) }
+        let picked = date != shown.text("date") || Set(people) != on("people") || Set(links) != on("links") || priority != shown.text("priority")
+        let dated = kind != due.text("kind") || days != due.text("days") || fixed != due.text("date") || time != due.text("time")
+        let written = labels != shown.text("labels") || text != shown.text("description") || folder != shown.text("folder")
+        return picked || dated || written
     }
 
     private var form: some View {

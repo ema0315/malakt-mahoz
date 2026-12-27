@@ -481,6 +481,10 @@ impl AiSettings {
         self.save_local_url(cx);
     }
 
+    pub(crate) fn has_typed_key(&self, cx: &App) -> bool {
+        !self.key_input.read(cx).value().is_empty()
+    }
+
     pub(crate) fn window(&self) -> AnyWindowHandle {
         self.window
     }

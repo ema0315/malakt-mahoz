@@ -186,6 +186,7 @@ pub enum AddDialog {
     Close,
     Imported(SharedString),
     AskRemove,
+    Refused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,6 +333,23 @@ impl CalDavSettings {
         self.step.is_some()
     }
 
+    pub fn has_typed(&self, cx: &App) -> bool {
+        self.step.is_some()
+            && (self.pending.is_some()
+                || self.connecting
+                || self.file.is_some()
+                || self.import_to.is_some()
+                || [
+                    &self.url,
+                    &self.user,
+                    &self.password,
+                    &self.name,
+                    &self.list,
+                ]
+                .into_iter()
+                .any(|input| !input.read(cx).value().is_empty()))
+    }
+
     pub fn add_title(&self) -> &'static str {
         match self.step.unwrap_or(self.shown) {
             Step::Form(p) | Step::Calendars(p) => p.name(),
@@ -403,6 +421,14 @@ impl CalDavSettings {
     fn close_adding(&mut self, cx: &mut Context<Self>) {
         self.end_adding(cx);
         cx.emit(AddDialog::Close);
+    }
+
+    fn escape_adding(&mut self, cx: &mut Context<Self>) {
+        if self.has_typed(cx) {
+            cx.emit(AddDialog::Refused);
+        } else {
+            self.close_adding(cx);
+        }
     }
 
     fn choose(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
@@ -1409,7 +1435,7 @@ impl CalDavSettings {
         ));
         col()
             .key_context("CalDavForm")
-            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.close_adding(cx)))
+            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.escape_adding(cx)))
             .child(fields)
             .child(
                 row()
@@ -1539,7 +1565,7 @@ impl CalDavSettings {
         let slack = provider == Provider::Slack;
         col()
             .key_context("CalDavForm")
-            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.close_adding(cx)))
+            .on_action(cx.listener(|this, _: &crate::CancelKeyEdit, _, cx| this.escape_adding(cx)))
             .child(
                 col()
                     .gap_2()

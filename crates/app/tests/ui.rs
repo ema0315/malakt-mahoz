@@ -3417,6 +3417,28 @@ fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppCont
     assert_eq!(tile(cx), columns);
 }
 
+#[gpui_kit::test]
+fn settings_details_stay_folded_until_opened(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(malakt_core::prefs::Arrange::Fold, cx)
+        })
+    });
+    click(cx, window, "open-settings");
+    click(cx, window, section_nav(Section::Look));
+    let more = ("settings-more", Section::Look.index());
+    ui(cx, window, |window, _| {
+        assert!(window.find(more).visible());
+    });
+    click(cx, window, more);
+    cx.update(|cx| assert!(view.read(cx).unfolded.contains(&Section::Look)));
+    click(cx, window, more);
+    cx.update(|cx| assert!(view.read(cx).unfolded.is_empty()));
+}
+
 fn let_dialogs_settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..12 {
         cx.executor()
@@ -8427,10 +8449,13 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     .unwrap();
     let outside = spot(cx, "dialog", false);
     press(cx, outside, outside);
-    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
-    ask(cx);
+    cx.update(|cx| {
+        assert!(matches!(view.read(cx).modal, Modal::Status(..)));
+        assert!(view.read(cx).dialog_refused.is_some());
+    });
     assert_eq!(comment(cx), "間というも");
     click(cx, window, "modal-cancel");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     ask(cx);
     assert_eq!(comment(cx), "");
 }
@@ -24422,52 +24447,71 @@ every_task_place!(
     undo_after_clearing_the_parent_brings_it_back_here
 );
 
-fn keeps_what_was_typed_for_each_task_in_the_status_dialog_here(
+fn keeps_the_status_dialog_open_while_a_comment_is_typed_here(
     cx: &mut TestAppContext,
     spot: TaskSpot,
 ) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
     let (window, view) = (here.window, here.view.clone());
-    let ids = write_in(cx, &view, |s| {
-        Ok([
-            s.add_task_in(None, "じめじめした所")?.id,
-            s.add_task_in(None, "書生という人間")?.id,
-        ])
-    })
-    .unwrap();
-    let ask = |cx: &mut TestAppContext, id: &str| {
-        ui(cx, window, |window, cx| {
-            view.update(cx, |v, cx| v.ask_status(id, window, cx))
-        });
-        cx.update(|cx| {
-            let input = &view.read(cx).inputs.status_comment;
-            input.read(cx).value().to_string()
-        })
-    };
-    let write_and_leave = |cx: &mut TestAppContext, text: &str| {
+    let id = write_in(cx, &view, |s| Ok(s.add_task_in(None, "じめじめした所")?.id)).unwrap();
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.ask_status(&id, window, cx))
+    });
+    let write = |cx: &mut TestAppContext, text: &'static str| {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
                 v.inputs
                     .status_comment
-                    .update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+                    .update(cx, |s, cx| s.set_value(text, window, cx));
                 v.dismiss_outside(window, cx);
+                v.dismiss_in(window, cx);
             })
         });
-        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     };
-    assert_eq!(ask(cx, &ids[0]), "");
-    write_and_leave(cx, "一番獰悪な種族");
-    assert_eq!(ask(cx, &ids[1]), "");
-    write_and_leave(cx, "何でも薄暗い");
-    assert_eq!(ask(cx, &ids[0]), "一番獰悪な種族");
-    write_and_leave(cx, "一番獰悪な種族");
-    assert_eq!(ask(cx, &ids[1]), "何でも薄暗い");
+    write(cx, "一番獰悪な種族");
+    cx.update(|cx| assert!(matches!(view.read(cx).modal, Modal::Status(..))));
+    write(cx, "");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 every_task_place!(
-    every_task_place_keeps_what_was_typed_for_each_task_in_the_status_dialog,
-    keeps_what_was_typed_for_each_task_in_the_status_dialog_here
+    every_task_place_keeps_the_status_dialog_open_while_a_comment_is_typed,
+    keeps_the_status_dialog_open_while_a_comment_is_typed_here
 );
+
+#[gpui_kit::test]
+fn a_dialog_with_changed_fields_stays_open_outside(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let id = write_in(cx, &view, |s| {
+        Ok(s.create_workspace(None, "書生という人間")?.id)
+    })
+    .unwrap();
+    let outside = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.dismiss_outside(window, cx))
+        });
+    };
+    let open_settings = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_workspace_settings(&id, window, cx))
+        });
+    };
+    open_settings(cx);
+    outside(cx);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+
+    open_settings(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .def_categories
+                .update(cx, |s, cx| s.set_value("吾輩", window, cx))
+        })
+    });
+    outside(cx);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(id.clone())));
+}
 
 #[gpui_kit::test]
 fn a_person_deleted_elsewhere_leaves_the_assignee_filter(cx: &mut TestAppContext) {
