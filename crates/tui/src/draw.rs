@@ -29,6 +29,7 @@ use crate::notices;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
+use malakt_ai::talk::WaitingAct;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
 const CARD: Color = Color::Rgb(0x1b, 0x1a, 0x1d);
@@ -597,11 +598,10 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 );
                 spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
-                spots.extend(
-                    choices
-                        .into_iter()
-                        .map(|(r, text)| (r, Spot::Say(id, text))),
-                );
+                spots.extend(choices.into_iter().map(|(r, pressed)| match pressed {
+                    Pressed::Say(text) => (r, Spot::Say(id, text)),
+                    Pressed::Waiting(said, act) => (r, Spot::Waiting(id, said, act)),
+                }));
             }
         }
         Some(Pane::Shell(shell)) => {
@@ -1128,10 +1128,42 @@ fn detail(
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+#[derive(Debug, PartialEq)]
+enum Pressed {
+    Say(String),
+    Waiting(u64, WaitingAct),
+}
+
+fn queued(width: usize, said: u64) -> Row {
+    let state = say!("送信待ち");
+    let acts = [
+        (say!("止めて送信"), WaitingAct::Now),
+        (say!("取り消す"; "queue"), WaitingAct::Cancel),
+    ];
+    let taken: usize = acts.iter().map(|(name, _)| name.width() + 4).sum();
+    let mut x = width.saturating_sub(state.width() + taken);
+    let mut spans = vec![Span::raw(" ".repeat(x)), Span::styled(state, ink(MUTED))];
+    x += state.width();
+    let mut pressed = Vec::new();
+    for (name, act) in acts {
+        let label = format!(" {name} ");
+        spans.push(Span::raw("  "));
+        x += 2;
+        let wide = wide(&label);
+        pressed.push((x as u16, wide, Pressed::Waiting(said, act)));
+        x += usize::from(wide);
+        spans.push(Span::styled(label, Style::new().bg(RAISED).fg(INK)));
+    }
+    let mut row = Row::from(Line::from(spans));
+    row.acts = pressed;
+    row
+}
+
 struct Row {
     line: Line<'static>,
     links: Vec<(u16, u16, usize)>,
     choice: Option<String>,
+    acts: Vec<(u16, u16, Pressed)>,
 }
 
 impl From<Line<'static>> for Row {
@@ -1140,6 +1172,7 @@ impl From<Line<'static>> for Row {
             line,
             links: Vec::new(),
             choice: None,
+            acts: Vec::new(),
         }
     }
 }
@@ -1178,6 +1211,7 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
                 line: Line::from(spans),
                 links: places,
                 choice: None,
+                acts: Vec::new(),
             });
         }
         at += 1;
@@ -1380,7 +1414,12 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Places<String>, Places<String>, Places<usize>, Places<usize>) {
+) -> (
+    Places<String>,
+    Places<Pressed>,
+    Places<usize>,
+    Places<usize>,
+) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
         None => {
@@ -1450,9 +1489,8 @@ fn talk(
             };
             lines.push(line.into());
         }
-        if chat.queued.contains(&at) {
-            let line = Line::styled(say!("送信待ち"), ink(MUTED));
-            lines.push(line.alignment(Alignment::Right).into());
+        if let Some(&(_, waiting)) = chat.queued.iter().find(|(row, _)| *row == at) {
+            lines.push(queued(width, waiting));
         }
         before = kind;
     }
@@ -1520,7 +1558,11 @@ fn talk(
     for (y, line) in (0u16..).zip(lines.drain(end.saturating_sub(room)..end)) {
         if let Some(choice) = line.choice {
             let spot = Rect::new(body.x, body.y + y, body.width, 1);
-            choices.push((spot.intersection(body), choice));
+            choices.push((spot.intersection(body), Pressed::Say(choice)));
+        }
+        for (x, width, pressed) in line.acts {
+            let spot = Rect::new(body.x + x, body.y + y, width, 1);
+            choices.push((spot.intersection(body), pressed));
         }
         for (x, width, ix) in line.links {
             if let Some(link) = links.get(ix) {
@@ -1811,6 +1853,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
                         keys.insert(0, ("Esc", say!("停止")));
                     }
+                    if chat.is_some_and(|chat| !chat.queued.is_empty()) {
+                        keys.insert(0, ("Ctrl+X", say!("取り消す"; "queue")));
+                        keys.insert(0, ("Ctrl+S", say!("止めて送信")));
+                    }
                     if chat.is_some_and(|chat| chat.choices().is_some()) {
                         keys.insert(0, ("↑↓", say!("選ぶ")));
                     }
@@ -1912,6 +1958,43 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_message_can_be_pressed_where_its_buttons_are_written() {
+        let row = queued(60, 7);
+        let text: String = row.line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text.width(), 60);
+        let pressed: Vec<_> = row
+            .acts
+            .iter()
+            .map(|(x, wide, act)| {
+                let before: String = text
+                    .chars()
+                    .scan(0, |at, c| {
+                        let start = *at;
+                        *at += c.width().unwrap_or(0);
+                        Some((start, c))
+                    })
+                    .filter(|(at, _)| (usize::from(*x)..usize::from(x + wide)).contains(at))
+                    .map(|(_, c)| c)
+                    .collect();
+                (before, act)
+            })
+            .collect();
+        assert_eq!(
+            pressed,
+            [
+                (
+                    " 止めて送信 ".to_owned(),
+                    &Pressed::Waiting(7, WaitingAct::Now)
+                ),
+                (
+                    " 取り消す ".to_owned(),
+                    &Pressed::Waiting(7, WaitingAct::Cancel)
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn reactions_of_both_sides_are_written_together() {
