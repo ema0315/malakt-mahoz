@@ -154,6 +154,13 @@ impl Entry {
     }
 }
 
+#[derive(Default)]
+pub struct Related {
+    pub parent: Option<String>,
+    pub subtasks: Vec<(Status, String)>,
+    pub attached: Vec<String>,
+}
+
 pub struct TaskList {
     pub place: Place,
     pub rows: Vec<Entry>,
@@ -166,6 +173,7 @@ pub struct TaskList {
     pub typing: Typing,
     pub editor: Editor,
     pub open: Option<(Task, Vec<Comment>)>,
+    pub related: Related,
 }
 
 pub enum Pane {
@@ -250,6 +258,7 @@ pub struct App {
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
+    pub main_bot: Option<String>,
     pub album: Album,
     pub grain: Option<Grain>,
     pub listed: Vec<Setting>,
@@ -311,6 +320,7 @@ impl App {
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
+            main_bot: None,
             album: Album::default(),
             grain: None,
             tall: 2.,
@@ -379,6 +389,7 @@ impl App {
         self.workspaces = self.store.workspaces()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
+        self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
@@ -1924,6 +1935,7 @@ impl TaskList {
             typing: Typing::None,
             editor: Editor::default(),
             open: None,
+            related: Related::default(),
         }
     }
 
@@ -2061,6 +2073,14 @@ impl TaskList {
                 found => {
                     *task = found?;
                     *comments = store.comments(&task.id)?;
+                    let parent = task.parent_id.as_deref();
+                    let subtasks = store.subtasks(&task.id)?.into_iter();
+                    let attached = store.attachments(&task.id)?.into_iter();
+                    self.related = Related {
+                        parent: parent.and_then(|id| store.task(id).ok()).map(|t| t.title),
+                        subtasks: subtasks.map(|t| (t.status, t.title)).collect(),
+                        attached: attached.map(|file| file.name).collect(),
+                    };
                 }
             }
         }
