@@ -9,8 +9,10 @@ pub use crate::context::{known_window, meter_text, short_count, tokens_of, Conte
 use crate::files::{FilePart, Kind};
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 
+mod table;
 mod terminal;
 mod topic;
+mod used;
 
 pub use topic::MARK as TOPIC_MARK;
 
@@ -37,7 +39,7 @@ const SINGLE_TOPICS: usize = 10;
 
 const ROOM_PERCENT: u64 = 80;
 
-const AIM_TOKENS: u64 = 50_000;
+const AIM_TOKENS: u64 = 30_000;
 
 const AIM_STEP: u64 = 8_192;
 
@@ -90,7 +92,8 @@ pub fn room(window: u64, fixed: u64) -> u64 {
 }
 
 pub fn aimed_room(window: u64, fixed: u64, turns: &[Turn]) -> u64 {
-    let current = turns_tokens(&turns[squeeze_point(turns)..]);
+    let turns = used::without_old_results(turns);
+    let current = turns_tokens(&turns[squeeze_point(&turns)..]);
     let needed = (current + current / 8).next_multiple_of(AIM_STEP);
     AIM_TOKENS
         .saturating_sub(fixed)
@@ -506,7 +509,12 @@ pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
 }
 
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
-    let mut sent = shortened(turns, room, squeezed)?;
+    let packed = table::packed_results(turns);
+    let old = used::without_old_results(&packed);
+    let mut sent = match shortened(&old, room, squeezed) {
+        Some(sent) => sent,
+        None => old.to_vec(),
+    };
     let told = workspace_skills_told(turns);
     if let Some(told) = told.filter(|told| workspace_skills_told(&sent) != Some(told)) {
         let first = sent.iter_mut().find_map(|turn| match turn {
@@ -518,7 +526,8 @@ pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>>
             None => sent.insert(0, Turn::User(told.to_owned())),
         }
     }
-    Some(sent)
+    used::without_repeated_notes(&mut sent);
+    (sent != turns).then_some(sent)
 }
 
 fn shortened(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
@@ -911,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_chat_on_a_large_model_is_sent_within_about_fifty_thousand_tokens() {
+    fn a_long_chat_on_a_large_model_is_sent_within_about_thirty_thousand_tokens() {
         let turns = talk(400);
         let fixed = 12_000;
         let room = aimed_room(1_000_000, fixed, &turns);
@@ -924,25 +933,11 @@ mod tests {
     fn the_request_being_answered_is_sent_whole_even_past_the_aim() {
         let mut turns = talk(40);
         let asked = turns.len();
-        turns.push(Turn::User("k3vn8rtc".into()));
-        for n in 0..30 {
-            let id = format!("d{n}");
-            turns.push(Turn::Assistant {
-                text: String::new(),
-                calls: vec![call(&id, "get_artifact", json!({"id": "y9fz3wqd"}))],
-                raw: None,
-            });
-            turns.push(Turn::Tool {
-                id,
-                name: "get_artifact".into(),
-                output: long(250),
-                is_error: false,
-            });
-        }
+        turns.push(Turn::User(long(8_000)));
         let room = aimed_room(1_000_000, 12_000, &turns);
         assert!(room > turns_tokens(&turns[asked..]));
         let sent = fit(&turns, room).unwrap();
-        assert!(sent.ends_with(&turns[asked + 1..]));
+        assert!(sent.ends_with(&turns[asked..]));
     }
 
     #[test]

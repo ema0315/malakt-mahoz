@@ -9,7 +9,7 @@ use malakt_ai::compact::POOL_TOOL;
 use malakt_ai::files::Shelf;
 use malakt_ai::shell::Shell;
 use malakt_ai::talk::{
-    ChatStream, Coordinator, Decision, Host, Message, Rooms, Service, Setup, Start, Tools,
+    ChatStream, Coordinator, Decision, Host, Message, Rooms, SentAs, Service, Setup, Start, Tools,
     WaitState, WaitingAct, COMPACT,
 };
 use malakt_ai::usage::{self, Tokens};
@@ -780,12 +780,13 @@ impl Minds {
         Ok(())
     }
 
-    pub fn say_now(&self, id: &str, text: &str) -> Result<(), String> {
+    pub fn say_now(&self, id: &str, text: &str) -> Result<bool, String> {
         let message = Message {
             text: text.to_owned(),
             ..Message::default()
         };
-        self.rooms.steer(id, message, true).map(drop)
+        let sent = self.rooms.steer(id, message, true)?;
+        Ok(sent.state != SentAs::Idle)
     }
 
     pub fn waiting(&self, id: &str, said: u64, act: WaitingAct) -> Result<(), String> {

@@ -157,6 +157,7 @@ Ctrl か Alt と文字キーの組み合わせにしてください	Use Ctrl or 
 アプリに接続できず、モデルを変更できませんでした	Couldn't connect to the app, so the model was not changed
 モデルを変更	Change model
 モデルを変更できませんでした。{error}	Couldn't change the model. {error}
+返事の途中はリアクションを付けられません	Can't add a reaction while the bot is replying
 送る内容を入力してください	Enter what to send
 許可が必要な操作は実行しません: {question}	Actions that need permission aren't run: {question}
 アプリに接続できませんでした	Couldn't connect to the app
@@ -172,3 +173,4 @@ Ctrl か Alt と文字キーの組み合わせにしてください	Use Ctrl or 
 無効にする	Disable
 アプリで行います	Do this in the app
 同じ名前のファイルがあります	A file with the same name already exists
+もう一度押すと取り消し	Press again to remove the device

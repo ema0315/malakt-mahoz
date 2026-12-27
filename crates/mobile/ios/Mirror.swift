@@ -32,7 +32,7 @@ extension Mobile {
         layers.confirm(tr("この端末から外す"), tr("「{name}」をこの端末から外します。PC のデータは残ります。", ["name": profiles[key] ?? ""]), tr("外す")) { [self] in
             run { [self] in
                 if key == profile { try await goHome() }
-                await Cookies.store(key).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+                if #available(iOS 17.0, *) { await Cookies.store(key).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) }
                 _ = try await send(distant("forget"), key)
                 forgetProfile(key)
             }
