@@ -7,6 +7,10 @@ use super::{digest_of, elide, join_users, tokens_of, topics, turns_tokens};
 use crate::tools::NOTE_HEAD;
 use crate::wire::{strip_thinking, Turn};
 
+pub const MARK: &str = "⟦別の話⟧";
+
+const GOING_ON: [&str; 7] = ["続き", "さっき", "先ほど", "それ", "そこ", "もう一", "同じ"];
+
 const WORTH_DROPPING: u64 = 4_000;
 
 const RECALL_TOKENS: u64 = 8_000;
@@ -157,10 +161,25 @@ fn continues(words: &str) -> bool {
 struct Segment {
     range: Range<usize>,
     terms: HashSet<String>,
+    marked: bool,
 }
 
 fn shared(a: &HashSet<String>, b: &HashSet<String>) -> usize {
     a.intersection(b).count()
+}
+
+fn next_request(turns: &[Turn], ix: usize) -> Option<usize> {
+    (ix + 1..turns.len()).find(|&at| request(&turns[at]).is_some())
+}
+
+fn marked_apart(turns: &[Turn], ix: usize, words: &str) -> bool {
+    let Some(next) = next_request(turns, ix) else {
+        return false;
+    };
+    !GOING_ON.iter().any(|w| words.contains(w))
+        && turns[ix..next].iter().any(
+            |t| matches!(t, Turn::Assistant { text, .. } if text.trim_start().starts_with(MARK)),
+        )
 }
 
 fn segments(turns: &[Turn]) -> Vec<Segment> {
@@ -168,6 +187,7 @@ fn segments(turns: &[Turn]) -> Vec<Segment> {
     let mut current = Segment {
         range: 0..0,
         terms: HashSet::new(),
+        marked: false,
     };
     let mut last_note: Option<&str> = None;
     for (ix, turn) in turns.iter().enumerate() {
@@ -179,7 +199,9 @@ fn segments(turns: &[Turn]) -> Vec<Segment> {
                     let old = shared(&said, &s.terms);
                     old >= 2 || (old >= 1 && RECALLING.iter().any(|w| words.contains(w)))
                 });
-                let starts = CHANGING.iter().any(|w| words.contains(w))
+                let marked = marked_apart(turns, ix, words);
+                let starts = marked
+                    || CHANGING.iter().any(|w| words.contains(w))
                     || (here == 0 && back)
                     || (here == 0 && said.len() >= 2 && !continues(words) && moved(before, note));
                 if starts {
@@ -193,6 +215,7 @@ fn segments(turns: &[Turn]) -> Vec<Segment> {
                         Segment {
                             range: start..start,
                             terms: HashSet::new(),
+                            marked,
                         },
                     ));
                 }
@@ -262,7 +285,12 @@ pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64, skills: u64) -> O
     let mut out = vec![Turn::User(head)];
     out.extend(kept);
     strip_thinking(&mut out);
-    out.extend(turns[start..].iter().cloned());
+    let mut tail = turns[start..].to_vec();
+    if current.marked {
+        let end = next_request(turns, start + 1).unwrap_or(turns.len()) - start;
+        strip_thinking(&mut tail[..end]);
+    }
+    out.extend(tail);
     Some(join_users(out))
 }
 
@@ -351,6 +379,28 @@ mod tests {
             let mut turns = talk("q7xk2mvp zr4n8wdc", "09:00");
             turns.push(asked(words, time));
             assert_eq!(!holds(&sent(&turns), "q7xk2mvp"), drops, "{words} {time}");
+        }
+    }
+
+    #[test]
+    fn a_request_the_bot_marked_as_apart_drops_what_came_before_from_the_next_one() {
+        for (words, mark, drops) in [
+            ("w8cn3rya d2mk7tqe", MARK, true),
+            ("w8cn3rya d2mk7tqe", "⟦別の話", false),
+            ("w8cn3rya d2mk7tqe", "", false),
+            ("それを w8cn3rya にして", MARK, false),
+        ] {
+            let mut turns = talk("q7xk2mvp zr4n8wdc", "09:00");
+            turns.push(asked(words, "09:01"));
+            turns.push(answered(&format!("{mark}h5tq9bsm")));
+            assert_eq!(
+                sent(&turns),
+                turns,
+                "the marked request itself keeps everything"
+            );
+            turns.push(asked("w8cn3rya", "09:02"));
+            let dropped = !holds(&sent(&turns), "q7xk2mvp");
+            assert_eq!(dropped, drops, "{words} {mark}");
         }
     }
 

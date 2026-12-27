@@ -13,6 +13,8 @@ mod terminal;
 mod topic;
 mod used;
 
+pub use topic::MARK as TOPIC_MARK;
+
 pub use terminal::clip_terminal_output;
 
 pub const FALLBACK_WINDOW: u64 = 200_000;

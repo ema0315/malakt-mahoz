@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::github;
 use malakt_ai::keys::{self, KeyStore};
 use malakt_ai::talk::{Decision, WaitingAct};
 use malakt_core::act::{self, Act, Done};
@@ -69,6 +70,7 @@ pub enum Msg {
     Errand(Told),
     Keyed(Vec<malakt_ai::Provider>),
     Found(Found),
+    Github(Option<String>),
     Listed(Want, Listed),
     Desk(Value),
     DeskGone,
@@ -468,6 +470,7 @@ pub struct App {
     keychain: Arc<dyn KeyStore>,
     profiles: Option<Vec<Profile>>,
     removing_service: bool,
+    github: Option<Option<String>>,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -550,6 +553,7 @@ impl App {
             keychain: Arc::new(keys::Keychain),
             profiles: None,
             removing_service: false,
+            github: None,
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -1874,7 +1878,7 @@ impl App {
             Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list)
                 if list.typing == Typing::None
-                    && matches!(key.code, KeyCode::Char('w' | '<' | '>' | 'z')) =>
+                    && matches!(key.code, KeyCode::Char('W' | '<' | '>' | 'z')) =>
             {
                 next = self.key_workspace(&list.place, key)
             }
@@ -2028,8 +2032,8 @@ impl App {
                     list.typing = Typing::Edit(id);
                 }
             }
-            KeyCode::Char('R') => {
-                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+            KeyCode::Char('R') if list.chosen_comment().is_some_and(|comment| comment.review) => {
+                if let Some(comment) = list.chosen_comment() {
                     let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
                     let task = comment.task_id.clone();
                     list.editor.take();
@@ -2053,6 +2057,15 @@ impl App {
                     let act = Act::PinComment {
                         id: comment.id.clone(),
                         on: !comment.pinned,
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
+            KeyCode::Delete | KeyCode::Backspace if list.chosen_comment().is_some() => {
+                if let Some(comment) = list.chosen_comment() {
+                    let act = Act::DeleteComment {
+                        id: comment.id.clone(),
                     };
                     let done = self.change_task(act).map(|_| ());
                     self.note(done);
@@ -2606,11 +2619,11 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => match self
-                .listed
-                .iter()
-                .find(|e| e.key == key && (e.field.is_some() || ai_rows::owns(key)))
-            {
+            ai_rows::ACCOUNT => ai_rows::account_text(self.github.as_ref()),
+            _ => match self.listed.iter().find(|e| {
+                e.key == key
+                    && (e.field.is_some() || ai_rows::owns(key) || key == shared::AUTO_UPDATE)
+            }) {
                 Some(entry) => entry.shown(),
                 None => self.store.setting(key).ok().flatten().unwrap_or_default(),
             },
@@ -2709,6 +2722,24 @@ impl App {
                         let next = malakt_ai::Effort::read(next);
                         let done = self.write(|s| seat::choose_effort(s, &bot, next));
                         self.note(done);
+                    }
+                    return;
+                }
+                if name == ai_rows::ACCOUNT {
+                    let out = self.out.clone();
+                    std::thread::spawn(move || {
+                        let login = github::read_login(&github::whoami(true));
+                        let _ = out.send(Msg::Github(login));
+                    });
+                    return;
+                }
+                if name == shared::AUTO_UPDATE {
+                    if let Some(next) = entry.next() {
+                        let next = Some(next).filter(|value| !value.is_empty());
+                        let done = self.write(|s| s.set_setting(name, next));
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
                     }
                     return;
                 }
@@ -2822,6 +2853,7 @@ impl App {
             return None;
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
+        page.locked = self.lockable;
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
@@ -2831,6 +2863,10 @@ impl App {
         match page.key(&mut self.store, key, edit) {
             Ok(manage::Step::Leave) => return true,
             Ok(manage::Step::Stay) => self.note(Ok(())),
+            Ok(manage::Step::Said(said)) => {
+                self.note(Ok(()));
+                self.notice = Some(said);
+            }
             Ok(manage::Step::Ran) => {
                 self.note(Ok(()));
                 if !self.app_open {
@@ -3592,6 +3628,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
                 Msg::Found(found) => app.found = Some(found),
+                Msg::Github(login) => app.github = Some(login),
                 Msg::Listed(want, listed) => app.listed(&want, listed),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
@@ -3911,6 +3948,21 @@ mod tests {
         assert!(first.pinned && first.resolved_at.is_some());
         let reply = comments.iter().find(|c| c.id != root).unwrap();
         assert_eq!(reply.reply_to.as_ref(), Some(&root));
+    }
+
+    #[test]
+    fn delete_on_a_chosen_comment_removes_only_the_comment_and_undo_brings_it_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        app.store.add_comment(&id, None, "q7xk2m").unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('J'));
+        press(&mut app, KeyCode::Delete);
+        assert!(app.store.comments(&id).unwrap().is_empty());
+        assert!(app.store.task(&id).is_ok());
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.store.comments(&id).unwrap().len(), 1);
     }
 
     #[test]

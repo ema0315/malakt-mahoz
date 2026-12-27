@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use serde_json::{json, Value};
@@ -174,10 +175,10 @@ impl Talk {
                     return Err(halt);
                 }
             };
-            let text = said(&reply, joining);
+            let text = unmarked(said(&reply, joining));
             if !text.trim().is_empty() {
                 tell(Step::Said {
-                    text: text.to_owned(),
+                    text: text.into_owned(),
                     joined: joining,
                 });
             }
@@ -220,6 +221,28 @@ impl Talk {
             raw: None,
         });
     }
+}
+
+fn unmarked(text: &str) -> Cow<'_, str> {
+    if !text.contains(compact::TOPIC_MARK) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace(compact::TOPIC_MARK, "").trim().to_owned())
+}
+
+fn shown_now(held: &mut String, text: &str) -> String {
+    held.push_str(text);
+    *held = held.replace(compact::TOPIC_MARK, "");
+    let keep = compact::TOPIC_MARK
+        .char_indices()
+        .skip(1)
+        .map(|(end, _)| &compact::TOPIC_MARK[..end])
+        .filter(|start| held.ends_with(start))
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let rest = held.split_off(held.len() - keep);
+    std::mem::replace(held, rest)
 }
 
 fn said(reply: &Reply, joining: bool) -> &str {
@@ -281,14 +304,22 @@ fn send(
     written: &RefCell<String>,
 ) -> Result<(Wire, Reply), String> {
     let wire = endpoint.wire;
+    let held = RefCell::new(String::new());
     let send = |effort| {
         written.borrow_mut().clear();
+        held.borrow_mut().clear();
         tell(Step::Sending);
         let body = body(ask, effort, turns, endpoint);
         line.send(endpoint, &body, &|text| {
             if ask.show_writing && !text.is_empty() {
-                written.borrow_mut().push_str(text);
-                tell(Step::Writing(text.to_owned()));
+                let mut shown = shown_now(&mut held.borrow_mut(), text);
+                if written.borrow().is_empty() {
+                    shown = shown.trim_start().to_owned();
+                }
+                if !shown.is_empty() {
+                    written.borrow_mut().push_str(&shown);
+                    tell(Step::Writing(shown));
+                }
             }
         })
     };
@@ -520,6 +551,31 @@ mod tests {
             calls: Vec::new(),
             raw: None,
         }
+    }
+
+    #[test]
+    fn the_topic_mark_is_kept_for_the_next_send_and_never_shown() {
+        let marked = "⟦別の話⟧\n吾輩は猫である。";
+        let mock = Mock::writing(Wire::Chat, vec![("⟦別の話⟧\n", chat(marked, "stop"))]);
+        let mut talk = talk();
+        let (done, steps) = run(&mut talk, &ask("k3v8"), &mock);
+        assert!(done.is_ok());
+        assert!(
+            !format!("{steps:?}").contains(compact::TOPIC_MARK),
+            "{steps:?}"
+        );
+        assert!(steps.contains(&said_step(TEXT, false)), "{steps:?}");
+        assert!(matches!(talk.turns.last(), Some(Turn::Assistant { text, .. }) if text == marked));
+    }
+
+    #[test]
+    fn a_topic_mark_split_while_written_never_shows() {
+        let mut held = String::new();
+        let shown: Vec<String> = ["⟦別", "の話", "⟧q7x", "k⟦", "2m⟧"]
+            .iter()
+            .map(|chunk| shown_now(&mut held, chunk))
+            .collect();
+        assert_eq!(shown, ["", "", "q7x", "k", "⟦2m⟧"]);
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::{Error, Store};
 use malakt_screens::screen::View;
@@ -12,6 +14,9 @@ pub const SCHEDULES: &str = "AiSchedules";
 pub const CATCH: &str = "AiCatchRules";
 pub const PEOPLE: &str = "People";
 pub const BOTS: &str = "AiBots";
+pub const PLUGINS: &str = "Plugins";
+pub const EXPORT: &str = "Export";
+pub const IMPORT: &str = "Import";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
@@ -21,6 +26,9 @@ pub enum Page {
     Catch,
     People,
     Bots,
+    Plugins,
+    Export,
+    Import,
 }
 
 impl Page {
@@ -32,6 +40,9 @@ impl Page {
             CATCH => Some(Self::Catch),
             PEOPLE => Some(Self::People),
             BOTS => Some(Self::Bots),
+            PLUGINS => Some(Self::Plugins),
+            EXPORT => Some(Self::Export),
+            IMPORT => Some(Self::Import),
             _ => None,
         }
     }
@@ -44,6 +55,7 @@ impl Page {
             Self::Catch => "catch",
             Self::People => "person",
             Self::Bots => "bot",
+            Self::Plugins | Self::Export | Self::Import => "",
         }
     }
 
@@ -55,6 +67,9 @@ impl Page {
             Self::Catch => say!("外部通知のルール"),
             Self::People => say!("担当者"),
             Self::Bots => "bot",
+            Self::Plugins => say!("プラグイン"),
+            Self::Export => say!("エクスポート"),
+            Self::Import => say!("インポート"),
         }
     }
 }
@@ -74,6 +89,12 @@ pub enum Press {
     },
     Run(String),
     Delete(String),
+    Plugin {
+        command: &'static str,
+        id: String,
+    },
+    Install,
+    File(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +116,7 @@ pub enum Step {
     Stay,
     Leave,
     Ran,
+    Said(String),
 }
 
 pub struct Manage {
@@ -103,6 +125,7 @@ pub struct Manage {
     pub lines: Vec<Line>,
     pub editor: Option<Editor>,
     pub open: Option<String>,
+    pub locked: bool,
     scope: Option<String>,
     choosing: Vec<(Value, usize)>,
     doomed: bool,
@@ -159,6 +182,49 @@ fn typed(field: &Value, key: String, value: String) -> Press {
 fn see(store: &mut Store, view: Value) -> malakt_core::Result<Value> {
     let view: View = serde_json::from_value(view).map_err(failed)?;
     view.read(store).map_err(failed)
+}
+
+fn manage<const N: usize>(
+    store: &mut Store,
+    command: &str,
+    values: [(&str, String); N],
+) -> malakt_core::Result<Value> {
+    let values = values.map(|(key, value)| (key.to_owned(), value));
+    malakt_screens::plugins::manage(store, command, values.into())
+        .map_err(|e| Error::Invalid(malakt_screens::told(&e)))
+}
+
+fn plugins(store: &mut Store) -> malakt_core::Result<Value> {
+    let found = manage(store, "list", [])?;
+    let rows: Vec<Value> = list(&found["packages"])
+        .iter()
+        .map(|plugin| {
+            let state = match plugin["enabled"] == true {
+                true => say!("有効"),
+                false => say!("無効"),
+            };
+            let changed = text(&plugin["changed"]);
+            let mut row = plugin.clone();
+            row["state"] = json!({"text":state});
+            row["note"] = json!(changed);
+            row
+        })
+        .collect();
+    Ok(json!({"rows":rows}))
+}
+
+fn export_path() -> String {
+    let today: String = malakt_core::view::now().chars().take(10).collect();
+    let name = format!("malakt-mahoz-{today}.zip");
+    let home = std::env::home_dir().unwrap_or_default();
+    home.join(name).display().to_string()
+}
+
+fn expanded(path: &str) -> String {
+    match path.strip_prefix("~/").zip(std::env::home_dir()) {
+        Some((rest, home)) => home.join(rest).display().to_string(),
+        None => path.to_owned(),
+    }
 }
 
 fn people(shown: Value) -> Value {
@@ -277,6 +343,7 @@ impl Manage {
             lines: Vec::new(),
             editor: None,
             open: None,
+            locked: false,
             scope: None,
             choosing: Vec::new(),
             doomed: false,
@@ -286,6 +353,8 @@ impl Manage {
 
     fn shown(&self, store: &mut Store) -> malakt_core::Result<Value> {
         Ok(match self.of {
+            Page::Plugins => plugins(store)?,
+            Page::Export | Page::Import => json!({}),
             Page::People => people(see(store, json!({"view":"people"}))?),
             Page::Bots => {
                 let mut shown = see(store, json!({"view":"bots"}))?;
@@ -323,6 +392,13 @@ impl Manage {
     }
 
     fn index(&self, shown: &Value) -> Vec<Line> {
+        if let Page::Export | Page::Import = self.of {
+            let (name, path) = match self.of {
+                Page::Export => (say!("保存先"), export_path()),
+                _ => (say!("ファイル"), String::new()),
+            };
+            return vec![line(name, path.clone(), Press::File(path))];
+        }
         let scope = &shown["scope"];
         let mut lines = Vec::new();
         if !scope.is_null() {
@@ -347,10 +423,47 @@ impl Manage {
             let make = json!({"act":"make","kind":self.of.kind(),"workspace":self.scope});
             lines.push(line(text(&shown["add"]), "", Press::Act(make)));
         }
+        if self.of == Page::Plugins {
+            lines.push(line(say!("プラグインを追加"), "", Press::Install));
+        }
         lines
     }
 
+    fn plugin(&self, row: &Value) -> Vec<Line> {
+        let id = text(&row["id"]);
+        let words = |name: &str, value: String| line(name, value, Press::Nothing);
+        let mut lines = vec![
+            words(say!("名前"), text(&row["name"])),
+            words(say!("バージョン"), text(&row["version"])),
+            words(say!("説明"), text(&row["description"])),
+        ];
+        let allowed = list(&row["permissions"]).iter();
+        lines.extend(allowed.map(|p| words(say!("権限"), text(&p["name"]))));
+        let turn = |name: &str, command| {
+            let id = id.clone();
+            line(name, "", Press::Plugin { command, id })
+        };
+        lines.push(match row["enabled"] == true {
+            true => turn(say!("無効にする"), "disable"),
+            false if self.locked => words(say!("有効にする"), say!("アプリで行います").into()),
+            false => turn(say!("有効にする"), "enable"),
+        });
+        lines.push(self.delete(id));
+        lines
+    }
+
+    fn delete(&self, id: String) -> Line {
+        let name = match self.doomed {
+            true => say!("もう一度押すと削除"),
+            false => say!("削除"),
+        };
+        line(name, "", Press::Delete(id))
+    }
+
     fn item(&self, row: &Value) -> Vec<Line> {
+        if self.of == Page::Plugins {
+            return self.plugin(row);
+        }
         let id = text(&row["id"]);
         let name = text(&row["name"]);
         let fixed = row["fixed"] == true;
@@ -373,11 +486,7 @@ impl Manage {
             lines.push(line(say!("今すぐ実行"), "", run));
         }
         if !fixed && row["stays"] != true {
-            let name = match self.doomed {
-                true => say!("もう一度押すと削除"),
-                false => say!("削除"),
-            };
-            lines.push(line(name, "", Press::Delete(id)));
+            lines.push(self.delete(id));
         }
         lines
     }
@@ -412,7 +521,7 @@ impl Manage {
                 KeyCode::Enter => {
                     let typed = editor.take();
                     self.editor = None;
-                    self.keep(store, typed)?;
+                    return self.keep(store, typed);
                 }
                 _ => edit(editor, key),
             }
@@ -442,17 +551,39 @@ impl Manage {
         Ok(Step::Stay)
     }
 
-    fn keep(&mut self, store: &mut Store, typed: String) -> malakt_core::Result<()> {
-        let Some(Line {
-            press: Press::Type { kind, id, key, .. },
-            ..
-        }) = self.lines.get(self.at)
-        else {
-            return Ok(());
+    fn keep(&mut self, store: &mut Store, typed: String) -> malakt_core::Result<Step> {
+        let Some(chosen) = self.lines.get(self.at) else {
+            return Ok(Step::Stay);
         };
-        let act = json!({"act":"put","kind":kind,"id":id,"key":key,"value":typed});
-        run(store, act)?;
-        self.read(store)
+        let path = expanded(typed.trim());
+        let step = match &chosen.press {
+            Press::Type { kind, id, key, .. } => {
+                run(
+                    store,
+                    json!({"act":"put","kind":kind,"id":id,"key":key,"value":typed}),
+                )?;
+                Step::Stay
+            }
+            _ if typed.trim().is_empty() => Step::Stay,
+            Press::Install => {
+                manage(store, "install", [("path", path)])?;
+                Step::Stay
+            }
+            Press::File(_) if self.of == Page::Export => {
+                if Path::new(&path).exists() {
+                    return Err(Error::Invalid(say!("同じ名前のファイルがあります").into()));
+                }
+                let done = run(store, json!({"act":"export","path":path}))?;
+                Step::Said(text(&done["notice"]))
+            }
+            Press::File(_) => {
+                let done = run(store, json!({"act":"import","scope":"","path":path}))?;
+                Step::Said(text(&done["notice"]))
+            }
+            _ => Step::Stay,
+        };
+        self.read(store)?;
+        Ok(step)
     }
 
     fn press(&mut self, store: &mut Store, again: bool) -> malakt_core::Result<Step> {
@@ -475,7 +606,13 @@ impl Manage {
                 self.choosing.clear();
                 self.at = 0;
             }
-            Press::Type { value, .. } => self.editor = Some(Editor::with(&value)),
+            Press::Type { value, .. } | Press::File(value) => {
+                self.editor = Some(Editor::with(&value));
+            }
+            Press::Install => self.editor = Some(Editor::default()),
+            Press::Plugin { command, id } => {
+                manage(store, command, [("id", id)])?;
+            }
             Press::Act(act) => {
                 let making = act["act"] == "make";
                 let done = run(store, act)?;
@@ -498,7 +635,10 @@ impl Manage {
                     self.doomed = true;
                     return Ok(Step::Stay);
                 }
-                run(store, json!({"act":"drop","kind":self.of.kind(),"id":id}))?;
+                match self.of {
+                    Page::Plugins => manage(store, "remove", [("id", id)])?,
+                    _ => run(store, json!({"act":"drop","kind":self.of.kind(),"id":id}))?,
+                };
                 self.open = None;
                 self.at = self.back_to;
             }
@@ -641,6 +781,31 @@ mod tests {
         press(&mut page, &mut s, KeyCode::Enter);
         typed_into(&mut page, &mut s, "インストラクション", "q7xk2mvp");
         assert_eq!(s.ai_bot(&id).unwrap().instructions, "q7xk2mvp");
+    }
+
+    #[test]
+    fn the_tasks_are_written_out_once_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.zip").display().to_string();
+        let mut s = Store::open(dir.path().join("v8rk3t.db")).unwrap();
+        s.ensure_self().unwrap();
+        for (of, field) in [(Page::Export, "保存先"), (Page::Import, "ファイル")] {
+            let mut page = Manage::new(of);
+            page.read(&mut s).unwrap();
+            choose(&mut page, &mut s, field);
+            page.editor = Some(Editor::with(&path));
+            let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+            assert!(matches!(
+                page.key(&mut s, key, typing).unwrap(),
+                Step::Said(_)
+            ));
+        }
+        let mut page = Manage::new(Page::Export);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "保存先");
+        page.editor = Some(Editor::with(&path));
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(page.key(&mut s, key, typing).is_err());
     }
 
     #[test]
