@@ -94,6 +94,7 @@ final class DialogLayer: Layer {
     let bare: Bool
     let leave: () -> Bool
     let content: (DialogLayer) -> AnyView
+    var sheet = false
     override var scrim: Bool { true }
 
     init(_ title: String, _ width: CGFloat, _ tall: Bool, _ bare: Bool, _ leave: @escaping () -> Bool, _ content: @escaping (DialogLayer) -> AnyView) {
@@ -208,6 +209,12 @@ struct Choice {
         }
         open(layer)
         return layer
+    }
+
+    func sheet<V: View>(@ViewBuilder content: @escaping (DialogLayer) -> V) {
+        let layer = DialogLayer("", .infinity, true, true, { true }) { AnyView(content($0)) }
+        layer.sheet = true
+        open(layer)
     }
 
     func close(_ layer: Layer) {
@@ -397,7 +404,30 @@ private struct Sheetlike: View {
 
     var body: some View {
         let _ = look
+        if layer.sheet { bottom } else { centred }
+    }
+
+    private var bottom: some View {
         GeometryReader { room in
+            VStack(spacing: s(2)) {
+                Capsule().fill(C.mutedText.opacity(0.5)).frame(width: u(40), height: u(5)).padding(.top, s(2))
+                layer.content(layer).frame(maxHeight: .infinity, alignment: .top)
+            }
+            .frame(width: room.size.width - 2, height: room.size.height * 0.92 - 2, alignment: .top)
+            .background(Touch { _ in dismissKeyboard() })
+            .background(Pull(down: true, ready: { _, _ in layers.top(layer) }, start: { _, _ in }, drag: { pulled = max(0, $0) }, release: release))
+            .pane(Round.sheet, thick: .sheet)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .frame(width: room.size.width, height: room.size.height, alignment: .bottom)
+            .fades(layer.shown)
+            .offset(y: pulled + (layer.shown || Look.still ? 0 : 48))
+        }
+    }
+
+    private var centred: some View {
+        let _ = look
+        return GeometryReader { room in
             let most = room.size.height * 0.9
             let wide = min(layer.width, room.size.width * 0.94)
             card(wide, most)

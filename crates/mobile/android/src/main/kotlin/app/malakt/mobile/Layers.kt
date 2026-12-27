@@ -103,6 +103,7 @@ class DialogLayer(
     val content: @Composable ColumnScope.(DialogLayer) -> Unit,
 ) : Layer() {
     var title by mutableStateOf(title)
+    var sheet = false
     override val scrim get() = 1f
 }
 
@@ -174,6 +175,10 @@ class Layers(private val scope: CoroutineScope) {
         leave: () -> Boolean = { true },
         content: @Composable ColumnScope.(DialogLayer) -> Unit,
     ) = DialogLayer(title, width, tall, bare, leave, content).also { open(it, 200) }
+
+    fun sheet(content: @Composable ColumnScope.(DialogLayer) -> Unit) {
+        open(DialogLayer("", Dp.Infinity, true, true, { true }, content).also { it.sheet = true }, 200)
+    }
 
     fun close(layer: Layer) {
         if (layer.leaving) return
@@ -305,6 +310,23 @@ private fun BoxScope.Frame(layer: DialogLayer, outside: () -> Boolean, close: ()
         if (layer.refused == 0) return@LaunchedEffect
         shake.snapTo(0f)
         shake.animateTo(1f, tween(Look.span(300), easing = LinearEasing))
+    }
+    if (layer.sheet) return Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
+        val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        Column(
+            Modifier.graphicsLayer {
+                alpha = layer.shown.value
+                translationY = (1f - alpha) * 48.dp.toPx()
+            }
+                .pullsDown { outside().also { if (it) close() } }
+                .fillMaxWidth().fillMaxHeight(.92f)
+                .clip(shape).background(C.background).edge(1.dp, C.border, shape)
+                .pointerInput(Unit) { detectTapGestures { } }.padding(top = s(2)),
+            Arrangement.spacedBy(s(2)),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(u(40), u(5)).clip(shape).background(C.mutedText.copy(alpha = .5f)))
+            layer.content(this, layer)
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         val corner = if (Look.floating) 20.dp else Round.lg
