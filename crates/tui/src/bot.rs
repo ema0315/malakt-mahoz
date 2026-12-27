@@ -181,6 +181,11 @@ impl Chat {
         Some(json!({"do": "decide", "chat": self.id(), "ask": ask, "answer": answer}))
     }
 
+    pub fn app_stop(&self) -> Option<Value> {
+        let stop = || json!({"do": "stop_chat", "chat": self.id()});
+        self.far.as_ref().map(|_| stop())
+    }
+
     pub fn choose(&mut self, ai: Value) {
         self.saved["ai"] = ai.clone();
         self.chosen = Some(ai);
@@ -660,6 +665,10 @@ impl Minds {
         self.rooms.decide(id, ask, answer)
     }
 
+    pub fn stop(&self, id: &str) {
+        self.rooms.stop(id);
+    }
+
     pub fn running(&self, id: &str) -> bool {
         self.rooms.running().iter().any(|one| one == id)
     }
@@ -879,6 +888,17 @@ pub(crate) mod tests {
         chat.reread(&desk.store).unwrap();
         assert_eq!(chat.saved, other.saved);
         assert!(chat.writing.is_empty());
+    }
+
+    #[test]
+    fn stopping_is_asked_of_the_app_only_while_the_app_answers() {
+        let mut chat = Chat::new("c4", "b2");
+        assert_eq!(chat.app_stop(), None);
+        chat.say_in_app("k3");
+        assert_eq!(
+            chat.app_stop(),
+            Some(json!({"do": "stop_chat", "chat": "c4"}))
+        );
     }
 
     #[test]
