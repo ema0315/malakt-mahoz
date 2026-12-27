@@ -675,7 +675,7 @@ private let turnLimit = 120
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
-            ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
+            ("Ctrl on a PC", pcCtrl), ("held keys on a PC", pcHeldKeys), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
@@ -4292,6 +4292,16 @@ private let turnLimit = 120
         typing.insertText("\n")
         await wait("answer of the PC") { rows(pane).contains("> 吾輩は猫") }
         await capture("pc-terminal")
+        typing.insertText("吾輩は猫である")
+        for _ in 0..<3 {
+            typing.deleteBackward()
+            let caret = typing.selectedTextRange?.start
+            check(caret.flatMap { typing.position(from: $0, offset: -1) } != nil, "something left for a held delete key")
+        }
+        await wait("repeated delete") { rows(pane).last == "$ 吾輩は猫" }
+        typing.text = ""
+        typing.textViewDidChange(typing)
+        await wait("delete by the keyboard itself") { rows(pane).last == "$ 吾輩は" && typing.text == PcTyping.filler }
     }
 
     private func pcAboveKeyboard() async throws {
@@ -4385,7 +4395,7 @@ private let turnLimit = 120
         await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && pane.ctrl }
         guard let typing = field("pc-input") as? PcTyping else { throw Failure("screen of the PC") }
         typing.setMarkedText("ｑ", selectedRange: NSRange(location: 1, length: 0))
-        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text.isEmpty }
+        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text == PcTyping.filler }
         typing.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
         await tap("key:tab")
         await wait("keys while Ctrl is held") { rows(pane).contains("$ [ctrl+q][ctrl+a][ctrl+tab]") }
@@ -4394,6 +4404,27 @@ private let turnLimit = 120
         await tap("key:ctrl")
         pane.type("c")
         await wait("letter after Ctrl is let go") { rows(pane).last == "$ c" && !pane.ctrl }
+    }
+
+    private func pcHeldKeys() async throws {
+        let pane = try await farPane()
+        let sent = { (key: String) in pane.sheet.text().components(separatedBy: "[\(key)]").count - 1 }
+        await seek("key:left")
+        guard let left = button("key:left"), let tab = button("key:tab") else { throw Failure("keys of the PC") }
+        left.touchesBegan([], with: nil)
+        left.touchesCancelled([], with: nil)
+        await wait("arrow sent as the finger lands") { sent("left") == 1 }
+        tab.touchesBegan([], with: nil)
+        await wait("Tab sent as the finger lands") { sent("tab") == 1 }
+        await pause(0.6)
+        tab.touchesEnded([], with: nil)
+        left.touchesBegan([], with: nil)
+        await wait("arrow repeated while held") { sent("left") > 3 }
+        left.touchesEnded([], with: nil)
+        await pause(0.4)
+        let all = sent("left")
+        await pause(0.2)
+        check(sent("left") == all && sent("tab") == 1, "keys that stop with the finger")
     }
 
     private func pcRestarted() async throws {

@@ -4088,6 +4088,35 @@ open class NativeTest : Screens() {
         assertFalse(pane.ctrl)
     }
 
+    @Test fun aKeyIsSentAsTheFingerLandsAndAnArrowRepeatsWhileHeld() {
+        val pane = terminalOfPc()
+        fun sent(key: String) = pane.sheet.text().split("[$key]").size - 1
+        val left = ui.onNodeWithTag("key:left")
+        val tab = ui.onNodeWithTag("key:tab")
+        left.performTouchInput { down(center) }
+        left.performTouchInput { cancel() }
+        until { sent("left") == 1 }
+        tab.performTouchInput { down(center) }
+        until { sent("tab") == 1 }
+        tab.performTouchInput {
+            advanceEventTime(600)
+            up()
+        }
+        left.performTouchInput { down(center) }
+        until {
+            ui.mainClock.advanceTimeBy(100)
+            sent("left") > 3
+        }
+        left.performTouchInput { up() }
+        ui.waitForIdle()
+        Thread.sleep(400)
+        val all = sent("left")
+        ui.mainClock.advanceTimeBy(500)
+        Thread.sleep(200)
+        assertEquals(all, sent("left"))
+        assertEquals(1, sent("tab"))
+    }
+
     @Test fun thePlaceReadStaysWhileThePcPrints() {
         val pane = terminalOfPc()
         readBack(pane)

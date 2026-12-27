@@ -886,8 +886,8 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
 @Composable
 private fun Keys(m: Mobile, pane: GridPane, foot: Modifier) = Snug {
     Row(Modifier.fillMaxWidth().background(BAR).then(foot).padding(s(1.5f)).testTag("pc-keys"), Arrangement.spacedBy(s(1))) {
-        @Composable fun Cap(tag: String, tip: String, icon: String = "", on: Boolean = false, run: () -> Unit) = Box(
-            Modifier.weight(1f).height(TOUCH).press("key:$tag", if (icon.isEmpty()) "" else tip, base = if (on) C.primary else KEY, active = KEY_DOWN, corner = Round.md, run = run),
+        @Composable fun Cap(tag: String, tip: String, icon: String = "", on: Boolean = false, repeats: Boolean = false, run: () -> Unit) = Box(
+            Modifier.weight(1f).height(TOUCH).key("key:$tag", if (icon.isEmpty()) "" else tip, if (on) C.primary else KEY, KEY_DOWN, repeats, run),
             Alignment.Center,
         ) {
             val color = if (on) C.primaryText else INK
@@ -896,10 +896,10 @@ private fun Keys(m: Mobile, pane: GridPane, foot: Modifier) = Snug {
         Cap("escape", "Esc") { pane.press("escape") }
         Cap("tab", "Tab") { pane.press("tab") }
         Cap("ctrl", "Ctrl", on = pane.ctrl) { pane.ctrl = !pane.ctrl }
-        Cap("up", tr("上"), "arrow-up") { pane.press("up") }
-        Cap("down", tr("下"), "arrow-down") { pane.press("down") }
-        Cap("left", tr("左"), "arrow-left") { pane.press("left") }
-        Cap("right", tr("右"), "arrow-right") { pane.press("right") }
+        Cap("up", tr("上"), "arrow-up", repeats = true) { pane.press("up") }
+        Cap("down", tr("下"), "arrow-down", repeats = true) { pane.press("down") }
+        Cap("left", tr("左"), "arrow-left", repeats = true) { pane.press("left") }
+        Cap("right", tr("右"), "arrow-right", repeats = true) { pane.press("right") }
         Cap("break", "^C") { pane.press("ctrl+c") }
         Cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
     }

@@ -345,6 +345,7 @@ struct GridRange: Equatable {
 }
 
 final class PcTyping: UITextView, UITextViewDelegate {
+    static let filler = "\u{200B}"
     weak var pane: GridPane?
     var moved: () -> Void = {}
 
@@ -365,6 +366,7 @@ final class PcTyping: UITextView, UITextViewDelegate {
         smartInsertDeleteType = .no
         keyboardAppearance = .dark
         accessibilityIdentifier = "pc-input"
+        text = PcTyping.filler
     }
 
     required init?(coder: NSCoder) { nil }
@@ -372,14 +374,16 @@ final class PcTyping: UITextView, UITextViewDelegate {
     var composing: Bool { markedTextRange != nil }
 
     private func flush() {
-        guard let said = text, !said.isEmpty else { return }
+        guard let all = text, all != PcTyping.filler else { return }
+        let said = all.replacingOccurrences(of: PcTyping.filler, with: "")
         if composing {
             guard pane?.ctrl == true, GridPane.keys(said) != nil else { return }
             super.unmarkText()
         }
-        text = ""
+        text = PcTyping.filler
         moved()
-        pane?.type(said)
+        if !all.contains(PcTyping.filler) { pane?.press("backspace") }
+        if !said.isEmpty { pane?.type(said) }
     }
 
     private func later() {
@@ -388,6 +392,10 @@ final class PcTyping: UITextView, UITextViewDelegate {
     }
 
     func textViewDidChange(_ view: UITextView) { later() }
+
+    func textViewDidChangeSelection(_ view: UITextView) {
+        if !composing, text == PcTyping.filler, selectedRange.location == 0 { selectedRange = NSRange(location: 1, length: 0) }
+    }
 
     override var hasText: Bool { true }
 
@@ -1047,10 +1055,10 @@ private struct FarKeys: View {
             cap("escape", "Esc") { pane.press("escape") }
             cap("tab", "Tab") { pane.press("tab") }
             cap("ctrl", "Ctrl", on: pane.ctrl) { pane.ctrl.toggle() }
-            cap("up", tr("上"), "arrow-up") { pane.press("up") }
-            cap("down", tr("下"), "arrow-down") { pane.press("down") }
-            cap("left", tr("左"), "arrow-left") { pane.press("left") }
-            cap("right", tr("右"), "arrow-right") { pane.press("right") }
+            cap("up", tr("上"), "arrow-up", repeats: true) { pane.press("up") }
+            cap("down", tr("下"), "arrow-down", repeats: true) { pane.press("down") }
+            cap("left", tr("左"), "arrow-left", repeats: true) { pane.press("left") }
+            cap("right", tr("右"), "arrow-right", repeats: true) { pane.press("right") }
             cap("break", "^C") { pane.press("ctrl+c") }
             cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
         }
@@ -1061,11 +1069,11 @@ private struct FarKeys: View {
         .accessibilityIdentifier("pc-keys")
     }
 
-    private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, run: @escaping () -> Void) -> some View {
+    private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, repeats: Bool = false, run: @escaping () -> Void) -> some View {
         let color = on ? C.primaryText : inkColor
         return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: grip(rem(0.875)), tint: color) } }
             .frame(maxWidth: .infinity)
             .frame(height: TOUCH)
-            .press("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, corner: Round.md, run: run)
+            .key("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, repeats: repeats, run: run)
     }
 }
