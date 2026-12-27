@@ -68,6 +68,7 @@ wait "$run" || passed=$?
 told
 data=$(xcrun simctl get_app_container "$device" "$app" data || true)
 if [ -s "$data/tmp/fingers.txt" ]; then worst "$data/tmp/fingers.txt"; fi
+if [ "$passed" != 0 ] && [ -s "$data/tmp/touches.txt" ]; then tail -60 "$data/tmp/touches.txt"; fi
 if ! grep -q 'Test Case' fingers.log; then tail -60 fingers.log; fi
 xcrun simctl uninstall "$device" "$app" || true
 exit "$passed"

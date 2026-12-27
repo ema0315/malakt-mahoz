@@ -1365,7 +1365,7 @@ private let turnLimit = 120
         await wait("sounds of both clocks at once") { owners.allSatisfy { Chime.players[$0]?.isPlaying == true } }
     }
 
-    private let pageNames = ["appearance", "general", "tasks", "workspaces", "ai", "notices", "people", "sync", "security", "keys", "plugins"]
+    private let pageNames = ["language", "appearance", "general", "tasks", "workspaces", "ai", "notices", "people", "sync", "security", "keys", "plugins"]
 
     private func pageIDs() async throws -> [String] { try await m.read(screen("settings", ["q": ""])).rows("pages").map(\.selfID) }
 

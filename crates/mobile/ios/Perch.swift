@@ -181,7 +181,9 @@ enum Glide {
 
     var gliding: Bool { link != nil && !returning }
 
-    var atEnd: Bool { page.map { left($0) <= s(6) } ?? false }
+    var atEnd: Bool { within(s(6)) }
+
+    func within(_ slack: CGFloat) -> Bool { page.map { left($0) <= slack } ?? false }
 
     var strayed: Bool { page.map { left($0) <= rem(8) && Date().timeIntervalSince(lifted) > 0.25 } ?? false }
 

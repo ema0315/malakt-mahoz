@@ -373,7 +373,7 @@ mod tests {
             let s = malakt_core::Store::open_in_memory().unwrap();
             let ctx = Ctx::new(&s).unwrap();
             let whole = settings(&ctx, "").unwrap();
-            assert_eq!(whole["pages"][0]["name"], "Appearance");
+            assert_eq!(whole["pages"][0]["name"], "Language");
             let found = settings(&ctx, "wallpaper").unwrap();
             let row = &found["pages"][0]["sections"][0]["rows"][0];
             assert_eq!(

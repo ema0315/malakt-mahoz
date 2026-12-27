@@ -387,8 +387,7 @@ struct Pin: UIViewRepresentable {
 class TouchView: UIView {
     var enabled = true
     var tapOnly = false
-    var strike = Strike.release { didSet { if strike != .release && finger == nil { watch() } } }
-    private var finger: UILongPressGestureRecognizer?
+    var strike = Strike.release
     var hold: ((CGRect) -> Void)?
     var change: (Bool) -> Void = { _ in }
     var run: (CGRect) -> Void = { _ in }
@@ -415,21 +414,13 @@ class TouchView: UIView {
 
     func fireHold() { if enabled { hold?(rect) } }
 
-    private func watch() {
-        let made = UILongPressGestureRecognizer(target: self, action: #selector(fingered))
-        made.minimumPressDuration = 0
-        made.allowableMovement = .greatestFiniteMagnitude
-        made.cancelsTouchesInView = false
-        made.delegate = self
-        addGestureRecognizer(made)
-        finger = made
-    }
-
-    @objc private func fingered(_ press: UILongPressGestureRecognizer) {
-        switch press.state {
-        case .began: land(press.location(in: self))
-        case .changed: if strayed(press.location(in: self)) { stop() }
-        default: stop()
+    static func follow(_ touch: UITouch) {
+        guard let key = touch.view as? TouchView, key.strike != .release else { return }
+        switch touch.phase {
+        case .began: key.land(touch.location(in: key))
+        case .moved: if key.strayed(touch.location(in: key)) { key.stop() }
+        case .ended, .cancelled: key.stop()
+        default: break
         }
     }
 
@@ -515,10 +506,6 @@ class TouchView: UIView {
         change(false)
         lighten(nil)
     }
-}
-
-extension TouchView: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 enum Fill { case ghost, framed, primary, success, danger, dangerFramed }
