@@ -1,4 +1,5 @@
 use malakt_core::bots::AiBot;
+use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
 use malakt_core::panes::{Action, PaneId};
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
@@ -521,8 +522,8 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
         }) => {
             if let Some(chat) = app.chats.get(chat) {
                 let chooser = chooser.as_deref();
-                let links;
-                (links, rows) = talk(
+                let (links, choices);
+                (links, choices, rows) = talk(
                     app,
                     frame,
                     padded,
@@ -532,6 +533,11 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                     on,
                 );
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
+                spots.extend(
+                    choices
+                        .into_iter()
+                        .map(|(r, text)| (r, Spot::Say(id, text))),
+                );
             }
         }
         Some(Pane::Shell(shell)) => {
@@ -880,6 +886,7 @@ fn detail(
 struct Row {
     line: Line<'static>,
     links: Vec<(u16, u16, usize)>,
+    choice: Option<String>,
 }
 
 impl From<Line<'static>> for Row {
@@ -887,6 +894,7 @@ impl From<Line<'static>> for Row {
         Self {
             line,
             links: Vec::new(),
+            choice: None,
         }
     }
 }
@@ -924,11 +932,17 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
             rows.push(Row {
                 line: Line::from(spans),
                 links: places,
+                choice: None,
             });
         }
         at += 1;
     }
     (rows, links)
+}
+
+fn reactions(item: &Value) -> String {
+    let marks = Marks::of(item).reactions.into_iter();
+    marks.map(|one| one.emoji).collect::<Vec<_>>().join(" ")
 }
 
 fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
@@ -972,7 +986,11 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
                 "refs" => say!("参照"),
                 "agent" | "agents" | "talk" => say!("エージェント"),
                 "thread" => say!("スレッド"),
-                "choices" => say!("選択肢"),
+                "choices" => {
+                    let all = item["c"].as_array().into_iter().flatten();
+                    let all: Vec<_> = all.filter_map(Value::as_str).collect();
+                    return vec![Line::styled(cut(&all.join(" / "), width), ink(MUTED))];
+                }
                 _ => return vec![Line::styled(cut(text, width), ink(MUTED))],
             };
             vec![Line::styled(
@@ -1081,7 +1099,7 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Places<String>, Places<usize>) {
+) -> (Places<String>, Places<String>, Places<usize>) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
         None => u16::from(model::suggested(&editor.text())),
@@ -1113,6 +1131,7 @@ fn talk(
     let mut lines: Vec<Row> = Vec::new();
     let mut links = Vec::new();
     let mut before = "";
+    let open = chat.choices();
     for (at, item) in chat.items().iter().enumerate() {
         let kind = item["k"].as_str().unwrap_or_default();
         if !lines.is_empty() && !(before == "tool" && kind == "tool") {
@@ -1123,8 +1142,29 @@ fn talk(
             let (rows, found) = linked(text, width, links.len(), chosen);
             lines.extend(rows);
             links.extend(found);
+        } else if let Some((_, options)) = open.as_ref().filter(|(of, _)| *of == at) {
+            for (ix, one) in options.iter().enumerate() {
+                let style = match chat.picked == Some(ix) {
+                    true => Style::new().bg(CHOSEN).fg(INK),
+                    false => ink(BLUE),
+                };
+                for text in wrap(one, width.saturating_sub(2)) {
+                    let mut row = Row::from(Line::styled(format!(" {text} "), style));
+                    row.choice = Some((*one).to_owned());
+                    lines.push(row);
+                }
+            }
         } else {
             lines.extend(said(item, width).into_iter().map(Row::from));
+        }
+        let marks = reactions(item);
+        if !marks.is_empty() {
+            let line = Line::styled(marks, ink(MUTED));
+            let line = match kind {
+                "user" => line.alignment(Alignment::Right),
+                _ => line,
+            };
+            lines.push(line.into());
         }
         if chat.queued.contains(&at) {
             let line = Line::styled(say!("送信待ち"), ink(MUTED));
@@ -1192,7 +1232,12 @@ fn talk(
     let end = lines.len().saturating_sub(back).max(room.min(lines.len()));
     let mut spots = Vec::new();
     let mut shown = Vec::new();
+    let mut choices = Vec::new();
     for (y, line) in (0u16..).zip(lines.drain(end.saturating_sub(room)..end)) {
+        if let Some(choice) = line.choice {
+            let spot = Rect::new(body.x, body.y + y, body.width, 1);
+            choices.push((spot.intersection(body), choice));
+        }
         for (x, width, ix) in line.links {
             if let Some(link) = links.get(ix) {
                 let spot = Rect::new(body.x + x, body.y + y, width, 1);
@@ -1204,7 +1249,7 @@ fn talk(
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
     let rows = seated(app, frame, bottom, chat, (editor, chooser), typing);
-    (spots, rows)
+    (spots, choices, rows)
 }
 
 fn settings(
@@ -1403,6 +1448,9 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
                         keys.insert(0, ("Esc", say!("停止")));
                     }
+                    if chat.is_some_and(|chat| chat.choices().is_some()) {
+                        keys.insert(0, ("↑↓", say!("選ぶ")));
+                    }
                     if chat.is_some_and(|chat| chat.links() > 0) {
                         keys.push(("Tab", say!("リンク")));
                     }
@@ -1495,6 +1543,15 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reactions_of_both_sides_are_written_together() {
+        let item = serde_json::json!({"k": "assistant", "t": "k3", "r": [
+            {"e": "👍"}, {"e": "🎉", "bot": true},
+        ]});
+        assert_eq!(reactions(&item), "👍 🎉");
+        assert_eq!(reactions(&serde_json::json!({"k": "user", "t": "k3"})), "");
+    }
 
     #[test]
     fn help_lists_only_the_keys_that_work_here() {

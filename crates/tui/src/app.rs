@@ -79,6 +79,7 @@ pub enum Spot {
     Tab(PaneId),
     Head,
     Link(String),
+    Say(PaneId, String),
 }
 
 #[derive(PartialEq)]
@@ -1477,10 +1478,20 @@ impl App {
                 }
                 self.minds.stop(id);
             }
+            KeyCode::Up | KeyCode::Down
+                if editor.is_empty() && chat.pick(key.code == KeyCode::Up) =>
+            {
+                *back = 0;
+            }
             KeyCode::Enter if !newline(key) => {
+                let picked = editor.is_empty().then(|| chat.take_picked()).flatten();
+                if let Some(text) = picked {
+                    *editor = Editor::with(&text);
+                }
                 if chat.in_app() || editor.text().trim().is_empty() {
                     return;
                 }
+                chat.picked = None;
                 *back = 0;
                 let text = editor.take();
                 if let Some(text) = self.send(id, text) {
@@ -1489,6 +1500,15 @@ impl App {
             }
             _ => edit(editor, key),
         }
+    }
+
+    fn say_choice(&mut self, id: PaneId, text: String) {
+        self.set_focus(id);
+        let Some(Pane::Bot { chat, .. }) = self.panes.get(&id) else {
+            return;
+        };
+        let chat = chat.clone();
+        self.send(&chat, text);
     }
 
     fn remember_bot(&mut self) {
@@ -1634,6 +1654,7 @@ impl App {
                         return;
                     }
                     Some(Spot::Link(url)) => return self.open_link(&url),
+                    Some(Spot::Say(id, text)) => return self.say_choice(id, text),
                     None => {}
                 }
                 match under {
