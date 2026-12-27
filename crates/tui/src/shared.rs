@@ -22,7 +22,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 40] = [
+const IN_A_TERMINAL: [&str; 41] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -42,6 +42,7 @@ const IN_A_TERMINAL: [&str; 40] = [
     AUTONOMY,
     "AiArrange",
     "AiTrack",
+    "AiAccount",
     "AiWatch",
     "AiWatchMinutes",
     WATCH_ASK,
@@ -104,6 +105,7 @@ fn entry(row: &Value) -> Setting {
         "AutoUpdate" => AUTO_UPDATE,
         "AiKey" => KEY,
         "AiEffort" => EFFORT,
+        "AiAccount" => ai_rows::ACCOUNT,
         "AiCoordinator" => COORDINATOR,
         "AiShell" => ai_rows::SHELL,
         "AiAcpShell" => ai_rows::ACP_SHELL,
@@ -356,6 +358,7 @@ mod tests {
                 manage::SKILLS,
                 manage::ROUTINES,
                 manage::SCHEDULES,
+                ai_rows::ACCOUNT,
                 "AiWatch",
                 "AiWatchMinutes",
                 WATCH_ASK,

@@ -1,5 +1,6 @@
 + 新規	+ New
 Ctrl+C か Ctrl+Q で閉じる	Ctrl+C or Ctrl+Q to close
+Enter で確認	Press Enter to check
 もう一度 Ctrl+C で閉じる	Press Ctrl+C again to close
 IPv4 アドレスとポートを確認してください	Check the IPv4 address and port
 OS がメディアの操作を断りました: {text}	The OS refused the media command: {text}
