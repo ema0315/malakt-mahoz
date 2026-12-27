@@ -34,6 +34,8 @@ pub enum State {
     Failed(String),
 }
 
+pub type Picked = Option<(String, usize, usize)>;
+
 pub struct Chat {
     pub bot: String,
     pub saved: Value,
@@ -42,7 +44,6 @@ pub struct Chat {
     pub queued: Vec<(usize, u64)>,
     pub since: i64,
     pub waiting: bool,
-    pub picked: Option<usize>,
     pub job: Option<Begun>,
     ask: Option<u64>,
     known: Value,
@@ -72,7 +73,6 @@ impl Chat {
             queued: Vec::new(),
             since: 0,
             waiting: false,
-            picked: None,
             job: None,
             ask: None,
             chosen: None,
@@ -143,24 +143,31 @@ impl Chat {
             .then(|| (at, options.iter().filter_map(Value::as_str).collect()))
     }
 
-    pub fn pick(&mut self, up: bool) -> bool {
-        let Some(all) = self.choices().map(|(_, options)| options.len()) else {
+    pub fn pick(&self, picked: &mut Picked, up: bool) -> bool {
+        let Some((at, options)) = self.choices() else {
             return false;
         };
-        let last = all.saturating_sub(1);
-        self.picked = Some(match self.picked {
-            Some(at) if up => at.saturating_sub(1),
-            Some(at) => (at + 1).min(last),
+        let last = options.len().saturating_sub(1);
+        let next = match self.picked_at(picked) {
+            Some(ix) if up => ix.saturating_sub(1),
+            Some(ix) => (ix + 1).min(last),
             None if up => last,
             None => 0,
-        });
+        };
+        *picked = Some((self.id().to_owned(), at, next));
         true
     }
 
-    pub fn take_picked(&mut self) -> Option<String> {
-        let at = self.picked.take()?;
+    pub fn picked_at(&self, picked: &Picked) -> Option<usize> {
+        let (chat, of, ix) = picked.as_ref()?;
+        let (at, _) = self.choices()?;
+        (chat == self.id() && *of == at).then_some(*ix)
+    }
+
+    pub fn picked_text(&self, picked: &Picked) -> Option<String> {
+        let ix = self.picked_at(picked)?;
         let (_, options) = self.choices()?;
-        options.get(at).map(|one| (*one).to_owned())
+        options.get(ix).map(|one| (*one).to_owned())
     }
 
     pub fn say_in_app(&mut self, text: &str) {
@@ -1096,13 +1103,15 @@ pub(crate) mod tests {
         chat.push("items", json!({"k": "assistant", "t": "k3"}));
         chat.push("items", json!({"k": "choices", "c": ["m8x2", "w5t2"]}));
         assert_eq!(chat.choices(), Some((1, vec!["m8x2", "w5t2"])));
-        assert!(chat.pick(false));
-        assert!(chat.pick(false));
-        assert!(chat.pick(false));
-        assert_eq!(chat.take_picked().as_deref(), Some("w5t2"));
+        let (mut one, other) = (None, None);
+        for _ in 0..3 {
+            assert!(chat.pick(&mut one, false));
+        }
+        assert_eq!(chat.picked_text(&one).as_deref(), Some("w5t2"));
+        assert_eq!(chat.picked_text(&other), None);
         chat.push("items", json!({"k": "user", "t": "w5t2"}));
         assert_eq!(chat.choices(), None);
-        assert!(!chat.pick(false));
+        assert!(!chat.pick(&mut one, false));
     }
 
     #[test]

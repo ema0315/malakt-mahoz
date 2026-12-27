@@ -15,6 +15,9 @@ use malakt_core::{
 use malakt_words::{say, showing, tell, within, Lang};
 use serde_json::{json, Value};
 
+#[cfg(feature = "desktop")]
+use crate::toolbox::READ_TOOLS;
+
 use crate::api::ToolDef;
 use crate::api::{self, Group};
 #[cfg(feature = "desktop")]
@@ -3997,6 +4000,8 @@ pub fn context_note(size: &str) -> String {
     format!("この会話のコンテキストの大きさは、前の送信の時点で {size} です。")
 }
 
+pub const SCREEN_LIST_HEAD: &str = "一覧に出ているタスク";
+
 pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
 
 const MAX_THREAD_NOTE_CHARS: usize = 6000;
@@ -4444,6 +4449,65 @@ pub fn app_prompt_with(known: impl Fn(&str) -> bool) -> String {
     lines.join("\n")
 }
 
+const CLI_HEAD: &str = "CLI・bot の使い方";
+const BOT_HEAD: &str = "ほかの bot への依頼の決まり";
+const ARTIFACT_HEAD: &str = "アーティファクトの使い方";
+
+fn cli_guide() -> String {
+    format!(
+        "{CLI_HEAD}\n\
+         - {RUN_SHELL} のシェルと既存の CLI 会話・ターミナルはユーザーのメッセージの最後にアプリが書きます。シェルの構文を合わせてください。\n\
+         - 「claude で」など CLI（claude、agy、pi、codex、Cursor の agent、opencode）・モデル・effort を指定されたら、{TERMINAL} でターミナルを開き、対話モードで起動して操作します。言い直されるのを待たないでください。自分で対象を調べ、開いている端末を確認し、同じ話は開いてあるターミナルに send してください。別の対象は対象ごとに別のターミナルを開いて並行し、ビルド・サーバーも別にします。不要な端末は close で閉じてください。ユーザーにはターミナルを id の番号でなく name で伝えます。\n\
+         - Keep one CLI session per topic. Reopen closed sessions via {TERMINAL} open with resume=session ID. Never open one session twice. Send only new instructions, corrections and references on follow-ups. Supply missing context for new or reset sessions.\n\
+         - Minimize confirmations via CLI flags (check --help), read screen and answer trust/confirmation prompts with keys. Use send, read with a long wait, then report screen results. To refresh a partial screen, read with explicit lines.\n\
+         - エージェントの CLI は {RUN_SHELL} で動かさないでください。モデルと effort は指定時だけ起動オプション（{RUN_AGENTS} / {RUN_AGENT} では options）に付けます。claude は --model sonnet --effort xhigh（別名か正式名、low/medium/high/xhigh/max）、codex は -m MODEL -c model_reasoning_effort=high、ほかは --model MODEL です。\n\
+         - CLI とエージェントにはアプリ内のデータが見えません。アーティファクト・タスク・添付・発言は本文に写さず、{STAGE_FILES} でユーザーの PC の一時フォルダーにファイルとして書き出し、パスを伝えます。変更後は {IMPORT_STAGED} でアプリの中のアーティファクトに取り込んでください。作業後に不要になった一時ファイルは {STAGE_FILES} の remove で消します。\n\
+         - tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。\n\
+         - 複数対象の結果を個別にタスクのコメントに残す依頼や「-p で」「対話なしで」と言われたときは、{RUN_AGENTS} を 1 回呼び、対象ごとに 1 件ずつまとめます。既存は task_id、新規は作業と対象が分かる 1 行の title、サブタスクは parent_id を付けます。並行実行され、コメントは自動です。届いた順に要点・失敗を短く伝え、最後に全体をまとめます。\n\
+         - {RUN_AGENTS} / {RUN_AGENT} の続きは session_id を渡して {RUN_AGENT} で頼みます。{RUN_AGENT} のタスクの結果は add_comment に session_id も渡して記録します。"
+    )
+}
+
+fn bot_guide() -> String {
+    format!(
+        "{BOT_HEAD}\n\
+         - 頼まれていない作業を、ほかの bot に任せないでください。他の bot への送信を頼まれたときだけ list_ai_bots で ID を調べ {ASK_BOT} を使います。相手は別の会話です。message に対象と依頼をすべて入れ、ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を足さないでください。禁止は名指しのものだけです。元の発言は自動で付き、続きは chat_id を渡します。\n\
+         - 独立した複数対象の大きな作業は自分で判断して対象ごとに 2 つ以上に分け、bot_id なしの {ASK_BOT} に各対象・指示・結果の返し方を渡します。単独では使えません。複数 bot は 1 回の返事で同時に呼び、全結果の要点をまとめて伝えます。"
+    )
+}
+
+fn artifact_guide() -> String {
+    format!(
+        "{ARTIFACT_HEAD}\n\
+         - 表・グラフ・図・ダッシュボード・長文などは create_artifact でページにし、関連タスクは task_id を付けます。ビルド出力は folder で取り込むとオフラインでも動きます。修正は新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください。\n\
+         - 役目の違うものは別々に作り frame と parts でつなぎます。スクリプトから window.malakt.parts() と window.malakt.save() で読み書きできます。\n\
+         - 文章中心なら kind=markdown の content に書き、フレームワークは自動選択に任せます。スキルかユーザーの指定時だけ frame に題名か none を渡します。結果の frame は題名を伝え、options は ask_choice で聞き、選択後に next に従います。修正は part の markdown だけです。フレームワーク自体は <malakt-slot name=\"main\"></malakt-slot> を含む html で作ります。\n\
+         - 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」は、アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で表示したままその上で書き換えて保存できます。HTML の図は形や配置を保ち、ボタンや注釈を含むすべての文言を、スクリプト停止中も読める HTML の文字やインライン SVG の <text>・<tspan> にします。画像・canvas・スクリプトだけで描いた文字は図を残して文字をこの形に直してください。組み合わせでは編集する文言を <malakt-slot> に出す部品に置きます。独自エディタは不要です。編集ボタンは window.malakt.edit() を呼びます。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作ってください。"
+    )
+}
+
+pub fn guides_for(names: &[&str]) -> Vec<(&'static str, String)> {
+    let any = |tools: &[&str]| names.iter().any(|name| tools.contains(name));
+    let mut guides = Vec::new();
+    if any(&[
+        RUN_SHELL,
+        TERMINAL,
+        RUN_AGENT,
+        RUN_AGENTS,
+        STAGE_FILES,
+        IMPORT_STAGED,
+    ]) {
+        guides.push((CLI_HEAD, cli_guide()));
+    }
+    if any(&[ASK_BOT]) {
+        guides.push((BOT_HEAD, bot_guide()));
+    }
+    if any(&["create_artifact", "update_artifact", "get_artifact"]) {
+        guides.push((ARTIFACT_HEAD, artifact_guide()));
+    }
+    guides
+}
+
 const VOICE: [&str; 5] = [
     "返事はユーザーの言葉",
     "謝る文、反省の文",
@@ -4520,24 +4584,8 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          - For a new task each time, use create_schedule with ai_instruction for bot work. Templates support all task fields, subtasks and attachments. Change future tasks via update_schedule and add_schedule_attachment. Use set_repeat for an existing task.\n\
          - For recurring bot work without new tasks use create_routine. The bot reads workspace tasks, follows instruction (include where to write) and notifies the user. Start today if the time is still ahead. Use run_routine for immediate execution. Scheduled runs and routines can run commands and agents unattended but cannot delete or import.\n\
          \n\
-         CLI・bot\n\
-         - {RUN_SHELL} のシェルと既存の CLI 会話・ターミナルはユーザーのメッセージの最後にアプリが書きます。シェルの構文を合わせてください。\n\
-         - 「claude で」など CLI（claude、agy、pi、codex、Cursor の agent、opencode）・モデル・effort を指定されたら、{TERMINAL} でターミナルを開き、対話モードで起動して操作します。言い直されるのを待たないでください。自分で対象を調べ、開いている端末を確認し、同じ話は開いてあるターミナルに send してください。別の対象は対象ごとに別のターミナルを開いて並行し、ビルド・サーバーも別にします。不要な端末は close で閉じてください。ユーザーにはターミナルを id の番号でなく name で伝えます。\n\
-         - Keep one CLI session per topic. Reopen closed sessions via {TERMINAL} open with resume=session ID. Never open one session twice. Send only new instructions, corrections and references on follow-ups. Supply missing context for new or reset sessions.\n\
-         - Minimize confirmations via CLI flags (check --help), read screen and answer trust/confirmation prompts with keys. Use send, read with a long wait, then report screen results. To refresh a partial screen, read with explicit lines.\n\
-         - エージェントの CLI は {RUN_SHELL} で動かさないでください。モデルと effort は指定時だけ起動オプション（{RUN_AGENTS} / {RUN_AGENT} では options）に付けます。claude は --model sonnet --effort xhigh（別名か正式名、low/medium/high/xhigh/max）、codex は -m MODEL -c model_reasoning_effort=high、ほかは --model MODEL です。\n\
-         - CLI とエージェントにはアプリ内のデータが見えません。アーティファクト・タスク・添付・発言は本文に写さず、{STAGE_FILES} でユーザーの PC の一時フォルダーにファイルとして書き出し、パスを伝えます。変更後は {IMPORT_STAGED} でアプリの中のアーティファクトに取り込んでください。作業後に不要になった一時ファイルは {STAGE_FILES} の remove で消します。\n\
-         - tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。\n\
-         - 複数対象の結果を個別にタスクのコメントに残す依頼や「-p で」「対話なしで」と言われたときは、{RUN_AGENTS} を 1 回呼び、対象ごとに 1 件ずつまとめます。既存は task_id、新規は作業と対象が分かる 1 行の title、サブタスクは parent_id を付けます。並行実行され、コメントは自動です。届いた順に要点・失敗を短く伝え、最後に全体をまとめます。\n\
-         - {RUN_AGENTS} / {RUN_AGENT} の続きは session_id を渡して {RUN_AGENT} で頼みます。{RUN_AGENT} のタスクの結果は add_comment に session_id も渡して記録します。\n\
-         - 頼まれていない作業を、ほかの bot に任せないでください。他の bot への送信を頼まれたときだけ list_ai_bots で ID を調べ {ASK_BOT} を使います。相手は別の会話です。message に対象と依頼をすべて入れ、ユーザーの指示は言い換えずに書き、ユーザーが言っていない禁止・条件・制限を足さないでください。禁止は名指しのものだけです。元の発言は自動で付き、続きは chat_id を渡します。\n\
-         - 独立した複数対象の大きな作業は自分で判断して対象ごとに 2 つ以上に分け、bot_id なしの {ASK_BOT} に各対象・指示・結果の返し方を渡します。単独では使えません。複数 bot は 1 回の返事で同時に呼び、全結果の要点をまとめて伝えます。\n\
-         \n\
-         アーティファクト\n\
-         - 表・グラフ・図・ダッシュボード・長文などは create_artifact でページにし、関連タスクは task_id を付けます。ビルド出力は folder で取り込むとオフラインでも動きます。修正は新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください。\n\
-         - 役目の違うものは別々に作り frame と parts でつなぎます。スクリプトから window.malakt.parts() と window.malakt.save() で読み書きできます。\n\
-         - 文章中心なら kind=markdown の content に書き、フレームワークは自動選択に任せます。スキルかユーザーの指定時だけ frame に題名か none を渡します。結果の frame は題名を伝え、options は ask_choice で聞き、選択後に next に従います。修正は part の markdown だけです。フレームワーク自体は <malakt-slot name=\"main\"></malakt-slot> を含む html で作ります。\n\
-         - 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」は、アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で表示したままその上で書き換えて保存できます。HTML の図は形や配置を保ち、ボタンや注釈を含むすべての文言を、スクリプト停止中も読める HTML の文字やインライン SVG の <text>・<tspan> にします。画像・canvas・スクリプトだけで描いた文字は図を残して文字をこの形に直してください。組み合わせでは編集する文言を <malakt-slot> に出す部品に置きます。独自エディタは不要です。編集ボタンは window.malakt.edit() を呼びます。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作ってください。"
+         Other tools\n\
+         - 次の作業は、そのツールの定義を {READ_TOOLS} で読んでから進めます。使い方の決まりも一緒に届きます。CLI・モデル・effort の指定（「claude で」など）は {TERMINAL}、対象ごとに結果を残す作業や「-p で」「対話なしで」は {RUN_AGENTS}、シェルは {RUN_SHELL}、表・グラフ・図・ダッシュボード・長文のページと「ダイレクト編集」の頼みは create_artifact か update_artifact、独立した複数対象の大きな作業とほかの bot への依頼は {ASK_BOT} です。"
     );
     app_prompt() + &prompt + &persona + &skills
 }
@@ -5348,7 +5396,7 @@ mod tests {
 
     #[test]
     fn naming_an_agent_cli_means_driving_it_in_terminals_and_never_the_shell() {
-        let prompt = system_prompt("");
+        let prompt = told();
         let rule = prompt
             .lines()
             .find(|l| l.contains("「claude で」"))
@@ -5418,9 +5466,63 @@ mod tests {
         assert!(voice.contains("返事はユーザーの言葉"));
     }
 
+    const SYSTEM_TOKENS: u64 = 3_000;
+
+    const TOOL_TOKENS: u64 = 4_500;
+
+    fn told() -> String {
+        let used = [RUN_SHELL, ASK_BOT, "create_artifact"];
+        let guides = guides_for(&used).into_iter().map(|(_, guide)| guide);
+        std::iter::once(system_prompt(""))
+            .chain(guides)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_rules_of_a_tool_arrive_when_it_is_read_and_stay_after_the_talk_is_shortened() {
+        use crate::wire::{ToolCall, Turn};
+        let system = system_prompt("");
+        assert!(!system.contains("「claude で」など CLI（"));
+        assert!(!system.contains("<malakt-slot"));
+        let all = definitions();
+        let names = serde_json::json!({"names": ["create_artifact"]});
+        let read = crate::toolbox::read(&all, &names).unwrap();
+        assert!(read.contains("<malakt-slot"), "{read}");
+        assert!(!read.contains("「claude で」"), "{read}");
+        let turns = [
+            Turn::User("q7xk2mvp".into()),
+            Turn::Assistant {
+                text: String::new(),
+                calls: vec![ToolCall {
+                    id: "c1".into(),
+                    name: crate::toolbox::READ_TOOLS.into(),
+                    args: names,
+                }],
+                raw: None,
+            },
+        ];
+        let sent = crate::compact::fit_from(&turns, u64::MAX, 0).unwrap();
+        let Turn::User(first) = &sent[0] else {
+            panic!("{sent:?}")
+        };
+        assert!(first.contains("<malakt-slot"), "{first}");
+    }
+
+    #[test]
+    fn the_fixed_instructions_stay_within_their_size() {
+        let size = crate::compact::tokens_of(&system_prompt(""));
+        assert!(size <= SYSTEM_TOKENS, "{size}");
+        let mut all = definitions();
+        all.extend(crate::api::definitions(crate::api::Group::App));
+        let offered = crate::toolbox::offered(all);
+        let size = crate::compact::fixed_tokens("", &offered);
+        assert!(size <= TOOL_TOKENS, "{size}");
+    }
+
     #[test]
     fn simple_work_stays_in_the_conversation() {
-        let prompt = super::system_prompt("");
+        let prompt = told();
         assert!(prompt.contains("人が手で作業するより長い時間をかけないでください"));
         assert!(prompt.contains("ほかの bot やエージェントに頼んだりせず"));
         assert!(prompt.contains("頼まれていない作業を、ほかの bot に任せないでください"));
@@ -5437,7 +5539,7 @@ mod tests {
 
     #[test]
     fn the_bot_does_what_the_user_asked_without_adding_limits_or_skills() {
-        let prompt = super::system_prompt("");
+        let prompt = told();
         assert!(prompt.contains("bot の作業を禁じる設定や許可の仕組みはありません"));
         assert!(prompt.contains("ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください"));
         assert!(prompt.contains("ユーザーの指示は言い換えずに書き"));
@@ -6478,7 +6580,7 @@ mod tests {
             assert!(p["frame"]["description"].is_string(), "{}", tool.name);
             assert_eq!(p["parts"]["type"], "array", "{}", tool.name);
         }
-        assert!(system_prompt("").contains("frame に"));
+        assert!(told().contains("frame に"));
     }
 
     #[test]
@@ -6634,7 +6736,7 @@ mod tests {
         assert_eq!(offered.len(), MAX_CHOICES);
         assert_eq!(offered.last(), Some(&json!(NO_FRAME)));
 
-        let prompt = system_prompt("");
+        let prompt = told();
         for word in ["フレームワーク", "options", "none", "ask_choice"] {
             assert!(prompt.contains(word), "{word}");
         }
@@ -6675,7 +6777,7 @@ mod tests {
 
     #[test]
     fn a_bot_is_told_that_editing_happens_on_the_page_as_it_is_shown() {
-        let prompt = system_prompt("");
+        let prompt = told();
         for word in [
             "表示したままその上で書き換えて保存できます",
             "「ダイレクトに編集」「プレビュー編集」「その場で編集」",
@@ -7860,7 +7962,7 @@ mod tests {
 
     #[test]
     fn the_system_prompt_stays_the_same_between_requests() {
-        let prompt = system_prompt("");
+        let prompt = told();
         assert!(prompt.contains("github_fetch"));
         assert!(prompt.contains("repo_fetch"));
         assert!(

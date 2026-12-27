@@ -530,7 +530,61 @@ pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>>
         }
     }
     used::without_repeated_notes(&mut sent);
+    #[cfg(feature = "desktop")]
+    keep_guides(turns, &mut sent);
     (sent != turns).then_some(sent)
+}
+
+#[cfg(feature = "desktop")]
+fn used_tools(turns: &[Turn]) -> Vec<String> {
+    let mut used = Vec::new();
+    for turn in turns {
+        let Turn::Assistant { calls, .. } = turn else {
+            continue;
+        };
+        for call in calls {
+            if call.name == crate::toolbox::READ_TOOLS {
+                let names = call.args["names"].as_array().into_iter().flatten();
+                used.extend(names.filter_map(Value::as_str).map(str::to_owned));
+            } else {
+                used.push(crate::toolbox::unwrap(call).name);
+            }
+        }
+    }
+    used
+}
+
+#[cfg(feature = "desktop")]
+fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
+    let used = used_tools(turns);
+    let used: Vec<&str> = used.iter().map(String::as_str).collect();
+    let lost: Vec<String> = crate::tools::guides_for(&used)
+        .into_iter()
+        .filter(|(head, _)| {
+            !sent.iter().any(|turn| match turn {
+                Turn::Tool { name, output, .. } => {
+                    name == crate::toolbox::READ_TOOLS && output.contains(head)
+                }
+                _ => false,
+            })
+        })
+        .map(|(_, guide)| guide)
+        .collect();
+    if lost.is_empty() {
+        return;
+    }
+    let lost = lost.join("\n\n");
+    let first = sent.iter_mut().find_map(|turn| match turn {
+        Turn::User(text) => Some(text),
+        _ => None,
+    });
+    match first {
+        Some(text) => {
+            let at = text.find(crate::tools::NOTE_HEAD).unwrap_or(text.len());
+            text.insert_str(at, &format!("\n\n{lost}"));
+        }
+        None => sent.insert(0, Turn::User(lost)),
+    }
 }
 
 fn shortened(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {

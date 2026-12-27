@@ -19,7 +19,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::{
     App, Cursor, Entry, Go, Of, Pane, Picking, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
 };
-use crate::bot::{Chat, State};
+use crate::bot::{Chat, Picked, State};
 use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
@@ -591,6 +591,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             editor,
             back,
             link,
+            picked,
             chooser,
             history,
             react,
@@ -608,7 +609,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                     padded,
                     chat,
                     (editor, chooser),
-                    (*back, *link),
+                    (*back, *link, picked),
                     on,
                 );
                 spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
@@ -1434,6 +1435,7 @@ struct Row {
     line: Line<'static>,
     links: Vec<(u16, u16, usize)>,
     choice: Option<String>,
+    selected: bool,
     acts: Vec<(u16, u16, Pressed)>,
 }
 
@@ -1443,6 +1445,7 @@ impl From<Line<'static>> for Row {
             line,
             links: Vec::new(),
             choice: None,
+            selected: false,
             acts: Vec::new(),
         }
     }
@@ -1482,12 +1485,26 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
                 line: Line::from(spans),
                 links: places,
                 choice: None,
+                selected: false,
                 acts: Vec::new(),
             });
         }
         at += 1;
     }
     (rows, links)
+}
+
+fn marked(item: &Value, width: usize) -> Vec<Line<'static>> {
+    let marks = reactions(item);
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let rows = wrap(&marks, width).into_iter();
+    let rows = rows.map(|text| Line::styled(text, ink(MUTED)));
+    match item["k"].as_str() {
+        Some("user") => rows.map(|line| line.alignment(Alignment::Right)).collect(),
+        _ => rows.collect(),
+    }
 }
 
 fn reactions(item: &Value) -> String {
@@ -1683,7 +1700,7 @@ fn talk(
     area: Rect,
     chat: &Chat,
     (editor, chooser): (&Editor, Option<&Chooser>),
-    (back, chosen): (usize, Option<usize>),
+    (back, chosen, picked): (usize, Option<usize>, &Picked),
     on: bool,
 ) -> (
     Places<String>,
@@ -1738,28 +1755,22 @@ fn talk(
             links.extend(found);
         } else if let Some((_, options)) = open.as_ref().filter(|(of, _)| *of == at) {
             for (ix, one) in options.iter().enumerate() {
-                let style = match chat.picked == Some(ix) {
+                let selected = chat.picked_at(picked) == Some(ix);
+                let style = match selected {
                     true => Style::new().bg(CHOSEN).fg(INK),
                     false => ink(BLUE),
                 };
                 for text in wrap(one, width.saturating_sub(2)) {
                     let mut row = Row::from(Line::styled(format!(" {text} "), style));
                     row.choice = Some((*one).to_owned());
+                    row.selected = selected;
                     lines.push(row);
                 }
             }
         } else {
             lines.extend(said(item, width).into_iter().map(Row::from));
         }
-        let marks = reactions(item);
-        if !marks.is_empty() {
-            let line = Line::styled(marks, ink(MUTED));
-            let line = match kind {
-                "user" => line.alignment(Alignment::Right),
-                _ => line,
-            };
-            lines.push(line.into());
-        }
+        lines.extend(marked(item, width).into_iter().map(Row::from));
         let editing = editor.editing.as_ref();
         let editing = editing.filter(|(id, _)| id == chat.id());
         if editing.is_some_and(|&(_, of)| chat.row_of(of) == at) {
@@ -1823,7 +1834,7 @@ fn talk(
         }
     }
     let room = body.height.saturating_sub(1) as usize;
-    let has = |row: &Row| row.links.iter().any(|l| Some(l.2) == chosen);
+    let has = |row: &Row| row.selected || row.links.iter().any(|l| Some(l.2) == chosen);
     let back = match lines.iter().position(has) {
         Some(at) => (lines.len() - at).saturating_sub(room.max(1)),
         None => back,
@@ -2370,6 +2381,16 @@ mod tests {
     }
 
     #[test]
+    fn many_reactions_are_wrapped_to_the_pane() {
+        let item = serde_json::json!({"k": "user", "t": "k3", "r": [
+            {"e": "👍"}, {"e": "🎉"}, {"e": "👀"}, {"e": "🚀"},
+        ]});
+        let rows = marked(&item, 6);
+        assert!(rows.len() > 1);
+        assert!(rows.iter().all(|row| row.width() <= 6));
+    }
+
+    #[test]
     fn reactions_of_both_sides_are_written_together() {
         let item = serde_json::json!({"k": "assistant", "t": "k3", "r": [
             {"e": "👍"}, {"e": "🎉", "bot": true},
@@ -2429,6 +2450,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,
@@ -2518,6 +2540,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,
@@ -2755,6 +2778,7 @@ mod tests {
                 editor: Editor::default(),
                 back: 0,
                 link: None,
+                picked: None,
                 chooser: None,
                 history: None,
                 react: None,

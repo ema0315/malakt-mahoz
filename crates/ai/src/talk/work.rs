@@ -38,7 +38,13 @@ impl Talk {
             .collect();
         let offered = toolbox::worker(tools.all(), &names);
         let given: Vec<&str> = offered.iter().map(|tool| tool.name.as_ref()).collect();
-        let system = format!("{WORKER_PROMPT}\n\n{}", work_lines(ask.system, &given));
+        #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
+        let mut system = format!("{WORKER_PROMPT}\n\n{}", work_lines(ask.system, &given));
+        #[cfg(feature = "desktop")]
+        for (_, guide) in crate::tools::guides_for(&given) {
+            system.push_str("\n\n");
+            system.push_str(guide.as_ref());
+        }
         let worker_ask = Ask {
             system: &system,
             tools: &offered,

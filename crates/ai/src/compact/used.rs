@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::{skills_of, starts_message, turn_tokens, POOL_TOOL, WORK_MARK};
 use crate::toolbox::{DELEGATE, READ_TOOLS};
-use crate::tools::{NOTE_HEAD, WORKSPACE_SKILLS_HEAD};
+use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
 use crate::wire::{strip_thinking, Turn, CONTINUE};
 
 const KEPT_CHARS: usize = 200;
@@ -131,7 +131,7 @@ fn blocks(note: &str) -> Vec<String> {
 
 pub(super) fn without_repeated_notes(turns: &mut [Turn]) {
     let mut before: Vec<String> = Vec::new();
-    for turn in turns {
+    for turn in &mut *turns {
         let Turn::User(text) = turn else { continue };
         let Some(at) = text.rfind(NOTE_HEAD) else {
             continue;
@@ -155,6 +155,31 @@ pub(super) fn without_repeated_notes(turns: &mut [Turn]) {
             *text = kept;
         }
         before = now;
+    }
+    without_old_lists(turns);
+}
+
+fn without_old_lists(turns: &mut [Turn]) {
+    let mut newer = false;
+    for turn in turns.iter_mut().rev() {
+        let Turn::User(text) = turn else { continue };
+        let Some(at) = text.rfind(NOTE_HEAD) else {
+            continue;
+        };
+        let note = blocks(&text[at + NOTE_HEAD.len()..]);
+        let listed = |block: &String| block.starts_with(SCREEN_LIST_HEAD);
+        if !note.iter().any(listed) {
+            continue;
+        }
+        if newer {
+            let kept: Vec<&str> = note
+                .iter()
+                .filter(|block| !listed(block))
+                .map(String::as_str)
+                .collect();
+            *text = format!("{}{NOTE_HEAD}{}", &text[..at], kept.join("\n"));
+        }
+        newer = true;
     }
 }
 
@@ -195,6 +220,25 @@ mod tests {
             Turn::Tool { output, .. } => output,
             _ => panic!("{turn:?}"),
         }
+    }
+
+    #[test]
+    fn only_the_newest_task_list_of_the_screen_is_sent() {
+        let asked = |rows: &str| {
+            Turn::User(format!(
+                "q7xk2mvp{NOTE_HEAD}k3vn8rtc\n{SCREEN_LIST_HEAD}（1 件）:\n- {rows}\ny9fz3wqd"
+            ))
+        };
+        let turns = [asked("t6rc1vbn"), said("", &[]), asked("w2hd5qpe")];
+        let sent = fit_from(&turns, u64::MAX, 0).unwrap();
+        let Turn::User(old) = &sent[0] else {
+            panic!("{sent:?}")
+        };
+        assert_eq!(old, &format!("q7xk2mvp{NOTE_HEAD}k3vn8rtc\ny9fz3wqd"));
+        let Turn::User(new) = &sent[2] else {
+            panic!("{sent:?}")
+        };
+        assert!(new.contains("w2hd5qpe"), "{new}");
     }
 
     #[test]
