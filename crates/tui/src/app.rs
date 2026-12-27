@@ -107,6 +107,7 @@ pub enum Typing {
     Due(String),
     Start(String),
     Description(String),
+    Subtask(String),
     Choose(Picking),
 }
 
@@ -114,7 +115,13 @@ pub enum Typing {
 pub enum Of {
     Assignee,
     Label,
+    Place,
+    Delete,
 }
+
+const KEEP: &str = "keep";
+const UNLINK: &str = "unlink";
+const DELETE: &str = "delete";
 
 #[derive(PartialEq)]
 pub struct Choice {
@@ -130,11 +137,15 @@ pub struct Picking {
     pub of: Of,
     pub options: Vec<(String, String, bool)>,
     pub at: usize,
+    pub about: Vec<&'static str>,
+    pub asked: String,
 }
 
 impl Picking {
-    fn read(store: &Store, task: &str, of: Of) -> malakt_core::Result<Self> {
+    fn read(store: &Store, task: &str, of: Of, here: Option<&str>) -> malakt_core::Result<Self> {
         let task = store.task(task)?;
+        let mut about = Vec::new();
+        let mut asked = String::new();
         let workspace = task.workspace_id.as_deref();
         let options = match of {
             Of::Assignee => store
@@ -158,8 +169,39 @@ impl Picking {
                     })
                     .collect()
             }
+            Of::Place => {
+                let workspaces = store.workspaces()?;
+                let paths = view::workspace_paths(&workspaces);
+                let mut all: Vec<(String, String, bool)> = workspaces
+                    .iter()
+                    .map(|w| {
+                        let on = task.workspace_id.as_deref() == Some(w.id.as_str());
+                        let name = paths.get(w.id.as_str()).cloned().unwrap_or_default();
+                        (w.id.clone(), name, on)
+                    })
+                    .collect();
+                all.sort_by(|a, b| a.1.cmp(&b.1));
+                let unfiled = say!("未所属").to_owned();
+                all.insert(0, (String::new(), unfiled, task.workspace_id.is_none()));
+                all
+            }
+            Of::Delete => {
+                asked = say!("{n} 件のタスクを削除します。元に戻せません。", n = 1);
+                let mut all = vec![(KEEP.into(), say!("キャンセル").into(), false)];
+                if here.is_some() && !task.linked_workspace_ids.is_empty() {
+                    about.push(say!(
+                        "ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。"
+                    ));
+                    let unlink = say!("このワークスペースから外す");
+                    all.push((UNLINK.into(), unlink.into(), false));
+                }
+                all.push((DELETE.into(), say!("削除する").into(), false));
+                all
+            }
         };
         Ok(Self {
+            about,
+            asked,
             task: task.id,
             of,
             options,
@@ -168,7 +210,10 @@ impl Picking {
     }
 
     pub fn shown(&self, query: &str) -> Vec<Choice> {
-        let query = query.trim();
+        let query = match self.of {
+            Of::Delete => "",
+            _ => query.trim(),
+        };
         let low = query.to_lowercase();
         let mut shown: Vec<Choice> = self
             .options
@@ -193,7 +238,7 @@ impl Picking {
         shown
     }
 
-    fn act(&self, query: &str) -> Option<Act> {
+    fn act(&self, query: &str, here: Option<&str>) -> Option<Act> {
         let choice = self.shown(query).into_iter().nth(self.at)?;
         let id = self.task.clone();
         Some(match self.of {
@@ -208,6 +253,18 @@ impl Picking {
             Of::Label => Act::AddLabel {
                 id,
                 text: choice.value,
+            },
+            Of::Place => Act::Move {
+                ids: vec![id],
+                workspace: Some(choice.value).filter(|w| !w.is_empty()),
+            },
+            Of::Delete => match choice.value.as_str() {
+                DELETE => Act::DeleteTasks { ids: vec![id] },
+                UNLINK => Act::UnlinkTasks {
+                    ids: vec![id],
+                    workspace: here?.to_owned(),
+                },
+                _ => return None,
             },
         })
     }
@@ -1849,12 +1906,29 @@ impl App {
                     list.typing = Typing::Description(task.id.clone());
                 }
             }
-            KeyCode::Char(c @ ('w' | 'l')) => {
+            KeyCode::Char('z') if key.modifiers.contains(KeyModifiers::CONTROL) => self.undo(),
+            KeyCode::Char('u') => self.undo(),
+            KeyCode::Char('t') => {
+                if let Some(task) = list.target() {
+                    list.editor.take();
+                    list.typing = Typing::Subtask(task.id.clone());
+                }
+            }
+            code @ (KeyCode::Char('w' | 'l' | 'm') | KeyCode::Delete | KeyCode::Backspace) => {
                 let Some(task) = list.target() else {
                     return;
                 };
-                let of = if c == 'w' { Of::Assignee } else { Of::Label };
-                match Picking::read(&self.store, &task.id, of) {
+                let of = match code {
+                    KeyCode::Char('w') => Of::Assignee,
+                    KeyCode::Char('l') => Of::Label,
+                    KeyCode::Char('m') => Of::Place,
+                    _ => Of::Delete,
+                };
+                let here = match &list.place {
+                    Place::Workspace(id) => Some(id.as_str()),
+                    _ => None,
+                };
+                match Picking::read(&self.store, &task.id, of, here) {
                     Ok(picking) => {
                         list.editor.take();
                         list.typing = Typing::Choose(picking);
@@ -1933,17 +2007,36 @@ impl App {
             KeyCode::Down => picking.at = (picking.at + 1).min(last),
             KeyCode::Enter => {
                 picking.at = picking.at.min(last);
-                let Some(act) = picking.act(&query) else {
-                    return;
+                let here = match &list.place {
+                    Place::Workspace(id) => Some(id.clone()),
+                    _ => None,
                 };
                 let (task, of, at) = (picking.task.clone(), picking.of, picking.at);
-                let done = self.change_task(act).map(|_| ());
+                let act = picking.act(&query, here.as_deref());
+                let once = matches!(of, Of::Place | Of::Delete);
+                let Some(act) = act else {
+                    if once {
+                        list.typing = Typing::None;
+                    }
+                    return;
+                };
+                let done = self.change_task(act);
                 if done.is_ok() {
                     list.editor.take();
+                    if once {
+                        list.typing = Typing::None;
+                    }
                 }
                 let me = self.me();
-                let read = done.and_then(|()| list.read(&self.store, me.as_deref()));
-                let again = read.and_then(|()| Picking::read(&self.store, &task, of));
+                let read = done.and_then(|_| list.read(&self.store, me.as_deref()));
+                if once {
+                    if read.is_ok() && list.chosen_row().is_none() {
+                        list.choose(list.cursor.at);
+                    }
+                    self.note(read);
+                    return;
+                }
+                let again = read.and_then(|()| Picking::read(&self.store, &task, of, None));
                 match again {
                     Ok(mut picking) => {
                         picking.at = if query.trim().is_empty() { at } else { 0 };
@@ -1958,6 +2051,11 @@ impl App {
                 picking.at = 0;
             }
         }
+    }
+
+    fn undo(&mut self) {
+        let undone = lock::write_while_unlocked(&mut self.store, |s| s.undo());
+        self.note(undone.map(|_| ()));
     }
 
     pub(crate) fn write<T>(
@@ -2008,6 +2106,13 @@ impl App {
             }
             Typing::Description(id) => {
                 let act = Act::Description {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Subtask(id) => {
+                let act = Act::Subtask {
                     id: id.clone(),
                     text: text.clone(),
                 };
@@ -3180,6 +3285,40 @@ mod tests {
         assert_eq!(app.store.task(&id).unwrap().categories, ["t4hz9w"]);
         press(&mut app, KeyCode::Enter);
         assert!(app.store.task(&id).unwrap().categories.is_empty());
+    }
+
+    #[test]
+    fn a_subtask_is_added_and_the_task_is_moved_from_the_keys() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let place = app.store.create_workspace(None, "q7xk2m").unwrap().id;
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Char('t'));
+        typed(&mut app, "h3vz8n");
+        press(&mut app, KeyCode::Enter);
+        let subtasks = app.store.subtasks(&id).unwrap();
+        assert_eq!(subtasks[0].title, "h3vz8n");
+        press(&mut app, KeyCode::Char('m'));
+        typed(&mut app, "q7xk");
+        press(&mut app, KeyCode::Enter);
+        let moved = app.store.task(&id).unwrap();
+        assert_eq!(moved.workspace_id, Some(place));
+        assert!(list(&app).typing == Typing::None);
+    }
+
+    #[test]
+    fn a_task_is_deleted_only_after_the_answer_and_undo_brings_it_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Delete);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).is_ok());
+        press(&mut app, KeyCode::Delete);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).is_err());
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.store.task(&id).is_ok());
     }
 
     #[test]
