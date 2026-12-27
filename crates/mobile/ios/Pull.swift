@@ -106,7 +106,7 @@ final class PullView: UIView, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        other is UIPanGestureRecognizer && other.view is UIScrollView
+        (other.view as? UIScrollView)?.panGestureRecognizer === other
     }
 }
 

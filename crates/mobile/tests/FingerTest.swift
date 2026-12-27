@@ -284,7 +284,7 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
-        let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.touch("会話の一覧") }]
+        let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.thing("会話の一覧").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }]
         for fold in folds {
             touch("会話の一覧")
             wait("list of chats") { thing("chats-shade").exists }
