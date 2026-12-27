@@ -203,8 +203,8 @@ pub fn choices_follow_reply(items: &[Item], ix: usize) -> bool {
 pub use malakt_ai::tools::MAX_CHOICES;
 
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
-pub const HEARD_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 use crate::reactions::TURN as REACTION_TURN;
+pub use malakt_ai::talk::HEARD_GRACE;
 const MAX_EDIT_OLD_CHARS: usize = 400;
 const AGENT_ID_LINES: usize = 200;
 
@@ -10116,8 +10116,8 @@ impl Session {
                 match rx.recv().await {
                     Ok(ShellNews::Ended(result)) => {
                         let text = result.unwrap_or_else(|why| why);
-                        report.tell(AgentEvent::Talk(format!(
-                            "裏で実行していたコマンドが終わりました。\nコマンド: {command}\n{text}"
+                        report.tell(AgentEvent::Talk(malakt_ai::talk::ended_report(
+                            &command, &text,
                         )));
                         return;
                     }
@@ -10132,11 +10132,7 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        Ok(
-            "コマンドはまだ動いています。止めていません。結果は終わったらこの会話に届きます。\
-             ユーザーから続きの発言が届いたので、先にそれを読んでください。"
-                .to_owned(),
-        )
+        Ok(malakt_ai::talk::STILL_RUNNING.to_owned())
     }
 
     async fn ask_agent(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {

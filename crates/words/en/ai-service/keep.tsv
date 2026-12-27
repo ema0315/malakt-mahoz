@@ -34,6 +34,8 @@ crates/ai/src/shell.rs	{name} の書き方で書いてください。PowerShell 
 crates/ai/src/shell.rs	{name} の書き方で書いてください。bash と書き方が違うところに気をつけてください。PowerShell や cmd の書き方は使えません。
 crates/ai/src/shell.rs	子のプロセスをまとめられませんでした: {error}
 crates/ai/src/talk.rs	*
+crates/ai/src/talk/behind.rs	裏で実行していたコマンドが終わりました。\nコマンド: {command}\n{text}
+crates/ai/src/talk/behind.rs	コマンドはまだ動いています。止めていません。結果は終わったらこの会話に届きます。ユーザーから続きの発言が届いたので、先にそれを読んでください。
 crates/ai/src/talk/fitting.rs	ここより前の {point} 件のやり取りを、話題ごとの見出しと番号だけにしました。次の送信から使います。元の全文はコンテキストプールにあります。
 crates/ai/src/talk/rooms.rs	ユーザーが、前に送った発言「{}」を「{}」に書き直しました。
 crates/ai/src/talk/rooms.rs	並列の別の会話「{title}」が失敗しました: {}
