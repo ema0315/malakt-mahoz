@@ -36,7 +36,7 @@ impl Terms {
         tab_groups::gathered(&self.groups, ids)
     }
 
-    fn holds(&self, tab: u64) -> bool {
+    pub(super) fn holds(&self, tab: u64) -> bool {
         self.tab(tab).is_some() || self.page(tab).is_some_and(|page| !page.popup)
     }
 
