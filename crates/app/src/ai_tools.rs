@@ -1205,7 +1205,7 @@ impl MainView {
                     .find(|a| a.code() == code)
                     .ok_or_else(|| {
                         say!(
-                            "settings_layout は columns / stacked のどれかです: {code}",
+                            "settings_layout は columns / stacked / fold のどれかです: {code}",
                             code
                         )
                     })?,

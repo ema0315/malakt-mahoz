@@ -466,7 +466,7 @@ pub(crate) struct SettingsLaid {
     items: Vec<Setting>,
     shown: Vec<crate::state::CustomizeSection>,
     compact: bool,
-    columns: bool,
+    arrange: Arrange,
     with_preview: bool,
 }
 
@@ -566,6 +566,33 @@ pub(crate) enum SettingKey {
 }
 
 impl SettingKey {
+    fn folds(self) -> bool {
+        use crate::ai_settings::AiRow as Ai;
+        use crate::download_settings::DownloadRow as Download;
+        matches!(
+            self,
+            SettingKey::Ai(
+                Ai::Custom
+                    | Ai::Server
+                    | Ai::UsageShell
+                    | Ai::AgentShell
+                    | Ai::Coordinator
+                    | Ai::BrowserLinks
+                    | Ai::SlackBrowser
+                    | Ai::Shell
+                    | Ai::AcpShell
+                    | Ai::WatchMinutes
+                    | Ai::WatchInstruction
+                    | Ai::CatchRecent
+            ) | SettingKey::Download(Download::Ask | Download::Subfolder)
+                | SettingKey::MonoFont
+                | SettingKey::Color(crate::theme::Slot::Light | crate::theme::Slot::Dark)
+                | SettingKey::Density
+                | SettingKey::Feel
+                | SettingKey::McpHttp
+        )
+    }
+
     fn nested(self) -> bool {
         matches!(
             self,
@@ -8268,7 +8295,7 @@ impl MainView {
         };
         SettingsLaid {
             compact: width < SETTINGS_COMPACT_WIDTH,
-            columns: self.settings_arrange == Arrange::Columns,
+            arrange: self.settings_arrange,
             with_preview: !searching && width >= SETTINGS_PREVIEW_WIDTH,
             query,
             pages,
@@ -8441,9 +8468,9 @@ impl MainView {
             }
         }
         let changed = before.as_ref().is_none_or(|b| {
-            b.shown != laid.shown || b.query != laid.query || b.columns != laid.columns
+            b.shown != laid.shown || b.query != laid.query || b.arrange != laid.arrange
         });
-        if before.as_ref().is_some_and(|b| b.columns != laid.columns) {
+        if before.as_ref().is_some_and(|b| b.arrange != laid.arrange) {
             self.settings_heights.borrow_mut().fill(None);
         }
         if changed || scroll.item_count() != laid.shown.len() {
@@ -8543,16 +8570,71 @@ impl MainView {
         if let Some(title) = title {
             block = block.child(div().px_1().pb_1().text_xl().child(title));
         }
-        let mut card = setting_card(cx);
-        let mut first = true;
-        for item in laid.items.iter().filter(|item| item.section == section) {
-            let line = self.setting_row(item, first, cx);
-            card = card.child(if item.key.nested() {
+        let folding = laid.arrange == Arrange::Fold && laid.query.is_empty();
+        let (more, usual): (Vec<&Setting>, Vec<&Setting>) = laid
+            .items
+            .iter()
+            .filter(|item| item.section == section)
+            .partition(|item| folding && item.key.folds());
+        let line = |this: &Self, item: &Setting, first: bool, cx: &mut Context<Self>| {
+            let line = this.setting_row(item, first, cx);
+            if item.key.nested() {
                 div().pl_6().child(line).into_any_element()
             } else {
                 line
-            });
+            }
+        };
+        let mut card = setting_card(cx);
+        let mut first = true;
+        for item in usual {
+            card = card.child(line(self, item, first, cx));
             first = false;
+        }
+        if !more.is_empty() {
+            let open = self.unfolded.contains(&section);
+            let names = more.iter().map(|item| item.name).collect::<Vec<_>>();
+            card = card.child(
+                row()
+                    .id(("settings-more", section.index()))
+                    .min_h(px(44.))
+                    .gap_2()
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(!first, |d| {
+                        d.border_t_1().border_color(theme.border.opacity(0.6))
+                    })
+                    .child(
+                        app_icon(if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        })
+                        .small(),
+                    )
+                    .child(div().flex_none().child(say!("詳細")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(names.join(say!("・"))),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !this.unfolded.remove(&section) {
+                            this.unfolded.insert(section);
+                        }
+                        this.appearance_scroll.splice(ix..ix + 1, 1);
+                        cx.notify();
+                    }))
+                    .test_support(),
+            );
+            if open {
+                for item in more {
+                    card = card.child(line(self, item, false, cx));
+                }
+            }
         }
         let single = laid
             .shown
@@ -8569,7 +8651,7 @@ impl MainView {
                 .child(app_icon(section.icon()).small())
                 .child(div().min_w_0().child(section.label()))
         });
-        if laid.columns && !laid.compact {
+        if laid.arrange == Arrange::Columns && !laid.compact {
             return block
                 .child(
                     row()
@@ -9853,6 +9935,7 @@ impl MainView {
                             match arrange {
                                 Arrange::Columns => say!("2段組"),
                                 Arrange::Stacked => say!("1段"),
+                                Arrange::Fold => say!("詳細を畳む"),
                             },
                             self.settings_arrange == arrange,
                             cx,

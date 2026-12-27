@@ -255,6 +255,7 @@ URL から追加	URL에서 추가
 2段組	2단
 1段	1단
 並び	정렬
-settings_layout は columns / stacked のどれかです: {code}	settings_layout은 columns / stacked 중 하나입니다: {code}
 設定の並べ方を保存できませんでした	설정 배치를 저장하지 못했습니다
 段組	단 구성
+settings_layout は columns / stacked / fold のどれかです: {code}	settings_layout은 columns / stacked / fold 중 하나입니다: {code}
+詳細を畳む	상세 접기

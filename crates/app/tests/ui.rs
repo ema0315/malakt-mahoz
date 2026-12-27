@@ -3417,6 +3417,28 @@ fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppCont
     assert_eq!(tile(cx), columns);
 }
 
+#[gpui_kit::test]
+fn settings_details_stay_folded_until_opened(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(malakt_core::prefs::Arrange::Fold, cx)
+        })
+    });
+    click(cx, window, "open-settings");
+    click(cx, window, section_nav(Section::Look));
+    let more = ("settings-more", Section::Look.index());
+    ui(cx, window, |window, _| {
+        assert!(window.find(more).visible());
+    });
+    click(cx, window, more);
+    cx.update(|cx| assert!(view.read(cx).unfolded.contains(&Section::Look)));
+    click(cx, window, more);
+    cx.update(|cx| assert!(view.read(cx).unfolded.is_empty()));
+}
+
 fn let_dialogs_settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..12 {
         cx.executor()
