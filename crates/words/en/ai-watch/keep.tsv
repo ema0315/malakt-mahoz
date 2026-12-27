@@ -92,3 +92,6 @@ crates/ai/src/compact.rs	\n\n⟦作業の記録⟧\n
 crates/ai/src/compact.rs	（古いツールの結果なので省きました。元は {count} 文字で、{POOL_TOOL} で読めます）\n{head}
 crates/ai/src/compact/used.rs	{}\n（ツールの結果は {POOL_TOOL} の n{ix} で読めます）
 crates/ai/src/compact/used.rs	（使い終わった結果なので省きました。全部（{count} 文字）は {POOL_TOOL} の n{ix} で読めます）\n{head}
+crates/ai/src/compact/memo.rs	⟦/メモ⟧
+crates/ai/src/compact/memo.rs	⟦メモ⟧
+crates/ai/src/compact/memo.rs	（アプリから: 決めごとと進行中の用件のメモです）

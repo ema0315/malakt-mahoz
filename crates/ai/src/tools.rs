@@ -4532,11 +4532,12 @@ pub fn talk_lines(system: &str, given: &[&str]) -> String {
     let head = head.split("\nTool use\n").next().unwrap_or_default();
     let used = |line: &&str| uses_only(line, given);
     let lines: Vec<&str> = head.lines().filter(used).collect();
-    let rest = match rest.starts_with(SKILLS_HEAD) {
-        true => format!("\n\n{rest}"),
-        false => rest.to_owned(),
-    };
-    format!("{}{rest}", lines.join("\n").trim_end())
+    let head = lines.join("\n");
+    let head = head.trim_end();
+    match !head.is_empty() && rest.starts_with(SKILLS_HEAD) {
+        true => format!("{head}\n\n{rest}"),
+        false => format!("{head}{rest}"),
+    }
 }
 
 fn uses_only(line: &str, given: &[&str]) -> bool {
