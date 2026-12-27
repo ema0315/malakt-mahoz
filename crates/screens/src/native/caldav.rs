@@ -48,6 +48,13 @@ pub fn tie_this_thread(ties: Arc<dyn Ties>) {
     TIES.set(Some(ties));
 }
 
+pub fn tied<T>(ties: Arc<dyn Ties>, run: impl FnOnce() -> T) -> T {
+    let before = TIES.replace(Some(ties));
+    let done = run();
+    TIES.set(before);
+    done
+}
+
 pub fn ties() -> Option<Arc<dyn Ties>> {
     TIES.with_borrow(Clone::clone)
 }

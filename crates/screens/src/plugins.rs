@@ -84,6 +84,7 @@ fn look(s: &mut Store, asked: &Values, web: Web) -> Result<Value> {
     }
     let old = now.plugin(&m.id).map(|old| &old.manifest);
     let mut offer = about(m);
+    offer["folder"] = json!(m.id);
     offer["before"] = json!(old.map(|old| &old.version));
     offer["url"] = json!(fetched.origin.url);
     offer["landed"] = json!(fetched.origin.landed);

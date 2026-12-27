@@ -134,6 +134,11 @@ fn find(terminal: &Terminal, text: &str) -> Option<(usize, usize)> {
     None
 }
 
+fn new_shell(terminal: &Terminal) -> (usize, usize) {
+    let (x, y) = place(terminal, "ターミナル");
+    (x, y + 1)
+}
+
 fn mouse(terminal: &Terminal, action: Action, at: (usize, usize)) {
     terminal.mouse(Button::Left, action, at, &Key::default());
     std::thread::sleep(Duration::from_millis(100));
@@ -237,8 +242,8 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
 fn stopping_ends_the_shells_and_closes_the_screen() {
     let desk = Desk::new();
     let terminal = desk.open();
-    wait(&terminal, "画面が出る", |s| s.contains("新規"));
-    click(&terminal, place(&terminal, "新規"));
+    wait(&terminal, "画面が出る", |s| s.contains("ターミナル"));
+    click(&terminal, new_shell(&terminal));
     wait(&terminal, "シェルが開く", |s| !s.contains("未完了"));
     assert!(desk.run(&["stop"]));
     let start = Instant::now();
@@ -390,8 +395,8 @@ fn the_mouse_opens_rows_moves_borders_and_scrolls_lists() {
 fn ctrl_q_closes_the_screen_and_keeps_what_was_open() {
     let desk = Desk::new();
     let terminal = desk.open();
-    wait(&terminal, "画面が出る", |s| s.contains("新規"));
-    click(&terminal, place(&terminal, "新規"));
+    wait(&terminal, "画面が出る", |s| s.contains("ターミナル"));
+    click(&terminal, new_shell(&terminal));
     wait(&terminal, "シェルが開く", |s| !s.contains("未完了"));
     press(&terminal, &["\x11"]);
     closes(&terminal);
@@ -784,7 +789,7 @@ fn enter_changes_the_dots_and_a_paste_goes_into_a_text_setting() {
     press_and_wait(&terminal, &["\r"], "ドット絵が変わる", |_| {
         saved("tui.dots").as_deref() == Some("2x2")
     });
-    press(&terminal, &[&"\x1b[B".repeat(16), "\r"]);
+    press(&terminal, &[&"\x1b[B".repeat(17), "\r"]);
     terminal.paste("m8x2");
     wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
     press_and_wait(&terminal, &["\r"], "文の設定に残る", |_| {
@@ -837,14 +842,19 @@ fn a_short_choice_list_scrolls_to_the_chosen_one() {
         s.contains("すべてのタスク")
     });
     press_and_wait(&terminal, &[PREFIX, " "], "上から出る", |s| {
-        s.contains("未所属") && !s.contains("新しいターミナル")
+        s.contains("ホーム") && !s.contains("新しいターミナル")
     });
-    let down = "\x1b[B".repeat(9);
+    let down = "\x1b[B".repeat(11);
     press_and_wait(&terminal, &[&down], "最後の 4 つが出る", |s| {
-        ["ポモドーロ", "タイマー", "新しいターミナル", "設定"]
-            .iter()
-            .all(|name| s.contains(name))
-            && !s.contains("未所属")
+        [
+            "ワークスペースを追加",
+            "bot を追加",
+            "新しいターミナル",
+            "設定",
+        ]
+        .iter()
+        .all(|name| s.contains(name))
+            && !s.contains("ホーム")
     });
 }
 
