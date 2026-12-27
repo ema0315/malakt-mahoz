@@ -181,19 +181,11 @@ struct CalendarPair: Codable, Equatable {
             try await look()
             store.refreshSourcesIfNecessary()
             defer { m.run { try await self.m.load() } }
-            var added = 0
-            var updated = 0
             for pair in pairs {
                 guard let calendar = calendar(pair), !space(pair).isEmpty else { continue }
                 guard profile == m.profile, !m.locked else { return }
-                let made = try await sync(pair, calendar)
-                added += made.added
-                updated += made.updated
+                _ = try await sync(pair, calendar)
             }
-            var told: [String] = []
-            if added > 0 { told.append(tr("追加 {n} 件", ["n": added])) }
-            if updated > 0 { told.append(tr("更新 {n} 件", ["n": updated])) }
-            m.say(told.isEmpty ? tr("変更なし") : told.joined(separator: "　"))
         }
     }
 

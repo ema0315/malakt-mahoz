@@ -751,7 +751,6 @@ private fun EraseSetting(m: Mobile) {
                 destroy()
             }
             Cookies.erase(m.profile)
-            m.say(tr("ブラウザのデータを消しました"))
         }
     }
 }
@@ -761,7 +760,7 @@ private fun WipeSetting(m: Mobile, row: JSONObject) = Line(gap = s(2)) {
     Quiet(row.text("text"), size = Size.SM, lines = 1)
     Plain(tr("消す"), tag = "wipe:${row.text("id")}") {
         m.layers.confirm(tr("PC のブラウザのデータを消す"), tr("PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
-            m.put(row, "") { m.say(tr("ブラウザのデータを消しました")) }
+            m.put(row, "")
         }
     }
 }

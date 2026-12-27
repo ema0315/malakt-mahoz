@@ -19,6 +19,7 @@ pub const EXPORT: &str = "command";
 pub const EXPORT_FIELD: &str = "field";
 pub const EXPORT_COLUMN: &str = "column";
 pub const EXPORT_TOOL: &str = "tool";
+pub const EXPORT_WATCH: &str = "watch";
 pub const HOST_CALL_TOOL: &str = "call_tool";
 pub const HOST_REQUEST: &str = "request";
 
@@ -131,6 +132,29 @@ pub fn field_markdown(text: &str) -> Result<Option<String>, String> {
     }
 }
 
+pub fn watch_state(text: &str) -> Result<Option<String>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| say!("結果が JSON ではありません: {e}", e))?;
+    let object = value
+        .as_object()
+        .ok_or(say!("結果は JSON のオブジェクトにしてください"))?;
+    if let Some(key) = object.keys().find(|k| k.as_str() != "state") {
+        return Err(say!("結果に知らない項目 {key} があります", key));
+    }
+    match object.get("state") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.chars().count() > MAX_OUTCOME_CHARS => Err(say!(
+            "結果の state が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）",
+            MAX_OUTCOME_CHARS
+        )),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(say!("結果の state は文字列にしてください: {other}", other)),
+    }
+}
+
 const MAX_CELL_CHARS: usize = 200;
 
 pub fn column_values(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
@@ -221,7 +245,7 @@ pub fn run_export(
 }
 
 fn reached(found: &Found, export: &str) -> Vec<String> {
-    match [EXPORT, EXPORT_TOOL].contains(&export) {
+    match [EXPORT, EXPORT_TOOL, EXPORT_WATCH].contains(&export) {
         true => found.manifest.hosts.clone(),
         false => Vec::new(),
     }
@@ -639,6 +663,13 @@ mod tests {
             column_values(&format!(r#"{{"values": {{"a": "{}"}}}}"#, "x".repeat(201))).is_err()
         );
         assert_eq!(tool_result(" ").unwrap(), "{}");
+        assert_eq!(watch_state("").unwrap(), None);
+        assert_eq!(watch_state(r#"{"state": null}"#).unwrap(), None);
+        assert_eq!(
+            watch_state(r#"{"state": "w4n9zt"}"#).unwrap().as_deref(),
+            Some("w4n9zt")
+        );
+        assert!(watch_state(r#"{"state": 1}"#).is_err());
     }
 
     #[test]

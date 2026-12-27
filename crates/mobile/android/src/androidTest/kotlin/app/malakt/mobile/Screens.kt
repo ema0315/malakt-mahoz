@@ -285,8 +285,8 @@ abstract class Screens {
         ui.waitForIdle()
         val own = node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.TestTag)
         fun covering(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull { it.boundsInWindow.contains(middleOf(node.fetchSemanticsNode())) }
-        if (own !in setOf("undo", "toast") && covering("toast") != null) {
-            ui.onNodeWithTag("toast").performTouchInput { click(centerLeft + Offset(1f, 0f)) }
+        if (own !in setOf("toast", "toast-close") && covering("toast") != null) {
+            ui.onNodeWithTag("toast-close").performTouchInput { click() }
             ui.waitForIdle()
         }
         if (own == "fab" || m.layers.stack.isNotEmpty()) return

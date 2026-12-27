@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -79,6 +80,9 @@ const RUN_LOG_LINES: usize = 40;
 
 use malakt_core::pulse;
 pub use malakt_core::pulse::{CHECK_IN_PROMPT, CHECK_IN_TITLE};
+use malakt_plugins::permit;
+use malakt_plugins::run::Asked as Plugged;
+use malakt_plugins::Permission;
 use malakt_words::{mark, say, showing, tell};
 
 pub use malakt_ai::route::{is_stop, reroute, Moved};
@@ -862,6 +866,8 @@ const LOCAL_URL_SETTING: &str = malakt_ai::moved::LOCAL_URL;
 pub type ProgressFn = dyn Fn(&Link) -> Vec<Spec> + Send + Sync;
 
 pub type HeadFn = dyn Fn(&str, &str) -> Spec + Send + Sync;
+
+const PLUGIN_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 pub type ForgeFn = dyn Fn(&forge::Link, Option<&str>) -> Vec<Spec> + Send + Sync;
 
@@ -7040,6 +7046,10 @@ impl Session {
             if !self.looked.due(&routine.id, now) {
                 continue;
             }
+            if !routine.watch.is_empty() {
+                self.watch_plugin(routine, cx);
+                continue;
+            }
             let spec = (self.head_command)(&routine.repo, &routine.branch);
             let reading = cx.background_executor().spawn(async move {
                 match shell::run(&spec) {
@@ -7056,6 +7066,65 @@ impl Session {
             })
             .detach();
         }
+    }
+
+    fn watch_plugin(&mut self, routine: malakt_core::routine::Routine, cx: &mut Context<Self>) {
+        let asked = self.ask_plugin_watch(&routine.watch, cx);
+        cx.spawn(async move |this, cx| {
+            let read = async {
+                let (name, permissions, rx) = asked?;
+                let stopped = || malakt_words::tell(malakt_plugins::run::STOPPED).to_owned();
+                loop {
+                    match rx.try_recv() {
+                        Ok(Plugged::Call(tool, args, reply)) => {
+                            let result = this
+                                .update(cx, |s, cx| {
+                                    s.db.update(cx, |db, _| {
+                                        permit::call(
+                                            &mut db.store,
+                                            &name,
+                                            &permissions,
+                                            &tool,
+                                            &args,
+                                        )
+                                    })
+                                })
+                                .unwrap_or_else(|_| Err(stopped()));
+                            let _ = reply.send(result);
+                        }
+                        Ok(Plugged::Done(result)) => return malakt_plugins::watch_state(&result?),
+                        Err(TryRecvError::Empty) => {
+                            cx.background_executor().timer(PLUGIN_POLL).await;
+                        }
+                        Err(TryRecvError::Disconnected) => return Err(stopped()),
+                    }
+                }
+            }
+            .await;
+            let read = match read {
+                Ok(None) => return,
+                Ok(Some(state)) => Ok(state),
+                Err(why) => Err(why),
+            };
+            let _ = this.update(cx, |s, cx| s.branch_read(&routine, read, cx));
+        })
+        .detach();
+    }
+
+    fn ask_plugin_watch(
+        &self,
+        key: &str,
+        cx: &App,
+    ) -> Result<(String, Vec<Permission>, Receiver<Plugged>), String> {
+        let plugins = crate::plugins::get(cx);
+        let (plugin, watch) = plugins.watch(key)?;
+        let approved = plugins.approved_hash(plugin)?;
+        let settings = crate::plugin_views::values(&self.db.read(cx).store, plugin)?;
+        let input = serde_json::json!({"watch": watch, "settings": settings});
+        let export = malakt_plugins::EXPORT_WATCH;
+        let rx = malakt_plugins::run::start(plugin, &approved, export, &input)?;
+        let permissions = permit::granted(plugin, export);
+        Ok((plugin.manifest.name.clone(), permissions, rx))
     }
 
     fn branch_read(
@@ -7079,11 +7148,14 @@ impl Session {
             }
             Ok(false) => {}
             Err(why) => {
-                let text = say!(
-                    "{repo} の {branch} を確認できませんでした",
-                    repo = routine.repo,
-                    branch = routine.branch
-                );
+                let text = match routine.watch.is_empty() {
+                    true => say!(
+                        "{repo} の {branch} を確認できませんでした",
+                        repo = routine.repo,
+                        branch = routine.branch
+                    ),
+                    false => say!("{watch} を確認できませんでした", watch = routine.watch),
+                };
                 let dedupe = format!("branch:{}:{why}", routine.id);
                 let told = self.db.update(cx, |db, cx| {
                     let made = db.store.add_bot_check_in_notice(&text, &why, "", &dedupe);

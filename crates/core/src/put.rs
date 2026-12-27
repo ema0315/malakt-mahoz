@@ -80,6 +80,8 @@ fn routine(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "repo" => patch.repo = Some(read(value)?),
         "hook" => patch.hook = Some(read(value)?),
         "branch" => patch.branch = Some(read(value)?),
+        "watch" => patch.watch = Some(read(value)?),
+        "task" => patch.task = Some(read(value)?),
         _ => return Err(unknown()),
     }
     s.update_routine(id, &patch, &view::now())?;

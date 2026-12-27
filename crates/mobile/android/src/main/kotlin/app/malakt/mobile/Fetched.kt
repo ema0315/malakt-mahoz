@@ -91,7 +91,7 @@ private fun FetchedLine(m: Mobile, row: JSONObject, open: () -> Unit) {
     val menu = {
         m.layers.menu(bounds, listOfNotNull(
             if (opens) Choice(tr("開く"), "external-link", run = open) else null,
-            Choice(tr("リンクをコピー"), "link") { m.copy(row.text("url"), tr("コピーしました")) },
+            Choice(tr("リンクをコピー"), "link") { m.copy(row.text("url")) },
             if (running) null else Choice(kind = "line"),
             if (running) null else Choice(tr("一覧から削除"), "x", run = remove),
         ), Corner.Free)

@@ -70,7 +70,7 @@ private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, 
         if (!open && !single && !Look.big) Spacer(Modifier.size(TOUCH))
         if (open && !single) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "bot-delete:$id") {
             turn()
-            m.drop("bot", id, bot.text("name"))
+            m.drop("bot", id)
         }
     }, 0.dp) { BotBody(m, id, body) }
 }
@@ -306,6 +306,6 @@ private fun PersonRow(m: Mobile, person: JSONObject) {
         person.optJSONObject("scope")?.let { scope ->
             Btn(icon = scope.text("icon"), fill = Fill.Ghost, size = Big.XS, tip = scope.text("text"), tag = "person-scope:$id", place = { m.setMenu(it, scope.rows("menu")) {} }) {}
         }
-        Btn(tr("削除"), fill = Fill.Ghost, size = Big.XS, tag = "person-delete:$id") { m.drop("person", id, name) }
+        Btn(tr("削除"), fill = Fill.Ghost, size = Big.XS, tag = "person-delete:$id") { m.drop("person", id) }
     }
 }

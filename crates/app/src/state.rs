@@ -5534,7 +5534,10 @@ impl MainView {
             return;
         }
         let Some(task_id) = task_id else {
-            if kind == malakt_core::notice::NoticeKind::Missed {
+            if matches!(
+                kind,
+                malakt_core::notice::NoticeKind::Missed | malakt_core::notice::NoticeKind::Fault
+            ) {
                 cx.notify();
                 return;
             }

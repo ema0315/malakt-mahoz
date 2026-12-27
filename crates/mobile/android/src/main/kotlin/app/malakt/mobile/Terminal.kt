@@ -694,7 +694,7 @@ private fun choices(m: Mobile, pane: Pane) = when (pane) {
 private fun choices(m: Mobile, pane: Far): List<Choice> = buildList {
     if (pane.terminal == null) return@buildList
     add(Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) })
-    if (!pane.sheet.empty) add(Choice(tr("画面をコピー"), "copy") { m.copy(pane.sheet.text(), tr("コピーしました")) })
+    if (!pane.sheet.empty) add(Choice(tr("画面をコピー"), "copy") { m.copy(pane.sheet.text()) })
     add(Choice(kind = "line"))
     add(Choice(tr("ターミナルを終了"), "power", danger = true) {
         m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", "name" to pane.title), tr("終了する", "terminal")) { pane.end() }
@@ -702,7 +702,7 @@ private fun choices(m: Mobile, pane: Far): List<Choice> = buildList {
 }
 
 private fun choices(m: Mobile, pane: Console): List<Choice> = if (pane.empty) emptyList() else listOf(
-    Choice(tr("出力をコピー"), "copy") { m.copy(pane.output, tr("コピーしました")) },
+    Choice(tr("出力をコピー"), "copy") { m.copy(pane.output) },
     Choice(tr("画面を消す"), "eraser") { pane.wipe() },
 )
 

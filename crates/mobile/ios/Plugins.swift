@@ -61,7 +61,7 @@ struct Plugins: View {
             ForEach(catalog?.strings("problems") ?? [], id: \.self) { Txt($0, color: C.danger) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Wrap {
-                Btn(tr("読み直す"), "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say(tr("プラグインを読み直しました")) }) }
+                Btn(tr("読み直す"), "refresh-cw", tag: "plugins-reload", busy: busy) { work("list") }
                 Btn(tr("追加"), "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
                     m.layers.menu(rect, [
                         Choice("URL", "link", run: askURL), Choice(tr("フォルダー"), "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) },
@@ -168,14 +168,13 @@ struct Plugins: View {
 
     private func offer(_ reply: Record) {
         let offer = reply.obj("offer")
-        guard !offer.isEmpty else { return m.say(reply.text("notice")) }
+        guard !offer.isEmpty else { return }
         let before = offer.text("before")
         let title = before.isEmpty ? "\(offer.text("name")) \(offer.text("version"))" : "\(offer.text("name")) \(before) → \(offer.text("version"))"
         m.layers.dialog(title) { layer in
             PluginOffer(m: m, layer: layer, offer: offer) {
-                guard let reply = try await change("keep", ["id": offer.selfID]) else { return }
+                guard try await change("keep", ["id": offer.selfID]) != nil else { return }
                 m.layers.close(layer)
-                m.say(reply.text("notice"))
             }
         }
     }
@@ -479,7 +478,7 @@ private struct PluginRun: View {
             if !output.isEmpty { Output(output) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Foot {
-                if !output.isEmpty { Btn(tr("コピー"), "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output, tr("コピーしました")) } }
+                if !output.isEmpty { Btn(tr("コピー"), "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output) } }
                 Btn(tr("実行"), "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty, busy: busy, run: run)
             }
         }
@@ -496,7 +495,6 @@ private struct PluginRun: View {
                 let values: Record = ["id": plugin.selfID, "command": command.selfID, "export": command.text("export"), "target": target]
                 let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
                 output = reply.text("output")
-                if output.isEmpty { m.say(tr("実行しました")) }
                 try await m.load()
             } catch { fault = error.localizedDescription }
         }
@@ -533,11 +531,7 @@ struct PluginFields: View {
         busy = action.selfID
         m.run {
             defer { busy = "" }
-            let values: Record = ["id": plugin.selfID, "command": action.selfID, "export": "command", "target": id]
-            let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
-            let notice = reply.text("notice")
-            if reply.text("copy").isEmpty { m.say(notice.isEmpty ? tr("実行しました") : notice) } else { m.copy(reply.text("copy"), notice.isEmpty ? tr("コピーしました") : notice) }
-            try await m.load()
+            try await m.runPlugin(plugin.selfID, action.selfID, id)
         }
     }
 }

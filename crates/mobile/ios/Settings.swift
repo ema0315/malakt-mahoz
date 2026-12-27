@@ -1213,7 +1213,7 @@ private struct WipeSetting: View {
             Quiet(row.text("text"), size: Size.SM, lines: 1)
             Plain(tr("消す"), tag: "wipe:\(row.selfID)") { _ in
                 m.layers.confirm(tr("PC のブラウザのデータを消す"), tr("PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
-                    m.put(row, "") { _ in m.say(tr("ブラウザのデータを消しました")) }
+                    m.put(row, "")
                 }
             }
         }
@@ -1227,7 +1227,7 @@ private struct EraseSetting: View {
         Plain(tr("消す"), tag: "browser-erase") { _ in
             m.layers.confirm(tr("ブラウザのデータを消す"), tr("アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
                 let store = Cookies.store(m.profile)
-                store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { m.say(tr("ブラウザのデータを消しました")) }
+                store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
             }
         }
     }

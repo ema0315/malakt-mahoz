@@ -10,6 +10,7 @@ use gpui_kit::*;
 use malakt_core::bots::AiBot;
 use malakt_core::repeat;
 use malakt_core::routine::{Routine, RoutinePatch};
+use malakt_core::task_events::TaskEventKind;
 use malakt_core::Store;
 use malakt_words::say;
 
@@ -37,6 +38,14 @@ fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
                 .child(label),
         )
         .child(div().flex_1().min_w_0().flex().child(value))
+}
+
+fn trigger_label(r: &Routine, cx: &App) -> String {
+    let watches = crate::plugins::get(cx).watches();
+    match watches.into_iter().find(|(key, _)| *key == r.watch) {
+        Some((_, watch)) => say!("{watch} の変化", watch),
+        None => r.trigger_label(),
+    }
 }
 
 fn menu_face(icon: &'static str, text: SharedString, cx: &App) -> Div {
@@ -480,7 +489,7 @@ impl AiSettings {
                         .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child([bot_name.to_string(), r.trigger_label()].join(say!("・"))),
+                        .child([bot_name.to_string(), trigger_label(r, cx)].join(say!("・"))),
                 )
             })
             .on_click(cx.listener({
@@ -779,6 +788,84 @@ impl AiSettings {
                     })),
             ))
         });
+        let watches = crate::plugins::get(cx).watches();
+        let watch_shown: SharedString = match watches.iter().find(|(key, _)| *key == r.watch) {
+            Some((_, title)) => title.clone().into(),
+            None if r.watch.is_empty() => say!("なし").into(),
+            None => r.watch.clone().into(),
+        };
+        let watchable = !watches.is_empty() || !r.watch.is_empty();
+        let watch = div().flex().child(
+            button("routine-watch")
+                .accessibility_label(say!("プラグイン: {value}", value = watch_shown))
+                .outline()
+                .small()
+                .child(menu_face("puzzle", watch_shown, cx))
+                .pop_menu({
+                    let (settings, id, chosen) = (settings.clone(), id.clone(), r.watch.clone());
+                    move |menu, _, _| {
+                        let none = std::iter::once((String::new(), say!("なし").into()));
+                        none.chain(watches.clone())
+                            .fold(menu, |menu, (key, title)| {
+                                let (settings, id) = (settings.clone(), id.clone());
+                                menu.item(
+                                    PopupMenuItem::new(title).checked(key == chosen).on_click(
+                                        move |_, _, cx| {
+                                            let patch = RoutinePatch {
+                                                watch: Some(key.clone()),
+                                                ..RoutinePatch::default()
+                                            };
+                                            let _ = settings.update(cx, |this, cx| {
+                                                this.patch_routine(&id, patch, cx);
+                                            });
+                                        },
+                                    ),
+                                )
+                            })
+                    }
+                }),
+        );
+        let watched = {
+            let (settings, id) = (settings.clone(), id.clone());
+            let now = r.task;
+            let shown = now.map_or_else(|| say!("なし").to_string(), |kind| kind.label());
+            div().flex().child(
+                button("routine-task")
+                    .accessibility_label(say!("タスク: {value}", value = shown))
+                    .outline()
+                    .small()
+                    .child(menu_face("list-todo", shown.into(), cx))
+                    .pop_menu(move |mut menu, _, _| {
+                        let choices = [
+                            None,
+                            Some(TaskEventKind::Added),
+                            Some(TaskEventKind::Completed),
+                        ];
+                        for choice in choices {
+                            let (settings, id) = (settings.clone(), id.clone());
+                            let text = choice
+                                .map_or_else(|| say!("なし").to_string(), TaskEventKind::label);
+                            menu = menu.item(
+                                PopupMenuItem::new(text).checked(choice == now).on_click(
+                                    move |_, _, cx| {
+                                        let _ = settings.update(cx, |this, cx| {
+                                            this.patch_routine(
+                                                &id,
+                                                RoutinePatch {
+                                                    task: Some(choice),
+                                                    ..RoutinePatch::default()
+                                                },
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        menu
+                    }),
+            )
+        };
         let repo = div().id("routine-repo").flex_1().min_w_0().child(
             Input::new(&self.routine_repo)
                 .aria_label(say!("リポジトリ"))
@@ -813,7 +900,11 @@ impl AiSettings {
             .child(field("bot", bot, cx))
             .child(field("AI", ai, cx))
             .when(r.timed(), |d| d.child(field(say!("いつ"), when, cx)))
-            .when(!r.hook, |d| {
+            .child(field(say!("タスク"), watched, cx))
+            .when(watchable && !r.hook, |d| {
+                d.child(field(say!("プラグイン"), watch, cx))
+            })
+            .when(!r.hook && r.watch.is_empty() && r.task.is_none(), |d| {
                 d.child(field(say!("リポジトリ"), repo, cx)).child(field(
                     say!("ブランチ"),
                     branch,

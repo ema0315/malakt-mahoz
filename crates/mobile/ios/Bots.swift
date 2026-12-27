@@ -98,7 +98,7 @@ private struct BotRow: View {
 
     private func remove() {
         turn()
-        m.drop("bot", id, bot.text("name"))
+        m.drop("bot", id)
     }
 }
 
@@ -487,7 +487,7 @@ private struct PersonRow: View {
                     m.setMenu($0, scope.rows("menu")) { _ in }
                 })
             }
-            Btn(tr("削除"), fill: .ghost, size: .xs, tag: "person-delete:\(id)") { m.drop("person", id, name) }.fixedSize()
+            Btn(tr("削除"), fill: .ghost, size: .xs, tag: "person-delete:\(id)") { m.drop("person", id) }.fixedSize()
         }
     }
 }

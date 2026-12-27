@@ -129,7 +129,7 @@ private struct FetchedList: View {
         let id = row.int("id")
         var items: [Choice] = []
         if row.flag("open") { items.append(Choice(tr("開く"), "external-link") { open(id) }) }
-        items.append(Choice(tr("リンクをコピー"), "link") { m.copy(row.text("url"), tr("コピーしました")) })
+        items.append(Choice(tr("リンクをコピー"), "link") { m.copy(row.text("url")) })
         if !row.flag("running") { items += [.line, Choice(tr("一覧から削除"), "x") { fetched.run(m.profile, ["fetched": "remove", "id": id]) }] }
         m.layers.menu(rect, items, .free)
     }

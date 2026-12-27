@@ -7,6 +7,7 @@ use malakt_core::{
     routine::Routine,
     schedule::{due_days_label, Schedule, DUE_DAYS, DUE_HOURS},
     skills::AiSkill,
+    task_events::TaskEventKind,
     time_of, timing,
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
@@ -185,11 +186,72 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     if r.timed() {
         fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     }
-    if !r.hook {
+    let watches = crate::plugins::watches(ctx.s)?;
+    let title = watches
+        .iter()
+        .find(|(key, _)| *key == r.watch)
+        .map(|(_, title)| title.clone());
+    if !r.hook && (!watches.is_empty() || !r.watch.is_empty()) {
+        let shown = title.clone().unwrap_or_else(|| match r.watch.is_empty() {
+            true => say!("なし").into(),
+            false => r.watch.clone(),
+        });
+        let none = item(say!("なし"))
+            .checked(r.watch.is_empty())
+            .act(put.act("watch", ""));
+        let choices = watches.iter().map(|(key, title)| {
+            item(title.clone())
+                .checked(*key == r.watch)
+                .act(put.act("watch", key.clone()))
+        });
+        let items = std::iter::once(none).chain(choices).collect();
+        fields.push(menu("watch", say!("プラグイン"), "puzzle", shown, items));
+    }
+    let text = r
+        .task
+        .map_or_else(|| say!("なし").to_string(), TaskEventKind::label);
+    let choices = [
+        None,
+        Some(TaskEventKind::Added),
+        Some(TaskEventKind::Completed),
+    ];
+    fields.push(menu(
+        "task",
+        say!("タスク"),
+        "list-todo",
+        text,
+        choices
+            .into_iter()
+            .map(|choice| {
+                item(choice.map_or_else(|| say!("なし").to_string(), TaskEventKind::label))
+                    .checked(choice == r.task)
+                    .act(put.act("task", json!(choice)))
+            })
+            .collect(),
+    ));
+    if !r.hook && r.watch.is_empty() && r.task.is_none() {
         fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
         fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
     }
-    fields.push(menu(
+    let trigger = match title {
+        Some(watch) => say!("{watch} の変化", watch),
+        None => r.trigger_label(),
+    };
+    let mut states = [(say!("有効"), true), (say!("無効"), false)]
+        .map(|(label, on)| item(label).checked(r.hook == on).act(put.act("hook", on)))
+        .to_vec();
+    let url = if r.hook {
+        let port = malakt_core::mcp_config::config(ctx.s)?.port;
+        let url = format!("http://127.0.0.1:{port}/webhook/{}?key=", r.id);
+        states.push(line());
+        states.push(item(say!("URL をコピー")).go(json!({
+            "go":"copy","text":url,"notice":say!("URL をコピーしました。")
+        })));
+        Some(url)
+    } else {
+        None
+    };
+    let mut hook = menu(
         "hook",
         "Webhook",
         "plug",
@@ -198,14 +260,14 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         } else {
             say!("無効")
         },
-        [(say!("有効"), true), (say!("無効"), false)]
-            .map(|(label, on)| item(label).checked(r.hook == on).act(put.act("hook", on)))
-            .to_vec(),
-    ));
+        states,
+    );
+    hook["note"] = json!(url);
+    fields.push(hook);
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),
-        "note":say!("{name}・{rule}", name, rule = r.trigger_label()),
+        "note":say!("{name}・{rule}", name, rule = trigger),
         "bot":r.bot_id,"run":!r.prompt.trim().is_empty(),
         "state":state(&put, r.enabled),"fields":fields
     }))

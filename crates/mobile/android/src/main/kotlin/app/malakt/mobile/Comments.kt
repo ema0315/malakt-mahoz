@@ -134,8 +134,8 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                         run()
                     }
                 }
-                tool("link", tr("リンク")) { m.copy(row.text("url"), tr("リンクをコピーしました。")) }
-                tool("copy", tr("コピー")) { m.copy(row.text("body"), tr("コピーしました。")) }
+                tool("link", tr("リンク")) { m.copy(row.text("url")) }
+                tool("copy", tr("コピー")) { m.copy(row.text("body")) }
                 tool("pen", tr("編集")) { editing = true }
                 if (!row.optBoolean("report")) {
                     val pinned = row.optBoolean("pinned")

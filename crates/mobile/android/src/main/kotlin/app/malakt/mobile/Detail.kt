@@ -70,17 +70,17 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Txt(tr("タスクの詳細"), Modifier.weight(1f).heads(), bold = true, lines = 1)
-                Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
+                Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url")) }
                 Btn(icon = "bookmark", size = Big.S, tip = tr("完了チケット")) { m.tickets(id) }
                 Btn(icon = "ellipsis", size = Big.S, tip = tr("メニュー"), tag = "detail-menu", place = { at ->
-                    m.layers.menu(at, listOf(
+                    m.menuOf(at, "sheet", "id" to id, corner = Corner.TopRight, more = listOf(
                         Choice(tr("タブで出す"), "panels-top-left") {
                             val place = window.place
                             m.addWindow(place)
                             m.window.task = id
                         },
                         Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
-                    ), Corner.TopRight)
+                    ))
                 }) {}
                 Btn(icon = "x", size = Big.S, tip = tr("閉じる"), tag = "detail-close") { window.task = "" }
             }
@@ -171,7 +171,7 @@ private fun Links(m: Mobile, task: JSONObject) {
     Wrap(gap = s(1.5f)) {
         for (link in task.rows("urls")) {
             val url = link.text("url")
-            LinkChip(link.text("icon"), link.text("label"), tr("URL を外す"), { m.copy(url, tr("コピーしました。")) }, { m.browse(url) }) { m.act("remove_url", "id" to id, "text" to url) }
+            LinkChip(link.text("icon"), link.text("label"), tr("URL を外す"), { m.copy(url) }, { m.browse(url) }) { m.act("remove_url", "id" to id, "text" to url) }
         }
         for (artifact in task.rows("artifacts")) {
             val name = artifact.text("title")

@@ -522,7 +522,7 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
         val detail = row.text("detail")
         if (detail.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
             Txt(detail, Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.muted).padding(s(2)), Size.XS, C.mutedText, mono = true)
-            Btn(icon = "copy", fill = Fill.Ghost, size = Big.XS, tip = tr("コピー"), tag = "run-copy:$id") { m.copy(detail, tr("エラーをコピーしました。")) }
+            Btn(icon = "copy", fill = Fill.Ghost, size = Big.XS, tip = tr("コピー"), tag = "run-copy:$id") { m.copy(detail) }
         }
     } }
 }
@@ -694,7 +694,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                             add,
                             edit,
                             talk?.takeIf { row.has("at") && it.thread == null }?.let { Choice(tr("スレッド"), "messages-square") { it.branch = it.of(row) } },
-                            Choice(if (mine) tr("発言をコピー") else tr("回答をコピー"), "copy") { m.copy(body, tr("コピーしました")) },
+                            Choice(if (mine) tr("発言をコピー") else tr("回答をコピー"), "copy") { m.copy(body) },
                             Choice(tr("一部を選択"), "text-cursor") { m.selectable(body) },
                         ), Corner.Free)
                     }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),

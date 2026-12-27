@@ -22,7 +22,6 @@
 HTTPS の URL を入力してください	Enter an HTTPS URL
 ダウンロードできませんでした	Couldn't download
 フォルダーを作成できませんでした	Couldn't create the folder
-{name} を保存しました	Saved {name}
 ファイルを作成できませんでした	Couldn't create the file
 読み込みを止める	Stop loading
 URL を入力、または検索	Search or enter URL
@@ -55,7 +54,6 @@ URL を入力、または検索	Search or enter URL
 読み込み中	Loading
 モデルはありません	No models
 使わない	Don't use
-コードをコピーしました	Code copied
 通知へのアクセスを許可	Allow notification access
 通知はありません。	No notifications.
 一覧から消す	Remove from list
@@ -63,7 +61,6 @@ URL を入力、または検索	Search or enter URL
 読めません	Couldn't read
 認証情報を取得できません	Couldn't get the credentials
 サインインのページを開けませんでした	Couldn't open the sign-in page
-サインアウトしました	Signed out
 端末から削除しました。ChatGPT 側でも接続を解除してください。	Removed from this device. Disconnect it in ChatGPT too.
 画像を開けませんでした	Couldn't open the image
 あなたと {name}	You and {name}

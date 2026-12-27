@@ -149,7 +149,9 @@ extension Mobile {
             window.task = id
         case "status": changeStatus(id)
         case "copy": copy(to.text("text"), to.text("notice"))
-        case "delete_tasks": deleteTasks(to.strings("ids"))
+        case "delete_tasks": deleteTasks(to.strings("ids"), shared: to.flag("shared"))
+        case "paste_tasks": pasteTasks(window)
+        case "plugin": run { [self] in try await runPlugin(to.text("plugin"), to.text("command"), id) }
         case "delete_workspace": deleteWorkspace(id)
         case "move_workspace": moveWorkspace(id)
         case "workspace_icon": spaceIcon(id)
@@ -202,6 +204,20 @@ extension Mobile {
             if task.isEmpty { fail(tr("変更履歴は、タスクを開いているときに出せます")) } else { history(task) }
         default: break
         }
+    }
+
+    func pasteTasks(_ window: Window) {
+        let lines = clipboard().components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return fail(tr("クリップボードに文字がありません")) }
+        let place = window.place
+        act("paste", ["scope": place.kind == "list" ? place.id : "all", "lines": lines])
+    }
+
+    func runPlugin(_ plugin: String, _ command: String, _ target: String) async throws {
+        let values: Record = ["id": plugin, "command": command, "export": "command", "target": target]
+        let reply = try await send(native("plugin", ["command": "run", "values": values]))
+        if !reply.text("copy").isEmpty { copy(reply.text("copy")) }
+        try await load()
     }
 
     func deleteTasks(_ ids: [String], shared: Bool = false) {

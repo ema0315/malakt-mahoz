@@ -12,10 +12,8 @@ extension Mobile {
         }
     }
 
-    func drop(_ kind: String, _ id: String, _ name: String) {
-        act("drop", ["kind": kind, "id": id]) { [self] done in
-            if done.text("notice").isEmpty { say(tr("「{name}」を削除しました。", ["name": name]), undo: { [weak self] in self?.undo() }) }
-        }
+    func drop(_ kind: String, _ id: String) {
+        act("drop", ["kind": kind, "id": id])
     }
 }
 
@@ -368,7 +366,7 @@ private struct AutoRow: View {
         } trail: {
             state
             if row.flag("run") { run }
-            if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
+            if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "\(kind)-delete:\(id)") { m.drop(kind, id) } }
             else { Color.clear.frame(width: TOUCH, height: TOUCH) }
         } inside: {
             VStack(alignment: .leading, spacing: s(2)) {

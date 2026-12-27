@@ -364,21 +364,17 @@ private struct KeyDetail: View {
     }
 
     private func rotate() {
-        let name = key.text("name")
         owned(key.flag("while_locked"), tr("ロック中も使えるアクセスキーをローテートする")) {
             m.access("rotate", id) { told in
                 withAnimation(quint(0.2)) { access.issued = Fresh(id: told.text("made"), secret: told.text("secret")) }
-                m.say(tr("アクセスキー「{name}」をローテートしました。", ["name": name]))
             }
         }
     }
 
     private func revoke() {
-        let name = key.text("name")
         m.access("revoke", id) { _ in
             access.show("")
             access.issued = nil
-            m.say(tr("アクセスキー「{name}」を失効させました。", ["name": name]))
         }
     }
 
@@ -455,9 +451,9 @@ private struct Issued: View {
             }
             Txt(secret, mono: true).textSelection(.enabled).accessibilityIdentifier("key-secret")
             Wrap(gap: s(1.5)) {
-                Plain(tr("キーをコピー"), "copy", tag: "key-copy") { _ in m.copy(secret, tr("アクセスキーをコピーしました。")) }
+                Plain(tr("キーをコピー"), "copy", tag: "key-copy") { _ in m.copy(secret) }
                 if !url.isEmpty {
-                    Plain(tr("MCP の設定（JSON）"), "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret), tr("MCP の設定をコピーしました。")) }
+                    Plain(tr("MCP の設定（JSON）"), "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret)) }
                 }
             }
         }
@@ -473,6 +469,7 @@ struct HttpSetting<Label: View>: View {
     @State private var state: Record?
     @State private var fixed = false
     @State private var port = ""
+    @State private var host = ""
     @State private var busy = false
     @State private var fault = ""
     @Environment(\.look) private var look
@@ -488,12 +485,13 @@ struct HttpSetting<Label: View>: View {
         Task {
             defer { busy = false }
             do {
-                let entries: [String: Any?] = ["command": command, "port": Int(UInt16(port) ?? 0), "fixed": fixed, "epoch": state?.int("epoch") ?? 0]
+                let entries: [String: Any?] = ["command": command, "port": Int(UInt16(port) ?? 0), "fixed": fixed, "host": host, "epoch": state?.int("epoch") ?? 0]
                 let next = try await m.send(native("mcp", entries))
                 withAnimation(state == nil ? nil : quint(0.2)) {
                     state = next
                     fixed = next.flag("fixed")
                     port = next.text("port")
+                    host = next.text("host")
                 }
             } catch { withAnimation(quint(0.2)) { fault = error.localizedDescription } }
         }
@@ -513,6 +511,7 @@ struct HttpSetting<Label: View>: View {
             }
             if running { address }
             place
+            named
             if !fault.isEmpty { broken }
         }
         .task(id: m.profile) { call("status") }
@@ -523,9 +522,9 @@ struct HttpSetting<Label: View>: View {
         VStack(alignment: .leading, spacing: s(1)) {
             Txt(url, mono: true).textSelection(.enabled).accessibilityIdentifier("http-url")
             Wrap(gap: s(1)) {
-                Btn(tr("URL をコピー"), "copy", fill: .ghost, size: .s, tag: "http-copy") { m.copy(url, tr("URL をコピーしました。")) }
+                Btn(tr("URL をコピー"), "copy", fill: .ghost, size: .s, tag: "http-copy") { m.copy(url) }
                 Btn(tr("MCP の設定（JSON）"), "braces", fill: .ghost, size: .s, tag: "http-config") {
-                    m.copy(clientText(url, "<ACCESS_KEY>"), tr("MCP の設定をコピーしました。"))
+                    m.copy(clientText(url, "<ACCESS_KEY>"))
                 }
             }
         }
@@ -542,6 +541,16 @@ struct HttpSetting<Label: View>: View {
                 Entry(port, tip: tr("ポート"), tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
                     .frame(width: u(120))
             } else { Quiet(fixed ? port : tr("{port}（空きポートを自動で選択）", ["port": port]), size: Size.SM) }
+        }
+    }
+
+    private var named: some View {
+        Wrap(gap: s(3)) {
+            Quiet(tr("ホスト"), size: Size.SM).frame(width: u(96), alignment: .leading)
+            if !running {
+                Entry(host, tip: tr("ホスト"), tag: "http-host", small: true, mono: true, kind: .URL) { host = $0 }
+                    .frame(width: u(160))
+            } else { Quiet(host, size: Size.SM) }
         }
     }
 

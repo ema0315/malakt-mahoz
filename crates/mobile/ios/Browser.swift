@@ -272,7 +272,6 @@ enum Passkeys {
             try files.moveItem(at: file, to: copy)
             Share.open(m, copy) { kept in
                 Folder.remove(folder)
-                if kept { m.say(tr("{name} を保存しました", ["name": name])) }
                 done(kept ? name : "", "")
             }
             return
@@ -295,7 +294,6 @@ enum Passkeys {
         }
         try files.copyItem(at: file, to: place)
         done(place.lastPathComponent, Fetched.place(place))
-        m.say(tr("{name} を保存しました", ["name": place.lastPathComponent]))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -434,7 +432,7 @@ struct Browser<Head: View>: View {
             Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
             Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
             Choice(tr("印刷"), "printer") { browsing.print() },
-            Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page?.absoluteString ?? "", tr("コピーしました")) },
+            Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page?.absoluteString ?? "") },
             Choice(tr("保存"), "file-down") { browsing.hold(browsing.page) },
         ]
     }

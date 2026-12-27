@@ -65,16 +65,16 @@ private struct Sheeting: View {
         let id = task.selfID
         return HStack(spacing: 0) {
             Txt(tr("タスクの詳細"), bold: true, lines: 1).wide().accessibilityAddTraits(.isHeader)
-            Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
+            Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url")) }
             Btn(icon: "bookmark", size: .s, tip: tr("完了チケット")) { m.tickets(id) }
             Btn(icon: "ellipsis", size: .s, tip: tr("メニュー"), tag: "detail-menu", place: { rect in
-                m.layers.menu(rect, [
+                m.menuOf(rect, "sheet", ["id": id], .topRight, more: [
                     Choice(tr("タブで出す"), "panels-top-left") {
                         m.addWindow(window.place)
                         m.window.task = id
                     },
                     Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
-                ], .topRight)
+                ])
             })
             Btn(icon: "x", size: .s, tip: tr("閉じる"), tag: "detail-close") { window.task = "" }
         }
@@ -200,7 +200,7 @@ private struct Links: View {
             ForEach(task.rows("urls"), id: \.linkKey) { link in
                 let url = link.text("url")
                 LinkChip(
-                    icon: link.text("icon"), label: link.text("label"), tip: tr("URL を外す"), hold: { m.copy(url, tr("コピーしました。")) },
+                    icon: link.text("icon"), label: link.text("label"), tip: tr("URL を外す"), hold: { m.copy(url) },
                     open: { m.browse(url) }, remove: { m.act("remove_url", ["id": id, "text": url]) }
                 )
             }

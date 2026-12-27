@@ -1,5 +1,8 @@
 package app.malakt.mobile
 
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -107,7 +110,9 @@ class DialogLayer(
     override val scrim get() = 1f
 }
 
-class Notice(val text: String, val danger: Boolean, val undo: (() -> Unit)?)
+class Notice(val texts: List<String>) {
+    val text get() = texts.last()
+}
 class Tip(val text: String, val at: Rect)
 
 class Choice(
@@ -130,7 +135,6 @@ class Layers(private val scope: CoroutineScope) {
         private set
     var tip by mutableStateOf<Tip?>(null)
         private set
-    private var clock: Job? = null
     private var hint: Job? = null
     var blur: () -> Unit = {}
     private var veiled by mutableStateOf(emptySet<Layer>())
@@ -207,22 +211,22 @@ class Layers(private val scope: CoroutineScope) {
         return true
     }
 
-    fun say(text: String, danger: Boolean = false, undo: (() -> Unit)? = null) {
+    fun say(text: String) {
         if (text.isEmpty()) return
-        clock?.cancel()
-        notice = Notice(text, danger, undo)
-        clock = scope.launch {
-            delay(if (danger || undo != null) 60_000 else 10_000)
-            notice = null
+        notice = Notice(notice?.texts.orEmpty() - text + text)
+    }
+
+    fun unfold() {
+        val texts = notice?.texts ?: return
+        hush()
+        dialog(tr("エラー")) {
+            val clipboard = LocalClipboardManager.current
+            SelectionContainer { Stack(Modifier.fillMaxWidth(), s(2)) { texts.asReversed().forEach { Txt(it) } } }
+            Foot { Btn(tr("コピー"), "copy", tag = "fault-copy") { clipboard.setText(AnnotatedString(texts.joinToString("\n"))) } }
         }
     }
 
-    fun settle() {
-        if (notice?.undo != null) hush()
-    }
-
     fun hush() {
-        clock?.cancel()
         notice = null
     }
 
@@ -455,23 +459,17 @@ private fun Bubble(tip: Tip) = Anchored(tip.at, corner = Corner.Free) {
 
 @Composable
 private fun BoxScope.Toast(notice: Notice, layers: Layers) {
-    val fill = if (notice.danger) C.danger else C.primary
-    val text = if (notice.danger) C.dangerText else C.primaryText
     Row(
-        Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = s(4), vertical = s(4))
-            .rise(Rise.Mid, Round.md).clip(RoundedCornerShape(Round.md)).background(fill)
-            .pointerInput(notice) { detectTapGestures { layers.hush() } }
-            .semantics(mergeDescendants = false) { liveRegion = if (notice.danger) LiveRegionMode.Assertive else LiveRegionMode.Polite }
+        Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start = s(4), end = s(4), top = reach(s(7)) + s(4))
+            .rise(Rise.Mid, Round.md).panel(C.popover.copy(alpha = .85f), C.danger, Round.md)
+            .pointerInput(notice) { detectTapGestures { layers.unfold() } }
+            .semantics(mergeDescendants = false) { liveRegion = LiveRegionMode.Assertive }
             .testTag("toast").padding(horizontal = s(3), vertical = s(2)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
-        Txt(notice.text, Modifier.weight(1f, fill = false), color = text)
-        notice.undo?.let { undo ->
-            Box(
-                Modifier.size(reach(s(7))).press("undo", tr("元に戻す"), active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
-                contentAlignment = Alignment.Center,
-            ) { Icon("undo-2", size = grip(rem(1)), tint = text) }
-        }
+        Txt(notice.text, Modifier.weight(1f, fill = false), color = C.popoverText, lines = 2)
+        if (notice.texts.size > 1) Txt("+${notice.texts.size - 1}", size = Size.XS, color = C.popoverText)
+        RemoveX(tr("閉じる"), "toast-close") { layers.hush() }
     }
 }
 

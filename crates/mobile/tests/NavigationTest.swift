@@ -1186,8 +1186,8 @@ private let turnLimit = 120
     private func undoBot() async throws {
         func kept() -> Bool { m.shell.rows("bots").contains { $0.selfID == bot } }
         m.act("delete_bot", ["id": bot])
-        await wait("deleted bot") { !kept() && m.layers.notice?.undo != nil }
-        await tap("undo")
+        await wait("deleted bot") { !kept() }
+        m.undo()
         await wait("bot that came back") { kept() }
     }
 
@@ -1204,7 +1204,7 @@ private let turnLimit = 120
         await openTask(late)
         await tap("file-delete:g3k4v.txt")
         await wait("deleted file") { await sheet(late).rows("files").isEmpty }
-        await tap("undo")
+        m.undo()
         await wait("file that came back") { await sheet(late).rows("files").map(\.selfID) == [file] }
     }
 
@@ -1246,7 +1246,7 @@ private let turnLimit = 120
     private func undoStatus(_ again: () -> Void) async throws {
         let before = await sheet(late).obj("status").selfID
         m.act("status", ["id": late, "status": "in_process"])
-        await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" && m.layers.notice?.undo != nil }
+        await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" }
         again()
         if !m.layers.stack.isEmpty { await tap("menu:元に戻す") }
         await wait("status that came back") { await sheet(late).obj("status").selfID == before }
@@ -1361,7 +1361,7 @@ private let turnLimit = 120
         for tag in ["music-previous", "music-toggle", "music-next"] {
             m.layers.hush()
             await tap(tag)
-            await wait("no music after \(tag)") { m.layers.notice?.danger == true && m.layers.notice?.text == "再生中の音楽がありません" }
+            await wait("no music after \(tag)") { m.layers.notice?.text == "再生中の音楽がありません" }
         }
     }
 
@@ -3355,7 +3355,7 @@ private let turnLimit = 120
         try await m.load()
         await wait("home after the open workspace is deleted") { m.window.place == Place() && m.window.back.allSatisfy { $0.kind != "list" || m.space($0.id) != nil || ["all", "unfiled"].contains($0.id) } }
         await pause(0.5)
-        check(m.layers.notice?.danger != true, "no error for the deleted workspace")
+        check(m.layers.notice == nil, "no error for the deleted workspace")
     }
 
     private func conditions() async throws {

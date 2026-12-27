@@ -275,7 +275,7 @@ fn target(n: &Notice, tab: impl Fn(&str) -> &'static str) -> Option<Value> {
         (_, Some(task)) => Some(json!({
             "go":"task","id":task,"tab":tab(task),"comment":n.comment_id
         })),
-        (NoticeKind::Missed, None) => None,
+        (NoticeKind::Missed | NoticeKind::Fault, None) => None,
         (NoticeKind::Pomodoro, None) => Some(json!({"go":"pomodoro"})),
         (_, None) => Some(json!({"go":"timer"})),
     }

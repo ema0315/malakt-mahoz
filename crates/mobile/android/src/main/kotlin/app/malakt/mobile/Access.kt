@@ -169,7 +169,6 @@ private fun KeyDetail(m: Mobile, access: Access, told: JSONObject, key: JSONObje
                     val turn = {
                         m.access("rotate", id) {
                             access.issued = id to it.text("secret")
-                            m.say(tr("アクセスキー「{name}」をローテートしました。", "name" to key.text("name")))
                         }
                         Unit
                     }
@@ -180,7 +179,6 @@ private fun KeyDetail(m: Mobile, access: Access, told: JSONObject, key: JSONObje
                         m.access("revoke", id) {
                             access.show("")
                             if (access.issued?.first == id) access.issued = null
-                            m.say(tr("アクセスキー「{name}」を失効させました。", "name" to key.text("name")))
                         }
                     }))
                 }) {}
@@ -294,8 +292,8 @@ private fun Issued(m: Mobile, secret: String, hide: () -> Unit) {
         }
         SelectionContainer { Txt(secret, Modifier.testTag("key-secret"), mono = true) }
         Wrap(gap = s(1.5f)) {
-            Plain(tr("キーをコピー"), "copy", tag = "key-copy") { m.copy(secret, tr("アクセスキーをコピーしました。")) }
-            if (url.isNotEmpty()) Plain(tr("MCP の設定（JSON）"), "braces", tag = "key-config", wraps = true) { m.copy(clientText(url, secret), tr("MCP の設定をコピーしました。")) }
+            Plain(tr("キーをコピー"), "copy", tag = "key-copy") { m.copy(secret) }
+            if (url.isNotEmpty()) Plain(tr("MCP の設定（JSON）"), "braces", tag = "key-config", wraps = true) { m.copy(clientText(url, secret)) }
         }
     }
 }
@@ -305,6 +303,7 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
     var state by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
     var fixed by remember(m.profile) { mutableStateOf(false) }
     var port by remember(m.profile) { mutableStateOf("") }
+    var host by remember(m.profile) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var fault by remember { mutableStateOf("") }
     val owner = LocalLifecycleOwner.current
@@ -316,10 +315,11 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
             fault = ""
             m.scope.launch {
                 try {
-                    val next = m.send(native("mcp", "command" to command, "port" to (port.toIntOrNull() ?: 0), "fixed" to fixed, "epoch" to (state?.optLong("epoch") ?: 0)))
+                    val next = m.send(native("mcp", "command" to command, "port" to (port.toIntOrNull() ?: 0), "fixed" to fixed, "host" to host, "epoch" to (state?.optLong("epoch") ?: 0)))
                     state = next
                     fixed = next.optBoolean("fixed")
                     port = next.text("port")
+                    host = next.text("host")
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { fault = failure.message.orEmpty() }
                 finally { busy = false }
@@ -340,8 +340,8 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
         if (running) Stack(Modifier.fillMaxWidth(), s(1)) {
             SelectionContainer { Txt(url, Modifier.testTag("http-url"), mono = true) }
             Wrap(gap = s(1)) {
-                Btn(tr("URL をコピー"), "copy", fill = Fill.Ghost, size = Big.S, tag = "http-copy") { m.copy(url, tr("URL をコピーしました。")) }
-                Btn(tr("MCP の設定（JSON）"), "braces", fill = Fill.Ghost, size = Big.S, tag = "http-config") { m.copy(clientText(url, "<ACCESS_KEY>"), tr("MCP の設定をコピーしました。")) }
+                Btn(tr("URL をコピー"), "copy", fill = Fill.Ghost, size = Big.S, tag = "http-copy") { m.copy(url) }
+                Btn(tr("MCP の設定（JSON）"), "braces", fill = Fill.Ghost, size = Big.S, tag = "http-config") { m.copy(clientText(url, "<ACCESS_KEY>")) }
             }
         }
         Wrap(Modifier.fillMaxWidth(), s(3)) {
@@ -352,6 +352,11 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
             }
             if (fixed && !running) Entry(port, { next -> port = next.filter(Char::isDigit).take(5) }, Modifier.widthIn(max = u(120)), tip = tr("ポート"), tag = "http-port", small = true, mono = true, kind = KeyboardType.Number)
             else Quiet(if (fixed) port else tr("{port}（空きポートを自動で選択）", "port" to port), size = Size.SM)
+        }
+        Wrap(Modifier.fillMaxWidth(), s(3)) {
+            Quiet(tr("ホスト"), Modifier.width(u(96)), Size.SM)
+            if (!running) Entry(host, { next -> host = next }, Modifier.widthIn(max = u(160)), tip = tr("ホスト"), tag = "http-host", small = true, mono = true, kind = KeyboardType.Uri)
+            else Quiet(host, size = Size.SM)
         }
         if (fault.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f))) {
             Icon("circle-alert", Modifier.padding(top = s(.5f)), s(4), C.danger)
