@@ -411,3 +411,45 @@ fn stopping_keeps_finished_results_and_settles_the_rest() {
         (1, ToolState::Failed(STOPPED_SHOWN.into()))
     );
 }
+
+#[test]
+fn a_handed_over_job_runs_its_tools_and_keeps_only_the_report() {
+    let tools = Mock::default();
+    let hand = [(toolbox::DELEGATE, json!({"context": "q7xk2mvp"}))];
+    let calls = [("list_tasks", json!({"gives": "m9z4q"}))];
+    let answers = vec![
+        reply("", &hand),
+        reply("", &calls),
+        reply("h2v6b", &[]),
+        reply(TEXT, &[]),
+    ];
+    let (done, turns, steps) = answer(&tools, answers);
+    assert_eq!(done, Ok(()));
+    assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks"]);
+    let kept = format!("h2v6b{}[list_tasks] m9z4q", compact::WORK_MARK);
+    assert_eq!(results(&turns), [(kept.as_str(), false)]);
+    assert_eq!(
+        states(&steps),
+        [
+            (1000, ToolState::Running),
+            (1000, ToolState::Done("m9z4q".into())),
+        ]
+    );
+    let said: Vec<&Step> = steps
+        .iter()
+        .filter(|step| matches!(step, Step::Said { .. }))
+        .collect();
+    assert_eq!(
+        said,
+        [&Step::Said {
+            text: TEXT.into(),
+            joined: false
+        }]
+    );
+    let sent = compact::fit_from(&turns, u64::MAX, 0).unwrap();
+    let sent = results(&sent)[0].0;
+    assert!(
+        sent.starts_with("h2v6b\n") && !sent.contains("m9z4q"),
+        "{sent}"
+    );
+}
