@@ -216,6 +216,13 @@ pub(crate) fn delete(chat: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn reread(chat: &str) -> Result<()> {
+    match listed(chat) {
+        Some(desk) => desk.rooms.reread(chat).map_err(anyhow::Error::msg),
+        None => Ok(()),
+    }
+}
+
 fn message(s: &Store, text: &str, files: &[Value]) -> Message {
     Message {
         text: text.to_owned(),

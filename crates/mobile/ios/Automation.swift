@@ -155,6 +155,8 @@ struct Fold: View {
     }
 }
 
+func roomy(_ least: CGFloat) -> CGFloat { Look.big ? letters(Size.BASE) * 8 : least }
+
 struct Shared: Layout {
     let gap: CGFloat
     let least: CGFloat
@@ -217,7 +219,7 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: 0) {
-            Shared(gap: s(1), least: u(60)) {
+            Shared(gap: s(1), least: roomy(u(60))) {
                 HStack(spacing: s(2)) {
                     Fold(open)
                     head
@@ -226,7 +228,7 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
             }
             .padding(.horizontal, s(3)).padding(.vertical, s(0.5))
             .frame(minHeight: u(36))
-            .press(tag, active: C.muted) {
+            .press(tag, active: C.muted, state: .folds(open)) {
                 dismissKeyboard()
                 withAnimation(quint(0.2)) { turn() }
             }
@@ -367,7 +369,7 @@ private struct AutoRow: View {
             state
             if row.flag("run") { run }
             if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("削除"), tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
-            else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+            else { Color.clear.frame(width: TOUCH, height: TOUCH) }
         } inside: {
             VStack(alignment: .leading, spacing: s(2)) {
                 ForEach(row.rows("fields"), id: \.selfID) { field in AutoField(m: m, row: field, tag: "\(kind)-\(field.selfID)", tall: kind == "rule") }

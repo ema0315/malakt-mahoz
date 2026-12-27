@@ -36,7 +36,21 @@ struct Pointer {
     let shape: String
 }
 
+struct GridSpot: Comparable {
+    let line: Int
+    let col: Int
+
+    static func < (a: GridSpot, b: GridSpot) -> Bool { (a.line, a.col) < (b.line, b.col) }
+}
+
+struct GridRange: Equatable {
+    var from: GridSpot
+    var to: GridSpot
+}
+
 @MainActor final class Sheet {
+    var keep: ClosedRange<Int>?
+    var broke: () -> Void = {}
     private(set) var cols = 0
     private(set) var rows = 0
     private(set) var back = 0
@@ -59,6 +73,7 @@ struct Pointer {
     var place: Int { back == 0 ? bottomLine : first }
 
     func wipe() {
+        broke()
         lines = []
         passed = [:]
         cursor = nil
@@ -72,9 +87,14 @@ struct Pointer {
 
     func take(_ news: Record) {
         let end = lost + history
-        for (y, line) in lines.enumerated() where first + y < end { passed[first + y] = line }
+        for (y, line) in lines.enumerated() where first + y < end || keep?.contains(first + y) == true { passed[first + y] = line }
         let wide = news.int("cols")
-        if news.int("lost") + news.int("history") < end || wide != cols || news.int("back") == 0 { passed = [:] }
+        if news.int("lost") + news.int("history") < end || wide != cols {
+            passed = [:]
+            if cols != 0 { broke() }
+        } else if news.int("back") == 0 {
+            passed = passed.filter { keep?.contains($0.key) == true }
+        }
         cols = wide
         rows = news.int("rows")
         back = news.int("back")
@@ -95,6 +115,28 @@ struct Pointer {
         }
         lines = next
         drawn()
+    }
+
+    private func ask(_ what: String, _ low: Int, _ high: Int, _ entries: [String: Any?]) -> Record? {
+        let sent = (low...max(low, high)).map { at in (line(at) ?? []).map { [$0.x, $0.width, $0.text, $0.style] as [Any] } }
+        return try? Rust.call("", json(entries).with(["select": what, "lines": sent]))
+    }
+
+    private func range(_ reply: Record?, _ low: Int) -> GridRange? {
+        guard let from = reply?["from"] as? [NSNumber], let to = reply?["to"] as? [NSNumber], from.count == 2, to.count == 2 else { return nil }
+        return GridRange(from: GridSpot(line: low + from[0].intValue, col: from[1].intValue), to: GridSpot(line: low + to[0].intValue, col: to[1].intValue))
+    }
+
+    func word(_ at: GridSpot) -> GridRange? {
+        let low = max(0, at.line - 50)
+        return range(ask("word", low, at.line + 50, ["at": [at.line - low, at.col]]), low)
+    }
+
+    func all() -> GridRange? { range(ask("all", first, first + rows - 1, [:]), first) }
+
+    func text(_ mark: GridRange) -> String {
+        let low = mark.from.line
+        return ask("text", low, mark.to.line, ["from": [0, mark.from.col], "to": [mark.to.line - low, mark.to.col]])?.text("text") ?? ""
     }
 
     func line(_ at: Int) -> [Piece]? {
@@ -126,8 +168,24 @@ struct Pointer {
     let sheet = Sheet()
     @Published var ctrl = false
     @Published var grid: Extent?
+    @Published var mark: GridRange? {
+        didSet {
+            sheet.keep = mark.map { $0.from.line...$0.to.line }
+            marked()
+        }
+    }
+    @Published var barAt: CGFloat?
+    var marked: () -> Void = {}
     var bottom: () -> Void = {}
+    var settled: () -> Void = {}
     var events: [Record] = []
+
+    override init(_ id: String = UUID().uuidString) {
+        super.init(id)
+        sheet.broke = { [weak self] in self?.unmark() }
+    }
+
+    func unmark() { if mark != nil { mark = nil } }
 
     func push(_ what: String, _ entries: [String: Any?] = [:]) {
         events.append(json(entries).with(["do": what]))
@@ -135,22 +193,36 @@ struct Pointer {
 
     func type(_ text: String) {
         guard !text.isEmpty else { return }
+        unmark()
         bottom()
-        if ctrl, text.unicodeScalars.count == 1, let one = text.unicodeScalars.first, (32...126).contains(one.value) { return press(text == " " ? "space" : text.lowercased()) }
+        if ctrl, let keys = Self.keys(text) {
+            for key in keys { press(key) }
+            return
+        }
         push("type", ["text": text])
     }
 
     func press(_ key: String) {
+        unmark()
         bottom()
-        push("press", ["keys": [ctrl ? "ctrl+\(key)" : key]])
-        ctrl = false
+        push("press", ["keys": [ctrl && !key.contains("ctrl+") ? "ctrl+\(key)" : key]])
+    }
+
+    static func keys(_ text: String) -> [String]? {
+        let vowels: [UInt32: UInt32] = [0x3042: 97, 0x3044: 105, 0x3046: 117, 0x3048: 101, 0x304A: 111, 0x3000: 32]
+        let codes = text.unicodeScalars.map { (0xFF01...0xFF5E).contains($0.value) ? $0.value - 0xFEE0 : vowels[$0.value] ?? $0.value }
+        guard codes.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        return codes.map { $0 == 32 ? "space" : String(Character(UnicodeScalar(UInt8($0)))).lowercased() }
     }
 
     func paste(_ text: String) {
         guard !text.isEmpty else { return }
+        unmark()
         bottom()
         push("paste", ["text": text])
     }
+
+    func click(_ col: Int, _ row: Int) { push("click", ["col": col, "row": row]) }
 
     func scroll(_ line: Int) { push("scroll", ["line": line < 0 ? nil : line]) }
 
@@ -162,7 +234,7 @@ struct Pointer {
     private unowned let m: Mobile
     let pc: String
     let link: PcLink
-    private let shell: String
+    let shell: String
     @Published private(set) var terminal: Int?
     @Published private(set) var gone = false
     @Published private(set) var fault = ""
@@ -172,14 +244,14 @@ struct Pointer {
     private var opening = false
     private var ear: AnyCancellable?
 
-    init(_ m: Mobile, _ pc: String, _ terminal: Int? = nil, name: String = "", shell: String = "") {
+    init(_ m: Mobile, _ pc: String, _ terminal: Int? = nil, name: String = "", shell: String = "", id: String = UUID().uuidString) {
         self.m = m
         self.pc = pc
         self.shell = shell
         link = PcLink(m, pc)
         known = terminal != nil
         called = name
-        super.init()
+        super.init(id)
         self.terminal = terminal
         ear = link.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         link.heard = { [weak self] in self?.check() }
@@ -254,6 +326,7 @@ struct Pointer {
 
     override func push(_ what: String, _ entries: [String: Any?] = [:]) {
         guard let terminal else { return }
+        if what == "type" || what == "press" { m.layers.closeMenus() }
         m.remote.push(pc, what, entries.merging(["terminal": terminal]) { _, next in next })
     }
 
@@ -273,6 +346,7 @@ struct Pointer {
 }
 
 final class PcTyping: UITextView, UITextViewDelegate {
+    static let filler = "\u{200B}"
     weak var pane: GridPane?
     var moved: () -> Void = {}
 
@@ -293,6 +367,7 @@ final class PcTyping: UITextView, UITextViewDelegate {
         smartInsertDeleteType = .no
         keyboardAppearance = .dark
         accessibilityIdentifier = "pc-input"
+        text = PcTyping.filler
     }
 
     required init?(coder: NSCoder) { nil }
@@ -300,10 +375,21 @@ final class PcTyping: UITextView, UITextViewDelegate {
     var composing: Bool { markedTextRange != nil }
 
     private func flush() {
-        guard !composing, let said = text, !said.isEmpty else { return }
-        text = ""
+        guard let all = text, all != PcTyping.filler else { return }
+        let said = all.replacingOccurrences(of: PcTyping.filler, with: "")
+        if composing {
+            guard pane?.ctrl == true, GridPane.keys(said) != nil else { return }
+            super.unmarkText()
+        }
+        text = PcTyping.filler
         moved()
-        pane?.type(said)
+        if !all.contains(PcTyping.filler) { pane?.press("backspace") }
+        if !said.isEmpty { pane?.type(said) }
+    }
+
+    func finish() {
+        if composing { super.unmarkText() }
+        flush()
     }
 
     private func later() {
@@ -312,6 +398,10 @@ final class PcTyping: UITextView, UITextViewDelegate {
     }
 
     func textViewDidChange(_ view: UITextView) { later() }
+
+    func textViewDidChangeSelection(_ view: UITextView) {
+        if !composing, text == PcTyping.filler, selectedRange.location == 0 { selectedRange = NSRange(location: 1, length: 0) }
+    }
 
     override var hasText: Bool { true }
 
@@ -414,8 +504,13 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var asked = bottomLine
     private var gone = 0
     private var last = CGPoint.zero
+    private var tappedAt = 0.0
     private var inks: [Int: CGColor] = [:]
+    private let grab = UIPanGestureRecognizer()
+    private var held: Bool?
+    private var shift = CGSize.zero
     var menu: (CGRect) -> Void = { _ in }
+    var offer: (CGRect) -> Void = { _ in }
 
     init(_ pane: GridPane) {
         self.pane = pane
@@ -435,7 +530,16 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         tap.cancelsTouchesInView = false
         tap.delegate = self
         page.addGestureRecognizer(tap)
-        page.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(held)))
+        let again = UITapGestureRecognizer(target: self, action: #selector(doubled))
+        again.numberOfTapsRequired = 2
+        again.cancelsTouchesInView = false
+        again.delegate = self
+        page.addGestureRecognizer(again)
+        page.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longPressed)))
+        grab.addTarget(self, action: #selector(dragged))
+        grab.delegate = self
+        page.addGestureRecognizer(grab)
+        page.panGestureRecognizer.require(toFail: grab)
         addSubview(page)
         typing.pane = pane
         typing.textColor = UIColor(inkColor)
@@ -449,6 +553,11 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         accessibilityLabel = tr("PC の画面")
         pane.sheet.drawn = { [weak self] in self?.renew() }
         pane.bottom = { [weak self] in self?.follow() }
+        pane.marked = { [weak self] in
+            self?.place()
+            self?.setNeedsDisplay()
+        }
+        pane.settled = { [weak typing] in typing?.finish() }
         pane.focus.view = typing
     }
 
@@ -467,12 +576,98 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var farthest: CGFloat { CGFloat(sheet.history) * high + max(0, CGFloat(sheet.rows) * high - tall) }
     private var widest: CGFloat { max(0, CGFloat(sheet.cols) * cell - wide) }
 
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UILongPressGestureRecognizer) }
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gesture !== grab && other !== grab && !(other is UILongPressGestureRecognizer)
+    }
 
-    @objc private func tapped() { _ = typing.becomeFirstResponder() }
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        gesture === grab && other is UIPanGestureRecognizer
+    }
 
-    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
+    func click(_ at: CGPoint) {
+        let col = Int(floor((at.x + page.contentOffset.x - pad) / cell))
+        let row = Int(floor((at.y + page.contentOffset.y - pad / 2) / high)) - sheet.history
+        guard (0..<sheet.cols).contains(col), (0..<sheet.rows).contains(row) else { return }
+        pane.click(col, row)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard gesture === grab else { return super.gestureRecognizerShouldBegin(gesture) }
+        let moved = grab.translation(in: self)
+        let now = grab.location(in: self)
+        return handle(near: CGPoint(x: now.x - moved.x, y: now.y - moved.y)) != nil
+    }
+
+    private func spot(at point: CGPoint) -> GridSpot {
+        let line = max(0, Int(floor((point.y - pad / 2 + page.contentOffset.y) / high)))
+        let col = Int(floor((point.x - pad + page.contentOffset.x) / cell))
+        return GridSpot(line: sheet.lost + line, col: min(max(col, 0), max(sheet.cols - 1, 0)))
+    }
+
+    private func corner(_ at: GridSpot) -> CGPoint {
+        CGPoint(x: pad + CGFloat(at.col) * cell - page.contentOffset.x, y: pad / 2 + CGFloat(at.line - sheet.lost) * high - page.contentOffset.y)
+    }
+
+    func middle(_ at: GridSpot) -> CGPoint {
+        let from = corner(at)
+        return CGPoint(x: from.x + cell / 2, y: from.y + high / 2)
+    }
+
+    private func handle(near point: CGPoint) -> Bool? {
+        guard let mark = pane.mark else { return nil }
+        let start = corner(mark.from)
+        let end = corner(mark.to)
+        let first = hypot(point.x - start.x, point.y - (start.y - 6))
+        let second = hypot(point.x - (end.x + cell), point.y - (end.y + high + 6))
+        guard min(first, second) < 28 else { return nil }
+        return first <= second
+    }
+
+    func choose(at point: CGPoint) {
+        if let mark = pane.sheet.word(spot(at: point)) {
+            pane.mark = mark
+        } else {
+            pane.unmark()
+            offer(CGRect(origin: convert(point, to: nil), size: .zero))
+        }
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        let now = CACurrentMediaTime()
+        if let mark = pane.mark {
+            let at = spot(at: gesture.location(in: self))
+            if at < mark.from || mark.to < at { pane.unmark() }
+        } else if now - tappedAt > 0.35 { click(gesture.location(in: self)) }
+        tappedAt = now
+        _ = typing.becomeFirstResponder()
+    }
+
+    @objc private func doubled(_ gesture: UITapGestureRecognizer) { choose(at: gesture.location(in: self)) }
+
+    @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
+        let now = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            let moved = gesture.translation(in: self)
+            let began = CGPoint(x: now.x - moved.x, y: now.y - moved.y)
+            guard let mark = pane.mark, let start = handle(near: began) else { return }
+            held = start
+            let from = middle(start ? mark.from : mark.to)
+            shift = CGSize(width: from.x - began.x, height: from.y - began.y)
+        case .changed:
+            guard let start = held, let mark = pane.mark else { return }
+            let next = spot(at: CGPoint(x: now.x + shift.width, y: now.y + shift.height))
+            let still = start ? mark.to : mark.from
+            held = next == still ? start : next < still
+            pane.mark = GridRange(from: min(next, still), to: max(next, still))
+        default:
+            held = nil
+            place()
+        }
+    }
+
+    @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, handle(near: gesture.location(in: self)) == nil else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         menu(CGRect(origin: gesture.location(in: nil), size: .zero))
     }
@@ -606,6 +801,18 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         let next = CGRect(x: min(at.x, max(pad, bounds.width - pad - width)), y: at.y, width: width, height: high)
         if typing.frame != next { typing.frame = next }
         typing.backgroundColor = typing.composing ? UIColor(typedColor) : .clear
+        placeBar()
+    }
+
+    private func placeBar() {
+        var next: CGFloat?
+        if let mark = pane.mark, held == nil {
+            let bar: CGFloat = 52
+            let above = corner(mark.from).y - bar - 14
+            let below = corner(mark.to).y + high + 20
+            next = min(max(above >= 0 ? above : below, 0), max(0, bounds.height - bar))
+        }
+        DispatchQueue.main.async { [pane] in if pane.barAt != next { pane.barAt = next } }
     }
 
     private func shade(_ rgb: Int) -> CGColor {
@@ -624,6 +831,23 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
             for piece in sheet.line(sheet.lost + at) ?? [] { draw(piece, y, pen) }
         }
         if let at = sheet.cursor, !typing.composing { draw(at, spot(at), pen) }
+        if let mark = pane.mark { draw(mark, pen) }
+    }
+
+    private func draw(_ mark: GridRange, _ pen: CGContext) {
+        pen.setFillColor(UIColor.systemBlue.withAlphaComponent(0.35).cgColor)
+        for line in mark.from.line...mark.to.line {
+            let from = line == mark.from.line ? mark.from.col : 0
+            let to = line == mark.to.line ? mark.to.col + 1 : sheet.cols
+            pen.fill(CGRect(origin: corner(GridSpot(line: line, col: from)), size: CGSize(width: CGFloat(to - from) * cell, height: high)))
+        }
+        pen.setFillColor(UIColor.systemBlue.cgColor)
+        let start = corner(mark.from)
+        let end = corner(GridSpot(line: mark.to.line, col: mark.to.col + 1))
+        pen.fill(CGRect(x: start.x - 1, y: start.y, width: 2, height: high))
+        pen.fillEllipse(in: CGRect(x: start.x - 6, y: start.y - 12, width: 12, height: 12))
+        pen.fill(CGRect(x: end.x - 1, y: end.y, width: 2, height: high))
+        pen.fillEllipse(in: CGRect(x: end.x - 6, y: end.y + high, width: 12, height: 12))
     }
 
     private func draw(_ piece: Piece, _ y: CGFloat, _ pen: CGContext) {
@@ -678,11 +902,13 @@ private struct PcGridView: UIViewRepresentable {
     let font: UIFont
     let side: CGFloat
     let menu: (CGRect) -> Void
+    let offer: (CGRect) -> Void
 
     func makeUIView(context: Context) -> PcGrid { PcGrid(pane) }
 
     func updateUIView(_ view: PcGrid, context: Context) {
         view.menu = menu
+        view.offer = offer
         view.dress(font, side)
     }
 
@@ -724,10 +950,11 @@ struct FarView: View {
     var body: some View {
         let _ = look
         VStack(spacing: 0) {
-            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu)
+            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu, offer: { offerPaste($0) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(pane.covered ? 0 : 1)
                 .overlay { FarWaiting(m: m, pane: pane) }
+                .overlay(alignment: .top) { picked }
                 .clipped()
             if pane.exited { exited } else { FarKeys(m: m, pane: pane) }
         }
@@ -735,6 +962,28 @@ struct FarView: View {
         .task(id: pane.grid) {
             try? await Task.sleep(nanoseconds: 120_000_000)
             if !Task.isCancelled { pane.fit() }
+        }
+    }
+
+    private func offerPaste(_ at: CGRect) {
+        guard pane.terminal != nil else { return }
+        m.layers.menu(at, [Choice(tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }], .free)
+    }
+
+    @ViewBuilder private var picked: some View {
+        if let at = pane.barAt, let mark = pane.mark {
+            HStack(spacing: s(1)) {
+                Btn(tr("コピー"), "copy", fill: .ghost, size: .s, tag: "pick:copy") {
+                    m.copy(pane.sheet.text(mark), tr("コピーしました"))
+                    pane.unmark()
+                }
+                Btn(tr("すべて選択"), "", fill: .ghost, size: .s, tag: "pick:all") { pane.mark = pane.sheet.all() }
+                Btn(tr("貼り付け"), "clipboard-paste", fill: .ghost, size: .s, tag: "pick:paste") { pane.paste(m.clipboard()) }
+            }
+            .padding(s(1))
+            .pane(Round.lg, thick: .menu, inset: false)
+            .environment(\.colorScheme, .dark)
+            .offset(y: at)
         }
     }
 
@@ -817,27 +1066,28 @@ private struct FarKeys: View {
             cap("escape", "Esc") { pane.press("escape") }
             cap("tab", "Tab") { pane.press("tab") }
             cap("ctrl", "Ctrl", on: pane.ctrl) { pane.ctrl.toggle() }
-            cap("up", tr("上"), "arrow-up") { pane.press("up") }
-            cap("down", tr("下"), "arrow-down") { pane.press("down") }
-            cap("left", tr("左"), "arrow-left") { pane.press("left") }
-            cap("right", tr("右"), "arrow-right") { pane.press("right") }
-            cap("break", "^C") {
-                pane.ctrl = false
-                pane.press("ctrl+c")
-            }
+            cap("up", tr("上"), "arrow-up", repeats: true) { pane.press("up") }
+            cap("down", tr("下"), "arrow-down", repeats: true) { pane.press("down") }
+            cap("left", tr("左"), "arrow-left", repeats: true) { pane.press("left") }
+            cap("right", tr("右"), "arrow-right", repeats: true) { pane.press("right") }
+            cap("break", "^C") { pane.press("ctrl+c") }
             cap("paste", tr("貼り付け"), "clipboard-paste") { pane.paste(m.clipboard()) }
         }
         .padding(s(1.5))
+        .snug()
         .background(barColor)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pc-keys")
     }
 
-    private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, run: @escaping () -> Void) -> some View {
+    private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, repeats: Bool = false, run: @escaping () -> Void) -> some View {
         let color = on ? C.primaryText : inkColor
-        return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: rem(0.875), tint: color) } }
+        return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: grip(rem(0.875)), tint: color) } }
             .frame(maxWidth: .infinity)
-            .frame(height: u(30))
-            .press("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, corner: Round.md, run: run)
+            .frame(height: TOUCH)
+            .key("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, repeats: repeats) {
+                pane.settled()
+                run()
+            }
     }
 }

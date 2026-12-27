@@ -1409,9 +1409,9 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 }
 
 fn month_text(day: chrono::NaiveDate) -> String {
-    match malakt_words::lang() {
-        malakt_words::Lang::Ja => day.month().to_string(),
-        malakt_words::Lang::En => day.format("%b").to_string(),
+    match malakt_words::counts_months(malakt_words::shown()) {
+        true => day.month().to_string(),
+        false => day.format("%b").to_string(),
     }
 }
 

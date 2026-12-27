@@ -469,3 +469,244 @@ fn a_bot_asked_by_a_bot_answers_in_its_own_room_and_confirms_on_the_asking_chat(
         assert!(db::shared(cx).read(cx).store.task(&task).is_ok());
     });
 }
+
+type Lines = Arc<(Mutex<Vec<(&'static str, Value)>>, Condvar)>;
+
+const ASK_B: &str = "どこで生れたか";
+const ASK_B_AGAIN: &str = "ニャーニャー泣いていた";
+
+fn two_chats(cx: &mut TestAppContext) -> (Entity<Session>, Rooms, Lines, Bodies) {
+    cx.executor().allow_parking();
+    let keys = MemoryKeys::default();
+    keys.set(Provider::Claude, "k3v8q7xk").unwrap();
+    let lines = Lines::default();
+    let bodies = Bodies::default();
+    let (given, sent) = (lines.clone(), bodies.clone());
+    let config = AiConfig {
+        keys: Arc::new(keys),
+        env: Arc::new(|_| None),
+        post: Arc::new(move |_, _, body, on_text| {
+            let text = body.to_string();
+            sent.lock().unwrap().push(body.clone());
+            on_text(WRITING);
+            let (queue, ready) = &*given;
+            let mut queue = queue.lock().unwrap();
+            loop {
+                if let Some(at) = queue.iter().position(|(who, _)| text.contains(who)) {
+                    return Ok(queue.remove(at).1);
+                }
+                queue = ready.wait(queue).unwrap();
+            }
+        }),
+        get: Arc::new(|_, _| Err("m9z4q".into())),
+        agents: Arc::new(|_| Vec::new()),
+        whoami: Arc::new(|_| Vec::new()),
+        ..AiConfig::default()
+    };
+    cx.update(|cx| {
+        malakt_mahoz::init_with(Store::open_in_memory().unwrap(), config, cx);
+        let root = ai::shared(cx);
+        let talks = cx.global::<Talks>().clone();
+        let chat = root.read(cx).chat_id().to_owned();
+        db::shared(cx).update(cx, |db, _| {
+            talks.store.read(&mut db.store, &[&chat]).unwrap();
+        });
+        (root, talks.rooms.clone(), lines, bodies)
+    })
+}
+
+fn reply(lines: &Lines, who: &'static str, answer: Value) {
+    lines.0.lock().unwrap().push((who, answer));
+    lines.1.notify_all();
+}
+
+fn settle(cx: &mut TestAppContext, root: &Entity<Session>, seen: impl Fn(&Session) -> bool) {
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if cx.update(|cx| seen(root.read(cx))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    cx.update(|cx| {
+        let s = root.read(cx);
+        panic!("{:?} {} {:?}", s.items, s.busy, s.streaming)
+    });
+}
+
+fn asked_by_the_user(rooms: &Rooms, chat: &str) -> Vec<String> {
+    let items = rooms.items(chat).unwrap();
+    items
+        .iter()
+        .filter(|item| item["k"].as_str() == Some("user"))
+        .map(|item| item["t"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_reply_in_one_room_arrives_while_the_other_room_is_asked_and_stopped(cx: &mut TestAppContext) {
+    let (root, rooms, lines, bodies) = two_chats(cx);
+    let first = cx.update(|cx| root.read(cx).chat_id().to_owned());
+    assert!(root.update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    root.update(cx, |s, cx| s.clear(cx));
+    let second = cx.update(|cx| root.read(cx).chat_id().to_owned());
+    assert_ne!(first, second);
+    assert!(root.update(cx, |s, cx| s.send(ASK_B, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    reply(&lines, ASK_B, said(REPLY));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 2);
+    cx.update(|cx| {
+        let s = root.read(cx);
+        assert_eq!(
+            s.items,
+            [Item::User(ASK_B.into()), Item::Assistant(REPLY.into())]
+        );
+    });
+    assert_eq!(rooms.running(), std::slice::from_ref(&first));
+    assert_eq!(asked_by_the_user(&rooms, &first), [TITLE]);
+    assert!(rooms
+        .items(&first)
+        .unwrap()
+        .iter()
+        .all(|item| item["k"].as_str() != Some("assistant")));
+    assert!(root.update(cx, |s, cx| s.send(ASK_B_AGAIN, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    rooms.stop(&first);
+    reply(&lines, ASK_B, said(ANSWER));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 4);
+    cx.update(|cx| {
+        let s = root.read(cx);
+        assert_eq!(
+            s.items,
+            [
+                Item::User(ASK_B.into()),
+                Item::Assistant(REPLY.into()),
+                Item::User(ASK_B_AGAIN.into()),
+                Item::Assistant(ANSWER.into()),
+            ]
+        );
+    });
+    settle(cx, &root, |_| rooms.running().is_empty());
+    assert_eq!(asked_by_the_user(&rooms, &first), [TITLE]);
+    reply(&lines, TITLE, said(REPLY));
+    for body in bodies.lock().unwrap().iter() {
+        let text = body.to_string();
+        assert!(!text.contains(TITLE) || !text.contains(ASK_B));
+    }
+}
+
+#[gpui_kit::test]
+fn a_deleted_room_stays_out_of_the_list_while_the_other_room_finishes(cx: &mut TestAppContext) {
+    let (root, rooms, lines, _) = two_chats(cx);
+    let first = cx.update(|cx| root.read(cx).chat_id().to_owned());
+    assert!(root.update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    root.update(cx, |s, cx| s.clear(cx));
+    assert!(root.update(cx, |s, cx| s.send(ASK_B, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    reply(&lines, ASK_B, said(REPLY));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 2);
+    assert_eq!(rooms.running(), std::slice::from_ref(&first));
+    root.update(cx, |s, cx| s.delete_chat(&first, cx));
+    cx.update(|cx| {
+        let s = root.read(cx);
+        assert!(s.chats.iter().all(|chat| chat.id != first));
+    });
+    assert!(rooms.running().is_empty());
+    assert!(root.update(cx, |s, cx| s.send(ASK_B_AGAIN, String::new(), cx)));
+    settle(cx, &root, |s| s.streaming.is_some());
+    reply(&lines, ASK_B_AGAIN, said(ANSWER));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 4);
+    reply(&lines, TITLE, said(REPLY));
+    for _ in 0..20 {
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
+        let s = root.read(cx);
+        assert!(s.chats.iter().all(|chat| chat.id != first));
+        assert_eq!(
+            s.items,
+            [
+                Item::User(ASK_B.into()),
+                Item::Assistant(REPLY.into()),
+                Item::User(ASK_B_AGAIN.into()),
+                Item::Assistant(ANSWER.into()),
+            ]
+        );
+    });
+    assert!(rooms.running().is_empty());
+}
+
+#[gpui_kit::test]
+fn deleting_the_open_chat_clears_the_reply_being_written(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    assert!(room
+        .root
+        .update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    room.until(cx, |s, _| s.streaming.is_some());
+    room.root.update(cx, |s, cx| s.delete_chat(&room.chat, cx));
+    assert_empty_chat(&room, cx);
+}
+
+#[gpui_kit::test]
+fn deleting_the_open_chat_clears_the_confirmation(cx: &mut TestAppContext) {
+    let room = Screen::open(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("k3vd9wqa");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    assert!(room
+        .root
+        .update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    room.answer(used("delete_task", json!({"id": task})));
+    room.until(cx, |s, _| s.pending.is_some());
+    room.root.update(cx, |s, cx| s.delete_chat(&room.chat, cx));
+    assert_empty_chat(&room, cx);
+    cx.update(|cx| assert!(db::shared(cx).read(cx).store.task(&task).is_ok()));
+}
+
+fn assert_empty_chat(room: &Screen, cx: &mut TestAppContext) {
+    cx.run_until_parked();
+    assert!(room.rooms.running().is_empty());
+    cx.update(|cx| {
+        let s = room.root.read(cx);
+        assert_ne!(s.chat_id(), room.chat);
+        assert!(!s.busy);
+        assert!(s.items.is_empty());
+        assert_eq!(s.streaming, None);
+        assert!(s.pending.is_none());
+        assert!(s.chats.iter().all(|chat| chat.id != room.chat));
+    });
+}
+
+#[gpui_kit::test]
+fn a_chat_about_a_task_is_told_the_title_the_task_has_when_sent(cx: &mut TestAppContext) {
+    let (root, _, lines, bodies) = two_chats(cx);
+    let old = "q7xk2mvp";
+    let new = "w8cz3kfe";
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled(old);
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    root.update(cx, |s, cx| s.chat_about_task(&task, old.into(), cx));
+    assert!(root.update(cx, |s, cx| s.send(TITLE, String::new(), cx)));
+    reply(&lines, TITLE, said(REPLY));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 3);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled(new);
+            db.store.update_task(&task, &draft).unwrap();
+        })
+    });
+    assert!(root.update(cx, |s, cx| s.send(ASK_B, String::new(), cx)));
+    reply(&lines, ASK_B, said(ANSWER));
+    settle(cx, &root, |s| !s.busy && s.items.len() == 5);
+    let sent = bodies.lock().unwrap();
+    assert!(!sent[0].to_string().contains(new));
+    assert!(sent.last().unwrap().to_string().contains(new));
+}

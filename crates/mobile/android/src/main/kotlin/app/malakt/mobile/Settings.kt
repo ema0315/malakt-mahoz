@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -66,7 +65,7 @@ private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins")
 private val roomed = setOf(
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 )
@@ -221,6 +220,9 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
 }
 
 private fun spoken(row: JSONObject): JSONObject {
+    if (row.text("look") == "buttons") return row.with(
+        "look" to "chips", "value" to "${Buttons.chosen}", "choices" to Buttons.choices, "standard" to "${Buttons.STANDARD}", "changed" to (Buttons.chosen != Buttons.STANDARD),
+    )
     if (row.text("look") != "language") return row
     val system = json("id" to "", "name" to tr("システムに合わせる"))
     return row.with("look" to "chips", "value" to Words.chosen, "choices" to listOf(system) + Words.languages)
@@ -241,13 +243,13 @@ private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List
 private fun slots(m: Mobile, seat: Seat, pages: List<Page>, about: String, close: () -> Unit, titled: Boolean = true): List<Slot> = buildList {
     pages.forEachIndexed { index, page ->
         if (titled) add(Slot("page:${page.id}", index) {
-            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)), Size.XL)
+            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)).heads(), Size.XL)
         })
         for ((id, name, icon, rows) in page.groups) {
             if (page.groups.size > 1 || name != page.name) add(Slot("section:$id", index) {
                 Row(Modifier.padding(horizontal = s(1)).padding(bottom = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
                     Icon(icon, size = rem(.875f), tint = C.mutedText)
-                    Quiet(name, size = Size.BASE, lines = 1)
+                    Quiet(name, Modifier.heads(), Size.BASE, lines = 1)
                 }
             })
             val unfolds = rows.any { it.text("look") in unfolding }
@@ -351,6 +353,7 @@ private fun Mobile.backOf(row: JSONObject): (() -> Unit)? {
 
 fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
     if (row.text("id") == "Language") return speak(value as? String ?: "")
+    if (row.text("id") == "ButtonSize") return resize((value as? String)?.toIntOrNull() ?: Buttons.STANDARD)
     val put = row.obj("put")
     act("put", "kind" to put.text("kind"), "id" to put.text("id"), "key" to row.text("field").ifEmpty { row.text("id") }, "value" to value) { done ->
         if ("/" in put.text("id")) askMind(put.text("id"))
@@ -417,7 +420,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
     val value = row.text("value")
     val reset: @Composable () -> Unit = {
         val back = m.backOf(row)
-        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(s(6)))
+        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(TOUCH, if (row.text("look") == "chips" && id !in folded) 0.dp else TOUCH))
     }
     when (row.text("look")) {
         "chips" -> if (id in folded) Kept(reset) {
@@ -548,7 +551,7 @@ private fun AlertSetting(m: Mobile, row: JSONObject) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) m.schedule(true) else m.fail(tr("通知が許可されていません")) }
     OnOff(m.hasAlerts, row.text("name"), "switch:${row.text("id")}") { on ->
-        val need = Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        val need = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (on && need) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else m.schedule(on)
     }
 }

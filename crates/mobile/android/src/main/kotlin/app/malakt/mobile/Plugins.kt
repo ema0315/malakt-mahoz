@@ -194,7 +194,7 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
         if (row.text("changed").isNotEmpty()) {
             var bounds by remember { mutableStateOf(Rect.Zero) }
             val tell = { m.layers.tip(row.text("changed"), bounds) }
-            Txt(tr("変更あり"), Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, run = tell), Size.SM, C.danger, lines = 1)
+            Txt(tr("変更あり"), Modifier.keep { bounds = it }.tap(tag = "plugin-changed:$id", hold = tell, more = "", run = tell), Size.SM, C.danger, lines = 1)
         }
     }) {
         Line(gap = s(2)) {
@@ -327,7 +327,7 @@ private fun PluginAbout(row: JSONObject) {
 
 @Composable
 internal fun Tucked(modifier: Modifier = Modifier, head: @Composable RowScope.() -> Unit, tail: @Composable RowScope.() -> Unit) =
-    Shared(s(2), u(96), modifier.fillMaxWidth().heightIn(min = u(36)), head, tail, s(2))
+    Shared(s(2), roomy(u(96)), modifier.fillMaxWidth().heightIn(min = u(36)), head, tail, s(2))
 
 private fun lineIcon(command: JSONObject) = when (command.text("export")) {
     "command" -> "mouse-pointer-click"

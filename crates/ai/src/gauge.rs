@@ -1,4 +1,4 @@
-use malakt_words::{mark, say, tell, Lang};
+use malakt_words::{mark, say, tell};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -214,9 +214,9 @@ pub fn reset_label(at: i64, now: i64) -> String {
 }
 
 fn month_name(day: chrono::NaiveDate) -> String {
-    match malakt_words::lang() {
-        Lang::Ja => day.month().to_string(),
-        Lang::En => day.format("%b").to_string(),
+    match malakt_words::counts_months(malakt_words::shown()) {
+        true => day.month().to_string(),
+        false => day.format("%b").to_string(),
     }
 }
 
@@ -510,6 +510,7 @@ fn context_drawn(context: &ContextSize) -> Value {
 mod tests {
     use super::*;
     use crate::usage::{Spend, Window};
+    use malakt_words::Lang;
 
     fn meter() -> Meter {
         Meter {

@@ -136,6 +136,8 @@ private fun Modifier.pull(start: Dp): Modifier = layout { item, limits ->
 @Composable
 fun Fold(open: Boolean) = Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
 
+internal fun roomy(least: Dp) = if (Look.big) letters(Size.BASE) * 8 else least
+
 @Composable
 internal fun Shared(gap: Dp, least: Dp, modifier: Modifier, head: @Composable RowScope.() -> Unit, trail: @Composable RowScope.() -> Unit, space: Dp = s(1)) = Layout(
     {
@@ -216,8 +218,8 @@ fun Folding(
             .then(if (first) Modifier else Modifier.topLine()),
     ) {
         Shared(
-            s(1), u(60),
-            Modifier.fillMaxWidth().press(tag, active = C.muted) {
+            s(1), roomy(u(60)),
+            Modifier.fillMaxWidth().folds(open).press(tag, active = C.muted) {
                 blur.clearFocus()
                 turn()
             }.heightIn(min = u(36)).padding(horizontal = s(3), vertical = s(.5f)),
@@ -310,7 +312,7 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
             }
         }
         if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
-        else Spacer(Modifier.size(rem(1.25f)))
+        else Spacer(Modifier.size(TOUCH))
     }, if (kind == "rule") 0.dp else s(1)) {
         Stack(Modifier.fillMaxWidth()) {
             for (field in row.rows("fields")) key(field.text("id")) { AutoField(m, field, "$kind-${field.text("id")}", kind == "rule") }

@@ -12,7 +12,7 @@ use malakt_core::{
     when, Comment, DueRule, Person, Role, Roles, Scope, Status, Store, Task, TaskDraft, TaskFilter,
     Workspace,
 };
-use malakt_words::{say, tell, within, Lang};
+use malakt_words::{say, showing, tell, within, Lang};
 use serde_json::{json, Value};
 
 use crate::api::ToolDef;
@@ -3982,8 +3982,8 @@ pub fn summary(name: &str, args: &Value) -> String {
 pub fn shows_in_shell(summary: &str) -> bool {
     let agents = crate::agent::Cli::ALL.map(|cli| (RUN_AGENT, json!({"agent": cli.key()})));
     let shells = [(RUN_SHELL, Value::Null), (RUN_AGENTS, Value::Null)];
-    [Lang::Ja, Lang::En].into_iter().any(|lang| {
-        within(lang, || {
+    malakt_words::every().any(|shown| {
+        showing(shown, || {
             shells.iter().chain(&agents).any(|(name, args)| {
                 let told = self::summary(name, args);
                 let head = told.find(':').map_or(told.as_str(), |at| &told[..=at]);
@@ -4026,6 +4026,13 @@ pub fn rewritten_note(old: &str) -> String {
         was.push('…');
     }
     format!("\n\n（上は、ユーザーが前に送った発言を書き直したものです。書き直した発言を読み直して、答え直してください。前の発言をもとにした操作が、書き直した発言と合わないときは直してください。前の発言: 「{was}」）")
+}
+
+pub fn chat_task_note(store: &Store, id: &str) -> Option<String> {
+    let title = store.task(id).ok()?.title.clone();
+    Some(format!(
+        "\nこの会話は、タスク「{title}」（id: {id}）についての会話です。これが今の題です。"
+    ))
 }
 
 pub fn turn_note(now: &str, place: &str, extra: &str) -> String {

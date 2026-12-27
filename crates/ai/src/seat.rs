@@ -205,6 +205,54 @@ pub fn offered(provider: Provider, told: Option<&[String]>) -> Vec<Effort> {
     }
 }
 
+pub fn model_groups<S>(
+    provider: Provider,
+    current: &str,
+    listed: &[S],
+    hit: impl Fn(&str) -> bool,
+) -> Vec<(S, Vec<S>)>
+where
+    S: AsRef<str> + From<String> + Clone + Ord,
+{
+    let known = |id: &str, among: &[S]| among.iter().any(|one| one.as_ref() == id);
+    let mut groups: Vec<(S, Vec<S>)> = Vec::new();
+    let mut put =
+        |group: String, id: S| match groups.iter_mut().find(|(name, _)| name.as_ref() == group) {
+            Some((_, ids)) => ids.push(id),
+            None => groups.push((group.into(), vec![id])),
+        };
+    let mut rest: Vec<S> = listed.to_vec();
+    if !current.is_empty() && !known(current, listed) {
+        rest.push(current.to_owned().into());
+    }
+    rest.retain(|id| !id.as_ref().is_empty() && hit(id.as_ref()));
+    if provider.is_agent() {
+        for id in rest {
+            let maker = id.as_ref().split_once('/').map(|(maker, _)| maker);
+            put(maker.unwrap_or(provider.label()).to_owned(), id);
+        }
+        return groups;
+    }
+    let mut presets: Vec<S> = provider
+        .recommended(listed)
+        .into_iter()
+        .map(S::from)
+        .collect();
+    presets.retain(|id| hit(id.as_ref()));
+    let mut seen: std::collections::HashSet<String> =
+        presets.iter().map(|id| id.as_ref().to_owned()).collect();
+    rest.retain(|id| seen.insert(id.as_ref().to_owned()));
+    rest.sort();
+    for id in presets {
+        put(say!("おすすめ").to_owned(), id);
+    }
+    for id in rest {
+        let family = id.as_ref().chars().take_while(char::is_ascii_alphabetic);
+        put(family.collect(), id);
+    }
+    groups
+}
+
 pub fn sent(provider: Provider, told: Option<&[String]>, effort: Effort) -> Effort {
     match told.filter(|_| !provider.is_agent()) {
         Some(told) if !effort.wire().is_some_and(|e| told.iter().any(|t| t == e)) => {
@@ -456,6 +504,21 @@ impl Seats {
             effort: self.effort_of(provider, model),
             shell: None,
         }
+    }
+
+    pub fn shell_beside(
+        &self,
+        provider: Provider,
+        now: Option<&Choice>,
+        otherwise: &Option<String>,
+    ) -> Option<String> {
+        let on_agent = |now: &&Choice| {
+            self.provider_named(&now.provider)
+                .is_some_and(|p| p.is_agent())
+        };
+        let agent = now.filter(on_agent).map(|now| &now.shell);
+        let start = self.start_shells.get(provider.as_str());
+        agent.or(start).unwrap_or(otherwise).clone()
     }
 
     fn known(&self, choices: &Choices, id: &str) -> Option<Choice> {
@@ -1004,6 +1067,24 @@ mod tests {
         }
         seats.forget_model(&mut store, agent).unwrap();
         assert!(reopened(&store).start_shells.is_empty());
+    }
+
+    #[test]
+    fn an_agent_runs_in_the_shell_of_the_agent_before_it_or_in_the_one_it_starts_with() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut seats = reopened(&store);
+        let agent = Provider::parse("acp-codex").unwrap();
+        let shell = |name: &str| Some(name.to_owned());
+        let mut on_agent = choice(agent, "", Effort::Default);
+        on_agent.shell = shell("w5t2");
+        let on_api = choice(Provider::OpenAi, "m8x2", Effort::Default);
+        let beside = |seats: &Seats, now| seats.shell_beside(agent, now, &shell("h3nd8wzr"));
+        assert_eq!(beside(&seats, Some(&on_api)), shell("h3nd8wzr"));
+        seats
+            .save_start_shell(&mut store, agent, shell("q7xk2mvp"))
+            .unwrap();
+        assert_eq!(beside(&seats, Some(&on_agent)), shell("w5t2"));
+        assert_eq!(beside(&seats, Some(&on_api)), shell("q7xk2mvp"));
     }
 
     #[test]

@@ -34,6 +34,12 @@ func sheer(_ text: String, over base: String, strength: Double = 1.4) -> (red: D
     return (shade[0], shade[1], shade[2], min(1, least * strength))
 }
 
+func blend(_ text: String, toward goal: String, _ part: Double) -> Color {
+    let (from, to) = (channels(text), channels(goal))
+    let made = (0..<4).map { from[$0] + (to[$0] - from[$0]) * part }
+    return Color(.sRGB, red: made[0], green: made[1], blue: made[2], opacity: made[3])
+}
+
 struct Palette {
     let background: Color
     let foreground: Color
@@ -82,24 +88,26 @@ struct Palette {
     let successFill: Color
     let dangerFill: Color
     let rim: [Color]
+    let faint: Color
     let deep: Bool
     let high: Color = hex("#b04e1c")
     let medium: Color = hex("#80660d")
 
-    init(_ tokens: Record, dark: Bool = false, solid: Bool = true) {
+    init(_ tokens: Record, dark: Bool = false, solid: Bool = true, sharp: Bool = false) {
         func of(_ key: String) -> Color { hex(tokens.text(key)) }
         func thin(_ key: String, _ base: String = "popover.background") -> Color {
             guard !solid else { return of(key) }
             let made = sheer(tokens.text(key), over: tokens.text(base))
             return Color(.sRGB, red: made.red, green: made.green, blue: made.blue, opacity: made.alpha)
         }
+        func strong(_ key: String, _ part: Double) -> Color { blend(tokens.text(key), toward: tokens.text("foreground"), part) }
         func filled(_ key: String) -> Color { of(key).opacity(solid ? 1 : 0.88) }
         let deep = luma(tokens.text("foreground")) > luma(tokens.text("background"))
         self.deep = deep
         background = of("background")
         foreground = of("foreground")
-        border = thin("border")
-        input = thin("input.border")
+        border = sharp ? strong("border", 0.45) : thin("border")
+        input = sharp ? strong("input.border", 0.45) : thin("input.border")
         field = dark ? of("input.border").opacity(0.3) : of("background").opacity(solid ? 1 : 0.42)
         ring = of("ring")
         selection = of("selection.background")
@@ -111,7 +119,8 @@ struct Palette {
         secondaryHover = thin("secondary.hover.background")
         pressed = thin("button.active.background")
         muted = thin("muted.background")
-        mutedText = of("muted.foreground")
+        mutedText = sharp ? strong("muted.foreground", 0.5) : of("muted.foreground")
+        faint = mutedText.opacity(sharp ? 0.8 : 0.5)
         accent = thin("accent.background")
         accentText = of("accent.foreground")
         danger = of("danger.background")
@@ -128,12 +137,12 @@ struct Palette {
         popover = of("popover.background")
         popoverText = of("popover.foreground")
         sidebar = of("sidebar.background")
-        sidebarBorder = thin("sidebar.border")
+        sidebarBorder = sharp ? strong("sidebar.border", 0.45) : thin("sidebar.border")
         sidebarAccent = thin("sidebar.accent.background", "sidebar.background")
         listHover = thin("list.hover.background")
         listActive = thin("list.active.background")
-        rowBorder = thin("table.row.border")
-        toggle = thin("switch.background")
+        rowBorder = sharp ? strong("table.row.border", 0.45) : thin("table.row.border")
+        toggle = sharp ? strong("switch.background", 0.45) : thin("switch.background")
         thumb = of("scrollbar.thumb.background")
         overlay = solid ? of("overlay") : Color.black.opacity(deep ? 0.14 : 0.05)
         raised = solid ? of("background") : Color.white.opacity(deep ? 0.09 : 0.36)
@@ -142,10 +151,8 @@ struct Palette {
         primaryFill = filled("primary.background")
         successFill = filled("success.background")
         dangerFill = filled("danger.background")
-        rim = deep ? [Color.white.opacity(0.34), Color.white.opacity(0.08)] : [Color.white.opacity(0.9), Color.white.opacity(0.3)]
+        rim = sharp ? [foreground.opacity(0.5), foreground.opacity(0.5)] : deep ? [Color.white.opacity(0.34), Color.white.opacity(0.08)] : [Color.white.opacity(0.9), Color.white.opacity(0.3)]
     }
-
-    var faint: Color { mutedText.opacity(0.5) }
 
     func tone(_ name: String) -> Color {
         switch name {
@@ -166,10 +173,7 @@ enum Look {
     private static let marks: Set = ["appIcon", "appTint", "homeIcon"]
     private(set) static var data = Record()
     private(set) static var mark = Record()
-    private static var light = Palette([:])
-    private static var night = Palette([:])
-    private static var lightSolid = Palette([:])
-    private static var nightSolid = Palette([:])
+    private static var palettes = Look.dressed()
     private static var fonts: [String: UIFont] = [:]
     private(set) static var ready = false
     private(set) static var stamp = 0
@@ -178,12 +182,24 @@ enum Look {
     static var path = ""
     static var still = false
     static var solid = false
+    static var sharp = false
+    static var bold = false
     static var wide: CGFloat = 390
     static var tall: CGFloat = 844
     static var foot: CGFloat = 34
+    private(set) static var grip = CGFloat(Buttons.chosen) / 100
 
-    static var colors: Palette { solid ? (dark ? nightSolid : lightSolid) : dark ? night : light }
-    static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * system }
+    static var dock: CGFloat { min(grip, 1.25) }
+    static var colors: Palette { palettes[(dark ? 4 : 0) + (solid ? 2 : 0) + (sharp ? 1 : 0)] }
+
+    private static func dressed(_ next: Record = [:]) -> [Palette] {
+        (0..<8).map { Palette(next.obj($0 & 4 > 0 ? "dark" : "light"), dark: $0 & 4 > 0, solid: $0 & 2 > 0, sharp: $0 & 1 > 0) }
+    }
+
+    static let room: CGFloat = 1.3
+    static var big: Bool { system > room }
+    static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * min(system, room) }
+    static func letters(_ size: CGFloat) -> CGFloat { size * rem * pow(max(1, system / room), min(1, Size.SM / size)) }
     static var floating: Bool { data.flag("floating") }
     static var cards: Bool { data.flag("cards") }
     static var beside: Bool { data.flag("beside") }
@@ -194,16 +210,18 @@ enum Look {
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
-    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(tall).\(foot).\(Art.turn)" }
+    static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(sharp).\(bold).\(tall).\(foot).\(grip).\(Art.turn)" }
+
+    static func resize(_ size: Int) {
+        Buttons.keep(size)
+        grip = CGFloat(Buttons.chosen) / 100
+    }
 
     static func read(_ next: Record) {
         mark = next.filter { marks.contains($0.key) }
         let rest = next.filter { !marks.contains($0.key) }
         guard line(rest) != line(data) || !ready else { return }
-        light = Palette(next.obj("light"), solid: false)
-        night = Palette(next.obj("dark"), dark: true, solid: false)
-        lightSolid = Palette(next.obj("light"))
-        nightSolid = Palette(next.obj("dark"), dark: true)
+        palettes = dressed(next)
         data = rest
         fonts = [:]
         ready = true
@@ -211,7 +229,8 @@ enum Look {
     }
 
     static func face(_ size: CGFloat, bold: Bool = false, mono: Bool = false) -> UIFont {
-        let key = "\(size).\(bold).\(mono)"
+        let bold = bold || Look.bold
+        let key = "\(size).\(bold).\(mono).\(Words.lang)"
         if let kept = fonts[key] { return kept }
         let made = Fonts.chain(data.strings(mono ? "monos" : "fonts"), mono, size, bold)
         fonts[key] = made
@@ -226,6 +245,7 @@ enum Fonts {
 
     static func chain(_ names: [String], _ mono: Bool, _ size: CGFloat, _ bold: Bool) -> UIFont {
         let found = names.compactMap { find($0, size, bold) }
+        if found.isEmpty, !mono, let script = Words.script, let own = find(script, size, bold) { return own }
         guard let lead = found.first ?? find(mono ? stockMono : stock, size, bold) else {
             let weight: UIFont.Weight = bold ? .bold : .regular
             return mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
@@ -258,8 +278,31 @@ enum Fonts {
     }
 }
 
+enum Buttons {
+    static let key = "buttons"
+    static let standard = 120
+    static let sizes = [100, 120, 140, 160]
+    static var chosen: Int {
+        let kept = UserDefaults.standard.integer(forKey: key)
+        return sizes.contains(kept) ? kept : standard
+    }
+    static var choices: [Record] {
+        let names = [tr("小", of: "button-size"), tr("標準"), tr("大", of: "button-size"), tr("特大", of: "button-size")]
+        return zip(sizes, names).map { ["id": String($0), "name": $1] }
+    }
+
+    static func keep(_ size: Int) {
+        if size == standard { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(size, forKey: key) }
+    }
+}
+
+let TOUCH: CGFloat = 44
+func grip(_ value: CGFloat) -> CGFloat { value * Look.grip }
+func reach(_ value: CGFloat) -> CGFloat { max(TOUCH, grip(value)) }
+
 var C: Palette { Look.colors }
 func rem(_ value: CGFloat) -> CGFloat { value * Look.rem }
+func letters(_ size: CGFloat) -> CGFloat { Look.letters(size) }
 func s(_ steps: CGFloat) -> CGFloat { rem(steps / 4) }
 func u(_ value: CGFloat) -> CGFloat { value * 1.25 }
 
@@ -282,6 +325,7 @@ enum Round {
 private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }
 private struct LookKey: EnvironmentKey { static let defaultValue = "" }
 private struct MarkKey: EnvironmentKey { static let defaultValue = "" }
+private struct SnugKey: EnvironmentKey { static let defaultValue = false }
 private struct LeadingKey: EnvironmentKey { static let defaultValue: CGFloat = 1.618 }
 
 struct Halo: Equatable {
@@ -293,6 +337,10 @@ struct Halo: Equatable {
 private struct HaloKey: EnvironmentKey { static let defaultValue: Halo? = nil }
 
 extension EnvironmentValues {
+    var snug: Bool {
+        get { self[SnugKey.self] }
+        set { self[SnugKey.self] = newValue }
+    }
     var leading: CGFloat {
         get { self[LeadingKey.self] }
         set { self[LeadingKey.self] = newValue }
@@ -317,6 +365,7 @@ extension EnvironmentValues {
 
 extension View {
     func ink(_ color: Color?) -> some View { environment(\.ink, color) }
+    func snug() -> some View { environment(\.snug, true) }
 }
 
 struct Drawing {

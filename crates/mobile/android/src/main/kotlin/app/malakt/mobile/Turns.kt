@@ -25,7 +25,7 @@ private val PICTURE get() = u(160)
 
 @Composable
 fun StepLine(text: String, state: String, detail: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
-    Box(Modifier.height(rem(Size.XS * 1.618f)), Alignment.Center) {
+    Box(Modifier.height(letters(Size.XS) * 1.618f), Alignment.Center) {
         when (state) {
             "running" -> Spinner(s(3))
             "done" -> Icon("check", size = s(3), tint = C.success)
@@ -86,7 +86,7 @@ private fun SentRef(m: Mobile, talk: Talk, one: JSONObject) = Chip(one.text("ico
 private fun Chip(icon: String, name: String, tag: String, tint: Color = C.foreground, run: () -> Unit) = BoxWithConstraints {
     Row(
         Modifier.widthIn(max = maxWidth * .9f).press(tag, name, base = C.background, active = C.pressed, corner = Round.lg, run = run)
-            .height(s(8)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(2)),
+            .heightIn(min = s(8)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
         Icon(icon, size = s(4), tint = tint)
@@ -101,7 +101,7 @@ fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>, seat: Str
 
 @Composable
 fun HeldFile(m: Mobile, talk: Talk, file: Held, drop: () -> Unit) = Line(
-    Modifier.clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(if (file.part?.optBoolean("image") == true) .5f else 2f), end = s(.5f)).heightIn(min = s(6)), s(1),
+    Modifier.clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(if (file.part?.optBoolean("image") == true) .5f else 2f)).heightIn(min = TOUCH), s(1),
 ) {
     val part = file.part
     if (part == null) Spinner(rem(.75f)) else if (part.optBoolean("image")) SentFile(m, talk, null, part, u(44)) else Icon(part.text("icon"), size = s(3))

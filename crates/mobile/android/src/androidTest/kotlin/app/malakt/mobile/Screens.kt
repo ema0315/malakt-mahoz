@@ -16,7 +16,10 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.view.View
 import android.view.WindowInsets
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -66,14 +69,21 @@ abstract class Screens {
     protected val mine = UUID.randomUUID().toString()
     protected val fresh = object : ExternalResource() {
         override fun before() {
+            keepNoTaskSnapshots()
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
             if (prefs.contains("language")) runner.runOnMainSync { Words.choose(app, "") }
+            if (prefs.contains("buttons")) runner.runOnMainSync { Buttons.choose(app, Buttons.STANDARD) }
             Main.holdHttp(true)
             Main.offersAi = false
             Look.still = true
             startFromANewProfile()
             wearTheStandardIcon()
         }
+    }
+
+    private fun keepNoTaskSnapshots() {
+        val windows = checkNotNull(Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null))
+        windows.javaClass.getMethod("setTaskSnapshotEnabled", Boolean::class.javaPrimitiveType).invoke(windows, false)
     }
 
     private fun startFromANewProfile() {
@@ -241,9 +251,33 @@ abstract class Screens {
         ready()
         await(tag)
         val node = ui.onAllNodesWithTag(tag).onFirst()
-        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        bringTheMiddleIn(node)
         ready()
         return node
+    }
+
+    private fun bringTheMiddleIn(node: SemanticsNodeInteraction) {
+        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        else if (!node.fetchSemanticsNode().let { it.boundsInWindow.contains(middleOf(it)) }) runCatching { node.performScrollTo() }
+        uncover(node)
+    }
+
+    private fun middleOf(spot: SemanticsNode) = spot.positionInWindow + Offset(spot.size.width / 2f, spot.size.height / 2f)
+
+    private fun uncover(node: SemanticsNodeInteraction) {
+        ui.waitForIdle()
+        val own = node.fetchSemanticsNode().config.getOrNull(SemanticsProperties.TestTag)
+        fun covering(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull { it.boundsInWindow.contains(middleOf(node.fetchSemanticsNode())) }
+        if (own !in setOf("undo", "toast") && covering("toast") != null) {
+            ui.onNodeWithTag("toast").performTouchInput { click(centerLeft + Offset(1f, 0f)) }
+            ui.waitForIdle()
+        }
+        if (own == "fab" || m.layers.stack.isNotEmpty()) return
+        val above = covering("fab") ?: return
+        val more = middleOf(node.fetchSemanticsNode()).y - above.boundsInWindow.top + above.size.height
+        node.onAncestors().filter(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, more) }
+        ui.waitForIdle()
     }
 
     protected var typed = false
@@ -269,7 +303,7 @@ abstract class Screens {
             val risen = keyboardShown() == field.fetchSemanticsNodes().isNotEmpty()
             SystemClock.uptimeMillis() - since >= if (risen) 50 else 500
         }
-        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        bringTheMiddleIn(node)
         ready()
     }
 

@@ -21,17 +21,17 @@ impl Head {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let KeyCode::Char(c) = key.code else {
-            return Err(say!("Ctrl か Alt と文字のキーを押してください").into());
+            return Err(say!("Ctrl か Alt と文字キーの組み合わせにしてください").into());
         };
         let head = Self {
             ctrl,
             c: c.to_ascii_lowercase(),
         };
         if ctrl == alt || !(c == ' ' || c.is_ascii_graphic()) {
-            return Err(say!("Ctrl か Alt と文字のキーを押してください").into());
+            return Err(say!("Ctrl か Alt と文字キーの組み合わせにしてください").into());
         }
         if ctrl && TAKEN.contains(head.c) {
-            return Err(say!("{key} は別の働きがあります", key = head.label()));
+            return Err(say!("{key} は別の操作に使われています", key = head.label()));
         }
         Ok(head)
     }
@@ -81,6 +81,12 @@ pub fn closes(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('q' | 'Q'))
 }
 
+pub fn leaves_the_lock(key: KeyEvent) -> bool {
+    let interrupts = key.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(key.code, KeyCode::Char('c' | 'C'));
+    closes(key) || interrupts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +121,15 @@ mod tests {
         let key = |c, with| KeyEvent::new(KeyCode::Char(c), with);
         assert!(closes(key('q', KeyModifiers::CONTROL)));
         assert!(!closes(key('q', KeyModifiers::NONE)));
+        assert!(!closes(key('c', KeyModifiers::CONTROL)));
+    }
+
+    #[test]
+    fn ctrl_c_and_ctrl_q_leave_the_lock_screen() {
+        let key = |c, with| KeyEvent::new(KeyCode::Char(c), with);
+        assert!(leaves_the_lock(key('c', KeyModifiers::CONTROL)));
+        assert!(leaves_the_lock(key('q', KeyModifiers::CONTROL)));
+        assert!(!leaves_the_lock(key('c', KeyModifiers::NONE)));
+        assert!(!leaves_the_lock(key('d', KeyModifiers::CONTROL)));
     }
 }

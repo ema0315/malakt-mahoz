@@ -86,8 +86,8 @@ struct Meter: View {
             }
         }
         .padding(.horizontal, Capped.words(u(28)))
-        .frame(height: u(28))
-        .press("usage", label: shown.text("label"), active: C.pressed, corner: u(14)) { rect in
+        .frame(minHeight: TOUCH)
+        .press("usage", label: shown.text("label"), active: C.pressed, corner: TOUCH / 2) { rect in
             usage.look("open")
             m.layers.popup(rect, .bottomLeft) { _ in UsagePanel(m: m, usage: usage) }
         }
@@ -128,7 +128,7 @@ private struct UsagePanel: View {
             if context != nil || !shell.isEmpty {
                 VStack(alignment: .leading, spacing: s(3)) {
                     if let context { ContextGauge(context: context) }
-                    if !shell.isEmpty { Told(label: tr("シェル"), text: shell, mono: false) }
+                    if !shell.isEmpty { Figure(label: tr("シェル"), text: shell, mono: false) }
                 }
                 .padding(.horizontal, s(4)).padding(.vertical, s(3))
             }
@@ -174,7 +174,7 @@ private struct UsagePanel: View {
     }
 }
 
-private struct Told: View {
+private struct Figure: View {
     let label: String
     let text: String
     var before = ""
@@ -203,7 +203,7 @@ private struct UsageRows: View {
         VStack(alignment: .leading, spacing: gap) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 VStack(alignment: .leading, spacing: s(1.5)) {
-                    Told(label: row.text("label"), text: row.text("text"), before: row.text("reset"))
+                    Figure(label: row.text("label"), text: row.text("text"), before: row.text("reset"))
                     if row.text("kind") == "window" {
                         Bars(fills: row.num("percent") > 0 ? [(row.num("percent") / 100, C.tone(row.text("tone")))] : [], gap: 0)
                     }
@@ -249,7 +249,7 @@ private struct ContextGauge: View {
         let _ = look
         let parts = context.rows("parts")
         VStack(alignment: .leading, spacing: s(2)) {
-            Told(label: context.text("label"), text: context.text("text"))
+            Figure(label: context.text("label"), text: context.text("text"))
             Bars(fills: parts.map { ($0.num("share"), color($0)) }, gap: u(2))
             VStack(alignment: .leading, spacing: s(1)) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { _, part in

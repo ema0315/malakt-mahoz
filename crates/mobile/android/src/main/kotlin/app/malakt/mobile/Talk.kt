@@ -94,6 +94,10 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         private set
 
     val held get() = running || fault.isNotEmpty()
+    val gone get() = form?.optBoolean("gone") == true
+
+    fun face(bot: JSONObject) = form?.takeIf { gone }?.optJSONObject("face") ?: bot
+
     val draft get() = thread?.let { "chat:${it.key}" } ?: if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
@@ -314,10 +318,16 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             try { held.part = m.staged(uri) { m.send(native("chat_attach", "path" to it.absolutePath), target) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                drop(held)
+                (m.talks.values + this@Talk).forEach { it.drop(held) }
                 m.fail(m.why(failure))
             }
         }
+    }
+
+    fun handFiles(next: Talk) {
+        val held = files.toList()
+        shelves.remove(shelf)
+        if (held.isNotEmpty()) next.put(held)
     }
 
     private fun hold(parts: List<JSONObject>) = put(parts.map { part -> Held(part.text("name")).also { it.part = part } })
@@ -668,7 +678,7 @@ fun Mobile.thread(talk: Talk, of: Branch, window: Window): Talk {
     return talks.getOrPut(room + of.key) { talks.values.firstOrNull { of.same(it.thread) && it.running } ?: Talk(this, talk.bot, of) }
 }
 
-private fun Mobile.setAside(bot: String) {
+private fun Mobile.setAside(bot: String, window: Window = this.window) {
     val key = "${window.key}.${bot(bot)?.text("id") ?: bot}"
     val talk = talks[key]?.takeIf { it.running } ?: return
     talks.remove(key)
@@ -688,6 +698,43 @@ fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
     talk.page = ""
     if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
     window.go(Place("bot", own))
+}
+
+fun Mobile.chooseBot(talk: Talk, bot: String) {
+    val chat = talk.thread?.chat ?: talk.id
+    run {
+        send(native("choose_bot", "id" to chat, "bot" to bot))
+        val left = talks.filterValues { it.thread == null && it.id == chat && it.bot != bot }
+        talks.values.filter { (it.id == chat || it.thread?.chat == chat) && it !in left.values }.forEach { it.load() }
+        val here = window
+        val seated = left.entries.groupBy({ (key, _) -> (windows.firstOrNull { key.startsWith("${it.key}.") } ?: here).key }, { it.value })
+        for (one in listOf(here) + (windows - here)) {
+            val olds = seated[one.key] ?: continue
+            val shown = one === here || one.place.kind == "bot" && olds.any { it.bot == (bot(one.place.id)?.text("id") ?: one.place.id) }
+            if (talks["${one.key}.$bot"].let { it != null && it.id != chat }) {
+                if (!shown) {
+                    val next = talks.values.firstOrNull { it.thread == null && it.id == chat && it.bot == bot }
+                    for (old in olds) {
+                        next?.let(old::handFiles)
+                        old.open("")
+                    }
+                    continue
+                }
+                setAside(bot, one)
+            }
+            val next = this@chooseBot.talk(bot, one, chat)
+            if (next.id != chat) next.open(chat)
+            for (old in olds) {
+                old.handFiles(next)
+                old.open("")
+            }
+            if (shown) {
+                next.page = ""
+                one.go(Place("bot", bot))
+            }
+        }
+        load()
+    }
 }
 
 fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {

@@ -469,6 +469,73 @@ fn a_terminal_closed_on_the_pc_leaves_the_list_of_a_phone_that_connected_again(
 }
 
 #[gpui_kit::test]
+fn the_terminals_and_pages_of_the_pc_are_one_strip_on_the_phone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    start(cx);
+    turn_on(cx);
+    let terms = cx.update(|cx| term::shared(cx));
+    terms.update(cx, |terms, cx| {
+        terms.open(None, None, cx).unwrap();
+        terms.open_page("https://q7xk2mvp.example/w3", cx).unwrap();
+        terms.focus_wanted = false;
+        terms.focus_page = None;
+    });
+    let phone = Handset::joined(cx);
+    phone.open(cx);
+    let seen = phone.look(None);
+    let tabs = seen["strip"]["tabs"].as_array().unwrap().clone();
+    assert_eq!(
+        tabs.iter().map(|tab| &tab["kind"]).collect::<Vec<_>>(),
+        ["terminal", "browser"]
+    );
+    assert_eq!(tabs[1]["url"], "https://q7xk2mvp.example/w3");
+    assert_eq!(seen["strip"]["active"], tabs[1]["tab"]);
+
+    let strip = |cx: &mut TestAppContext, what: &str, more: Value| {
+        let mut ask = more;
+        ask["do"] = json!("strip");
+        ask["strip"] = json!(what);
+        phone.does(cx, ask)
+    };
+    strip(cx, "show", json!({"tab": tabs[0]["tab"]})).unwrap();
+    terms.update(cx, |terms, _| {
+        assert_eq!(terms.active, Some(terms.tabs[0].id));
+        assert!(!terms.focus_wanted);
+    });
+    strip(
+        cx,
+        "page",
+        json!({"tab": tabs[1]["tab"], "url": "https://k9wqtz.example/"}),
+    )
+    .unwrap();
+    phone.wait(cx, "吾輩は猫である", |seen| {
+        seen["strip"]["tabs"][1]["url"] == "https://k9wqtz.example/"
+    });
+    let refused = strip(
+        cx,
+        "page",
+        json!({"tab": tabs[1]["tab"], "url": "file:///q7xk2mvp"}),
+    );
+    assert_eq!(refused.unwrap_err(), "この URL は開けません");
+    let made = strip(cx, "page", json!({"url": ""})).unwrap();
+    phone.wait(cx, "名前はまだ無い", |seen| {
+        seen["strip"]["tabs"][2]["tab"] == made["tab"] && seen["strip"]["active"] == made["tab"]
+    });
+    strip(cx, "new", json!({"tab": tabs[0]["tab"]})).unwrap();
+    phone.wait(cx, "どこで生れたか", |seen| {
+        seen["strip"]["groups"][0]["tabs"] == json!([tabs[0]["tab"]])
+    });
+    strip(cx, "shut", json!({"tab": made["tab"]})).unwrap();
+    strip(cx, "shut", json!({"tab": tabs[0]["tab"]})).unwrap();
+    phone.wait(cx, "見当がつかぬ", |seen| {
+        seen["strip"]["tabs"].as_array().unwrap().len() == 1
+            && seen["strip"]["behind"][0]["tab"] == tabs[0]["tab"]
+    });
+}
+
+#[gpui_kit::test]
 fn a_terminal_restarted_from_the_phone_keeps_the_size_of_the_phone(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;
@@ -2385,6 +2452,31 @@ fn the_phone_turns_a_setting_of_the_model_of_the_pc_on(cx: &mut TestAppContext) 
     assert_eq!(told["controls"][0]["value"], "on");
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_models_of_an_agent_are_read_in_the_shell_that_was_asked_for(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _kept = start_with_bot(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    let mut here = Here::opened(cx);
+    let of = format!("fit:{}", agent.as_str());
+    let told = here.ask(
+        cx,
+        json!({"do": "mind", "chat": of, "models": true, "shell": "w5t2"}),
+    );
+    assert_eq!(told.get("error"), None, "{told}");
+    let key = malakt_ai::acp_options::models_key(agent, Some("w5t2"));
+    let saved = cx.update(|cx| {
+        let db = db::shared(cx).read(cx);
+        db.store.setting("ai.agent_models").unwrap()
+    });
+    let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
+    assert!(saved[&key].is_array(), "{saved}");
+}
+
 fn usage(bot: &str, chat: &str, how: &str) -> Value {
     json!({"op": "native", "action": "usage", "bot": bot, "chat": chat, "how": how, "values": {}})
 }
@@ -3802,6 +3894,53 @@ fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppCont
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.chats").unwrap());
     let saved = saved.unwrap();
     assert!(!saved.contains(&chats[0]) && saved.contains(&chats[1]));
+}
+
+#[gpui_kit::test]
+fn a_chat_of_a_deleted_bot_goes_on_with_the_bot_chosen_on_the_phone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = |bot: &str| {
+        json!({"op": "native", "action": "ask",
+            "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}})
+    };
+    phone.ask(cx, ask(&bot)).unwrap();
+    let count = said.lock().unwrap().len();
+    let (main, next) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let next = db.store.create_ai_bot("t4hz9w", "").unwrap().id;
+            db.store.delete_ai_bot(&bot).unwrap();
+            cx.notify();
+            (db.store.main_ai_bot().unwrap().id, next)
+        })
+    });
+    cx.run_until_parked();
+    let mut branch = ask(&main);
+    branch["original"] = json!({"id": malakt_core::new_id(), "bot": main,
+        "thread": {"chat": chat, "at": 0}});
+    for refused in [ask(&main), branch] {
+        assert!(phone
+            .ask(cx, refused)
+            .unwrap_err()
+            .to_string()
+            .contains("bot が削除されました"));
+    }
+    assert_eq!(said.lock().unwrap().len(), count);
+
+    let choose = json!({"op": "native", "action": "choose_bot", "id": chat, "bot": next});
+    phone.ask(cx, choose).unwrap();
+    phone.ask(cx, ask(&next)).unwrap();
+    assert!(said.lock().unwrap().len() > count);
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        malakt_core::chats::load(store, &chat).unwrap().unwrap()
+    });
+    assert_eq!(saved["bot"], next);
 }
 
 #[gpui_kit::test]
@@ -5329,4 +5468,276 @@ fn a_chat_of_the_phone_that_holds_the_profile_goes_on_on_the_pc(cx: &mut TestApp
     });
     let listed = chats::index(&lending.held).unwrap().chats;
     assert!(listed.iter().any(|chat| chat.id == "z6qp3n"));
+}
+
+fn pc_task(cx: &mut TestAppContext, id: &str) -> malakt_core::Task {
+    cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap())
+}
+
+fn completed_shows(cx: &mut TestAppContext, phone: &Synced, text: &str) -> String {
+    let closed = json!({"op":"screen","view":"list","scope":"all","tab":"closed"});
+    phone
+        .ask(cx, closed)
+        .map(|said| said.to_string())
+        .unwrap_or_default()
+        .replace(text, &format!("[{text}]"))
+}
+
+#[gpui_kit::test]
+fn a_phone_comments_and_completes_then_the_pc_edits_the_title_and_undo_comes_back_to_the_phone(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    let id = phone.ask(cx, list()).unwrap()["rows"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    phone
+        .ask(
+            cx,
+            json!({"op":"act","act":"comment","id":id,"body":"名前はまだ無い。"}),
+        )
+        .unwrap();
+    phone
+        .ask(
+            cx,
+            json!({"op":"act","act":"status","id":id,"status":"completed"}),
+        )
+        .unwrap();
+    until(cx, "PC に完了が届く", |cx| {
+        pc_task(cx, &id).status == malakt_core::Status::Completed
+    });
+    let said = cx.update(|cx| db::shared(cx).read(cx).store.comments(&id).unwrap());
+    assert!(said
+        .iter()
+        .any(|comment| comment.body == "名前はまだ無い。"));
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.undo_mark().unwrap();
+            let task = db.store.task(&id).unwrap();
+            let draft = malakt_core::TaskDraft {
+                title: "どこで生れた".into(),
+                ..malakt_core::TaskDraft::from(&task)
+            };
+            db.store.update_task(&id, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    phone.copied(cx);
+    until(cx, "PC で直した題名が出る", |cx| {
+        completed_shows(cx, &phone, "どこで生れた").contains("[どこで生れた]")
+    });
+    let read = completed_shows(cx, &phone, "どこで生れた");
+    assert!(!read.contains("吾輩は猫である"), "{read}");
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            assert!(db.store.undo().unwrap());
+            cx.notify();
+        })
+    });
+    assert_eq!(pc_task(cx, &id).title, "吾輩は猫である");
+    phone.copied(cx);
+    until(cx, "Ctrl+Z の題名が出る", |cx| {
+        completed_shows(cx, &phone, "吾輩は猫である").contains("[吾輩は猫である]")
+    });
+    assert_eq!(pc_task(cx, &id).status, malakt_core::Status::Completed);
+}
+
+#[gpui_kit::test]
+fn a_pc_change_made_while_the_phone_is_cut_arrives_on_connecting_and_the_phone_comment_goes_back(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    phone.copied(cx);
+    phone.cut(cx);
+    assert_eq!(phone.info()["can"], false);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    assert!(phone.ask(cx, add("薄暗い")).is_err());
+
+    make_task(cx, "名前はまだ無い");
+    assert!(titles(cx).contains(&"名前はまだ無い".to_owned()));
+    phone.open(cx, true);
+    until(cx, "つながったあとに PC の追加が出る", |cx| {
+        phone.sees(cx, "名前はまだ無い")
+    });
+    let id = phone.ask(cx, list()).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["title"] == "名前はまだ無い")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    phone
+        .ask(
+            cx,
+            json!({"op":"act","act":"comment","id":id,"body":"どこで生れたか"}),
+        )
+        .unwrap();
+    until(cx, "PC にスマホのコメントが届く", |cx| {
+        let said = cx.update(|cx| db::shared(cx).read(cx).store.comments(&id).unwrap());
+        said.iter().any(|comment| comment.body == "どこで生れたか")
+    });
+    assert_eq!(pc_task(cx, &id).title, "名前はまだ無い");
+}
+
+#[gpui_kit::test]
+fn a_phone_adds_to_a_workspace_and_the_pc_renames_it_and_moves_one_task_away(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _dir = start_on_disk(cx);
+    let (home, away) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let home = db.store.create_workspace(None, "k92cvb").unwrap().id;
+            let away = db.store.create_workspace(None, "r4t9x").unwrap().id;
+            (home, away)
+        })
+    });
+    let phone = Synced::joined(cx);
+    let names = |said: &Value| -> Vec<String> {
+        said["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let in_home = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            let filter = malakt_core::TaskFilter::default();
+            let scope = malakt_core::Scope::Workspace(&home);
+            let tasks = store.tasks(scope, &filter).unwrap();
+            tasks.into_iter().map(|task| task.title).collect()
+        })
+    };
+    for title in ["吾輩は猫である", "名前はまだ無い"] {
+        phone
+            .ask(
+                cx,
+                json!({"op": "act", "act": "add_task", "scope": home, "title": title}),
+            )
+            .unwrap();
+    }
+    let listed = phone
+        .ask(cx, json!({"op": "screen", "view": "list", "scope": home}))
+        .unwrap();
+    assert_eq!(names(&listed), ["吾輩は猫である", "名前はまだ無い"]);
+    until(cx, "PC のワークスペースに 2 件出る", |cx| {
+        in_home(cx).len() == 2
+    });
+    assert_eq!(in_home(cx), ["吾輩は猫である", "名前はまだ無い"]);
+
+    let moved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .tasks(malakt_core::Scope::All, &malakt_core::TaskFilter::default())
+            .unwrap()
+    });
+    let moved = moved
+        .into_iter()
+        .find(|task| task.title == "名前はまだ無い")
+        .unwrap()
+        .id;
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.rename_workspace(&home, "m2c7yd").unwrap();
+            db.store.move_task(&moved, Some(&away)).unwrap();
+            cx.notify();
+        })
+    });
+    phone.copied(cx);
+    let shell = phone
+        .ask(cx, json!({"op": "screen", "view": "shell"}))
+        .unwrap();
+    let row = shell["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == home.as_str())
+        .unwrap();
+    assert_eq!(row["name"], "m2c7yd");
+
+    phone.cut(cx);
+    phone.open(cx, true);
+    let reopened = phone
+        .ask(cx, json!({"op": "screen", "view": "list", "scope": home}))
+        .unwrap();
+    assert_eq!(names(&reopened), ["吾輩は猫である"]);
+    let shell = phone
+        .ask(cx, json!({"op": "screen", "view": "shell"}))
+        .unwrap();
+    let row = shell["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == home.as_str())
+        .unwrap();
+    assert_eq!(row["name"], "m2c7yd");
+    assert_eq!(in_home(cx), ["吾輩は猫である"]);
+}
+
+#[gpui_kit::test]
+fn a_talk_begun_on_the_phone_is_continued_on_the_pc_and_the_phone_reads_both_sides(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = |text: &str| {
+        json!({"op": "native", "action": "ask",
+            "original": {"id": chat, "bot": bot}, "values": {"message": text}})
+    };
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    phone.ask(cx, ask("吾輩は猫である")).unwrap();
+    let session = cx.update(|cx| malakt_mahoz::ai::shared(cx));
+    until(cx, "PC の会話の一覧に出る", |cx| {
+        session.read_with(cx, |s, _| s.chats.iter().any(|c| c.id == chat))
+    });
+    session.update(cx, |s, cx| s.open_chat(&chat, cx));
+    until(cx, "PC に最初のやりとりが出る", |cx| {
+        session.read_with(cx, |s, _| s.items.len() == 2)
+    });
+    session.update(cx, |s, cx| {
+        assert!(s.send("どこで生れたか", String::new(), cx));
+    });
+    until(cx, "PC の続きの返答が届く", |cx| {
+        session.read_with(cx, |s, _| s.items.len() == 4)
+    });
+    assert_eq!(said.lock().unwrap().len(), 2);
+
+    phone.cut(cx);
+    phone.open(cx, true);
+    until(cx, "スマホに 2 人分の発言が出る", |cx| {
+        phone
+            .ask(cx, talk.clone())
+            .is_ok_and(|shown| shown.to_string().contains("どこで生れたか"))
+    });
+    let shown = phone.ask(cx, talk.clone()).unwrap().to_string();
+    let first = shown.find("吾輩は猫である").expect(&shown);
+    let second = shown.find("どこで生れたか").expect(&shown);
+    assert!(first < second, "{shown}");
 }

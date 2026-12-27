@@ -2,9 +2,24 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private var ORB: CGFloat { u(32) }
+private var ORB: CGFloat { reach(u(32)) }
 private let OUTPUT: CGFloat = 220
 private var LIST: CGFloat { u(320) }
+
+func orbThatFits(_ room: CGFloat, orbs: Int, pill: CGFloat, most: CGFloat) -> CGFloat {
+    let count = CGFloat(orbs)
+    let share = (room - pill - u(4) * count) / (count + Capped.words(1))
+    return max(TOUCH, min(most, share.rounded(.down)))
+}
+
+private struct OrbSide: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+
+extension EnvironmentValues {
+    fileprivate var orbSide: CGFloat? {
+        get { self[OrbSide.self] }
+        set { self[OrbSide.self] = newValue }
+    }
+}
 
 struct Orb: View {
     private let icon: String
@@ -18,6 +33,7 @@ struct Orb: View {
     private let place: (CGRect) -> Void
     @Environment(\.layers) private var layers
     @Environment(\.look) private var look
+    @Environment(\.orbSide) private var fitted
 
     init(
         _ icon: String, _ tip: String, fill: Color? = nil, line: Color? = nil, tint: Color? = nil, enabled: Bool = true, plain: Bool = false, tag: String? = nil,
@@ -43,20 +59,22 @@ struct Orb: View {
 
     var body: some View {
         let _ = look
-        Icon(icon, size: rem(0.875), tint: enabled ? tint ?? C.secondaryText : C.faint)
-            .frame(width: ORB, height: ORB)
-            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: ORB / 2, hold: { layers?.tip(tip, $0) }, at: place)
-            .modifier(Rounded(plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
+        let side = fitted ?? ORB
+        Icon(icon, size: grip(rem(0.875)), tint: enabled ? tint ?? C.secondaryText : C.faint)
+            .frame(width: side, height: side)
+            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: side / 2, more: "", hold: { layers?.tip(tip, $0) }, at: place)
+            .modifier(Rounded(side: side, plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
     }
 }
 
 private struct Rounded: ViewModifier {
+    let side: CGFloat
     let plain: Bool
     let fill: Color?
     let line: Color?
 
     func body(content: Content) -> some View {
-        if plain { content } else { content.pane(ORB / 2, tint: fill, line: line, thick: .menu, inset: false) }
+        if plain { content } else { content.pane(side / 2, tint: fill, line: line, thick: .menu, inset: false) }
     }
 }
 
@@ -115,7 +133,6 @@ private struct BotRoom: View {
     @ObservedObject var talk: Talk
     let place: Place
     let bot: Record
-    @State private var listing = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -129,9 +146,9 @@ private struct BotRoom: View {
                 Runs(m: m).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .bar(.top) { SideBar(title: tr("AI の実行履歴")) { talk.page = "" } }
             default:
-                Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() } }
+                Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { window.listing.toggle() } }
                     .overlay(Threaded(m: m, window: window, talk: talk, bot: bot))
-                    .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } }.environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
+                    .overlay(Listing(m: m, window: window).padding(.top, ORB + 15).environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
             }
         }
         .accessibilityElement(children: .contain)
@@ -142,31 +159,54 @@ private struct BotRoom: View {
     }
 }
 
-private struct Listing<Content: View>: View {
-    let open: Bool
+private struct Swept: ViewModifier {
+    let m: Mobile
+    let window: Window
+    let way: Way
     let close: () -> Void
-    @ViewBuilder let content: () -> Content
+    @State private var slide: CGFloat = 0
+
+    private func along(_ far: CGFloat) -> CGFloat { way == .left ? -far : far }
+
+    func body(content: Content) -> some View {
+        content.offset(x: slide).background(Pull(
+            ready: { go, _ in go == way && m.layers.quiet && !window.menu && window.task.isEmpty },
+            start: { _, _ in },
+            drag: { slide = along(max(0, along($0))) },
+            release: { far, speed in
+                if Fling.opens(along(far), along(speed)) { close() } else { withAnimation(Look.still ? nil : quint(0.2)) { slide = 0 } }
+            }
+        ))
+    }
+}
+
+private struct Listing: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         GeometryReader { room in
             ZStack(alignment: .topLeading) {
-                if open {
+                if window.listing {
                     C.overlay.tap("chats-shade", label: tr("閉じる"), run: close).ignoresSafeArea().transition(.opacity)
-                    content()
+                    Chats(m: m, window: window, close: close)
                         .frame(width: min(u(260), room.size.width * 0.86), height: room.size.height - s(4), alignment: .top)
                         .background(Touch { _ in dismissKeyboard() })
                         .pane(Round.sheet, thick: .sheet, inset: false)
                         .padding(s(2))
+                        .modifier(Swept(m: m, window: window, way: .left, close: close))
                         .transition(Look.still ? .opacity : .move(edge: .leading))
                 }
             }
             .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
-            .animation(quint(0.2), value: open)
+            .animation(quint(0.2), value: window.listing)
         }
-        .allowsHitTesting(open)
+        .allowsHitTesting(window.listing)
     }
+
+    private func close() { window.listing = false }
 }
 
 private struct Threaded: View {
@@ -188,6 +228,7 @@ private struct Threaded: View {
                         .pane(Round.sheet, thick: .sheet, inset: false)
                         .clipShape(RoundedRectangle(cornerRadius: Round.sheet, style: .circular))
                         .padding(s(2))
+                        .modifier(Swept(m: m, window: window, way: .right) { talk.branch = nil })
                         .transition(Look.still ? .opacity : .move(edge: .trailing))
                 }
             }
@@ -219,7 +260,8 @@ private struct ThreadPanel: View {
                     Txt(tr("スレッド"), lines: 1).wide()
                     Orb("x", tr("閉じる"), tag: "thread-close", run: close)
                 }
-                .frame(height: u(44))
+                .frame(height: ORB + 15)
+                .snug()
                 if !root.isEmpty {
                     Txt(root, lines: 4)
                         .wide()
@@ -251,7 +293,7 @@ private struct ThreadMark: View {
         let kept = row.maybe("thread")
         if busy || kept != nil {
             HStack(spacing: s(1.5)) {
-                if let bot = m.bot(talk.bot) { Face(bot, u(20), busy: busy) }
+                if let bot = m.bot(talk.bot) { Face(talk.face(bot), u(20), busy: busy) }
                 if let kept { Txt(kept.text("text"), color: C.primary, lines: 1) }
                 if busy { Shimmer(tr("考え中")) } else if kept?.flag("failed") == true {
                     Icon("circle-alert", size: s(3.5), tint: C.danger)
@@ -262,7 +304,7 @@ private struct ThreadMark: View {
                 }
             }
             .padding(.horizontal, s(1.5))
-            .frame(height: u(28))
+            .frame(minHeight: u(28))
             .press("thread:\(of.at)", label: tr("スレッドを開く"), active: C.pressed, corner: Round.md) { talk.branch = of }
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .ink(nil)
@@ -288,6 +330,27 @@ private struct SideBar: View {
         .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)
         .padding(.horizontal, 6).padding(.bottom, 6)
+        .snug()
+    }
+}
+
+private struct Middle: Layout {
+    let gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let whole = sizes.map(\.width).reduce(0, +) + gap * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: proposal.width ?? whole, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let wide = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let most = bounds.maxX - wide[2] - gap - wide[1]
+        let middle = max(bounds.minX + wide[0] + gap, min(bounds.midX - wide[1] / 2, most))
+        for (view, x) in zip(subviews, [bounds.minX, middle, bounds.maxX - wide[2]]) {
+            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        }
     }
 }
 
@@ -302,31 +365,35 @@ private struct ChatBar: View {
     var body: some View {
         let _ = look
         let warned = m.base.obj("jobs").flag("auto")
-        ZStack {
-            HStack(spacing: u(4)) {
+        GeometryReader { room in
+            let side = orbThatFits(room.size.width, orbs: warned ? 4 : 3, pill: u(28) + s(1.5) + rem(0.75), most: ORB)
+            Middle(gap: u(4)) {
                 Orb("history", tr("会話の一覧"), run: list)
-                Push()
-                if warned {
-                    Orb("zap", tr("オート実行"), fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
+                pill(side)
+                HStack(spacing: u(4)) {
+                    if warned {
+                        Orb("zap", tr("オート実行"), fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
+                    }
+                    Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
+                    Orb("ellipsis", tr("メニュー"), tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
                 }
-                Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
-                Orb("ellipsis", tr("メニュー"), tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
-            pill
+            .frame(width: room.size.width, height: room.size.height)
+            .environment(\.orbSide, side)
         }
         .padding(.horizontal, 10)
-        .frame(height: u(44))
+        .frame(height: ORB + 15)
     }
 
-    private var pill: some View {
+    private func pill(_ side: CGFloat) -> some View {
         HStack(spacing: s(1.5)) {
-            Face(bot, u(24), busy: talk.running)
+            Face(talk.face(bot), u(24), busy: talk.running)
             Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
         }
-        .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
-        .frame(height: ORB)
-        .press("bot-pill", label: tr("bot を選ぶ"), active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
-        .pane(ORB / 2, thick: .menu, inset: false)
+        .padding(.leading, u(4)).padding(.trailing, Capped.words(side))
+        .frame(height: side)
+        .press("bot-pill", label: tr("bot を選ぶ"), active: C.pressed, corner: side / 2, at: { m.layers.menu($0, talk.gone ? m.nextBots(talk) : m.botMenu(window, bot), .topCenter) })
+        .pane(side / 2, thick: .menu, inset: false)
     }
 
     private func menu() -> [Choice] {
@@ -340,6 +407,12 @@ private struct ChatBar: View {
 }
 
 extension Mobile {
+    fileprivate func nextBots(_ talk: Talk) -> [Choice] {
+        shell.rows("bots").map { row in
+            Choice(row.text("name"), "", false, kind: row.flag("main") ? "main" : "", face: row.with(["main": false])) { [self] in chooseBot(talk, row.selfID) }
+        }
+    }
+
     fileprivate func botMenu(_ window: Window, _ bot: Record) -> [Choice] {
         let own = bot.selfID
         let rows = shell.rows("bots").map { row in
@@ -455,9 +528,8 @@ private struct ChatRow: View {
         HStack(spacing: s(2)) {
             Face(row.obj("bot").merged(["main": false]), u(28), busy: busy, round: false)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: s(2)) {
-                    Txt(row.text("title"), lines: 1).wide()
-                    if busy { Spinner(rem(0.75)) } else { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
+                Ends { Txt(row.text("title"), lines: 1).wide() } tail: {
+                    if busy { Spinner(rem(0.75)) } else { Quiet(row.text("time"), lines: 1) }
                 }
                 if !row.text("preview").isEmpty { Quiet(row.text("preview"), lines: 1) }
             }
@@ -538,6 +610,7 @@ private struct Conversation<Top: View>: View {
             .bar(.bottom) {
                 VStack(spacing: 0) {
                     if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
+                    if talk.gone { BotGone(m: m, talk: talk) }
                     if m.writes || talk.running { Talkbox(m: m, talk: talk, bot: bot) }
                 }
             }
@@ -558,16 +631,40 @@ private struct Failed: View {
         let _ = look
         HStack(spacing: s(2)) {
             Txt(text, size: Size.XS, color: C.dangerText).wide()
-            Icon("x", size: s(3), tint: C.dangerText).frame(width: s(5), height: s(5))
+            Icon("x", size: grip(s(3)), tint: C.dangerText).frame(width: TOUCH, height: TOUCH)
                 .press("fault-close", label: tr("閉じる"), active: C.dangerPressed, corner: Round.md, run: close)
         }
-        .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1))
+        .padding(.leading, s(3))
         .background(Touch { _ in })
         .pane(tint: C.dangerFill, inset: false)
         .padding(.horizontal, 10).padding(.bottom, 6)
         .environment(\.halo, nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fault")
+    }
+}
+
+private struct BotGone: View {
+    let m: Mobile
+    @ObservedObject var talk: Talk
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2)) {
+            Txt(talk.form?.obj("face").text("name") ?? "", size: Size.XS, color: C.dangerText).wide()
+            if m.writes {
+                Plain(tr("bot を選ぶ"), tag: "bot-again", enabled: !talk.running, more: true) { m.layers.menu($0, m.nextBots(talk), .bottomLeft) }
+            }
+        }
+        .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1))
+        .background(Touch { _ in })
+        .pane(tint: C.dangerFill, inset: false)
+        .padding(.horizontal, s(3)).padding(.top, s(1))
+        .ink(nil)
+        .environment(\.halo, nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bot-gone")
     }
 }
 
@@ -629,7 +726,7 @@ private struct Tray: View {
         }
         .wide()
         .padding(.horizontal, s(2))
-        .frame(height: s(7))
+        .frame(minHeight: s(7))
         .tap("running") { if !row.text("task").isEmpty { m.window.task = row.text("task") } }
         .background(Touch { _ in })
         .pane(s(3.5), thick: .menu, inset: false)
@@ -684,11 +781,12 @@ struct Run: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Txt(row.text("title"), size: size, lines: 1)
                         if failed { Txt(row.text("reason"), size: size, color: C.danger) }
+                        if !small, Look.big { Quiet(row.text("time"), lines: 1) }
                     }
                     .wide()
-                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
+                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else if !Look.big { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
                 }
-                .tap("run:\(id)") { withAnimation(quint(0.2)) { open.toggle() } }
+                .tap("run:\(id)", state: .folds(open)) { withAnimation(quint(0.2)) { open.toggle() } }
                 if failed { Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("もう一度実行"), tag: "run-again:\(id)") { m.again(id) } }
                 if !row.text("task").isEmpty { Btn(icon: "list-todo", fill: .ghost, size: .xs, tip: tr("タスクを開く"), tag: "run-task:\(id)") { m.window.task = row.text("task") } }
                 if small { Btn(icon: "x", fill: .ghost, size: .xs, tip: tr("表示を消す"), tag: "run-close:\(id)") { m.forgive(id) } }
@@ -853,7 +951,7 @@ private struct History: View {
         let lifts = spot.lifts
         edge.lifts = lifts
         edge.due = Date(timeIntervalSinceNow: 0.3)
-        if smooth && !(over && fits) { spot.glide() }
+        if smooth && !fits { spot.glide() }
         DispatchQueue.main.async { if spot.lifts == lifts { settle(reader, smooth) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { if spot.lifts == lifts { settle(reader, smooth) } }
         settleAgain(reader, smooth, lifts, spot.touches, [0.3, 0.4, 0.5, 0.8])
@@ -869,9 +967,14 @@ private struct History: View {
     }
 
     private func settle(_ reader: ScrollViewProxy, _ smooth: Bool) {
-        edge.whole = over && fits
+        edge.whole = fits
         spot.pin(!edge.whole)
-        if edge.whole { spot.recheck() } else if !smooth || !spot.glide() { bottom(reader) }
+        guard edge.whole else {
+            if !smooth || !spot.glide() { bottom(reader) }
+            return
+        }
+        spot.halt()
+        spot.recheck()
     }
 
     private func land(_ reader: ScrollViewProxy) {
@@ -957,7 +1060,7 @@ private struct Waiting: View {
             Quiet(wait.text("text"), lines: 1)
         }
         .padding(.horizontal, s(1))
-        .frame(height: u(28))
+        .frame(minHeight: u(28))
     }
 }
 
@@ -1151,8 +1254,8 @@ private struct Reacted: View {
             if chip.flag("both") { Txt("2", size: Size.XS, color: C.mutedText, lines: 1) }
         }
         .padding(.horizontal, s(2))
-        .frame(height: high)
-        .press("reaction:\(chip.emoji)", label: "\(chip.emoji) \(chip.text("who"))", active: C.pressed, corner: high / 2, on: mine, hold: { layers?.tip(chip.text("who"), $0) }, run: run)
+        .frame(minHeight: high)
+        .press("reaction:\(chip.emoji)", label: "\(chip.emoji) \(chip.text("who"))", active: C.pressed, corner: high / 2, on: mine, more: "", hold: { layers?.tip(chip.text("who"), $0) }, run: run)
         .pane(high / 2, tint: mine ? C.primary.opacity(0.14) : nil, line: mine ? C.primary : nil, thick: .menu, inset: false)
     }
 }
@@ -1183,7 +1286,7 @@ private struct ReactionPick: View {
             ForEach(rows, id: \.self) { emoji in
                 Txt(emoji, size: Size.LG, lines: 1)
                     .frame(maxWidth: .infinity)
-                    .frame(height: u(38))
+                    .frame(minHeight: u(38))
                     .press("react:\(emoji)", label: emoji, active: C.pressed, corner: Round.md) { pick(emoji) }
             }
         }
@@ -1231,7 +1334,7 @@ private struct Tools: View {
                 if !row.text("time").isEmpty { Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
             }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            .press("tools:\(at)") { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
+            .press("tools:\(at)", state: .folds(open)) { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
             Unfold(open) { inside(rows) }
         }
         .pane(Round.menu)
@@ -1326,7 +1429,7 @@ private struct Blank: View {
         VStack(spacing: s(1)) {
             Face(bot, u(56)).tap("bot-face", label: tr("アイコン")) { m.settings("AiBots", id) }
             Limit(max: 240) { Name(m, id, bot.text("name")) { m.act("rename_bot", ["id": id, "text": $0]) } }
-                .frame(height: u(28))
+                .frame(minHeight: u(28))
                 .press("bot-name", corner: Round.md) { m.naming = id }
             if !m.mirrored { setup(talk.served()) }
         }
@@ -1349,7 +1452,7 @@ private struct Blank: View {
 private extension Talk {
     func whole(_ text: String) -> Bool {
         let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (!blank || !about.isEmpty || !files.isEmpty) && files.allSatisfy { $0.part != nil } && form != nil
+        return (!blank || !about.isEmpty || !files.isEmpty) && files.allSatisfy { $0.part != nil } && form != nil && !gone
     }
 
     func submit(_ m: Mobile, off: Bool) {
@@ -1383,7 +1486,7 @@ private struct Message: View {
 
     var body: some View {
         let _ = look
-        return Field(now, hint: hint, tag: "message", focus: focus, most: max(2, Int(180 / (rem(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, change: put)
+        return Field(now, hint: hint, tag: "message", focus: focus, most: max(2, Int(180 / (letters(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, change: put)
     }
 }
 
@@ -1435,8 +1538,8 @@ private struct Abouts: View {
                     Limit(max: 220) { Txt(task.text("title"), size: Size.XS, lines: 1) }
                     RemoveX(task.text("drop"), tag: "drop:\(task.text("url"))") { talk.drop(task) }
                 }
-                .padding(.leading, s(2)).padding(.trailing, s(0.5))
-                .frame(height: s(6))
+                .padding(.leading, s(2))
+                .frame(minHeight: TOUCH)
                 .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.secondary))
             }
         }
@@ -1456,7 +1559,7 @@ private struct Talkbox: View {
 
     var body: some View {
         let _ = look
-        let corner = u(21)
+        let corner = ORB / 2 + s(1)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: s(1)) {
                 if !talk.files.isEmpty {
@@ -1468,7 +1571,7 @@ private struct Talkbox: View {
                 Abouts(talk: talk, drafts: m.drafts)
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
-                    Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
+                    Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
                     SendSpot(m: m, talk: talk, drafts: m.drafts, off: off)
@@ -1479,7 +1582,7 @@ private struct Talkbox: View {
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")
-            if !off { Pills(m: m, talk: talk) }
+            if !off && !talk.gone { Pills(m: m, talk: talk) }
         }
         .ink(nil)
         .environment(\.halo, nil)
@@ -1533,10 +1636,10 @@ private struct Caret: View {
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
             .padding(.horizontal, Capped.words(u(28)))
-            .frame(height: u(28))
+            .frame(minHeight: TOUCH)
         }
-        .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: u(14), at: place)
-        .pane(u(14), thick: .menu, inset: false)
+        .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: TOUCH / 2, at: place)
+        .pane(TOUCH / 2, thick: .menu, inset: false)
     }
 }
 
@@ -1676,7 +1779,7 @@ private struct Finder: View {
             Entry(text, hint: tr("検索"), tip: tip, tag: tag, clear: true, bare: true, change: change)
         }
         .padding(.leading, s(2))
-        .frame(height: s(6))
+        .frame(minHeight: TOUCH)
     }
 }
 
@@ -1690,7 +1793,7 @@ private struct Heading: View {
         let _ = look
         Quiet(text, lines: 1)
             .padding(.horizontal, s(2)).padding(.bottom, s(1))
-            .frame(height: rem(Size.SM * 1.618) + s(2), alignment: .bottomLeading)
+            .frame(minHeight: rem(Size.SM * 1.618) + s(2), alignment: .bottomLeading)
     }
 }
 

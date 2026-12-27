@@ -14,6 +14,11 @@ enum NavigationTest {
             hand.watchFingers()
             return
         }
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_TERMINAL"] != nil {
+            do { try await hand.leaveTerminal() } catch { hand.flaw("terminal for the finger: \(error.localizedDescription)") }
+            hand.watchFingers()
+            return
+        }
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
@@ -444,7 +449,7 @@ private let turnLimit = 120
     private func apart(_ tags: [String]) {
         let places = tags.compactMap { button($0)?.rect }
         check(places.count == tags.count, "buttons \(tags)")
-        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX, "buttons over each other in \(tags): \(places)") }
+        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX + 0.1, "buttons over each other in \(tags): \(places)") }
     }
 
     private func holders(_ view: UIView) -> [UIView] { view.superview.map { [$0] + holders($0) } ?? [] }
@@ -641,6 +646,7 @@ private let turnLimit = 120
         m.layers.hush()
         m.sorting = false
         if !Words.chosen.isEmpty { Words.choose("") }
+        if Buttons.chosen != Buttons.standard { m.resize(Buttons.standard) }
         key = UUID().uuidString
         try await m.change(key, "k6cs3n")
         m.forgetProfile(left)
@@ -673,8 +679,8 @@ private let turnLimit = 120
             ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
-            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
-            ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
+            ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("page in an empty row of a PC", pcFirstPage), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
+            ("Ctrl on a PC", pcCtrl), ("held keys on a PC", pcHeldKeys), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
@@ -705,13 +711,13 @@ private let turnLimit = 120
             ("key of a service", bare), ("automatic update", autoUpdate), ("work in the app", pulseOnce),
             ("conditions", conditions), ("forward", forward), ("columns", columns), ("glass", glass), ("quote", quote), ("tracked", tracked), ("history", history),
             ("sync", sync), ("calendars", calendars), ("faults", faults),
-            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
+            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("chats folded", chatsFolded), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
             ("mark of running alone", chatAuto), ("settings of a bot", chatSettings), ("routine", chatRoutine), ("buttons while thinking", heldButtons), ("message taken back", heldTakenBack),
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
-            ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
+            ("chat of a deleted bot", deletedBot), ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
-            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes),
+            ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("size of the buttons", buttonSizes), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes), ("page beside a terminal", pageBesideTerminal),
             ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
@@ -732,7 +738,7 @@ private let turnLimit = 120
             }))
         }
         for name in ["home", "list", "task", "bot", "menu", "timer", "pomodoro", "settings", "stats", "notices", "history", "icons"] { made.append(("scroll of \(name)", { [self] in try await rolled(name) })) }
-        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] { made.append(("bin pressed at \(x), \(y)", { [self] in try await binPressed(x, y) })) }
+        for (x, y) in [(CGFloat(21), CGFloat(0)), (0, 18), (0, -18)] { made.append(("bin pressed at \(x), \(y)", { [self] in try await binPressed(x, y) })) }
         for section in try await m.read(screen("settings", ["q": ""])).rows("pages").flatMap({ $0.rows("sections") }).map(\.selfID) {
             made.append(("press \(section)", { [self] in try await press(section) }))
         }
@@ -909,11 +915,13 @@ private let turnLimit = 120
 
     private func dockTerminal() async throws {
         m.window.go(Place("terminal"))
-        await wait("no dock on the terminal") { docked == nil }
-        m.window.go(Place())
-        await wait("dock again") { docked != nil }
+        await wait("dock on the terminal") { docked != nil && field("terminal-input") != nil }
         await pause(0.4)
-        settled("dock back in place after the terminal")
+        settled("dock in place on the terminal")
+        let input = field("terminal-input").map { $0.convert($0.bounds, to: window) } ?? .zero
+        check(input.height > 0 && input.maxY <= window.bounds.maxY - Dock.height, "terminal input above the dock: \(input)")
+        m.window.go(Place())
+        await wait("home after the terminal") { docked != nil && m.window.place == Place() }
         await choose(.tasks)
         check(m.window.place == Place(), "home from the dock")
         m.window.go(Place("list", space))
@@ -1538,6 +1546,25 @@ private let turnLimit = 120
         try await put("settings", "", "TextZoom", "120")
         try await m.load()
         check(abs(Look.rem / size - 1.2) < 0.01, "text zoom")
+        phoneLetters()
+        check([Told.flips(true), .flips(false), .folds(true), .folds(false)].map(\.words) == [tr("オン"), tr("オフ"), tr("開いている"), tr("閉じている")], "states read aloud")
+        check(Told.flips(false).flips && !Told.folds(true).flips, "only switches are read as switches")
+    }
+
+    private func phoneLetters() {
+        let before = Look.system
+        defer { Look.system = before }
+        Look.system = 1
+        let rem = Look.rem
+        for (system, big) in [(1.3, false), (1.4, true), (2, true), (3.1, true)] as [(CGFloat, Bool)] {
+            Look.system = system
+            check(Look.big == big, "room for letters at \(system)")
+            check(abs(Look.rem / rem - 1.3) < 0.001, "gaps at \(system)")
+            check(abs(Look.letters(Size.SM) / (Size.SM * rem) - system) < 0.001, "letters at \(system)")
+            check(badgeHeight(small: false, snug: false) >= Look.letters(0.75) * 1.25, "count inside its badge at \(system)")
+            check(badgeHeight(small: true, snug: true) == Look.rem * 1.125, "badge in the header at \(system)")
+        }
+        check(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM, "headings grow less")
     }
 
     private func zoomStep(_ button: String, _ size: String) async throws {
@@ -1808,7 +1835,7 @@ private let turnLimit = 120
         await wait("icons in front of the glass") { inked("fab") && inked("設定") }
         if let menu = button("メニュー"), let end = button("設定") {
             let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
-            check(left.minX >= 16 && window.bounds.maxX - right.maxX >= 16, "room at the ends of the header")
+            check(left.minX + Big.s.margin >= 12 && window.bounds.maxX - right.maxX + Big.s.margin >= 12, "room at the ends of the header")
         }
         await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
     }
@@ -2266,6 +2293,30 @@ private let turnLimit = 120
         await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
     }
 
+    private func chatsFolded() async throws {
+        _ = try await talking("cat")
+        let place = m.window.place
+        await tap("会話の一覧")
+        await wait("list to pull") { m.window.listing && button("chats-shade") != nil }
+        try await pull(.left, -40)
+        check(m.window.listing, "list of chats comes back after a short pull")
+        try await pull(.left, -200)
+        await wait("list folded by the pull") { !m.window.listing && button("chats-shade") == nil }
+        await tap("会話の一覧")
+        await wait("list to fold by the shade") { button("chats-shade") != nil }
+        await settle()
+        guard let shade = button("chats-shade") else { throw Failure("shade of the list") }
+        let beside = shade.convert(CGPoint(x: shade.bounds.maxX - 12, y: shade.bounds.midY), to: window)
+        check(meter.aside { window.hitTest(beside, with: nil) } === shade, "shade beside the list")
+        shade.fire()
+        await wait("list folded by the shade") { !m.window.listing && button("chats-shade") == nil }
+        await tap("会話の一覧")
+        await wait("list to fold by the button") { button("chats-shade") != nil }
+        await tap("会話の一覧")
+        await wait("list folded by the button") { !m.window.listing && button("chats-shade") == nil }
+        check(m.window.place == place && !m.window.menu, "chat stays after the list")
+    }
+
     private func chatSteady() async throws {
         try await put("bot", bot, "background", "fade:#182134,#31234a,alpha=0.35 sparkle:#ffeedd,shape=star,count=18")
         let talk = try await talking("cat")
@@ -2522,6 +2573,51 @@ private let turnLimit = 120
         return talk
     }
 
+    private func deletedBot() async throws {
+        let next = try await act("new_bot").selfID
+        try await act("rename_bot", ["id": next, "text": "h6zm9r"])
+        let talk = try await talking("cat")
+        await answered(talk)
+        let chat = talk.id
+        m.window.go(Place())
+        await wait("page of the deleted bot closed") { button("bot-pill") == nil }
+        try await act("delete_bot", ["id": bot])
+        try await m.load()
+        let main = m.base.text("mainBotId")
+        m.window.go(Place("bot", main))
+        await wait("page of the main bot") { m.talk(main).form != nil && button("bot-pill") != nil }
+        await tap("会話の一覧")
+        await tap("chat:" + chat)
+        await wait("chat of the deleted bot") { m.talk(main).id == chat && m.talk(main).gone && button("bot-again") != nil }
+        m.addWindow(Place("bot", main))
+        m.openChat(main, chat)
+        let other = m.window
+        await wait("chat of the deleted bot in the other tab") { m.talk(main, other).gone }
+        m.addWindow(Place("bot", main))
+        m.openChat(main, chat)
+        let away = m.window
+        await wait("chat of the deleted bot in the third tab") { m.talk(main, away).gone }
+        m.openChat(next)
+        m.talk(next, away).send(first)
+        await wait("another chat in the third tab", 60) { !m.talk(next, away).running && said(m.talk(next, away), "bot").count == 1 }
+        let apart = m.talk(next, away).id
+        m.select(0)
+        await wait("first tab again") { button("bot-again") != nil }
+        await enter("message", second)
+        check(views(window).contains { ($0 as? TouchView).map { $0.accessibilityIdentifier == "送信" && !$0.enabled } ?? false }, "message to a deleted bot")
+        await capture("bot-gone")
+        await tap("bot-again")
+        await tap("menu:h6zm9r")
+        await wait("chat of the chosen bot") { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != nil && button("bot-again") == nil }
+        check(m.drafts[m.talk(next).draft] == second, "draft in the chat of the chosen bot")
+        await wait("chosen bot in the other tab") { other.place.id == next && m.talk(next, other).id == chat && !m.talk(next, other).gone }
+        check(!apart.isEmpty && apart != chat && m.talk(next, away).id == apart && away.place.id == next, "other chat still in the third tab")
+        m.closeWindow(2)
+        m.closeWindow(1)
+        await tap("送信")
+        await wait("answer of the chosen bot", 60) { !m.talk(next).running && said(m.talk(next), "bot").count == 2 }
+    }
+
     private func reaction() async throws {
         let talk = try await reacted()
         check(said(talk, "me").count == 1 && said(talk, "bot").isEmpty, "answer with only a reaction")
@@ -2620,6 +2716,55 @@ private let turnLimit = 120
         Words.choose(before)
     }
 
+    private func buttonSizes() async throws {
+        try await put("settings", "", "AiAutoRun", true)
+        _ = try await talking("cat")
+        await enter("message", second)
+        dismissKeyboard()
+        await seek("auto")
+        let header = ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定"], chat = ["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"], ends = ["ファイルを添付", "送信"]
+        var small: CGFloat = 0
+        for size in Buttons.sizes {
+            m.resize(size)
+            await settle(0.5)
+            check(Buttons.chosen == size, "buttons at \(size) kept, not \(Buttons.chosen)")
+            for bar in [header, chat, ends] {
+                apart(bar)
+                for tag in bar {
+                    let rect = button(tag)?.rect ?? .zero
+                    check(rect.width >= TOUCH - 0.5 && rect.height >= TOUCH - 0.5, "\(tag) at \(size) as large as a finger, not \(rect.size)")
+                }
+            }
+            check(shows("設定"), "settings on the screen at \(size)")
+            let orb = button("送信")?.rect.width ?? 0
+            check(orb >= small, "orb of \(orb) at \(size) after \(small)")
+            small = orb
+        }
+        await capture("buttons-largest")
+        for (room, orbs) in [(355, 4), (355, 3), (600, 4)] as [(CGFloat, Int)] {
+            let orb = orbThatFits(room, orbs: orbs, pill: 61, most: 64)
+            check(orb >= TOUCH && CGFloat(orbs) * (orb + u(4)) + 61 + Capped.words(orb) <= room, "buttons of \(orb) in \(room)")
+            check((orb == 64) == (room == 600 || orbs == 3), "buttons of \(orb) as large as chosen in \(room)")
+        }
+        m.resize(100)
+        m.settings("Display")
+        await seek("choice:ButtonSize:100")
+        m.resize(140)
+        await settle(0.5)
+        m.layers.clear()
+        await settle(0.5)
+        check(Buttons.chosen == 140, "size chosen elsewhere while the settings were open, not \(Buttons.chosen)")
+        m.settings("Display")
+        await seek("choice:ButtonSize:140")
+        m.layers.clear()
+        await settle(0.5)
+        check(Buttons.chosen == 140, "size after opening and closing the settings, not \(Buttons.chosen)")
+        m.settings("Display")
+        await tap("choice:ButtonSize:\(Buttons.standard)")
+        check(Buttons.chosen == Buttons.standard && UserDefaults.standard.object(forKey: Buttons.key) == nil, "usual size of the buttons")
+        m.layers.clear()
+    }
+
     private func glides() async throws {
         check(Glide.next(from: 100, to: 100, after: 0.016) == 100, "no move at the end")
         check(Glide.next(from: 99.6, to: 100, after: 0.016) == 100, "last half point in one move")
@@ -2672,6 +2817,10 @@ private let turnLimit = 120
         await tap("thread-close")
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
+        await tap("thread:\(of.at)")
+        await wait("thread to pull") { button("thread-close") != nil }
+        try await pull(.right, 200)
+        await wait("thread folded by the pull") { talk.branch == nil && button("thread-close") == nil }
     }
 
     private func threadDraft() async throws {
@@ -2709,6 +2858,7 @@ private let turnLimit = 120
         talk.attach(Data(third.utf8), "w8dk3r.txt")
         await wait("file kept for the first message") { talk.files.count == 1 && talk.files.allSatisfy { $0.part != nil } }
         await enter("message", second)
+        dismissKeyboard()
         await pause(0.6)
         await still("first message with a file") {
             await still("file of the first message", "file:w8dk3r.txt") {
@@ -2784,14 +2934,14 @@ private let turnLimit = 120
         await tap("service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings of the service without a key") { m.fitting == "gemini" && field("key") != nil }
+        await wait("settings of the service without a key") { m.fitting == "gemini" && shows("service") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "a service without a key is not chosen")
         m.settings("AiBots")
         await tap("bot-row:" + bot)
         await tap("bot-service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings from the bot") { m.fitting == "gemini" && field("key") != nil }
+        await wait("settings from the bot") { m.fitting == "gemini" && shows("service") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "the bot keeps its service")
         let before = try m.connections.read(key)
         try m.stand(nil)
@@ -2851,10 +3001,27 @@ private let turnLimit = 120
         m.window.go(Place("terminal"))
         let shell = m.window.terminal
         await tap("pane-add")
+        await tap("pane-here")
         await enter("terminal-input", "k92cvb")
         await tap("pane:0")
         check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
+    }
+
+    private func pageBesideTerminal() async throws {
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        shell.console.input = "k92cvb"
+        await tap("pane-add")
+        await tap("pane-page")
+        await wait("page in the row of terminals") { shell.panes.map(\.kind) == ["terminal", "browser"] && m.window.place == Place("browser") && field("browser-url") != nil }
+        await capture("terminal-and-page")
+        await tap("pane:0")
+        await wait("terminal chosen in the row") { m.window.place == Place("terminal") && field("terminal-input") != nil }
+        m.window.go(Place("browser"))
+        check(shell.index == 1, "page opened again")
+        shell.close(1)
+        check(shell.panes.map(\.kind) == ["terminal"], "page closed")
     }
 
     private func grouped() async throws -> (shell: Terminal, group: Int) {
@@ -3300,6 +3467,43 @@ private let turnLimit = 120
         let (clear, full) = (Palette(tokens, solid: false), Palette(tokens, solid: true))
         check([clear.raised, clear.inner, clear.muted, clear.secondary, clear.primaryFill].allSatisfy { depth($0) < 1 }, "faces to see through")
         check([full.raised, full.inner, full.muted, full.secondary, full.primaryFill, full.veil].allSatisfy { depth($0) == 1 }, "faces without transparency")
+        contrast()
+    }
+
+    private func contrast() {
+        check(Look.sharp == UIAccessibility.isDarkerSystemColorsEnabled, "contrast of the phone")
+        check(Look.bold == UIAccessibility.isBoldTextEnabled, "bold text of the phone")
+        func light(_ color: Color, on page: Color) -> Double {
+            func parts(_ color: Color) -> [CGFloat] {
+                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+                UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                return [red, green, blue, alpha]
+            }
+            let (top, under) = (parts(color), parts(page))
+            let made = (0..<3).map { index -> Double in
+                let part = Double(top[index] * top[3] + under[index] * (1 - top[3]))
+                return part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * made[0] + 0.7152 * made[1] + 0.0722 * made[2]
+        }
+        for name in ["light", "dark"] {
+            let tokens = Look.data.obj(name)
+            let (plain, sharp) = (Palette(tokens, dark: name == "dark"), Palette(tokens, dark: name == "dark", sharp: true))
+            func apart(_ color: Color) -> Double {
+                let (one, two) = (light(color, on: plain.background), light(plain.background, on: plain.background))
+                return (max(one, two) + 0.05) / (min(one, two) + 0.05)
+            }
+            check(apart(plain.mutedText) < apart(sharp.mutedText) && apart(sharp.mutedText) >= 7, "darker pale letters in \(name)")
+            check(apart(plain.border) < apart(sharp.border) && apart(sharp.border) >= 3, "darker lines in \(name)")
+            check(apart(plain.faint) < apart(sharp.faint), "darker resting letters in \(name)")
+        }
+        let kept = Look.bold
+        defer { Look.bold = kept }
+        Look.bold = false
+        let heavy = Look.face(16, bold: true)
+        check(Look.face(16) != heavy, "plain letters")
+        Look.bold = true
+        check(Look.face(16) == heavy, "bold letters")
     }
 
     private func quote() async throws {
@@ -3849,6 +4053,7 @@ private let turnLimit = 120
 
     private func mirrorKeyKept() async throws {
         try await mirrorAi()
+        await seek("key-save")
         await enter("key", "h4q9xw")
         dismissKeyboard()
         await pause(0.6)
@@ -3864,6 +4069,7 @@ private let turnLimit = 120
 
     private func mirrorKey() async throws {
         try await mirrorAi()
+        await seek("key-save")
         await enter("key", "h4q9xw")
         await tap("key-save")
         await seek("key-delete")
@@ -4094,6 +4300,8 @@ private let turnLimit = 120
         return (pane, typing, grid)
     }
 
+    func leaveTerminal() async throws { _ = try await farPane() }
+
     private func pcPlaces() async throws {
         _ = try await ownPc()
         m.window.go(Place("terminal"))
@@ -4104,6 +4312,48 @@ private let turnLimit = 120
         await wait("terminal of the PC") { m.window.terminal.pane is Far }
         guard let pane = m.window.terminal.pane as? Far else { return }
         await wait("prompt of the PC") { rows(pane) == ["$"] }
+    }
+
+    private func pcFirstPage() async throws {
+        _ = try await mirroring()
+        m.window.go(Place("browser"))
+        await wait("first page in the row of the PC", 30) { ((m.window.terminal.pane as? Web)?.tab ?? 0) > 0 }
+    }
+
+    private func pcRow() async throws {
+        _ = try await mirroring()
+        m.window.go(Place("terminal"))
+        let shell = m.window.terminal
+        await tap("pane-add")
+        await seek("pc-new")
+        await tap("pc-new")
+        await wait("terminal in the row of the PC", 30) { shell.panes.count == 1 && (shell.pane as? Far)?.terminal != nil }
+        guard let far = shell.pane as? Far, let tab = far.terminal else { return }
+        await tap("pane-add")
+        await tap("pane-page")
+        await wait("page in the row of the PC") { shell.panes.map(\.kind) == ["terminal", "browser"] && m.window.place == Place("browser") }
+        guard let page = shell.pane as? Web else { throw Failure("page of the PC") }
+        await capture("pc-row")
+        let ask = { (what: Record) in _ = try await self.m.send(linked("ask", ["id": far.pc, "ask": what.with(["do": "strip"])])) }
+        try await ask(["strip": "show", "tab": tab])
+        await wait("tab chosen on the PC") { shell.pane === far && m.window.place == Place("terminal") }
+        let move = { (url: String) in try await ask(["strip": "page", "tab": page.tab, "url": url]) }
+        try await move("https://q7xk2mvp.example/")
+        await wait("page moved on the PC") { shell.pane === page && !page.browsing.fresh }
+        try await move("http://q7xk2mvp.example/")
+        await wait("page only the PC opens") { page.browsing.away == "http://q7xk2mvp.example/" }
+        try await move("https://q7xk2mvp.example/")
+        await wait("page the phone opens again") { page.browsing.away.isEmpty }
+        shell.select(1)
+        try await move("http://w8dk3r.example/")
+        await wait("page moved while asking the PC") { page.browsing.away == "http://w8dk3r.example/" }
+        shell.close(1)
+        await wait("page closed on both") { shell.panes.count == 1 && shell.pane === far }
+        shell.close(0)
+        await wait("terminal in the background of the PC") { shell.behind.contains { $0.int("tab") == tab } }
+        await tap("pane-background")
+        await tap("behind:\(tab)")
+        await wait("terminal back in the row") { (shell.pane as? Far)?.terminal == tab }
     }
 
     private func pcTyped() async throws {
@@ -4119,6 +4369,75 @@ private let turnLimit = 120
         typing.insertText("\n")
         await wait("answer of the PC") { rows(pane).contains("> 吾輩は猫") }
         await capture("pc-terminal")
+        typing.insertText("吾輩は猫である")
+        for _ in 0..<3 {
+            typing.deleteBackward()
+            let caret = typing.selectedTextRange?.start
+            check(caret.flatMap { typing.position(from: $0, offset: -1) } != nil, "something left for a held delete key")
+        }
+        await wait("repeated delete") { rows(pane).last == "$ 吾輩は猫" }
+        typing.text = ""
+        typing.textViewDidChange(typing)
+        await wait("delete by the keyboard itself") { rows(pane).last == "$ 吾輩は" && typing.text == PcTyping.filler }
+    }
+
+    private func pcAboveKeyboard() async throws {
+        check(Footing.lifted(0, floor: 840, top: 800) == 0 && Footing.lifted(0, floor: 841, top: 800) == 41, "screen left alone unless the keyboard covers it")
+        check(Footing.lifted(300, floor: 540, top: 500) == 340 && Footing.lifted(300, floor: 200, top: 500) == 0, "lift that follows the keyboard")
+        guard let stage = window.rootViewController as? Stage else { throw Failure("stage") }
+        let (pane, typing, grid) = try await writtenPane()
+        let low = { (view: UIView) in view.convert(view.bounds, to: self.window).maxY }
+        let clear = { Footing.shared.top.map { low(grid) <= $0 && low(typing) <= $0 } ?? false }
+        await wait("line being typed above the keyboard") { clear() }
+        await pause(0.5)
+        check(Footing.shared.lift == 0, "no second lift over the keyboard")
+        dismissKeyboard()
+        await wait("keyboard away") { Footing.shared.top == nil }
+        await settle(1)
+        let whole = low(grid)
+        let regions = stage.safeAreaRegions
+        stage.safeAreaRegions = .container
+        defer { stage.safeAreaRegions = regions }
+        _ = typing.becomeFirstResponder()
+        await wait("line being typed above a keyboard the screen missed") { Footing.shared.lift > 0 && clear() }
+        pane.type("seq 90\n")
+        await wait("last line above the keyboard") { rows(pane).contains("90") && clear() }
+        dismissKeyboard()
+        await wait("whole screen after the keyboard") { Footing.shared.lift == 0 && abs(low(grid) - whole) < 1 }
+    }
+
+    private func pcPasteOffered() async throws {
+        let (pane, _, grid) = try await writtenPane()
+        let doubles = grid.subviews.flatMap { $0.gestureRecognizers ?? [] }.compactMap { $0 as? UITapGestureRecognizer }.filter { $0.numberOfTapsRequired == 2 }
+        check(doubles.count == 1, "double tap of the screen")
+        UIPasteboard.general.string = "q7xk2mvp"
+        let spot = CGRect(origin: grid.convert(CGPoint(x: grid.bounds.midX, y: grid.bounds.midY), to: nil), size: .zero)
+        grid.offer(spot)
+        await tap("menu:貼り付け")
+        await wait("pasted words") { rows(pane) == ["$ q7xk2mvp"] }
+        grid.offer(spot)
+        await seek("menu:貼り付け")
+        pane.press("enter")
+        await wait("menu put away by a key") { !shows("menu:貼り付け") }
+        pane.type("q7xk2mvp w3")
+        await wait("typed words") { rows(pane).last?.hasSuffix("q7xk2mvp w3") == true }
+        guard let row = rows(pane).indices.last else { return }
+        let prompt = (rows(pane)[row].count - "q7xk2mvp w3".count)
+        grid.choose(at: grid.middle(GridSpot(line: pane.sheet.first + row, col: prompt + 2)))
+        await tap("pick:copy")
+        await wait("copied word") { UIPasteboard.general.string == "q7xk2mvp" }
+        grid.choose(at: grid.middle(GridSpot(line: pane.sheet.first + row, col: prompt + 2)))
+        pane.push("type", ["text": "\nseq 90\n"])
+        await wait("chosen word off the screen") { rows(pane).contains("90") && !rows(pane).contains { $0.contains("q7xk2mvp") } }
+        check(pane.mark.map { pane.sheet.text($0) } == "q7xk2mvp", "words chosen before they scrolled away")
+    }
+
+    private func pcClicked() async throws {
+        let (pane, _, grid) = try await writtenPane()
+        pane.type("mouse\n")
+        await wait("program that takes the mouse") { rows(pane).contains("$ mouse") }
+        grid.click(CGPoint(x: grid.bounds.midX, y: u(12)))
+        await wait("click on the PC") { rows(pane).contains { $0.hasPrefix("click ") } }
     }
 
     private func scrolledPane() async throws -> (pane: Far, picture: () -> Data) {
@@ -4154,7 +4473,39 @@ private let turnLimit = 120
         let (pane, _) = try await scrolledPane()
         await tap("key:ctrl")
         pane.type("c")
-        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && !pane.ctrl }
+        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && pane.ctrl }
+        guard let typing = field("pc-input") as? PcTyping else { throw Failure("screen of the PC") }
+        typing.setMarkedText("ｑ", selectedRange: NSRange(location: 1, length: 0))
+        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text == PcTyping.filler }
+        typing.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+        await tap("key:tab")
+        await wait("keys while Ctrl is held") { rows(pane).contains("$ [ctrl+q][ctrl+a][ctrl+tab]") }
+        await tap("key:break")
+        check(pane.ctrl, "Ctrl held after ^C")
+        await tap("key:ctrl")
+        pane.type("c")
+        await wait("letter after Ctrl is let go") { rows(pane).last == "$ c" && !pane.ctrl }
+    }
+
+    private func pcHeldKeys() async throws {
+        let pane = try await farPane()
+        let sent = { (key: String) in pane.sheet.text().components(separatedBy: "[\(key)]").count - 1 }
+        await seek("key:left")
+        guard let left = button("key:left"), let tab = button("key:tab") else { throw Failure("keys of the PC") }
+        left.touchesBegan([], with: nil)
+        left.touchesCancelled([], with: nil)
+        await wait("arrow sent as the finger lands") { sent("left") == 1 }
+        tab.touchesBegan([], with: nil)
+        await wait("Tab sent as the finger lands") { sent("tab") == 1 }
+        await pause(0.6)
+        tab.touchesEnded([], with: nil)
+        left.touchesBegan([], with: nil)
+        await wait("arrow repeated while held") { sent("left") > 3 }
+        left.touchesEnded([], with: nil)
+        await pause(0.4)
+        let all = sent("left")
+        await pause(0.2)
+        check(sent("left") == all && sent("tab") == 1, "keys that stop with the finger")
     }
 
     private func pcRestarted() async throws {

@@ -290,10 +290,106 @@ fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
     assert!(job.contains("          run-id: ${{ needs.check.outputs.phone }}\n"));
     assert!(job.contains("scripts/ipa.sh"));
     assert!(publish.contains(
-        "    needs: [check, build, iphone]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n"
+        "    needs: [check, build, iphone, android]\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n"
     ));
     assert!(publish
         .contains("      - if: needs.iphone.result != 'success'\n        run: echo \"::error::"));
+}
+
+#[test]
+fn a_release_waits_for_the_signed_android_app_and_goes_out_without_it_when_it_fails() {
+    let workflow = checked_out(script("../.github/workflows/release.yml"));
+    let (_, job) = workflow.split_once("\n  android:\n").unwrap();
+    let (job, publish) = job.split_once("\n  publish:\n").unwrap();
+    assert!(job.contains("    runs-on: ubuntu-24.04\n"));
+    assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
+    assert!(job.contains(
+        "          sh scripts/version.sh write \"$MALAKT_VERSION\"\n          sh crates/mobile/android/build.sh release\n"
+    ));
+    assert!(job.contains("scripts/apk.sh \"$MALAKT_VERSION\" target/malakt-unsigned.apk\n"));
+    assert!(publish
+        .contains("      - if: needs.android.result != 'success'\n        run: echo \"::error::"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_build_leaves_the_unsigned_android_app_of_its_version() {
+    let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let place = tempfile::tempdir().unwrap();
+    let root = place.path();
+    for file in ["crates/mobile/android/build.sh", "scripts/version.sh"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(ours.join(file), root.join(file)).unwrap();
+    }
+    std::fs::create_dir_all(root.join("crates/mobile/gh")).unwrap();
+    std::fs::create_dir_all(root.join("crates/app/assets/icon")).unwrap();
+    std::fs::write(root.join("crates/app/assets/icon/icon.png"), "k3vd").unwrap();
+    let ndk = root.join("ndk/toolchains/llvm/prebuilt/linux-x86_64/bin");
+    std::fs::create_dir_all(&ndk).unwrap();
+    fake_command(&ndk, "llvm-strip", "exit 0");
+    let bin = tempfile::tempdir().unwrap();
+    fake_command(bin.path(), "uname", "echo Linux");
+    fake_command(bin.path(), "cargo", "exit 0");
+    fake_command(
+        bin.path(),
+        "go",
+        "echo w8pz > ../../../target/gh/arm64-v8a.so",
+    );
+    fake_command(
+        bin.path(),
+        "gradle",
+        "made=target/mobile-android/build/outputs/apk/release\nmkdir -p $made\necho \"$@\" > $made/Malakt-release-unsigned.apk",
+    );
+    let built = clean("sh")
+        .arg(root.join("crates/mobile/android/build.sh"))
+        .arg("release")
+        .env("PATH", path_with(bin.path()))
+        .env("ANDROID_HOME", root)
+        .env("ANDROID_NDK_HOME", root.join("ndk"))
+        .env("MALAKT_VERSION", "1.4.20261209")
+        .status()
+        .unwrap();
+    assert!(built.success());
+    assert_eq!(
+        std::fs::read_to_string(root.join("target/malakt-unsigned.apk")).unwrap(),
+        "-p crates/mobile/android -Pabi=arm64-v8a -PappVersion=1.4.20261209 assembleRelease\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_android_app_is_signed_with_the_kept_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = tempfile::tempdir().unwrap();
+    let signer = place.path().join("apksigner");
+    std::fs::write(
+        &signer,
+        "#!/bin/sh\n[ \"$1\" = sign ] || exit 0\ncat \"$3\" > \"$9\"\nprintf ' %s ' \"$ANDROID_KEY_PASSWORD\" >> \"$9\"\ncat \"${10}\" >> \"$9\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&signer, PermissionsExt::from_mode(0o755)).unwrap();
+    let app = place.path().join("unsigned.apk");
+    std::fs::write(&app, "w8pz").unwrap();
+    let signed = clean("sh")
+        .arg(script("apk.sh"))
+        .arg("1.4.20261209")
+        .arg(&app)
+        .env("MALAKT_DIST", place.path())
+        .env("BUILD_TOOLS", place.path())
+        .env("ANDROID_KEY", "azN2ZA==\r\n")
+        .env("ANDROID_KEY_PASSWORD", "q7xk\r\n")
+        .status()
+        .unwrap();
+    assert!(signed.success());
+    assert_eq!(
+        std::fs::read_to_string(
+            place
+                .path()
+                .join("malakt-mahoz-v1.4.20261209-android-arm64.apk")
+        )
+        .unwrap(),
+        "k3vd q7xk w8pz"
+    );
 }
 
 const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n      - Cargo.lock\n  workflow_dispatch:\n";
@@ -371,6 +467,117 @@ fn main_is_not_released_when_a_ci_did_not_pass() {
         assert_eq!(
             release.decide("on", [&passed, &phone, &stopped]),
             "release=false\n"
+        );
+    }
+}
+
+fn decided_with_a_partial_run(runs: impl Fn(&str, &str) -> [String; 2]) -> String {
+    let (release, phone) = tested_on_phones();
+    let head = release.commit("crates/app/w8pz", "w8pz");
+    let [mobile, ios] = runs(&head, &phone);
+    release.decide("on", [&format!("success {head}"), &mobile, &ios])
+}
+
+macro_rules! only_runs_of_every_phone_test_decide_a_release {
+    ($($name:ident: $partial:literal,)*) => {
+        mod only_runs_of_every_phone_test_decide_a_release {
+            $(mod $name {
+                use super::super::decided_with_a_partial_run;
+
+                fn partial(outcome: &str, head: &str) -> String {
+                    format!("{outcome} {head} 28 workflow_dispatch {}", $partial)
+                }
+
+                fn after_a_failed_full_run(head: &str) -> String {
+                    let partial = partial("success", head);
+                    format!("{partial}\nfailure {head} 27 workflow_dispatch k3vd")
+                }
+
+                fn after_a_passed_full_run(outcome: &str) -> String {
+                    decided_with_a_partial_run(|head, phone| {
+                        let partial = partial(outcome, head);
+                        let runs = format!("{partial}\n{phone} 27 push {}", $partial);
+                        [runs.clone(), runs]
+                    })
+                }
+
+                const RELEASED: &str = "version=1.0.20261201\nphone=27\nrelease=true\n";
+
+                #[test]
+                fn a_failed_full_run_on_ios_stops_it() {
+                    let decided = decided_with_a_partial_run(|head, phone| {
+                        [phone.to_owned(), after_a_failed_full_run(head)]
+                    });
+                    assert_eq!(decided, "release=false\n");
+                }
+
+                #[test]
+                fn a_failed_full_run_on_android_stops_it() {
+                    let decided = decided_with_a_partial_run(|head, phone| {
+                        [after_a_failed_full_run(head), phone.to_owned()]
+                    });
+                    assert_eq!(decided, "release=false\n");
+                }
+
+                #[test]
+                fn a_partial_run_alone_does_not_release() {
+                    let decided = decided_with_a_partial_run(|head, phone| {
+                        [phone.to_owned(), partial("success", head)]
+                    });
+                    assert_eq!(decided, "release=false\n");
+                }
+
+                #[test]
+                fn a_passed_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("success"), RELEASED);
+                }
+
+                #[test]
+                fn a_failed_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("failure"), RELEASED);
+                }
+
+                #[test]
+                fn a_cancelled_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("cancelled"), RELEASED);
+                }
+
+                #[test]
+                fn an_unfinished_partial_run_leaves_the_full_run_to_decide() {
+                    assert_eq!(after_a_passed_full_run("null"), RELEASED);
+                }
+            })*
+        }
+    };
+}
+
+only_runs_of_every_phone_test_decide_a_release! {
+    english: "英語の画面",
+    chosen: "選んだテスト",
+}
+
+#[test]
+fn partial_phone_runs_are_named_apart_and_do_not_stop_a_full_run() {
+    for (name, title, group) in [
+        (
+            "ios.yml",
+            "inputs.only && '選んだテスト' || inputs.english && '英語の画面' || ''",
+            "ios-${{ github.ref }}${{ (inputs.only || inputs.english) && '-partial' || '' }}",
+        ),
+        (
+            "mobile.yml",
+            "inputs.english && '英語の画面' || ''",
+            "mobile-${{ github.ref }}${{ inputs.english && '-partial' || '' }}",
+        ),
+    ] {
+        let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
+        assert!(
+            workflow.contains(&format!("\nrun-name: ${{{{ {title} }}}}\n")),
+            "{name}"
+        );
+        assert!(
+            workflow.contains(&format!("\n  group: {group}\n")),
+            "{name}"
         );
     }
 }
@@ -969,6 +1176,7 @@ fn builds_for_a_real_phone_are_optimized() {
         ("ios", "device", "phone"),
         ("ios", "simulator", "dev"),
         ("android", "device", "phone"),
+        ("android", "release", "phone"),
         ("android", "emulator", "dev"),
     ] {
         let asked = cargo(phone, kind);

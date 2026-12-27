@@ -1,6 +1,7 @@
 use malakt_ai::seat::{Choice, Seats};
 use malakt_ai::{Effort, Provider};
 use malakt_core::{Error, Store};
+use malakt_words::say;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +9,7 @@ pub struct Seat {
     pub provider: Provider,
     pub model: String,
     pub effort: Effort,
+    pub shell: Option<String>,
 }
 
 impl Seat {
@@ -17,8 +19,22 @@ impl Seat {
         Some(Self {
             provider,
             model: choice.model,
+            shell: choice.shell,
             effort: effort.unwrap_or(Effort::Default),
         })
+    }
+
+    pub fn choice(&self) -> Choice {
+        Choice {
+            provider: self.provider.as_str().to_owned(),
+            model: self.model.clone(),
+            effort: self.effort,
+            shell: self.shell.clone(),
+        }
+    }
+
+    pub fn shell_for(&self, seats: &Seats, provider: Provider) -> Option<String> {
+        shell_for(seats, &self.choice(), provider)
     }
 
     pub fn of_bot(store: &Store, bot: &str) -> Self {
@@ -32,6 +48,15 @@ impl Seat {
             .or_else(|| Self::from(&seats, seats.bot(bot)))
             .expect("bot の AI は、あるサービスから選ばれる")
     }
+}
+
+fn shell_for(seats: &Seats, now: &Choice, provider: Provider) -> Option<String> {
+    if now.provider == provider.as_str() {
+        return now.shell.clone();
+    }
+    let agent = provider.is_agent();
+    let beside = agent.then(|| seats.shell_beside(provider, Some(now), &None));
+    beside.flatten()
 }
 
 pub fn choose_provider(
@@ -48,6 +73,19 @@ pub fn choose_model(store: &mut Store, bot: &str, model: Option<&str>) -> malakt
             Some(model) => seats.save_model(store, provider, model)?,
             None => seats.forget_model(store, provider)?,
         }
+        Ok(provider)
+    })
+}
+
+pub fn choose_all(store: &mut Store, bot: &str, choice: &Choice) -> malakt_core::Result<()> {
+    choose(store, bot, |seats, store, _| {
+        let provider = seats.provider_named(&choice.provider);
+        let provider = provider.ok_or_else(|| {
+            let service = &choice.provider;
+            say!("サービス {service} がありません", service)
+        })?;
+        seats.save_model(store, provider, &choice.model)?;
+        seats.save_effort(store, provider, &choice.model, choice.effort)?;
         Ok(provider)
     })
 }
@@ -70,9 +108,7 @@ fn choose(
         let provider = pick(&mut seats, store, now)?;
         Seats::save_provider(store, provider)?;
         let mut chosen = seats.choice_of(provider, None);
-        if own.provider == chosen.provider {
-            chosen.shell = own.shell;
-        }
+        chosen.shell = shell_for(&seats, &own, provider);
         seats.pick_for_bot(store, bot, chosen)
     };
     change().map_err(Error::Invalid).map(|_| ())
@@ -100,6 +136,7 @@ mod tests {
             provider,
             model: model.into(),
             effort,
+            shell: None,
         }
     }
 

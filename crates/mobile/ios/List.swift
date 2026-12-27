@@ -351,7 +351,7 @@ private struct Clear: View {
 
     var body: some View {
         let _ = look
-        Icon("x", size: s(3.5), tint: C.mutedText.opacity(on ? 1 : 0.6)).frame(width: s(6), height: s(6))
+        Icon("x", size: grip(s(3.5)), tint: C.mutedText.opacity(on ? 1 : 0.6)).frame(width: TOUCH, height: TOUCH)
             .press("clear:\(name)", label: tr("{name} を消す", ["name": name]), enabled: on, corner: 99, run: run)
     }
 }
@@ -452,7 +452,7 @@ private struct FolderRow: View {
         let id = row.selfID
         let open = row.flag("open")
         HStack(spacing: s(2)) {
-            Icon(open ? "chevron-down" : "chevron-right", size: rem(0.875), tint: C.mutedText).frame(width: s(6), height: s(6))
+            Icon(open ? "chevron-down" : "chevron-right", size: grip(rem(0.875)), tint: C.mutedText).frame(width: TOUCH, height: TOUCH)
                 .press("fold:\(id)", label: open ? tr("折りたたむ") : tr("展開"), corner: Round.md, run: fold).padding(.trailing, s(1))
             Icon(row.text("icon"), size: u(14), tint: hue(row.text("tint"), C.foreground))
             Txt(row.text("name"), bold: true, lines: 1)
@@ -460,7 +460,7 @@ private struct FolderRow: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, s(3) + u(24) * CGFloat(row.int("depth"))).padding(.trailing, s(3))
-        .frame(height: u(44) * Look.rows - (card ? 2 : 1))
+        .frame(minHeight: u(44) * Look.rows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.layers.menu(rect, [Choice(tr("開く"), run: go), Choice(open ? tr("折りたたむ") : tr("展開"), run: fold)], .free)

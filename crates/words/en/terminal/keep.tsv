@@ -2,3 +2,4 @@ crates/term/src/screen.rs	*
 crates/home-icons/src/main.rs	malakt-home-icons ios|android <フォルダ>
 crates/tui/src/editor.rs	1 行はある
 crates/tui/src/seat.rs	bot の AI は、あるサービスから選ばれる
+crates/tui/src/model.rs	ページは 1 枚以上ある

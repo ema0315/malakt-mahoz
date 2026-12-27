@@ -53,9 +53,11 @@ struct FieldLook {
     var bold = false
     var align: NSTextAlignment = .natural
     var color: Color? = nil
+    var snug = false
 
-    var font: UIFont { Look.face(rem(size), bold: bold, mono: mono) }
-    var high: CGFloat { most == 1 ? rem(size) * 1.618 : rem(1.25) }
+    var tall: CGFloat { snug ? rem(size) : letters(size) }
+    var font: UIFont { Look.face(tall, bold: bold, mono: mono) }
+    var high: CGFloat { most == 1 ? tall * 1.618 : tall / size * 1.25 }
     var gap: CGFloat { max(0, high - font.lineHeight) }
     var ink: UIColor { UIColor(color ?? C.foreground) }
     var plain: Bool { secret || mono || kind != .default }
@@ -100,7 +102,7 @@ struct Entry: View {
 
     var body: some View {
         FieldFrame(
-            draft: Draft(value, range), look: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done
+            draft: Draft(value, range), given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done
         ) { next in
             range = next.range
             if next.text != value { change(next.text) }
@@ -142,14 +144,14 @@ struct Field: View {
 
     var body: some View {
         FieldFrame(
-            draft: draft, look: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, change: change
+            draft: draft, given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, change: change
         )
     }
 }
 
 private struct FieldFrame: View {
     let draft: Draft
-    let look: FieldLook
+    let given: FieldLook
     let icon: String
     let small: Bool
     let clear: Bool
@@ -161,6 +163,13 @@ private struct FieldFrame: View {
     @State private var lit = false
     @State private var own = Focus()
     @Environment(\.look) private var stamp
+    @Environment(\.snug) private var snug
+
+    private var look: FieldLook {
+        var made = given
+        made.snug = snug
+        return made
+    }
 
     var body: some View {
         let _ = stamp
@@ -171,8 +180,8 @@ private struct FieldFrame: View {
             text(single).padding(.vertical, single || bare ? 0 : s(1.5))
             if clear && !draft.text.isEmpty { RemoveX(tr("{name} を消す", ["name": look.tip])) { change(Draft("")) } }
         }
-        .padding(.horizontal, side)
-        .frame(minHeight: bare ? nil : max(look.least, small ? rem(1.5) : rem(2)), alignment: single ? .center : .top)
+        .padding(.leading, side).padding(.trailing, clear && !draft.text.isEmpty ? 0 : side)
+        .frame(minHeight: bare ? clear ? TOUCH : nil : max(look.least, small ? rem(1.5) : rem(2), clear ? TOUCH : 0), alignment: single ? .center : .top)
         .modifier(Box(bare: bare, lit: lit) { (focus ?? own).request() })
         .opacity(look.enabled ? 1 : 0.5)
     }
@@ -180,7 +189,7 @@ private struct FieldFrame: View {
     private func text(_ single: Bool) -> some View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty && !look.hint.isEmpty && !single {
-                Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: 1, leading: look.high / rem(look.size))
+                Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: 1, leading: look.high / look.tall)
             }
             if single {
                 LineInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)

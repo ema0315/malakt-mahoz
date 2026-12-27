@@ -5,12 +5,14 @@ import android.app.Instrumentation
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
@@ -31,7 +33,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -133,6 +139,32 @@ open class NativeTest : Screens() {
         withTimeout(2_000) { opened.join() }
     }
 
+    @Test fun theLocalNetworkIsToldFromTheInternet() {
+        for (host in listOf("10.7.3.9", "100.64.7.3", "100.127.7.3", "169.254.7.3", "172.16.7.3", "172.31.7.3", "192.168.7.3", "[fd7a:7::3]", "[fe80::7]", "q7xk2mvp", "q7xk2mvp.local", "q7xk2mvp.ts.net")) {
+            assertTrue(host, onLan("http://$host:4173/v1"))
+        }
+        for (host in listOf("localhost", "127.0.0.1", "[::1]", "100.63.7.3", "100.128.7.3", "172.15.7.3", "172.32.7.3", "192.167.7.3", "q7xk2mvp.example")) {
+            assertFalse(host, onLan("http://$host:4173/v1"))
+        }
+        assertFalse(onLan(planEndpoint))
+        assertFalse(onLan(pcAgent))
+    }
+
+    @Test fun aNameThatPointsToTheLocalNetworkIsOnIt() {
+        assertTrue(reachesLan("https://q7xk2mvp.example") { listOf("192.168.7.3") })
+        assertTrue(reachesLan("https://q7xk2mvp.example") { listOf("fd7a:7::3") })
+        assertFalse(reachesLan("https://q7xk2mvp.example") { listOf("203.0.113.7") })
+    }
+
+    @Test fun savedServicesAreListedByEndpoint() {
+        val kept = Connections(app.getSharedPreferences("r5mt28", Context.MODE_PRIVATE))
+        kept.write("option.local.q7xk2mvp", Connection("https://r5mt28.local:4173", "xn3v7k", provider = "local"))
+        assertEquals(listOf("https://r5mt28.local:4173"), kept.endpoints)
+        kept.write("option.local.q7xk2mvp", null)
+        assertEquals(emptyList<String>(), kept.endpoints)
+        assertFalse(kept.paired)
+    }
+
     @Test fun aRemovedRowStaysInItsPlaceWhileItFolds() {
         fun ids(rows: List<Rolled<Int>>) = rows.map { it.id to it.state.targetState }
         val start = roll(emptyList(), listOf("a" to 1, "b" to 2, "c" to 3), true)
@@ -213,7 +245,7 @@ open class NativeTest : Screens() {
     }
 
     private fun hold(tag: String) {
-        ui.onNodeWithTag(tag).performTouchInput { longClick() }
+        reach(tag).performTouchInput { longClick() }
         ui.waitForIdle()
     }
 
@@ -239,8 +271,10 @@ open class NativeTest : Screens() {
 
     @Test fun terminalsAreAddedAndGatheredInANewGroup() {
         on { window.go(Place("terminal")) }
-        tap("pane-add")
-        tap("pane-add")
+        repeat(2) {
+            tap("pane-add")
+            tap("pane-here")
+        }
         val terminal = m.window.terminal
         assertEquals(3, terminal.panes.size)
         hold("pane:0")
@@ -316,6 +350,7 @@ open class NativeTest : Screens() {
         until { !terminal.console.busy }
         val kept = terminal.pane
         tap("pane-add")
+        tap("pane-here")
         tap("pane-close:0")
         assertEquals(listOf(kept), terminal.background.toList())
         tap("pane-background")
@@ -327,6 +362,23 @@ open class NativeTest : Screens() {
         tap("background-end:0")
         assertTrue(terminal.background.isEmpty() && terminal.panes.size == 1)
         ui.onNodeWithTag("pane-background").assertDoesNotExist()
+    }
+
+    @Test fun aTerminalAndAPageStandInOneRow() {
+        on { window.go(Place("terminal")) }
+        val terminal = m.window.terminal
+        type("terminal-input", "k92cvb")
+        tap("pane-add")
+        tap("pane-page")
+        assertEquals(listOf("terminal", "browser"), terminal.panes.map { it.kind })
+        until { m.window.place == Place("browser") && shown("browser-url") }
+        capture("terminal-and-page")
+        tap("pane:0")
+        until { m.window.place == Place("terminal") && shown("terminal-input") }
+        on { window.go(Place("browser")) }
+        assertEquals(1, terminal.index)
+        tap("pane-close:1")
+        assertEquals(listOf("terminal"), terminal.panes.map { it.kind })
     }
 
     @Test fun browserTabsKeepTheirGroupAfterTheAppIsOpenedAgain() {
@@ -720,6 +772,33 @@ open class NativeTest : Screens() {
         until { m.talk(bot).id == kept }
     }
 
+    @Test fun theListOfChatsFoldsBySwipeShadeAndButton() {
+        val bot = namedBot()
+        on { openChat(bot) }
+        val place = m.window.place
+        val gone = { until { ui.onAllNodesWithTag("chats").fetchSemanticsNodes().isEmpty() } }
+        tap("会話の一覧")
+        await("chats")
+        ready()
+        ui.onNodeWithTag("chats").performTouchInput { swipeRight() }
+        ready()
+        ui.onNodeWithTag("chats").assertIsDisplayed()
+        ui.onNodeWithTag("chats").performTouchInput { swipeLeft() }
+        gone()
+        tap("会話の一覧")
+        await("chats")
+        ready()
+        ui.onNodeWithTag("chats-shade").performTouchInput { click(centerRight - Offset(8f, 0f)) }
+        gone()
+        tap("会話の一覧")
+        await("chats")
+        ready()
+        tap("会話の一覧")
+        gone()
+        assertEquals(place, m.window.place)
+        assertFalse(m.window.menu)
+    }
+
     @Test fun theButtonsAboveAChatDoNotOverlap() {
         val bot = namedBot()
         on { openChat(bot) }
@@ -1044,6 +1123,55 @@ open class NativeTest : Screens() {
         on { talk(bot).writing = "" }
     }
 
+    @Test fun aChatOfADeletedBotWaitsForAnotherBot() {
+        answering("cat")
+        val old = change("new_bot").text("id")
+        val next = namedBot()
+        on { openChat(old) }
+        await("message")
+        say(old, "q7xk2m")
+        val chat = m.talk(old).id
+        on { window.go(Place()) }
+        change("delete_bot", "id" to old)
+        val main = mainBot()
+        on { openChat(main) }
+        tap("会話の一覧")
+        tap("chat:$chat")
+        until { m.talk(main).id == chat && m.talk(main).gone }
+        on {
+            addWindow(Place("bot", main))
+            openChat(main, chat)
+        }
+        until { m.talk(main, m.windows[1]).gone }
+        on {
+            addWindow(Place("bot", main))
+            openChat(main, chat)
+        }
+        until { m.talk(main, m.windows[2]).gone }
+        on { openChat(next) }
+        await("message")
+        say(next, "吾輩は猫である。")
+        val apart = m.talk(next).id
+        on { select(0) }
+        await("bot-again")
+        type("message", "k92cvb")
+        ui.onNodeWithTag("送信").performClick()
+        ui.waitForIdle()
+        assertFalse(m.talk(main).running)
+        capture("bot-gone")
+        tap("bot-again")
+        tap("menu:h6zm9r")
+        until { m.window.place.id == next && m.talk(next).id == chat && m.talk(next).form != null }
+        assertFalse(shown("bot-again"))
+        assertEquals("k92cvb", m.drafts[m.talk(next).draft])
+        until { m.windows[1].place.id == next && m.talk(next, m.windows[1]).id == chat && !m.talk(next, m.windows[1]).gone }
+        assertNotEquals(chat, apart)
+        assertEquals(apart, m.talk(next, m.windows[2]).id)
+        assertEquals(next, m.windows[2].place.id)
+        tap("送信")
+        until { !m.talk(next).running && m.talk(next).history.count { it.text("kind") == "bot" } == 2 }
+    }
+
     @Test fun aMessageHasItsOwnThreadBesideTheChat() {
         answering("cat")
         val bot = mainBot()
@@ -1074,6 +1202,10 @@ open class NativeTest : Screens() {
         await("thread-root")
         ui.onNode(hasText("k92cvb") and inside, useUnmergedTree = true).assertExists()
         capture("thread-dark")
+        ready()
+        ui.onNodeWithTag("thread-root").performTouchInput { swipeRight() }
+        until { talk.branch == null && !shown("thread") }
+        assertFalse(m.window.menu)
     }
 
     @Test fun aThreadDraftKeptByPositionOpensAfterARestart() {
@@ -1229,6 +1361,62 @@ open class NativeTest : Screens() {
         capture("columns")
         tap("detail-close")
         ui.onNodeWithTag("column-task").assertDoesNotExist()
+    }
+
+    @Test fun lettersFollowThePhoneWhileGapsStopAtTheRoomTheyHave() {
+        val before = Look.system
+        try {
+            Look.system = 1f
+            val rem = Look.rem
+            val sizes = listOf(1.3f, 1.4f, 2f, 3.1f).map { system ->
+                Look.system = system
+                Triple(Look.big, Look.rem / rem, Look.letters(Size.SM) / (Size.SM * rem))
+            }
+            assertEquals(listOf(false, true, true, true), sizes.map { it.first })
+            for (size in sizes) assertEquals(1.3f, size.second, .001f)
+            for ((system, size) in listOf(1.3f, 1.4f, 2f, 3.1f).zip(sizes)) assertEquals(system, size.third, .001f)
+            assertTrue(Look.letters(Size.XL) / Look.letters(Size.SM) < Size.XL / Size.SM)
+            for (system in listOf(1f, 1.3f, 3.1f)) {
+                Look.system = system
+                assertTrue(badgeHeight(small = false, snug = false) >= letters(.75f) * 1.25f)
+                assertEquals(rem(1.125f), badgeHeight(small = true, snug = true))
+            }
+        } finally { Look.system = before }
+    }
+
+    @Test fun moreContrastDarkensTheLinesAndThePaleLetters() {
+        until { Look.ready }
+        for (dark in listOf(false, true)) {
+            val tokens = Look.data.getJSONObject(if (dark) "dark" else "light")
+            val (plain, half, full) = listOf(0f, .5f, 1f).map { Palette(tokens, dark, it) }
+            fun apart(palette: Palette, color: Color): Float {
+                val (low, high) = listOf(palette.background.luminance(), color.compositeOver(palette.background).luminance()).sorted()
+                return (high + .05f) / (low + .05f)
+            }
+            for (of in listOf(Palette::border, Palette::input, Palette::rowBorder, Palette::mutedText, Palette::faint)) {
+                assertTrue(apart(plain, of(plain)) < apart(half, of(half)))
+                assertTrue(apart(half, of(half)) < apart(full, of(full)))
+            }
+            assertTrue(apart(full, full.mutedText) >= 7f)
+            assertTrue(apart(full, full.border) >= 3f)
+            assertEquals(plain.foreground, full.foreground)
+        }
+    }
+
+    @Test fun talkBackHearsWhatIsOnWhatIsOpenAndWhatIsATitle() {
+        on { window.go(Place()) }
+        await("due-mine")
+        ui.onNodeWithTag("title", true).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        ui.onNodeWithTag("due-mine").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)).assertIsOff()
+        tap("due-mine")
+        ui.onNodeWithTag("due-mine").assertIsOn()
+        val bot = mainBot()
+        on { settings("AiBots") }
+        reach("bot-row:$bot")
+        fun told(state: String) = ui.onNodeWithTag("bot-row:$bot").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
+        told(tr("閉じている"))
+        tap("bot-row:$bot")
+        told(tr("開いている"))
     }
 
     @Test fun removingAKeyLeavesTheServiceAndItsModel() {
@@ -1992,6 +2180,91 @@ open class NativeTest : Screens() {
         on { Words.choose(app, before) }
     }
 
+    @Test fun theSizeOfTheButtonsIsKeptOnThePhone() {
+        on { settings("Display") }
+        val saved = m.base.obj("settings").toString()
+        for (size in listOf(160, 100)) {
+            tap("choice:ButtonSize:$size")
+            on { Buttons.load(app) }
+            assertEquals(size, Buttons.chosen)
+            assertEquals(size / 100f, Look.grip)
+        }
+        assertEquals(saved, m.base.obj("settings").toString())
+        tap("choice:ButtonSize:120")
+        assertFalse(prefs.contains("buttons"))
+        on { resize(140) }
+        on { layers.clear() }
+        assertEquals(140, Buttons.chosen)
+        on { settings("Display") }
+        reach("choice:ButtonSize:140")
+        on { layers.clear() }
+        on { Buttons.load(app) }
+        assertEquals(140, Buttons.chosen)
+    }
+
+    @Test fun theButtonsAboveAChatShrinkToFitANarrowPhone() {
+        for ((room, orbs) in listOf(337.dp to 4, 337.dp to 3, 600.dp to 4)) {
+            val orb = orbThatFits(room, orbs, 73.dp, 64.dp)
+            assertTrue("$orb in $room", orb >= TOUCH && (orb + u(4)) * orbs + 73.dp <= room)
+            assertEquals("$orb in $room", room == 600.dp || orbs == 3, orb == 64.dp)
+        }
+    }
+
+    @Test fun contrastAndReducedMotionFollowThePhone() {
+        fun phone(command: String) = ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+        val names = listOf("global animator_duration_scale", "secure contrast_level")
+        val before = names.map { phone("settings get $it") }
+        fun set(name: String, value: String) = phone(if (value == "null") "settings delete $name" else "settings put $name $value")
+        val (speed, contrast) = names
+        try {
+            on { Look.still = false }
+            set(speed, "1")
+            set(contrast, "0")
+            until { !Look.still }
+            ui.waitForIdle()
+            val plain = C.border
+            set(speed, "0")
+            set(contrast, "1")
+            until { Look.still && C.border != plain }
+            val strong = C.border
+            runner.runOnMainSync { Look.follow(ui.activity)() }
+            assertTrue(Look.still)
+            assertEquals(strong, C.border)
+            set(speed, "1")
+            set(contrast, "0")
+            until { !Look.still && C.border == plain }
+        } finally {
+            names.zip(before).forEach { (name, value) -> set(name, value) }
+            runner.runOnMainSync { Look.still = true }
+        }
+    }
+
+    @Test fun theButtonsAreWideEnoughForAFingerInEverySize() {
+        val bot = namedBot()
+        change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to true)
+        on { openChat(bot) }
+        reach("auto")
+        val bars = listOf(
+            listOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定"), listOf("会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"), listOf("ファイルを添付", "送信"),
+        )
+        var small = 0f
+        for (size in listOf(100, 120, 140, 160)) {
+            on { resize(size) }
+            ui.waitForIdle()
+            for (bar in bars) {
+                val nodes = bar.map { ui.onNodeWithTag(it).fetchSemanticsNode() }
+                for ((tag, node) in bar.zip(nodes)) with(ui.density) { assertTrue("$tag at $size: ${node.size}", node.size.width.toDp() >= 47.5.dp && node.size.height.toDp() >= 47.5.dp) }
+                nodes.zipWithNext { left, right -> assertTrue("$bar at $size", left.positionInRoot.x + left.size.width <= right.positionInRoot.x) }
+            }
+            ui.onNodeWithTag("設定").assertIsDisplayed()
+            val orb = ui.onNodeWithTag("送信").fetchSemanticsNode().size.width.toFloat()
+            assertTrue("$small, then $orb at $size", orb >= small)
+            small = orb
+        }
+        tap("配色")
+        await("menu:ダーク")
+    }
+
     @Test fun settingsStartAtTheAskedSection() {
         on { settings("AiModel") }
         await("setting:AiService")
@@ -2087,6 +2360,7 @@ open class NativeTest : Screens() {
         tap("switch:AutoUpdate")
         until { m.base.obj("jobs").optBoolean("refresh") }
         ui.onNodeWithTag("switch:AutoUpdate").assertIsOn()
+        ui.onNodeWithTag("switch:AutoUpdate").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         capture("update")
     }
 
@@ -3052,6 +3326,35 @@ open class NativeTest : Screens() {
         await("scanner")
     }
 
+    private fun beforeTheLanIsAllowed(work: () -> Unit): Int {
+        val real = Main.usesLan
+        var asked = 0
+        Main.usesLan = {
+            asked += 1
+            false
+        }
+        try { work() } finally { Main.usesLan = real }
+        return asked
+    }
+
+    @Test fun aPcIsAddedAfterTheLanIsAsked() {
+        assertTrue(beforeTheLanIsAllowed(::standBeforeThePc) > 0)
+    }
+
+    @Test fun anAccountOnTheLanIsLookedForAfterTheLanIsAsked() {
+        val asked = beforeTheLanIsAllowed {
+            open("Sync", "caldav-add")
+            tap("caldav-add")
+            tap("caldav-pick:caldav")
+            type("caldav-url", "q7xk2mvp.local")
+            type("caldav-user", "t8mz4q")
+            type("caldav-password", "h4q9xw")
+            tap("caldav-connect")
+            await("caldav-fault")
+        }
+        assertTrue(asked > 1)
+    }
+
     private fun havePc() {
         stage("on")
         stage("reset")
@@ -3315,6 +3618,51 @@ open class NativeTest : Screens() {
         seen("replied")
         tap("continue-run")
         until { m.window.place.kind == "terminal" && (m.window.terminal.pane as? Far)?.terminal != null }
+    }
+
+    @Test fun theTabsOfThePcStandInTheRowOfThePhone() {
+        havePc()
+        on { window.go(Place("terminal")) }
+        val terminal = m.window.terminal
+        tap("pane-add")
+        await("pc-new")
+        tap("pc-new")
+        until { terminal.panes.map { it.kind } == listOf("terminal") && (terminal.pane as? Far)?.terminal != null }
+        val far = terminal.pane as Far
+        tap("pane-add")
+        tap("pane-page")
+        until { terminal.panes.map { it.kind } == listOf("terminal", "browser") && m.window.place == Place("browser") }
+        val page = terminal.pane as Web
+        assertTrue(page.tab > 0)
+        capture("pc-row")
+        ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "show", "tab" to far.terminal)))
+        until { terminal.pane === far && m.window.place == Place("terminal") }
+        fun move(url: String) = ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "page", "tab" to page.tab, "url" to url)))
+        move("https://q7xk2mvp.example/")
+        until { terminal.pane === page && browsing(ui.activity, m.window).aim == "https://q7xk2mvp.example/" }
+        move("http://q7xk2mvp.example/")
+        until { browsing(ui.activity, m.window).away == "http://q7xk2mvp.example/" }
+        move("https://q7xk2mvp.example/")
+        until { browsing(ui.activity, m.window).away.isEmpty() }
+        on { terminal.select(1) }
+        move("http://w8dk3r.example/")
+        until { browsing(ui.activity, m.window).away == "http://w8dk3r.example/" }
+        tap("pane-close:1")
+        until { terminal.panes.toList() == listOf(far) }
+        val row = ask(link("wait", "id" to far.pc)).obj("strip")
+        assertEquals(listOf(far.terminal), row.rows("tabs").map { it.getLong("tab") })
+        tap("pane-close:0")
+        until { terminal.behind.any { it.getLong("tab") == far.terminal } }
+        tap("pane-background")
+        tap("behind:${far.terminal}")
+        until { (terminal.pane as? Far)?.terminal == far.terminal }
+    }
+
+    @Test fun aPageOpensOnThePcWhoseRowIsEmpty() {
+        havePc()
+        on { window.go(Place("browser")) }
+        until { ((m.window.terminal.pane as? Web)?.tab ?: 0L) > 0 }
+        assertEquals(listOf("browser"), m.window.terminal.panes.map { it.kind })
     }
 
     @Test fun aTaskInAChatOfThePcIsOpened() {
@@ -3702,6 +4050,59 @@ open class NativeTest : Screens() {
         assertNotEquals(PAPER.toArgb(), screenshot().getPixel(tabs.left.toInt(), tabs.top.toInt()))
     }
 
+    @Test fun aDoubleTapOnATerminalOfThePcOffersToPaste() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread { m.copy("q7xk2mvp", "q7xk2mvp") }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click() }
+        ui.waitForIdle()
+        assertFalse(shown("menu:貼り付け"))
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            advanceEventTime(1000)
+            doubleClick()
+        }
+        tap("menu:貼り付け")
+        until { "$ q7xk2mvp" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            advanceEventTime(1000)
+            doubleClick()
+        }
+        await("menu:貼り付け")
+        ui.runOnUiThread { pane.press("enter") }
+        until { !shown("menu:貼り付け") }
+    }
+
+    @Test fun aTapOnATerminalOfThePcClicksInAProgramThatTakesTheMouse() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread {
+            pane.type("mouse")
+            pane.press("enter")
+        }
+        until { "$ mouse" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click(topLeft + Offset(width / 2f, u(12).toPx())) }
+        until { pane.sheet.text().lines().any { it.startsWith("click ") && it.endsWith(" 0") } }
+    }
+
+    @Test fun aDoubleTapOnAWordOfATerminalOfThePcPicksIt() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread { pane.type("q7xk2mvp w3") }
+        until { "$ q7xk2mvp w3" in pane.sheet.text().lines() }
+        val line = pane.sheet.first + pane.sheet.text().lines().indexOf("$ q7xk2mvp w3")
+        ui.runOnUiThread { pane.mark = checkNotNull(pane.sheet.word(GridSpot(line, 4))) }
+        await("pick:copy")
+        tap("pick:copy")
+        until { m.clipboard() == "q7xk2mvp" && !shown("pick:copy") }
+        ui.runOnUiThread {
+            pane.mark = checkNotNull(pane.sheet.word(GridSpot(line, 4)))
+            m.remote.push(pane.pc, "type", "terminal" to checkNotNull(pane.terminal), "text" to "\nseq 90\n")
+        }
+        until { pane.sheet.text().lines().let { rows -> "90" in rows && rows.none { "q7xk2mvp" in it } } }
+        ui.runOnUiThread { assertEquals("q7xk2mvp", pane.sheet.text(checkNotNull(pane.mark))) }
+        ui.runOnUiThread { pane.mark = pane.sheet.all() }
+        await("pick:all")
+        ui.runOnUiThread { pane.press("enter") }
+        until { !shown("pick:copy") }
+    }
+
     private fun terminalOfPc(): Far {
         knowPc()
         on { window.go(Place("terminal")) }
@@ -3742,7 +4143,49 @@ open class NativeTest : Screens() {
         tap("key:ctrl")
         ui.runOnUiThread { pane.type("c") }
         until { pane.sheet.back == 0 && "$ ^C" in pane.sheet.text().lines() }
+        assertTrue(pane.ctrl)
+        ui.runOnUiThread {
+            val typing = checkNotNull(screenOfPc().onCreateInputConnection(EditorInfo()))
+            typing.setComposingText("ｑ", 1)
+            typing.setComposingText("あ", 1)
+        }
+        tap("key:tab")
+        until { "$ [ctrl+q][ctrl+a][ctrl+tab]" in pane.sheet.text().lines() }
+        tap("key:break")
+        assertTrue(pane.ctrl)
+        tap("key:ctrl")
+        ui.runOnUiThread { pane.type("c") }
+        until { pane.sheet.text().lines().last() == "$ c" }
         assertFalse(pane.ctrl)
+    }
+
+    @Test fun aKeyIsSentAsTheFingerLandsAndAnArrowRepeatsWhileHeld() {
+        val pane = terminalOfPc()
+        fun sent(key: String) = pane.sheet.text().split("[$key]").size - 1
+        val left = ui.onNodeWithTag("key:left")
+        val tab = ui.onNodeWithTag("key:tab")
+        left.performTouchInput { down(center) }
+        left.performTouchInput { cancel() }
+        until { sent("left") == 1 }
+        tab.performTouchInput { down(center) }
+        until { sent("tab") == 1 }
+        tab.performTouchInput {
+            advanceEventTime(600)
+            up()
+        }
+        left.performTouchInput { down(center) }
+        until {
+            ui.mainClock.advanceTimeBy(100)
+            sent("left") > 3
+        }
+        left.performTouchInput { up() }
+        ui.waitForIdle()
+        Thread.sleep(400)
+        val all = sent("left")
+        ui.mainClock.advanceTimeBy(500)
+        Thread.sleep(200)
+        assertEquals(all, sent("left"))
+        assertEquals(1, sent("tab"))
     }
 
     @Test fun thePlaceReadStaysWhileThePcPrints() {

@@ -1,0 +1,111 @@
+ 取得できなかったもの: {failed}	 未能取得：{failed}
+AI の答え「{said}」に合うアイコンがありません	沒有與 AI 的回答「{said}」相符的圖示
+CLI の変更をアーティファクトに取り込む	將 CLI 的變更匯入 Artifact
+CLI の変更をアーティファクトに取り込む: {count} 件	將 CLI 的變更匯入 Artifact ：{count} 項
+GitHub ではないページに移りました: {url}	跳轉到了非 GitHub 頁面：{url}
+GitHub にページがありませんでした: {url}	GitHub 上沒有該頁面：{url}
+PR を作った時刻（createdAt）がありません	缺少 PR 的建立時間（createdAt）
+SVG を読めませんでした。{error}	無法讀取 SVG。{error}
+Slack CLI が失敗しました（終了コード {code}）: {output}	Slack CLI 執行失敗（退出碼 {code}）：{output}
+Slack CLI を起動できませんでした: {e}	無法啟動 Slack CLI：{e}
+Slack CLI（slack-cli）が見つかりませんでした	找不到 Slack CLI（slack-cli）
+Slack が読み取りを断りました	Slack 拒絕了讀取
+Slack ではないページに移りました	跳轉到了非 Slack 頁面
+Slack にサインインし直してください	請重新登入 Slack
+Slack に接続できませんでした	無法連線 Slack
+Slack のチャンネルが見つかりません	找不到 Slack 頻道
+Slack のチャンネルに参加していません	未加入 Slack 頻道
+Slack のトークンにメッセージを読む権限がありません	Slack 權杖沒有讀取訊息的權限
+Slack のメッセージが空でした	Slack 訊息為空
+Slack のメッセージが見つかりません	找不到 Slack 訊息
+Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確かめてください	無法讀取 Slack 負責人姓名（{names}）。請確認權杖具有 users:read 權限
+Slack の読み取りが多すぎて断られました	Slack 讀取過於頻繁，請求被拒絕
+Slack の返事を読めませんでした	無法讀取 Slack 的回應
+Slack を読むスクリプトが失敗しました	讀取 Slack 的指令碼執行失敗
+Slack リストを読めませんでした	無法讀取 Slack 清單
+Subversion のリンクは定期チェックで見ません	定期檢查不檢視 Subversion 連結
+args はオブジェクトにしてください	args 須為物件
+at が必要です	需要 at
+blocks の中身は keep か html にしてください	blocks 的內容須為 keep 或 html
+body は base64 の文字にしてください	body 須為 base64 字串
+body を読めませんでした: {e}	無法讀取 body：{e}
+content が必要です	需要 content
+gh の出力が JSON のオブジェクトではありませんでした	gh 的輸出不是 JSON 物件
+gh の出力がありません	沒有 gh 的輸出
+gh の出力を JSON として読めませんでした: {e}	無法將 gh 的輸出作為 JSON 讀取：{e}
+gh コマンドが見つかりませんでした。GitHub CLI を入れて、gh auth login でログインしてください	找不到 gh 命令。請安裝 GitHub CLI，並用 gh auth login 登入
+headers は [名前, 値] の並びにしてください	headers 須為 [名稱, 值] 的清單
+html か blocks が必要です	需要 html 或 blocks
+id が必要です	需要 id
+markdown が必要です	需要 markdown
+name は文字にしてください	name 須為字串
+p12 に秘密鍵と組になる証明書がありません	p12 中沒有與私鑰配對的憑證
+p12 に秘密鍵と証明書の組がありません	p12 中沒有私鑰和憑證對
+p12 のファイルを読めませんでした	無法讀取 p12 檔案
+p12 の秘密鍵を読めませんでした: {e}	無法讀取 p12 的私鑰：{e}
+parts が必要です	需要 parts
+url が必要です	需要 url
+{at} にチェックしました。リンク {links} 件中、進展 {moved} 件。	已於 {at} 檢查。{links} 個連結中有 {moved} 個有進展。
+{cli} コマンドがなく、公開の API も読めませんでした: {e}	沒有 {cli} 命令，公開 API 也無法讀取：{e}
+{key} の時刻を読めませんでした: {s}	無法讀取 {key} 的時間：{s}
+{method} は送れるメソッドではありません: {e}	{method} 不是可傳送的方法：{e}
+{name} のページに文字がありませんでした	{name} 的頁面沒有文字
+{name} の返事を読めませんでした: {e}	無法讀取 {name} 的回應：{e}
+{name} は、ファイルに書き出せない名前です	{name} 這個名稱無法匯出為檔案
+{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです	無法使用 {name}。 Artifact 頁面只能使用以 list_ 和 get_ 開頭的讀取工具
+{n} バイトのデータ	{n} 位元組的資料
+{path} に保存できませんでした: {e}	無法儲存到 {path}：{e}
+{path} に書き出せませんでした: {error}	無法匯出到 {path}：{error}
+{path} はフォルダーではありません	{path} 不是資料夾
+{path} を消せませんでした: {error}	無法刪除 {path}：{error}
+{service} の返事に中身がありませんでした	{service} 的回應沒有內容
+{service} の返事を JSON として読めませんでした: {e}	無法將 {service} 的回應作為 JSON 讀取：{e}
+{service} は API を直接読めません	無法直接讀取 {service} 的 API
+{url} に送れませんでした: {e}	無法傳送到 {url}：{e}
+{url} は http か https の URL ではありません	{url} 不是 http 或 https URL
+{url} を読み込めませんでした: {why}	無法載入 {url}：{why}
+「{name}」はフォルダなので添えられません	「{name}」是資料夾，無法新增
+「{name}」を読めませんでした: {e}	無法讀取「{name}」：{e}
+「{target}」は Slack リストの URL ではありません	「{target}」不是 Slack 清單的 URL
+「{title}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください	在編寫期間，「{title}」在別處被改寫了。請重新讀取頁面
+ここには、表示の上で書き換えられる文がありません	這裡沒有可在顯示介面上改寫的文字
+この p12 の暗号の形式は読めません	無法讀取此 p12 的加密格式
+この名前のファイルは取り込めません: {path}	無法匯入此名稱的檔案：{path}
+アプリ内ブラウザで Slack にログインしてください	請在內建瀏覽器中登入 Slack
+アプリ内ブラウザで {name} にログインしていません	尚未在內建瀏覽器中登入 {name}
+アーティファクト {id} は、この会話で書き出していません	Artifact {id} 未在此對話中匯出
+アーティファクトが見つかりません	找不到 Artifact
+クリップボードは読めません	無法讀取剪貼簿
+コードへのコメント（gh api）の出力が一覧ではありませんでした	程式碼評論（gh api）的輸出不是清單
+コードへのコメント（gh api）の出力を JSON として読めませんでした: {e}	無法將程式碼評論（gh api）的輸出作為 JSON 讀取：{e}
+チェック結果を保存できませんでした: {e}	無法儲存檢查結果：{e}
+パスワードが違います	密碼錯誤
+ファイルに書き出す: {count} 件	匯出到檔案：{count} 項
+ページから書けるのは markdown と html の部品です。「{title}」は組み合わせです	頁面只能寫入 markdown 和 html 部件。「{title}」是組合
+リンクは取り込めません: {path}	無法匯入連結：{path}
+今は定期チェックをできません（ほかの処理が動いています）	現在無法進行定期檢查（其他處理正在執行）
+会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。	即使將對話壓縮，仍超出模型單次可讀取的量。請開始新對話繼續。
+前回の結果を読めませんでした: {e}	無法讀取上次結果：{e}
+呼び出しを作れませんでした	無法建立呼叫
+変更が破棄されますがよろしいでしょうか？	變更將被丟棄，確定嗎？
+定期チェックがオフです。set_ai_settings の watch_enabled でオンにできます	定期檢查已關閉。可用 set_ai_settings 的 watch_enabled 開啟
+文言を編集	編輯文字
+更新時刻	更新時間
+書いている間にほかの場所で書き換えられました	在編寫期間內容在別處被改寫了
+書き出したファイルの一覧を取得	取得已匯出檔案清單
+書き出したファイルを消す	刪除已匯出檔案
+画像 {name} が大きすぎて取り込めませんでした。	圖片 {name} 過大，無法匯入。
+画像 {name} が大きすぎます（{max} MB まで）。	圖片 {name} 過大（最大 {max} MB）。
+画像 {name} を読めませんでした。{error}	無法讀取圖片 {name}。{error}
+画像 {name} を開けませんでした。{error}	無法開啟圖片 {name}。{error}
+画像 {name} を開けませんでした（PNG・JPEG・SVG を選んでください）。{error}	無法開啟圖片 {name}（請選擇 PNG、JPEG 或 SVG）。{error}
+画像として読めませんでした: {e}	無法作為圖片讀取：{e}
+画像の大きさが正しくありません	圖片尺寸不正確
+相手の bot が失敗しました: {error}\nchat_id: {chat}	對方 bot 執行失敗：{error}\nchat_id: {chat}
+表示の上の編集は、編集を開いたページからだけ保存できます	顯示介面上的編輯只能從開啟編輯的頁面儲存
+許可待ち	等待批准
+証明書 {path} を読めませんでした: {e}	無法讀取憑證 {path}：{e}
+証明書のパスワード	憑證密碼
+読めませんでした	無法讀取
+送信中	傳送中
+（長いので先頭の {n} 文字を省略）\n{tail}	（內容較長，已省略開頭的 {n} 個字元）\n{tail}

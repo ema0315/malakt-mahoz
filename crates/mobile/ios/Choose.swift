@@ -404,8 +404,8 @@ private struct FontPicker: View {
                 .accessibilityAction(named: Text(verbatim: tr("下へ"))) { if ix < last { move(ix, ix + 1) } }
             if last > 0 { RemoveX(tr("外す"), tag: "font-remove:\(ix)") { drop(name) } }
         }
-        .padding(.leading, s(2) + 1).padding(.trailing, s(1) + 1)
-        .frame(height: u(40))
+        .padding(.leading, s(2) + 1).padding(.trailing, 1)
+        .frame(minHeight: u(40))
         .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.raised))
         .overlay(Frame(color: C.border, corner: Round.md))
         .opacity(held == ix ? 0.4 : 1)
@@ -658,7 +658,7 @@ private struct Excepted: View {
         }
         .padding(.leading, u(12) + u(16) * CGFloat(choice.int("depth"))).padding(.trailing, s(3))
         .frame(minHeight: u(36))
-        .press("except:\(choice.selfID)", active: C.accent, corner: Round.md, on: choice.flag("on"), run: run)
+        .press("except:\(choice.selfID)", active: C.accent, corner: Round.md, on: choice.flag("on"), state: .flips(choice.flag("on")), run: run)
     }
 }
 

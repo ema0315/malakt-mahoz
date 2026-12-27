@@ -5,7 +5,9 @@
 [![License](https://img.shields.io/github/license/ema0315/malakt-mahoz)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)
 
-AI時代のタスク管理ツール 
+AI時代のタスク管理ツール
+
+日本語 | [한국어](README.ko.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/list-dark.webp"><img alt="タスクの一覧" src="docs/images/list-light.webp"></picture>
 <sub>タスクの一覧</sub>

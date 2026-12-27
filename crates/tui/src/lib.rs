@@ -7,8 +7,10 @@ mod editor;
 pub mod errand;
 mod head;
 mod link;
+mod model;
 mod seat;
 mod shell;
+pub mod update;
 mod wire;
 
 use malakt_words::say;
@@ -17,18 +19,19 @@ use std::path::Path;
 pub use app::Msg;
 use malakt_core::act::{self, Act};
 use malakt_core::{home, Store};
-pub use wire::replaced_whole;
+pub use wire::{quiet, replaced_whole};
 
 fn usage() -> &'static str {
     say!(
         "\
 使い方:
-  malakt                                  画面を開く
-  malakt add <題> [--workspace <名前か ID>]   タスクを追加
-  malakt prefix [<キー>]                    プレフィックスキーを見る・変える（例: ctrl+g）
-  malakt stop                             裏で動く bot とシェルも終える
+  malakt                                            画面を開く
+  malakt add <タスク名> [--workspace <名前か ID>]   タスクを追加
+  malakt prefix [<キー>]                            プレフィックスキーを表示・変更（例: ctrl+g）
+  malakt stop                                       画面を閉じ、bot とシェルも終了
+  malakt update                                     最新のバージョンに更新
 
-  --profile <ID>                          プロファイルを選ぶ
+  --profile <ID>                                    プロファイルを指定
 "
     )
 }
@@ -44,7 +47,7 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
         }
     }
     if title.is_empty() {
-        return Err(say!("タスクの題を書いてください").into());
+        return Err(say!("タスク名を入力してください").into());
     }
     let text = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(db).map_err(text)?;
@@ -56,7 +59,7 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
                 .map_err(text)?
                 .into_iter()
                 .find(|w| w.id == name || w.name == name)
-                .ok_or(say!("ワークスペース「{name}」がありません", name))?
+                .ok_or(say!("ワークスペース「{name}」が見つかりません", name))?
                 .id
         }
         None => act::ALL.into(),
@@ -93,7 +96,11 @@ fn speak(db: &Path) {
     let locale = malakt_words::os_locale();
     match db.exists().then(|| Store::open(db)) {
         Some(Ok(store)) => malakt_plugins::languages::speak_own(&store, locale.as_deref()),
-        _ => malakt_words::show(malakt_words::choose(None, locale.as_deref(), &[])),
+        _ => malakt_words::show(malakt_words::choose(
+            None,
+            locale.as_deref(),
+            &malakt_words::offered(),
+        )),
     };
 }
 
@@ -111,8 +118,13 @@ pub fn main() {
         None => wire::attach(&db),
         Some("serve") => app::serve(&db),
         Some("stop") => wire::stop(&db),
+        Some("update") => update::run(&db),
         Some("prefix") => prefix(&db, args.get(1)),
         Some("add") => add(&db, &args[1..]),
+        Some("--help" | "-h") => {
+            print!("{}", usage());
+            Ok(())
+        }
         _ => {
             eprint!("{}", usage());
             std::process::exit(2);

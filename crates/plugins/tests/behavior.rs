@@ -426,3 +426,203 @@ fn the_example_column_counts_finished_subtasks_of_each_task() {
         .into()
     );
 }
+
+const SHELF_PLUGIN_TOML: &str = r#"
+id = "q7xk2mvp"
+name = "t4hz9w"
+version = "1"
+api = 1
+permissions = ["read"]
+
+[[commands]]
+id = "k3vn8rtc"
+title = "h3nd8wzr"
+on = "task"
+
+[[tools]]
+name = "n4rj9w"
+description = "w2hd5qpe"
+"#;
+
+#[test]
+fn a_plugin_enabled_disabled_and_enabled_again_reads_back_after_each_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = malakt_core::Store::open_in_memory().unwrap();
+    let open = |store: &malakt_core::Store| {
+        malakt_plugins::shelf::load_own(store, Some(dir.path().join("plugins")), Vec::new())
+    };
+    let id = "q7xk2mvp";
+    let files = vec![
+        (
+            malakt_plugins::manifest::FILE.to_owned(),
+            SHELF_PLUGIN_TOML.as_bytes().to_vec(),
+        ),
+        (
+            malakt_plugins::manifest::DEFAULT_WASM.to_owned(),
+            b"\0asm".to_vec(),
+        ),
+    ];
+    let plugins = open(&store);
+    malakt_plugins::shelf::change(
+        &mut store,
+        &plugins,
+        malakt_plugins::ShelfChange::Add {
+            id: id.to_owned(),
+            files,
+        },
+    )
+    .unwrap();
+
+    let plugins = open(&store);
+    let found = plugins.plugin(id).unwrap();
+    let hash = found.hash.clone();
+    assert_eq!(plugins.state(found), malakt_plugins::State::Off);
+    assert!(plugins.approved_hash(found).is_err());
+    assert!(plugins
+        .commands(malakt_plugins::manifest::Place::Task)
+        .is_empty());
+
+    malakt_plugins::shelf::change(
+        &mut store,
+        &plugins,
+        malakt_plugins::ShelfChange::Enable { hash: hash.clone() },
+    )
+    .unwrap();
+    let plugins = open(&store);
+    let found = plugins.plugin(id).unwrap();
+    assert_eq!(plugins.state(found), malakt_plugins::State::On);
+    assert_eq!(plugins.approved_hash(found).unwrap(), hash);
+    assert_eq!(
+        plugins
+            .commands(malakt_plugins::manifest::Place::Task)
+            .len(),
+        1
+    );
+    assert_eq!(plugins.tools().len(), 1);
+
+    malakt_plugins::shelf::change(
+        &mut store,
+        &plugins,
+        malakt_plugins::ShelfChange::Disable { hash: hash.clone() },
+    )
+    .unwrap();
+    let plugins = open(&store);
+    let found = plugins.plugin(id).unwrap();
+    assert_eq!(plugins.state(found), malakt_plugins::State::Off);
+    assert!(plugins.approved_hash(found).is_err());
+    assert!(plugins
+        .commands(malakt_plugins::manifest::Place::Task)
+        .is_empty());
+    assert!(plugins.tools().is_empty());
+
+    malakt_plugins::shelf::change(
+        &mut store,
+        &plugins,
+        malakt_plugins::ShelfChange::Enable { hash: hash.clone() },
+    )
+    .unwrap();
+    let plugins = open(&store);
+    let found = plugins.plugin(id).unwrap();
+    assert_eq!(plugins.state(found), malakt_plugins::State::On);
+    assert_eq!(plugins.approved_hash(found).unwrap(), hash);
+    assert_eq!(
+        plugins
+            .commands(malakt_plugins::manifest::Place::Task)
+            .len(),
+        1
+    );
+    assert_eq!(plugins.tools().len(), 1);
+}
+
+#[test]
+fn two_plugins_offering_the_same_tool_name_list_both_and_keep_the_other_when_one_is_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = malakt_core::Store::open_in_memory().unwrap();
+    let open = |store: &malakt_core::Store| {
+        malakt_plugins::shelf::load_own(store, Some(dir.path().join("plugins")), Vec::new())
+    };
+    let files = |id: &str| {
+        vec![
+            (
+                malakt_plugins::manifest::FILE.to_owned(),
+                SHELF_PLUGIN_TOML.replace("q7xk2mvp", id).into_bytes(),
+            ),
+            (
+                malakt_plugins::manifest::DEFAULT_WASM.to_owned(),
+                b"\0asm".to_vec(),
+            ),
+        ]
+    };
+    for id in ["q7xk2mvp", "c6wj3n"] {
+        let plugins = open(&store);
+        malakt_plugins::shelf::change(
+            &mut store,
+            &plugins,
+            malakt_plugins::ShelfChange::Add {
+                id: id.to_owned(),
+                files: files(id),
+            },
+        )
+        .unwrap();
+    }
+
+    let plugins = open(&store);
+    let hash_a = plugins.plugin("q7xk2mvp").unwrap().hash.clone();
+    let hash_b = plugins.plugin("c6wj3n").unwrap().hash.clone();
+    for hash in [hash_a.clone(), hash_b.clone()] {
+        let plugins = open(&store);
+        malakt_plugins::shelf::change(
+            &mut store,
+            &plugins,
+            malakt_plugins::ShelfChange::Enable { hash },
+        )
+        .unwrap();
+    }
+    let plugins = open(&store);
+    let names: Vec<_> = plugins.tools().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["c6wj3n__n4rj9w", "q7xk2mvp__n4rj9w"]);
+    assert_eq!(
+        plugins
+            .commands(malakt_plugins::manifest::Place::Task)
+            .len(),
+        2
+    );
+
+    malakt_plugins::shelf::change(
+        &mut store,
+        &plugins,
+        malakt_plugins::ShelfChange::Disable {
+            hash: hash_a.clone(),
+        },
+    )
+    .unwrap();
+    let plugins = open(&store);
+    let names: Vec<_> = plugins.tools().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["c6wj3n__n4rj9w"]);
+    assert_eq!(
+        plugins
+            .commands(malakt_plugins::manifest::Place::Task)
+            .len(),
+        1
+    );
+    assert_eq!(
+        plugins.state(plugins.plugin("q7xk2mvp").unwrap()),
+        malakt_plugins::State::Off
+    );
+
+    malakt_plugins::shelf::change(
+        &mut store,
+        &plugins,
+        malakt_plugins::ShelfChange::Enable { hash: hash_a },
+    )
+    .unwrap();
+    let plugins = open(&store);
+    let names: Vec<_> = plugins.tools().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["c6wj3n__n4rj9w", "q7xk2mvp__n4rj9w"]);
+    assert_eq!(
+        plugins
+            .commands(malakt_plugins::manifest::Place::Task)
+            .len(),
+        2
+    );
+}

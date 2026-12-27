@@ -184,7 +184,7 @@ private struct Items: View {
                 if checked { Icon("check", size: rem(0.75), tint: C.background) }
             }
             .frame(width: rem(0.9375), height: rem(0.9375))
-            .frame(height: rem(size * 1.618))
+            .frame(height: letters(size) * 1.618)
             .padding(.trailing, s(2))
             .allowsHitTesting(false)
         } else {
@@ -227,7 +227,7 @@ struct Code: View {
             .padding(EdgeInsets(top: 36, leading: s(4), bottom: 14, trailing: s(4)))
             .panel(C.muted, C.border, Round.md)
             .overlay(alignment: .topTrailing) {
-                Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(text, tr("コピーしました。")) }.padding(7)
+                Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(text, tr("コピーしました。")) }
             }
     }
 }
@@ -291,8 +291,8 @@ struct Script {
     }
 
     var signature: String { "\(key).\(size).\(bold).\(leading).\(UIColor(color)).\(align.rawValue)." + line(spans) }
-    var high: CGFloat { rem(size) * leading }
-    var font: UIFont { Look.face(rem(size), bold: bold) }
+    var high: CGFloat { letters(size) * leading }
+    var font: UIFont { Look.face(letters(size), bold: bold) }
 
     var plain: String { spans.map { $0.maybe("chip")?.text("text") ?? $0.text("t") }.joined() }
 
@@ -319,9 +319,9 @@ struct Script {
                 continue
             }
             let heavy = bold || span.flag("b")
-            var marks: [NSAttributedString.Key: Any] = [.font: Look.face(rem(size), bold: heavy), .foregroundColor: ink, .paragraphStyle: style]
+            var marks: [NSAttributedString.Key: Any] = [.font: Look.face(letters(size), bold: heavy), .foregroundColor: ink, .paragraphStyle: style]
             if span.flag("c") {
-                marks[.font] = Look.face(rem(size) * 0.93, bold: heavy, mono: true)
+                marks[.font] = Look.face(letters(size) * 0.93, bold: heavy, mono: true)
                 marks[.marker] = UIColor(C.accent)
                 codes.append(NSRange(location: made.length, length: (span.text("t") as NSString).length))
             }

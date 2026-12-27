@@ -89,12 +89,16 @@ fn replace(new: &Path, current: &Path) -> Result<(), String> {
             e,
         )
     })?;
-    let outgoing = set_aside(current)
-        .map_err(|e| fail(say!("{path} の隣の前の版を消せませんでした", path), e))?;
+    let outgoing = set_aside(current).map_err(|e| {
+        fail(
+            say!("{path} の隣の前のバージョンを消せませんでした", path),
+            e,
+        )
+    })?;
     if let Err(error) = bring(new, &incoming) {
         let _ = remove(&incoming);
         return Err(fail(
-            say!("{path} の隣に新しい版を置けませんでした", path),
+            say!("{path} の隣に新しいバージョンを置けませんでした", path),
             error,
         ));
     }
@@ -110,7 +114,7 @@ fn replace(new: &Path, current: &Path) -> Result<(), String> {
         let _ = std::fs::rename(&outgoing, current);
         let _ = remove(&incoming);
         return Err(fail(
-            say!("{path} に新しい版を置けませんでした", path),
+            say!("{path} に新しいバージョンを置けませんでした", path),
             error,
         ));
     }
@@ -125,21 +129,26 @@ fn is_companion(path: &Path) -> bool {
 }
 
 pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
+    place(staged, exe).map(|_| ())
+}
+
+pub fn place(staged: &Staged, exe: &Path) -> Result<bool, String> {
     let (new, current) = pair(staged, exe);
     let lock = lock(&staged.dir).map_err(|e| {
         say!(
-            "v{version} に更新できませんでした。新しい版を置いた場所（{dir}）を使えませんでした: {e}",
+            "v{version} に更新できませんでした。新しいバージョンを置いた場所（{dir}）を使えませんでした: {e}",
             version = staged.version,
             dir = staged.dir.display(),
             e
         )
     })?;
     let Some(_lock) = lock else {
-        return Ok(());
+        return Ok(false);
     };
     if !still_staged(staged) {
-        return Ok(());
+        return Ok(false);
     }
+    clear_leftovers(exe);
     let fail = |why: String| {
         say!(
             "v{version} に更新できませんでした。{why}",
@@ -155,7 +164,7 @@ pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     }
     replace(&new, &current).map_err(fail)?;
     let _ = std::fs::remove_dir_all(&staged.dir);
-    Ok(())
+    Ok(true)
 }
 
 pub fn clear_leftovers(exe: &Path) {
@@ -331,13 +340,17 @@ mod tests {
         std::fs::write(&exe, b"old").unwrap();
         let staged = staged(root.path(), "malakt-mahoz");
         std::fs::write(&staged.payload, b"new").unwrap();
+        let incoming = root.path().join(".malakt-mahoz.new");
+        std::fs::write(&incoming, b"k4vz").unwrap();
         let held = lock(&staged.dir).unwrap().unwrap();
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read(&incoming).unwrap(), b"k4vz");
         assert_eq!(std::fs::read(&staged.payload).unwrap(), b"new");
         drop(held);
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert!(!incoming.exists());
     }
 
     #[test]

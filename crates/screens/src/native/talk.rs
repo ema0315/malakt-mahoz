@@ -2,7 +2,7 @@ use super::{pcs, seat};
 use crate::own;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::tools;
-use malakt_core::chats::{self, key};
+use malakt_core::chats::{self, key, ThreadInfo};
 use malakt_core::{lock, new_id, reactions, roots, track::Tracked, Store};
 use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
@@ -55,14 +55,115 @@ pub fn thread_note(s: &Store, of: &Value, bot: &str) -> Result<String> {
     Ok(tools::thread_note(&before, said(root)))
 }
 
+pub const BOT_GONE: &str = mark!("bot が削除されました");
+
+struct Holder {
+    bot: String,
+    gone: bool,
+}
+
+fn holder(
+    s: &Store,
+    chat: Option<&str>,
+    bot: Option<&str>,
+    threads: &[ThreadInfo],
+) -> malakt_core::Result<Holder> {
+    let bots = s.ai_bots()?;
+    let there = |bot: &str| bots.iter().any(|one| one.id == bot);
+    let held = |bot: &str, gone: bool| Holder {
+        bot: bot.to_owned(),
+        gone,
+    };
+    match bot.filter(|bot| !bot.is_empty()) {
+        None => return Ok(held(&s.main_ai_bot()?.id, false)),
+        Some(bot) if there(bot) => return Ok(held(bot, false)),
+        Some(_) => {}
+    }
+    if let Some(thread) = threads.iter().find(|t| Some(t.id.as_str()) == chat) {
+        let origin = chats::load(s, &thread.of.chat)?.unwrap_or_default();
+        if let Some(bot) = origin["bot"].as_str().filter(|bot| there(bot)) {
+            return Ok(held(bot, false));
+        }
+    }
+    Ok(held(&s.main_ai_bot()?.id, true))
+}
+
+fn held(s: &Store, chat: &Value) -> malakt_core::Result<Holder> {
+    holder(
+        s,
+        chat["id"].as_str(),
+        chat["bot"].as_str(),
+        &chats::threads(s)?,
+    )
+}
+
 pub fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
-    Ok(s.ai_bot_or_main(chat["bot"].as_str())?.id)
+    Ok(held(s, chat)?.bot)
+}
+
+pub fn bot_gone(s: &Store, chat: &str) -> Result<bool> {
+    let saved = saved_chat(s, chat)?;
+    Ok(!saved.is_null() && held(s, &saved)?.gone)
+}
+
+pub fn ensure_answered(s: &Store, asked: &Value) -> Result<()> {
+    for chat in [&asked["id"], &asked["thread"]["chat"]] {
+        if let Some(chat) = chat.as_str() {
+            ensure!(!bot_gone(s, chat)?, tell(BOT_GONE));
+        }
+    }
+    Ok(())
+}
+
+pub fn choose_bot(s: &mut Store, id: &str, bot: &str) -> Result<()> {
+    lock::write_while_unlocked(s, |s| {
+        let changed = || super::invalid(tell(CHANGED));
+        let bot = s.ai_bot(bot)?.id;
+        let mut chat = chats::load(s, id)?.ok_or_else(changed)?;
+        if !held(s, &chat)?.gone || own::before(id).is_some() {
+            return Err(changed());
+        }
+        chat["bot"] = json!(bot);
+        chats::save(s, id, &chat)?;
+        let mut all = chats::index(s)?;
+        if let Some(row) = all.chats.iter_mut().find(|row| row.id == id) {
+            row.bot = Some(bot);
+        }
+        chats::save_index(s, &all)
+    })?;
+    own::reread(id)
+}
+
+pub fn settle_owner(s: &mut Store, id: &str) -> Result<()> {
+    let left = |s: &Store| -> malakt_core::Result<Option<Value>> {
+        let Some(mut chat) = chats::load(s, id)? else {
+            return Ok(None);
+        };
+        let now = held(s, &chat)?;
+        let saved = chat["bot"].as_str().filter(|bot| !bot.is_empty());
+        if now.gone || saved.is_none_or(|bot| bot == now.bot) {
+            return Ok(None);
+        }
+        chat["bot"] = json!(now.bot);
+        Ok(Some(chat))
+    };
+    if own::before(id).is_some() || left(s)?.is_none() {
+        return Ok(());
+    }
+    lock::write_while_unlocked(s, |s| match left(s)? {
+        Some(chat) => chats::save(s, id, &chat),
+        None => Ok(()),
+    })?;
+    own::reread(id)
 }
 
 pub fn list(s: &Store) -> Result<Vec<Value>> {
     let rows = chats::index(s)?.chats.into_iter();
-    rows.map(|c| Ok(json!({"id":c.id,"bot":s.ai_bot_or_main(c.bot.as_deref())?.id,"title":c.title,"preview":c.preview,"updated":c.updated,"model":c.rest.get("model"),"elapsed":c.rest.get("elapsed")})))
-        .collect()
+    rows.map(|c| {
+        let held = holder(s, Some(&c.id), c.bot.as_deref(), &[])?;
+        Ok(json!({"id":c.id,"bot":held.bot,"gone":held.gone,"title":c.title,"preview":c.preview,"updated":c.updated,"model":c.rest.get("model"),"elapsed":c.rest.get("elapsed")}))
+    })
+    .collect()
 }
 
 pub fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
@@ -73,8 +174,9 @@ pub fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
         let row = rows
             .find(|c| c.id == id && c.updated == updated)
             .ok_or_else(invalid)?;
-        if s.ai_bot_or_main(row.bot.as_deref())?.id != bot
-            || history(s, id, bot).map_err(|_| invalid())?.is_empty()
+        let held = holder(s, Some(id), row.bot.as_deref(), &[])?;
+        if held.bot != bot && !(held.gone && bot.is_empty())
+            || history(s, id, &held.bot).map_err(|_| invalid())?.is_empty()
         {
             return Err(invalid());
         }
@@ -200,10 +302,13 @@ pub fn open(
         None => history(s, &id, bot)?,
     };
     let saved = saved_chat(s, &id)?;
-    let noted = !heard(&saved, &items).is_empty();
-    Ok(json!({"id":id,"bot":bot,"look":layers::render(s,&actor),
+    let gone = !saved.is_null() && held(s, &saved)?.gone;
+    let noted = !gone && !heard(&saved, &items).is_empty();
+    Ok(
+        json!({"id":id,"bot":bot,"gone":gone,"look":layers::render(s,&actor),
         "routine":routine,"shown":shown,"due":due,"workspace":workspace,"history":items,"noted":noted,"live":going,"ai":seat::of_chat(&saved),
-        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}))
+        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message.unwrap_or_default()}}),
+    )
 }
 
 pub type Place = (Option<PathBuf>, String);

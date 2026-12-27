@@ -355,8 +355,12 @@ impl Session {
         now: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.reread_chat_task(cx);
         let message = self.message(text, place, cx);
         let bot = self.current_bot(cx).map(|bot| bot.id);
+        if let (Some(own), Ok(now)) = (&mut self.bot, &bot) {
+            own.clone_from(now);
+        }
         let thread = self.thread.clone();
         let whole = self.stays_whole();
         let sent = self.in_room(cx, |_, talks, chat| {
@@ -705,13 +709,10 @@ impl Session {
             files, refs, place, ..
         } = waits.said.body.clone();
         let [attached, attached_workspaces, attached_comments] = carried_in(&refs);
-        let files = files.into_iter().map(|part| {
-            self.next_file += 1;
-            AttachedFile {
-                id: self.next_file,
-                name: part.name.clone().into(),
-                part: Some(part),
-            }
+        let files = files.into_iter().map(|part| AttachedFile {
+            id: next_file(),
+            name: part.name.clone().into(),
+            part: Some(part),
         });
         Queued {
             seq: waits.said.id,

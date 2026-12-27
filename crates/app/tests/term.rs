@@ -2845,3 +2845,129 @@ fn the_ime_text_stays_inside_the_screen_at_the_right_edge(cx: &mut TestAppContex
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn a_task_terminal_keeps_its_task_and_group_when_switching_tabs_back(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let (first, second) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "吾輩は猫である").unwrap();
+            let a = db
+                .store
+                .create_task(Some(&workspace.id), &TaskDraft::titled("名前はまだ無い"))
+                .unwrap();
+            let b = db
+                .store
+                .create_task(Some(&workspace.id), &TaskDraft::titled("どこで生れたか"))
+                .unwrap();
+            cx.notify();
+            (a.id, b.id)
+        })
+    });
+    let open_task = |cx: &mut TestAppContext, task: &str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |view, cx| view.open_panel(task, window, cx));
+        });
+        click(cx, window, "task-terminal");
+    };
+    open_task(cx, &first);
+    wait_text(cx, "$");
+    run(cx, window, "echo q7xk2mvp-$((1+1))");
+    wait_text(cx, "q7xk2mvp-2\n");
+    open_task(cx, &second);
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq-$((2+2))");
+    wait_text(cx, "z3r8wq-4\n");
+    let labels = |cx: &mut TestAppContext| {
+        terms(cx, |t| {
+            t.tabs
+                .iter()
+                .map(|tab| tab.label().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(labels(cx), vec!["名前はまだ無い", "どこで生れたか"]);
+
+    let first_tab = terms(cx, |t| t.tabs[0].id as usize);
+    pick_from_menu(cx, window, ("term-tab", first_tab), "新しいグループに追加");
+    wait(cx, "ニャーニャー泣いていた", |t| {
+        t.groups.len() == 1
+    });
+    press_keys(cx, window, &["escape"]);
+    let group = terms(cx, |t| t.groups[0].id);
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| t.rename_group(group, "吾輩".to_owned(), cx))
+    });
+    wait(cx, "吾輩", |t| t.groups[0].name == "吾輩");
+
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", first_tab), cx);
+        window.click(("term-tab", first_tab), cx)
+    });
+    run(cx, window, "echo \"[$MALAKT_TASK_ID]\"");
+    wait_text(cx, &format!("[{first}]"));
+    let back = tab_text(cx, 0);
+    assert!(
+        back.contains("q7xk2mvp-2") && !back.contains("z3r8wq"),
+        "{back}"
+    );
+    assert_eq!(labels(cx), vec!["名前はまだ無い", "どこで生れたか"]);
+    assert_eq!(terms(cx, |t| t.groups[0].name.clone()), "吾輩");
+    assert_eq!(terms(cx, |t| t.groups[0].tabs.len()), 1);
+}
+
+#[gpui_kit::test]
+fn a_typed_half_line_waits_in_its_tab_while_another_tab_runs(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    ui(cx, window, |window, cx| {
+        window.input("echo q7xk2mvp-$((1+1))", cx)
+    });
+    wait_text(cx, "q7xk2mvp-$((1+1))");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq");
+    wait_text(cx, "z3r8wq\n");
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait_text(cx, "q7xk2mvp-2\n");
+    assert!(
+        tab_text(cx, 0).contains("q7xk2mvp-2"),
+        "{}",
+        tab_text(cx, 0)
+    );
+    assert!(!tab_text(cx, 1).contains("q7xk2mvp"), "{}", tab_text(cx, 1));
+}
+
+#[gpui_kit::test]
+fn closing_a_tab_with_a_running_command_keeps_the_other_tab_and_its_output(
+    cx: &mut TestAppContext,
+) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(cx, window, "sh -c 'echo began-$((1+1)); exec sleep 60'");
+    wait_text(cx, "began-2");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    run(cx, window, "echo other-$((3+3))");
+    wait_text(cx, "other-6");
+    assert_eq!(terms(cx, |t| t.order()), [1, 2]);
+    assert_eq!(terms(cx, |t| t.active), Some(2));
+
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    click(cx, window, ("term-close", 1usize));
+    assert_eq!(terms(cx, |t| t.order()), [2]);
+    assert_eq!(terms(cx, |t| t.active), Some(2));
+    assert!(screen(cx).text().contains("other-6\n"));
+    assert!(!screen(cx).text().contains("began-2"));
+
+    run(cx, window, "echo still-$((4+4))");
+    wait_text(cx, "still-8");
+    assert_eq!(terms(cx, |t| t.order()), [2]);
+}

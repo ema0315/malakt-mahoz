@@ -192,7 +192,7 @@ pub fn init(store: malakt_core::Store, cx: &mut App) {
 pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     cx.set_app_identity(app_id(), app_name());
     gpui_kit::init(cx);
-    gpui_kit::component::set_locale(malakt_words::lang().code());
+    gpui_kit::component::set_locale(language::component_locale(malakt_words::shown()));
     load_fonts(cx);
     profiles::init(cx);
     db::init(store, cx);

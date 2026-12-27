@@ -166,7 +166,10 @@ impl Remote {
         let session = shared.update(cx, |shared, cx| {
             if let Some(service) = fitted(ask) {
                 let provider = shared.provider_named(service).ok_or(tell(UNKNOWN))?;
-                let shell = shared.shell_beside(provider);
+                let shell = match ask.get("shell") {
+                    Some(shell) => shell.as_str().map(str::to_owned),
+                    None => shared.shell_beside(provider),
+                };
                 return Ok(shared.new_fitting(provider, shell, ai::Whose::Talk, cx));
             }
             if shared.chat_known(chat, cx) {

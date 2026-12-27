@@ -160,8 +160,8 @@ mod tests {
         };
         let found = discover(&[folder]).plugins.remove(0);
         let tongue = read(&found.manifest, &found.assets).unwrap().remove(0);
-        let shown = malakt_words::offer(vec![tongue])[0];
-        malakt_words::showing(Shown::Added(shown), || assert_eq!(say!("一覧"), "Q7"));
+        let shown = choose(Some("fr"), None, &malakt_words::offer(vec![tongue]));
+        malakt_words::showing(shown, || assert_eq!(say!("一覧"), "Q7"));
         std::fs::write(dir.join("plugin.toml"), one("一覧\tList\t<q7>")).unwrap();
         assert!(problem(root.path()).contains("table の 1 行目"));
         let both = about.replace("file =", "table = \"q7\"\nfile =");

@@ -96,3 +96,10 @@ gh を開けません	Couldn't open gh
 認証情報を開けません	Couldn't open the credentials
 認証結果を取得できません	Couldn't get the authentication result
 返事を受け取れませんでした	Couldn't receive the reply
+ボタンの大きさ	Button size
+ボタン アイコン 大きさ 拡大 縮小	button icon size larger smaller
+小@button-size	Small
+大@button-size	Large
+特大@button-size	Extra large
+開いている	Expanded
+閉じている	Collapsed

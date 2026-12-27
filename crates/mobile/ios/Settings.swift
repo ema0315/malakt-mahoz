@@ -12,7 +12,7 @@ private let broad: Set<String> = [
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
 private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
 private let roomed: Set<String> = [
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 ]
@@ -68,6 +68,11 @@ extension Mobile {
     }
 
     private func spoken(_ row: Record) -> Record {
+        if row.text("look") == "buttons" {
+            return row.with([
+                "look": "chips", "value": String(Buttons.chosen), "choices": Buttons.choices, "standard": String(Buttons.standard), "changed": Buttons.chosen != Buttons.standard,
+            ])
+        }
         guard row.text("look") == "language" else { return row }
         let system: Record = ["id": "", "name": tr("システムに合わせる")]
         return row.with(["look": "chips", "value": Words.chosen, "choices": [system] + Words.languages])
@@ -90,6 +95,7 @@ extension Mobile {
 
     func put(_ row: Record, _ value: Any?, then: @escaping (Record) -> Void = { _ in }) {
         if row.selfID == "Language" { return speak(value as? String ?? "") }
+        if row.selfID == "ButtonSize" { return resize(Int(value as? String ?? "") ?? Buttons.standard) }
         let put = row.obj("put")
         let key = row.text("field").isEmpty ? row.selfID : row.text("field")
         act("put", ["kind": put.text("kind"), "id": put.text("id"), "key": key, "value": value]) { [self] done in
@@ -421,7 +427,7 @@ private struct SlotView: View {
         case .section:
             HStack(spacing: s(2)) {
                 Icon(slot.row.text("icon"), size: rem(0.875), tint: C.mutedText)
-                Quiet(name, size: Size.BASE, lines: 1)
+                Quiet(name, size: Size.BASE, lines: 1).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, s(1)).padding(.bottom, s(3))
         case .row:
@@ -713,9 +719,10 @@ private struct Kept<Content: View>: View {
 private struct Back: View {
     @ObservedObject var m: Mobile
     let row: Record
+    var high = TOUCH
 
     var body: some View {
-        if let back = m.backOf(row) { Reset(run: back) } else if roomed.contains(row.selfID) { Color.clear.frame(width: s(6), height: s(6)) }
+        if let back = m.backOf(row) { Reset(run: back) } else if roomed.contains(row.selfID) { Color.clear.frame(width: TOUCH, height: high) }
     }
 }
 
@@ -892,7 +899,7 @@ private struct Picks: View {
                     m.put(row, many ? turned(chosen, own) : own)
                 }
             }
-            if kept { Back(m: m, row: row) }
+            if kept { Back(m: m, row: row, high: 0) }
         }
     }
 

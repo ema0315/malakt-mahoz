@@ -111,7 +111,7 @@ private fun Items(m: Mobile, list: JSONObject, size: Float, depth: Int, wide: Bo
         val checked = if (item.has("checked")) item.optBoolean("checked") else null
         Row(Modifier.padding(top = if (at > 0) rem(size * .25f) else 0.dp)) {
             if (checked == null) Txt(marker(start, at, depth), Modifier.widthIn(min = indent).padding(end = indent * .3f), size, C.mutedText, lines = 1, align = TextAlign.End)
-            else Box(Modifier.padding(end = s(2)).height(rem(size * 1.618f)), contentAlignment = Alignment.Center) {
+            else Box(Modifier.padding(end = s(2)).height(letters(size) * 1.618f), contentAlignment = Alignment.Center) {
                 val shape = RoundedCornerShape(4.dp)
                 Box(
                     Modifier.size(rem(.9375f)).clip(shape).background(if (checked) C.link else Color.Transparent)
@@ -141,7 +141,7 @@ private fun marker(start: Int?, at: Int, depth: Int): String {
 @Composable
 fun Code(m: Mobile, text: String, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().panel(C.muted, C.border, Round.md)) {
     Txt(text, Modifier.padding(start = s(4), end = s(4), top = 36.dp, bottom = 14.dp), MONO, mono = true, leading = 1.6f)
-    Btn(icon = "copy", modifier = Modifier.align(Alignment.TopEnd).padding(6.dp), fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(text, tr("コピーしました。")) }
+    Btn(icon = "copy", modifier = Modifier.align(Alignment.TopEnd), fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(text, tr("コピーしました。")) }
 }
 
 private class Laid(var text: TextLayoutResult? = null)
@@ -224,7 +224,7 @@ private fun DrawScope.underline(laid: TextLayoutResult, marks: List<IntRange>) {
 }
 
 @Composable
-private fun ChipLook(m: Mobile, chip: JSONObject, high: Dp, look: TextStyle) {
+private fun ChipLook(m: Mobile, chip: JSONObject, high: Dp, look: TextStyle) = Snug {
     val face = chip.optJSONObject("face")
     val size = with(LocalDensity.current) { look.fontSize.toDp().value / Look.rem }
     if (face != null) Row(

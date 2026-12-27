@@ -220,8 +220,8 @@ private struct KeyDetail: View {
                 Icon("pencil", size: s(3.5), tint: C.mutedText)
             }
             .padding(.horizontal, s(2))
-            .frame(height: u(26))
-            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip(tr("名前を変更"), $0) }) {
+            .frame(minHeight: u(26))
+            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, more: "", hold: { m.layers.tip(tr("名前を変更"), $0) }) {
                 access.wording = nil
                 access.naming = true
             }
@@ -295,12 +295,12 @@ private struct KeyDetail: View {
                 Toggle(on, enabled: !last, tip: name, tag: "key-day:\(day)") { _ in change("day", ["day": String(day)], daily: true) }
                 Txt(name, lines: 1)
             }
-            .frame(width: u(Words.lang == "ja" ? 64 : 80), height: u(28), alignment: .leading)
+            .frame(minWidth: u(Words.lang == "ja" ? 64 : 80), minHeight: u(28), alignment: .leading)
             if on {
                 VStack(alignment: .leading, spacing: s(1)) {
                     ForEach(Array(days[day].enumerated()), id: \.offset) { slot, range in span(day, slot, range) }
                 }
-            } else { Quiet(tr("なし"), size: Size.SM).frame(height: u(28)) }
+            } else { Quiet(tr("なし"), size: Size.SM).frame(minHeight: u(28)) }
         }
     }
 

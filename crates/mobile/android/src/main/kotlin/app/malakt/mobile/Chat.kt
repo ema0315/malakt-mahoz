@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -44,34 +45,45 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import kotlin.math.floor
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private val ORB get() = u(32)
-private val BAR get() = u(48) + 1.dp
+private val ORB get() = reach(u(32))
+private val BAR get() = maxOf(u(48), ORB + 12.dp) + 1.dp
 private val CURVE get() = u(18)
 private val TURNS = setOf("error", "choices", "refs", "files", "agent", "talk", "thread", "agents")
+private val LocalOrb = compositionLocalOf<Dp?> { null }
+
+fun orbThatFits(room: Dp, orbs: Int, pill: Dp, most: Dp): Dp {
+    val share = (room - pill - u(4) * orbs) / orbs
+    return maxOf(TOUCH, minOf(most, floor(share.value).dp))
+}
 
 @Composable
 fun Orb(icon: String, tip: String, fill: Color = C.secondary, line: Color? = C.border, tint: Color = C.secondaryText, enabled: Boolean = true, tag: String = tip, place: (Rect) -> Unit = {}, run: () -> Unit = {}) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val layers = LocalLayers.current
     Box(
-        Modifier.size(ORB).keep { bounds = it }
-            .press(tag, tip, enabled, if (enabled) fill else fill.copy(alpha = fill.alpha * .15f), C.pressed, 99.dp, { layers.tip(tip, bounds) }) { place(bounds); run() }
+        Modifier.size(LocalOrb.current ?: ORB).keep { bounds = it }
+            .press(tag, tip, enabled, if (enabled) fill else fill.copy(alpha = fill.alpha * .15f), C.pressed, 99.dp, { layers.tip(tip, bounds) }, "") { place(bounds); run() }
             .then(line?.let { Modifier.border(1.dp, it, CircleShape) } ?: Modifier),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, size = rem(.875f), tint = if (enabled) tint else faint) }
+    ) { Icon(icon, size = grip(rem(.875f)), tint = if (enabled) tint else faint) }
 }
 
 @Composable
@@ -131,20 +143,39 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
 }
 
 @Composable
+private fun BoxScope.Swept(open: Boolean, side: Float, close: () -> Unit, content: @Composable BoxScope.(Modifier) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var slide by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(open) { if (open) slide = 0f }
+    val pulled = if (!open) Modifier else Modifier.pulls({ true }, {
+        settling?.cancel()
+        slide = side * maxOf(0f, side * it)
+    }) { far, speed ->
+        if (density.flung(side * far, side * speed)) close()
+        else settling = scope.launch { animate(slide, 0f, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> slide = value } }
+    }
+    Box(Modifier.matchParentSize().then(pulled)) { content(Modifier.graphicsLayer { translationX = slide }) }
+}
+
+@Composable
 private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
     val time = Look.span(200)
     BackHandler(open, close)
-    AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = tr("閉じる"), run = close))
-    }
-    AnimatedVisibility(
-        open, Modifier.matchParentSize(),
-        slideInHorizontally(tween(time, easing = Quint)) { -it }, slideOutHorizontally(tween(time, easing = Quint)) { -it },
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            Box(Modifier.width(minOf(u(260), maxWidth * .86f)).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background)) {
-                content()
-                Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(1.dp).background(C.border))
+    Swept(open, -1f, close) { moved ->
+        AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "chats-shade", label = tr("閉じる"), run = close))
+        }
+        AnimatedVisibility(
+            open, Modifier.matchParentSize(),
+            slideInHorizontally(tween(time, easing = Quint)) { -it }, slideOutHorizontally(tween(time, easing = Quint)) { -it },
+        ) {
+            BoxWithConstraints(moved.fillMaxSize()) {
+                Box(Modifier.width(minOf(u(260), maxWidth * .86f)).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background)) {
+                    content()
+                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(1.dp).background(C.border))
+                }
             }
         }
     }
@@ -158,29 +189,33 @@ private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONOb
     talk.branch?.let { of = it }
     val close = { talk.branch = null }
     BackHandler(open, close)
-    AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = tr("閉じる"), run = close))
-    }
-    AnimatedVisibility(
-        open, Modifier.matchParentSize(),
-        slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
-    ) {
-        val thread = m.thread(talk, of ?: return@AnimatedVisibility, window)
-        LaunchedEffect(thread, m.stamp) { thread.load() }
-        Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
-            Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
-                Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
-                    Icon("messages-square", size = rem(1))
-                    Txt(tr("スレッド"), Modifier.weight(1f), lines = 1)
-                    Orb("x", tr("閉じる"), tag = "thread-close", run = close)
-                }
-                val root = thread.form?.text("root").orEmpty()
-                if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
-                    Box(Modifier.fillMaxWidth().bottomLine().padding(horizontal = s(3), vertical = s(2))) {
-                        Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root, lines = 4) }
+    Swept(open, 1f, close) { moved ->
+        AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = tr("閉じる"), run = close))
+        }
+        AnimatedVisibility(
+            open, Modifier.matchParentSize(),
+            slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
+        ) {
+            val thread = m.thread(talk, of ?: return@AnimatedVisibility, window)
+            LaunchedEffect(thread, m.stamp) { thread.load() }
+            Box(moved.fillMaxSize(), Alignment.CenterEnd) {
+                Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
+                    Snug {
+                        Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
+                            Icon("messages-square", size = rem(1))
+                            Txt(tr("スレッド"), Modifier.weight(1f), lines = 1)
+                            Orb("x", tr("閉じる"), tag = "thread-close", run = close)
+                        }
                     }
+                    val root = thread.form?.text("root").orEmpty()
+                    if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
+                        Box(Modifier.fillMaxWidth().bottomLine().padding(horizontal = s(3), vertical = s(2))) {
+                            Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root, lines = 4) }
+                        }
+                    }
+                    Conversation(m, window, thread, bot, Modifier.weight(1f))
                 }
-                Conversation(m, window, thread, bot, Modifier.weight(1f))
             }
         }
     }
@@ -193,10 +228,10 @@ private fun Mark(m: Mobile, talk: Talk, row: JSONObject, modifier: Modifier) {
     val kept = row.optJSONObject("thread")
     if (kept == null && !busy) return
     Row(
-        modifier.press("thread:${of.at}", tr("スレッドを開く"), active = C.pressed, corner = Round.md) { talk.branch = of }.height(u(28)).padding(horizontal = s(1.5f)),
+        modifier.press("thread:${of.at}", tr("スレッドを開く"), active = C.pressed, corner = Round.md) { talk.branch = of }.heightIn(min = u(28)).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
     ) {
-        m.bot(talk.bot)?.let { Face(it, u(20), busy = busy) }
+        m.bot(talk.bot)?.let { Face(talk.face(it), u(20), busy = busy) }
         if (kept != null) Txt(kept.text("text"), color = C.primary, lines = 1)
         if (busy) Shimmer(tr("考え中")) else if (kept?.optBoolean("failed") == true) {
             Icon("circle-alert", size = s(3.5f), tint = C.danger)
@@ -209,44 +244,65 @@ private fun Mark(m: Mobile, talk: Talk, row: JSONObject, modifier: Modifier) {
 }
 
 @Composable
-private fun SideBar(title: String, back: () -> Unit) = Row(
-    Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)),
-    Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
-) {
-    Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("チャットに戻る"), run = back)
-    Txt(title, Modifier.weight(1f).padding(start = s(1)), lines = 1)
-    Orb("x", tr("閉じる"), tag = "side-close", run = back)
+private fun SideBar(title: String, back: () -> Unit) = Snug {
+    Row(
+        Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)),
+        Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
+    ) {
+        Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("チャットに戻る"), run = back)
+        Txt(title, Modifier.weight(1f).padding(start = s(1)), lines = 1)
+        Orb("x", tr("閉じる"), tag = "side-close", run = back)
+    }
 }
 
 @Composable
-private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list: () -> Unit) = Box(
-    Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)), contentAlignment = Alignment.Center,
+private fun Middle(modifier: Modifier, gap: Dp, content: @Composable () -> Unit) = Layout(content, modifier) { items, limits ->
+    val (left, middle, right) = items.map { it.measure(limits.copy(minWidth = 0, minHeight = 0)) }
+    val room = gap.roundToPx()
+    val last = limits.maxWidth - right.width
+    val at = maxOf(left.width + room, minOf((limits.maxWidth - middle.width) / 2, last - room - middle.width))
+    layout(limits.maxWidth, limits.maxHeight) {
+        for ((item, x) in listOf(left to 0, middle to at, right to last)) item.place(x, (limits.maxHeight - item.height) / 2)
+    }
+}
+
+@Composable
+private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list: () -> Unit) = BoxWithConstraints(
+    Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)),
 ) {
     val layers = LocalLayers.current
     val warned = m.base.obj("jobs").optBoolean("auto")
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    Row(
-        Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
-            .height(ORB).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
-        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
-    ) {
-        Face(bot, u(24), busy = talk.running)
-        Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
+    val side = orbThatFits(maxWidth, if (warned) 4 else 3, u(38) + s(1.5f) + rem(.75f), ORB)
+    CompositionLocalProvider(LocalOrb provides side) {
+        Middle(Modifier.fillMaxSize(), u(4)) {
+            Orb("history", tr("会話の一覧"), run = list)
+            Row(
+                Modifier.keep { bounds = it }.press("bot-pill", tr("bot を選ぶ"), base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, if (talk.gone) m.nextBots(talk) else m.botMenu(window, bot), Corner.TopCenter) }
+                    .height(side).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
+                Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+            ) {
+                Face(talk.face(bot), u(24), busy = talk.running)
+                Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(u(4)), verticalAlignment = Alignment.CenterVertically) {
+                if (warned) Orb("zap", tr("オート実行"), C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
+                Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
+                Orb("ellipsis", tr("メニュー"), tag = "chat-menu", place = { at ->
+                    layers.menu(at, listOf(
+                        Choice(tr("設定"), "settings") { talk.page = "settings" },
+                        Choice(tr("シェルを開く"), "terminal") { window.go(Place("terminal")) },
+                        Choice(tr("新しいタブで開く"), "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
+                        Choice(tr("AI の実行履歴"), "list-todo") { talk.page = "runs" },
+                    ), Corner.TopRight)
+                })
+            }
+        }
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(4)), Alignment.CenterVertically) {
-        Orb("history", tr("会話の一覧"), run = list)
-        Push()
-        if (warned) Orb("zap", tr("オート実行"), C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
-        Orb("message-square-plus", tr("新しいチャット")) { m.startChat(talk.bot) }
-        Orb("ellipsis", tr("メニュー"), tag = "chat-menu", place = { at ->
-            layers.menu(at, listOf(
-                Choice(tr("設定"), "settings") { talk.page = "settings" },
-                Choice(tr("シェルを開く"), "terminal") { window.go(Place("terminal")) },
-                Choice(tr("新しいタブで開く"), "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
-                Choice(tr("AI の実行履歴"), "list-todo") { talk.page = "runs" },
-            ), Corner.TopRight)
-        })
-    }
+}
+
+private fun Mobile.nextBots(talk: Talk): List<Choice> = shell.rows("bots").map { row ->
+    Choice(row.text("name"), checked = false, kind = if (row.optBoolean("main")) "main" else "", face = JSONObject(row.toString()).put("main", false)) { chooseBot(talk, row.text("id")) }
 }
 
 private fun Mobile.botMenu(window: Window, bot: JSONObject): List<Choice> = shell.rows("bots").map { row ->
@@ -317,8 +373,7 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
                 ) {
                     Face(bot.with("main" to false), u(28), busy = busy, round = false)
                     Column(Modifier.weight(1f)) {
-                        Line(gap = s(2)) {
-                            Txt(row.text("title"), Modifier.weight(1f), lines = 1)
+                        Ends(s(2), { Txt(row.text("title"), it, lines = 1) }) {
                             if (busy) Spinner(rem(.75f)) else Quiet(row.text("time"), lines = 1)
                         }
                         if (row.text("preview").isNotEmpty()) Quiet(row.text("preview"), lines = 1)
@@ -364,9 +419,22 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
                     if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
                     History(m, window, talk, bot, Modifier.weight(1f))
                     if (talk.thread == null) Tray(m, talk, bot)
+                    if (talk.gone) BotGone(m, talk)
                     if (m.writes || talk.running) Talkbox(m, talk, bot)
                 }
             }
+    }
+}
+
+@Composable
+private fun BotGone(m: Mobile, talk: Talk) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+    val layers = LocalLayers.current
+    Line(
+        Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1)).clip(RoundedCornerShape(Round.md)).background(C.background).background(C.danger.copy(alpha = .12f))
+            .padding(start = s(3), end = s(1), top = s(1), bottom = s(1)).testTag("bot-gone"),
+    ) {
+        Txt(talk.form?.obj("face")?.text("name").orEmpty(), Modifier.weight(1f), Size.XS, C.danger)
+        if (m.writes) Plain(tr("bot を選ぶ"), tag = "bot-again", enabled = !talk.running, more = true) { layers.menu(it, m.nextBots(talk), Corner.BottomLeft) }
     }
 }
 
@@ -384,7 +452,7 @@ private fun Tray(m: Mobile, talk: Talk, bot: JSONObject) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("tray"), Arrangement.spacedBy(s(1))) {
             for (row in running) {
                 val task = row.text("task")
-                Line(tray(C.muted).press("running", enabled = task.isNotEmpty(), corner = Round.md) { m.window.task = task }.height(s(7)).padding(horizontal = s(2))) {
+                Line(tray(C.muted).press("running", enabled = task.isNotEmpty(), corner = Round.md) { m.window.task = task }.heightIn(min = s(7)).padding(horizontal = s(2))) {
                     Spinner(rem(.875f))
                     Face(bot, u(16), busy = true)
                     Quiet(row.text("title"), Modifier.weight(1f), lines = 1)
@@ -430,14 +498,15 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
     val size = if (small) Size.XS else Size.SM
     var open by remember(id) { mutableStateOf(false) }
     Line(Modifier.fillMaxWidth().heightIn(min = if (small) s(7) else s(10)).padding(horizontal = s(2), vertical = s(1))) {
-        Line(Modifier.weight(1f).tap(tag = "run:$id") { open = !open }) {
+        Line(Modifier.weight(1f).folds(open).tap(tag = "run:$id") { open = !open }) {
             Icon(if (failed) "circle-x" else "circle-check", size = if (small) s(3.5f) else s(4), tint = if (failed) C.danger else C.success)
             Column(Modifier.weight(1f)) {
                 Txt(row.text("title"), size = size, lines = 1)
                 if (failed) Txt(row.text("reason"), size = size, color = C.danger)
+                if (!small && Look.big) Quiet(row.text("time"), lines = 1)
             }
             if (small) Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
-            else Quiet(row.text("time"), lines = 1)
+            else if (!Look.big) Quiet(row.text("time"), lines = 1)
         }
         if (failed) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = tr("もう一度実行"), tag = "run-again:$id") { m.again(id) }
         if (task.isNotEmpty()) Btn(icon = "list-todo", fill = Fill.Ghost, size = Big.XS, tip = tr("タスクを開く"), tag = "run-task:$id") { m.window.task = task }
@@ -455,11 +524,11 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
 
 @Composable
 private fun Failed(text: String, close: () -> Unit) = Row(
-    Modifier.fillMaxWidth().background(C.danger).testTag("fault").padding(start = s(3), end = s(1)).padding(vertical = s(1)),
+    Modifier.fillMaxWidth().background(C.danger).testTag("fault").padding(start = s(3)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     Txt(text, Modifier.weight(1f), Size.XS, C.dangerText)
-    Box(Modifier.size(s(5)).press("fault-close", tr("閉じる"), active = C.dangerPressed, corner = Round.md, run = close), contentAlignment = Alignment.Center) { Icon("x", size = s(3), tint = C.dangerText) }
+    Box(Modifier.size(TOUCH).press("fault-close", tr("閉じる"), active = C.dangerPressed, corner = Round.md, run = close), contentAlignment = Alignment.Center) { Icon("x", size = grip(s(3)), tint = C.dangerText) }
 }
 
 @Composable
@@ -566,7 +635,7 @@ private fun Waiting(talk: Talk, row: JSONObject, wait: JSONObject) {
     Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
         if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
             val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", tr("スレッドを開く"), active = C.pressed, corner = Round.md) { talk.branch = talk.branchAt(wait.optInt("thread")) }
-            Row(open.weight(1f, fill = false).height(u(28)).padding(horizontal = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+            Row(open.weight(1f, fill = false).heightIn(min = u(28)).padding(horizontal = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
                 Icon(wait.text("icon"), size = s(3.5f), tint = C.mutedText)
                 Quiet(wait.text("text"), Modifier.weight(1f, fill = false), lines = 1)
             }
@@ -650,8 +719,8 @@ private fun Reacted(chip: JSONObject, run: () -> Unit) {
     val who = chip.text("who")
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.height(u(28))
-            .press("reaction:${chip.text("emoji")}", "${chip.text("emoji")} $who", base = if (mine) C.primary.copy(alpha = .14f).compositeOver(C.background) else C.secondary, active = C.pressed, corner = 99.dp, hold = { layers.tip(who, bounds) }, run = run)
+        Modifier.keep { bounds = it }.heightIn(min = u(28))
+            .press("reaction:${chip.text("emoji")}", "${chip.text("emoji")} $who", base = if (mine) C.primary.copy(alpha = .14f).compositeOver(C.background) else C.secondary, active = C.pressed, corner = 99.dp, hold = { layers.tip(who, bounds) }, more = "", run = run)
             .edge(1.dp, if (mine) C.primary else C.border, CircleShape).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
@@ -669,7 +738,7 @@ private fun ReactionPick(m: Mobile, pick: (String) -> Unit) {
             if (group.text("name").isNotEmpty()) Heading(group.text("name"))
             for (row in group.strings("rows").chunked(7)) Row(Modifier.fillMaxWidth()) {
                 for (emoji in row) Box(
-                    Modifier.weight(1f).height(u(38)).press("react:$emoji", emoji, active = C.pressed, corner = Round.md) { pick(emoji) },
+                    Modifier.weight(1f).heightIn(min = u(38)).press("react:$emoji", emoji, active = C.pressed, corner = Round.md) { pick(emoji) },
                     contentAlignment = Alignment.Center,
                 ) { Txt(emoji, size = Size.LG, lines = 1) }
                 repeat(7 - row.size) { Box(Modifier.weight(1f)) }
@@ -698,7 +767,7 @@ private fun Tools(talk: Talk, row: JSONObject) {
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md)) {
             Row(
-                Modifier.fillMaxWidth().press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) }.padding(horizontal = s(2), vertical = s(1)),
+                Modifier.fillMaxWidth().folds(open).press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) }.padding(horizontal = s(2), vertical = s(1)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
                 Icon(if (open) "chevron-down" else "chevron-right", size = s(3), tint = C.mutedText)
@@ -758,7 +827,7 @@ private fun Blank(m: Mobile, talk: Talk, bot: JSONObject, modifier: Modifier) = 
     val id = bot.text("id")
     Column(verticalArrangement = Arrangement.spacedBy(s(1)), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.tap(tag = "bot-face", label = tr("アイコン")) { m.settings("AiBots", id) }) { Face(bot, u(56)) }
-        Box(Modifier.press("bot-name", active = C.accent, corner = Round.md) { m.naming = id }.height(u(28)), contentAlignment = Alignment.Center) {
+        Box(Modifier.press("bot-name", active = C.accent, corner = Round.md) { m.naming = id }.heightIn(min = u(28)), contentAlignment = Alignment.Center) {
             Name(m, id, bot.text("name"), Modifier.widthIn(max = 240.dp)) { m.act("rename_bot", "id" to id, "text" to it) }
         }
     }
@@ -796,20 +865,21 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
     val layers = LocalLayers.current
     val context = androidx.compose.ui.platform.LocalContext.current
     var plus by remember { mutableStateOf(Rect.Zero) }
-    val shape = RoundedCornerShape(u(21))
+    val round = ORB / 2 + s(1)
+    val shape = RoundedCornerShape(round)
     val off = m.mirrored && m.signal == "offline"
-    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty() || talk.files.isNotEmpty()) && talk.files.all { it.part != null } && talk.form != null
+    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty() || talk.files.isNotEmpty()) && talk.files.all { it.part != null } && talk.form != null && !talk.gone
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1), bottom = s(3))) {
             Column(
-                Modifier.fillMaxWidth().rise(Rise.Mid, u(21)).clip(shape).background(C.secondary).edge(1.dp, C.input, shape).padding(s(1)).testTag("talkbox"),
+                Modifier.fillMaxWidth().rise(Rise.Mid, round).clip(shape).background(C.secondary).edge(1.dp, C.input, shape).padding(s(1)).testTag("talkbox"),
                 Arrangement.spacedBy(s(1)),
             ) {
                 if (talk.files.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)).testTag("held"), s(1)) {
                     for (file in talk.files.toList()) HeldFile(m, talk, file) { talk.drop(file) }
                 }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
-                    for (task in talk.about) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
+                    for (task in talk.about) Line(Modifier.heightIn(min = TOUCH).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2)), s(1)) {
                         Icon(task.text("icon"), size = s(3), tint = tint(task.text("tint"), C.foreground))
                         Txt(task.text("title"), Modifier.widthIn(max = 220.dp), Size.XS, lines = 1)
                         RemoveX(task.text("drop"), "drop:${task.text("url")}") { talk.drop(task) }
@@ -827,14 +897,14 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                         }
                     }
                     Box(Modifier.weight(1f).heightIn(min = ORB, max = 180.dp), contentAlignment = Alignment.CenterStart) {
-                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
+                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), if (talk.gone) "" else tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
                     }
                     if (talk.running && !ready) Orb("square", tr("停止"), C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
                     else if (off) Orb("refresh-cw-off", tr("オフライン"), C.background, enabled = ready, tag = "送信") { m.nudge() }
                     else Orb("arrow-up", tr("送信"), C.primary, null, C.primaryText, ready) { talk.send(field.text) }
                 }
             }
-            if (!off) Pills(m, talk)
+            if (!off && !talk.gone) Pills(m, talk)
         }
     }
 }
@@ -843,7 +913,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
 private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false, mark: Badged? = null, place: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press(tag, if (tip == label) label else "$tip: $label", active = C.pressed, corner = Round.md) { place(bounds) }.height(u(28)).widthIn(max = 220.dp).padding(horizontal = s(1.5f)),
+        Modifier.keep { bounds = it }.press(tag, if (tip == label) label else "$tip: $label", active = C.pressed, corner = Round.md) { place(bounds) }.heightIn(min = TOUCH).widthIn(max = 220.dp).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
         Txt(label, Modifier.weight(1f, fill = false), color = C.secondaryText, lines = 1, leading = 1.25f)
@@ -902,13 +972,13 @@ private fun Picker(find: String, change: (String) -> Unit, more: @Composable Row
     }
 
 @Composable
-private fun Finder(text: String, change: (String) -> Unit, tip: String, modifier: Modifier = Modifier, tag: String = tip) = Line(modifier.height(s(6)).padding(start = s(2)), s(1)) {
+private fun Finder(text: String, change: (String) -> Unit, tip: String, modifier: Modifier = Modifier, tag: String = tip) = Line(modifier.heightIn(min = TOUCH).padding(start = s(2)), s(1)) {
     Icon("search", size = s(3.5f), tint = C.mutedText)
     Entry(text, change, Modifier.weight(1f), tr("検索"), tip = tip, bare = true, clear = true, tag = tag)
 }
 
 @Composable
-private fun Heading(text: String) = Box(Modifier.fillMaxWidth().height(rem(Size.SM * 1.618f) + s(2)).padding(horizontal = s(2)).padding(bottom = s(1)), contentAlignment = Alignment.BottomStart) { Quiet(text, lines = 1) }
+private fun Heading(text: String) = Box(Modifier.fillMaxWidth().heightIn(min = rem(Size.SM * 1.618f) + s(2)).padding(horizontal = s(2)).padding(bottom = s(1)), contentAlignment = Alignment.BottomStart) { Quiet(text, lines = 1) }
 
 @Composable
 fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {

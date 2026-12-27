@@ -284,6 +284,14 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
+        let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.thing("会話の一覧").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }]
+        for fold in folds {
+            touch("会話の一覧")
+            wait("list of chats") { thing("chats-shade").exists }
+            fold()
+            wait("list of chats folded") { !thing("chats-shade").exists && thing("message").exists }
+        }
+
         stop("bot").press(forDuration: 0.2, thenDragTo: stop("タスク"))
         wait("page of the tasks") { !thing("message").exists }
     }
@@ -306,6 +314,8 @@ final class FingerTest: XCTestCase {
             }
         }
         touch("page-nav:Ai")
+        wait("key of the settings") { thing("key").exists }
+        if !thing("key").isHittable { drag(CGVector(dx: 0.6, dy: 0.6), CGVector(dx: 0.6, dy: 0.4)) }
         touch("key")
         wait("keyboard in the settings") { keyboard.exists }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
@@ -405,6 +415,59 @@ final class FingerTest: XCTestCase {
         aboveKeyboard("message")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         XCTAssert(thing("to-bottom").exists, "place kept while the keyboard opens")
+
+        down()
+        wait("keyboard put away before the thread") { !keyboard.exists }
+        let said = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'said-bot'"))
+        var row: XCUIElement?
+        wait("an answer to hold") {
+            row = said.allElementsBoundByIndex.last { $0.isHittable }
+            return row != nil
+        }
+        row?.press(forDuration: 1.2)
+        touch("menu:スレッド")
+        wait("thread") { slidIn(thing("thread-close")) }
+        pullRight()
+        wait("thread closed by the finger") { !thing("thread-close").exists }
+    }
+
+    @MainActor
+    func testTheTerminalOfAPcFollowsTheFinger() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_TERMINAL"] = "1"
+        app.launch()
+        let screen = thing("pc-screen")
+        let words = { screen.value as? String ?? "" }
+        let sent = { (key: String) in words().components(separatedBy: "[\(key)]").count - 1 }
+        guard wait("terminal of the PC", 120, { screen.exists && words().hasSuffix("$") }) else { return }
+        let at = { (x: CGFloat, y: CGFloat) in screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        at(100, 200).tap()
+        guard wait("keyboard of the PC", 12, { keyboard.exists }) else { return }
+        app.typeText("q7xk2mvp w3")
+        wait("typed words") { words().hasSuffix("$ q7xk2mvp w3") }
+        at(55, 14).doubleTap()
+        guard wait("word picked by a double tap", 12, { thing("pick:copy").exists }) else { return }
+        at(92, 30).press(forDuration: 0.1, thenDragTo: at(180, 30), withVelocity: .slow, thenHoldForDuration: 0.2)
+        touch("pick:copy")
+        wait("copy closed") { !thing("pick:copy").exists }
+        thing("key:paste").tap()
+        wait("words copied up to the dragged handle") { words().hasSuffix("w3q7xk2mvp w3") }
+
+        thing("key:tab").tap()
+        wait("Tab by a tap") { sent("tab") == 1 }
+        thing("key:left").press(forDuration: 1.5)
+        wait("arrow repeated while held") { sent("left") > 3 }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        let held = sent("left")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        XCTAssertEqual(sent("left"), held, "arrow that stops with the finger")
+
+        app.typeText("\nseq 90\n")
+        wait("long answer") { words().contains("\n90\n") }
+        let from = at(screen.frame.width / 2, screen.frame.height * 0.2)
+        from.press(forDuration: 0.02, thenDragTo: at(screen.frame.width / 2, screen.frame.height * 0.7), withVelocity: .default, thenHoldForDuration: 0)
+        wait("past lines under the finger") { !words().contains("\n90\n") }
     }
 
     @MainActor

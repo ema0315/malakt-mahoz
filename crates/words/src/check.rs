@@ -4,7 +4,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{pairs, AREAS, CONTEXT, KEPT, LEFT};
+use super::{
+    english, is_plain_text, pairs,
+    shipped::{OPEN, TABLES},
+    AREAS, CONTEXT, KEPT, LEFT,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Said {
@@ -359,13 +363,19 @@ fn a_text_inside_a_blank_of_a_phone_is_read_too() {
 }
 
 #[test]
-fn what_ios_shows_for_the_app_has_an_english_text() {
+fn what_ios_shows_for_the_app_has_a_text_in_every_language() {
     let ios = root().join("crates/mobile/ios");
-    let told = |name: &str| fs::read_to_string(ios.join("en.lproj").join(name)).unwrap();
+    for folder in ["en.lproj", "ko.lproj", "zh-Hans.lproj", "zh-Hant.lproj"] {
+        texts_fit(&ios, folder);
+    }
+}
+
+fn texts_fit(ios: &Path, folder: &str) {
+    let told = |name: &str| fs::read_to_string(ios.join(folder).join(name)).unwrap();
     let keys = |text: &str| -> BTreeSet<String> {
         text.lines()
             .filter_map(|line| line.strip_prefix('"')?.split_once("\" = \""))
-            .filter(|(_, en)| en.ends_with("\";") && en.len() > 2)
+            .filter(|(_, told)| told.ends_with("\";") && told.len() > 2)
             .map(|(key, _)| key.to_owned())
             .collect()
     };
@@ -387,4 +397,41 @@ fn what_ios_shows_for_the_app_has_an_english_text() {
         })
         .collect();
     assert_eq!(shortcut, keys(&told("Localizable.strings")));
+}
+
+#[test]
+fn a_shipped_translation_fits_the_japanese_it_translates() {
+    for (code, _, areas) in TABLES {
+        let mut seen: HashMap<&str, &str> = HashMap::new();
+        for (area, table) in *areas {
+            for line in table.lines() {
+                assert_eq!(line.matches('\t').count(), 1, "{code}/{area}: {line}");
+            }
+            for (ja, told) in pairs(table) {
+                let at = format!("{code}/{area}: {ja}");
+                assert!(english().contains_key(ja), "{at}");
+                assert!(!told.trim().is_empty(), "{at}");
+                assert!(is_plain_text(told), "{at}");
+                let text = ja.split(CONTEXT).next().unwrap();
+                assert_eq!(blanks(text), blanks(told), "{at}");
+                if let Some(said) = seen.insert(ja, told) {
+                    assert_eq!(said, told, "{at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_open_language_translates_every_text() {
+    for code in OPEN {
+        let (_, _, areas) = TABLES.iter().find(|one| one.0 == *code).unwrap();
+        let told: BTreeSet<&str> = areas
+            .iter()
+            .flat_map(|(_, table)| pairs(table))
+            .map(|(ja, _)| ja)
+            .collect();
+        let missing: Vec<_> = english().keys().filter(|ja| !told.contains(*ja)).collect();
+        assert!(missing.is_empty(), "{code}: {missing:#?}");
+    }
 }

@@ -1,7 +1,10 @@
 package app.malakt.mobile
 
+import android.Manifest
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -29,6 +32,7 @@ class Main : ComponentActivity() {
             Words.load()
         }
         var offersAi = true
+        var usesLan: (Context) -> Boolean = { it.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED }
         @JvmStatic external fun stopHttp()
         @JvmStatic external fun holdHttp(on: Boolean)
         @JvmStatic external fun call(path: String, input: String): String

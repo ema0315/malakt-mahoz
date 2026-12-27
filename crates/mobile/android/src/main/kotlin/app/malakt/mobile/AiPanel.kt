@@ -171,15 +171,16 @@ private fun ServerSetting(m: Mobile, served: Served, tip: String) {
             }
         }
     }
-    LaunchedEffect(Unit) { if (own.endpoint.isEmpty()) search(own) }
+    val lan = rememberLan()
+    LaunchedEffect(Unit) { if (own.endpoint.isEmpty()) lan { search(own) } }
     val listed = m.listed(own)
     ServerPick(
         own.endpoint, tip, "server-url", found.rows("servers"), busy || listed?.busy == true,
-        if (own.endpoint.isEmpty()) found.text("fault") else listed?.fault.orEmpty(), { search(own) },
+        if (own.endpoint.isEmpty()) found.text("fault") else listed?.fault.orEmpty(), { lan { search(own) } },
     ) { place ->
         val next = if (place == own.endpoint) own else own.copy(endpoint = place, token = "")
         if (next != own) m.keep(served.row, next)
-        search(next)
+        lan { search(next) }
     }
 }
 

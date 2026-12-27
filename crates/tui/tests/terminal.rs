@@ -83,6 +83,17 @@ fn wait(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
     }
 }
 
+fn saved_when_the_model_is(terminal: &Terminal, store: &Store, bot: &str, model: &str) -> Value {
+    let saved = || -> Value {
+        let saved = store.setting("ai.bot.ai").unwrap().unwrap();
+        serde_json::from_str(&saved).unwrap()
+    };
+    wait(terminal, "変えたモデルが保存される", |_| {
+        saved()[bot]["model"] == model
+    });
+    saved()
+}
+
 fn press(terminal: &Terminal, keys: &[&str]) {
     for key in keys {
         terminal.write(key.as_bytes().to_vec());
@@ -151,6 +162,9 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     assert!(desk.run(&["add", "k3v8x1"]));
     let first = desk.open();
     wait(&first, "タスクが出る", |s| s.contains("k3v8x1"));
+    wait(&first, "起動時の確認が終わる", |_| {
+        malakt_tui::quiet(&desk.db())
+    });
 
     let choices = "分けたペインで中身を選べる";
     press_and_wait(&first, &[PREFIX, "v"], choices, |s| {
@@ -160,6 +174,7 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
     press_and_wait(&first, &[&last_but_one, "\r"], "シェルが開く", |s| {
         !s.contains("新しいターミナル")
     });
+    assert!(!malakt_tui::quiet(&desk.db()));
     let ran = |s: &str| s.matches("m9z4q").count() >= 2;
     press_and_wait(&first, &["echo m9z4q", "\r"], "シェルが答える", ran);
 
@@ -198,7 +213,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     press(&terminal, &["m9z4q", "\r"]);
 
     let (mut stream, _) = listener.accept().unwrap();
@@ -288,7 +303,9 @@ fn the_mouse_opens_rows_moves_borders_and_scrolls_lists() {
         shot.cells[20 * shot.cols + x].c == '│'
     };
     press(&terminal, &[PREFIX, "v"]);
-    wait(&terminal, "中身を選べる", |s| s.contains("検索"));
+    wait(&terminal, "中身を選べる", |s| {
+        s.contains("╭ 中身を選ぶ")
+    });
     let edge = place(&terminal, "╭ 中身を選ぶ").0;
     assert!(line(edge));
     mouse(&terminal, Action::Press, (edge, 20));
@@ -340,7 +357,7 @@ fn ctrl_q_closes_the_screen_and_keeps_what_was_open() {
     });
     let bots = Store::open(desk.db()).unwrap().ai_bots().unwrap();
     click(&again, place(&again, &bots[0].name));
-    wait(&again, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&again, "bot が開く", |s| s.contains("Enter 送信"));
     press(&again, &["m9", "\x11"]);
     closes(&again);
 }
@@ -352,13 +369,13 @@ fn the_prefix_key_is_the_one_pressed_in_the_settings() {
     wait(&terminal, "画面が出る", |s| s.contains("設定"));
     click(&terminal, place(&terminal, "設定"));
     wait(&terminal, "設定が開く", |s| {
-        s.contains("ターミナル版") && s.contains("共通")
+        s.contains("ターミナル版") && s.contains("アプリと共通")
     });
     click(&terminal, place(&terminal, "プレフィックスキー"));
-    wait(&terminal, "キーを待つ", |s| s.contains("キーを押す"));
+    wait(&terminal, "キーを待つ", |s| s.contains("新しいキー"));
     press(&terminal, &["\x11"]);
     wait(&terminal, "閉じるキーは選べない", |s| {
-        s.contains("別の働きがあります")
+        s.contains("別の操作に使われています")
     });
     press(&terminal, &["\x07"]);
     wait(&terminal, "すぐ変わる", |s| {
@@ -383,7 +400,7 @@ fn pasted_lines_stay_in_the_message_until_enter() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bots[0].name));
     click(&terminal, place(&terminal, &bots[0].name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     terminal.paste("m9z4q\nk3v8x1");
     wait(&terminal, "2 行とも入る", |s| {
         s.contains("m9z4q") && s.contains("k3v8x1")
@@ -467,10 +484,21 @@ fn the_screen_opens_with_the_app() {
     let mut on = locked_desk_with_the_app_open();
     let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
-        s.contains("ロック中") && s.contains("Ctrl+Q で閉じる")
+        s.contains("ロック中") && s.contains("Ctrl+C か Ctrl+Q で閉じる")
     });
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "アプリの解除で開く", task_shown);
+}
+
+#[test]
+fn ctrl_c_closes_the_lock_screen() {
+    let on = locked_desk_with_the_app_open();
+    let terminal = on.desk.open();
+    wait(&terminal, "ロック中で開く", |s| {
+        s.contains("ロック中")
+    });
+    press(&terminal, &["\x03"]);
+    closes(&terminal);
 }
 
 #[test]
@@ -523,22 +551,19 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     click(&terminal, place(&terminal, "設定"));
-    let shown = format!("k3v8x1 · {}", bot.name);
+    let heading = format!("{} の AI", bot.name);
     wait(&terminal, "bot のモデルが出る", |s| {
-        s.contains(&shown)
+        s.contains("k3v8x1") && s.contains(&heading)
     });
     click(&terminal, place(&terminal, "k3v8x1"));
-    let shown = format!("m9z4q · {}", bot.name);
     let erase = "\x7f".repeat(6);
     let keys = [erase.as_str(), "m9z4q", "\r"];
     press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
-        s.contains(&shown)
+        s.contains("m9z4q") && s.contains(&heading)
     });
-    let saved = store.setting("ai.bot.ai").unwrap().unwrap();
-    let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved[&bot.id]["model"], "m9z4q");
+    let saved = saved_when_the_model_is(&terminal, &store, &bot.id, "m9z4q");
     assert_eq!(saved["b5"], own["b5"]);
 }
 
@@ -600,18 +625,20 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains("w5t2n6"));
     click(&terminal, place(&terminal, &first.name));
-    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     click(&terminal, place(&terminal, "設定"));
     wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
     click(&terminal, place(&terminal, "k3v8x1"));
     press(&terminal, &["m9z4q", PREFIX, "v"]);
     click(&terminal, place(&terminal, "w5t2n6"));
     wait(&terminal, "別の bot が開く", |s| {
-        s.contains("メッセージ")
+        s.contains("Enter 送信")
     });
     click(&terminal, place(&terminal, "ターミナル版"));
     let last = "閉じると最後の bot に替わる";
-    press_and_wait(&terminal, &["\r"], last, |s| s.contains("h3vz8n · w5t2n6"));
+    press_and_wait(&terminal, &["\r"], last, |s| {
+        s.contains("h3vz8n") && s.contains("w5t2n6 の AI")
+    });
     let saved = store.setting("ai.bot.ai").unwrap().unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&first.id]["model"], "k3v8x1m9z4q");
@@ -696,7 +723,7 @@ fn the_face_of_an_empty_chat_is_drawn_one_row_down() {
         row.iter().any(|cell| cell.c != ' ' || cell.bg != 0x1b1a1d)
     };
     wait(&terminal, "顔が出る", |s| {
-        s.contains("メッセージ") && (2..8).any(drawn) && !drawn(1) && !drawn(8)
+        s.contains("Enter 送信") && (2..8).any(drawn) && !drawn(1) && !drawn(8)
     });
 }
 
@@ -887,7 +914,7 @@ fn each_bot_keeps_its_own_chat_when_switching_back_and_forth() {
     });
     click(&terminal, place(&terminal, &second.name));
     wait(&terminal, "別の bot が開く", |s| {
-        s.contains("メッセージ") && !s.contains("k3v8x1")
+        s.contains("Enter 送信") && !s.contains("k3v8x1")
     });
     click(&terminal, place(&terminal, &first.name));
     wait(&terminal, "最初の会話が戻る", |s| {
@@ -895,6 +922,748 @@ fn each_bot_keeps_its_own_chat_when_switching_back_and_forth() {
     });
     click(&terminal, place(&terminal, &second.name));
     wait(&terminal, "二つ目の会話が戻る", |s| {
-        s.contains("メッセージ") && !s.contains("k3v8x1")
+        s.contains("Enter 送信") && !s.contains("k3v8x1")
     });
+}
+
+#[test]
+fn a_comment_typed_in_the_detail_is_kept_by_its_task_and_esc_only_drops_the_typing() {
+    let desk = Desk::new();
+    for title in ["k3v8x1", "w5t2n6"] {
+        assert!(desk.run(&["add", title]));
+    }
+    let terminal = desk.open();
+    wait(&terminal, "二つのタスクが出る", |s| {
+        s.contains("k3v8x1") && s.contains("w5t2n6")
+    });
+    let mut titles = ["k3v8x1", "w5t2n6"];
+    titles.sort_by_key(|title| place(&terminal, title).1);
+    let [top, other] = titles;
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
+        s.contains("Esc キャンセル")
+    });
+    press(&terminal, &["y7b3t"]);
+    press_and_wait(&terminal, &["\x1b"], "書きかけが消える", |s| {
+        !s.contains("Esc キャンセル") && !s.contains("y7b3t") && s.contains("未着手")
+    });
+    let store = Store::open(desk.db()).unwrap();
+    let task = |title: &str| {
+        store
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .into_iter()
+            .find(|task| task.title == title)
+            .unwrap()
+    };
+    assert!(store.comments(&task(top).id).unwrap().is_empty());
+
+    press(&terminal, &["c", "h3vz8n"]);
+    press_and_wait(&terminal, &["\r"], "コメントが詳細に出る", |s| {
+        s.contains("h3vz8n") && !s.contains("Esc キャンセル")
+    });
+    let me = store
+        .people()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.is_self)
+        .unwrap();
+    let comments = store.comments(&task(top).id).unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "h3vz8n");
+    assert_eq!(comments[0].author_id.as_deref(), Some(me.id.as_str()));
+
+    press_and_wait(&terminal, &["\x1b"], "詳細が閉じる", |s| {
+        s.contains("Enter 詳細")
+    });
+    press_and_wait(
+        &terminal,
+        &["\x1b[B", "\r"],
+        "別のタスクが開く",
+        |s| s.contains("未着手") && s.contains(other) && !s.contains("h3vz8n"),
+    );
+    press_and_wait(&terminal, &["\x1b"], "詳細が閉じる", |s| {
+        s.contains("Enter 詳細")
+    });
+    press_and_wait(
+        &terminal,
+        &["\x1b[A", "\r"],
+        "また開くと書いたコメントが出る",
+        |s| s.contains("h3vz8n") && s.contains("未着手"),
+    );
+    assert_eq!(store.comments(&task(other).id).unwrap().len(), 0);
+}
+
+#[test]
+fn a_searched_task_completed_in_the_search_moves_to_the_completed_tab_and_back() {
+    let desk = Desk::new();
+    let titles = ["k3v8x1", "w5t2n6", "g6p1s4"];
+    for title in titles {
+        assert!(desk.run(&["add", title]));
+    }
+    let terminal = desk.open();
+    wait(&terminal, "三つのタスクが出る", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    press(&terminal, &["/", "w5t2"]);
+    press_and_wait(&terminal, &["\r"], "検索で一つに絞られる", |s| {
+        s.contains("検索: w5t2")
+            && s.contains("w5t2n6")
+            && !s.contains("k3v8x1")
+            && !s.contains("g6p1s4")
+    });
+    press_and_wait(
+        &terminal,
+        &[" "],
+        "絞った行が完了の行になる",
+        |s| s.contains("条件に合うタスクはありません。"),
+    );
+    let store = Store::open(desk.db()).unwrap();
+    assert_eq!(completed_titles(&desk.db()), ["w5t2n6"]);
+
+    press_and_wait(
+        &terminal,
+        &["/", "\x1b"],
+        "検索が消えて未完了の二つが出る",
+        |s| {
+            !s.contains("検索:")
+                && s.contains("k3v8x1")
+                && s.contains("g6p1s4")
+                && !s.contains("w5t2n6")
+        },
+    );
+    press_and_wait(
+        &terminal,
+        &["\t"],
+        "完了のタブに一つだけ出る",
+        |s| s.contains("w5t2n6") && !s.contains("k3v8x1") && !s.contains("g6p1s4"),
+    );
+    press_and_wait(
+        &terminal,
+        &[" "],
+        "完了を戻すと完了のタブから消える",
+        |s| s.contains("完了したタスクはありません。"),
+    );
+    assert!(completed_titles(&desk.db()).is_empty());
+    press_and_wait(
+        &terminal,
+        &["\t", "\t"],
+        "未完了のタブに三つ戻る",
+        |s| titles.iter().all(|title| s.contains(title)),
+    );
+    let open = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|task| task.status.is_open())
+        .count();
+    assert_eq!(open, 3);
+}
+
+fn sidebar_row(terminal: &Terminal, name: &str) -> (usize, usize) {
+    let shot = terminal.snapshot();
+    for y in 1..shot.cells.len() / shot.cols {
+        let cells: Vec<(usize, char)> = (0..26)
+            .filter(|&x| shot.cells[y * shot.cols + x].style & style::SPACER == 0)
+            .map(|x| (x, shot.cells[y * shot.cols + x].c))
+            .collect();
+        let row: String = cells.iter().map(|(_, c)| c).collect();
+        if let Some(at) = row.find(name) {
+            return (cells[row[..at].chars().count()].0, y);
+        }
+    }
+    panic!("{name}\n{}", screen(terminal))
+}
+
+fn sidebar_text(terminal: &Terminal, at: (usize, usize)) -> String {
+    let shot = terminal.snapshot();
+    (0..26)
+        .map(|x| shot.cells[at.1 * shot.cols + x].c)
+        .collect()
+}
+
+#[test]
+fn tasks_added_in_each_workspace_and_unfiled_land_there_and_the_command_agrees() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let parent = store.create_workspace(None, "k7n3p").unwrap();
+    let child = store.create_workspace(Some(&parent.id), "w5r8k").unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "ワークスペースが出る", |s| {
+        s.contains("k7n3p") && s.contains("w5r8k")
+    });
+
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    press_and_wait(
+        &terminal,
+        &["a", "g6p1s4", "\r"],
+        "親に追加したタスクが出る",
+        |s| s.contains("g6p1s4") && !s.contains("Enter 追加"),
+    );
+    click(&terminal, sidebar_row(&terminal, "w5r8k"));
+    press_and_wait(
+        &terminal,
+        &["a", "z4m9c", "\r"],
+        "子に追加したタスクが出る",
+        |s| s.contains("z4m9c") && !s.contains("Enter 追加"),
+    );
+    click(&terminal, sidebar_row(&terminal, "未所属"));
+    press_and_wait(
+        &terminal,
+        &["a", "y7b3t", "\r"],
+        "未所属に追加したタスクが出る",
+        |s| s.contains("y7b3t") && !s.contains("z4m9c") && !s.contains("Enter 追加"),
+    );
+    let tasks = store.tasks(Scope::All, &TaskFilter::default()).unwrap();
+    let scope_of = |title: &str| {
+        tasks
+            .iter()
+            .find(|task| task.title == title)
+            .unwrap()
+            .workspace_id
+            .clone()
+    };
+    assert_eq!(scope_of("g6p1s4"), Some(parent.id.clone()));
+    assert_eq!(scope_of("z4m9c"), Some(child.id.clone()));
+    assert_eq!(scope_of("y7b3t"), None);
+
+    assert!(desk.run(&["add", "m2v9x", "--workspace", "w5r8k"]));
+    assert!(desk.run(&["add", "q8w3e"]));
+    click(&terminal, sidebar_row(&terminal, "w5r8k"));
+    wait(
+        &terminal,
+        "コマンドで足した子のタスクが出る",
+        |s| s.contains("m2v9x") && s.contains("z4m9c") && !s.contains("y7b3t"),
+    );
+    assert!(sidebar_text(&terminal, sidebar_row(&terminal, "w5r8k")).contains('2'));
+    click(&terminal, sidebar_row(&terminal, "すべてのタスク"));
+    wait(&terminal, "すべてに出る", |s| {
+        s.contains("q8w3e") && s.contains("y7b3t") && s.contains("m2v9x")
+    });
+}
+
+#[test]
+fn a_bot_answer_then_a_tasks_pane_beside_it_completes_and_the_panes_swap_and_close() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let _app = app_opens(&desk.db());
+    let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", task_shown);
+
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
+    press(&terminal, &["m9z4q", "\r"]);
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let mut next = || asks.next().unwrap();
+    assert_eq!(next()["token"], "q7xk2mvp");
+    assert_eq!(next()["do"], "hello");
+    let say = next();
+    assert_eq!(say["text"], "m9z4q");
+    let chat = say["chat"].as_str().unwrap().to_owned();
+    let saved = json!({"id": chat, "bot": bot.id, "turns": [], "items": [
+        {"k": "user", "t": "m9z4q"}, {"k": "assistant", "t": "w5t2n6"}]});
+    store
+        .set_setting(&format!("ai.chat.{chat}"), Some(&saved.to_string()))
+        .unwrap();
+    let mut tell = |value: Value| door::say(&mut stream, &value).unwrap();
+    tell(json!({"id": say["id"], "ok": null}));
+    tell(
+        json!({"event": "chat", "chat": chat, "running": false, "steps": [],
+        "asks": null, "text": "w5t2n6"}),
+    );
+    wait(&terminal, "答えが出る", |s| s.contains("w5t2n6"));
+
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("未所属") && s.contains("新しいターミナル")
+    });
+    press_and_wait(&terminal, &["\r"], "右にタスクが出る", |s| {
+        s.contains("Space 完了") && task_shown(s) && s.contains("w5t2n6")
+    });
+    press_and_wait(&terminal, &[" "], "タスクが完了になる", |s| {
+        !task_shown(s)
+    });
+    assert_eq!(completed_titles(&desk.db()), ["k3v8x1"]);
+
+    press_and_wait(&terminal, &[PREFIX, "h"], "左の bot にいる", |s| {
+        s.contains("Enter 送信")
+    });
+    press_and_wait(
+        &terminal,
+        &[PREFIX, "L"],
+        "ペインが入れ替わる",
+        |s| {
+            let (tasks, _) = place(&terminal, "すべてのタスク");
+            let (bot_x, bot_y) = place(&terminal, &bot.name);
+            bot_y == 0 && bot_x > tasks && s.contains("w5t2n6")
+        },
+    );
+    press_and_wait(
+        &terminal,
+        &[PREFIX, "x"],
+        "閉じた会話が右下に移る",
+        |s| s.contains("a 追加") && place(&terminal, "w5t2n6").1 > 20,
+    );
+
+    press(&terminal, &["\x11"]);
+    closes(&terminal);
+    let again = desk.open();
+    wait(&again, "残ったタスクのペインが開く", |s| {
+        s.contains("すべてのタスク") && !task_shown(s)
+    });
+    press(&again, &["\x11"]);
+    closes(&again);
+}
+
+#[test]
+fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_bot() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let own = json!({&bot.id: {"provider": "claude", "model": "k3v8x1", "effort": "default"}});
+    store
+        .set_setting("ai.bot.ai", Some(&own.to_string()))
+        .unwrap();
+    chat_kept(&mut store, &bot.id, json!([{"k": "user", "t": "w5t2n6"}]));
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "前の会話が出る", |s| {
+        s.contains("w5t2n6") && s.contains("Enter 送信")
+    });
+
+    press_and_wait(
+        &terminal,
+        &["\x0e"],
+        "新しいチャットが始まる",
+        |s| !s.contains("w5t2n6") && s.contains("Enter 送信"),
+    );
+    click(&terminal, place(&terminal, "設定"));
+    let heading = format!("{} の AI", bot.name);
+    wait(&terminal, "設定が出る", |s| {
+        s.contains("k3v8x1") && s.contains(&heading)
+    });
+    click(&terminal, place(&terminal, "k3v8x1"));
+    let erase = "\x7f".repeat(6);
+    let keys = [erase.as_str(), "m9z4q", "\r"];
+    press_and_wait(&terminal, &keys, "変えたモデルが出る", |s| {
+        s.contains("m9z4q") && s.contains(&heading)
+    });
+    saved_when_the_model_is(&terminal, &store, &bot.id, "m9z4q");
+    click(&terminal, sidebar_row(&terminal, &bot.name));
+    wait(
+        &terminal,
+        "前の会話に戻り、新しいモデルが出る",
+        |s| s.contains("Enter 送信") && s.contains("m9z4q") && s.contains("w5t2n6"),
+    );
+}
+
+#[test]
+fn a_title_being_typed_is_hidden_when_the_app_locks() {
+    let mut on = locked_desk_with_the_app_open();
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let terminal = on.desk.open();
+    wait(&terminal, "一覧が出る", task_shown);
+    press_and_wait(&terminal, &["a", "w5t2n6"], "入力が始まる", |s| {
+        s.contains("Enter 追加") && s.contains("w5t2n6")
+    });
+    on.gate.lock(&mut on.store).unwrap();
+    wait(&terminal, "ロックで閉じる", |s| {
+        s.contains("ロック中") && !task_shown(s) && !s.contains("w5t2n6")
+    });
+}
+
+#[test]
+fn a_title_typed_before_a_lock_is_still_there_after_the_unlock_and_is_added_with_enter() {
+    let mut on = locked_desk_with_the_app_open();
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let terminal = on.desk.open();
+    wait(&terminal, "一覧が出る", task_shown);
+    press_and_wait(&terminal, &["a", "w5t2n6"], "入力が始まる", |s| {
+        s.contains("Enter 追加") && s.contains("w5t2n6")
+    });
+    press_and_wait(&terminal, &[PREFIX, "\x0c"], "ロックで閉じる", |s| {
+        s.contains("ロック中") && !task_shown(s) && !s.contains("w5t2n6")
+    });
+    let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
+    assert_eq!(turned, Some(false));
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    wait(&terminal, "解除で入力の途中が戻る", |s| {
+        task_shown(s) && s.contains("w5t2n6") && s.contains("Enter 追加")
+    });
+    press_and_wait(&terminal, &["\r"], "追加したタスクが出る", |s| {
+        s.contains("w5t2n6") && !s.contains("Enter 追加")
+    });
+    let titles = |on: &LockedDesk| -> Vec<String> {
+        Store::open(on.desk.db())
+            .unwrap()
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect()
+    };
+    let saved = titles(&on);
+    assert_eq!(saved.len(), 2);
+    assert!(saved.contains(&"k3v8x1".to_owned()));
+    assert!(saved.contains(&"w5t2n6".to_owned()));
+}
+
+#[test]
+fn a_task_added_from_the_shell_pane_shows_in_the_list_and_the_shell_output_stays_when_switching() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let terminal = desk.open();
+    wait(&terminal, "タスクが出る", task_shown);
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("新しいターミナル")
+    });
+    click(&terminal, place(&terminal, "新しいターミナル"));
+    wait(&terminal, "シェルが開く", |s| {
+        !s.contains("新しいターミナル")
+    });
+    let typed = format!("{MALAKT} add q1w2e3");
+    press_and_wait(
+        &terminal,
+        &[&typed, "\r"],
+        "シェルの追加が一覧に出る",
+        |s| s.matches("q1w2e3").count() >= 2 && s.contains("k3v8x1"),
+    );
+    let store = Store::open(desk.db()).unwrap();
+    let titles: Vec<String> = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|task| task.title)
+        .collect();
+    assert!(titles.contains(&"q1w2e3".to_owned()));
+    assert_eq!(titles.len(), 2);
+
+    press_and_wait(
+        &terminal,
+        &[PREFIX, "h"],
+        "タスクのペインにいる",
+        |s| s.contains("Space 完了"),
+    );
+    assert!(screen(&terminal).matches("q1w2e3").count() >= 2);
+    press_and_wait(&terminal, &[PREFIX, "l"], "シェルに戻る", |s| {
+        !s.contains("Space 完了")
+    });
+    assert!(screen(&terminal).matches("q1w2e3").count() >= 2);
+    press(&terminal, &["\x11"]);
+    closes(&terminal);
+}
+
+#[test]
+fn a_filter_and_a_commented_row_stay_when_another_pane_opens_beside_them() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    store.create_workspace(None, "k7n3p").unwrap();
+    drop(store);
+    for title in ["k3v8x1", "w5x2n6", "g6p1s4"] {
+        assert!(desk.run(&["add", title, "--workspace", "k7n3p"]));
+    }
+    assert!(desk.run(&["add", "h3vz8n"]));
+    let terminal = desk.open();
+    wait(&terminal, "未所属のタスクが出る", |s| {
+        s.contains("h3vz8n")
+    });
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    wait(
+        &terminal,
+        "ワークスペースのタスクが出る",
+        |s| s.contains("g6p1s4") && !s.contains("h3vz8n"),
+    );
+    press_and_wait(
+        &terminal,
+        &["/", "x", "\r"],
+        "検索で二つに絞られる",
+        |s| {
+            s.contains("検索: x")
+                && s.contains("k3v8x1")
+                && s.contains("w5x2n6")
+                && !s.contains("g6p1s4")
+        },
+    );
+    let mut titles = ["k3v8x1", "w5x2n6"];
+    titles.sort_by_key(|title| place(&terminal, title).1);
+    let lower = titles[1];
+    press_and_wait(&terminal, &["\x1b[B"], "二つ目の行を選ぶ", |s| {
+        s.contains("検索: x")
+    });
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
+        s.contains("Esc キャンセル")
+    });
+    press_and_wait(
+        &terminal,
+        &["m4x7v2", "\r"],
+        "コメントが詳細に出る",
+        |s| s.contains("m4x7v2") && !s.contains("Esc キャンセル"),
+    );
+    press_and_wait(&terminal, &["\x1b"], "詳細が閉じる", |s| {
+        s.contains("Enter 詳細")
+    });
+    press_and_wait(&terminal, &[PREFIX, "v"], "中身を選べる", |s| {
+        s.contains("新しいターミナル")
+    });
+    press_and_wait(&terminal, &["\r"], "右にタスクが出る", |s| {
+        task_shown(s)
+    });
+    press_and_wait(&terminal, &[PREFIX, "h"], "左に戻る", |s| {
+        s.contains("検索: x") && s.contains("k3v8x1") && s.contains("w5x2n6")
+    });
+    press_and_wait(&terminal, &["\r"], "選んだ行の詳細が開く", |s| {
+        s.contains("未着手") && s.contains("m4x7v2") && s.contains(lower)
+    });
+    let store = Store::open(desk.db()).unwrap();
+    let task = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == lower)
+        .unwrap();
+    let comments = store.comments(&task.id).unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "m4x7v2");
+}
+
+#[test]
+fn a_task_added_in_a_workspace_inside_a_workspace_counts_in_the_parent_and_completes_from_the_search(
+) {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let parent = store.create_workspace(None, "k7n3p").unwrap();
+    store.create_workspace(Some(&parent.id), "w5r8k").unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "ワークスペースが出る", |s| {
+        s.contains("k7n3p") && s.contains("w5r8k")
+    });
+
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    press_and_wait(
+        &terminal,
+        &["a", "g6p1s4", "\r"],
+        "親に追加したタスクが出る",
+        |s| s.contains("g6p1s4") && !s.contains("Enter 追加"),
+    );
+    assert!(!screen(&terminal).contains("w5r8k  1"));
+    click(&terminal, sidebar_row(&terminal, "w5r8k"));
+    press_and_wait(
+        &terminal,
+        &["a", "z4m9c", "\r"],
+        "子に追加したタスクが出る",
+        |s| s.contains("z4m9c") && !s.contains("Enter 追加"),
+    );
+    click(&terminal, sidebar_row(&terminal, "k7n3p"));
+    wait(&terminal, "親の一覧に子の数が出る", |s| {
+        s.contains("g6p1s4") && s.contains("w5r8k  1") && !s.contains("z4m9c")
+    });
+
+    click(&terminal, sidebar_row(&terminal, "w5r8k"));
+    press_and_wait(&terminal, &["/", "z4m9"], "検索の入力が出る", |s| {
+        s.contains("検索: z4m9")
+    });
+    press_and_wait(&terminal, &["\r"], "検索で一つに絞られる", |s| {
+        s.contains("検索: z4m9")
+            && s.contains("z4m9c")
+            && !s.contains("g6p1s4")
+            && !s.contains("Enter 検索")
+    });
+    press_and_wait(
+        &terminal,
+        &[" "],
+        "絞った行が完了の行になる",
+        |s| s.contains("条件に合うタスクはありません。"),
+    );
+    assert_eq!(completed_titles(&desk.db()), ["z4m9c"]);
+}
+
+#[test]
+fn a_comment_draft_in_the_detail_stays_on_its_task_when_the_list_changes_outside() {
+    let desk = Desk::new();
+    let titles = ["k3v8x1", "w5t2n6"];
+    let mut store = Store::open(desk.db()).unwrap();
+    for title in titles {
+        store.create_task(None, &TaskDraft::titled(title)).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "二つのタスクが出る", |s| {
+        titles.iter().all(|title| s.contains(title))
+    });
+    let mut sorted = titles;
+    sorted.sort_by_key(|title| place(&terminal, title).1);
+    let [top, lower] = sorted;
+    press_and_wait(&terminal, &["\x1b[B"], "二つ目の行を選ぶ", |s| {
+        s.contains(lower)
+    });
+    press_and_wait(&terminal, &["\r"], "詳細が開く", |s| {
+        s.contains("未着手")
+    });
+    press_and_wait(&terminal, &["c"], "コメントを書ける", |s| {
+        s.contains("Esc キャンセル")
+    });
+    press(&terminal, &["g6p1s4"]);
+
+    store
+        .create_task(None, &TaskDraft::titled("h3vz8n"))
+        .unwrap();
+    let id = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == top)
+        .unwrap()
+        .id;
+    store
+        .update_task(&id, &TaskDraft::titled("n9zt4q"))
+        .unwrap();
+    wait(
+        &terminal,
+        "外から足したタスクと書き換えた題が出る",
+        |s| s.contains("h3vz8n") && s.contains("n9zt4q"),
+    );
+
+    let shown = screen(&terminal);
+    assert!(shown.contains("Esc キャンセル"));
+    assert!(shown.contains("g6p1s4"));
+    assert!(shown.contains(lower) && shown.contains("未着手"));
+
+    press_and_wait(&terminal, &["\r"], "コメントが詳細に出る", |s| {
+        s.contains("g6p1s4") && !s.contains("Esc キャンセル")
+    });
+    let lower_id = store
+        .tasks(Scope::All, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|task| task.title == lower)
+        .unwrap()
+        .id;
+    let comments: Vec<String> = store
+        .comments(&lower_id)
+        .unwrap()
+        .into_iter()
+        .map(|comment| comment.body)
+        .collect();
+    assert_eq!(comments, ["g6p1s4"]);
+    assert!(store.comments(&id).unwrap().is_empty());
+}
+
+#[test]
+fn a_model_chosen_in_a_chat_is_kept_by_that_chat_and_by_new_chats() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let own = json!({&bot.id: {"provider": "claude", "model": "k3v8x1", "effort": "high"}});
+    store
+        .set_setting("ai.bot.ai", Some(&own.to_string()))
+        .unwrap();
+    chat_kept(&mut store, &bot.id, json!([{"k": "user", "t": "w5t2n6"}]));
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "モデルが出る", |s| {
+        s.contains("Claude · k3v8x1 (high)")
+    });
+    press_and_wait(&terminal, &["/"], "コマンドが出る", |s| {
+        s.contains("/model  モデルを変更")
+    });
+    let keys = ["model gpt-6.2-sol", "\r"];
+    press_and_wait(&terminal, &keys, "モデルが見つかる", |s| {
+        s.contains("ChatGPT · API")
+    });
+    press_and_wait(&terminal, &["\r"], "深さを選べる", |s| {
+        s.contains("考える深さ")
+    });
+    let shown = "変えたモデルが出る";
+    press_and_wait(&terminal, &["low", "\r"], shown, |s| {
+        s.contains("gpt-6.2-sol (low)") && s.contains("Enter 送信")
+    });
+    let read = |key: &str| -> Value {
+        serde_json::from_str(&store.setting(key).unwrap().unwrap()).unwrap()
+    };
+    let chosen = &read("ai.bot.ai")[&bot.id];
+    assert_eq!(
+        (&chosen["model"], &chosen["effort"]),
+        (&json!("gpt-6.2-sol"), &json!("low"))
+    );
+    let index = read("ai.chats");
+    let chat = index["chats"][0]["id"].as_str().unwrap();
+    let chat = read(&format!("ai.chat.{chat}"));
+    assert_eq!(&chat["ai"], chosen);
+    assert_eq!(chat["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_model_chosen_while_the_app_is_open_is_asked_of_the_app() {
+    let desk = Desk::new();
+    let store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let app = app_opens(&desk.db());
+    let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
+    press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let ask = asks.find(|ask| ask["do"] == "mind").unwrap();
+    assert_eq!(ask["bot"], json!(bot.id));
+    assert_eq!(
+        (&ask["service"], &ask["model"], &ask["effort"]),
+        (&json!("chatgpt"), &json!("gpt-6.2-sol"), &json!("high"))
+    );
+    assert!(store.setting("ai.bot.ai").unwrap().is_none());
+    door::say(&mut stream, &json!({"id": ask["id"], "error": "p2xw7d"})).unwrap();
+    wait(&terminal, "断られた理由が出る", |s| {
+        s.contains("p2xw7d")
+    });
+    drop(app);
+}
+
+#[test]
+fn a_model_chosen_while_a_chat_answers_here_is_also_asked_of_the_app_for_the_bot() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", service.local_addr().unwrap());
+    let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
+    let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8x1", "effort": "default"}});
+    for (key, value) in [("ai.custom", custom), ("ai.bot.ai", own)] {
+        store.set_setting(key, Some(&value.to_string())).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
+    press(&terminal, &["m9z4q", "\r"]);
+    let _answering = service.accept().unwrap();
+    let app = app_opens(&desk.db());
+    let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
+    press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
+    let (stream, _) = listener.accept().unwrap();
+    let mut asks = door::hear::<Value>(stream);
+    let ask = asks.find(|ask| ask["do"] == "mind").unwrap();
+    assert_eq!(
+        (&ask["chat"], &ask["bot"], &ask["model"], &ask["effort"]),
+        (
+            &json!(""),
+            &json!(bot.id),
+            &json!("gpt-6.2-sol"),
+            &json!("high")
+        )
+    );
+    wait(&terminal, "会話のモデルも変わる", |s| {
+        s.contains("gpt-6.2-sol (high)")
+    });
+    drop(app);
 }

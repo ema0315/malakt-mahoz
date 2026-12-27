@@ -40,6 +40,9 @@ class Link(private val m: Mobile, val pc: String) {
     var terminals by mutableStateOf<List<JSONObject>?>(null)
         private set
 
+    var strip by mutableStateOf<JSONObject?>(null)
+        private set
+
     val ready get() = state == "open"
 
     suspend fun follow(terminal: Long? = null, begin: suspend () -> Unit = {}, draw: (JSONObject) -> Unit = {}) = m.remote.using {
@@ -72,6 +75,7 @@ class Link(private val m: Mobile, val pc: String) {
                 shells = news.rows("shells")
                 shell = news.text("shell")
                 terminals = news.rows("terminals")
+                strip = news.optJSONObject("strip")
             }
             news.optJSONObject("screen")?.let(draw)
         }
@@ -342,12 +346,15 @@ private class Joining(private val m: Mobile) {
 @Composable
 private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
     val activity = LocalActivity.current
+    val lan = rememberLan()
+    var asking by remember { mutableStateOf(true) }
+    LaunchedEffect(m.lockEnabled) { if (m.lockEnabled) lan { asking = false } }
     join.close = close
     DisposableEffect(join) { onDispose {
         if (activity?.isChangingConfigurations != true) join.stop()
         join.deaf()
     } }
-    if (m.lockEnabled && !join.busy) LaunchedEffect(join) {
+    if (m.lockEnabled && !asking && !join.busy) LaunchedEffect(join) {
         try { join.listen() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { m.fail(failure.message ?: tr("PC からの登録を待てませんでした")) }
@@ -375,7 +382,8 @@ private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
             Btn(tr("はい"), fill = Fill.Primary, tag = "pc-yes") { join.answer(true) }
         }
     } else {
-        Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
+        if (asking) Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
+        else Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
         if (join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
             Txt(join.fault, Modifier.weight(1f).testTag("fault"), color = C.danger)
             Btn(tr("再試行"), "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }

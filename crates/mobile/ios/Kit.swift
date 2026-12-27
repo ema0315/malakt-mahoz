@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-var BAR: CGFloat { max(44, rem(1.5) + 10) }
+var BAR: CGFloat { max(TOUCH, grip(rem(1.5)) + 10) }
 var HEADER: CGFloat { BAR + 12 }
 
 enum Capped {
     static let buttons: CGFloat = 10
+    static var cells: CGFloat { (BAR - TOUCH) / 2 }
 
     static func words(_ height: CGFloat) -> CGFloat { height * 0.41 }
 }
@@ -27,6 +28,7 @@ struct Txt: View {
     let align: TextAlignment
     let leading: CGFloat?
     @Environment(\.leading) private var around
+    @Environment(\.snug) private var snug
     @Environment(\.ink) private var ink
     @Environment(\.look) private var look
     @Environment(\.halo) private var halo
@@ -48,14 +50,16 @@ struct Txt: View {
 
     var body: some View {
         let _ = look
-        let font = Look.face(rem(size), bold: bold, mono: mono)
-        let gap = max(lines == 1 ? -font.lineHeight / 2 : 0, rem(size) * (leading ?? around) - font.lineHeight)
+        let high = snug ? rem(size) : letters(size)
+        let most = Look.big && !snug ? nil : lines
+        let font = Look.face(high, bold: bold, mono: mono)
+        let gap = max(most == 1 ? -font.lineHeight / 2 : 0, high * (leading ?? around) - font.lineHeight)
         Text(verbatim: text)
             .font(Font(font as CTFont))
             .strikethrough(strike)
             .foregroundColor(color ?? ink ?? C.foreground)
             .lineSpacing(max(0, gap))
-            .lineLimit(lines)
+            .lineLimit(most)
             .truncationMode(.tail)
             .multilineTextAlignment(align)
             .fixedSize(horizontal: false, vertical: true)
@@ -159,31 +163,62 @@ extension View {
         })
     }
 
-    func spoken(_ tag: String, _ label: String, enabled: Bool, on: Bool?, run: @escaping () -> Void) -> some View {
-        modifier(Spoken(tag: tag, label: label, enabled: enabled, on: on, run: run))
+    func spoken(
+        _ tag: String, _ label: String, enabled: Bool, on: Bool?, state: Told? = nil, more: String = "", hold: (() -> Void)? = nil, run: @escaping () -> Void
+    ) -> some View {
+        modifier(Spoken(tag: tag, label: label, enabled: enabled, on: on, state: state, more: more, hold: hold, run: run))
     }
 
     func press(
         _ tag: String = "", label: String = "", enabled: Bool = true, base: Color = .clear, active: Color? = nil, corner: CGFloat = 0, on: Bool? = nil,
-        hold: ((CGRect) -> Void)? = nil, run: @escaping () -> Void
+        state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil, run: @escaping () -> Void
     ) -> some View {
-        modifier(Press(tag: tag, label: label, enabled: enabled, base: base, active: active ?? C.accent, corner: corner, on: on, hold: hold, run: { _ in run() }))
+        press(tag, label: label, enabled: enabled, base: base, active: active, corner: corner, on: on, state: state, more: more, hold: hold, at: { _ in run() })
     }
 
     func press(
         _ tag: String = "", label: String = "", enabled: Bool = true, base: Color = .clear, active: Color? = nil, corner: CGFloat = 0, on: Bool? = nil,
-        hold: ((CGRect) -> Void)? = nil, at: @escaping (CGRect) -> Void
+        state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil, at: @escaping (CGRect) -> Void
     ) -> some View {
-        modifier(Press(tag: tag, label: label, enabled: enabled, base: base, active: active ?? C.accent, corner: corner, on: on, hold: hold, run: at))
+        modifier(Press(
+            tag: tag, label: label, enabled: enabled, base: base, active: active ?? C.accent, corner: corner, on: on, state: state, more: more, hold: hold, run: at
+        ))
     }
 
-    func tap(_ tag: String = "", label: String = "", enabled: Bool = true, hold: ((CGRect) -> Void)? = nil, run: @escaping () -> Void) -> some View {
-        press(tag, label: label, enabled: enabled, active: .clear, hold: hold, run: run)
+    func key(_ tag: String, label: String, base: Color, active: Color, repeats: Bool, run: @escaping () -> Void) -> some View {
+        modifier(Press(
+            tag: tag, label: label, enabled: true, base: base, active: active, corner: Round.md, on: nil, state: nil, more: "", hold: nil,
+            strike: repeats ? .repeated : .once, run: { _ in run() }
+        ))
     }
 
-    func tap(_ tag: String = "", label: String = "", enabled: Bool = true, hold: ((CGRect) -> Void)? = nil, at: @escaping (CGRect) -> Void) -> some View {
-        press(tag, label: label, enabled: enabled, active: .clear, hold: hold, at: at)
+    func tap(
+        _ tag: String = "", label: String = "", enabled: Bool = true, state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil,
+        run: @escaping () -> Void
+    ) -> some View {
+        press(tag, label: label, enabled: enabled, active: .clear, state: state, more: more, hold: hold, run: run)
     }
+
+    func tap(
+        _ tag: String = "", label: String = "", enabled: Bool = true, state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil,
+        at: @escaping (CGRect) -> Void
+    ) -> some View {
+        press(tag, label: label, enabled: enabled, active: .clear, state: state, more: more, hold: hold, at: at)
+    }
+}
+
+enum Told: Equatable {
+    case flips(Bool)
+    case folds(Bool)
+
+    var words: String {
+        switch self {
+        case .flips(let on): return on ? tr("オン") : tr("オフ")
+        case .folds(let open): return open ? tr("開いている") : tr("閉じている")
+        }
+    }
+
+    var flips: Bool { if case .flips = self { return true } else { return false } }
 }
 
 struct Spoken: ViewModifier {
@@ -191,25 +226,38 @@ struct Spoken: ViewModifier {
     let label: String
     let enabled: Bool
     let on: Bool?
+    let state: Told?
+    let more: String
+    let hold: (() -> Void)?
     let run: () -> Void
 
     func body(content: Content) -> some View {
         if label.isEmpty {
-            traits(content.accessibilityElement(children: .combine))
+            told(content.accessibilityElement(children: .combine))
         } else {
-            traits(content.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label)))
+            told(content.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label)))
         }
+    }
+
+    @ViewBuilder private func told<V: View>(_ view: V) -> some View {
+        if let state { traits(view.accessibilityValue(Text(verbatim: state.words))) } else { traits(view) }
+    }
+
+    private var kinds: AccessibilityTraits {
+        if state?.flips == true { return [.isButton, .isToggle] }
+        return on == true ? [.isButton, .isSelected] : .isButton
     }
 
     private func traits<V: View>(_ view: V) -> some View {
         view.contentShape(.accessibility, Rectangle())
-            .accessibilityAddTraits(on == true ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(kinds)
             .accessibilityIdentifier(tag)
             .accessibilityAction {
                 guard enabled else { return }
                 InputKeeper.settle()
                 run()
             }
+            .accessibilityActions { if enabled, let hold, !more.isEmpty { Button(more, action: hold) } }
             .disabled(!enabled)
             .background { if !enabled { Touch(enabled: false) { _ in } } }
     }
@@ -253,17 +301,20 @@ struct Press: ViewModifier {
     let active: Color
     let corner: CGFloat
     let on: Bool?
+    let state: Told?
+    let more: String
     let hold: ((CGRect) -> Void)?
+    var strike = Strike.release
     let run: (CGRect) -> Void
     @State private var down = false
     @State private var anchor = Anchor()
 
     func body(content: Content) -> some View {
         content
-            .background(Touch(tag: tag, label: label, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
+            .background(Touch(tag: tag, label: label, enabled: enabled, on: on == true, strike: strike, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
             .modifier(Rounded(corner: corner))
-            .spoken(tag, label, enabled: enabled, on: on) { run(anchor.rect) }
+            .spoken(tag, label, enabled: enabled, on: on, state: state, more: more, hold: hold.map { hold in { hold(anchor.rect) } }) { run(anchor.rect) }
     }
 }
 
@@ -280,6 +331,8 @@ final class Anchor {
     @MainActor var rect: CGRect { view.map { $0.convert($0.bounds, to: nil) } ?? .zero }
 }
 
+enum Strike { case release, once, repeated }
+
 struct Touch: UIViewRepresentable {
     var tag = ""
     var label = ""
@@ -287,6 +340,7 @@ struct Touch: UIViewRepresentable {
     var on = false
     var spoken = false
     var tapOnly = false
+    var strike = Strike.release
     var anchor: Anchor? = nil
     var hold: ((CGRect) -> Void)? = nil
     var change: (Bool) -> Void = { _ in }
@@ -302,6 +356,7 @@ struct Touch: UIViewRepresentable {
         if spoken { view.accessibilityTraits.insert(.button) }
         view.enabled = enabled
         view.tapOnly = tapOnly
+        view.strike = strike
         view.hold = hold
         view.change = change
         view.run = run
@@ -332,6 +387,7 @@ struct Pin: UIViewRepresentable {
 class TouchView: UIView {
     var enabled = true
     var tapOnly = false
+    var strike = Strike.release
     var hold: ((CGRect) -> Void)?
     var change: (Bool) -> Void = { _ in }
     var run: (CGRect) -> Void = { _ in }
@@ -366,6 +422,8 @@ class TouchView: UIView {
         start = touches.first?.location(in: nil) ?? .zero
         change(true)
         lighten(touches.first?.location(in: self))
+        if strike != .release { fire() }
+        if strike == .repeated { return again() }
         guard hold != nil else { return }
         clock = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 450_000_000)
@@ -373,6 +431,21 @@ class TouchView: UIView {
             self.stop()
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             self.fireHold()
+        }
+    }
+
+    static let firstRepeat: UInt64 = 400_000_000
+    static let nextRepeat: UInt64 = 50_000_000
+
+    private func again() {
+        clock = Task { [weak self] in
+            var rest = Self.firstRepeat
+            while true {
+                try? await Task.sleep(nanoseconds: rest)
+                guard let self, !Task.isCancelled, self.down, self.window != nil else { return }
+                self.fire()
+                rest = Self.nextRepeat
+            }
         }
     }
 
@@ -386,6 +459,7 @@ class TouchView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard down else { return }
         stop()
+        guard strike == .release else { return }
         if let touch = touches.first, picked(touch.location(in: self)) { return }
         fire()
     }
@@ -431,6 +505,7 @@ enum Big {
         case .m, .l: return 2
         }
     }
+    var margin: CGFloat { max(0, (TOUCH - grip(rem(height))) / 2) }
     var side: CGFloat {
         switch self {
         case .xs: return 0.25
@@ -509,7 +584,6 @@ struct Btn: View {
     private let wide: Bool
     private let whole: Bool
     private let run: (CGRect) -> Void
-    private var reach = EdgeInsets()
     private var held: ((CGRect) -> Void)?
     @State private var down = false
     @State private var anchor = Anchor()
@@ -574,12 +648,6 @@ struct Btn: View {
 
     private var square: Bool { label.isEmpty && !more }
 
-    func reaching(_ room: EdgeInsets) -> Btn {
-        var made = self
-        made.reach = room
-        return made
-    }
-
     func holding(_ show: @escaping (CGRect) -> Void) -> Btn {
         var made = self
         made.held = show
@@ -591,31 +659,28 @@ struct Btn: View {
         let off = !enabled && !busy
         let coat = off ? Coat(resting: fill) : Coat(fill)
         let round = corner ?? Round.md
-        let high = rem(size.height)
+        let high = grip(rem(size.height))
         let framed = fill == .framed || fill == .dangerFramed
         let floats = !glazed && !off && fill != .ghost && !Look.solid
         inside(down ? coat.activeText : off ? coat.text : tint ?? coat.text)
             .padding(.horizontal, square ? 0 : rem(size.side) + (framed ? 1 : 0))
             .padding(.vertical, square ? 0 : whole ? s(1) : (size == .xs ? 1 : 2))
             .frame(minWidth: square ? high : nil, maxWidth: wide ? .infinity : nil, minHeight: high, alignment: start ? .leading : .center)
-            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
             .background(Pressed(down: down, base: floats ? .clear : on && fill == .ghost ? C.secondary : coat.fill, active: coat.active))
             .clipShape(RoundedRectangle(cornerRadius: round, style: .circular))
             .modifier(Afloat(on: floats, corner: round, tint: framed ? nil : coat.fill, line: fill == .framed ? nil : coat.line, frame: coat.line))
             .opacity(busy ? 0.8 : 1)
-            .background {
-                if reach != EdgeInsets() {
-                    Touch(enabled: enabled && !busy, hold: hint, change: { down = $0 }) { _ in run(anchor.rect) }
-                        .padding(EdgeInsets(top: -reach.top, leading: -reach.leading, bottom: -reach.bottom, trailing: -reach.trailing))
-                        .accessibilityHidden(true)
-                }
-            }
-            .spoken(tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil) { run(anchor.rect) }
+            .allowsHitTesting(false)
+            .frame(minWidth: TOUCH, maxWidth: wide ? .infinity : nil, minHeight: TOUCH)
+            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
+            .spoken(
+                tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil, more: tr("メニュー"), hold: held.map { held in { held(anchor.rect) } }
+            ) { run(anchor.rect) }
     }
 
     private func inside(_ color: Color) -> some View {
         HStack(spacing: rem(size.gap)) {
-            if busy { Spinner(rem(size.icon), color) } else if !icon.isEmpty { Icon(icon, size: rem(size.icon), tint: color) }
+            if busy { Spinner(grip(rem(size.icon)), color) } else if !icon.isEmpty { Icon(icon, size: grip(rem(size.icon)), tint: color) }
             if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: whole ? nil : 1, leading: 1.25) }
             if start && wide && more { Spacer(minLength: 0) }
             if more { Icon("chevron-down", size: rem(0.75), tint: C.mutedText) }
@@ -739,7 +804,7 @@ struct Avatar: View {
         let icon = face.text("icon")
         ZStack {
             Circle().fill(icon.isEmpty ? C.secondary : C.muted)
-            if icon.isEmpty { Txt(face.text("initial"), size: size / Look.rem * 0.5, bold: true, lines: 1, leading: 1.25) }
+            if icon.isEmpty { Txt(face.text("initial"), size: size / Look.rem * 0.5, bold: true, lines: 1, leading: 1.25).snug() }
             else { Icon(icon, size: size * 0.6, tint: C.mutedText) }
         }
         .frame(width: size, height: size)
@@ -869,10 +934,16 @@ struct PriorityLabel: View {
     }
 }
 
+func badgeHeight(small: Bool, snug: Bool) -> CGFloat {
+    let size: CGFloat = small ? 0.6875 : 0.75
+    return max(rem(small ? 1.125 : 1.25), (snug ? rem(size) : letters(size)) * 1.25)
+}
+
 struct Count: View {
     let value: Int
     let small: Bool
     @Environment(\.look) private var look
+    @Environment(\.snug) private var snug
 
     init(_ value: Int, small: Bool = false) {
         self.value = value
@@ -882,7 +953,7 @@ struct Count: View {
     var body: some View {
         let _ = look
         if value > 0 {
-            let high = rem(small ? 1.125 : 1.25)
+            let high = badgeHeight(small: small, snug: snug)
             Txt(value > 99 ? "99+" : String(value), size: small ? 0.6875 : 0.75, color: C.dangerText, bold: true, lines: 1, leading: 1.25)
                 .padding(.horizontal, rem(small ? 0.25 : 0.375))
                 .frame(minWidth: high, minHeight: high, maxHeight: high)
@@ -935,7 +1006,7 @@ struct Check: View {
     var body: some View {
         let box = rem(small ? 0.875 : 1)
         let area = max(box, 36)
-        Tick(on, box).frame(width: area, height: area).press(tag, label: tip, active: .clear, on: on, run: change).padding((box - area) / 2)
+        Tick(on, box).frame(width: area, height: area).press(tag, label: tip, active: .clear, on: on, state: .flips(on), run: change).padding((box - area) / 2)
     }
 }
 
@@ -988,7 +1059,7 @@ struct Toggle: View {
         .frame(width: 36, height: 28)
         .allowsHitTesting(false)
         .animation(quint(0.15), value: on)
-        .press(tag, label: tip, enabled: enabled, active: .clear, on: on) { change(!on) }
+        .press(tag, label: tip, enabled: enabled, active: .clear, on: on, state: .flips(on)) { change(!on) }
         .opacity(enabled ? 1 : 0.5)
     }
 }
@@ -1012,7 +1083,7 @@ struct OnOff: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Txt(on ? tr("オン") : tr("オフ"), color: on ? nil : C.mutedText, lines: 1)
+            Txt(on ? tr("オン") : tr("オフ"), color: on ? nil : C.mutedText, lines: 1).accessibilityHidden(true)
             Toggle(on, enabled: enabled, tip: tip, tag: tag, change: change)
         }
     }
@@ -1032,7 +1103,7 @@ struct RemoveX: View {
 
     var body: some View {
         let _ = look
-        Icon("x", size: rem(0.75), tint: C.mutedText).frame(width: s(6), height: s(6)).press(tag, label: tip, corner: 99, run: run)
+        Btn(icon: "x", fill: .ghost, size: .xs, tip: tip, tag: tag, corner: 99, tint: C.mutedText, run: run)
     }
 }
 
@@ -1044,7 +1115,7 @@ struct FieldLabel: View {
 
     var body: some View {
         let _ = look
-        Txt(text, size: Size.XS, color: C.mutedText, bold: true)
+        Txt(text, size: Size.XS, color: C.mutedText, bold: true).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1066,6 +1137,30 @@ struct Card<Content: View>: View {
 
 struct Push: View {
     var body: some View { Spacer(minLength: 0).layoutValue(key: Pushing.self, value: true) }
+}
+
+struct Ends<Lead: View, Tail: View>: View {
+    private let spacing: CGFloat
+    private let lead: Lead
+    private let tail: Tail
+    @Environment(\.look) private var look
+    @Environment(\.snug) private var snug
+
+    init(spacing: CGFloat = s(2), @ViewBuilder lead: () -> Lead, @ViewBuilder tail: () -> Tail) {
+        self.spacing = spacing
+        self.lead = lead()
+        self.tail = tail()
+    }
+
+    var body: some View {
+        let _ = look
+        if Look.big && !snug { VStack(alignment: .leading, spacing: 0) { lead; tail } } else {
+            HStack(spacing: spacing) {
+                lead
+                tail.layoutPriority(1)
+            }
+        }
+    }
 }
 
 struct Pushing: LayoutValueKey { static let defaultValue = false }
@@ -1201,11 +1296,15 @@ struct Resting: ViewModifier {
 }
 
 struct Side<Content: View>: View {
+    private let from: UnitPoint?
     private let content: Content
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    init(from: UnitPoint? = nil, @ViewBuilder content: () -> Content) {
+        self.from = from
+        self.content = content()
+    }
 
     var body: some View {
-        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()) }
+        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()).defaultScrollAnchor(from) }
     }
 }
 
@@ -1287,7 +1386,7 @@ struct NavLink: View {
 }
 
 func measure(_ text: String, _ size: CGFloat, bold: Bool = false, mono: Bool = false) -> CGFloat {
-    let font = Look.face(rem(size), bold: bold, mono: mono)
+    let font = Look.face(letters(size), bold: bold, mono: mono)
     return ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
 }
 

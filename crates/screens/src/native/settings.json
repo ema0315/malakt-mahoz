@@ -20,6 +20,7 @@
     ]},
     {"id": "Display", "name": "表示", "icon": "rows-3", "rows": [
       {"id": "TextZoom", "name": "文字の大きさ", "look": "zoom", "words": "文字 大きさ 拡大 縮小 ズーム"},
+      {"id": "ButtonSize", "name": "ボタンの大きさ", "look": "buttons", "words": "ボタン アイコン 大きさ 拡大 縮小"},
       {"id": "Density", "name": "密度", "look": "chips", "note": "一覧の行の間隔"},
       {"id": "Feel", "name": "ホバー", "look": "chips", "note": "乗せたとき・押したときの見え方"},
       {"id": "Cards", "name": "カードで表示", "look": "switch", "words": "カード", "note": "タスクの一覧"},

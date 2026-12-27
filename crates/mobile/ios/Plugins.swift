@@ -74,7 +74,7 @@ struct Plugins: View {
                 Quiet(row.text("version"), size: Size.SM, lines: 1).fixedSize()
                 if !row.text("changed").isEmpty {
                     Txt(tr("変更あり"), size: Size.SM, color: C.danger, lines: 1).fixedSize()
-                        .tap("plugin-changed:\(row.selfID)", hold: { m.layers.tip(row.text("changed"), $0) }, at: { m.layers.tip(row.text("changed"), $0) })
+                        .tap("plugin-changed:\(row.selfID)", more: "", hold: { m.layers.tip(row.text("changed"), $0) }, at: { m.layers.tip(row.text("changed"), $0) })
                 }
             }
             .wide()
@@ -537,7 +537,7 @@ struct Tucked<Head: View, Tail: View>: View {
     @ViewBuilder let tail: () -> Tail
 
     var body: some View {
-        Shared(gap: s(2), least: u(96)) {
+        Shared(gap: s(2), least: roomy(u(96))) {
             HStack(spacing: s(2)) { head() }
             HStack(spacing: s(2)) { tail() }
         }

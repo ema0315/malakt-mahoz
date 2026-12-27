@@ -38,6 +38,100 @@ pub(crate) struct Strip {
     color: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct Held {
+    id: String,
+    #[serde(default)]
+    tab: u64,
+    #[serde(default)]
+    led: bool,
+    #[serde(default)]
+    spare: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct OfPc {
+    #[serde(default)]
+    tabs: Vec<Value>,
+    #[serde(default)]
+    behind: Vec<Value>,
+    #[serde(default)]
+    groups: Vec<TabGroup<u64>>,
+    active: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Follow {
+    follow: OfPc,
+    panes: Vec<Held>,
+    active: String,
+    told: Option<u64>,
+    busy: bool,
+}
+
+impl Follow {
+    pub fn run(self) -> Value {
+        let Self {
+            follow: pc,
+            panes,
+            active,
+            told,
+            busy,
+        } = self;
+        let name = |tab: u64| {
+            let held = panes.iter().find(|pane| pane.tab == tab);
+            held.map_or_else(|| format!("tab:{tab}"), |pane| pane.id.clone())
+        };
+        let tabs: Vec<u64> = pc
+            .tabs
+            .iter()
+            .filter_map(|row| row["tab"].as_u64())
+            .collect();
+        let mut shown: Vec<Value> = pc
+            .tabs
+            .iter()
+            .zip(&tabs)
+            .map(|(row, tab)| json!({"id": name(*tab), "row": row}))
+            .collect();
+        let own = panes.iter().filter(|pane| {
+            !tabs.contains(&pane.tab) && !pane.led && (!pane.spare || tabs.is_empty())
+        });
+        shown.extend(own.map(|pane| json!({ "id": pane.id })));
+        let has = |id: &str| shown.iter().any(|pane| pane["id"] == id);
+        let moved = pc.active != told && !busy;
+        let theirs = pc.active.filter(|tab| tabs.contains(tab)).map(name);
+        let beside = || {
+            let at = panes.iter().position(|pane| pane.id == active)?;
+            let (before, after) = panes.split_at(at);
+            let near = after.iter().chain(before.iter().rev());
+            near.map(|pane| &pane.id).find(|id| has(id)).cloned()
+        };
+        let active = match theirs {
+            Some(theirs) if moved || !has(&active) => theirs,
+            _ if has(&active) => active.clone(),
+            _ => beside()
+                .or_else(|| shown.first()?["id"].as_str().map(str::to_owned))
+                .unwrap_or_default(),
+        };
+        let groups: Vec<TabGroup<String>> = pc
+            .groups
+            .into_iter()
+            .map(|group| TabGroup {
+                id: group.id,
+                name: group.name,
+                color: group.color,
+                collapsed: group.collapsed,
+                tabs: group.tabs.into_iter().map(name).collect(),
+            })
+            .collect();
+        json!({
+            "panes": shown, "active": active, "told": pc.active,
+            "groups": self::shown(&groups), "behind": pc.behind,
+        })
+    }
+}
+
 fn line() -> Value {
     json!({"kind":"line"})
 }
@@ -205,6 +299,68 @@ mod tests {
     fn names(menu: &Value) -> Vec<&str> {
         let items = menu["items"].as_array().unwrap();
         items.iter().filter_map(|i| i["name"].as_str()).collect()
+    }
+
+    fn follow(panes: Value, active: &str, told: Value, busy: bool) -> Value {
+        let input = json!({
+            "follow": {
+                "tabs": [
+                    {"tab": 11, "kind": "terminal", "name": "q7"},
+                    {"tab": 12, "kind": "browser", "name": "w3", "url": "https://k9.example/"},
+                ],
+                "behind": [],
+                "groups": [{"id": 4, "name": "m4x", "color": "red", "collapsed": false, "tabs": [12]}],
+                "active": 12,
+            },
+            "panes": panes, "active": active, "told": told, "busy": busy,
+        });
+        serde_json::from_str(&crate::request("", &input.to_string())).unwrap()
+    }
+
+    fn ids(said: &Value) -> Vec<&str> {
+        let panes = said["panes"].as_array().unwrap().iter();
+        panes.filter_map(|pane| pane["id"].as_str()).collect()
+    }
+
+    #[test]
+    fn the_tabs_of_the_pc_take_the_place_of_the_unused_console() {
+        let said = follow(json!([{"id": "a", "spare": true}]), "a", Value::Null, false);
+        assert_eq!(ids(&said), ["tab:11", "tab:12"]);
+        assert_eq!(said["active"], "tab:12");
+        assert_eq!(said["told"], 12);
+        assert_eq!(said["groups"][0]["tabs"], json!(["tab:12"]));
+        assert_eq!(said["groups"][0]["tint"], json!(palette::tint("red")));
+    }
+
+    #[test]
+    fn a_tab_opened_on_the_phone_keeps_its_pane_and_tabs_of_the_phone_come_last() {
+        let panes =
+            json!([{"id": "a"}, {"id": "b", "tab": 11}, {"id": "c", "tab": 13, "led": true}]);
+        let said = follow(panes, "a", json!(12), false);
+        assert_eq!(ids(&said), ["b", "tab:12", "a"]);
+        assert_eq!(said["active"], "a");
+    }
+
+    #[test]
+    fn the_tab_shown_on_the_pc_is_followed_only_when_it_changes() {
+        let panes = json!([
+            {"id": "a", "tab": 11, "led": true}, {"id": "b", "tab": 12, "led": true}
+        ]);
+        let stays = follow(panes.clone(), "a", json!(12), false);
+        assert_eq!(stays["active"], "a");
+        let moves = follow(panes.clone(), "a", json!(11), false);
+        assert_eq!(moves["active"], "b");
+        let choosing = follow(panes, "a", json!(11), true);
+        assert_eq!(choosing["active"], "a");
+    }
+
+    #[test]
+    fn a_tab_closed_on_the_pc_gives_way_to_the_one_shown_there() {
+        let panes =
+            json!([{"id": "a", "tab": 13, "led": true}, {"id": "b", "tab": 11, "led": true}]);
+        let said = follow(panes, "a", json!(12), true);
+        assert_eq!(ids(&said), ["b", "tab:12"]);
+        assert_eq!(said["active"], "tab:12");
     }
 
     #[test]

@@ -1,16 +1,16 @@
 package app.malakt.mobile
 
+import android.animation.ValueAnimator
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.fonts.Font as DeviceFont
 import android.graphics.fonts.FontFamily as DeviceFamily
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.AndroidFont
@@ -61,6 +62,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
@@ -72,13 +74,15 @@ fun hex(text: String): Color {
     return Color((alpha shl 24) or value)
 }
 
-class Palette(private val tokens: JSONObject, val dark: Boolean) {
+class Palette(private val tokens: JSONObject, val dark: Boolean, contrast: Float = 0f) {
+    private val strength = contrast.coerceIn(0f, 1f)
     private fun of(key: String) = if (tokens.has(key)) hex(tokens.getString(key)) else Color.Magenta
+    private fun strong(key: String, part: Float) = if (strength == 0f) of(key) else lerp(of(key), of("foreground"), part * strength)
 
     val background = of("background")
     val foreground = of("foreground")
-    val border = of("border")
-    val input = of("input.border")
+    val border = strong("border", .45f)
+    val input = strong("input.border", .45f)
     val ring = of("ring")
     val selection = of("selection.background")
     val primary = of("primary.background")
@@ -89,7 +93,7 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
     val secondaryHover = of("secondary.hover.background")
     val pressed = of("button.active.background")
     val muted = of("muted.background")
-    val mutedText = of("muted.foreground")
+    val mutedText = strong("muted.foreground", .5f)
     val accent = of("accent.background")
     val accentText = of("accent.foreground")
     val danger = of("danger.background")
@@ -106,15 +110,16 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
     val popover = of("popover.background")
     val popoverText = of("popover.foreground")
     val sidebar = of("sidebar.background")
-    val sidebarBorder = of("sidebar.border")
+    val sidebarBorder = strong("sidebar.border", .45f)
     val sidebarAccent = of("sidebar.accent.background")
     val listHover = of("list.hover.background")
     val listActive = of("list.active.background")
-    val rowBorder = of("table.row.border")
-    val switch = of("switch.background")
+    val rowBorder = strong("table.row.border", .45f)
+    val switch = strong("switch.background", .45f)
     val thumb = of("scrollbar.thumb.background")
     val overlay = of("overlay")
     val field = if (dark) input.copy(alpha = input.alpha * .3f) else background
+    val faint = mutedText.copy(alpha = mutedText.alpha * (.5f + .3f * strength))
     val high = hex("#b04e1c")
     val medium = hex("#80660d")
 
@@ -134,6 +139,7 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
 fun tint(text: String, fallback: Color) = if (text.isEmpty()) fallback else hex(text)
 
 object Look {
+    const val ROOM = 1.3f
     private val marks = setOf("appIcon", "appTint", "homeIcon")
     var data by mutableStateOf(JSONObject())
         private set
@@ -143,9 +149,12 @@ object Look {
     var system by mutableFloatStateOf(1f)
     var path = ""
     var still = false
+        get() = field || calm
+    private var calm by mutableStateOf(false)
+    private var contrast by mutableFloatStateOf(0f)
     fun span(time: Int) = if (still) 0 else time
-    private var light by mutableStateOf<Palette?>(null)
-    private var night by mutableStateOf<Palette?>(null)
+    private val light by derivedStateOf { data.optJSONObject("light")?.let { Palette(it, false, contrast) } }
+    private val night by derivedStateOf { data.optJSONObject("dark")?.let { Palette(it, true, contrast) } }
     var stock by mutableStateOf<FontFamily>(FontFamily.Default)
         private set
     var stockMono by mutableStateOf<FontFamily>(FontFamily.Monospace)
@@ -153,8 +162,11 @@ object Look {
 
     val ready get() = light != null
     val colors: Palette get() = checkNotNull(if (dark) night else light)
-    val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * system
-    val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: stock }
+    val big get() = system > ROOM
+    val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * minOf(system, ROOM)
+    fun letters(size: Float) = size * rem * maxOf(1f, system / ROOM).pow(minOf(1f, Size.SM / size))
+    var grip by mutableFloatStateOf(Buttons.STANDARD / 100f)
+    val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: if (Words.script == null) stock else FontFamily.Default }
     val mono by derivedStateOf { Fonts.family(data.strings("monos")) ?: stockMono }
     val floating get() = data.optBoolean("floating")
     val cards get() = data.optBoolean("cards")
@@ -171,9 +183,21 @@ object Look {
         if (nextMark.toString() != mark.toString()) mark = nextMark
         val nextData = JSONObject(next, rest.toTypedArray())
         if (nextData.toString() == data.toString()) return
-        light = Palette(next.getJSONObject("light"), false)
-        night = Palette(next.getJSONObject("dark"), true)
         data = nextData
+    }
+
+    fun follow(context: Context): () -> Unit {
+        val modes = context.getSystemService(UiModeManager::class.java)
+        val speed = ValueAnimator.DurationScaleChangeListener { calm = it == 0f }
+        val contrasts = UiModeManager.ContrastChangeListener { contrast = it }
+        calm = ValueAnimator.getDurationScale() == 0f
+        contrast = modes.contrast
+        ValueAnimator.registerDurationScaleChangeListener(speed)
+        modes.addContrastChangeListener(context.mainExecutor, contrasts)
+        return {
+            ValueAnimator.unregisterDurationScaleChangeListener(speed)
+            modes.removeContrastChangeListener(contrasts)
+        }
     }
 
     fun load(assets: AssetManager) {
@@ -213,16 +237,15 @@ object Fonts {
     fun family(names: List<String>): FontFamily? {
         val found = names.filter(::has)
         val first = found.firstOrNull() ?: return null
-        if (first in carried && (found.size == 1 || Build.VERSION.SDK_INT < 29)) return if (first == SEED_NAME) Look.stock else Look.stockMono
+        if (first in carried && found.size == 1) return if (first == SEED_NAME) Look.stock else Look.stockMono
         return families.getOrPut(found) {
-            val face = (if (Build.VERSION.SDK_INT >= 29) runCatching { joined(found) }.getOrNull() else null) ?: checkNotNull(face(first))
+            val face = runCatching { joined(found) }.getOrNull() ?: checkNotNull(face(first))
             FontFamily(Ready(face, FontWeight.Normal), Ready(heavy(face), FontWeight.Bold))
         }
     }
 
-    private fun heavy(face: Typeface) = if (Build.VERSION.SDK_INT >= 28) Typeface.create(face, 700, false) else Typeface.create(face, Typeface.BOLD)
+    private fun heavy(face: Typeface) = Typeface.create(face, 700, false)
 
-    @RequiresApi(29)
     private fun joined(names: List<String>): Typeface {
         val parts = names.map { name ->
             val fonts = carried[name]?.map { DeviceFont.Builder(assets, it).build() } ?: listOf(DeviceFont.Builder(files.getValue(name)).build())
@@ -241,8 +264,34 @@ private object Loader : AndroidFont.TypefaceLoader {
     override suspend fun awaitLoad(context: Context, font: AndroidFont) = (font as Ready).face
 }
 
+object Buttons {
+    const val STANDARD = 120
+    private const val KEY = "buttons"
+    private val sizes = listOf(100, STANDARD, 140, 160)
+    var chosen by mutableIntStateOf(STANDARD)
+        private set
+    val choices get() = sizes.zip(listOf(tr("小", "button-size"), tr("標準"), tr("大", "button-size"), tr("特大", "button-size"))) { size, name -> json("id" to "$size", "name" to name) }
+
+    private fun kept(context: Context) = context.getSharedPreferences("profiles", 0)
+
+    fun load(context: Context) {
+        chosen = kept(context).getInt(KEY, STANDARD).takeIf { it in sizes } ?: STANDARD
+        Look.grip = chosen / 100f
+    }
+
+    fun choose(context: Context, size: Int) {
+        kept(context).edit().apply { if (size == STANDARD) remove(KEY) else putInt(KEY, size) }.apply()
+        load(context)
+    }
+}
+
+val TOUCH = 48.dp
+fun grip(value: Dp): Dp = value * Look.grip
+fun reach(value: Dp): Dp = maxOf(TOUCH, grip(value))
+
 val C: Palette get() = Look.colors
 fun rem(value: Number): Dp = (value.toFloat() * Look.rem).dp
+fun letters(size: Number): Dp = Look.letters(size.toFloat()).dp
 fun s(steps: Number): Dp = rem(steps.toFloat() / 4f)
 fun u(value: Number): Dp = (value.toFloat() * 1.25f).dp
 
@@ -259,12 +308,19 @@ object Round {
     val lg: Dp get() = if (Look.floating) 14.dp else rem(.5f)
 }
 
+val LocalSnug = compositionLocalOf { false }
 val LocalInk = compositionLocalOf { Color.Unspecified }
 val LocalHalo = compositionLocalOf<Shadow?> { null }
 
 @Composable
 fun halo(color: Color, width: Double, blur: Double): Shadow =
     Shadow(color, Offset.Zero, with(LocalDensity.current) { (width * 2 + blur).toFloat().dp.toPx() }.coerceAtLeast(.1f))
+
+@Composable
+fun Snug(content: @Composable () -> Unit) = CompositionLocalProvider(LocalSnug provides true, content = content)
+
+@Composable
+fun grows(): Boolean = Look.big && !LocalSnug.current
 
 @Composable
 fun Ink(color: Color, content: @Composable () -> Unit) =

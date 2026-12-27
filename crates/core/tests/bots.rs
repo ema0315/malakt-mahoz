@@ -1065,3 +1065,73 @@ fn plugin_background_keeps_effects_and_is_not_an_image_file() {
     );
     assert!(Scene::parse("plugin:q7xk2mvp/../k3vn8rtc").is_err());
 }
+
+#[test]
+fn deleting_a_bot_keeps_the_memories_and_routines_of_the_others_and_undo_brings_its_own_back() {
+    use malakt_core::repeat::Rule;
+
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.main_ai_bot().unwrap();
+    let a = store.create_ai_bot("q7xk2mvp", "").unwrap();
+    let b = store.create_ai_bot("b3lw9ztd", "").unwrap();
+    store.remember_ai_bot(&a.id, "名前はまだ無い").unwrap();
+    store
+        .remember_ai_bot(&a.id, "どこで生れたかとんと見当がつかぬ")
+        .unwrap();
+    let b = store
+        .remember_ai_bot(&b.id, "薄暗いじめじめした所")
+        .unwrap();
+    let rule = Rule::weekly("2026-11-30");
+    let now = "2026-11-27 12:00";
+    let routine_first = store
+        .create_routine(None, Some(&first.id), "r5nc8hay", Some(&rule), now)
+        .unwrap();
+    let routine_a = store
+        .create_routine(None, Some(&a.id), "m8fd2kqo", Some(&rule), now)
+        .unwrap();
+    let routine_b = store
+        .create_routine(None, Some(&b.id), "k4xw7vzt", Some(&rule), now)
+        .unwrap();
+    let names = |store: &Store| -> Vec<String> {
+        store
+            .all_routines()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+    };
+    assert_eq!(names(&store), ["r5nc8hay", "m8fd2kqo", "k4xw7vzt"]);
+
+    let b = store.set_main_ai_bot(&b.id).unwrap();
+    assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
+    let a_before = store.ai_bot(&a.id).unwrap();
+
+    store.undo_mark().unwrap();
+    store.delete_ai_bot(&a.id).unwrap();
+    store.undo_mark().unwrap();
+    assert_eq!(store.ai_bots().unwrap(), vec![first.clone(), b.clone()]);
+    assert_eq!(
+        store.ai_bot(&b.id).unwrap().memories().collect::<Vec<_>>(),
+        ["薄暗いじめじめした所"]
+    );
+    assert_eq!(names(&store), ["r5nc8hay", "k4xw7vzt"]);
+    assert!(store.routine(&routine_a.id).is_err());
+    assert_eq!(store.routine(&routine_b.id).unwrap().bot_id, b.id);
+    assert_eq!(store.routine(&routine_first.id).unwrap().bot_id, first.id);
+    assert_eq!(store.ai_bot_or_main(Some(&a.id)).unwrap(), b);
+    assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
+
+    assert!(store.undo().unwrap());
+    assert_eq!(
+        store.ai_bots().unwrap(),
+        vec![first.clone(), a_before.clone(), b.clone()]
+    );
+    assert_eq!(store.ai_bot(&a.id).unwrap(), a_before);
+    assert_eq!(
+        store.ai_bot(&a.id).unwrap().memories().collect::<Vec<_>>(),
+        ["名前はまだ無い", "どこで生れたかとんと見当がつかぬ"]
+    );
+    assert_eq!(names(&store), ["r5nc8hay", "m8fd2kqo", "k4xw7vzt"]);
+    assert_eq!(store.routine(&routine_a.id).unwrap().bot_id, a.id);
+    assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
+}

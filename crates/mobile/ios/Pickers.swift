@@ -312,8 +312,8 @@ private struct Turn: View {
 
     var body: some View {
         let _ = look
-        Icon(icon, size: rem(0.875), tint: C.foreground)
-            .frame(width: s(6), height: s(6))
+        Icon(icon, size: grip(rem(0.875)), tint: C.foreground)
+            .frame(width: TOUCH, height: TOUCH)
             .press(tip, label: tip, base: C.raised, active: C.pressed, corner: Round.md, run: run)
             .overlay(Frame(color: C.input, corner: Round.md))
     }
@@ -348,7 +348,7 @@ private struct DayCell: View {
         let ink = tone == "danger" ? sunday : tone == "info" ? saturday : C.foreground
         Txt(day.text("day"), color: on ? C.primaryText : ink, bold: on || other, lines: 1)
             .frame(maxWidth: .infinity)
-            .frame(height: s(8))
+            .frame(minHeight: s(8))
             .overlay(alignment: .topTrailing) {
                 if !day.text("holiday").isEmpty {
                     Circle().fill(on ? C.primaryText : sunday).frame(width: s(1.5), height: s(1.5))
@@ -361,7 +361,7 @@ private struct DayCell: View {
                         .padding(.horizontal, s(2)).padding(.bottom, s(1)).allowsHitTesting(false)
                 }
             }
-            .press("day:\(String(day.text("value").prefix(10)))", base: on ? C.primaryFill : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
+            .press("day:\(String(day.text("value").prefix(10)))", label: String(day.text("value").prefix(10)), base: on ? C.primaryFill : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
             .overlay { if day.flag("today") { Frame(color: on ? C.primaryText.opacity(0.8) : C.foreground.opacity(0.6), corner: Round.md, width: 2) } }
             .opacity(day.flag("out") && !on ? 0.45 : 1)
             .padding(1)
@@ -1090,10 +1090,7 @@ private struct History: View {
     private func change(_ row: Record) -> some View {
         let fields = row.rows("fields")
         return VStack(alignment: .leading, spacing: s(1.5)) {
-            HStack(spacing: s(3)) {
-                Txt(row.text("name"), bold: true, lines: 1).wide()
-                Quiet(row.text("time"), size: Size.SM, lines: 1).layoutPriority(1)
-            }
+            Ends(spacing: s(3)) { Txt(row.text("name"), bold: true, lines: 1).wide() } tail: { Quiet(row.text("time"), size: Size.SM, lines: 1) }
             if let who = row.maybe("who") {
                 HStack(spacing: s(1.5)) {
                     Speaker(who, who.has("motion") ? u(24) : s(6))
@@ -1132,8 +1129,8 @@ private struct DiffBlock: View {
     var body: some View {
         let _ = look
         let tone = C.tone(block.text("tone"))
-        let font = Look.face(rem(Size.XS))
-        let gap = max(0, rem(Size.XS) * 1.618 - font.lineHeight)
+        let font = Look.face(letters(Size.XS))
+        let gap = max(0, letters(Size.XS) * 1.618 - font.lineHeight)
         Text(words(tone))
             .font(Font(font as CTFont))
             .foregroundColor(C.foreground)
@@ -1295,7 +1292,7 @@ private struct Bars: View {
                 .frame(height: high, alignment: .bottom).wide().bottomLine()
             HStack(spacing: u(2)) {
                 ForEach(Array(bars.indices), id: \.self) { at in
-                    Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: rem(Size.XS) * 1.618)
+                    Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: letters(Size.XS) * 1.618)
                         .overlay { if (bars.count - 1 - at) % step == 0 { Quiet(bars[at].text("name"), lines: 1).fixedSize() } }
                 }
             }

@@ -64,11 +64,17 @@ pub fn default_mono(cx: &App) -> Vec<String> {
     if stock != SYMBOL_FONT {
         list.push(SYMBOL_FONT.to_owned());
     }
+    list.extend(script_fonts());
     list
 }
 
+fn script_fonts() -> impl Iterator<Item = String> {
+    let fonts = malakt_words::script_fonts(malakt_words::shown());
+    fonts.iter().map(|name| (*name).to_owned())
+}
+
 pub fn default_ui() -> Vec<String> {
-    vec![DEFAULT_FONT.to_owned()]
+    script_fonts().chain([DEFAULT_FONT.to_owned()]).collect()
 }
 
 pub fn ui_list(cx: &App) -> Vec<String> {
@@ -105,7 +111,7 @@ pub(crate) fn refresh(cx: &mut App) {
     }
     let (ui, mono) = (ui_list(cx), mono_list(cx));
     let check = |list: &[String], standard: &[String], cx: &App| {
-        if list == standard {
+        if list == standard && list.len() == 1 {
             Chain::new(list, |_| true)
         } else {
             let names = installed(cx);

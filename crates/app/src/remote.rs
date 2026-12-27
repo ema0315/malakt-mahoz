@@ -47,7 +47,9 @@ const PHONE_LOCK: &str = mark!("スマホのアプリのロックをオンにす
 const NOT_RESUMED: &str = mark!("ターミナルを開けませんでした");
 const NOT_OUTSIDE: &str = mark!("PC の「Tailscale で接続」がオフです");
 pub(crate) const CLOSED: &str = mark!("このターミナルは閉じられました");
-const LOCKED: &str = mark!("PC がロックされています");
+pub(crate) const TAB_CLOSED: &str = mark!("このタブは閉じられました");
+pub(crate) const NOT_A_PAGE: &str = mark!("この URL は開けません");
+pub(crate) const LOCKED: &str = mark!("PC がロックされています");
 const TELL: Duration = Duration::from_millis(200);
 
 pub type Find = Arc<dyn Fn(bool) -> Vec<IpAddr> + Send + Sync>;
@@ -235,7 +237,7 @@ pub struct Remote {
     profile: Value,
     ties: Value,
     autos: Value,
-    told: Option<Vec<Value>>,
+    told: Option<(Vec<Value>, Value)>,
     telling: bool,
     locked: bool,
     launch: u64,
@@ -896,7 +898,7 @@ impl Remote {
             line.say(&json!({"event": "access", "edit": edit}));
             if !edit {
                 self.screens.retain(|(at, _), _| *at != line.id);
-                line.say(&json!({"event": "terminals", "terminals": []}));
+                line.say(&json!({"event": "terminals", "terminals": [], "strip": null}));
             }
         }
         self.told = None;
@@ -1130,6 +1132,10 @@ impl Remote {
                 let answer = self.delete_chat(&ask["ask"], cx);
                 line.answer(&ask, answer);
             }
+            "call" if ask["ask"]["action"] == "choose_bot" && self.edits(&line) => {
+                let answer = self.choose_bot(&ask["ask"], cx);
+                line.answer(&ask, answer);
+            }
             "call" if ask["ask"]["action"] == "react" && self.edits(&line) => {
                 let answer = self.react(&ask["ask"], cx);
                 line.answer(&ask, answer);
@@ -1202,6 +1208,7 @@ impl Remote {
             answer["terminals"] = json!([]);
         } else {
             answer["terminals"] = json!(self.rows(cx));
+            answer["strip"] = term::shared(cx).read(cx).phone_strip(self.launch);
             answer["agents"] = json!(agent::added(cx));
         }
         self.told = None;
@@ -1230,10 +1237,21 @@ impl Remote {
                 ));
             }
             let shell = ask["shell"].as_str();
+            let front = ask["front"] == true;
+            let launch = self.launch;
             let id = terms.update(cx, |terms, cx| {
-                terms.open_for_phone(shell, dir, size().unwrap_or((80, 24)), cx)
+                let id = terms.open_for_phone(shell, dir, size().unwrap_or((80, 24)), cx)?;
+                if front {
+                    let show = json!({"strip": "show", "tab": launch | id});
+                    terms.turn_strip(&show, launch, cx)?;
+                }
+                Ok::<u64, String>(id)
             })?;
             return Ok(json!({ "terminal": self.launch | id }));
+        }
+        if what == "strip" {
+            let launch = self.launch;
+            return terms.update(cx, |terms, cx| terms.turn_strip(ask, launch, cx));
         }
         if what == "resume" {
             let run = serde_json::from_value(ask["run"].clone()).map_err(|_| tell(NOT_RESUMED))?;
@@ -1290,6 +1308,10 @@ impl Remote {
                     .filter_map(|key| key.as_str().map(str::to_owned))
                     .collect();
                 term::phone::press_all(&terminal, &keys)?;
+            }
+            "click" => {
+                let cell = |key: &str| ask[key].as_u64().unwrap_or_default().min(500) as usize;
+                terminal.click((cell("col"), cell("row")));
             }
             "scroll" => {
                 if let Some(screen) = self.screens.get(&at) {
@@ -1361,7 +1383,9 @@ impl Remote {
     fn tell(&mut self, cx: &mut Context<Self>) {
         self.follow_runs(cx);
         let rows = self.rows(cx);
-        if self.told.as_ref() == Some(&rows) {
+        let strip = term::shared(cx).read(cx).phone_strip(self.launch);
+        let now = (rows, strip);
+        if self.told.as_ref() == Some(&now) {
             return;
         }
         for line in self
@@ -1369,9 +1393,9 @@ impl Remote {
             .values()
             .filter(|line| self.met.contains(&line.id) && self.edits(line))
         {
-            line.say(&json!({"event": "terminals", "terminals": rows}));
+            line.say(&json!({"event": "terminals", "terminals": now.0, "strip": now.1}));
         }
-        self.told = Some(rows);
+        self.told = Some(now);
     }
 }
 

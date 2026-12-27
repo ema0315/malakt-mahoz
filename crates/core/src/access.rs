@@ -572,7 +572,9 @@ impl Store {
         let keys = stmt
             .query_map([], key_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(keys)
+        let listed: Vec<_> = keys;
+        self.know(listed.iter().map(|one| (&one.id, &one.name)));
+        Ok(listed)
     }
 
     pub fn keyless_rules(&self) -> Result<Vec<AccessKey>> {
@@ -612,7 +614,7 @@ impl Store {
             params![id],
         )?;
         if removed == 0 {
-            return Err(Error::NotFound(say!("キーなしの接続の決まり {id}", id)));
+            return Err(Error::NotFound(say!("キーなしの接続の決まり").into()));
         }
         Ok(())
     }
@@ -622,7 +624,7 @@ impl Store {
             .prepare_cached(&format!("SELECT {COLUMNS} FROM access_keys WHERE id = ?1"))?
             .query_row(params![id], key_row)
             .optional()?
-            .ok_or_else(|| Error::NotFound(say!("アクセスキー {id}", id)))
+            .ok_or_else(|| self.missing(id, say!("アクセスキー"; "in")))
     }
 
     pub fn update_access_key(&mut self, id: &str, patch: &KeyPatch) -> Result<AccessKey> {
@@ -684,7 +686,7 @@ impl Store {
             params![key.id, hash_of(secret.as_bytes()), key.hint, key.created_at],
         )?;
         if changed == 0 {
-            return Err(Error::NotFound(say!("アクセスキー {id}", id)));
+            return Err(self.missing(id, say!("アクセスキー"; "in")));
         }
         Ok(IssuedKey { key, secret })
     }
@@ -695,7 +697,7 @@ impl Store {
             params![id],
         )?;
         if removed == 0 {
-            return Err(Error::NotFound(say!("アクセスキー {id}", id)));
+            return Err(self.missing(id, say!("アクセスキー"; "in")));
         }
         Ok(())
     }

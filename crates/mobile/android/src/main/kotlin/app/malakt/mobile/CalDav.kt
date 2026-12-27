@@ -187,7 +187,7 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
     val fault = (accounts.faults[id] ?: state.text("error").ifEmpty { null }).takeIf { !runs }
     val at = account.rows("calendars").filter { !it.isNull("synced") }.maxOfOrNull { it.optLong("synced") }
     Stack(Modifier.fillMaxWidth(), 0.dp) {
-        Line(Modifier.fillMaxWidth().height(u(32))) {
+        Line(Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
             Icon(services.firstOrNull { it.name == account.text("service") }?.icon ?: "server", size = s(4), tint = C.mutedText)
             Txt(name, Modifier.weight(1f), Size.BASE, lines = 1)
             if (fault != null) {
@@ -224,7 +224,7 @@ private fun CalendarRow(m: Mobile, accounts: Accounts, spaces: List<JSONObject>,
     val on = current.isNotEmpty()
     val link = { to: Pair<String, String> -> accounts.link(account, row, to) }
     Stack(Modifier.fillMaxWidth(), 0.dp) {
-        Line(Modifier.fillMaxWidth().height(u(32)).padding(start = s(6))) {
+        Line(Modifier.fillMaxWidth().heightIn(min = u(32)).padding(start = s(6))) {
             Check(on, tip = name, tag = "caldav-on:$id") { link(if (on) "workspace" to "" else "own" to "again") }
             Txt(name, Modifier.weight(1f), Size.BASE, lines = 1)
             if (row.optBoolean("read")) Lock()
@@ -312,7 +312,7 @@ private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
     if (service != null) return Stack(Modifier.fillMaxWidth(), s(3)) {
         val found = form.found
         if (found == null) AccountForm(m, layer, form, service) else Places(m, layer, form, service.what, found)
-        if (form.fault.isNotEmpty()) Txt(form.fault, color = C.danger)
+        if (form.fault.isNotEmpty()) Txt(form.fault, Modifier.testTag("caldav-fault"), color = C.danger)
     }
     Stack(Modifier.fillMaxWidth(), s(1)) {
         for (row in services) {
@@ -341,7 +341,7 @@ private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: J
         rows.forEachIndexed { ix, row ->
             val on = ix !in form.off
             Line(
-                Modifier.fillMaxWidth().height(u(32)).semantics { toggleableState = ToggleableState(on) }
+                Modifier.fillMaxWidth().heightIn(min = u(32)).semantics { toggleableState = ToggleableState(on) }
                     .tap(tag = "caldav-new:$ix") { form.off = if (on) form.off + ix else form.off - ix },
             ) {
                 Tick(on)
@@ -364,6 +364,7 @@ private fun Places(m: Mobile, layer: Layer, form: Adding, what: String, found: J
 @Composable
 private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service) {
     val context = LocalContext.current
+    val lan = rememberLan()
     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) form.file = it }
     fun way(on: Boolean) = if (on) tr("同期する") else if (service.slack) tr("取り込む") else tr("ファイルから取り込む")
     fun missing(): String {
@@ -374,14 +375,15 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
         )
         return if (gaps.isEmpty()) "" else tr("{names}を入れてください", "names" to gaps.joinToString(tr("・", "list")))
     }
-    fun submit() {
+    fun submit(asked: Boolean = false) {
         val gap = missing()
         if (gap.isNotEmpty()) {
             form.fault = gap
             return
         }
+        val target = if (service.slack) form.host.trim() else whole(form.host)
         form.work(m) {
-            val target = if (service.slack) form.host.trim() else whole(form.host)
+            if (!asked && context.needsLan(listOf(target))) return@work lan { submit(asked = true) }
             if (form.syncs) form.found = m.accounts.discover(service.id, target, form.user, form.secret.trim())
             else {
                 val reply = if (service.slack) m.accounts.send(

@@ -84,7 +84,7 @@ impl Store {
                 let person = people
                     .iter()
                     .find(|p| p.id == id)
-                    .ok_or_else(|| Error::NotFound(say!("担当者 {id}", id)))?;
+                    .ok_or_else(|| Error::NotFound(say!("担当者"; "in").into()))?;
                 if !person.is_self && task.roles_of(id).is_none() {
                     let why = say!(
                         "完了チケットを発行できるのは、自分か、そのタスクの担当者の分だけです"

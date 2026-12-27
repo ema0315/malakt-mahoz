@@ -14,6 +14,8 @@ struct Place: Hashable {
     init(_ row: Record) { self.init(row.text("kind").isEmpty ? "home" : row.text("kind"), row.selfID, row.text("chat")) }
 
     var json: Record { ["kind": kind, "id": id, "chat": chat] }
+    var tabbed: Bool { ["terminal", "browser"].contains(kind) }
+    var page: Place { tabbed ? Place("terminal") : self }
 }
 
 @MainActor final class Window: ObservableObject, Identifiable {
@@ -27,6 +29,7 @@ struct Place: Hashable {
     }
     @Published var comment = ""
     @Published var menu = false
+    @Published var listing = false
     @Published var mine = false
     @Published private var titles: [Place: String] = [:]
     @Published var name = ""
@@ -38,9 +41,12 @@ struct Place: Hashable {
     @Published private var modes: [String: Compose] = [:]
     @Published var focused = ""
     lazy var terminal = Terminal()
-    lazy var browser = Browsing()
+    var browser: Browsing { ((terminal.pane as? Web) ?? terminal.panes.compactMap { $0 as? Web }.last ?? Web()).browsing }
 
-    init(_ place: Place = Place()) { self.place = place }
+    init(_ place: Place = Place()) {
+        self.place = place
+        if place.tabbed { terminal.wants(place.kind) }
+    }
 
     var title: String { titles[place] ?? "" }
 
@@ -96,6 +102,8 @@ struct Place: Hashable {
         dismissKeyboard()
         carry(next)
         place = next
+        if next.tabbed { terminal.wants(next.kind) }
+        listing = false
         picked = []
     }
 
@@ -129,6 +137,7 @@ struct Place: Hashable {
         back = record.rows("back").map { Place($0) }
         ahead = record.rows("ahead").map { Place($0) }
         lists = record.obj("lists").compactMapValues { $0 as? Record }
+        if place.tabbed { terminal.turn(place.kind) }
         return self
     }
 
@@ -144,6 +153,7 @@ struct Place: Hashable {
         if let sort = ["priority": 1, "new": 2][record.text("order")] { kept["sort"] = sort }
         let space = record.text("workspace")
         if !kept.isEmpty { lists[space.isEmpty ? "all" : space] = kept }
+        if place.tabbed { terminal.turn(place.kind) }
         return self
     }
 

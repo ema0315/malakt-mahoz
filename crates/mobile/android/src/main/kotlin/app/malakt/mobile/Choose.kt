@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -357,7 +358,7 @@ private fun FontPicker(m: Mobile, first: JSONObject) {
         items(shown, key = { it }) { name ->
             val on = name in list
             Row(
-                Modifier.fillMaxWidth().padding(end = s(4)).height(u(40)).press("font:$name", active = C.primary.copy(alpha = .4f), corner = Round.md) {
+                Modifier.fillMaxWidth().padding(end = s(4)).heightIn(min = u(40)).press("font:$name", active = C.primary.copy(alpha = .4f), corner = Round.md) {
                     if (!on) put(list + name) else if (list.size > 1) put(list - name)
                 }.semantics { selected = on }.padding(horizontal = s(3)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
@@ -499,7 +500,7 @@ fun Mobile.pickExcept(id: String) = layers.dialog(if (id == "DonePeople") tr("çŸ
         for (choice in choices) {
             val own = choice.text("id")
             Row(
-                Modifier.fillMaxWidth().press("except:$own", active = C.accent, corner = Round.md) { act(if (id == "DonePeople") "except_person" else "except_workspace", "id" to own) }
+                Modifier.fillMaxWidth().flips(choice.optBoolean("on")).press("except:$own", active = C.accent, corner = Round.md, role = Role.Checkbox) { act(if (id == "DonePeople") "except_person" else "except_workspace", "id" to own) }
                     .heightIn(min = u(36)).padding(start = u(12) + u(16) * choice.optInt("depth"), end = s(3)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {

@@ -171,20 +171,20 @@ impl Store {
             ));
         }
         let people = self.people()?;
-        if let Some(id) = notices
+        if notices
             .muted_people
             .iter()
-            .find(|id| !people.iter().any(|p| &p.id == *id))
+            .any(|id| !people.iter().any(|p| p.id == *id))
         {
-            return Err(crate::Error::NotFound(say!("担当者 {id}", id)));
+            return Err(crate::Error::NotFound(say!("担当者"; "in").into()));
         }
         let workspaces = self.workspaces()?;
-        if let Some(id) = notices
+        if notices
             .muted_workspaces
             .iter()
-            .find(|id| !workspaces.iter().any(|w| &w.id == *id))
+            .any(|id| !workspaces.iter().any(|w| w.id == *id))
         {
-            return Err(crate::Error::NotFound(say!("ワークスペース {id}", id)));
+            return Err(crate::Error::NotFound(say!("ワークスペース"; "in").into()));
         }
         if notices.is_standard() {
             self.set_setting(KEY, None)

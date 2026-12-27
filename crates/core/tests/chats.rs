@@ -220,3 +220,42 @@ fn a_chat_that_goes_on_keeps_what_another_window_saved_since() {
         [("q7xk2m", Some("b8nq3v")), ("p3v8rk", Some("c5drx9"))]
     );
 }
+
+#[test]
+fn deleting_one_of_three_chats_keeps_the_others_in_order_after_the_store_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w5tq18");
+    let row = |id: &str, updated| Row {
+        id: id.into(),
+        title: id.into(),
+        updated,
+        preview: format!("{updated}"),
+        ..Row::default()
+    };
+    let ids = |index: &chats::Index| index.chats.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    let mut s = Store::open(&path).unwrap();
+    chats::touch(&mut s, row("q7xk2m", 1)).unwrap();
+    chats::touch(&mut s, row("p3v8rk", 2)).unwrap();
+    chats::touch(&mut s, row("c5drx9", 3)).unwrap();
+    for id in ["q7xk2m", "p3v8rk", "c5drx9"] {
+        chats::save(&mut s, id, &json!({"id": id})).unwrap();
+    }
+    assert_eq!(
+        ids(&chats::index(&s).unwrap()),
+        ["c5drx9", "p3v8rk", "q7xk2m"]
+    );
+    chats::delete(&mut s, "p3v8rk").unwrap();
+    assert_eq!(ids(&chats::index(&s).unwrap()), ["c5drx9", "q7xk2m"]);
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(ids(&chats::index(&s).unwrap()), ["c5drx9", "q7xk2m"]);
+    assert_eq!(chats::load(&s, "p3v8rk").unwrap(), None);
+    assert_eq!(
+        chats::load(&s, "q7xk2m").unwrap(),
+        Some(json!({"id": "q7xk2m"}))
+    );
+    assert_eq!(
+        chats::load(&s, "c5drx9").unwrap(),
+        Some(json!({"id": "c5drx9"}))
+    );
+}

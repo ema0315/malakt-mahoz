@@ -158,7 +158,7 @@ struct SyncButton: View {
         let told = m.far.text("told").isEmpty ? tr("オフライン") : m.far.text("told")
         ZStack {
             Btn(icon: "", fill: .ghost, size: .s, tip: told, tag: "sync-now") { m.syncNow() }
-            SyncMark(signal: m.signal, size: rem(Big.s.icon))
+            SyncMark(signal: m.signal, size: grip(rem(Big.s.icon)))
         }
         .background(Pin(anchor: anchor))
         .onChange(of: m.nudges) { _ in m.layers.tip(told, anchor.rect) }
@@ -176,9 +176,9 @@ struct SpaceMark: View {
     var body: some View {
         let _ = look
         if let tie = m.tie(space) {
-            SyncMark(signal: done && tie.signal == "online" ? "synced" : tie.signal, size: s(3.5), tint: C.mutedText)
-                .frame(width: u(24), height: u(24))
-                .press("space-sync:\(space.selfID)", label: tie.told, active: C.pressed, corner: Round.md, hold: { m.layers.tip(tie.told, $0) }, at: { rect in
+            SyncMark(signal: done && tie.signal == "online" ? "synced" : tie.signal, size: grip(s(3.5)), tint: C.mutedText)
+                .frame(width: TOUCH, height: TOUCH)
+                .press("space-sync:\(space.selfID)", label: tie.told, active: C.pressed, corner: Round.md, more: "", hold: { m.layers.tip(tie.told, $0) }, at: { rect in
                     m.layers.tip(tie.told, rect)
                     if m.edits && !tie.account.isEmpty { accounts.sync(tie.account) }
                 })

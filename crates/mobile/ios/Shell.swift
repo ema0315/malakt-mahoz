@@ -7,11 +7,14 @@ struct App: View {
     @Environment(\.dynamicTypeSize) private var letters
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.legibilityWeight) private var weight
 
     var body: some View {
         let _ = prepare()
         ZStack {
             KeyCommands(m: m)
+            Floor()
             if Look.ready { Shown(m: m) } else { hex(scheme == .dark ? "#09090b" : "#f4f3f4").ignoresSafeArea() }
         }
         .environment(\.look, Look.signature)
@@ -21,6 +24,8 @@ struct App: View {
         .onChange(of: letters) { _ in m.objectWillChange.send() }
         .onChange(of: still) { _ in m.objectWillChange.send() }
         .onChange(of: solid) { _ in m.objectWillChange.send() }
+        .onChange(of: contrast) { _ in m.objectWillChange.send() }
+        .onChange(of: weight) { _ in m.objectWillChange.send() }
         .background(GeometryReader { room in Color.clear.onChange(of: room.size) { _ in m.objectWillChange.send() } }.ignoresSafeArea())
     }
 
@@ -33,6 +38,8 @@ struct App: View {
         Look.system = UIFontMetrics.default.scaledValue(for: 17) / 17
         Look.still = still
         Look.solid = solid
+        Look.sharp = contrast == .increased
+        Look.bold = weight == .bold
         let room = m.stage?.bounds.size ?? UIScreen.main.bounds.size
         (Look.wide, Look.tall) = (room.width, max(room.width, room.height))
     }
@@ -211,15 +218,15 @@ private struct HeaderBar: View {
         let _ = look
         HStack(spacing: 0) {
             title
-                .padding(.leading, Capped.buttons).padding(.trailing, Capped.words(BAR))
+                .padding(.leading, Capped.cells).padding(.trailing, Capped.buttons)
                 .frame(height: BAR)
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
-            Spacer(minLength: 6)
-            Limit(max: Look.wide * (m.mirrored ? 0.6 : 0.52)) {
+            Spacer(minLength: 4)
+            Limit(max: Look.wide - 138) {
                 ViewThatFits(in: .horizontal) {
                     buttons
-                    Side { buttons }
+                    Side(from: .trailing) { buttons }
                 }
             }
             .frame(height: BAR)
@@ -229,28 +236,29 @@ private struct HeaderBar: View {
         }
         .padding(.horizontal, 6)
         .frame(height: HEADER)
+        .snug()
     }
 
     private var buttons: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 0) {
             Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色"), place: { rect in
                 m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
             })
             Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { m.pickPane() })
             Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
             Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { m.notices() }
-                .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
+                .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
             Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル"), place: { m.profileMenu($0) })
-            if m.mirrored { SyncButton(m: m).padding(.horizontal, s(0.5)) }
+            if m.mirrored { SyncButton(m: m) }
             Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { m.settings() }
         }
-        .padding(.horizontal, Capped.buttons)
+        .padding(.horizontal, Capped.cells)
     }
 
     private var title: some View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
-            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
+            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(2))
             if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
@@ -377,7 +385,7 @@ private struct PanePicker: View {
 }
 
 private struct Tabs: View {
-    static var height: CGFloat { max(32, rem(1.8)) }
+    static var height: CGFloat { max(TOUCH, rem(1.8)) }
 
     @ObservedObject var m: Mobile
 
@@ -394,6 +402,7 @@ private struct Tabs: View {
             .background(Touch { _ in })
             .pane(Tabs.height / 2 + 4, thick: .menu, inset: false)
             .padding(.horizontal, 6).padding(.bottom, 6)
+            .snug()
         }
     }
 }
@@ -418,7 +427,7 @@ private struct TabLabel: View {
             RemoveX(tr("{title} を閉じる", ["title": title]), tag: "tab-close:\(index)") { m.closeWindow(index) }
         }
         .ink(on ? C.accentText : C.mutedText)
-        .padding(.leading, s(3)).padding(.trailing, s(1))
+        .padding(.leading, s(3))
         .frame(height: Tabs.height)
         .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, corner: Tabs.height / 2, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
     }
@@ -430,7 +439,7 @@ private struct TabLabel: View {
         ]
         if index > 0 { items.append(Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) }) }
         if index < m.windows.count - 1 { items.append(Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) }) }
-        let shells = ["terminal", "browser"].contains(window.place.kind) || m.strip.group(window.key) != nil
+        let shells = window.place.tabbed || m.strip.group(window.key) != nil
         if shells { items += [.line] + m.strip.choices(m, tab: window.key) }
         return items + [.line, Choice(tr("閉じる"), "x") { m.closeWindow(index) }]
     }
@@ -455,7 +464,7 @@ private struct Page: View {
             HStack(spacing: 0) {
                 if beside && Look.columns == 3 { MenuPage(m: m, window: window).frame(width: rem(15)) }
                 ZStack {
-                    ForEach([place] + (beyond.map { $0 == place ? [] : [$0] } ?? []), id: \.self) { shown in
+                    ForEach([place] + (beyond.map { $0.page == place.page ? [] : [$0] } ?? []), id: \.page) { shown in
                         inside(shown).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .offset(x: shown == place ? across : across + (pulled == .ahead ? Look.wide : -Look.wide))
                             .allowsHitTesting(shown == place).accessibilityHidden(shown != place)
@@ -486,6 +495,12 @@ private struct Page: View {
 
     private var beside: Bool { Look.beside && window.place.kind == "list" && Look.wide >= 700 }
 
+    private var aside: Bool {
+        guard window.place.kind == "bot", let bot = m.bot(window.place.id) else { return false }
+        let talk = m.talk(bot.selfID, window, chat: window.place.chat)
+        return talk.page.isEmpty && (window.listing || talk.branch != nil)
+    }
+
     private var across: CGFloat { pulled == .back || pulled == .ahead ? slide : 0 }
 
     private func pulling(_ way: Way, _ edge: Bool) -> Pulled {
@@ -493,6 +508,7 @@ private struct Page: View {
         if !m.layers.quiet { return way == .right && edge ? .layer : .none }
         if window.menu { return way == .left ? .close : .none }
         if !window.task.isEmpty { return way == .right ? .task : .none }
+        if aside { return .none }
         if way == .right {
             if window.place.kind == "browser" && window.browser.back { return .none }
             return window.back.isEmpty ? .menu : .back
@@ -613,8 +629,7 @@ private struct Page: View {
         case "list": ListPage(m: m, window: window, scope: place.id)
         case "bot": BotPage(m: m, window: window, place: place)
         case "artifact": ArtifactPage(m: m, window: window, id: place.id)
-        case "terminal": TerminalPage(m: m, window: window)
-        case "browser": BrowserPage(m: m, window: window)
+        case "terminal", "browser": TerminalPage(m: m, window: window)
         case "timer": TimerPage(m: m)
         case "pomodoro": PomodoroPage(m: m)
         case "chats": ChatsPage(m: m, window: window)
@@ -737,10 +752,11 @@ private struct TreeRow<Inside: View>: View {
         HStack(spacing: s(2)) { inside() }
             .ink(lit ? C.accentText : C.foreground)
             .wide()
-            .padding(.leading, s(3)).padding(.trailing, naming ? s(3) : u(32)).padding(.vertical, naming ? tight : s(2))
+            .padding(.leading, s(3)).padding(.trailing, naming ? s(3) : TOUCH).padding(.vertical, naming ? tight : s(2))
+            .frame(minHeight: TOUCH)
             .press(tag, base: lit ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: menu, run: go)
             .overlay(alignment: .trailing) {
-                if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("メニュー"), tag: more, place: menu).padding(.trailing, u(4)) }
+                if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("メニュー"), tag: more, place: menu) }
             }
     }
 }
@@ -770,14 +786,14 @@ private struct WindowRow: View {
             .wide()
         }
         .ink(on ? C.accentText : C.foreground)
-        .padding(.leading, s(3)).padding(.trailing, closes ? u(36) : s(3)).padding(.vertical, s(1))
+        .padding(.leading, s(3)).padding(.trailing, closes ? TOUCH : s(3)).padding(.vertical, s(1))
         .frame(minHeight: 44)
         .press("window:\(index)", base: on ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: { m.layers.menu($0, menu(closes), .free) }) {
             m.window.menu = false
             m.select(index)
         }
         .overlay(alignment: .trailing) {
-            if closes { RemoveX(tr("{title} を閉じる", ["title": title]), tag: "window-close:\(index)", run: close).padding(.trailing, u(6)) }
+            if closes { RemoveX(tr("{title} を閉じる", ["title": title]), tag: "window-close:\(index)", run: close) }
         }
     }
 

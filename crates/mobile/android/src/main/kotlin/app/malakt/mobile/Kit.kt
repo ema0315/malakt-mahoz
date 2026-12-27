@@ -15,6 +15,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -43,6 +46,7 @@ import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -50,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -60,6 +65,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.offset
@@ -81,11 +88,12 @@ fun style(
     leading: Float = 1.618f,
 ): TextStyle = TextStyle(
     color = color,
-    fontSize = with(LocalDensity.current) { rem(size).toSp() },
+    fontSize = with(LocalDensity.current) { (if (LocalSnug.current) rem(size) else letters(size)).toSp() },
     fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
     fontFamily = if (mono) Look.mono else Look.family,
     textDecoration = if (strike) TextDecoration.LineThrough else null,
     shadow = LocalHalo.current,
+    localeList = Words.script,
     textAlign = align,
     lineHeight = leading.em,
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
@@ -104,10 +112,10 @@ fun Txt(
     lines: Int = Int.MAX_VALUE,
     align: TextAlign = TextAlign.Unspecified,
     leading: Float = LocalLeading.current,
-) = BasicText(
-    text, modifier, style(size, color, bold, mono, strike, align, leading),
-    overflow = TextOverflow.Ellipsis, maxLines = lines, softWrap = lines != 1,
-)
+) {
+    val most = if (grows()) Int.MAX_VALUE else lines
+    BasicText(text, modifier, style(size, color, bold, mono, strike, align, leading), overflow = TextOverflow.Ellipsis, maxLines = most, softWrap = most != 1)
+}
 
 @Composable
 fun Quiet(text: String, modifier: Modifier = Modifier, size: Float = Size.XS, lines: Int = Int.MAX_VALUE) =
@@ -203,12 +211,14 @@ fun Modifier.tap(
     tag: String = "",
     label: String = "",
     hold: (() -> Unit)? = null,
+    more: String = tr("メニュー"),
+    role: Role = Role.Button,
     run: () -> Unit,
 ): Modifier = composed {
     val own = source ?: remember { MutableInteractionSource() }
     val named = if (label.isEmpty()) this else semantics { contentDescription = label }
     val tagged = if (tag.isEmpty()) named else named.testTag(tag)
-    tagged.combinedClickable(own, null, enabled, role = Role.Button, onLongClick = hold, onClick = run)
+    tagged.combinedClickable(own, null, enabled, role = role, onLongClickLabel = more.ifEmpty { null }, onLongClick = hold, onClick = run)
 }
 
 fun pressed(on: Boolean, base: Color, active: Color): Brush {
@@ -229,11 +239,56 @@ fun Modifier.press(
     active: Color = C.accent,
     corner: Dp = 0.dp,
     hold: (() -> Unit)? = null,
+    more: String = tr("メニュー"),
+    role: Role = Role.Button,
     run: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    clip(RoundedCornerShape(corner)).background(pressed(down, base, active)).tap(source, enabled, tag, label, hold, run)
+    clip(RoundedCornerShape(corner)).background(pressed(down, base, active)).tap(source, enabled, tag, label, hold, more, role, run)
+}
+
+private const val FIRST_REPEAT = 400L
+private const val NEXT_REPEAT = 50L
+
+fun Modifier.key(tag: String, label: String, base: Color, active: Color, repeats: Boolean, run: () -> Unit): Modifier = composed {
+    var down by remember { mutableStateOf(false) }
+    val now by rememberUpdatedState(run)
+    clip(RoundedCornerShape(Round.md)).background(pressed(down, base, active)).testTag(tag)
+        .semantics(mergeDescendants = true) {
+            if (label.isNotEmpty()) contentDescription = label
+            role = Role.Button
+            onClick { now(); true }
+        }
+        .pointerInput(repeats) {
+            awaitEachGesture {
+                awaitFirstDown()
+                down = true
+                try {
+                    now()
+                    var rest = FIRST_REPEAT
+                    while (repeats && withTimeoutOrNull(rest) { waitForUpOrCancellation(); true } == null) {
+                        now()
+                        rest = NEXT_REPEAT
+                    }
+                    if (!repeats) waitForUpOrCancellation()
+                } finally { down = false }
+            }
+        }
+}
+
+fun Modifier.folds(open: Boolean) = semantics { stateDescription = if (open) tr("開いている") else tr("閉じている") }
+
+fun Modifier.flips(on: Boolean) = semantics { toggleableState = ToggleableState(on) }
+
+fun Modifier.heads() = semantics { heading() }
+
+fun Modifier.cell(hugs: Boolean) = layout { inner, limits ->
+    val least = TOUCH.roundToPx()
+    val shown = inner.measure(limits.copy(minWidth = if (hugs) 0 else limits.minWidth, minHeight = 0))
+    val wide = limits.constrainWidth(maxOf(shown.width, least))
+    val high = limits.constrainHeight(maxOf(shown.height, least))
+    layout(wide, high) { shown.place((wide - shown.width) / 2, (high - shown.height) / 2) }
 }
 
 enum class Fill { Ghost, Framed, Primary, Success, Danger, DangerFramed }
@@ -241,7 +296,9 @@ enum class Big(val height: Float, val side: Float, val gap: Float, val icon: Flo
     XS(22f / 17.6f, .25f, .25f, .75f, Size.XS),
     S(1.5f, .5f, .25f, .875f, Size.SM),
     M(2f, .625f, .5f, 1f, Size.SM),
-    L(2f, .75f, .5f, 1.5f, Size.BASE),
+    L(2f, .75f, .5f, 1.5f, Size.BASE);
+
+    val margin get() = maxOf(0.dp, (TOUCH - grip(rem(height))) / 2)
 }
 
 class Coat(val fill: Color, val line: Color?, val text: Color, val active: Color, val activeText: Color)
@@ -255,7 +312,7 @@ fun coat(fill: Fill): Coat = when (fill) {
     Fill.DangerFramed -> Coat(C.background, C.danger.copy(alpha = .4f), C.danger, C.dangerPressed, C.dangerText)
 }
 
-val faint get() = C.mutedText.copy(alpha = C.mutedText.alpha * .5f)
+val faint get() = C.faint
 
 private fun resting(fill: Fill): Coat {
     val coat = coat(fill)
@@ -296,7 +353,8 @@ fun Btn(
     val coat = if (off) resting(fill) else coat(fill)
     val layers = LocalLayers.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val high = rem(size.height)
+    val high = grip(rem(size.height))
+    val square = label.isEmpty() && !more
     val raised = !off && (fill == Fill.Framed || fill == Fill.DangerFramed)
     val color = if (down) coat.activeText else tint?.takeIf { !off } ?: coat.text
     val back = if (on && fill == Fill.Ghost) C.secondary else coat.fill
@@ -305,19 +363,20 @@ fun Btn(
         modifier.alpha(if (busy) .8f else 1f)
             .then(if (on) Modifier.semantics { selected = true } else Modifier)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }, if (hold == null) "" else tr("メニュー")) { place?.invoke(bounds); run() }
+            .cell(square)
             .then(if (raised && Look.scene.isEmpty()) Modifier.rise(Rise.Low, corner) else Modifier)
             .heightIn(min = high)
-            .then(if (label.isEmpty() && !more) Modifier.width(high) else Modifier)
+            .then(if (square) Modifier.width(high) else Modifier)
             .clip(RoundedCornerShape(corner))
             .background(pressed(down, back, coat.active))
             .then(coat.line?.let { Modifier.border(1.dp, it, RoundedCornerShape(corner)) } ?: Modifier)
-            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
-            .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
+            .then(if (square) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
         contentAlignment = if (start) Alignment.CenterStart else Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(rem(size.gap)), verticalAlignment = Alignment.CenterVertically) {
-            if (busy) Spinner(rem(size.icon), color)
-            else if (icon.isNotEmpty()) Icon(icon, size = rem(size.icon), tint = color)
+            if (busy) Spinner(grip(rem(size.icon)), color)
+            else if (icon.isNotEmpty()) Icon(icon, size = grip(rem(size.icon)), tint = color)
             if (label.isNotEmpty()) {
                 Txt(label, if (start || more || wraps) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
             }
@@ -342,7 +401,7 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         modifier.keep { bounds = it }
-            .press(tag, "", true, base, if (on) C.primaryPressed else C.pressed, Round.md, if (tip.isEmpty()) null else ({ layers.tip(tip, bounds) }), run)
+            .press(tag, "", true, base, if (on) C.primaryPressed else C.pressed, Round.md, if (tip.isEmpty()) null else ({ layers.tip(tip, bounds) }), "", run = run)
             .edge(1.dp, if (on) C.primary else C.border, RoundedCornerShape(Round.md))
             .semantics { selected = on }
             .padding(horizontal = s(2), vertical = s(.5f)),
@@ -357,7 +416,7 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
 fun Pill(label: String, on: Boolean, enabled: Boolean = true, tag: String = "", run: () -> Unit) {
     Box(
         Modifier.alpha(if (enabled) 1f else .5f).heightIn(min = s(7))
-            .press(tag, "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run)
+            .press(tag, "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run = run)
             .edge(1.dp, if (on) C.primary else C.border, CircleShape)
             .semantics { selected = on }
             .padding(horizontal = s(2), vertical = s(1)),
@@ -372,7 +431,7 @@ fun Avatar(face: JSONObject, size: Dp = rem(1.5f), modifier: Modifier = Modifier
         modifier.size(size).clip(CircleShape).background(if (icon.isEmpty()) C.secondary else C.muted),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon.isEmpty()) Txt(face.text("initial"), size = size.value / Look.rem * .5f, bold = true, lines = 1, leading = 1.25f)
+        if (icon.isEmpty()) Snug { Txt(face.text("initial"), size = size.value / Look.rem * .5f, bold = true, lines = 1, leading = 1.25f) }
         else Icon(icon, size = size * .6f, tint = C.mutedText)
     }
 }
@@ -382,7 +441,7 @@ fun Face(face: JSONObject, size: Dp, modifier: Modifier = Modifier, busy: Boolea
     val icon = face.text("icon")
     val color = tint(face.text("tint"), C.foreground)
     val ground = if (face.text("tint").isEmpty()) C.muted else color.copy(alpha = .16f)
-    val sway = if (busy) {
+    val sway = if (busy && !Look.still) {
         val at by rememberInfiniteTransition(label = "").animateFloat(
             -1f, 1f, infiniteRepeatable(tween(700, easing = CubicBezierEasing(.45f, 0f, .55f, 1f)), RepeatMode.Reverse), label = "",
         )
@@ -441,10 +500,15 @@ fun PriorityLabel(priority: JSONObject) {
     }
 }
 
+fun badgeHeight(small: Boolean, snug: Boolean): Dp {
+    val size = if (small) .6875f else .75f
+    return maxOf(rem(if (small) 1.125f else 1.25f), (if (snug) rem(size) else letters(size)) * 1.25f)
+}
+
 @Composable
 fun Count(value: Int, modifier: Modifier = Modifier, small: Boolean = false) {
     if (value <= 0) return
-    val high = rem(if (small) 1.125f else 1.25f)
+    val high = badgeHeight(small, LocalSnug.current)
     Box(
         modifier.height(high).widthIn(min = high).clip(CircleShape).background(C.danger)
             .padding(horizontal = rem(if (small) .25f else .375f)),
@@ -467,8 +531,8 @@ fun Check(on: Boolean, modifier: Modifier = Modifier, tip: String = "", tag: Str
     val box = rem(if (small) .875f else 1f)
     Box(
         modifier.size(box).requiredSize(maxOf(box, 36.dp))
-            .semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
-            .tap(tag = tag, label = tip, run = change),
+            .flips(on)
+            .tap(tag = tag, label = tip, role = Role.Checkbox, run = change),
         contentAlignment = Alignment.Center,
     ) { Tick(on, box) }
 }
@@ -489,8 +553,8 @@ fun Toggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, 
     val at by animateFloatAsState(if (on) 1f else 0f, tween(Look.span(150), easing = Quint), label = "")
     Box(
         modifier.alpha(if (enabled) 1f else .5f).size(36.dp, 28.dp)
-            .semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
-            .tap(enabled = enabled, tag = tag, label = tip) { change(!on) },
+            .flips(on)
+            .tap(enabled = enabled, tag = tag, label = tip, role = Role.Switch) { change(!on) },
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(Modifier.size(36.dp, 20.dp).clip(CircleShape).background(lerp(C.switch, C.primary, at)))
@@ -501,7 +565,7 @@ fun Toggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, 
 @Composable
 fun OnOff(on: Boolean, tip: String = "", tag: String = tip, enabled: Boolean = true, change: (Boolean) -> Unit) =
     Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-        Txt(if (on) tr("オン") else tr("オフ"), color = if (on) ink() else C.mutedText, lines = 1)
+        Txt(if (on) tr("オン") else tr("オフ"), Modifier.clearAndSetSemantics {}, color = if (on) ink() else C.mutedText, lines = 1)
         Toggle(on, enabled = enabled, tip = tip, tag = tag, change = change)
     }
 
@@ -572,7 +636,7 @@ fun Field(
     val single = most == 1
     val high = if (small) rem(1.5f) else rem(2)
     val side = if (bare) 0.dp else rem(if (small) .5f else .625f)
-    val frame = if (bare) Modifier else Modifier.heightIn(min = high).clip(shape).background(C.field)
+    val frame = if (bare) Modifier.heightIn(min = if (clear) TOUCH else 0.dp) else Modifier.heightIn(min = if (clear) maxOf(high, TOUCH) else high).clip(shape).background(C.field)
         .border(1.dp, if (lit) C.ring else C.input, shape)
     Row(modifier.alpha(if (enabled) 1f else .5f).then(frame).padding(start = side), verticalAlignment = if (single) Alignment.CenterVertically else Alignment.Top) {
         if (icon.isNotEmpty()) {
@@ -609,18 +673,16 @@ fun Field(
                 }
             },
         )
-        if (clear && field.text.isNotEmpty()) RemoveX(tr("{name} を消す", "name" to tip)) { change(TextFieldValue("")) }
-        Spacer(Modifier.width(side))
+        if (clear && field.text.isNotEmpty()) RemoveX(tr("{name} を消す", "name" to tip)) { change(TextFieldValue("")) } else Spacer(Modifier.width(side))
     }
 }
 
 @Composable
-fun RemoveX(tip: String, tag: String = tip, run: () -> Unit) = Box(
-    Modifier.size(s(6)).press(tag, tip, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
-) { Icon("x", size = rem(.75f), tint = C.mutedText) }
+fun RemoveX(tip: String, tag: String = tip, run: () -> Unit) =
+    Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = tip, tag = tag, corner = 99.dp, tint = C.mutedText, run = run)
 
 @Composable
-fun FieldLabel(text: String, modifier: Modifier = Modifier) = Txt(text, modifier, Size.XS, C.mutedText, bold = true)
+fun FieldLabel(text: String, modifier: Modifier = Modifier) = Txt(text, modifier.heads(), Size.XS, C.mutedText, bold = true)
 
 @Composable
 fun Card(modifier: Modifier = Modifier, pad: Dp = s(4), gap: Dp = s(2), content: @Composable ColumnScope.() -> Unit) =
@@ -632,6 +694,17 @@ fun RowScope.Push() = Spacer(Modifier.weight(1f))
 @Composable
 fun Line(modifier: Modifier = Modifier, gap: Dp = s(2), content: @Composable RowScope.() -> Unit) =
     Row(modifier, Arrangement.spacedBy(gap), Alignment.CenterVertically, content)
+
+@Composable
+fun Ends(gap: Dp, lead: @Composable (Modifier) -> Unit, tail: @Composable () -> Unit) {
+    if (grows()) Stack(Modifier.fillMaxWidth(), 0.dp) {
+        lead(Modifier)
+        tail()
+    } else Line(Modifier.fillMaxWidth(), gap) {
+        lead(Modifier.weight(1f))
+        tail()
+    }
+}
 
 @Composable
 fun Stack(modifier: Modifier = Modifier, gap: Dp = s(2), content: @Composable ColumnScope.() -> Unit) =

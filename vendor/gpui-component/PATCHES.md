@@ -1,6 +1,6 @@
 # gpui-component（直したもの）
 
-crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 7 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 8 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -35,6 +35,8 @@ crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 7 か所だ
 - Esc は右クリックで開いたメニューだけを閉じ、元のメニューに戻ります。ほかの項目にポインターを移しても閉じます。
 
 差分の表示のダブルクリックで、日本語の単語を選びます（`word-segments.patch`）。区切りは gpui-base の `unspaced_word_range_at` で決めます。
+
+部品の文言（`locales/ui.yml`）に韓国語（`ko`）を足します（`korean-locale.patch`）。
 
 ## 版を上げるとき
 

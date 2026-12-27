@@ -283,8 +283,8 @@ private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) 
 
 @Composable
 private fun Clear(name: String, on: Boolean, run: () -> Unit) = Box(
-    Modifier.size(s(6)).press("clear:$name", tr("{name} を消す", "name" to name), on, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
-) { Icon("x", size = s(3.5f), tint = C.mutedText.copy(alpha = if (on) 1f else .6f)) }
+    Modifier.size(TOUCH).press("clear:$name", tr("{name} を消す", "name" to name), on, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
+) { Icon("x", size = grip(s(3.5f)), tint = C.mutedText.copy(alpha = if (on) 1f else .6f)) }
 
 @Composable
 fun Select(
@@ -341,14 +341,14 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
     }
     val go = { window.go(Place("list", id)) }
     Row(
-        Modifier.fillMaxWidth().height(u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+        Modifier.fillMaxWidth().heightIn(min = u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
                 m.layers.menu(bounds, listOf(Choice(tr("開く"), run = go), Choice(if (open) tr("折りたたむ") else tr("展開"), run = fold)), Corner.Free)
             }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(end = s(1)).size(s(6)).press("fold:$id", if (open) tr("折りたたむ") else tr("展開"), corner = Round.md, run = fold), contentAlignment = Alignment.Center) {
-            Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
+        Box(Modifier.padding(end = s(1)).size(TOUCH).press("fold:$id", if (open) tr("折りたたむ") else tr("展開"), corner = Round.md, run = fold), contentAlignment = Alignment.Center) {
+            Icon(if (open) "chevron-down" else "chevron-right", size = grip(rem(.875f)), tint = C.mutedText)
         }
         Icon(row.text("icon"), size = u(14), tint = tint(row.text("tint"), C.foreground))
         Txt(row.text("name"), Modifier.weight(1f, fill = false), bold = true, lines = 1)

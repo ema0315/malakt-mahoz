@@ -125,7 +125,7 @@ private struct EventRow: View {
                     Txt(who.text("name"), bold: true, lines: 1)
                     MainStar()
                 }
-                Told(lead: lead, text: row.text("text"))
+                Remark(lead: lead, text: row.text("text"))
                 if let who, !who.isNull("badge") { Badge(who.text("badge")) }
                 Quiet(row.text("time"), lines: 1)
                 if row.flag("history") { Btn(tr("変更履歴"), fill: .ghost, size: .xs) { m.history(id) } }
@@ -139,16 +139,16 @@ extension EventRow: Equatable {
     nonisolated static func == (a: EventRow, b: EventRow) -> Bool { a.id == b.id && a.mark == b.mark }
 }
 
-private struct Told: View {
+private struct Remark: View {
     let lead: String
     let text: String
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        let font = Look.face(rem(Size.SM))
-        let gap = max(0, rem(Size.SM) * 1.618 - font.lineHeight)
-        let first = Text(verbatim: lead).font(Font(Look.face(rem(Size.SM), bold: true) as CTFont)).foregroundColor(C.foreground)
+        let font = Look.face(letters(Size.SM))
+        let gap = max(0, letters(Size.SM) * 1.618 - font.lineHeight)
+        let first = Text(verbatim: lead).font(Font(Look.face(letters(Size.SM), bold: true) as CTFont)).foregroundColor(C.foreground)
         let rest = Text(verbatim: text).font(Font(font as CTFont)).foregroundColor(C.mutedText)
         (first + rest)
             .lineSpacing(gap)
@@ -285,7 +285,8 @@ struct Bubble: View {
 
     private var head: some View {
         let who = row.obj("who")
-        return HStack(spacing: s(2)) {
+        let flow = Look.big ? AnyLayout(Wrap(gap: s(2), gapY: 0)) : AnyLayout(HStackLayout(spacing: s(2)))
+        return flow {
             if !mine {
                 Txt(who.text("name"), lines: 1)
                 if who.flag("main") { MainStar() }

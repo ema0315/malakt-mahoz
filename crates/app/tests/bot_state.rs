@@ -2614,6 +2614,172 @@ fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_switches_its_bot_here, switches_its_bot_here);
 
+fn pick_side_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
+    let order: Vec<String> = bots(cx).into_iter().map(|b| b.id).collect();
+    let ix = order.iter().position(|id| id == bot).unwrap();
+    show_chats_here(cx, here);
+    click_here(cx, here, ("ai-side-bot", ix));
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    ui(&mut here.cx(cx), here.window, |_, _| {});
+}
+
+fn attached_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
+    here.cx(cx).update(|cx| {
+        let session = here.chat.read(cx).session().read(cx);
+        session.attached.iter().map(|(id, _)| id.clone()).collect()
+    })
+}
+
+fn keeps_what_is_being_written_with_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let chat = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chat.update(cx, |pane, cx| {
+            pane.focus_input(window, cx);
+            pane.attach_task("q7xk2mvp", "吾輩は猫である".into(), cx);
+        });
+        type_text(window, "見当がつかぬ", cx);
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    assert_eq!(attached_here(cx, &here), ["q7xk2mvp"], "{spot:?}");
+
+    pick_side_bot_here(cx, &here, &world.b.id);
+    assert_eq!(typed_here(cx, &here), "", "{spot:?}");
+    assert!(attached_here(cx, &here).is_empty(), "{spot:?}");
+
+    pick_side_bot_here(cx, &here, &world.a.id);
+    assert_eq!(typed_here(cx, &here), "見当がつかぬ", "{spot:?}");
+    assert_eq!(attached_here(cx, &here), ["q7xk2mvp"], "{spot:?}");
+}
+every_place!(
+    every_place_keeps_what_is_being_written_with_its_bot,
+    keeps_what_is_being_written_with_its_bot_here
+);
+
+fn attach_file_here(cx: &mut TestAppContext, here: &Here, path: std::path::PathBuf) {
+    here.cx(cx).update(|cx| {
+        let session = here.chat.read(cx).session().clone();
+        session.update(cx, |s, cx| s.attach_paths(vec![path], cx));
+    });
+}
+
+fn files_here(cx: &mut TestAppContext, here: &Here, count: usize) -> Vec<(String, String)> {
+    until_here(cx, here, "見当がつかぬ", |s| {
+        s.files.len() == count && !s.files_loading()
+    });
+    here.cx(cx).update(|cx| {
+        let files = &here.chat.read(cx).session().read(cx).files;
+        let named = files.iter().map(|file| {
+            let part = file.part.as_ref().unwrap();
+            let text = std::fs::read_to_string(&part.path).unwrap();
+            (file.name.to_string(), text)
+        });
+        named.collect()
+    })
+}
+
+fn adds_a_file_beside_the_one_kept_with_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let [first, second] = [
+        ("k3vd.txt", "吾輩は猫である。"),
+        ("w8pz.txt", "名前はまだ無い。"),
+    ];
+    let write = |(name, text): (&str, &str)| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    attach_file_here(cx, &here, write(first));
+    files_here(cx, &here, 1);
+    pick_side_bot_here(cx, &here, &world.b.id);
+    pick_side_bot_here(cx, &here, &world.a.id);
+    attach_file_here(cx, &here, write(second));
+    let kept = [first, second].map(|(name, text)| (name.to_owned(), text.to_owned()));
+    assert_eq!(files_here(cx, &here, 2), kept, "{spot:?}");
+}
+every_place!(
+    every_place_adds_a_file_beside_the_one_kept_with_its_bot,
+    adds_a_file_beside_the_one_kept_with_its_bot_here
+);
+
+#[gpui_kit::test]
+fn a_file_still_loading_when_the_bot_is_switched_arrives_after_coming_back(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k3vd.txt");
+    std::fs::write(&path, "吾輩は猫である。").unwrap();
+    cx.update(|cx| {
+        here.chat.update(cx, |pane, cx| {
+            let session = pane.session().clone();
+            session.update(cx, |s, cx| s.attach_paths(vec![path], cx));
+            pane.show_bot(&world.b.id, cx);
+            pane.show_bot(&world.a.id, cx);
+            assert!(pane.session().read(cx).files_loading());
+        })
+    });
+    let kept = [("k3vd.txt".to_owned(), "吾輩は猫である。".to_owned())];
+    assert_eq!(files_here(cx, &here, 1), kept);
+}
+
+fn asks_for_another_bot_when_its_bot_is_deleted_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "も思わなか");
+    until_here(cx, &here, "名前はまだ無い。", |s| {
+        !s.busy && s.items.len() == 2
+    });
+    let chat = shown_here(cx, &here).0;
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.delete_ai_bot(&world.a.id).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    let sent = world.sent_count();
+    say_here(cx, &here, "薄暗いじめじめ");
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    assert_eq!(world.sent_count(), sent, "{spot:?}");
+    assert_eq!(shown_here(cx, &here), (chat.clone(), None), "{spot:?}");
+    assert!(
+        found_here(cx, &here, "ai-settings-error"),
+        "{spot:?}: 削除されたことが出ない"
+    );
+
+    pick_side_bot_here(cx, &here, &world.b.id);
+    assert_eq!(
+        shown_here(cx, &here),
+        (chat.clone(), Some(world.b.id.clone())),
+        "{spot:?}"
+    );
+    world.say_back("煮て食う。");
+    let chosen = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chosen.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    until_here(cx, &here, "煮て食う。", |s| {
+        !s.busy && s.items.len() == 4
+    });
+    let system = world.system(sent);
+    assert!(system.contains(&world.b.instructions), "{spot:?}: {system}");
+    assert_eq!(stored_chat(cx, &chat)["bot"], world.b.id, "{spot:?}");
+}
+every_place!(
+    every_place_asks_for_another_bot_when_its_bot_is_deleted,
+    asks_for_another_bot_when_its_bot_is_deleted_here
+);
+
 fn drop_text_here(
     cx: &mut TestAppContext,
     here: &Here,
@@ -13736,4 +13902,95 @@ fn a_pane_in_another_process_saves_only_the_field_changed_while_setting_up(
     agents_only_in_wsl(cx, &world, &["acp-claude"]);
     let (_, here) = two_places(cx, &world, Spot::Child);
     only_the_field_changed_in_a_chat_is_saved(cx, &world, &here, Field::Model);
+}
+
+fn main_id(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id)
+}
+
+#[gpui_kit::test]
+fn a_memory_the_bot_saved_and_the_user_forgot_is_not_sent_to_the_next_request(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    set_bot(cx, &world.a.id);
+    world.reply(tool_reply(
+        "t1",
+        "remember_for_bot",
+        json!({"bot_id": world.a.id, "fact": "獰悪な種族"}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "remember_for_bot",
+        json!({"bot_id": world.a.id, "fact": "ニャーニャー泣"}),
+    ));
+    world.say_back("名前はまだ無い。");
+    send(cx, "書生という人間");
+    wait(cx, "しかしその当時", |s| !s.busy);
+    let saved = bot(cx, &world.a.id);
+    assert!(saved.memories().any(|m| m == "獰悪な種族"));
+    assert!(saved.memories().any(|m| m == "ニャーニャー泣"));
+
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 1);
+    let settings = settings_of(cx, &view, Place::Customize);
+    ui(cx, window, |_, cx| {
+        settings.update(cx, |s, cx| s.forget(&world.a.id, "獰悪な種族", cx))
+    });
+    ui(cx, window, |_, _| {});
+    let after = bot(cx, &world.a.id);
+    let kept: Vec<&str> = after.memories().collect();
+    assert!(!kept.contains(&"獰悪な種族"), "{kept:?}");
+    assert!(kept.contains(&"ニャーニャー泣"), "{kept:?}");
+
+    set_bot(cx, &world.a.id);
+    let before = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    send(cx, "ここで始めて人間");
+    wait(cx, "書生という", |s| !s.busy);
+    let request = world.sent.lock().unwrap()[before].to_string();
+    assert!(request.contains("- ニャーニャー泣"), "{request}");
+    assert!(!request.contains("- 獰悪な種族"), "{request}");
+
+    set_bot(cx, &world.b.id);
+    let before = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    send(cx, "じめじめした所");
+    wait(cx, "ニャーニャー泣いて", |s| !s.busy);
+    let request = world.sent.lock().unwrap()[before].to_string();
+    assert!(request.contains("- 吾輩はここで始め"), "{request}");
+    assert!(!request.contains("- ニャーニャー泣"), "{request}");
+    assert!(!request.contains("- 獰悪な種族"), "{request}");
+}
+
+#[gpui_kit::test]
+fn deleting_the_main_bot_hands_main_to_the_first_bot_left(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let seeded = three_bots(&mut store);
+    store.set_main_ai_bot(&seeded.1.id).unwrap();
+    let world = start_with(cx, store, seeded);
+    assert_eq!(main_id(cx), world.a.id);
+    let (window, view) = open(cx);
+    set_bot(cx, &world.a.id);
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 1);
+    let settings = settings_of(cx, &view, Place::Customize);
+    ui(cx, window, |_, cx| {
+        settings.update(cx, |s, cx| s.delete_bot(&world.a.id, cx))
+    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        bots(cx).into_iter().map(|b| b.id).collect::<Vec<_>>(),
+        vec![world.first.id.clone(), world.b.id.clone()]
+    );
+    assert_eq!(main_id(cx), world.first.id);
+
+    let before = world.sent_count();
+    world.say_back("名前はまだ無い。");
+    send(cx, "見当がつかぬ");
+    wait(cx, "ここで始めて人間", |s| !s.busy);
+    assert_eq!(current_bot(cx), world.first.id);
+    let system = world.system(before);
+    assert!(!system.contains(&world.a.instructions), "{system}");
 }

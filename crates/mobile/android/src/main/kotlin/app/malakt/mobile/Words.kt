@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.intl.LocaleList
 import java.io.File
 import java.util.Locale
 import org.json.JSONObject
@@ -16,10 +17,17 @@ object Words {
         private set
     var chosen by mutableStateOf("")
         private set
+    private var lang by mutableStateOf("ja")
+    val script get() = when (lang) {
+        "zh-hans" -> LocaleList("zh-Hans-CN")
+        "zh-hant" -> LocaleList("zh-Hant-TW")
+        "ko" -> LocaleList("ko-KR")
+        else -> null
+    }
 
     private fun kept(context: Context) = context.getSharedPreferences("profiles", 0)
 
-    class Heard(val chosen: String, val languages: List<JSONObject>, val english: Map<String, String>)
+    class Heard(val lang: String, val chosen: String, val languages: List<JSONObject>, val english: Map<String, String>)
 
     fun load(context: Context? = null) = take(ask(context, context?.let(::kept)?.getString("current", "data").orEmpty()))
 
@@ -32,10 +40,11 @@ object Words {
         if (context != null) asked.put("profile", File(context.filesDir, "$profile.sqlite3").absolutePath)
         val said = JSONObject(Main.call("", asked.toString()))
         val words = said.optJSONObject("words") ?: JSONObject()
-        return Heard(chosen, said.rows("languages"), words.keys().asSequence().associateWith { words.getString(it) })
+        return Heard(said.optString("lang", "ja"), chosen, said.rows("languages"), words.keys().asSequence().associateWith { words.getString(it) })
     }
 
     fun take(heard: Heard) {
+        lang = heard.lang
         chosen = heard.chosen
         languages = heard.languages
         english = heard.english

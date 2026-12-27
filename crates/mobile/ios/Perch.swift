@@ -206,7 +206,7 @@ enum Glide {
         return true
     }
 
-    private func halt() {
+    func halt() {
         link?.invalidate()
         link = nil
     }

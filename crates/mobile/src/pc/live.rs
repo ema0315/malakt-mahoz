@@ -75,6 +75,7 @@ struct Seen {
     bare: bool,
     hello: Value,
     terminals: Value,
+    strip: Value,
     grids: BTreeMap<u64, Grid>,
     changes: u64,
     chats: BTreeMap<String, Chat>,
@@ -179,6 +180,7 @@ impl Live {
                 bare: false,
                 hello: Value::Null,
                 terminals: json!([]),
+                strip: Value::Null,
                 grids: BTreeMap::new(),
                 changes: 0,
                 chats: BTreeMap::new(),
@@ -492,6 +494,7 @@ impl Live {
             if hello["terminals"].is_array() {
                 seen.terminals = hello["terminals"].clone();
             }
+            seen.strip = hello["strip"].clone();
             let place = serde_json::from_value::<Vec<IpAddr>>(hello["addresses"].clone()).ok();
             if let Some(addresses) = place.filter(|all| !all.is_empty()) {
                 seen.place = Some((port, addresses));
@@ -514,7 +517,10 @@ impl Live {
     fn hear(&self, event: Value) {
         match event["event"].as_str() {
             Some("terminals") => {
-                self.change(|seen| seen.terminals = event["terminals"].clone());
+                self.change(|seen| {
+                    seen.terminals = event["terminals"].clone();
+                    seen.strip = event["strip"].clone();
+                });
             }
             Some("screen") => self.draw(event),
             Some("agent") => {
@@ -625,6 +631,7 @@ impl Live {
             "shells": seen.hello["shells"],
             "shell": seen.hello["shell"],
             "terminals": seen.terminals,
+            "strip": seen.strip,
             "screen": screen,
         })
     }

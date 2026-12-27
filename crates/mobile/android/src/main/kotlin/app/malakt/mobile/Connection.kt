@@ -110,6 +110,14 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
         }
     }
 
+    val paired get() = prefs.contains("link.key")
+
+    val endpoints: List<String>
+        get() {
+            stamp
+            return under("ai.").mapNotNull { name -> runCatching { read(name) }.getOrNull()?.endpoint }.filter { it.isNotEmpty() }.distinct().sorted()
+        }
+
     private fun under(head: String) = prefs.all.keys.filter { it.startsWith(head) }.map { it.removePrefix(head) }
 
     fun handed(profile: String, options: List<JSONObject>): JSONObject {

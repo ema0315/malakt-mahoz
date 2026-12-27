@@ -3,7 +3,7 @@ use std::{
     sync::{PoisonError, RwLock},
 };
 
-use super::{english, pairs, AREAS};
+use super::{english, pairs, shipped, AREAS};
 
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NAME: usize = 60;
@@ -299,13 +299,11 @@ pub fn offer(tongues: Vec<Tongue>) -> Vec<&'static Tongue> {
             made.push(keep(tongue));
         }
     }
-    *OFFERED.write().unwrap_or_else(PoisonError::into_inner) = made.clone();
-    made
+    *OFFERED.write().unwrap_or_else(PoisonError::into_inner) = made;
+    offered()
 }
 
 pub fn offered() -> Vec<&'static Tongue> {
-    OFFERED
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
+    let added = OFFERED.read().unwrap_or_else(PoisonError::into_inner);
+    shipped::beside(shipped::open(), &added)
 }

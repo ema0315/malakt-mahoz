@@ -156,7 +156,7 @@ fun SyncButton(m: Mobile) {
     LaunchedEffect(m.nudges) { if (m.nudges > 0) m.layers.tip(told, bounds) }
     Box(Modifier.keep { bounds = it }, Alignment.Center) {
         Btn(fill = Fill.Ghost, size = Big.S, tip = told, tag = "sync-now") { m.syncNow() }
-        SyncMark(m.signal, rem(Big.S.icon))
+        SyncMark(m.signal, grip(rem(Big.S.icon)))
     }
 }
 
@@ -165,12 +165,12 @@ fun SpaceMark(m: Mobile, space: JSONObject) {
     val tie = m.tie(space) ?: return
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(
-        Modifier.size(u(24)).keep { bounds = it }.press("space-sync:${space.text("id")}", tie.told, active = C.pressed, corner = Round.md, hold = { m.layers.tip(tie.told, bounds) }) {
+        Modifier.size(TOUCH).keep { bounds = it }.press("space-sync:${space.text("id")}", tie.told, active = C.pressed, corner = Round.md, hold = { m.layers.tip(tie.told, bounds) }, more = "") {
             m.layers.tip(tie.told, bounds)
             if (m.edits && tie.account.isNotEmpty()) m.accounts.sync(tie.account)
         },
         Alignment.Center,
-    ) { SyncMark(finished(tie.signal), s(3.5f), tint = C.mutedText) }
+    ) { SyncMark(finished(tie.signal), grip(s(3.5f)), tint = C.mutedText) }
 }
 
 @Composable

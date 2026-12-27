@@ -482,7 +482,11 @@ fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowH
     ui(cx, window, |_, _| {});
 }
 
-fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os_window: bool) {
+fn the_carried_chips_keep_inside_their_round_corners(
+    cx: &mut TestAppContext,
+    os_window: bool,
+    kinds: &[&str],
+) {
     use malakt_core::panes::Action;
     use malakt_mahoz::theme::{self, Choice};
     let seed = start(cx);
@@ -522,7 +526,7 @@ fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os
         ("workspace", center(cx, left, ("ws", ws))),
         ("tab", center(cx, left, ("pane-tab", 1usize))),
     ];
-    for (kind, from) in grips {
+    for (kind, from) in grips.into_iter().filter(|(kind, _)| kinds.contains(kind)) {
         drag(cx, left, from, over, false);
         let drawn = match os_window {
             true => carried_in_the_os_window(cx).expect(kind).0,
@@ -553,12 +557,24 @@ fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os
 
 #[gpui_kit::test]
 fn the_carried_chip_keeps_inside_its_round_corners_in_its_own_os_window(cx: &mut TestAppContext) {
-    the_carried_chips_keep_inside_their_round_corners(cx, true);
+    the_carried_chips_keep_inside_their_round_corners(cx, true, &["task", "workspace", "tab"]);
 }
 
 #[gpui_kit::test]
-fn the_carried_chip_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
-    the_carried_chips_keep_inside_their_round_corners(cx, false);
+fn the_carried_task_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false, &["task"]);
+}
+
+#[gpui_kit::test]
+fn the_carried_workspace_keeps_inside_its_round_corners_in_the_other_window(
+    cx: &mut TestAppContext,
+) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false, &["workspace"]);
+}
+
+#[gpui_kit::test]
+fn the_carried_tab_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false, &["tab"]);
 }
 
 #[gpui_kit::test]
@@ -1618,4 +1634,47 @@ fn link_chips_are_dragged_to_a_window_of_another_process(
         assert_eq!(chip_in(right, cx), None);
         assert!(!cx.has_active_drag());
     });
+}
+
+#[gpui_kit::test]
+fn a_task_deleted_while_it_is_carried_is_not_dropped_or_moved_on_release(cx: &mut TestAppContext) {
+    let seed = start(cx);
+    let (window, view) = open(
+        cx,
+        Point::default(),
+        win(1600., 1000.),
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let before = titles(cx, &view);
+    assert_eq!(before.len(), 3);
+    let carried = task(cx, &before[0]);
+    let from = center(cx, window, ("title", 0usize));
+    let third = center(cx, window, ("title", 2usize));
+
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    for step in 1..=2 {
+        let t = step as f32 / 2.;
+        let at = point(
+            from.x + (third.x - from.x) * t,
+            from.y + (third.y - from.y) * t,
+        );
+        v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    cx.update(|cx| {
+        assert!(view.read(cx).task_drag.is_some());
+        db::shared(cx).update(cx, |db, _| db.store.delete_task(&carried.id).unwrap());
+        view.update(cx, |v, cx| v.reload(cx));
+    });
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_up(third, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |_, _| {});
+
+    let after = titles(cx, &view);
+    assert_eq!(after, before[1..].to_vec());
+    cx.update(|cx| assert!(view.read(cx).task_drag.is_none()));
+    assert_eq!(all_tasks(cx).len(), 4);
 }

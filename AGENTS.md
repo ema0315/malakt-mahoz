@@ -80,6 +80,7 @@
 - 訳の抜け、囲んでいない日本語、担当の間で違う英語は、`crates/words` の単体テストが止める。
 - 言語を選んでいないときは OS の言語で出る。`malakt_words::follow_the_os()` を呼ばないテストでは、OS の言語によらず日本語で出る。スマホは `ios.yml` と `mobile.yml` をスタックのブランチで `english` を付けて起動すると、英語の画面の画像が残る。
 - 入力欄の薄い文字は `.placeholder(mark!("…"))` と書く。訳すのと、言語を切り替えたときの書き換えは `crates/app/src/language.rs` が行う。
+- 韓国語・簡体字・繁体字の訳は `crates/words/<言語>/<担当>/words.tsv` に「日本語、タブ、訳」で書き、確認の文も訳す。`crates/words/src/shipped.rs` の `OPEN` に入れた言語だけが選択肢に出る。`OPEN` の言語は全部の文言に訳が要り、欠けは単体テストが止める。
 - 表示言語はプラグインで増える。言語で分ける所は `malakt_words::lang()`（追加した言語では `En`）で分け、言語のコードが要る所は `malakt_words::shown().code()` を使う。
 - 確認の文とボタン、保存した文と比べる文言は、プラグインで訳せない。`crates/words/src/added.rs` の `GUARDED` の語を含まないものは `crates/words/fixed.txt` に足す。
 - bot と MCP に返す文は `malakt_words::built_in` の中で作り、プラグインの訳を入れない。

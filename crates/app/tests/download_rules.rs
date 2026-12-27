@@ -1,16 +1,29 @@
+use gpui_kit::TestAppContext;
+use malakt_core::Store;
 use malakt_mahoz::download_rules::{self, Rules};
-use malakt_mahoz::downloads::{download_target, holding_dir, Target};
+use malakt_mahoz::downloads::{self, download_target, holding_dir, Target};
 use std::path::Path;
 
 const URL: &str = "https://ij8nrifm.example/q7xk2mvp?n=3";
 
-#[test]
-fn a_download_goes_to_the_folder_of_the_rules() {
+fn save(cx: &mut TestAppContext, rules: Rules) {
+    cx.update(|cx| downloads::shared(cx).update(cx, |d, cx| d.set_rules(rules, cx)))
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_download_goes_to_the_folder_of_the_saved_rules(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
     let dir = tempfile::tempdir().unwrap();
-    download_rules::set_current(&Rules {
-        folder: Some(dir.path().to_owned()),
-        ..Rules::default()
-    });
+    let folder = Some(dir.path().to_owned());
+    save(
+        cx,
+        Rules {
+            folder,
+            ..Rules::default()
+        },
+    );
     let suggested = Path::new("/q7xk2mvp/a.zip");
     assert_eq!(
         download_target(URL, suggested),
@@ -25,6 +38,6 @@ fn a_download_goes_to_the_folder_of_the_rules() {
     assert_eq!(taken.path.file_name().unwrap(), "a.zip");
     let inside = dir.path().join("b.zip");
     assert_eq!(download_target(URL, &inside).path, inside);
-    download_rules::set_current(&Rules::default());
+    save(cx, Rules::default());
     assert_eq!(download_rules::current(), Rules::default());
 }

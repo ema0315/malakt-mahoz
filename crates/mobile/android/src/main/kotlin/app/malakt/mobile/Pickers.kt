@@ -149,9 +149,9 @@ private fun ClearRow(modifier: Modifier = Modifier, run: () -> Unit) =
 
 @Composable
 private fun Turn(icon: String, tip: String, run: () -> Unit) = Box(
-    Modifier.size(s(6)).press(tip, tip, base = C.background, active = C.pressed, corner = Round.md, run = run).edge(1.dp, C.input, RoundedCornerShape(Round.md)),
+    Modifier.size(TOUCH).press(tip, tip, base = C.background, active = C.pressed, corner = Round.md, run = run).edge(1.dp, C.input, RoundedCornerShape(Round.md)),
     contentAlignment = Alignment.Center,
-) { Icon(icon, size = rem(.875f)) }
+) { Icon(icon, size = grip(rem(.875f))) }
 
 private val sunday get() = Color(if (Look.dark) 0xfff58f9c else 0xffbe3348)
 
@@ -172,8 +172,8 @@ private fun DayCell(day: JSONObject, first: Boolean, last: Boolean, modifier: Mo
     val ink = when (day.text("tone")) { "danger" -> sunday; "info" -> saturday; else -> C.foreground }
     Box(modifier.clip(RoundedCornerShape(left, right, right, left)).background(band).padding(1.dp)) {
         Box(
-            Modifier.fillMaxWidth().height(s(8)).alpha(if (day.optBoolean("out") && !on) .45f else 1f)
-                .press("day:${day.text("value").take(10)}", base = if (on) C.primary else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
+            Modifier.fillMaxWidth().heightIn(min = s(8)).alpha(if (day.optBoolean("out") && !on) .45f else 1f)
+                .press("day:${day.text("value").take(10)}", day.text("value").take(10), base = if (on) C.primary else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
                 .then(
                     if (day.optBoolean("today")) Modifier.border(2.dp, if (on) C.primaryText.copy(alpha = .8f) else C.foreground.copy(alpha = .6f), RoundedCornerShape(Round.md))
                     else Modifier,
@@ -635,10 +635,7 @@ fun Mobile.history(id: String) = layers.dialog(tr("変更履歴"), u(600), bare 
 @Composable
 private fun HistoryRow(row: JSONObject, same: String) =
     Stack(Modifier.fillMaxWidth().panel(C.secondary.copy(alpha = .4f), C.border, Round.lg).padding(s(3)), s(1.5f)) {
-        Line(Modifier.fillMaxWidth(), s(3)) {
-            Txt(row.text("name"), Modifier.weight(1f), bold = true, lines = 1)
-            Quiet(row.text("time"), size = Size.SM, lines = 1)
-        }
+        Ends(s(3), { Txt(row.text("name"), it, bold = true, lines = 1) }) { Quiet(row.text("time"), size = Size.SM, lines = 1) }
         row.optJSONObject("who")?.let { who ->
             Line(gap = s(1.5f)) {
                 Speaker(who, if (who.has("motion")) u(24) else s(6))

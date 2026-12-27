@@ -9,6 +9,9 @@ import java.util.UUID
 import org.json.JSONObject
 
 data class Place(val kind: String = "home", val id: String = "", val chat: String = "") {
+    val tabbed get() = kind == "terminal" || kind == "browser"
+    val page get() = if (tabbed) Place("terminal") else this
+
     fun json() = json("kind" to kind, "id" to id, "chat" to chat)
 }
 
@@ -40,6 +43,10 @@ class Window(place: Place = Place()) {
     val terminal = Terminal()
     private val modes = mutableStateMapOf<String, Compose>()
     var focused by mutableStateOf("")
+
+    init {
+        if (place.tabbed) terminal.wants(place.kind)
+    }
 
     fun entitle(place: Place, title: String) {
         titles[place] = title
@@ -99,6 +106,7 @@ class Window(place: Place = Place()) {
     private fun shift(next: Place) {
         carry(next)
         place = next
+        if (next.tabbed) terminal.wants(next.kind)
         picked.clear()
     }
 
@@ -140,6 +148,7 @@ class Window(place: Place = Place()) {
         val kept = json("q" to record.text("query").ifEmpty { null }, "tab" to tab, "sort" to sort.takeIf { it > 0 })
         for (key in kept.keys().asSequence().toList()) if (kept.isNull(key)) kept.remove(key)
         if (kept.length() > 0) lists[space] = kept
+        if (place.tabbed) terminal.turn(place.kind)
     }
 
     fun restore(record: JSONObject): Window = if (record.has("current")) earlier(record) else apply {
@@ -150,6 +159,7 @@ class Window(place: Place = Place()) {
         ahead = record.rows("ahead").map { it.place() }
         val saved = record.obj("lists")
         for (scope in saved.keys()) lists[scope] = saved.getJSONObject(scope)
+        if (place.tabbed) terminal.turn(place.kind)
     }
 
     fun copied() = Window().restore(JSONObject(record().toString()))

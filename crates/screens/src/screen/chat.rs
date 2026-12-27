@@ -85,7 +85,13 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         talk.workspace.as_deref(),
         talk.routine.as_deref(),
     )?;
-    out["face"] = ctx.bot_face(bot);
+    if let Some(of) = &talk.thread {
+        out["gone"] = json!(out["gone"] == true || crate::native::talk::bot_gone(ctx.s, &of.chat)?);
+    }
+    out["face"] = match out["gone"] == true {
+        true => ctx.gone_bot_face(),
+        false => ctx.bot_face(bot),
+    };
     out["bubbles"] = bubbles(ctx, bot)?;
     if let Some(space) = out["workspace"].as_str().and_then(|id| ctx.space(id)) {
         out["place"] = super::space_look(space);

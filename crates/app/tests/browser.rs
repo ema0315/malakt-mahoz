@@ -4642,6 +4642,30 @@ fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext
     assert_eq!(log[0].url, api);
     assert_eq!(log[0].body, "吾輩は猫である");
     assert_eq!(log[0].cert.as_deref(), Some("legacy.p12"));
+}
+every_shell_place!(
+    every_shell_place_lets_an_artifact_talk_to_an_allowed_api,
+    an_artifact_page_talks_to_an_api_the_user_allows_here
+);
+
+fn an_allowed_api_is_refused_and_forgotten_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    cx.executor().allow_parking();
+    let world = start_for(cx, spot);
+    let id = make_artifact(cx, None, "q7xk2mvp", "<p>q7xk2mvp</p>");
+    let (port, got) = web_server(CREATED);
+    let api = format!("http://127.0.0.1:{port}/v1/q7xk2mvp");
+    let origin = format!("http://127.0.0.1:{port}");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    let (tab, page) = open_artifact(cx, window, &id);
+    let fake = world.fake(tab);
+    page_fetch(world, tab, &page, 1, &api);
+    ui(cx, window, |_, _| {});
+    click(cx, window, "net-ask-allow");
+    let answer = page_answer(cx, window, &fake, 1);
+    assert!(answer.starts_with("{\"ok\":"), "{spot:?}: {answer}");
 
     page_fetch(world, tab, &page, 2, &api);
     let answer = page_answer(cx, window, &fake, 2);
@@ -4709,8 +4733,8 @@ fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext
     );
 }
 every_shell_place!(
-    every_shell_place_lets_an_artifact_talk_to_an_allowed_api,
-    an_artifact_page_talks_to_an_api_the_user_allows_here
+    every_shell_place_refuses_and_forgets_an_allowed_api,
+    an_allowed_api_is_refused_and_forgotten_here
 );
 
 fn the_net_panel_keeps_inside_its_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {
@@ -5239,6 +5263,47 @@ every_shell_place!(
     every_shell_place_shows_the_task_beside_the_page,
     the_task_shows_beside_the_page
 );
+
+#[gpui_kit::test]
+fn a_task_url_brings_the_page_the_bot_opened_to_front_without_a_new_tab(cx: &mut TestAppContext) {
+    let (world, window, view, pane) = start_chat(cx);
+    world.call(
+        "browser",
+        json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
+        "一番獰悪な種族",
+    );
+    say(cx, window, &pane, "人間中で一番");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    let tab = serde_json::from_str::<Value>(&result).unwrap()["tab"]
+        .as_u64()
+        .expect("吾輩は猫");
+    assert_eq!(terms(cx, |t| t.active), None);
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+
+    let id = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            let draft = TaskDraft {
+                title: "獰悪な種族".into(),
+                urls: vec!["https://ij8nrifm.example/doc".into()],
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    open_task(cx, window, &view, &id);
+    click(cx, window, ("task-url", 0usize));
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+    assert_eq!(
+        terms(cx, |t| t.active_page().and_then(|p| p.task.clone())),
+        Some(id.clone())
+    );
+
+    click(cx, window, ("task-url", 0usize));
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+}
 
 #[gpui_kit::test]
 fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
@@ -7964,4 +8029,363 @@ fn a_folder_pattern_changed_in_another_window_is_kept(cx: &mut TestAppContext) {
         click(cx, first, "download-subfolder");
         assert_eq!(rules(cx).subfolder.as_deref(), expected);
     }
+}
+
+#[gpui_kit::test]
+fn a_downloaded_file_is_attached_to_a_task_and_opened_again_from_the_attachment(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, view) = start_with_chat(cx);
+    let task = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_task(None, &TaskDraft::titled("んと見"))
+                .unwrap()
+                .id
+        })
+    });
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("吾輩は猫.pdf");
+    let url = "https://ij8nrifm.example/吾輩は猫.pdf".to_owned();
+    world.send(
+        tab,
+        Event::Download(Note::Started {
+            url: url.clone(),
+            path: path.clone(),
+            ask: false,
+        }),
+    );
+    cx.run_until_parked();
+    std::fs::write(&path, b"%PDF-1.4 q7xk2mvp").unwrap();
+    world.send(
+        tab,
+        Event::Download(Note::Finished {
+            url,
+            path: Some(path.clone()),
+            ok: true,
+        }),
+    );
+    cx.run_until_parked();
+    let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    assert_eq!(item.state, downloads::State::Done);
+
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.attach_paths_to(&task, std::slice::from_ref(&path), cx)
+        })
+    });
+    cx.run_until_parked();
+    let attached = store(cx, |s| s.attachments(&task).unwrap());
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].name, "吾輩は猫.pdf");
+    let id = attached[0].id.clone();
+    let url = malakt_mahoz::attachment_page::page_url(&id, &attached[0].name);
+
+    for _ in 0..2 {
+        click(cx, window, "browser-new");
+        let opened = terms(cx, |t| t.active_page().map(|p| p.id)).expect("吾輩は猫である");
+        input_and_press(cx, window, &malakt_core::attachmentlink::url(&id), "enter");
+        assert!(
+            world
+                .fake(opened)
+                .calls
+                .borrow()
+                .contains(&format!("load {url}")),
+            "{:?}",
+            world.fake(opened).calls.borrow()
+        );
+        assert_eq!(
+            terms(cx, |t| t.page(opened).map(|p| p.label())),
+            Some("吾輩は猫.pdf".into())
+        );
+        assert!(found(cx, window, "browser-attachment-app"));
+        click(cx, window, ("term-close", opened as usize));
+    }
+    assert_eq!(store(cx, |s| s.attachments(&task).unwrap()).len(), 1);
+}
+
+#[gpui_kit::test]
+fn zoom_stays_with_its_own_tab_and_the_tab_order_is_saved(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://ij8nrifm.example/a");
+    world.send(first, Event::Zoom(Zoom::In));
+    ui(cx, window, |_, _| {});
+    press_in_page(cx, &world, window, first, key("ctrl-f", "cmd-f"));
+    input(cx, window, "書生");
+    press(cx, window, "enter");
+    assert!(visible(cx, window, "browser-find"));
+    assert!(world
+        .fake(first)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c == "find 書生 from top"));
+
+    let second = open_page(cx, window, "https://ij8nrifm.example/b");
+    assert_eq!(terms(cx, |t| t.page(second).unwrap().zoom), 1.0);
+    assert_eq!(terms(cx, |t| t.page(first).unwrap().zoom), 1.1);
+    assert!(!world
+        .fake(second)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.starts_with("find")));
+
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(first));
+    assert_eq!(terms(cx, |t| t.page(first).unwrap().zoom), 1.1);
+    assert_eq!(terms(cx, |t| t.page(second).unwrap().zoom), 1.0);
+    assert_eq!(
+        saved_tabs(cx).as_deref(),
+        Some(r#"["https://ij8nrifm.example/a","https://ij8nrifm.example/b"]"#)
+    );
+}
+
+fn saved_tabs(cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx)
+            .read(cx)
+            .store
+            .setting("browser.tabs")
+            .unwrap()
+    })
+}
+
+#[gpui_kit::test]
+fn a_changed_download_folder_takes_the_next_download_and_clearing_the_list_keeps_both_files(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+
+    open_browser_settings(cx, window, &view);
+    click(cx, window, "download-folder");
+    assert!(cx.did_prompt_for_paths());
+    let folder = first.path().to_owned();
+    cx.simulate_path_prompt_response(move |_| Some(vec![folder]));
+    cx.run_until_parked();
+    assert_eq!(rules(cx).folder.as_deref(), Some(first.path()));
+
+    let download = |cx: &mut TestAppContext, name: &str| {
+        let url = format!("https://ij8nrifm.example/{name}");
+        let dir = cx.update(|cx| downloads::download_dir(cx)).unwrap();
+        let target = downloads::target_in(&dir, &url, std::path::Path::new(name));
+        std::fs::create_dir_all(target.path.parent().unwrap()).unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Started {
+                url: url.clone(),
+                path: target.path.clone(),
+                ask: target.taken,
+            }),
+        );
+        cx.run_until_parked();
+        std::fs::write(&target.path, b"q7xk2mvp").unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Finished {
+                url,
+                path: Some(target.path.clone()),
+                ok: true,
+            }),
+        );
+        cx.run_until_parked();
+        target.path
+    };
+    let one = download(cx, "a.zip");
+    assert_eq!(one, first.path().join("a.zip"));
+    assert_eq!(items(cx).len(), 1);
+    assert_eq!(items(cx)[0].state, downloads::State::Done);
+
+    open_browser_settings(cx, window, &view);
+    click(cx, window, "download-folder");
+    let folder = second.path().to_owned();
+    cx.simulate_path_prompt_response(move |_| Some(vec![folder]));
+    cx.run_until_parked();
+    assert_eq!(rules(cx).folder.as_deref(), Some(second.path()));
+
+    let two = download(cx, "b.zip");
+    assert_eq!(two, second.path().join("b.zip"));
+    let mut names: Vec<String> = items(cx).iter().map(|i| i.name()).collect();
+    names.sort();
+    assert_eq!(names, ["a.zip", "b.zip"]);
+
+    click(cx, window, ("browser-tab", tab as usize));
+    click(cx, window, "open-downloads");
+    ui(cx, window, |window, _| {
+        assert!(window.find(("download", 0usize)).visible());
+        assert!(window.find(("download", 1usize)).visible());
+    });
+    click(cx, window, "downloads-clear");
+    assert!(items(cx).is_empty());
+    assert!(one.is_file() && two.is_file());
+}
+
+#[gpui_kit::test]
+fn the_artifact_title_changed_elsewhere_is_reported_and_read_again_on_save(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let id = make_artifact(cx, None, "q7xk2mvp", "<p>1</p>");
+    click(cx, window, "nav-artifacts");
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", 0usize), cx)
+    });
+    click(cx, window, ("artifact-edit", 0usize));
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            let patch = malakt_core::artifact::Patch {
+                title: Some("w3n8c5rd".into()),
+                ..Default::default()
+            };
+            db.store.update_artifact(&id, &patch).unwrap();
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, cx| {
+        let title = view.read(cx).inputs.artifact_title.clone();
+        title.update(cx, |s, cx| s.set_value("k5p2w9ds".to_owned(), window, cx));
+    });
+    set_editor_body(cx, window, &view, "<p>2</p>");
+    click(cx, window, "artifact-save");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::ArtifactEdit);
+        let error = v.error.clone().expect("title conflict error");
+        assert!(error.contains("題名"), "{error}");
+        assert!(error.contains("w3n8c5rd"), "{error}");
+    });
+    let kept = artifact_now(cx, &id).unwrap();
+    assert_eq!(
+        (kept.title.as_str(), kept.body.as_str()),
+        ("w3n8c5rd", "<p>1</p>")
+    );
+
+    click(cx, window, "artifact-reload");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.error, None);
+        assert_eq!(v.inputs.artifact_title.read(cx).value(), "w3n8c5rd");
+        assert_eq!(v.inputs.artifact_body.read(cx).value(), "<p>1</p>");
+    });
+    set_editor_body(cx, window, &view, "<p>3</p>");
+    click(cx, window, "artifact-save");
+    let now = artifact_now(cx, &id).unwrap();
+    assert_eq!(
+        (now.title.as_str(), now.body.as_str()),
+        ("w3n8c5rd", "<p>3</p>")
+    );
+}
+
+#[gpui_kit::test]
+fn a_draft_typed_in_one_tab_is_not_loaded_by_enter_in_the_other_tab(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://q7xk2mvp.example/a");
+    let second = open_page(cx, window, "https://q7xk2mvp.example/b");
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    click(cx, window, "browser-url");
+    input(cx, window, "m5xq8t w2dk9v");
+    assert_eq!(bar(cx, window), "m5xq8t w2dk9v");
+    click(cx, window, ("browser-tab", second as usize));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), "https://q7xk2mvp.example/b");
+    click(cx, window, "browser-url");
+    press(cx, window, "enter");
+    assert!(!world
+        .fake(second)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.contains("m5xq8t w2dk9v")));
+    assert_eq!(
+        terms(cx, |t| t.page(second).unwrap().url.clone()),
+        "https://q7xk2mvp.example/b"
+    );
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(second));
+    click(cx, window, ("browser-tab", first as usize));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), "https://q7xk2mvp.example/a");
+    assert!(!world
+        .fake(first)
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c.contains("m5xq8t w2dk9v")));
+}
+
+#[gpui_kit::test]
+fn a_late_title_and_icon_go_to_the_tab_they_came_from_after_a_switch(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let first = open_page(cx, window, "https://q7xk2mvp.example/a");
+    let second = open_page(cx, window, "https://q7xk2mvp.example/b");
+    click(cx, window, ("browser-tab", second as usize));
+    ui(cx, window, |_, _| {});
+    let second_label = terms(cx, |t| t.page(second).unwrap().label().to_string());
+    world.send(first, Event::Title("ニャーニ".into()));
+    world.send(first, Event::Icon(RED_ICON.into()));
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        terms(cx, |t| t.page(first).unwrap().label().to_string()),
+        "ニャーニ"
+    );
+    assert_eq!(
+        terms(cx, |t| t.page(first).unwrap().icon_url().map(str::to_owned)),
+        Some(RED_ICON.to_owned())
+    );
+    assert_eq!(
+        terms(cx, |t| t.page(second).unwrap().label().to_string()),
+        second_label
+    );
+    assert_eq!(
+        terms(cx, |t| t
+            .page(second)
+            .unwrap()
+            .icon_url()
+            .map(str::to_owned)),
+        None
+    );
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(second));
+}
+
+#[gpui_kit::test]
+fn a_task_deleted_elsewhere_leaves_its_page_open_and_is_gone_from_the_side(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let task = task_with_url(cx, "それは", "https://q7xk2mvp.example/1");
+    open_task(cx, window, &view, &task);
+    click(cx, window, ("task-url", 0usize));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).unwrap();
+    cx.update_window(window, |_, _, cx| {
+        view.update(cx, |v, cx| v.close_panel(cx))
+    })
+    .unwrap();
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| db.store.delete_task(&task).unwrap())
+    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        terms(cx, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7xk2mvp.example/1"
+    );
+    click(cx, window, "browser-task");
+    ui(cx, window, |_, _| {});
+    assert!(terms(cx, |t| t.page(tab).is_some()));
+    assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(tab));
+    let mut side_shows_the_task = true;
+    ui(cx, window, |window, _| {
+        side_shows_the_task = window.try_find("browser-task-side").is_some()
+            && window
+                .within("browser-task-side")
+                .try_find(("task-url", 0usize))
+                .is_some()
+    });
+    assert!(!side_shows_the_task);
 }

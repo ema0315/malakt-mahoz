@@ -59,7 +59,10 @@ private val ASKED = setOf("repeat", "catch")
 class Mobile(app: Application) : AndroidViewModel(app) {
     companion object { private val renewal = Mutex() }
 
-    val prefs = app.getSharedPreferences("profiles", 0).also { Words.load(app) }
+    val prefs = app.getSharedPreferences("profiles", 0).also {
+        Words.load(app)
+        Buttons.load(app)
+    }
     private val files = app.filesDir
     val cache: File = app.cacheDir
     private val resolver = app.contentResolver
@@ -488,6 +491,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun resize(size: Int) = Buttons.choose(getApplication(), size)
+
     fun refresh() = run {
         call(edit("sweep"), profile)
         load()
@@ -566,7 +571,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             "通知" -> notices()
             "元に戻す" -> undo()
             "ターミナル" -> window.go(Place("terminal"))
-            else -> if (window.place.kind == "terminal") window.terminal.act(name) else return false
+            else -> if (window.place.tabbed) window.terminal.act(name) else return false
         }
         return true
     }

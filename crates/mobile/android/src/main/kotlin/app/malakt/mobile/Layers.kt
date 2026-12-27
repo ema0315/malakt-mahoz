@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -293,7 +294,7 @@ private fun BoxScope.Frame(layer: DialogLayer, close: () -> Unit) {
             Arrangement.spacedBy(s(3)),
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-                Txt(layer.title, Modifier.weight(1f).testTag("dialog-title"), Size.LG, lines = 1)
+                Txt(layer.title, Modifier.weight(1f).heads().testTag("dialog-title"), Size.LG, lines = 1)
                 Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "dialog-close") { if (layer.leave()) close() }
             }
             if (layer.bare) layer.content(this, layer)
@@ -376,7 +377,7 @@ private fun Option(item: Choice, led: Boolean, modifier: Modifier, run: (Rect) -
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val color = if (!item.enabled) C.mutedText else if (item.danger) C.danger else C.popoverText
     Row(
-        modifier.fillMaxWidth().keep { bounds = it }.press("menu:${item.label}", enabled = item.enabled, active = C.accent, corner = minOf(8.dp, Round.md)) { run(bounds) }
+        modifier.fillMaxWidth().keep { bounds = it }.semantics { item.checked?.let { selected = it } }.press("menu:${item.label}", enabled = item.enabled, active = C.accent, corner = minOf(8.dp, Round.md)) { run(bounds) }
             .heightIn(min = rem(1.625f)).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
@@ -417,9 +418,9 @@ private fun BoxScope.Toast(notice: Notice, layers: Layers) {
         Txt(notice.text, Modifier.weight(1f, fill = false), color = text)
         notice.undo?.let { undo ->
             Box(
-                Modifier.size(s(7)).press("undo", tr("元に戻す"), active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
+                Modifier.size(reach(s(7))).press("undo", tr("元に戻す"), active = text.copy(alpha = .2f), corner = Round.md) { layers.hush(); undo() },
                 contentAlignment = Alignment.Center,
-            ) { Icon("undo-2", size = rem(1), tint = text) }
+            ) { Icon("undo-2", size = grip(rem(1)), tint = text) }
         }
     }
 }

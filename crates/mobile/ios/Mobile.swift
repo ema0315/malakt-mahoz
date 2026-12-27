@@ -471,6 +471,11 @@ private let earlierKeys: [String: String] = [
         }
     }
 
+    func resize(_ size: Int) {
+        Look.resize(size)
+        objectWillChange.send()
+    }
+
     func refresh() {
         run { [self] in
             _ = try await call(edit("sweep"), profile)
@@ -535,7 +540,7 @@ private let earlierKeys: [String: String] = [
         case "元に戻す": undo()
         case "ターミナル": window.go(Place("terminal"))
         default:
-            guard window.place.kind == "terminal" else { return false }
+            guard window.place.tabbed else { return false }
             window.terminal.act(name)
         }
         return true

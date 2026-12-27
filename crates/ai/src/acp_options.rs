@@ -1,5 +1,13 @@
+#[cfg(feature = "desktop")]
+use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::provider::Provider;
+#[cfg(feature = "desktop")]
+use crate::provider::{CatalogModel, Effort};
+
+pub const MODELS_SETTING: &str = "ai.agent_models";
 
 const MODEL: &str = "model";
 const THOUGHT_LEVEL: &str = "thought_level";
@@ -111,6 +119,51 @@ pub fn settings(options: &[Value]) -> Vec<Setting> {
             })
         })
         .collect()
+}
+
+pub fn models_key(provider: Provider, shell: Option<&str>) -> String {
+    let listed = crate::seat::listed_key(provider);
+    format!("{listed}|{}", shell.unwrap_or_default())
+}
+
+#[cfg(feature = "desktop")]
+pub fn entry<'a>(models: &'a [CatalogModel], model: &str) -> Option<&'a CatalogModel> {
+    models.iter().find(|m| {
+        if model.is_empty() {
+            m.agent.as_ref().is_some_and(|a| a.current)
+        } else {
+            m.id == model
+        }
+    })
+}
+
+#[cfg(feature = "desktop")]
+pub fn has_settings(models: &[CatalogModel], model: &str) -> bool {
+    match entry(models, model) {
+        Some(found) => found.agent.as_ref().is_some_and(|a| a.settings.is_some()),
+        None => true,
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub fn efforts(models: &[CatalogModel], model: &str) -> Vec<Effort> {
+    let Some(found) = entry(models, model).filter(|_| has_settings(models, model)) else {
+        return Effort::ALL.to_vec();
+    };
+    if found.efforts.is_empty() {
+        return Vec::new();
+    }
+    std::iter::once(Effort::Default)
+        .chain(found.efforts.iter().map(|e| Effort::read(e)))
+        .collect()
+}
+
+#[cfg(feature = "desktop")]
+pub fn default_label(models: &[CatalogModel]) -> String {
+    entry(models, "")
+        .filter(|m| !["", "default", "auto"].contains(&m.id.as_str()))
+        .map(|m| m.name.clone().unwrap_or_else(|| m.id.clone()))
+        .unwrap_or_else(|| say!("標準のモデル").into())
 }
 
 pub fn legacy_models(models: &Value) -> Vec<(String, String)> {

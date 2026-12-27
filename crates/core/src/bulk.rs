@@ -73,16 +73,39 @@ impl BulkOp {
 
 impl Store {
     pub fn bulk_apply(&mut self, ids: &[Id], op: &BulkOp) -> Result<usize> {
-        let mut changed = 0;
+        self.together(|s| {
+            let mut changed = 0;
+            for id in &s.tasks_left(ids)? {
+                let before = s.task(id)?;
+                let mut draft = TaskDraft::from(&before);
+                op.apply(&mut draft);
+                if s.update_task(id, &draft)? != before {
+                    changed += 1;
+                }
+            }
+            Ok(changed)
+        })
+    }
+
+    pub(crate) fn together<T>(&mut self, write: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        if self.conn.is_autocommit() {
+            crate::lock::write_together(self, write)
+        } else {
+            write(self)
+        }
+    }
+
+    pub(crate) fn tasks_left(&self, ids: &[Id]) -> Result<Vec<Id>> {
+        let mut left = Vec::with_capacity(ids.len());
         for id in ids {
-            let before = self.task(id)?;
-            let mut draft = TaskDraft::from(&before);
-            op.apply(&mut draft);
-            if self.update_task(id, &draft)? != before {
-                changed += 1;
+            if self.task_exists(id)? {
+                left.push(id.clone());
             }
         }
-        Ok(changed)
+        match ids.first() {
+            Some(gone) if left.is_empty() => Err(self.missing_task(gone)),
+            _ => Ok(left),
+        }
     }
 }
 
@@ -200,6 +223,19 @@ mod tests {
         let bad = BulkOp::Due(Some("来週".into()));
         assert!(s.bulk_apply(&made, &bad).is_err());
         assert_eq!(s.task(&made[2]).unwrap().due.as_deref(), Some("2026-12-24"));
+    }
+
+    #[test]
+    fn writes_made_together_all_go_back_when_one_fails() {
+        let mut s = Store::open_in_memory().unwrap();
+        let made: Result<()> = s.together(|s| {
+            s.create_task(None, &TaskDraft::titled("k3vn8rtc"))?;
+            s.bulk_apply(&ids(&["w3nd8r"]), &BulkOp::Priority(1))?;
+            Ok(())
+        });
+        assert!(made.is_err());
+        assert!(s.all_tasks().unwrap().is_empty());
+        assert!(!s.undo().unwrap());
     }
 
     #[test]

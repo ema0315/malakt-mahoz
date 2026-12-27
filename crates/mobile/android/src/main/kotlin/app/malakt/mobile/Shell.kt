@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -43,6 +44,8 @@ import org.json.JSONObject
 fun App(m: Mobile) {
     val context = LocalContext.current
     remember { Look.load(context.assets) }
+    val unfollow = remember { Look.follow(context) }
+    DisposableEffect(Unit) { onDispose(unfollow) }
     Look.system = LocalDensity.current.fontScale
     val system = isSystemInDarkTheme()
     Look.dark = when (Look.data.text("theme")) {
@@ -65,6 +68,7 @@ fun App(m: Mobile) {
         Box(Modifier.fillMaxSize().background(C.background)) {
             Backdrop()
             val shut = m.locked || m.pcUnguarded
+            if (!shut) AskWhenOnLan(m)
             if (!shut) Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
                 Tabs(m)
@@ -163,39 +167,46 @@ private fun SpotIcon(spot: Spot, size: androidx.compose.ui.unit.Dp) {
     else if (spot.icon.isNotEmpty()) Icon(spot.icon, size = size, tint = spot.tint ?: ink())
 }
 
+private fun Modifier.sparing(room: Dp) = layout { inner, limits ->
+    val shown = inner.measure(limits.copy(maxWidth = maxOf(limits.minWidth, limits.maxWidth - room.roundToPx())))
+    layout(shown.width, shown.height) { shown.place(0, 0) }
+}
+
 @Composable
 private fun HeaderBar(m: Mobile) {
     val window = m.window
     val spot = m.spot(window)
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    Row(
-        Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds) }) }
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .height(HEADER).bottomLine().padding(horizontal = s(2)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(Modifier.weight(1f), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-            Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
-            if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
-            Txt(spot.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
-        }
-        val theme = Look.data.text("theme")
-        val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
-        val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
-        Line(gap = s(1)) {
-            Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = tr("配色"), place = { at ->
-                m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)
-            }) {}
-            Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), run = { m.pickPane() })
-            Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
-            Box {
-                Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = tr("通知")) { m.notices() }
-                Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), small = true)
+    Snug {
+        Row(
+            Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds) }) }
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                .height(HEADER).bottomLine().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f).padding(end = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+                Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
+                if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
+                Txt(spot.title, Modifier.weight(1f).heads().testTag("title"), Size.BASE, bold = true, lines = 1)
             }
-            Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル"), place = { m.profileMenu(it) }) {}
-            if (m.mirrored) SyncButton(m)
-            Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { m.settings() }
+            val theme = Look.data.text("theme")
+            val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
+            val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
+            Line(Modifier.sparing(118.dp).horizontalScroll(rememberScrollState(Int.MAX_VALUE)), 0.dp) {
+                Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = tr("配色"), place = { at ->
+                    m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)
+                }) {}
+                Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), run = { m.pickPane() })
+                Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
+                Box {
+                    Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = tr("通知")) { m.notices() }
+                    Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
+                }
+                Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル"), place = { m.profileMenu(it) }) {}
+                if (m.mirrored) SyncButton(m)
+                Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { m.settings() }
+            }
         }
     }
 }
@@ -292,46 +303,48 @@ private fun Mobile.panes(): Map<Choice, Place> {
 private fun Tabs(m: Mobile) {
     if (m.windows.size < 2) return
     val layers = LocalLayers.current
-    Row(
-        Modifier.fillMaxWidth().background(glass(C.sidebar)).bottomLine().horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StripRow(m, m.strip, 0.dp) { index ->
-            m.windows.getOrNull(index)?.let { window ->
-                val on = index == m.active
-                val spot = m.spot(window)
-                val title = window.name.ifEmpty { spot.title }
-                val naming = "tab:${window.key}"
-                var bounds by remember { mutableStateOf(Rect.Zero) }
-                val color = if (on) C.accentText else C.mutedText
-                Row(
-                    Modifier.keep { bounds = it }.semantics { selected = on }.press(
-                        "tab:$index", base = if (on) C.accent else Color.Transparent, active = C.accent,
-                        hold = {
-                            layers.menu(bounds, listOfNotNull(
-                                Choice(tr("複製"), "copy") { m.copyWindow(index) },
-                                Choice(tr("名前を変更"), "pencil") { m.naming = naming },
-                                if (index > 0) Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) } else null,
-                                if (index < m.windows.lastIndex) Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) } else null,
-                                Choice(kind = "line"),
-                            ) + (if (window.place.kind in setOf("terminal", "browser") || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
-                                Choice(tr("閉じる"), "x") { m.closeWindow(index) }, Corner.Free)
-                        },
-                    ) { m.select(index) }.height(rem(2.2f)).padding(start = s(3), end = s(1)),
-                    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-                ) {
-                    Ink(color) {
-                        SpotIcon(spot, rem(.95f))
-                        Name(m, naming, title, Modifier.widthIn(max = 130.dp), blank = true) {
-                            window.name = if (it == spot.title) "" else it
-                            m.saveWindows()
+    Snug {
+        Row(
+            Modifier.fillMaxWidth().background(glass(C.sidebar)).bottomLine().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StripRow(m, m.strip, 0.dp) { index ->
+                m.windows.getOrNull(index)?.let { window ->
+                    val on = index == m.active
+                    val spot = m.spot(window)
+                    val title = window.name.ifEmpty { spot.title }
+                    val naming = "tab:${window.key}"
+                    var bounds by remember { mutableStateOf(Rect.Zero) }
+                    val color = if (on) C.accentText else C.mutedText
+                    Row(
+                        Modifier.keep { bounds = it }.semantics { selected = on }.press(
+                            "tab:$index", base = if (on) C.accent else Color.Transparent, active = C.accent,
+                            hold = {
+                                layers.menu(bounds, listOfNotNull(
+                                    Choice(tr("複製"), "copy") { m.copyWindow(index) },
+                                    Choice(tr("名前を変更"), "pencil") { m.naming = naming },
+                                    if (index > 0) Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) } else null,
+                                    if (index < m.windows.lastIndex) Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) } else null,
+                                    Choice(kind = "line"),
+                                ) + (if (window.place.tabbed || m.strip.group(window.key) != null) m.strip.choices(m, window.key) + Choice(kind = "line") else emptyList()) +
+                                    Choice(tr("閉じる"), "x") { m.closeWindow(index) }, Corner.Free)
+                            },
+                        ) { m.select(index) }.height(maxOf(rem(2.2f), TOUCH)).padding(start = s(3)),
+                        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+                    ) {
+                        Ink(color) {
+                            SpotIcon(spot, rem(.95f))
+                            Name(m, naming, title, Modifier.widthIn(max = 130.dp), blank = true) {
+                                window.name = if (it == spot.title) "" else it
+                                m.saveWindows()
+                            }
                         }
+                        RemoveX(tr("{name} を閉じる", "name" to title), "tab-close:$index") { m.closeWindow(index) }
                     }
-                    RemoveX(tr("{name} を閉じる", "name" to title), "tab-close:$index") { m.closeWindow(index) }
                 }
             }
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), tag = "tab-add", run = { m.pickPane() })
         }
-        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), tag = "tab-add", modifier = Modifier.padding(horizontal = s(1)), run = { m.pickPane() })
     }
 }
 
@@ -415,7 +428,7 @@ private fun Page(m: Mobile, window: Window) {
 private fun Inside(m: Mobile, window: Window, turning: Turning, modifier: Modifier) {
     val shown = turning.shown
     Box(modifier.fillMaxSize().clipToBounds()) {
-        for (place in listOfNotNull(shown, turning.beyond).distinct()) key(place) {
+        for (place in listOfNotNull(shown, turning.beyond).distinctBy { it.page }) key(place.page) {
             val come = remember { Animatable(if (place == shown) 0f else 1f) }
             LaunchedEffect(Unit) { come.animateTo(1f, tween(Look.span(160), easing = Quint)) }
             Box(
@@ -437,8 +450,7 @@ private fun Shown(m: Mobile, window: Window, place: Place) {
         "list" -> ListPage(m, window, place.id)
         "bot" -> BotPage(m, window, place)
         "artifact" -> ArtifactPage(m, window, place.id)
-        "terminal" -> TerminalPage(m, window)
-        "browser" -> BrowserPage(m, window)
+        "terminal", "browser" -> TerminalPage(m, window)
         "timer" -> TimerPage(m)
         "pomodoro" -> PomodoroPage(m)
         "chats" -> ChatsPage(m, window)
@@ -519,7 +531,7 @@ private fun WindowRow(m: Mobile, window: Window, index: Int) {
             ) {
                 m.window.menu = false
                 m.select(index)
-            }.heightIn(min = 48.dp).padding(start = s(3), end = if (closes) u(36) else s(3)).padding(vertical = s(1)),
+            }.heightIn(min = 48.dp).padding(start = s(3), end = if (closes) TOUCH else s(3)).padding(vertical = s(1)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) {
             Ink(if (on) C.accentText else C.foreground) {
@@ -533,7 +545,7 @@ private fun WindowRow(m: Mobile, window: Window, index: Int) {
                 }
             }
         }
-        if (closes) Box(Modifier.padding(end = u(6))) { RemoveX(tr("{name} を閉じる", "name" to title), "window-close:$index", close) }
+        if (closes) RemoveX(tr("{name} を閉じる", "name" to title), "window-close:$index", close)
     }
 }
 
@@ -622,10 +634,10 @@ private fun TreeRow(
         Row(
             Modifier.fillMaxWidth().keep { bounds = it }
                 .press(tag, base = if (on || naming) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = { menu(bounds) }, run = go)
-                .padding(start = s(3), end = if (naming) s(3) else u(32)).padding(vertical = if (naming) tight else s(2)),
+                .heightIn(min = TOUCH).padding(start = s(3), end = if (naming) s(3) else TOUCH).padding(vertical = if (naming) tight else s(2)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) { Ink(if (on || naming) C.accentText else C.foreground) { content() } }
-        if (!naming) Btn(icon = "ellipsis", modifier = Modifier.padding(end = u(4)), fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), tag = more, place = menu) {}
+        if (!naming) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), tag = more, place = menu) {}
     }
 }
 
