@@ -1878,7 +1878,7 @@ impl App {
             Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list)
                 if list.typing == Typing::None
-                    && matches!(key.code, KeyCode::Char('w' | '<' | '>' | 'z')) =>
+                    && matches!(key.code, KeyCode::Char('W' | '<' | '>' | 'z')) =>
             {
                 next = self.key_workspace(&list.place, key)
             }
@@ -2032,8 +2032,8 @@ impl App {
                     list.typing = Typing::Edit(id);
                 }
             }
-            KeyCode::Char('R') => {
-                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+            KeyCode::Char('R') if list.chosen_comment().is_some_and(|comment| comment.review) => {
+                if let Some(comment) = list.chosen_comment() {
                     let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
                     let task = comment.task_id.clone();
                     list.editor.take();
@@ -2057,6 +2057,15 @@ impl App {
                     let act = Act::PinComment {
                         id: comment.id.clone(),
                         on: !comment.pinned,
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
+            KeyCode::Delete | KeyCode::Backspace if list.chosen_comment().is_some() => {
+                if let Some(comment) = list.chosen_comment() {
+                    let act = Act::DeleteComment {
+                        id: comment.id.clone(),
                     };
                     let done = self.change_task(act).map(|_| ());
                     self.note(done);
@@ -3945,6 +3954,21 @@ mod tests {
         assert!(first.pinned && first.resolved_at.is_some());
         let reply = comments.iter().find(|c| c.id != root).unwrap();
         assert_eq!(reply.reply_to.as_ref(), Some(&root));
+    }
+
+    #[test]
+    fn delete_on_a_chosen_comment_removes_only_the_comment_and_undo_brings_it_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        app.store.add_comment(&id, None, "q7xk2m").unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('J'));
+        press(&mut app, KeyCode::Delete);
+        assert!(app.store.comments(&id).unwrap().is_empty());
+        assert!(app.store.task(&id).is_ok());
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.store.comments(&id).unwrap().len(), 1);
     }
 
     #[test]
