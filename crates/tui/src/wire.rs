@@ -43,7 +43,7 @@ const VERIFY: u8 = 1;
 
 pub enum Shown {
     Draw(Vec<u8>),
-    Verify,
+    Verify(String),
 }
 
 pub struct Frames(pub TcpStream);
@@ -66,8 +66,8 @@ fn frame(stream: &mut TcpStream, kind: u8, bytes: &[u8]) -> std::io::Result<()> 
     stream.write_all(&out)
 }
 
-pub fn ask_verify(stream: &mut TcpStream) -> std::io::Result<()> {
-    frame(stream, VERIFY, &[])
+pub fn ask_verify(stream: &mut TcpStream, action: &str) -> std::io::Result<()> {
+    frame(stream, VERIFY, action.as_bytes())
 }
 
 pub fn next_shown(stream: &mut impl Read) -> std::io::Result<Shown> {
@@ -76,15 +76,15 @@ pub fn next_shown(stream: &mut impl Read) -> std::io::Result<Shown> {
     let mut bytes = vec![0; u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize];
     stream.read_exact(&mut bytes)?;
     Ok(match head[0] {
-        VERIFY => Shown::Verify,
+        VERIFY => Shown::Verify(String::from_utf8_lossy(&bytes).into_owned()),
         _ => Shown::Draw(bytes),
     })
 }
 
-fn verify() -> Sent {
+fn verify(action: String) -> Sent {
     let request = malakt_passkey::Request {
         app: "Malakt Mahoz".into(),
-        action: say!("ロックを解除").into(),
+        action,
         window: malakt_passkey::front_window(),
     };
     match malakt_passkey::verify(&request) {
@@ -374,9 +374,9 @@ pub fn attach(db: &Path) -> Result<(), String> {
         let mut out = std::io::stdout();
         while let Ok(shown) = next_shown(&mut shown) {
             match shown {
-                Shown::Verify => {
+                Shown::Verify(action) => {
                     let verified = verified.clone();
-                    std::thread::spawn(move || verified.send(verify()));
+                    std::thread::spawn(move || verified.send(verify(action)));
                 }
                 Shown::Draw(bytes) => {
                     if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
