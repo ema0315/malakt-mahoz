@@ -12693,10 +12693,7 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
 }
 
 pub(crate) fn acp_dir() -> Result<std::path::PathBuf, String> {
-    let dir = std::env::temp_dir().join("malakt-mahoz-acp");
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
-    Ok(dir)
+    malakt_ai::acp::work_dir()
 }
 
 pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {

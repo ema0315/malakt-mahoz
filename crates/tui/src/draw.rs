@@ -19,11 +19,12 @@ use crate::app::{
     App, Cursor, Entry, Go, Of, Pane, Picking, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
 };
 use crate::bot::{Chat, State};
+use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
 use crate::history::History;
 use crate::link::{self, Link};
-use crate::model::{self, Chooser, Known};
+use crate::model::{Chooser, Known};
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
@@ -191,7 +192,15 @@ fn input_only(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     };
     frame.render_widget(Block::new().style(Style::new().bg(CARD)), area);
-    seated(app, frame, area, chat, (editor, None), false);
+    seated(
+        app,
+        frame,
+        area,
+        chat,
+        (editor, None),
+        false,
+        &mut Vec::new(),
+    );
     let mut title = vec![Span::raw(" ")];
     if !word(Some(chat)).is_empty() {
         title.extend([mark(app, Some(chat)), Span::raw(" ")]);
@@ -563,8 +572,8 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 rows = listed(app, frame, padded, history, on);
             } else if let Some(chat) = app.chats.get(chat) {
                 let chooser = chooser.as_deref();
-                let (links, choices);
-                (links, choices, rows) = talk(
+                let (links, choices, called);
+                (links, choices, rows, called) = talk(
                     app,
                     frame,
                     padded,
@@ -573,6 +582,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                     (*back, *link),
                     on,
                 );
+                spots.extend(called.into_iter().map(|(r, ix)| (r, Spot::Call(id, ix))));
                 spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
                 spots.extend(
                     choices
@@ -1165,6 +1175,7 @@ fn seated(
     chat: &Chat,
     (editor, chooser): (&Editor, Option<&Chooser>),
     on: bool,
+    called: &mut Places<usize>,
 ) -> Vec<(Rect, usize)> {
     let known = Known::read(&app.store);
     let mut spots = Vec::new();
@@ -1175,14 +1186,26 @@ fn seated(
     .areas(area);
     match chooser {
         Some(chooser) => {
-            put(
-                frame,
-                row(above, 0),
-                Line::styled(chooser.title(&known), ink(MUTED)),
-            );
+            let status = chooser.status(&known, app.around());
+            let mut title = chooser.title(&known);
+            if status.busy {
+                title = format!("{title}　{}", say!("読み込み中"));
+            }
+            put(frame, row(above, 0), Line::styled(title, ink(MUTED)));
+            let mut head = 1;
+            if let Some(fault) = &status.fault {
+                let fault = cut(fault, above.width as usize);
+                put(frame, row(above, head), Line::styled(fault, ink(RED)));
+                head += 1;
+            }
+            if status.reloads && !status.busy {
+                let hint = format!("Ctrl+R　{}", say!("モデル一覧を更新"));
+                put(frame, row(above, head), Line::styled(hint, ink(MUTED)));
+                head += 1;
+            }
             let list = Rect {
-                y: above.y + 1,
-                height: above.height.saturating_sub(1),
+                y: above.y + head,
+                height: above.height.saturating_sub(head),
                 ..above
             };
             let rows = chooser.rows(&known, app.around());
@@ -1210,13 +1233,22 @@ fn seated(
             field(frame, input, chooser.query(), say!("検索"), on);
         }
         None => {
-            if model::suggested(&editor.text()) {
-                frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), above);
+            let offered = calls::offered(&app.skills, editor);
+            let at = calls::chosen(&offered, editor);
+            let skip = (at + 1).saturating_sub(above.height.into());
+            for (y, (ix, one)) in (0..above.height).zip(offered.iter().enumerate().skip(skip)) {
+                let area = row(above, y);
+                called.push((area, ix));
+                if ix == at {
+                    frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+                }
+                let name = cut(&format!("/{}", one.name), usize::from(area.width) * 3 / 5);
+                let room = usize::from(area.width).saturating_sub(name.width() + 3);
                 let line = vec![
-                    Span::raw(format!(" {}  ", model::COMMAND)),
-                    Span::styled(say!("モデルを変更"), ink(MUTED)),
+                    Span::raw(format!(" {name}  ")),
+                    Span::styled(cut(&one.about, room), ink(MUTED)),
                 ];
-                put(frame, above, Line::from(line));
+                put(frame, area, Line::from(line));
             }
             field(frame, input, editor, say!("メッセージ"), on);
         }
@@ -1267,10 +1299,13 @@ fn talk(
     (editor, chooser): (&Editor, Option<&Chooser>),
     (back, chosen): (usize, Option<usize>),
     on: bool,
-) -> (Places<String>, Places<String>, Places<usize>) {
+) -> (Places<String>, Places<String>, Places<usize>, Places<usize>) {
     let above = match chooser {
         Some(_) => 13.min(area.height.saturating_sub(4)),
-        None => u16::from(model::suggested(&editor.text())),
+        None => {
+            let rows = calls::offered(&app.skills, editor).len().min(calls::ROWS);
+            (rows as u16).min(area.height.saturating_sub(4).max(1))
+        }
     };
     let [body, bottom] = Split::vertical([
         Constraint::Fill(1),
@@ -1416,8 +1451,17 @@ fn talk(
     }
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
-    let rows = seated(app, frame, bottom, chat, (editor, chooser), typing);
-    (spots, choices, rows)
+    let mut called = Vec::new();
+    let rows = seated(
+        app,
+        frame,
+        bottom,
+        chat,
+        (editor, chooser),
+        typing,
+        &mut called,
+    );
+    (spots, choices, rows, called)
 }
 
 fn settings(
@@ -1652,6 +1696,13 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Enter", say!("決定")),
                 ("Esc", say!("戻る")),
             ],
+            Some(Pane::Bot { editor, .. }) if !calls::offered(&app.skills, editor).is_empty() => {
+                vec![
+                    ("↑↓", say!("選ぶ")),
+                    ("Enter", say!("決定")),
+                    ("Esc", say!("閉じる")),
+                ]
+            }
             Some(Pane::Bot { link: Some(_), .. }) => vec![
                 ("Enter", say!("リンクを開く")),
                 ("Tab", say!("前のリンク")),
