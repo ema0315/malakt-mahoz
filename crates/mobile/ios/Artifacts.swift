@@ -324,8 +324,10 @@ struct ArtifactPage: View {
         if let shown = page.shown {
             let clear = !Look.solid && !shown.text("ground").isEmpty
             GeometryReader { room in
-                leaf(shown, clear, spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)))
-                    .ignoresSafeArea(.container, edges: .bottom)
+                if #available(iOS 26.0, *) {
+                    leaf(shown, clear, spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)))
+                        .ignoresSafeArea(.container, edges: .bottom)
+                } else { leaf(shown, clear, .zero) }
             }
             .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
         } else {

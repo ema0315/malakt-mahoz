@@ -607,7 +607,7 @@ private struct Conversation<Top: View>: View {
                 .ink(nil)
                 .environment(\.halo, nil)
             }
-            .bar(.bottom) {
+            .afloat {
                 VStack(spacing: 0) {
                     if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
                     if talk.gone { BotGone(m: m, talk: talk) }
