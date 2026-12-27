@@ -176,6 +176,7 @@ private fun Shades(m: Mobile, groups: List<List<JSONObject>>) {
     val letter = if (ink.isEmpty()) C.foreground else hex(ink)
     val cast = if (shade.isEmpty()) around else hex(shade)
     val alpha = chosen("alpha").optDouble("value", 1.0).toFloat()
+    val lit = if (alpha > 0f) alpha else 1f
     val width = chosen("width").optDouble("value", 1.5)
     val blur = chosen("blur").optDouble("value", 1.5)
     Stack(gap = s(1)) {
@@ -189,8 +190,8 @@ private fun Shades(m: Mobile, groups: List<List<JSONObject>>) {
                         "ink" -> Glyph(if (own.isEmpty()) C.foreground else hex(own), halo(if (own.isEmpty()) C.background else opposite(own), width, blur), Color(0xff808080))
                         "shade" -> Box(Modifier.size(u(24)).clip(CircleShape).background(if (own.isEmpty()) around else hex(own)).border(1.dp, C.border, CircleShape))
                         "alpha" -> Glyph(letter, halo(cast.copy(alpha = value.toFloat()), width, blur), letter)
-                        "width" -> Glyph(letter, halo(cast.copy(alpha = alpha), value, blur), letter)
-                        else -> Glyph(letter, halo(cast.copy(alpha = alpha), width, value), letter)
+                        "width" -> Glyph(letter, halo(cast.copy(alpha = lit), value, blur), letter)
+                        else -> Glyph(letter, halo(cast.copy(alpha = lit), width, value), letter)
                     }
                 }
             }

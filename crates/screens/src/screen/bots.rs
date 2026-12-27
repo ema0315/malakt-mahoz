@@ -1,6 +1,6 @@
 use anyhow::Result;
 use malakt_core::bots::{
-    bubble_fills, AiBot, Backdrop, BubbleLook, Effect, Scene, Shade, Shadow, Speaker, SHADOW_ALPHA,
+    bubble_fills, AiBot, Backdrop, BubbleLook, Effect, Scene, Shade, Shadow, Speaker,
     SHADOW_ALPHAS, SHADOW_BLUR, SHADOW_BLURS, SHADOW_WIDTH, SHADOW_WIDTHS,
 };
 use malakt_words::say;
@@ -176,7 +176,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
     }
     let shadow = scene.shadow.clone().unwrap_or_default();
     let (alpha, width, blur) = (
-        shadow.alpha.unwrap_or(SHADOW_ALPHA),
+        shadow.strength(),
         shadow.width.unwrap_or(SHADOW_WIDTH),
         shadow.blur.unwrap_or(SHADOW_BLUR),
     );
@@ -214,10 +214,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
                     "shade",
                     name.to_owned(),
                     shadow.color == *color,
-                    cast(Shadow {
-                        color: *color,
-                        ..shadow.clone()
-                    }),
+                    cast(shadow.styled(|s| s.color = *color)),
                     json!(color.map(hex)),
                 )
             })
@@ -229,10 +226,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
                     "alpha",
                     say!("影の濃さ {value}%", value = (level * 100.).round()),
                     alpha == *level,
-                    cast(Shadow {
-                        alpha: (*level != SHADOW_ALPHA).then_some(*level),
-                        ..shadow.clone()
-                    }),
+                    cast(shadow.faded(*level)),
                     json!(level),
                 )
             })
@@ -244,10 +238,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
                     "width",
                     say!("影の幅 {level}px", level),
                     width == *level,
-                    cast(Shadow {
-                        width: (*level != SHADOW_WIDTH).then_some(*level),
-                        ..shadow.clone()
-                    }),
+                    cast(shadow.styled(|s| s.width = (*level != SHADOW_WIDTH).then_some(*level))),
                     json!(level),
                 )
             })
@@ -259,10 +250,7 @@ fn shadows(put: &Put<'_>, bot: &AiBot) -> Vec<Vec<Value>> {
                     "blur",
                     say!("影のぼかし {level}px", level),
                     blur == *level,
-                    cast(Shadow {
-                        blur: (*level != SHADOW_BLUR).then_some(*level),
-                        ..shadow.clone()
-                    }),
+                    cast(shadow.styled(|s| s.blur = (*level != SHADOW_BLUR).then_some(*level))),
                     json!(level),
                 )
             })
