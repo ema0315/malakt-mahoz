@@ -15,7 +15,7 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Cursor, Entry, Go, Pane, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
+    App, Cursor, Entry, Go, Of, Pane, Picking, Place, Related, Spot, TaskList, Typing, Unlock, DOCK,
 };
 use crate::bot::{Chat, State};
 use crate::dots;
@@ -651,7 +651,15 @@ fn tasks(
     on: bool,
 ) -> Vec<(Rect, usize)> {
     let mut rows = Vec::new();
-    let bar = u16::from(list.typing != Typing::None) * 3;
+    let bar = match &list.typing {
+        Typing::None => 0,
+        Typing::Description(_) => {
+            let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
+            rows.len().min(10) as u16 + 2
+        }
+        Typing::Choose(picking) => picking.shown(&list.editor.text()).len().min(8) as u16 + 3,
+        _ => 3,
+    };
     let [head, mut body, bottom] = Split::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -690,10 +698,20 @@ fn tasks(
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
             Typing::Title(_) => say!("タイトル"),
-            Typing::Due(_) => "YYYY-MM-DD",
+            Typing::Due(_) | Typing::Start(_) => "YYYY-MM-DD",
+            Typing::Description(_) => say!("説明"),
+            Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
+            Typing::Choose(_) => say!("ラベル"),
             _ => say!("タスクを追加"),
         };
-        field(frame, bottom, &list.editor, hint, on);
+        let mut input = bottom;
+        if let Typing::Choose(picking) = &list.typing {
+            let [above, below] =
+                Split::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(bottom);
+            options(frame, above, picking, &list.editor.text());
+            input = below;
+        }
+        field(frame, input, &list.editor, hint, on);
     }
     let wide = area.width >= 80;
     if let Some((task, comments)) = list.open.as_ref().filter(|_| wide || !list.on_folder()) {
@@ -811,6 +829,27 @@ fn tasks(
         put(frame, end, right);
     }
     rows
+}
+
+fn options(frame: &mut Frame, area: Rect, picking: &Picking, query: &str) {
+    frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
+    let shown = picking.shown(query);
+    let at = picking.at.min(shown.len().saturating_sub(1));
+    let skip = (at + 1).saturating_sub(area.height as usize);
+    let rows = shown.into_iter().enumerate().skip(skip);
+    for (y, (ix, choice)) in rows.take(area.height as usize).enumerate() {
+        let area = row(area, y as u16);
+        if ix == at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let mark = match (choice.new, choice.on) {
+            (true, _) => "＋",
+            (false, true) => "✓",
+            (false, false) => " ",
+        };
+        let name = cut(&choice.name, area.width.saturating_sub(5) as usize);
+        put(frame, area, Line::raw(format!(" {mark} {name}")));
+    }
 }
 
 fn detail(
@@ -1388,11 +1427,19 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         ]
     } else {
         match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Choose(_)) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("決定")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if list.typing != Typing::None => {
                 let enter = match list.typing {
                     Typing::Search => say!("検索"),
                     Typing::Comment => say!("送信"),
-                    Typing::Title(_) | Typing::Due(_) => say!("保存"),
+                    Typing::Title(_)
+                    | Typing::Due(_)
+                    | Typing::Start(_)
+                    | Typing::Description(_) => say!("保存"),
                     _ => say!("追加"),
                 };
                 vec![
@@ -1409,6 +1456,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("e", say!("タイトル")),
                 ("p", say!("優先度")),
                 ("d", say!("期限")),
+                ("w", say!("担当")),
+                ("l", say!("ラベル")),
+                ("n", say!("説明")),
+                ("b", say!("開始日")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.chosen_row().is_none() || list.on_folder() => {
@@ -1433,6 +1484,10 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("e", say!("タイトル")),
                 ("p", say!("優先度")),
                 ("d", say!("期限")),
+                ("w", say!("担当")),
+                ("l", say!("ラベル")),
+                ("n", say!("説明")),
+                ("b", say!("開始日")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
             ],
