@@ -34,6 +34,7 @@ use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
+use crate::history::History;
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
 use crate::shared::{self, Setting, AUTO_LOCK, DOTS, PANE_KEYS};
@@ -188,6 +189,7 @@ pub enum Pane {
         back: usize,
         link: Option<usize>,
         chooser: Option<Box<Chooser>>,
+        history: Option<Box<History>>,
     },
     Shell(u32),
     Settings {
@@ -673,6 +675,76 @@ impl App {
             back: 0,
             link: None,
             chooser: None,
+            history: None,
+        }
+    }
+
+    fn open_history(&mut self, chat: &str) -> Option<History> {
+        match chats::index(&self.store) {
+            Ok(index) => {
+                let current = self.chats.get(chat).map_or("", Chat::id);
+                Some(History::new(index.chats, current))
+            }
+            Err(error) => {
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
+                None
+            }
+        }
+    }
+
+    pub fn bot_name(&self, id: Option<&str>) -> String {
+        let id = id.or(self.main_bot.as_deref());
+        let found = self.bots.iter().find(|b| Some(&*b.id) == id);
+        found.map_or_else(String::new, |b| b.name.clone())
+    }
+
+    fn open_listed(&mut self, row: &chats::Row) -> Option<String> {
+        let held = self.chats.iter().find(|(_, c)| c.id() == row.id);
+        if let Some((key, _)) = held {
+            return Some(key.clone());
+        }
+        let bot = row.bot.clone().or_else(|| self.main_bot.clone())?;
+        match chats::load(&self.store, &row.id) {
+            Ok(Some(saved)) => {
+                self.chats.insert(row.id.clone(), Chat::load(&bot, saved));
+                Some(row.id.clone())
+            }
+            Ok(None) => {
+                self.notice = Some(say!("保存した中身がありません").into());
+                None
+            }
+            Err(error) => {
+                self.notice = Some(say!("会話を読み込めませんでした。{error}", error));
+                None
+            }
+        }
+    }
+
+    fn key_history(&mut self, id: &mut String, open: &mut Option<Box<History>>, key: KeyEvent) {
+        let Some(history) = open else {
+            return;
+        };
+        let found = history.found(|bot| self.bot_name(bot));
+        match key.code {
+            KeyCode::Up | KeyCode::Down => {
+                let all = found.len();
+                history.step(key.code == KeyCode::Up, all);
+            }
+            KeyCode::Esc => *open = None,
+            KeyCode::Enter => {
+                let chosen = found.get(history.at).map(|row| (*row).clone());
+                if let Some(chat) = chosen.and_then(|row| self.open_listed(&row)) {
+                    *id = chat;
+                    *open = None;
+                }
+            }
+            _ => {
+                let before = history.query.text();
+                edit(&mut history.query, key);
+                if history.query.text() != before {
+                    history.at = 0;
+                }
+            }
         }
     }
 
@@ -1240,7 +1312,16 @@ impl App {
                 back,
                 link,
                 chooser,
+                history,
             } => match (key.code, *link) {
+                _ if history.is_some() => {
+                    self.key_history(chat, history, key);
+                    *back = 0;
+                    *link = None;
+                }
+                (KeyCode::Char('o'), None) if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    *history = self.open_history(chat).map(Box::new);
+                }
                 _ if chooser.is_some() => self.key_chooser(chat, chooser, key),
                 (KeyCode::Tab, _) if model::suggested(&editor.text()) => {
                     *editor = Editor::with(&format!("{} ", model::COMMAND));
@@ -1707,6 +1788,17 @@ impl App {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 match under.and_then(|id| self.panes.get_mut(&id)) {
                     Some(Pane::Bot {
+                        history: Some(_), ..
+                    }) => {
+                        let code = if up { KeyCode::Up } else { KeyCode::Down };
+                        if let Some(id) = under {
+                            let focused = self.focus();
+                            self.set_focus(id);
+                            self.inside(KeyEvent::new(code, KeyModifiers::NONE));
+                            self.set_focus(focused);
+                        }
+                    }
+                    Some(Pane::Bot {
                         chooser: Some(_), ..
                     }) => {
                         let known = Known::read(&self.store);
@@ -1795,6 +1887,13 @@ impl App {
                 true
             }
             Some(Pane::Bot {
+                history: Some(history),
+                ..
+            }) => {
+                history.at = ix;
+                true
+            }
+            Some(Pane::Bot {
                 chooser: Some(chooser),
                 ..
             }) => {
@@ -1850,6 +1949,13 @@ impl App {
         let text = &text.replace("\r\n", "\n").replace('\r', "\n");
         let focus = self.focus();
         match self.panes.get_mut(&focus) {
+            Some(Pane::Bot {
+                history: Some(history),
+                ..
+            }) => {
+                history.query.insert(text);
+                history.at = 0;
+            }
             Some(Pane::Shell(id)) => {
                 if let Some(tab) = self.shells.get(id) {
                     tab.terminal.paste(text);
@@ -2310,6 +2416,45 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
 mod tests {
     use super::*;
     use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
+
+    fn ctrl(app: &mut App, c: char) {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    }
+
+    fn bot_chat(app: &App) -> String {
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Bot { chat, .. }) => app.chats[chat].id().to_owned(),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_chat_is_found_in_the_list_and_opened() {
+        let (_dir, mut app) = open_app();
+        let bot = app.bots[0].id.clone();
+        for (id, title) in [("q7xk", "w5t2"), ("m8k3", "v9p4")] {
+            let item = json!({"k": "user", "t": title});
+            let chat = json!({"id": id, "bot": bot, "items": [item]});
+            chats::save(&mut app.store, id, &chat).unwrap();
+            let row = chats::Row {
+                id: id.into(),
+                title: title.into(),
+                bot: Some(bot.clone()),
+                ..Default::default()
+            };
+            chats::touch(&mut app.store, row).unwrap();
+        }
+        app.go(Go::Bot(bot));
+        assert_eq!(bot_chat(&app), "m8k3");
+        ctrl(&mut app, 'o');
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(bot_chat(&app), "q7xk");
+        ctrl(&mut app, 'o');
+        typed(&mut app, "v9");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(bot_chat(&app), "m8k3");
+    }
 
     #[test]
     fn enter_opens_and_closes_a_folder_and_opens_a_task() {

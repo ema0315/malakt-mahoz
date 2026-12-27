@@ -20,6 +20,7 @@ use crate::app::{
 use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
+use crate::history::History;
 use crate::link::{self, Link};
 use crate::model::{self, Chooser, Known};
 use crate::seat::Seat;
@@ -518,8 +519,11 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             back,
             link,
             chooser,
+            history,
         }) => {
-            if let Some(chat) = app.chats.get(chat) {
+            if let Some(history) = history {
+                rows = listed(app, frame, padded, history, on);
+            } else if let Some(chat) = app.chats.get(chat) {
                 let chooser = chooser.as_deref();
                 let (links, choices);
                 (links, choices, rows) = talk(
@@ -575,6 +579,45 @@ fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
             inner.y + (y - skip) as u16,
         ));
     }
+}
+
+fn listed(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    history: &History,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    field(frame, top, &history.query, say!("検索"), on);
+    let found = history.found(|bot| app.bot_name(bot));
+    if found.is_empty() {
+        let empty = match history.query.is_empty() {
+            true => say!("会話はまだありません"),
+            false => say!("見つかりません"),
+        };
+        put(frame, row(list, 1), Line::styled(empty, ink(MUTED)));
+    }
+    let now = malakt_core::now_ms();
+    let skip = (history.at + 1).saturating_sub(list.height as usize);
+    let shown = found.into_iter().enumerate().skip(skip);
+    for (y, (ix, chat)) in shown.take(list.height as usize).enumerate() {
+        let area = row(list, y as u16);
+        rows.push((area, ix));
+        if history.at == ix {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let ago = view::format_relative(chat.updated, now);
+        let about = format!("{}  {ago} ", app.bot_name(chat.bot.as_deref()));
+        let side = wide(&about).min(area.width / 2);
+        let [left, right] =
+            Split::horizontal([Constraint::Fill(1), Constraint::Length(side)]).areas(area);
+        let title = cut(&chat.title, left.width.saturating_sub(2) as usize);
+        put(frame, left, Line::raw(format!(" {title}")));
+        put(frame, right, Line::styled(about, ink(MUTED)));
+    }
+    rows
 }
 
 fn pick(
@@ -1421,6 +1464,13 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("Tab", say!("タブを切り替え")),
             ],
             Some(Pane::Bot {
+                history: Some(_), ..
+            }) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("開く")),
+                ("Esc", say!("戻る")),
+            ],
+            Some(Pane::Bot {
                 chooser: Some(_), ..
             }) => vec![
                 ("↑↓", say!("選ぶ")),
@@ -1439,6 +1489,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                         ("Enter", say!("送信")),
                         ("Alt+Enter", say!("改行")),
                         ("Ctrl+N", say!("新しいチャット")),
+                        ("Ctrl+O", say!("会話の一覧")),
                         ("PageUp / PageDown", say!("スクロール")),
                     ];
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
