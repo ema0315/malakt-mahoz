@@ -1590,3 +1590,42 @@ fn a_model_chosen_while_the_app_is_open_is_asked_of_the_app() {
     });
     drop(app);
 }
+
+#[test]
+fn a_model_chosen_while_a_chat_answers_here_is_also_asked_of_the_app_for_the_bot() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", service.local_addr().unwrap());
+    let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
+    let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8x1", "effort": "default"}});
+    for (key, value) in [("ai.custom", custom), ("ai.bot.ai", own)] {
+        store.set_setting(key, Some(&value.to_string())).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
+    press(&terminal, &["m9z4q", "\r"]);
+    let _answering = service.accept().unwrap();
+    let app = app_opens(&desk.db());
+    let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
+    press(&terminal, &["/model gpt-6.2-sol", "\r", "\r", "high", "\r"]);
+    let (stream, _) = listener.accept().unwrap();
+    let mut asks = door::hear::<Value>(stream);
+    let ask = asks.find(|ask| ask["do"] == "mind").unwrap();
+    assert_eq!(
+        (&ask["chat"], &ask["bot"], &ask["model"], &ask["effort"]),
+        (
+            &json!(""),
+            &json!(bot.id),
+            &json!("gpt-6.2-sol"),
+            &json!("high")
+        )
+    );
+    wait(&terminal, "会話のモデルも変わる", |s| {
+        s.contains("gpt-6.2-sol (high)")
+    });
+    drop(app);
+}

@@ -6,6 +6,7 @@ use malakt_ai::seat::{self, Choice, Lists, Seats};
 use malakt_ai::{Effort, Provider};
 use malakt_core::Store;
 use malakt_words::say;
+use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::Cursor;
@@ -196,7 +197,8 @@ impl Known {
 
     fn models_like(&self, provider: Provider, query: &str, now: &Seat) -> Vec<Row> {
         let here = provider == now.provider;
-        let shell = now.shell.as_deref().filter(|_| here);
+        let shell = now.shell_for(&self.seats, provider);
+        let shell = shell.as_deref();
         let current = match here {
             true => &now.model,
             false => self.seats.model_of(provider),
@@ -217,6 +219,21 @@ impl Known {
             })
             .collect()
     }
+
+    fn standard_like(&self, provider: Provider, query: &str, now: &Seat) -> Option<Row> {
+        let shell = now.shell_for(&self.seats, provider);
+        let listed = self.listed(provider, shell.as_deref());
+        if !provider.is_agent() || listed.iter().any(|id| !id.is_empty()) {
+            return None;
+        }
+        let name = self.name(provider, shell.as_deref(), "");
+        name.to_lowercase().contains(query).then(|| Row {
+            pick: Pick::Model(provider, String::new()),
+            name,
+            note: String::new(),
+            now: provider == now.provider && now.model.is_empty(),
+        })
+    }
 }
 
 enum Step {
@@ -234,7 +251,7 @@ struct Page {
 pub enum Next {
     Stay,
     Close,
-    Look(Provider),
+    Look(Value),
     Choose(Choice),
 }
 
@@ -286,7 +303,7 @@ impl Chooser {
             Step::Service => say!("サービス").into(),
             Step::Model(provider) => format!("{} · {}", provider.label(), say!("モデル")),
             Step::Effort(provider, model) => {
-                let name = known.name(*provider, self.shell(*provider), model);
+                let name = known.name(*provider, self.shell(known, *provider).as_deref(), model);
                 format!("{name} · {}", say!("考える深さ"))
             }
         }
@@ -308,7 +325,9 @@ impl Chooser {
         match &page.step {
             Step::Service => known.services_like(&query, &self.now, around),
             Step::Model(provider) => {
-                let mut rows = known.models_like(*provider, &query, &self.now);
+                let standard = known.standard_like(*provider, &query, &self.now);
+                let models = known.models_like(*provider, &query, &self.now);
+                let mut rows: Vec<Row> = standard.into_iter().chain(models).collect();
                 let own = Pick::Model(*provider, typed.to_owned());
                 if !typed.is_empty() && rows.iter().all(|row| row.pick != own) {
                     rows.push(Row {
@@ -326,7 +345,8 @@ impl Chooser {
                     true => self.now.effort,
                     false => known.seats.effort_of(*provider, model),
                 };
-                let efforts = known.efforts(*provider, self.shell(*provider), model);
+                let shell = self.shell(known, *provider);
+                let efforts = known.efforts(*provider, shell.as_deref(), model);
                 let efforts = efforts.into_iter();
                 let hit = efforts.filter(|e| e.label().to_lowercase().contains(&query));
                 hit.map(|effort| Row {
@@ -340,9 +360,8 @@ impl Chooser {
         }
     }
 
-    fn shell(&self, provider: Provider) -> Option<&str> {
-        let own = self.now.shell.as_deref();
-        own.filter(|_| provider == self.now.provider)
+    fn shell(&self, known: &Known, provider: Provider) -> Option<String> {
+        self.now.shell_for(&known.seats, provider)
     }
 
     pub fn on(&self, rows: &[Row]) -> Option<usize> {
@@ -384,11 +403,16 @@ impl Chooser {
         let (provider, model, effort) = match rows.swap_remove(on).pick {
             Pick::Service(provider) => {
                 self.turn(Step::Model(provider), "", known, around);
-                return Next::Look(provider);
+                let chat = format!("fit:{}", provider.as_str());
+                let mut look = json!({"do": "mind", "chat": chat, "models": true});
+                if provider.is_agent() {
+                    look["shell"] = json!(self.shell(known, provider));
+                }
+                return Next::Look(look);
             }
             Pick::Model(provider, model) => {
                 if !known
-                    .efforts(provider, self.shell(provider), &model)
+                    .efforts(provider, self.shell(known, provider).as_deref(), &model)
                     .is_empty()
                 {
                     self.turn(Step::Effort(provider, model), "", known, around);
@@ -400,7 +424,7 @@ impl Chooser {
         };
         Next::Choose(Choice {
             provider: provider.as_str().to_owned(),
-            shell: self.shell(provider).map(str::to_owned),
+            shell: self.shell(known, provider),
             model,
             effort,
         })
@@ -414,7 +438,6 @@ fn picks(rows: Vec<Row>) -> Vec<Pick> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     const OPEN: Around = Around {
         app_open: true,
@@ -480,7 +503,7 @@ mod tests {
         let mut chooser = Chooser::open(now, "", &known, OPEN);
         assert!(matches!(
             chooser.enter(&known, OPEN),
-            Next::Look(Provider::Claude)
+            Next::Look(ask) if ask["chat"] == "fit:claude"
         ));
         assert_eq!(names(&chooser, &known)[0], "Claude Opus 5.6");
         chooser.step(false, &known, OPEN);
@@ -553,5 +576,49 @@ mod tests {
         let known = known(&[(acp_options::MODELS_SETTING, listed)]);
         let seat = sits(provider, "k3v8", Effort::read("ultra"));
         assert!(known.label(&seat, 80).ends_with("h3nd8wzr (ultra)"));
+    }
+
+    fn told(id: &str) -> Value {
+        json!({"id": id, "name": null, "api": null, "efforts": [], "tools": null,
+            "vision": null, "context": null, "agent": {"current": true, "settings": []}})
+    }
+
+    fn opened_at_agent(known: &Known) -> (Chooser, Value) {
+        let now = sits(Provider::OpenAi, "m8x2", Effort::Default);
+        let mut chooser = Chooser::open(now, "acp-codex", known, OPEN);
+        let Next::Look(ask) = chooser.enter(known, OPEN) else {
+            panic!("サービスを選んでいない");
+        };
+        (chooser, ask)
+    }
+
+    #[test]
+    fn an_agent_is_looked_up_and_listed_in_the_shell_it_starts_with() {
+        let provider = Provider::parse("acp-codex").unwrap();
+        let listed = json!({models_key(provider, Some("w5t2")): [told("k3v8")]});
+        let known = known(&[
+            (acp_options::MODELS_SETTING, listed),
+            (seat::START_SHELLS, json!({"acp-codex": "w5t2"})),
+        ]);
+        let (mut chooser, ask) = opened_at_agent(&known);
+        assert_eq!(ask["shell"], "w5t2");
+        assert_eq!(names(&chooser, &known), ["k3v8"]);
+        let Next::Choose(choice) = chooser.enter(&known, OPEN) else {
+            panic!("選び終わっていない");
+        };
+        assert_eq!(choice.shell.as_deref(), Some("w5t2"));
+    }
+
+    #[test]
+    fn an_agent_without_models_to_choose_is_chosen_with_its_standard_model() {
+        let provider = Provider::parse("acp-codex").unwrap();
+        let listed = json!({models_key(provider, None): [told("")]});
+        let known = known(&[(acp_options::MODELS_SETTING, listed)]);
+        let (mut chooser, _) = opened_at_agent(&known);
+        assert_eq!(names(&chooser, &known), ["標準のモデル"]);
+        assert!(matches!(
+            chooser.enter(&known, OPEN),
+            Next::Choose(choice) if choice.provider == "acp-codex" && choice.model.is_empty()
+        ));
     }
 }

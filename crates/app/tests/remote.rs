@@ -2385,6 +2385,31 @@ fn the_phone_turns_a_setting_of_the_model_of_the_pc_on(cx: &mut TestAppContext) 
     assert_eq!(told["controls"][0]["value"], "on");
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_models_of_an_agent_are_read_in_the_shell_that_was_asked_for(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let _kept = start_with_bot(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    let mut here = Here::opened(cx);
+    let of = format!("fit:{}", agent.as_str());
+    let told = here.ask(
+        cx,
+        json!({"do": "mind", "chat": of, "models": true, "shell": "w5t2"}),
+    );
+    assert_eq!(told.get("error"), None, "{told}");
+    let key = malakt_ai::acp_options::models_key(agent, Some("w5t2"));
+    let saved = cx.update(|cx| {
+        let db = db::shared(cx).read(cx);
+        db.store.setting("ai.agent_models").unwrap()
+    });
+    let saved: Value = serde_json::from_str(&saved.unwrap()).unwrap();
+    assert!(saved[&key].is_array(), "{saved}");
+}
+
 fn usage(bot: &str, chat: &str, how: &str) -> Value {
     json!({"op": "native", "action": "usage", "bot": bot, "chat": chat, "how": how, "values": {}})
 }
