@@ -268,6 +268,7 @@ private fun Reenter(m: Mobile, layer: Layer, accounts: Accounts, account: JSONOb
             finally { busy = false }
         }
     }
+    layer.Holds(token.isNotEmpty())
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Entry(token, { token = it }, Modifier.fillMaxWidth(), tr("パスワード・トークン"), tag = "caldav-token", secret = true, enabled = !busy, action = ImeAction.Go, done = ::save)
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), Size.XS, C.danger)
@@ -293,6 +294,8 @@ private class Adding {
     var fault by mutableStateOf("")
     var busy by mutableStateOf(false)
 
+    val typed get() = found != null || busy || file != null || place.isNotEmpty() || listOf(host, user, secret, name).any { it.isNotEmpty() }
+
     fun work(m: Mobile, block: suspend () -> Unit) {
         if (busy || m.locked) return
         busy = true
@@ -309,6 +312,7 @@ private class Adding {
 @Composable
 private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
     val service = form.service
+    layer.Holds(service != null && form.typed)
     if (service != null) return Stack(Modifier.fillMaxWidth(), s(3)) {
         val found = form.found
         if (found == null) AccountForm(m, layer, form, service) else Places(m, layer, form, service.what, found)

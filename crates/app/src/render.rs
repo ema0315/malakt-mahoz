@@ -1355,6 +1355,11 @@ fn appear(ms: u64) -> Animation {
 const DIALOG_OPEN: std::time::Duration = std::time::Duration::from_millis(200);
 const DIALOG_CLOSE: std::time::Duration = std::time::Duration::from_millis(150);
 const SUB_OPEN: std::time::Duration = std::time::Duration::from_millis(140);
+const DIALOG_SHAKE: std::time::Duration = std::time::Duration::from_millis(300);
+
+fn shake_offset(t: f32) -> Pixels {
+    px(10.) * ((t * std::f32::consts::TAU * 3.).sin() * (1. - t))
+}
 
 const PANEL_MOTION_MS: u64 = 200;
 
@@ -8026,6 +8031,10 @@ impl MainView {
             "dialog-under-backdrop"
         };
         let t = self.dialog_t.get();
+        let shake = self
+            .dialog_refused
+            .filter(|_| id == "dialog")
+            .map(|c| shake_offset(c.progress(DIALOG_SHAKE)));
         let dialog = div()
             .id(backdrop)
             .size_full()
@@ -8049,6 +8058,7 @@ impl MainView {
                     .id(id)
                     .occlude()
                     .when(t < 1., |d| d.relative().top(px(12.) * (1. - t)))
+                    .when_some(shake, |d, x| d.relative().left(x))
                     .w(width)
                     .when_some(height, |d, height| d.h(height))
                     .max_w(relative(0.94))
@@ -11258,6 +11268,7 @@ impl MainView {
             self.modal_closing.as_mut().map(|(c, ..)| c),
             self.sub_opened.as_mut(),
             self.sub_closing.as_mut().map(|(c, _)| c),
+            self.dialog_refused.as_mut(),
         ]
         .into_iter()
         .flatten()
@@ -11295,7 +11306,14 @@ impl MainView {
             self.sub_closing = None;
         }
         self.dialog_t.set(1.);
+        if self
+            .dialog_refused
+            .is_some_and(|c| c.progress(DIALOG_SHAKE) >= 1.)
+        {
+            self.dialog_refused = None;
+        }
         if !self.motion {
+            self.dialog_refused = None;
             self.modal_opened = None;
             self.modal_closing = None;
             self.sub_opened = None;
@@ -11336,6 +11354,7 @@ impl MainView {
             || self.modal_closing.is_some()
             || self.sub_opened.is_some()
             || self.sub_closing.is_some()
+            || self.dialog_refused.is_some()
     }
 
     fn ask_motion_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
