@@ -439,7 +439,7 @@ private struct TabLabel: View {
         ]
         if index > 0 { items.append(Choice(tr("左へ移動"), "arrow-left") { m.moveWindow(index, index - 1) }) }
         if index < m.windows.count - 1 { items.append(Choice(tr("右へ移動"), "arrow-right") { m.moveWindow(index, index + 1) }) }
-        let shells = ["terminal", "browser"].contains(window.place.kind) || m.strip.group(window.key) != nil
+        let shells = window.place.tabbed || m.strip.group(window.key) != nil
         if shells { items += [.line] + m.strip.choices(m, tab: window.key) }
         return items + [.line, Choice(tr("閉じる"), "x") { m.closeWindow(index) }]
     }
@@ -464,7 +464,7 @@ private struct Page: View {
             HStack(spacing: 0) {
                 if beside && Look.columns == 3 { MenuPage(m: m, window: window).frame(width: rem(15)) }
                 ZStack {
-                    ForEach([place] + (beyond.map { $0 == place ? [] : [$0] } ?? []), id: \.self) { shown in
+                    ForEach([place] + (beyond.map { $0.page == place.page ? [] : [$0] } ?? []), id: \.page) { shown in
                         inside(shown).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .offset(x: shown == place ? across : across + (pulled == .ahead ? Look.wide : -Look.wide))
                             .allowsHitTesting(shown == place).accessibilityHidden(shown != place)
@@ -629,8 +629,7 @@ private struct Page: View {
         case "list": ListPage(m: m, window: window, scope: place.id)
         case "bot": BotPage(m: m, window: window, place: place)
         case "artifact": ArtifactPage(m: m, window: window, id: place.id)
-        case "terminal": TerminalPage(m: m, window: window)
-        case "browser": BrowserPage(m: m, window: window)
+        case "terminal", "browser": TerminalPage(m: m, window: window)
         case "timer": TimerPage(m: m)
         case "pomodoro": PomodoroPage(m: m)
         case "chats": ChatsPage(m: m, window: window)

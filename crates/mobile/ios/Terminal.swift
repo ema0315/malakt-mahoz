@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -130,10 +131,16 @@ struct Printed: UIViewRepresentable {
 }
 
 @MainActor class Pane: ObservableObject, Identifiable {
-    nonisolated let id = UUID().uuidString
+    nonisolated let id: String
     let focus = Focus()
     @Published fileprivate(set) var busy = false
+    fileprivate var led = false
+    fileprivate var starter = false
 
+    init(_ id: String = UUID().uuidString) { self.id = id }
+
+    var kind: String { "terminal" }
+    var unused: Bool { false }
     var icon: String { "terminal" }
     var title: String { "" }
     var working: Bool { busy }
@@ -171,7 +178,7 @@ struct Printed: UIViewRepresentable {
 
     override var lasts: Bool { !unused }
 
-    var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
+    override var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
     var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
     private func show(_ text: String) {
         wiped += 1
@@ -239,14 +246,94 @@ struct Printed: UIViewRepresentable {
     }
 }
 
+@MainActor final class Web: Pane {
+    let browsing = Browsing()
+    private(set) var tab = 0
+    @Published private var called = ""
+    @Published private var named = ""
+    private var ears: [AnyCancellable] = []
+
+    override init(_ id: String = UUID().uuidString) {
+        super.init(id)
+        ears = [
+            browsing.$title.removeDuplicates().sink { [weak self] in self?.named = $0 },
+            browsing.$loading.removeDuplicates().sink { [weak self] in self?.busy = $0 },
+        ]
+    }
+
+    override var kind: String { "browser" }
+    override var icon: String { "globe" }
+    override var title: String { named.isEmpty ? called.isEmpty ? tr("新しいタブ") : called : named }
+    override var unused: Bool { tab == 0 && browsing.fresh }
+
+    fileprivate func follow(_ row: Record, _ busy: Bool) {
+        tab = row.int("tab")
+        if called != row.text("name") { called = row.text("name") }
+        browsing.follow(row.text("url"), busy)
+    }
+}
+
+@MainActor final class Lead {
+    private unowned let m: Mobile
+    let pc: String
+    fileprivate var strip = Record()
+    fileprivate var told: Int?
+    fileprivate var waits = 0
+
+    init(_ m: Mobile, _ pc: String) {
+        self.m = m
+        self.pc = pc
+    }
+
+    fileprivate func tab(_ pane: Pane) -> Int {
+        if let far = pane as? Far { return far.pc == pc ? far.terminal ?? 0 : 0 }
+        return (pane as? Web)?.tab ?? 0
+    }
+
+    fileprivate func made(_ row: Record, _ id: String) -> Pane {
+        guard row.text("kind") == "browser" else { return Far(m, pc, row.int("tab"), name: row.text("name"), id: id) }
+        let web = Web(id)
+        let tab = row.int("tab")
+        web.browsing.moved = { [weak self] url in self?.ask("page", ["tab": tab, "url": url], holds: true) }
+        return web
+    }
+
+    fileprivate func open(_ shell: String) { send(["do": "open", "shell": shell.isEmpty ? nil : shell, "front": true]) }
+
+    fileprivate func ask(_ what: String, _ entries: [String: Any?], holds: Bool = false, quiet: Bool = false, failed: @escaping () -> Void = {}, done: @escaping (Record) -> Void = { _ in }) {
+        send(json(entries).with(["do": "strip", "strip": what]), holds: holds, quiet: quiet, failed: failed, done: done)
+    }
+
+    private func send(_ entries: [String: Any?], holds: Bool = false, quiet: Bool = false, failed: @escaping () -> Void = {}, done: @escaping (Record) -> Void = { _ in }) {
+        if holds { waits += 1 }
+        Task { [self] in
+            defer { if holds { waits -= 1 } }
+            do { done(try await m.send(linked("ask", ["id": pc, "ask": json(entries)]))) } catch {
+                if !(error is CancellationError) && !quiet { m.fail(error.localizedDescription) }
+                failed()
+            }
+        }
+    }
+
+    fileprivate func name(_ key: String) { m.naming = key }
+
+    fileprivate func end(_ tab: Int) { m.remote.push(pc, "end", ["terminal": tab]) }
+}
+
 @MainActor final class Terminal: ObservableObject {
-    @Published private(set) var panes: [Pane] = [Console()]
+    @Published private(set) var panes: [Pane]
     @Published var index = 0
     @Published var split = false
     @Published private(set) var background: [Pane] = []
+    @Published private(set) var behind: [Record] = []
+    private(set) var lead: Lead?
+    private var wish = ""
     let strip = Strip()
 
     init() {
+        let first = Console()
+        first.starter = true
+        panes = [first]
         strip.order = { [unowned self] in self.panes.map(\.id) }
         strip.active = { [unowned self] in self.pane.id }
         strip.settle = { [unowned self] in self.settle($0, $1, $2) }
@@ -264,9 +351,98 @@ struct Printed: UIViewRepresentable {
         for id in closed { if let at = panes.firstIndex(where: { $0.id == id }) { close(at) } }
     }
 
+    func follow(_ m: Mobile, _ pc: String, _ strip: Record) {
+        let lead = led(m, pc)
+        if line(lead.strip) == line(strip) { return }
+        lead.strip = strip
+        settle(lead)
+        if wish.isEmpty { return }
+        let kind = wish
+        wish = ""
+        turn(kind)
+    }
+
+    private func led(_ m: Mobile, _ pc: String) -> Lead {
+        if let lead, lead.pc == pc { return lead }
+        let made = Lead(m, pc)
+        lead = made
+        strip.lead = { [weak self] in self?.gather($0) }
+        return made
+    }
+
+    private func settle(_ lead: Lead) {
+        let rows = panes.map { pane -> Record in ["id": pane.id, "tab": lead.tab(pane), "led": pane.led, "spare": pane.starter && pane.unused] }
+        guard let said = try? Rust.call("", json(["follow": lead.strip, "panes": rows, "active": pane.id, "told": lead.told, "busy": lead.waits > 0])) else { return }
+        lead.told = said["told"] is NSNull ? nil : said.int("told")
+        var next = said.rows("panes").map { place -> Pane in
+            let row = place.maybe("row")
+            let pane = panes.first { $0.id == place.selfID } ?? lead.made(row ?? [:], place.selfID)
+            if let row {
+                pane.led = true
+                (pane as? Web)?.follow(row, lead.waits > 0)
+            }
+            return pane
+        }
+        if next.isEmpty { next = [Terminal().pane] }
+        if next.map(\.id) != panes.map(\.id) {
+            index = 0
+            panes = next
+        }
+        let at = next.firstIndex { $0.id == said.text("active") } ?? 0
+        if index != at { index = at }
+        if next.count == 1 { split = false }
+        behind = said.rows("behind")
+        strip.restore(said.rows("groups"))
+    }
+
+    private func gather(_ what: Record) {
+        guard let lead else { return }
+        var ask = what
+        if what.has("tab") {
+            guard let pane = panes.first(where: { $0.id == what.text("tab") }), lead.tab(pane) != 0 else { return }
+            ask["tab"] = lead.tab(pane)
+        }
+        lead.ask(what.text("strip"), ask, done: { [weak self] said in
+            guard let self, said.int("made") > 0 else { return }
+            lead.name(strip.name(said.int("made")))
+        })
+    }
+
+    func groups(_ pane: Pane) -> Bool { lead.map { $0.tab(pane) != 0 } ?? true }
+
+    func closes(_ pane: Pane) -> Bool { panes.count > 1 || lead.map { $0.tab(pane) != 0 } ?? false }
+
+    func wants(_ kind: String) {
+        if lead == nil { wish = kind }
+        turn(kind)
+    }
+
+    func turn(_ kind: String) {
+        guard kind != pane.kind else { return }
+        if let at = panes.lastIndex(where: { $0.kind == kind }) { return select(at) }
+        guard panes.count == 1, pane.starter, pane.unused else { return kind == "browser" ? addPage() : add(Console()) }
+        let made: Pane = kind == "browser" ? Web() : Console()
+        made.starter = true
+        panes = [made]
+    }
+
+    func addPage() {
+        guard let lead else { return add(Web()) }
+        lead.ask("page", ["url": ""])
+    }
+
+    func addFar(_ m: Mobile, _ pc: String, _ shell: String) {
+        if m.mirrored { led(m, pc).open(shell) } else { add(Far(m, pc, shell: shell)) }
+    }
+
+    func raise(_ row: Record) { lead?.ask("show", ["tab": row.int("tab")]) }
+
+    func finish(_ row: Record) { lead?.end(row.int("tab")) }
+
     func select(_ at: Int) {
         index = at
         strip.tidy()
+        if let lead, lead.tab(pane) != 0 { lead.ask("show", ["tab": lead.tab(pane)], holds: true, quiet: true) }
     }
 
     func bring(_ pane: Pane) {
@@ -293,28 +469,43 @@ struct Printed: UIViewRepresentable {
 
     func open(_ task: String, _ title: String) {
         let made = Console(task, title)
-        if panes.count == 1, let only = pane as? Console, only.unused { panes = [made] } else { add(made) }
+        if panes.count == 1, pane.unused { panes = [made] } else { add(made) }
     }
 
     func show(_ m: Mobile, _ pc: String, _ terminal: Int, _ name: String) {
+        let lead = m.mirrored ? led(m, pc) : nil
         let same = { (pane: Pane) in (pane as? Far).map { $0.pc == pc && $0.terminal == terminal } ?? false }
-        if let kept = panes.firstIndex(where: same) { select(kept) } else if let kept = background.first(where: same) { bring(kept) } else { add(Far(m, pc, terminal, name: name)) }
+        if let kept = panes.firstIndex(where: same) { select(kept) } else if let lead { lead.ask("show", ["tab": terminal]) } else if let kept = background.first(where: same) { bring(kept) } else { add(Far(m, pc, terminal, name: name)) }
     }
 
     func close(_ at: Int) {
-        guard panes.count > 1, panes.indices.contains(at) else { return }
+        guard panes.indices.contains(at), closes(panes[at]) else { return }
         let gone = panes[at]
+        let tab = lead?.tab(gone) ?? 0
+        if let lead, tab != 0 {
+            lead.ask("shut", ["tab": tab], failed: { [weak self] in self?.settle(lead) })
+            if panes.count == 1 {
+                panes = [Terminal().pane]
+                return
+            }
+        }
         let last = at == panes.count - 1
         if index > at || (index == at && last) { index -= 1 }
         panes.remove(at: at)
-        if gone.lasts { background.append(gone) }
+        if gone.lasts && tab == 0 { background.append(gone) }
         if panes.count == 1 { split = false }
         strip.tidy()
     }
 
+    private func more() {
+        if pane is Web { return addPage() }
+        if let lead, let far = pane as? Far, far.pc == lead.pc { return lead.open(far.shell) }
+        add(pane.more())
+    }
+
     func act(_ name: String) {
         switch name {
-        case "ターミナルを追加": add(pane.more())
+        case "ターミナルを追加": more()
         case "前のターミナル": select(strip.step(index, -1))
         case "次のターミナル": select(strip.step(index, 1))
         case "ターミナルを分割": if panes.count > 1 { split.toggle() }
@@ -329,7 +520,31 @@ struct TerminalPage: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
 
-    var body: some View { Consoles(m: m, window: window, terminal: window.terminal) }
+    var body: some View { Consoles(m: m, window: window, terminal: window.terminal).background { if m.mirrored { Leader(m: m, remote: m.remote, terminal: window.terminal) } } }
+}
+
+private struct Leader: View {
+    let m: Mobile
+    @ObservedObject var remote: Remote
+    let terminal: Terminal
+
+    var body: some View {
+        if let pc = remote.pcs.first?.selfID { Following(m: m, terminal: terminal, pc: pc).id(pc) }
+    }
+}
+
+private struct Following: View {
+    let m: Mobile
+    let terminal: Terminal
+    let pc: String
+
+    var body: some View {
+        Color.clear.accessibilityHidden(true).task {
+            let link = PcLink(m, pc)
+            link.heard = { [weak link] in if let strip = link?.strip { terminal.follow(m, pc, strip) } }
+            await link.follow()
+        }
+    }
 }
 
 private final class Along: NSObject, UIGestureRecognizerDelegate {
@@ -359,24 +574,36 @@ private struct Consoles: View {
     let window: Window
     @ObservedObject var terminal: Terminal
     @Environment(\.look) private var look
+    @Environment(\.colorScheme) private var scheme
 
     private var shown: [Int] { terminal.split ? Array(terminal.panes.indices) : [terminal.index] }
 
     var body: some View {
         let _ = look
+        Group {
+            if !terminal.split, let web = terminal.pane as? Web {
+                Browser(m: m, window: window, browsing: web.browsing, head: bar).id(web.id)
+            } else { stacked }
+        }
+        .loadsPcs(m)
+        .onChange(of: terminal.pane.kind) { kind in
+            if window.place.tabbed && window.place.kind != kind { window.swap(Place(kind)) }
+        }
+    }
+
+    private var stacked: some View {
         VStack(spacing: 6) {
             bar
             ForEach(shown, id: \.self) { index in
                 inside(terminal.panes[index])
                     .id(terminal.panes[index].id)
-                    .pane(tint: paperColor, line: terminal.split && index == terminal.index ? C.primary : nil, inset: false)
-                    .environment(\.colorScheme, .dark)
-                    .gesture(PaneTap { if terminal.index != index { terminal.index = index } })
+                    .pane(tint: terminal.panes[index] is Web ? nil : paperColor, line: terminal.split && index == terminal.index ? C.primary : nil, inset: false)
+                    .environment(\.colorScheme, terminal.panes[index] is Web ? scheme : .dark)
+                    .gesture(PaneTap { if terminal.index != index { terminal.select(index) } })
             }
         }
         .padding(.horizontal, 6).padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .loadsPcs(m)
         .preference(key: Ground.self, value: Ground.busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal-page")
@@ -385,10 +612,11 @@ private struct Consoles: View {
     @ViewBuilder private func inside(_ pane: Pane) -> some View {
         if let far = pane as? Far { FarView(m: m, pane: far) { m.layers.menu($0, choices(far), .free) } }
         else if let console = pane as? Console { ConsoleView(m: m, pane: console) }
+        else if let web = pane as? Web { Browser(m: m, window: window, browsing: web.browsing, head: EmptyView()) }
     }
 
     private func add(_ rect: CGRect) {
-        if m.remote.pcs.isEmpty { terminal.add(Console()) } else { m.layers.popup(rect) { _ in Places(m: m, terminal: terminal) } }
+        m.layers.popup(rect) { _ in Places(m: m, terminal: terminal) }
     }
 
     private var bar: some View {
@@ -403,7 +631,7 @@ private struct Consoles: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            if !terminal.background.isEmpty {
+            if !terminal.background.isEmpty || !terminal.behind.isEmpty {
                 Btn(icon: "layers", fill: .ghost, size: .xs, tip: tr("バックグラウンド"), tag: "pane-background", place: { rect in
                     m.layers.popup(rect, .topRight) { _ in Behind(m: m, terminal: terminal) }
                 })
@@ -463,6 +691,10 @@ private struct Places: View {
                 m.layers.closeMenus()
                 terminal.add(Console())
             }
+            PlaceLine(icon: "globe", text: tr("ブラウザ"), tag: "pane-page") { _ in
+                m.layers.closeMenus()
+                terminal.addPage()
+            }
             ForEach(m.remote.pcs, id: \.selfID) { row in PcPlaces(m: m, terminal: terminal, pc: row.selfID, name: row.text("name")) }
         }
     }
@@ -514,8 +746,12 @@ private struct PcPlaces: View {
 
     private func add(_ shell: String) {
         m.layers.closeMenus()
-        terminal.add(Far(m, pc, shell: shell))
+        terminal.addFar(m, pc, shell)
     }
+}
+
+private extension Record {
+    var behind: Int { int("tab") }
 }
 
 private struct Behind: View {
@@ -524,6 +760,18 @@ private struct Behind: View {
 
     var body: some View {
         Popover(width: u(260)) {
+            ForEach(terminal.behind, id: \.behind) { row in
+                HStack(spacing: 0) {
+                    PlaceLine(icon: "monitor", text: row.text("name"), tag: "behind:\(row.int("tab"))") { _ in
+                        m.layers.closeMenus()
+                        terminal.raise(row)
+                    }
+                    Btn(icon: "power", fill: .ghost, size: .s, tip: tr("終了", of: "terminal"), tag: "behind-end:\(row.int("tab"))") {
+                        m.layers.closeMenus()
+                        confirm(row.text("name")) { terminal.finish(row) }
+                    }
+                }
+            }
             ForEach(Array(terminal.background.enumerated()), id: \.element.id) { index, pane in
                 let name = pane.title.isEmpty ? tr("ペイン {n}", ["n": index + 1]) : pane.title
                 HStack(spacing: 0) {
@@ -540,7 +788,11 @@ private struct Behind: View {
     private func end(_ pane: Pane, _ name: String) {
         m.layers.closeMenus()
         guard pane is Far else { return terminal.end(m, pane) }
-        m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", ["name": name]), tr("終了する", of: "terminal")) { terminal.end(m, pane) }
+        confirm(name) { terminal.end(m, pane) }
+    }
+
+    private func confirm(_ name: String, _ run: @escaping () -> Void) {
+        m.layers.confirm(tr("ターミナルを終了"), tr("PC の「{name}」を終了します。動いているコマンドも止まります。", ["name": name]), tr("終了する", of: "terminal"), run: run)
     }
 }
 
@@ -582,16 +834,17 @@ private struct PaneTab: View {
     var body: some View {
         let on = index == terminal.index
         let many = terminal.panes.count > 1
+        let shuts = terminal.closes(pane)
         let lit = many && on
         let name = pane.title.isEmpty ? tr("ペイン {n}", ["n": index + 1]) : pane.title
         HStack(spacing: s(1)) {
             if pane.working { Spinner(s(3.5)) } else { Icon(pane.icon, size: s(3.5), tint: on ? C.foreground : C.mutedText) }
             Limit(max: u(160)) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }.padding(.horizontal, s(1))
-            if many { RemoveX(tr("{name} を閉じる", ["name": name]), tag: "pane-close:\(index)") { terminal.close(index) } }
+            if shuts { RemoveX(tr("{name} を閉じる", ["name": name]), tag: "pane-close:\(index)") { terminal.close(index) } }
         }
-        .padding(.leading, many ? s(3) : s(2)).padding(.trailing, many ? 0 : s(2))
+        .padding(.leading, shuts ? s(3) : s(2)).padding(.trailing, shuts ? 0 : s(2))
         .frame(height: TOUCH)
-        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: TOUCH / 2, on: on, hold: { m.layers.menu($0, terminal.strip.choices(m, tab: pane.id), .free) }) { terminal.select(index) }
+        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: TOUCH / 2, on: on, hold: { if terminal.groups(pane) { m.layers.menu($0, terminal.strip.choices(m, tab: pane.id), .free) } }) { terminal.select(index) }
     }
 }
 

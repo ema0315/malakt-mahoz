@@ -271,8 +271,10 @@ open class NativeTest : Screens() {
 
     @Test fun terminalsAreAddedAndGatheredInANewGroup() {
         on { window.go(Place("terminal")) }
-        tap("pane-add")
-        tap("pane-add")
+        repeat(2) {
+            tap("pane-add")
+            tap("pane-here")
+        }
         val terminal = m.window.terminal
         assertEquals(3, terminal.panes.size)
         hold("pane:0")
@@ -348,6 +350,7 @@ open class NativeTest : Screens() {
         until { !terminal.console.busy }
         val kept = terminal.pane
         tap("pane-add")
+        tap("pane-here")
         tap("pane-close:0")
         assertEquals(listOf(kept), terminal.background.toList())
         tap("pane-background")
@@ -359,6 +362,23 @@ open class NativeTest : Screens() {
         tap("background-end:0")
         assertTrue(terminal.background.isEmpty() && terminal.panes.size == 1)
         ui.onNodeWithTag("pane-background").assertDoesNotExist()
+    }
+
+    @Test fun aTerminalAndAPageStandInOneRow() {
+        on { window.go(Place("terminal")) }
+        val terminal = m.window.terminal
+        type("terminal-input", "k92cvb")
+        tap("pane-add")
+        tap("pane-page")
+        assertEquals(listOf("terminal", "browser"), terminal.panes.map { it.kind })
+        until { m.window.place == Place("browser") && shown("browser-url") }
+        capture("terminal-and-page")
+        tap("pane:0")
+        until { m.window.place == Place("terminal") && shown("terminal-input") }
+        on { window.go(Place("browser")) }
+        assertEquals(1, terminal.index)
+        tap("pane-close:1")
+        assertEquals(listOf("terminal"), terminal.panes.map { it.kind })
     }
 
     @Test fun browserTabsKeepTheirGroupAfterTheAppIsOpenedAgain() {
@@ -3598,6 +3618,36 @@ open class NativeTest : Screens() {
         seen("replied")
         tap("continue-run")
         until { m.window.place.kind == "terminal" && (m.window.terminal.pane as? Far)?.terminal != null }
+    }
+
+    @Test fun theTabsOfThePcStandInTheRowOfThePhone() {
+        havePc()
+        on { window.go(Place("terminal")) }
+        val terminal = m.window.terminal
+        tap("pane-add")
+        await("pc-new")
+        tap("pc-new")
+        until { terminal.panes.map { it.kind } == listOf("terminal") && (terminal.pane as? Far)?.terminal != null }
+        val far = terminal.pane as Far
+        tap("pane-add")
+        tap("pane-page")
+        until { terminal.panes.map { it.kind } == listOf("terminal", "browser") && m.window.place == Place("browser") }
+        val page = terminal.pane as Web
+        assertTrue(page.tab > 0)
+        capture("pc-row")
+        ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "show", "tab" to far.terminal)))
+        until { terminal.pane === far && m.window.place == Place("terminal") }
+        ask(link("ask", "id" to far.pc, "ask" to json("do" to "strip", "strip" to "page", "tab" to page.tab, "url" to "http://q7xk2mvp.example/")))
+        until { terminal.pane === page && browsing(ui.activity, m.window).away == "http://q7xk2mvp.example/" }
+        tap("pane-close:1")
+        until { terminal.panes.toList() == listOf(far) }
+        val row = ask(link("wait", "id" to far.pc)).obj("strip")
+        assertEquals(listOf(far.terminal), row.rows("tabs").map { it.getLong("tab") })
+        tap("pane-close:0")
+        until { terminal.behind.any { it.getLong("tab") == far.terminal } }
+        tap("pane-background")
+        tap("behind:${far.terminal}")
+        until { (terminal.pane as? Far)?.terminal == far.terminal }
     }
 
     @Test fun aTaskInAChatOfThePcIsOpened() {

@@ -571,7 +571,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             "通知" -> notices()
             "元に戻す" -> undo()
             "ターミナル" -> window.go(Place("terminal"))
-            else -> if (window.place.kind == "terminal") window.terminal.act(name) else return false
+            else -> if (window.place.tabbed) window.terminal.act(name) else return false
         }
         return true
     }

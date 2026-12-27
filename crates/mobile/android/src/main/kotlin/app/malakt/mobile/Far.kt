@@ -42,6 +42,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -191,7 +192,7 @@ class Sheet {
     }.trimEnd()
 }
 
-abstract class GridPane : Pane() {
+abstract class GridPane(id: String = UUID.randomUUID().toString()) : Pane(id) {
     val sheet = Sheet()
     var ctrl by mutableStateOf(false)
     var grid by mutableStateOf<Pair<Int, Int>?>(null)
@@ -246,7 +247,7 @@ abstract class GridPane : Pane() {
 
 }
 
-class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: String = "", private val shell: String = "") : GridPane() {
+class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: String = "", val shell: String = "", id: String = UUID.randomUUID().toString()) : GridPane(id) {
     val link = Link(m, pc)
     var terminal by mutableStateOf(terminal)
         private set

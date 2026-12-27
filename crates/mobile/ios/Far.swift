@@ -179,8 +179,8 @@ struct GridRange: Equatable {
     var bottom: () -> Void = {}
     var events: [Record] = []
 
-    override init() {
-        super.init()
+    override init(_ id: String = UUID().uuidString) {
+        super.init(id)
         sheet.broke = { [weak self] in self?.unmark() }
     }
 
@@ -233,7 +233,7 @@ struct GridRange: Equatable {
     private unowned let m: Mobile
     let pc: String
     let link: PcLink
-    private let shell: String
+    let shell: String
     @Published private(set) var terminal: Int?
     @Published private(set) var gone = false
     @Published private(set) var fault = ""
@@ -243,14 +243,14 @@ struct GridRange: Equatable {
     private var opening = false
     private var ear: AnyCancellable?
 
-    init(_ m: Mobile, _ pc: String, _ terminal: Int? = nil, name: String = "", shell: String = "") {
+    init(_ m: Mobile, _ pc: String, _ terminal: Int? = nil, name: String = "", shell: String = "", id: String = UUID().uuidString) {
         self.m = m
         self.pc = pc
         self.shell = shell
         link = PcLink(m, pc)
         known = terminal != nil
         called = name
-        super.init()
+        super.init(id)
         self.terminal = terminal
         ear = link.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         link.heard = { [weak self] in self?.check() }
