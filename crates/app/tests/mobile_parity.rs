@@ -12,7 +12,12 @@ const PHONES_JOINED_TO_THE_DESKTOP: &[&str] = &[
 const PROFILES_HELD_BY_A_PHONE_ON_THE_DESKTOP: &[&str] =
     &["follow_holder", "holder", "lent", "unsent"];
 
-const CHANGES_FROM_OTHER_WINDOWS: &[&str] = &["task_changes", "tasks_version", "total_changes"];
+const CHANGES_FROM_OTHER_WINDOWS: &[&str] = &[
+    "kept_filters",
+    "task_changes",
+    "tasks_version",
+    "total_changes",
+];
 
 const BROWSER_EXTENSIONS: &[&str] = &["change_setting"];
 

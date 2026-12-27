@@ -1400,7 +1400,10 @@ fn every_turn_tells_the_bot_the_local_date_weekday_time_and_time_zone(cx: &mut T
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
     let system = sent[1].2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("今からいちばん近い先のほう"), "{system}");
+    assert!(
+        system.contains("whichever of that hour and 12 hours later comes next from now"),
+        "{system}"
+    );
     assert!(!system.contains(&malakt_core::view::today()), "{system}");
     assert_eq!(sent[0].2["system"], sent[1].2["system"]);
     let messages = sent[1].2["messages"].as_array().unwrap();
@@ -2944,7 +2947,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let first_rule = skills_in(cx, None)[0].id.clone();
     assert!(
         system.ends_with(&format!(
-            "そのまま守ります。\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
+            "as is, without reading.\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
         )),
         "{system}"
     );
@@ -13042,7 +13045,7 @@ fn a_short_follow_up_reaches_the_bot_with_the_first_request_and_ends_in_the_rewr
     assert_eq!(sent.len(), 4);
     let system = sent[1].2["system"].to_string();
     assert!(
-        system.contains("この会話で前に頼まれて終わっていない依頼の続きです"),
+        system.contains("continue a request made earlier in this chat that is not finished"),
         "{system}"
     );
     let asked = sent[1].2["messages"].to_string();
@@ -14612,6 +14615,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
     let _plugins = enable_example_plugin(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
+    world.tool("toolu_d", "delegate", json!({}));
     world.tool(
         "toolu_0",
         "read_tools",
@@ -14622,6 +14626,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         "use_tool",
         json!({"name": "task-markdown__checklist", "args": {"task_id": task.id}}),
     );
+    world.reply(text_reply("done"));
     world.reply(text_reply("チェックリストにしました。"));
     say(cx, window, &pane, "ものを見たしかもあとで聞くと");
     let answered = |cx: &mut TestAppContext| {
@@ -14659,8 +14664,8 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         "{items:?}"
     );
     let sent = world.sent();
-    assert_eq!(sent.len(), 3);
-    let offered = sent[0].2["tools"].as_array().unwrap();
+    assert_eq!(sent.len(), 5);
+    let offered = sent[1].2["tools"].as_array().unwrap();
     assert!(offered
         .iter()
         .all(|t| t["name"] != "task-markdown__checklist"));
@@ -14671,7 +14676,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         index.contains("\ntask-markdown__checklist: プラグイン「Markdown でコピー」のツール。"),
         "{index}"
     );
-    let read = &sent[1].2["messages"][2]["content"][0];
+    let read = &sent[2].2["messages"][2]["content"][0];
     assert_eq!(read["is_error"], false);
     let read: Value = serde_json::from_str(read["content"].as_str().unwrap()).unwrap();
     assert!(read[0]["description"]
@@ -14679,7 +14684,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         .unwrap()
         .starts_with("プラグイン「Markdown でコピー」のツール。"));
     assert_eq!(read[0]["input_schema"]["required"], json!(["task_id"]));
-    let result = &sent[2].2["messages"][4]["content"][0];
+    let result = &sent[3].2["messages"][4]["content"][0];
     assert_eq!(result["is_error"], false);
     let text: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -14714,10 +14719,13 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         });
         malakt_mahoz::plugins::refresh(cx);
     });
+    world.tool("toolu_e", "delegate", json!({}));
+    world.reply(text_reply("done"));
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "のは時々");
     let sent = world.sent();
-    assert!(!sent[3].2["tools"]
+    assert_eq!(sent.len(), 8);
+    assert!(!sent[6].2["tools"]
         .to_string()
         .contains("task-markdown__checklist"));
 }
@@ -15321,8 +15329,8 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     let before = without_cache_marks(sent[1].2.clone());
     assert_eq!(again["system"], before["system"]);
     let messages = again["messages"].as_array().unwrap();
-    assert_eq!(messages[..3], before["messages"].as_array().unwrap()[..]);
-    assert_eq!(messages.len(), 5);
+    assert_eq!(messages[0], before["messages"][0]);
+    assert_eq!(messages.len(), 3);
     assert!(
         last_said(&sent[2].2).contains("[添えたコメント「q7xk2mvpさん、という考もなかったか」]")
     );
@@ -15514,7 +15522,7 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(sent.len(), 3);
     let first = last_said(&sent[2].2);
     assert!(first.contains("NONE とだけ答えてください"), "{first}");
-    assert_eq!(sent[2].2["messages"].as_array().unwrap().len(), 5);
+    assert_eq!(sent[2].2["messages"].as_array().unwrap().len(), 3);
     assert_eq!(notices(cx), 1);
     assert_eq!(read(cx, |s| s.chats.len()), 1);
     assert_eq!(saved(cx), answered);
@@ -15560,7 +15568,7 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     wait(cx, "かとんと見当がつかぬ", done(1));
     assert!(answering(cx).is_empty());
     assert_eq!(read(cx, |s| s.chats.len()), 1);
-    assert_eq!(world.sent()[3].2["messages"].as_array().unwrap().len(), 5);
+    assert_eq!(world.sent()[3].2["messages"].as_array().unwrap().len(), 3);
     let first = last_said(&world.sent()[3].2);
     assert!(first.contains(&format!("reply_to: {}", root.id)), "{first}");
     assert!(!first.contains("NONE"), "{first}");
@@ -17383,15 +17391,15 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
     let results = tool_results(&world);
-    let read_back: Value = serde_json::from_str(&results[4].0).unwrap();
+    let read_back: Value = serde_json::from_str(&results[0].0).unwrap();
     let screen = read_back["screen"].as_str().unwrap();
     assert!(screen.contains("code-0"), "{screen}");
     assert!(!screen.contains("h3nd8wzr"), "{screen}");
     assert_eq!(
-        results[5].0,
+        results[1].0,
         json!({"closed": id, "name": label}).to_string()
     );
-    assert_eq!(results[6].0, json!({"terminals": []}).to_string());
+    assert_eq!(results[2].0, json!({"terminals": []}).to_string());
     assert!(terminal_tabs(cx).is_empty());
     assert!(cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).groups.is_empty()));
 }
@@ -17481,7 +17489,7 @@ fn a_repeat_and_a_routine_send_the_rules_and_tools_of_a_chat_and_open_terminals(
     let tools = |body: &Value| body["tools"].to_string();
     let chat = &sent[0].2;
     assert!(chat["system"].to_string().contains("- q7xk2mvp（ID: "));
-    assert!(tools(chat).contains("\\nterminal: "));
+    assert!(tools(chat).contains("\"name\":\"delegate\""));
     for ix in [1, 3] {
         let body = &sent[ix].2;
         assert_eq!(body["system"], chat["system"], "{ix}");
@@ -18657,7 +18665,11 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
     let sent = world.sent();
     assert_eq!(sent.len(), 8);
     let size = |ix: usize| sent[ix].2["messages"].to_string().chars().count();
-    assert!(size(4) < 60_000 * 2, "{}", size(4));
+    let fifth = sent[4].2["messages"].to_string();
+    for round in 0..5 {
+        let whole = fifth.contains(&format!("q7xk2mvp{round}\\n{long}"));
+        assert_eq!(whole, round >= 3, "{round}");
+    }
     assert!(size(6) < size(5), "{} {}", size(6), size(5));
     let first = sent[6].2["messages"][0]["content"].to_string();
     assert!(first.contains("q7xk2mvp0"), "{first}");
@@ -18827,16 +18839,16 @@ fn a_bot_hands_an_artifact_a_task_and_the_last_input_to_a_cli_as_files(cx: &mut 
     say(cx, window, &pane, "何でも薄暗い");
     wait(cx, "じめじめした所で", |s| !s.busy);
 
-    let again = staged_result(&world, 1);
+    let again = staged_result(&world, 0);
     assert_eq!(
         (&again["written"], &again["unchanged"]),
         (&json!(0), &json!(2))
     );
     assert_eq!(
-        staged_result(&world, 2)["files"].as_array().unwrap().len(),
+        staged_result(&world, 1)["files"].as_array().unwrap().len(),
         3
     );
-    assert_eq!(staged_result(&world, 3), json!({"removed": 3}));
+    assert_eq!(staged_result(&world, 2), json!({"removed": 3}));
     assert!(!folder.exists());
 }
 
@@ -18882,7 +18894,7 @@ fn a_bot_brings_what_a_cli_changed_in_a_staged_artifact_back_into_the_artifact(
     say(cx, window, &pane, "何でも薄暗い");
     wait(cx, "ニャーニャー泣いていた", |s| !s.busy);
 
-    let brought = staged_result(&world, 1);
+    let brought = staged_result(&world, 0);
     assert_eq!(brought["artifacts"][0]["imported"], true);
     assert_eq!(brought["artifacts"][0]["changed"], json!(["content"]));
     assert_eq!(body(cx), "<main>じめじめした所で</main>");
@@ -18890,7 +18902,7 @@ fn a_bot_brings_what_a_cli_changed_in_a_staged_artifact_back_into_the_artifact(
         item,
         Item::Tool { summary, .. } if summary.as_ref() == "CLI の変更をアーティファクトに取り込む"
     ))));
-    assert_eq!(staged_result(&world, 2), json!({"removed": 1}));
+    assert_eq!(staged_result(&world, 1), json!({"removed": 1}));
     assert!(!folder.exists());
 
     let undone = cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.undo().unwrap()));

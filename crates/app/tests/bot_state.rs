@@ -3383,6 +3383,7 @@ every_place!(every_place_shows_context_size_here, shows_context_size_here);
 fn reads_and_calls_a_listed_tool_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply("d1", "delegate", json!({})));
     world.reply(tool_reply(
         "t1",
         "read_tools",
@@ -3393,15 +3394,20 @@ fn reads_and_calls_a_listed_tool_here(cx: &mut TestAppContext, spot: Spot) {
         "use_tool",
         json!({"name": "update_ai_bot", "args": {"id": world.b.id, "name": "て煮て食う"}}),
     ));
+    world.say_back("done");
     world.say_back("うだこの書。");
     say_here(cx, &here, "開発の bot えて煮て食うという");
     wait_here(cx, &here, "生れたかと");
     assert_eq!(bot(cx, &world.b.id).name, "て煮て食う", "{spot:?}");
     let sent = world.sent.lock().unwrap().clone();
-    let offered = sent[0]["tools"].to_string();
+    assert!(
+        !sent[0]["tools"].to_string().contains("update_ai_bot"),
+        "{spot:?}"
+    );
+    let offered = sent[1]["tools"].to_string();
     assert!(!offered.contains("\"name\":\"update_ai_bot\""), "{spot:?}");
     assert!(offered.contains("\\nupdate_ai_bot: "), "{spot:?}");
-    let read = sent[1]["messages"].as_array().unwrap().last().unwrap()["content"][0]["content"]
+    let read = sent[2]["messages"].as_array().unwrap().last().unwrap()["content"][0]["content"]
         .as_str()
         .unwrap()
         .to_owned();

@@ -573,7 +573,7 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
         assert!(shown.contains(&chipped.display().to_string()), "{shown}");
     });
     assert_eq!(saved_items(cx)[0].path, chipped);
-    assert_eq!(saved_items(cx).len(), 6);
+    assert_eq!(saved_items(cx).len(), 7);
 }
 
 fn ui(
@@ -1120,7 +1120,8 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
         .find(|body| body.to_string().contains("名前はまだ無いどこで"))
         .expect("かしその当")
         .to_string();
-    assert!(first.contains("アプリ内ブラウザ"), "{first}");
+    assert!(first.contains("\"name\":\"delegate\""), "{first}");
+    assert!(first.contains("terminal, shell, browser"), "{first}");
     drop(sent);
     world.call("browser", json!({"action": "list"}), "一覧です");
     say(cx, window, &pane, "タブは？");
