@@ -292,3 +292,8 @@ PR のリンクなし	没有 PR 链接
 「{url}」	“{url}”
 URL ではありません: {urls}	不是 URL：{urls}
 絶対	绝对
+{repo} の {branch} を確認できませんでした	无法检查 {repo} 的 {branch}
+{repo} の {branch} の更新	{repo} 的 {branch} 有更新时
+ブランチの名前が正しくありません: {branch}	分支名称无效：{branch}
+リポジトリは owner/name か GitHub の URL で指定してください: {repo}	请用 owner/name 或 GitHub URL 指定仓库：{repo}
+最新のコミットを読み取れませんでした	无法读取最新提交

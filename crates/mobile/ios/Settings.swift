@@ -156,17 +156,23 @@ private struct SettingsFrame: View {
     @State private var find = ""
     @StateObject private var access = Access()
     @StateObject private var unsent = Unsent()
+    @State private var answers = Answers()
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { all in
             Reading(m, screen("settings", ["q": find.trimmingCharacters(in: .whitespacesAndNewlines)]), kept: .constant(all)) { shown in
                 Reading(m, screen("caught")) { caught in
                     SettingsBody(m: m, all: all, shown: shown, caught: !caught.rows("rows").isEmpty, about: about, close: close, find: $find, aimed: section)
+                        .environment(\.answers, answers)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.glides, true)
+        .task(id: "\(m.stamp)|\(m.profile)") {
+            await m.prime(answers)
+            await m.primeLists(answers)
+        }
         .environmentObject(access)
         .environmentObject(unsent)
         .knowsMind(m, m.mindKey())

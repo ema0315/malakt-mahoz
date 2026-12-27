@@ -1,7 +1,7 @@
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::input::Textarea;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -120,6 +120,7 @@ impl AiSettings {
         self.routine_loaded = (name.clone(), prompt.clone());
         self.routine_name
             .update(cx, |i, cx| i.set_value(name, window, cx));
+        self.show_routine_branch(r, window, cx);
         self.routine_prompt
             .update(cx, |i, cx| i.set_value(prompt, window, cx));
         self.session.update(cx, |s, cx| {
@@ -146,7 +147,42 @@ impl AiSettings {
     }
 
     pub(super) fn save_open_routine(&mut self, cx: &mut Context<Self>) -> bool {
-        self.save_routine_name(cx) && self.save_routine_prompt(cx)
+        self.save_routine_name(cx) && self.save_routine_branch(cx) && self.save_routine_prompt(cx)
+    }
+
+    fn show_routine_branch(&mut self, r: &Routine, window: &mut Window, cx: &mut Context<Self>) {
+        self.routine_branch_loaded = (r.repo.clone(), r.branch.clone());
+        let (repo, branch) = self.routine_branch_loaded.clone();
+        self.routine_repo
+            .update(cx, |i, cx| i.set_value(repo, window, cx));
+        self.routine_branch
+            .update(cx, |i, cx| i.set_value(branch, window, cx));
+    }
+
+    pub(super) fn save_routine_branch(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(r) = self
+            .routine_open
+            .clone()
+            .and_then(|id| self.routine(&id, cx))
+        else {
+            return true;
+        };
+        let repo = self.routine_repo.read(cx).value().trim().to_owned();
+        let branch = self.routine_branch.read(cx).value().trim().to_owned();
+        let (repo_loaded, branch_loaded) = self.routine_branch_loaded.clone();
+        let patch = RoutinePatch {
+            repo: (repo != repo_loaded && repo != r.repo).then(|| repo.clone()),
+            branch: (branch != branch_loaded && branch != r.branch).then(|| branch.clone()),
+            ..RoutinePatch::default()
+        };
+        if patch == RoutinePatch::default() {
+            return true;
+        }
+        let saved = self.patch_routine(&r.id, patch, cx);
+        if saved {
+            self.routine_branch_loaded = (repo, branch);
+        }
+        saved
     }
 
     pub(super) fn save_routine_name(&mut self, cx: &mut Context<Self>) -> bool {
@@ -208,6 +244,16 @@ impl AiSettings {
             self.routine_name
                 .update(cx, |i, cx| i.set_value(name, window, cx));
         }
+        let shown = self.routine_repo.read(cx).value();
+        if let Some(repo) = newer(&shown, &mut self.routine_branch_loaded.0, r.repo) {
+            self.routine_repo
+                .update(cx, |i, cx| i.set_value(repo, window, cx));
+        }
+        let shown = self.routine_branch.read(cx).value();
+        if let Some(branch) = newer(&shown, &mut self.routine_branch_loaded.1, r.branch) {
+            self.routine_branch
+                .update(cx, |i, cx| i.set_value(branch, window, cx));
+        }
         let shown = self.routine_prompt.read(cx).value();
         if let Some(prompt) = newer(&shown, &mut self.routine_loaded.1, r.prompt) {
             self.routine_prompt
@@ -222,6 +268,7 @@ impl AiSettings {
             return;
         };
         if let Some(r) = self.routine(&id, cx) {
+            self.show_routine_branch(&r, window, cx);
             self.routine_name
                 .update(cx, |i, cx| i.set_value(r.name, window, cx));
             self.routine_prompt
@@ -432,7 +479,7 @@ impl AiSettings {
                         .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child([bot_name.to_string(), r.rule.label()].join(say!("・"))),
+                        .child([bot_name.to_string(), r.trigger_label()].join(say!("・"))),
                 )
             })
             .on_click(cx.listener({
@@ -688,6 +735,20 @@ impl AiSettings {
                 )
             });
 
+        let repo = div().id("routine-repo").flex_1().min_w_0().child(
+            Input::new(&self.routine_repo)
+                .aria_label(say!("リポジトリ"))
+                .small()
+                .bg(theme.background),
+        );
+        let branch = div().id("routine-branch").flex_1().min_w_0().child(
+            Input::new(&self.routine_branch)
+                .aria_label(say!("ブランチ"))
+                .small()
+                .bg(theme.background),
+        );
+        let repo = repo.test_support();
+        let branch = branch.test_support();
         let prompt = div()
             .id("routine-prompt")
             .flex_1()
@@ -707,7 +768,9 @@ impl AiSettings {
             .pt_1()
             .child(field("bot", bot, cx))
             .child(field("AI", ai, cx))
-            .child(field(say!("いつ"), when, cx))
+            .when(!r.watches(), |d| d.child(field(say!("いつ"), when, cx)))
+            .child(field(say!("リポジトリ"), repo, cx))
+            .child(field(say!("ブランチ"), branch, cx))
             .child(field(say!("指示"), prompt, cx))
     }
 }

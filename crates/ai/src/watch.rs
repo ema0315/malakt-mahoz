@@ -22,6 +22,12 @@ pub fn commands(link: &Link) -> Vec<Spec> {
     questions(link).into_iter().map(spec).collect()
 }
 
+pub fn head_command(repo: &str, branch: &str) -> Spec {
+    let mut spec = Spec::direct("gh", malakt_core::routine::head_args(repo, branch));
+    spec.env = crate::github::quiet_env();
+    spec
+}
+
 pub fn questions(link: &Link) -> Vec<Vec<String>> {
     let slug = format!("{}/{}", link.owner, link.repo);
     let (view, fields, number) = match &link.kind {

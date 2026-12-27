@@ -1410,7 +1410,8 @@ private let turnLimit = 120
         guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
         await settle()
         let left = page.contentOffset.x
-        for name in ["notices", "people", "sync"] {
+        Drawn.counts["settings unread"] = nil
+        for name in ["ai", "people", "sync"] {
             let places = Places()
             let watched = page.observe(\.contentOffset, options: [.new]) { _, change in if let at = change.newValue { places.all.append(at) } }
             await tap("page-nav:" + (ids.first { $0.lowercased() == name } ?? name))
@@ -1419,6 +1420,7 @@ private let turnLimit = 120
             check(!places.all.isEmpty, "jump to \(name) in the settings")
             check(places.all.allSatisfy { abs($0.x - left) < 0.1 }, "settings moved sideways on the way to \(name): \(places.all.map(\.x))")
         }
+        check(Drawn.counts["settings unread"] == nil, "lists of the settings shown before they are read: \(Drawn.counts)")
     }
 
     private func settingsUnderFinger() async throws {

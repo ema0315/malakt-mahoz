@@ -861,6 +861,8 @@ const LOCAL_URL_SETTING: &str = malakt_ai::moved::LOCAL_URL;
 
 pub type ProgressFn = dyn Fn(&Link) -> Vec<Spec> + Send + Sync;
 
+pub type HeadFn = dyn Fn(&str, &str) -> Spec + Send + Sync;
+
 pub type ForgeFn = dyn Fn(&forge::Link, Option<&str>) -> Vec<Spec> + Send + Sync;
 
 pub type ForgeLoginFn = dyn Fn(&forge::Link) -> Option<Spec> + Send + Sync;
@@ -1408,6 +1410,8 @@ pub struct Session {
     edits: Vec<Edit>,
     reaction_wait: Option<Task<()>>,
     check_in_timer: Option<Task<()>>,
+    looked: malakt_core::routine::Looked,
+    pub head_command: Arc<HeadFn>,
     pub(crate) coordinators: HashMap<Provider, String>,
     pub routing: Vec<SharedString>,
     rerouted: Vec<(SharedString, Moved)>,
@@ -2371,6 +2375,8 @@ impl Session {
             edits: Vec::new(),
             reaction_wait: None,
             check_in_timer: None,
+            looked: Default::default(),
+            head_command: Arc::new(watch::head_command),
             coordinators,
             routing: Vec::new(),
             rerouted: Vec::new(),
@@ -6967,6 +6973,7 @@ impl Session {
                     let (day, time) = (now.format("%Y-%m-%d"), now.format("%H:%M"));
                     s.check_in_at(&day.to_string(), &time.to_string(), cx);
                     s.run_routines(&format!("{day} {time}"), cx);
+                    s.watch_branches(cx);
                 }
             });
             if alive.is_err() {
@@ -7014,6 +7021,89 @@ impl Session {
             cx.notify();
         }
         started
+    }
+
+    pub fn watch_branches(&mut self, cx: &mut Context<Self>) {
+        if self.worker {
+            return;
+        }
+        let routines = match self.db.read(cx).store.watched_routines() {
+            Ok(routines) => routines,
+            Err(e) => {
+                self.error = Some(say!("ルーティンを読めませんでした: {error}", error = e).into());
+                cx.notify();
+                return;
+            }
+        };
+        let now = self.watch_now(cx);
+        for routine in routines {
+            if !self.looked.due(&routine.id, now) {
+                continue;
+            }
+            let spec = (self.head_command)(&routine.repo, &routine.branch);
+            let reading = cx.background_executor().spawn(async move {
+                match shell::run(&spec) {
+                    Ok((Some(0), stdout, _)) => {
+                        malakt_core::routine::parse_head(&stdout).map_err(|e| e.to_string())
+                    }
+                    Ok((_, _, all)) => Err(clip_tail(all.trim(), 500).to_string()),
+                    Err(e) => Err(e.to_string()),
+                }
+            });
+            cx.spawn(async move |this, cx| {
+                let read = reading.await;
+                let _ = this.update(cx, |s, cx| s.branch_read(&routine, read, cx));
+            })
+            .detach();
+        }
+    }
+
+    fn branch_read(
+        &mut self,
+        routine: &malakt_core::routine::Routine,
+        read: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let seen = read.and_then(|head| {
+            self.db.update(cx, |db, cx| {
+                let moved = db.store.see_head(routine, &head);
+                if matches!(moved, Ok(true)) {
+                    cx.notify();
+                }
+                moved.map_err(|e| e.to_string())
+            })
+        });
+        match seen {
+            Ok(true) => {
+                self.run_routines(&malakt_core::view::now(), cx);
+            }
+            Ok(false) => {}
+            Err(why) => {
+                let text = say!(
+                    "{repo} の {branch} を確認できませんでした",
+                    repo = routine.repo,
+                    branch = routine.branch
+                );
+                let dedupe = format!("branch:{}:{why}", routine.id);
+                let told = self.db.update(cx, |db, cx| {
+                    let made = db.store.add_bot_check_in_notice(&text, &why, "", &dedupe);
+                    cx.notify();
+                    made
+                });
+                if let Err(e) = told {
+                    self.error = Some(
+                        say!(
+                            "{text}: {why}（通知にも出せませんでした: {e}）",
+                            text,
+                            why,
+                            e
+                        )
+                        .into(),
+                    );
+                    cx.notify();
+                }
+            }
+        }
     }
 
     pub fn run_routines(&mut self, now: &str, cx: &mut Context<Self>) -> usize {

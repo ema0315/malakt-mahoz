@@ -1559,6 +1559,8 @@ fn routine_json(store: &Store, r: &malakt_core::routine::Routine) -> Result<Valu
         "bot_name": bot.name,
         "schedule": rule_value(&r.rule),
         "instruction": r.prompt,
+        "repository": r.repo,
+        "branch": r.branch,
         "enabled": r.enabled,
         "next_at": r.next_at,
         "next_text": malakt_core::repeat::next_label(&r.next_at),
@@ -1584,6 +1586,8 @@ fn routine_patch(args: &Value, from: &str) -> Result<malakt_core::routine::Routi
             .map(str::to_owned),
         rule,
         prompt: optional(args, "instruction").map(str::to_owned),
+        repo: optional(args, "repository").map(str::to_owned),
+        branch: optional(args, "branch").map(str::to_owned),
         enabled,
     })
 }

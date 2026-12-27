@@ -292,3 +292,8 @@ PR のリンクなし	No PR link
 「{url}」	“{url}”
 URL ではありません: {urls}	Not a URL: {urls}
 絶対	Absolute
+リポジトリは owner/name か GitHub の URL で指定してください: {repo}	Enter the repository as owner/name or a GitHub URL: {repo}
+ブランチの名前が正しくありません: {branch}	Invalid branch name: {branch}
+最新のコミットを読み取れませんでした	Couldn't read the latest commit
+{repo} の {branch} の更新	Updates to {branch} in {repo}
+{repo} の {branch} を確認できませんでした	Couldn't check {branch} in {repo}
