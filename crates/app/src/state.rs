@@ -6563,8 +6563,9 @@ impl MainView {
                 place.push_str(&format!("検索の言葉は「{}」です。", self.query.q.trim()));
             }
             place.push_str(&format!(
-                "\n一覧に出ているタスク（{} 件）:\n",
-                self.visible.len()
+                "\n{head}（{} 件）:\n",
+                self.visible.len(),
+                head = malakt_ai::tools::SCREEN_LIST_HEAD
             ));
             for &ix in self.visible.iter().take(AI_PLACE_TASKS) {
                 let task = &self.tasks[ix];
