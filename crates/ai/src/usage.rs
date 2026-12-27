@@ -1321,6 +1321,20 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_from_a_service_paid_by_use_is_charged_to_it() {
+        let store = Store::open_in_memory().unwrap();
+        let tokens = Tokens {
+            input: 12,
+            output: 30,
+            ..Tokens::default()
+        };
+        charge(&store, Provider::OpenAi, "q7xk2mvp", &tokens).unwrap();
+        let rows = recorded(&store, "openai").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].input, rows[0].output), (12, 30));
+    }
+
+    #[test]
     fn claude_usage_counts_cache_reads_and_writes_apart() {
         let response = json!({"usage": {"input_tokens": 12, "output_tokens": 30, "cache_read_input_tokens": 400, "cache_creation_input_tokens": 50}});
         assert_eq!(

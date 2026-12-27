@@ -1292,4 +1292,64 @@ mod tests {
         let glyphs = sorted_for_this_home(json!({"icons": ["star", "cat", "flag"]}));
         assert_eq!(glyphs["home"], json!(["star", "flag"]));
     }
+
+    fn copied_profile(dir: &Path) -> (PathBuf, Far) {
+        let path = dir.join("pc-q7xk2mvp.sqlite3");
+        let kept = json!({
+            "pc": {"id": "q7xk2mvp", "name": "t4hz9wqm", "port": 1, "addresses": [], "added": 1},
+            "lock": true, "at": 1,
+        });
+        fs::write(beside(&path, ".pc"), kept.to_string()).unwrap();
+        let mut s = Store::open(&path).unwrap();
+        s.add_task_in(None, "吾輩は猫である。").unwrap();
+        let far = saved(&path).unwrap().unwrap();
+        (path, far)
+    }
+
+    #[test]
+    fn the_phone_answers_by_itself_only_what_belongs_to_it() {
+        let put = |kind: &str, key: &str, act: &str| json!({"op": "act", "act": act, "kind": kind, "key": key});
+        let phone = native::settings_key("AutoLock");
+        for ask in [
+            json!({"tui": "k3vn8rtc"}),
+            json!({"op": "screen", "view": "reactions"}),
+            put("settings", phone, "put"),
+            json!({"op": "native", "action": "models"}),
+            json!({"op": "native", "action": "job", "command": "github"}),
+        ] {
+            assert!(ours(&ask), "{ask}");
+        }
+        for ask in [
+            json!({"op": "screen", "view": "list"}),
+            put("settings", phone, "delete"),
+            put("task", phone, "put"),
+            put("settings", "density", "put"),
+            json!({"op": "native", "action": "job", "command": "watch"}),
+        ] {
+            assert!(!ours(&ask), "{ask}");
+        }
+    }
+
+    #[test]
+    fn without_the_pc_the_copy_is_read_and_reading_news_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, far) = copied_profile(dir.path());
+        let list = json!({"op": "screen", "view": "list", "scope": "all"});
+        let said = from_copy(&path, &far, &list.to_string()).unwrap();
+        assert!(said.to_string().contains("吾輩は猫である。"), "{said}");
+        let read = json!({"op": "act", "act": "read_task", "id": "w4n9zt"});
+        let said = pass(&path, far, read.clone(), &read.to_string()).unwrap();
+        assert_eq!(said, json!({}));
+    }
+
+    #[test]
+    fn a_page_asks_to_send_by_asking_leave_or_by_fetching() {
+        for command in ["ask", "fetch"] {
+            let ask = json!({"action": "page_net", "command": command});
+            assert!(asks_to_send(&ask), "{ask}");
+        }
+        assert!(!asks_to_send(
+            &json!({"action": "page_net", "command": "look"})
+        ));
+    }
 }

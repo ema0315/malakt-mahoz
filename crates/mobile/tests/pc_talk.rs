@@ -553,3 +553,21 @@ fn a_bot_uses_the_pc_that_is_reached_and_else_the_one_added_last() {
         .unwrap();
     assert_eq!(pc(&room), "n5c8vr");
 }
+
+#[test]
+fn a_task_with_a_slack_link_is_arranged_with_what_the_pc_reads_there() {
+    let mut room = saved_room();
+    let mut draft = malakt_core::TaskDraft::titled("w4n9zt");
+    draft.description = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826".into();
+    let task = room.s.create_task(None, &draft).unwrap().id;
+    room.values.insert("token".into(), String::new());
+    room.s.set_setting("ai.arrange", Some("1")).unwrap();
+    room.replies.lock().unwrap().push_back(json!("ok"));
+    let arrange = json!({"action": "arrange", "id": task, "values": room.values});
+    native(&room.path(), arrange);
+    let seen = room.seen.lock().unwrap().clone();
+    assert!(
+        seen[0].to_string().contains("薄暗いじめじめした所"),
+        "{seen:?}"
+    );
+}

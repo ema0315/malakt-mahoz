@@ -63,3 +63,49 @@ impl Line for Service {
         fresh::note(&store, turns)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::ToolCall;
+    use malakt_core::artifact::Patch;
+    use serde_json::json;
+
+    #[test]
+    fn the_service_tells_what_the_user_rewrote_after_the_bot_made_it() {
+        let mut store = Store::open_in_memory().unwrap();
+        let args = json!({"title": "q7xk2mvp", "kind": "markdown", "content": "吾輩は猫である。"});
+        let output = crate::tools::execute(&mut store, None, "create_artifact", &args).unwrap();
+        let made: Value = serde_json::from_str(&output).unwrap();
+        let turns = [
+            Turn::Assistant {
+                text: String::new(),
+                calls: vec![ToolCall {
+                    id: "t4hz9w".into(),
+                    name: "create_artifact".into(),
+                    args,
+                }],
+                raw: None,
+            },
+            Turn::Tool {
+                id: "t4hz9w".into(),
+                name: "create_artifact".into(),
+                output,
+                is_error: false,
+            },
+        ];
+        let patch = Patch {
+            body: Some("名前はまだ無い。".into()),
+            ..Patch::default()
+        };
+        store
+            .update_artifact(made["id"].as_str().unwrap(), &patch)
+            .unwrap();
+        let service = Service {
+            endpoint: provider::endpoint(Provider::Claude, "claude-opus-5-6", "k3v8").unwrap(),
+            store: Arc::new(Mutex::new(store)),
+        };
+        let note = service.fresh_artifacts(&turns).unwrap();
+        assert!(note.contains("名前はまだ無い。"), "{note}");
+    }
+}

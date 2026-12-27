@@ -343,3 +343,28 @@ fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
         assert_eq!(kinds(&chat).last().unwrap().1, "書生という人間");
     }
 }
+
+#[test]
+fn a_long_reply_of_over_a_megabyte_is_kept_whole() {
+    let said = "名前はまだ無い。".repeat(50_000);
+    let reply = said.clone();
+    let talk = talking(move |_| json!(reply));
+    let chat = talk.sent().join().unwrap();
+    assert_eq!(chat["history"][1]["t"].as_str().unwrap().len(), said.len());
+}
+
+#[test]
+fn a_daily_check_in_is_answered_by_the_service_of_the_bot() {
+    let mut talk = talking(|_| json!("名前はまだ無い。"));
+    let patch = malakt_core::bots::BotPatch {
+        check_in: Some(Some("00:00".into())),
+        ..Default::default()
+    };
+    talk.s.update_ai_bot(&talk.bot, &patch).unwrap();
+    let last = format!("ai.bot.check_in.{}", talk.bot);
+    talk.s.set_setting(&last, Some("2000-01-01")).unwrap();
+    let mut values = talk.values.clone();
+    values.insert("token".into(), String::new());
+    let done = talk.native(json!({"action": "job", "command": "daily", "values": values}));
+    assert_eq!(done["changed"], true, "{done}");
+}

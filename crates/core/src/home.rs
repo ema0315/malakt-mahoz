@@ -381,4 +381,22 @@ mod tests {
     fn the_usual_database_is_a_data_file() {
         assert!(usual_database().ends_with(DATA_FILE));
     }
+
+    #[test]
+    fn the_old_database_moves_only_where_there_is_none_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let [old, new] = ["q7xk2m", "t4hz9w"].map(|name| dir.path().join(name));
+        for (folder, text) in [(&old, "w4n9zt"), (&new, "m5zx82")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(DATA_FILE), text).unwrap();
+        }
+        let read = |folder: &Path| std::fs::read_to_string(folder.join(DATA_FILE)).ok();
+        move_database(&old, &new).unwrap();
+        assert_eq!(read(&old).as_deref(), Some("w4n9zt"));
+        assert_eq!(read(&new).as_deref(), Some("m5zx82"));
+        std::fs::remove_file(new.join(DATA_FILE)).unwrap();
+        move_database(&old, &new).unwrap();
+        assert_eq!(read(&old), None);
+        assert_eq!(read(&new).as_deref(), Some("w4n9zt"));
+    }
 }

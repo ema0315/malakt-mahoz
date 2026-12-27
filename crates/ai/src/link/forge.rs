@@ -922,4 +922,10 @@ mod tests {
             [("h8mk45".to_owned(), "5".to_owned(), "w4n9zt".to_owned())]
         );
     }
+
+    #[test]
+    fn the_top_of_a_branch_on_gitea_is_read_as_its_repository() {
+        let link = parse_link("https://gitea.q7xk2mvp.example/q7xk2m/t4hz9w/src/branch/w4n9zt");
+        assert_eq!(link.map(|link| link.kind), Some(Kind::Repo));
+    }
 }

@@ -48,3 +48,24 @@ pub fn rule(v: &Values) -> Result<Rule> {
     }
     rule.clean()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_weekly_rule_takes_the_picked_weekdays() {
+        let typed = [
+            ("repeat", "week"),
+            ("every", "1"),
+            ("from", "2031-04-02"),
+            ("at", ""),
+            ("weekdays", "1,3"),
+        ];
+        let values: Values = typed
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        assert_eq!(rule(&values).unwrap().weekdays, [1, 3]);
+    }
+}

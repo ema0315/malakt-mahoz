@@ -1114,6 +1114,7 @@ mod tests {
             assert_eq!(Effort::parse(e.as_str()), Some(e));
             assert_eq!(Effort::read(e.as_str()), e);
         }
+        assert_eq!(Effort::read(""), Effort::Default);
         assert_eq!(Effort::Default.wire(), None);
         assert_eq!(Effort::XHigh.wire(), Some("xhigh"));
     }

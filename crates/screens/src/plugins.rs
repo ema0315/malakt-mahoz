@@ -927,6 +927,29 @@ mod folder_tests {
     }
 
     #[test]
+    fn a_setting_of_a_plugin_is_kept_from_the_word_of_a_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let body = include_str!("../../../examples/plugins/task-markdown/plugin.toml")
+            .replace("id = \"task-markdown\"", "id = \"q7xk2mvp\"");
+        fs::write(root.join(FILE), body).unwrap();
+        fs::write(
+            root.join("plugin.wasm"),
+            include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
+        )
+        .unwrap();
+        let mut s = Store::open(root.join("k3vn8rtc")).unwrap();
+        let path = Values::from([("path".into(), root.display().to_string())]);
+        manage(&mut s, "install", path).unwrap();
+        let args = json!({"plugin_id":"q7xk2mvp","setting_id":"due","value":"false"});
+        let said = set(&mut s, &args).unwrap();
+        assert!(said["styles"].is_array(), "{said}");
+        let now = plugins(&s).unwrap();
+        let plugin = now.plugin("q7xk2mvp").unwrap();
+        assert_eq!(values(&s, plugin).unwrap()["due"], false);
+    }
+
+    #[test]
     fn a_task_shows_the_field_of_a_plugin_that_has_no_command() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1003,5 +1026,52 @@ mod folder_tests {
         let fault = shown(true)["fault"].as_str().unwrap().to_owned();
         assert!(fault.starts_with("プラグイン「t4hz9w」の欄を作れませんでした"));
         assert!(shown(false)["markdown"].as_str().unwrap().contains("0 / 1"));
+    }
+
+    #[test]
+    fn a_tool_of_a_plugin_answers_with_the_checklist_of_the_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let body = include_str!("../../../examples/plugins/task-markdown/plugin.toml")
+            .replace("id = \"task-markdown\"", "id = \"q7xk2mvp\"");
+        fs::write(root.join(FILE), body).unwrap();
+        fs::write(
+            root.join("plugin.wasm"),
+            include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
+        )
+        .unwrap();
+        let mut s = Store::open(root.join("k3vn8rtc")).unwrap();
+        let path = root.display().to_string();
+        manage(&mut s, "install", values_of(&[("path", &path)])).unwrap();
+        let hash = kept(&s);
+        manage(&mut s, "enable", values_of(&[("id", &hash)])).unwrap();
+        let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+        let name = manifest::tool_name("q7xk2mvp", "checklist");
+        let said = invoke(&mut s, &name, &json!({"task_id": task}), true).unwrap();
+        let markdown = said["markdown"].as_str().unwrap();
+        assert!(markdown.contains("吾輩は猫である。"), "{markdown}");
+    }
+
+    #[test]
+    fn an_offer_of_a_profile_stays_while_another_profile_is_offered_a_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = Store::open(dir.path().join("k3vn8rtc")).unwrap();
+        let mut second = Store::open(dir.path().join("t4hz9wqm")).unwrap();
+        let offered = |s: &mut Store| {
+            let web = |_: &str, _: &str, _: u64| {
+                Ok(Reply {
+                    status: 200,
+                    location: None,
+                    body: "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\npermissions = [\"read\"]\nwasm_base64 = \"AGFzbQ==\"\n".into(),
+                })
+            };
+            let url = [("url", "https://q7xk2mvp.example/w5c8hz.toml")];
+            let said = look(s, &values_of(&url), &web).unwrap();
+            said["offer"]["id"].as_str().unwrap().to_owned()
+        };
+        let token = offered(&mut first);
+        offered(&mut second);
+        let said = manage(&mut first, "keep", values_of(&[("id", &token)])).unwrap();
+        assert_eq!(said["notice"], "プラグイン「t4hz9w」を追加しました");
     }
 }

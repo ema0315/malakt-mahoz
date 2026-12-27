@@ -4835,6 +4835,28 @@ mod tests {
     }
 
     #[test]
+    fn a_message_is_sent_after_what_was_written_to_the_chat_elsewhere() {
+        let mut room = crate::bot::tests::Desk::new();
+        let bot = crate::bot::tests::seat(&mut room, "http://q7xk2mvp.example/v1");
+        let db = room.db();
+        let mut chat = Chat::new("c4", &bot.id);
+        chat.push("items", json!({"k": "user", "t": "k3v8"}));
+        chat.push("turns", json!({"k": "user", "t": "k3v8"}));
+        chat.save(&mut room.store, &db).unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&db, Vec::new(), out).unwrap();
+        app.keychain = Arc::new(keys::MemoryKeys::default());
+        app.chats
+            .insert("c4".into(), Chat::load(&bot.id, chat.saved.clone()));
+        chat.push("items", json!({"k": "user", "t": "m8q2"}));
+        chat.push("turns", json!({"k": "user", "t": "m8q2"}));
+        chat.save(&mut room.store, &db).unwrap();
+        assert_eq!(app.send("c4", "p2syj7".into()), None);
+        let items = app.chats["c4"].items();
+        assert!(items.iter().any(|item| item["t"] == "m8q2"));
+    }
+
+    #[test]
     fn only_a_point_on_the_line_between_panes_is_a_border() {
         let (_dir, mut app) = open_app();
         app.act(Action::Split(Dir::Right));

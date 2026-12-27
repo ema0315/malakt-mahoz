@@ -414,6 +414,7 @@ mod tests {
         assert_eq!(write_definitions().len(), WRITES.len());
         let all = json!(write_definitions()).to_string();
         assert!(!all.contains("\"image_path\":") && !all.contains("\"mono_fonts\":"));
+        assert!(all.contains("\"to\":"));
     }
 
     #[test]
@@ -637,5 +638,21 @@ mod tests {
         write(&mut s, "set_plugin_enabled", &off).unwrap();
         let now = read(&s, "list_plugins", &json!({})).unwrap();
         assert_eq!(now["plugins"][0]["state"], "off");
+    }
+
+    #[test]
+    fn a_model_chosen_by_a_bot_is_told_back_with_where_to_go() {
+        let mut s = Store::open_in_memory().unwrap();
+        let args = json!({"model": "q7xk2mvp"});
+        let now = write(&mut s, "set_ai_settings", &args).unwrap();
+        assert_eq!(now["model"], "q7xk2mvp");
+        assert_eq!(now["go"], json!({"go": "mind", "model": "q7xk2mvp"}));
+    }
+
+    #[test]
+    fn a_bot_narrows_the_list_to_the_tasks_over_their_estimate() {
+        let mut s = Store::open_in_memory().unwrap();
+        let done = write(&mut s, "set_list_view", &json!({"time": "over"})).unwrap();
+        assert_eq!(done["go"]["set"], json!({"time": 2}));
     }
 }

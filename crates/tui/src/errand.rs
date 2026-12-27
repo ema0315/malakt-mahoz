@@ -410,6 +410,20 @@ mod tests {
     }
 
     #[test]
+    fn a_check_knows_who_the_user_is_from_its_eyes() {
+        let mut table = Table::new("http://q7xk2mvp.example/v1");
+        table.errands.eyes.me = Arc::new(|| Some("h3nd8wzr".into()));
+        let mut desk = Checking {
+            store: &mut table.room.store,
+            eyes: table.errands.eyes.clone(),
+            out: &table.out,
+            tasks: Vec::new(),
+            said: Vec::new(),
+        };
+        assert_eq!(check::wait(desk.me()), Some("h3nd8wzr".into()));
+    }
+
+    #[test]
     fn a_bot_answering_an_outside_notice_is_busy() {
         let mut table = Table::new("http://q7xk2mvp.example/v1");
         assert!(!table.errands.busy());

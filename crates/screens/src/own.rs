@@ -44,3 +44,37 @@ pub fn reread(chat: &str) -> Result<()> {
 pub fn reached(pc: &str) -> bool {
     own().is_some_and(|own| own.reached(pc))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Kept;
+
+    impl Own for Kept {
+        fn items(&self, _: &str) -> Option<Vec<Value>> {
+            None
+        }
+        fn before(&self, _: &str) -> Option<Vec<Value>> {
+            None
+        }
+        fn branch(&self, chat: &str, at: usize) -> Option<String> {
+            (chat == "q7xk2mvp").then(|| format!("{chat}{at}"))
+        }
+        fn delete(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn reread(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn reached(&self, _: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_chat_is_branched_by_the_one_who_holds_it() {
+        set(&Kept);
+        assert_eq!(branch("q7xk2mvp", 2).as_deref(), Some("q7xk2mvp2"));
+    }
+}
