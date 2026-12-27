@@ -103,6 +103,9 @@ pub struct Tab {
     pub agent_dir: Option<String>,
     pub agent_cd: Option<String>,
     pub terminal: Arc<Terminal>,
+    job: Option<String>,
+    load: Option<malakt_ai::shell::WslSession>,
+    quiet: Option<u64>,
     pub paths: malakt_term::PathStyle,
     pub profile: Profile,
     env: Vec<(String, String)>,
@@ -132,6 +135,9 @@ impl Tab {
             agent_dir: None,
             agent_cd: None,
             terminal,
+            job: None,
+            load: None,
+            quiet: None,
             paths: malakt_term::PathStyle::Posix,
             profile,
             env: Vec::new(),
@@ -186,6 +192,7 @@ pub struct Terms {
     notice_expired: bool,
     pub notice_closing: bool,
     notice_task: Option<Task<()>>,
+    idle_watch: Option<Task<()>>,
     pub cursor_home: Option<PathBuf>,
     pub focus_wanted: bool,
     pub register_mcp: bool,
@@ -363,6 +370,7 @@ impl Terms {
             notice_expired: false,
             notice_closing: false,
             notice_task: None,
+            idle_watch: None,
             cursor_home: None,
             focus_wanted: false,
             register_mcp: false,
@@ -907,6 +915,12 @@ impl Terms {
                 options.env.push(("PATH".to_owned(), path));
             }
         }
+        let job = (found.kind == malakt_term::profile::Kind::Wsl).then(malakt_core::new_id);
+        if let Some(job) = &job {
+            let (name, value) = malakt_ai::shell::wsl_terminal_env(job);
+            wslenv.push(name.clone());
+            options.env.push((name, value));
+        }
         if found.kind == malakt_term::profile::Kind::Wsl {
             let before = std::env::var("WSLENV").unwrap_or_default();
             options
@@ -942,6 +956,9 @@ impl Terms {
             agent_dir: None,
             agent_cd: None,
             terminal,
+            load: job.as_ref().map(|_| malakt_ai::shell::WslSession::open()),
+            job,
+            quiet: None,
             paths: found.path_style(cfg!(windows)),
             profile: found.clone(),
             env: options.env.clone(),
@@ -1029,6 +1046,11 @@ impl Terms {
             return false;
         };
         tab.terminal = terminal;
+        tab.load = tab
+            .job
+            .as_ref()
+            .map(|_| malakt_ai::shell::WslSession::open());
+        tab.quiet = None;
         tab.run = run;
         tab.title = None;
         tab.exit = None;
@@ -1036,6 +1058,9 @@ impl Terms {
         tab.retry_task = None;
         if by_hand {
             tab.retries = 0;
+        }
+        if tab.bot.is_some() {
+            self.watch_idle(cx);
         }
         if self.active == Some(id) {
             self.focus_wanted = true;
@@ -1084,8 +1109,10 @@ impl Terms {
                 self.tabs[at].title = title.filter(|t| !t.trim().is_empty()).map(Into::into);
             }
             Event::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Event::Exit(_) if self.tabs[at].exit.is_some() => {}
             Event::Exit(Some(0)) => self.end(id, cx),
             Event::Exit(code) => {
+                self.tabs[at].load = None;
                 self.tabs[at].exit = Some(code);
                 self.retry_later(id, cx);
             }

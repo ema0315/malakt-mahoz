@@ -363,7 +363,7 @@ struct Run {
 const ENV_WSL_JOB: &str = "MALAKT_MAHOZ_JOB";
 const ENV_WSL_END_JOB: &str = "MALAKT_MAHOZ_END_JOB";
 
-const WSL_END_JOB: &str = r#"t="MALAKT_MAHOZ_JOB=$MALAKT_MAHOZ_END_JOB"
+const WSL_END_JOB: &str = r#"t=$(printf 'MALAKT_MAHOZ_JOB=%s\n' $MALAKT_MAHOZ_END_JOB)
 p=
 for d in /proc/[0-9]*; do
   if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF -- "$t"; then p="$p ${d#/proc/}"; fi
@@ -421,16 +421,16 @@ pub fn wsl_load() -> WslLoad {
 }
 
 #[derive(Debug)]
-struct WslSession;
+pub struct WslSession(());
 
 impl WslSession {
-    fn open() -> Self {
+    pub fn open() -> Self {
         let now = std::time::Instant::now();
         let mut starts = WSL_STARTS.lock().unwrap_or_else(|e| e.into_inner());
         starts.retain(|at| now.duration_since(*at) < WSL_RECENT);
         starts.push(now);
         WSL_LIVE.fetch_add(1, Ordering::SeqCst);
-        Self
+        Self(())
     }
 }
 
@@ -438,6 +438,163 @@ impl Drop for WslSession {
     fn drop(&mut self) {
         WSL_LIVE.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+pub const WSL_QUERIES: usize = 2;
+pub const WSL_QUERY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+struct Slots {
+    taken: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+impl Slots {
+    const fn new() -> Self {
+        Self {
+            taken: std::sync::Mutex::new(0),
+            freed: std::sync::Condvar::new(),
+        }
+    }
+
+    fn enter(&self, most: usize, wait: std::time::Duration) -> Turn<'_> {
+        let taken = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut taken, _) = self
+            .freed
+            .wait_timeout_while(taken, wait, |taken| *taken >= most)
+            .unwrap_or_else(|e| e.into_inner());
+        *taken += 1;
+        Turn(self)
+    }
+
+    #[cfg(test)]
+    fn taken(&self) -> usize {
+        *self.taken.lock().unwrap()
+    }
+}
+
+pub struct Turn<'a>(&'a Slots);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.taken.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+static WSL_QUERYING: Slots = Slots::new();
+
+fn is_wsl_program(program: &str) -> bool {
+    let name = std::path::Path::new(&program.replace('\\', "/"))
+        .file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase());
+    matches!(name.as_deref(), Some("wsl.exe" | "wsl"))
+}
+
+pub fn wsl_turn(program: &str) -> Option<Turn<'static>> {
+    is_wsl_program(program).then(|| WSL_QUERYING.enter(WSL_QUERIES, WSL_QUERY_WAIT))
+}
+
+type Ending = Arc<std::sync::OnceLock<Result<(), (std::io::ErrorKind, String)>>>;
+type Target = (String, Vec<String>);
+
+struct Batches {
+    waiting: std::sync::Mutex<Vec<(Target, Vec<String>, Ending)>>,
+    turn: std::sync::Mutex<()>,
+}
+
+impl Batches {
+    const fn new() -> Self {
+        Self {
+            waiting: std::sync::Mutex::new(Vec::new()),
+            turn: std::sync::Mutex::new(()),
+        }
+    }
+
+    fn join(&self, target: Target, tag: String) -> Ending {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, tags, ending)) = waiting.iter_mut().find(|(have, ..)| *have == target) {
+            tags.push(tag);
+            return ending.clone();
+        }
+        let ending = Ending::default();
+        waiting.push((target, vec![tag], ending.clone()));
+        ending
+    }
+
+    fn lead(
+        &self,
+        ending: &Ending,
+        end: impl FnOnce(&Target, &[String]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        if ending.get().is_none() {
+            let batch = {
+                let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+                let at = waiting
+                    .iter()
+                    .position(|(_, _, have)| Arc::ptr_eq(have, ending));
+                at.map(|at| waiting.remove(at))
+            };
+            if let Some((target, tags, _)) = batch {
+                let ended = end(&target, &tags).map_err(|e| (e.kind(), e.to_string()));
+                let _ = ending.set(ended);
+            }
+        }
+        match ending.get() {
+            Some(Err((kind, text))) => Err(std::io::Error::new(*kind, text.clone())),
+            _ => Ok(()),
+        }
+    }
+}
+
+static WSL_BATCHES: Batches = Batches::new();
+
+const ENV_WSL_IDLE_JOBS: &str = "MALAKT_MAHOZ_IDLE_JOBS";
+const WSL_IDLE_MARK: &str = "malakt-mahoz:idle ";
+
+const WSL_IDLE: &str = r#"for j in $MALAKT_MAHOZ_IDLE_JOBS; do
+  n=0
+  p=
+  for d in /proc/[0-9]*; do
+    if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF -- "MALAKT_MAHOZ_JOB=$j"; then n=$((n + 1)); p=${d#/proc/}; fi
+  done
+  [ "$n" -eq 1 ] || continue
+  case "$(cat "/proc/$p/comm" 2>/dev/null)" in sh|bash|zsh|fish|dash|ksh) ;; *) continue ;; esac
+  grep -qsE "^PPid:[[:space:]]+$p\$" /proc/[0-9]*/status && continue
+  grep -qsE "^State:[[:space:]]+S" "/proc/$p/status" || continue
+  echo "malakt-mahoz:idle $j"
+done
+exit 0
+"#;
+
+pub fn wsl_terminal_env(tag: &str) -> (String, String) {
+    (ENV_WSL_JOB.to_owned(), tag.to_owned())
+}
+
+fn wsl_idle_spec(distro: &str, tags: &[String]) -> Spec {
+    Spec {
+        program: "wsl.exe".into(),
+        args: ["-d", distro, "--", "sh"]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect(),
+        env: vec![(ENV_WSL_IDLE_JOBS.to_owned(), tags.join(" "))],
+        stdin: Some(WSL_IDLE.to_owned()),
+        ..Default::default()
+    }
+}
+
+fn parse_idle(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(WSL_IDLE_MARK))
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn wsl_idle(distro: &str, tags: &[String]) -> std::io::Result<Vec<String>> {
+    let (_, stdout, _) = run(&wsl_idle_spec(distro, tags))?;
+    Ok(parse_idle(&stdout))
 }
 
 const WSL_REFUSAL: &str = "Wsl/Service/";
@@ -518,11 +675,7 @@ pub(crate) struct WslJob {
 
 impl WslJob {
     fn of(spec: &Spec) -> Option<Self> {
-        let name = std::path::Path::new(&spec.program.replace('\\', "/"))
-            .file_name()?
-            .to_string_lossy()
-            .to_ascii_lowercase();
-        if name != "wsl.exe" && name != "wsl" {
+        if !is_wsl_program(&spec.program) {
             return None;
         }
         let end = spec.args.iter().position(|a| a == "--")?;
@@ -553,6 +706,19 @@ impl WslJob {
     }
 
     fn end(&self) -> std::io::Result<()> {
+        let target = (self.program.clone(), self.args.clone());
+        let ending = WSL_BATCHES.join(target, self.tag.clone());
+        WSL_BATCHES.lead(&ending, |(program, args), tags| {
+            Self {
+                program: program.clone(),
+                args: args.clone(),
+                tag: tags.join(" "),
+            }
+            .end_now()
+        })
+    }
+
+    fn end_now(&self) -> std::io::Result<()> {
         let spec = self.end_spec();
         let mut command = command(&spec);
         command
@@ -565,7 +731,11 @@ impl WslJob {
         if let (Some(mut pipe), Some(script)) = (child.stdin.take(), spec.stdin.as_deref()) {
             pipe.write_all(script.as_bytes())?;
         }
-        child.wait().map(|_| ())
+        if ended_within(&mut child, WSL_END_WAIT).is_none() {
+            child.kill()?;
+            child.wait()?;
+        }
+        Ok(())
     }
 
     fn end_within(&self, via: &Via, wait: std::time::Duration) -> std::io::Result<()> {
@@ -1352,6 +1522,7 @@ fn converse_via(
     timeout: std::time::Duration,
     waits: &[std::time::Duration],
 ) -> std::io::Result<Vec<String>> {
+    let _turn = wsl_turn(&spec.program);
     let mut tries = 0;
     loop {
         let ended = match converse_once(via, spec, lines, &until, timeout)? {
@@ -1540,6 +1711,7 @@ pub fn run(spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
 }
 
 fn run_via(via: &Via, spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
+    let _turn = wsl_turn(&spec.program);
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     let sink = move |event| drop(tx.lock().map(|tx| tx.send(event)));
@@ -1570,6 +1742,7 @@ fn run_via(via: &Via, spec: &Spec) -> std::io::Result<(Option<i32>, String, Stri
 const QUIET_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub fn quiet_stdout(spec: &Spec) -> Option<String> {
+    let _turn = wsl_turn(&spec.program);
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = spawn(spec, move |event| {
         let _ = tx.send(event);
@@ -1819,6 +1992,53 @@ mod tests {
         );
         assert_ne!(WslJob::of(&codex).unwrap().tag, job.tag);
         assert_eq!(WslJob::of(&Spec::shell("echo q7xk2mvp")), None);
+    }
+
+    #[test]
+    fn wsl_queries_take_turns_and_never_wait_for_ever() {
+        let slots = Slots::new();
+        let one = slots.enter(2, std::time::Duration::ZERO);
+        let two = slots.enter(2, std::time::Duration::ZERO);
+        assert_eq!(slots.taken(), 2);
+        let late = slots.enter(2, std::time::Duration::ZERO);
+        assert_eq!(slots.taken(), 3);
+        drop((one, two, late));
+        assert_eq!(slots.taken(), 0);
+        assert!(is_wsl_program("C:\\Windows\\System32\\WSL.EXE"));
+        assert!(!is_wsl_program("gh"));
+    }
+
+    #[test]
+    fn stops_that_wait_together_are_ended_by_one_wsl_run_for_each_distribution() {
+        let batches = Batches::new();
+        let target = |distro: &str| ("wsl.exe".to_owned(), vec![distro.to_owned()]);
+        let one = batches.join(target("q7xk2mvp"), "a".into());
+        let two = batches.join(target("q7xk2mvp"), "b".into());
+        let other = batches.join(target("k3vn8rtc"), "c".into());
+        let mut ran = Vec::new();
+        for ending in [&one, &two, &other] {
+            batches
+                .lead(ending, |(_, args), tags| {
+                    ran.push((args[0].clone(), tags.join(" ")));
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            ran,
+            [
+                ("q7xk2mvp".to_owned(), "a b".to_owned()),
+                ("k3vn8rtc".to_owned(), "c".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn idle_wsl_terminals_are_asked_for_together_and_read_by_their_tag() {
+        let spec = wsl_idle_spec("q7xk2mvp", &["a".into(), "b".into()]);
+        assert_eq!(spec.args, ["-d", "q7xk2mvp", "--", "sh"]);
+        assert_eq!(spec.env, [(ENV_WSL_IDLE_JOBS.to_owned(), "a b".to_owned())]);
+        assert_eq!(parse_idle("malakt-mahoz:idle b\r\nq7xk2mvp\n"), ["b"]);
     }
 
     #[test]

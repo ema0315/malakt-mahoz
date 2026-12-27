@@ -157,6 +157,7 @@ pub struct Output {
 }
 
 pub fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
+    let _turn = malakt_ai::shell::wsl_turn(&line.program);
     let mut command = Command::new(&line.program);
     command
         .args(&line.args)
