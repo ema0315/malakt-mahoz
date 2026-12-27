@@ -1,6 +1,6 @@
 # AGENTS.md
 
-このリポジトリでコードを書く人とレビューする人（Claude などのエージェントを含む）向けのメモです。使い方は [README.md](README.md) にあります。
+このリポジトリでコードを書く人とレビューする人（Claude などのエージェントを含む）向けのメモです。使い方は [README.ja.md](README.ja.md) にあります。
 
 ## GitHub Actions は main とスタックだけで動かす
 
