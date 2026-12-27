@@ -709,7 +709,7 @@ impl Host for Phone {
         })
     }
 
-    fn splits(&self, chat: &str, _: &str) -> bool {
+    fn routes(&self, chat: &str, _: &str) -> bool {
         let seat = self.seat(chat);
         seat.is_some_and(|seat| !agent::is_agent(&seat.values))
     }
