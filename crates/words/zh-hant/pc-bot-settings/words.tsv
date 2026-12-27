@@ -1,0 +1,288 @@
+動作	行為
+名前と接続先	名稱和連線位址
+振り分けのモデル	分派用模型
+ChatGPT アカウント	ChatGPT 帳戶
+使用量のシェル	用量查詢 Shell
+新しいタスクを整える	整理新任務
+コメントから進捗を更新する	根據評論更新進度
+リンクのブラウザ取得	用瀏覽器讀取連結
+Slack をブラウザで読む	用瀏覽器讀取 Slack
+AI のタブのシェル	AI 分頁的 Shell
+ACP のシェル	ACP Shell
+最近の通知	最近的通知
+考え中に送ったメッセージを、続きか並列かに振り分ける	將思考中傳送的訊息分派為後續或並行
+コマンド実行とタスク削除を確認なしで行う	執行命令和刪除任務時不再確認
+名前・インストラクション・アイコン	名稱、指令和圖示
+AI が従う指示と手順	AI 遵循的指示和步驟
+決まった時刻に、bot がワークスペースで指示を実行する	bot 在設定時間於工作區中執行指示
+決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	在設定時間建立新任務，如有給 AI 的指示則由 AI 執行
+タスクを作ると、AI がリンクを読んでタイトルと説明を整える	建立任務後，AI 會讀取連結並整理標題和說明
+タスクにコメントを書くと、AI が進捗・状態・期限を更新する	在任務中寫評論後，AI 會更新進度、狀態和截止日期
+gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	用內建瀏覽器的登入狀態讀取 gh 和 Slack CLI 無法讀取的 GitHub 和 Slack 連結
+Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	不使用 Slack CLI，用內建瀏覽器的登入狀態讀取 Slack 連結
+AI のコマンドを動かすシェル	執行 AI 命令的 Shell
+ACP エージェントを起動する標準のシェル	啟動 ACP 代理的預設 Shell
+使用量を読む codex を動かすシェル	執行 codex 讀取用量的 Shell
+ACP エージェントを起動するシェル	啟動 ACP 代理的 Shell
+gh でログインしているアカウント	gh 已登入的帳戶
+タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	任務的 issue 或拉取請求有進展時，AI 會在任務中新增評論
+ほかのアプリの通知を受け取る	接收其他應用程式的通知
+アプリ内ブラウザのページの通知を受け取る	接收內建瀏覽器頁面的通知
+上から順に見て、最初に合ったルールの指示でメイン bot が動く	從上到下匹配，主 bot 按第一條匹配規則的指示行動
+AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot 機器人 角色 名稱 指令 指示 圖示 動效 動畫 氣泡 記憶 已記住的內容
+AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi	AI Claude ChatGPT OpenCode Cursor 提供商 連線位址 本機 Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 相容 ACP 代理 Claude Code Codex Copilot goose Qwen pi
+AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除	AI 服務 連線位址 基礎 URL OpenAI 相容 ACP 代理 命令 新增 刪除
+AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost	AI 本機 Ollama LM Studio llama.cpp vLLM LocalAI Jan URL 埠 localhost
+AI 考える	AI 思考
+AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell	AI ACP 代理 Shell 終端 設定檔 WSL PowerShell
+AI ChatGPT OpenAI サインイン ログイン プラン SSO	AI ChatGPT OpenAI 登入 套餐 SSO
+AI キー 鍵	AI 金鑰
+ターミナル シェル	終端 Shell
+AI ACP エージェント ターミナル シェル WSL PowerShell	AI ACP 代理 終端 Shell WSL PowerShell
+AI ChatGPT codex 使用量 ターミナル シェル WSL	AI ChatGPT codex 用量 終端 Shell WSL
+gh ログイン	gh 登入
+AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得	AI GitHub Slack gh slack-cli CLI 連結 瀏覽器 登入 取得
+AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web	AI Slack slack-cli CLI 連結 瀏覽器 登入 取得 Web
+AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース	AI 技能 規則 SKILL.md 步驟 指示 前提 提示詞 工作區
+AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース	AI bot 例行任務 定時 定期 每週 每天 每月 總結 報告 立即執行 工作區
+定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース	定時 定期 每週 每天 每月 報告 重複 行程 工作區
+AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化	AI bot 主要 外部通知 通知 接收 聊天 正規表示式 規則 過濾 任務化
+自動で探す	自動查詢
+検索、またはモデル ID を入力	搜尋，或輸入模型 ID
+例: 敬語で短く答える。タスクの期限には厳しく	例：用敬語簡短回答。對任務截止日期要嚴格
+使うとき	使用時機
+例: PR のタスクは優先度を高にする	例：將 PR 任務的優先順序設為高
+例: 今週のタスクの状況をまとめて、「週次のまとめ」のタスクにコメントする	例：總結本週任務情況，並評論到「每週總結」任務
+例: 先週完了したタスクから、定例の報告を下書きする	例：根據上週完成的任務起草例會報告
+確認中…	確認中…
+ブラウザでサインイン中	正在瀏覽器中登入
+ChatGPT のプランを使用中	正在使用 ChatGPT 套餐
+「{name}」を本当に削除していいですか？	確定要刪除「{name}」嗎？
+サーバーの URL	伺服器 URL
+探し直す	重新查詢
+OS のキーチェーン	系統鑰匙圈
+環境変数 {name}	環境變數 {name}
+gh にログインしていません	未登入 gh
+gh から読み直す	從 gh 重新讀取
+Enter で、入力した ID を使います	按 Enter 使用輸入的 ID
+モデルを検索	搜尋模型
+AI のタブと同じ（{name}）	與 AI 分頁相同（{name}）
+AI のタブと同じにする	與 AI 分頁使用相同的 Shell
+画像を選ぶ画面を開けませんでした。{error}	無法開啟圖片選擇介面。{error}
+AI bot を読めませんでした: {error}	無法讀取 AI bot：{error}
+メインの bot を読めませんでした: {error}	無法讀取主 bot：{error}
+毎日 {time}	每天 {time}
+グラデーション	漸變
+線	線條
+ギラギラ	炫目
+動きなし	無動效
+きらきら	閃爍
+ふわふわ	飄動
+回転	旋轉
+流れる	流動
+文字の色 テーマ	文字顏色 主題
+文字の色 白	文字顏色 白
+文字の色 黒	文字顏色 黑
+影の色 テーマ	陰影顏色 主題
+影の色 文字の反対	陰影顏色 文字反色
+影の色 白	陰影顏色 白
+影の色 黒	陰影顏色 黑
+影の濃さ {value}%	陰影濃度 {value}%
+影の幅 {level}px	陰影寬度 {level}px
+影のぼかし {level}px	陰影模糊 {level}px
+台詞	台詞
+外部通知のルールを読めませんでした: {error}	無法讀取外部通知規則：{error}
+ルールを追加	新增規則
+ルールの名前	規則名稱
+すべての通知元	所有通知來源
+通知元の正規表現	通知來源的正規表示式
+一致の正規表現	匹配的正規表示式
+除外の正規表現	排除的正規表示式
+メイン bot への指示	給主 bot 的指示
+この通知元でルールを追加	為此通知來源新增規則
+サービス: {service_label}	服務：{service_label}
+モデル: {model_label}	模型：{model_label}
+シェル: {shown}	Shell：{shown}
+考える深さ: {value}	思考深度：{value}
+ルーティンを読めませんでした: {error}	無法讀取例行任務：{error}
+ルーティンを追加	新增例行任務
+ルーティンの名前	例行任務名稱
+bot の AI	bot 的 AI
+いつ: {value}	何時：{value}
+次に実行する日時	下次執行時間
+bot への指示	給 bot 的指示
+いつ	何時
+{what}を読めませんでした: {e}	無法讀取{what}：{e}
+ワークスペースの設定	工作區設定
+1日3時間、90分、1.5h	1天3小時、90分鐘、1.5h
+添付できませんでした。{list}	無法新增附件。{list}
+予想工数「{text}」を読めませんでした	無法讀取預估工時「{text}」
+定時タスクを読めませんでした: {error}	無法讀取排程任務：{error}
+定時タスクを追加	新增排程任務
+定時タスクのタイトル	排程任務標題
+通知の標準	預設通知設定
+所要時間の基準の標準	預設耗時基準
+次に作る日時	下次建立時間
+状態: {value}	狀態：{value}
+ワークスペースの設定（{value}）	工作區設定（{value}）
+優先度: {shown_priority}	優先順序：{shown_priority}
+担当: {shown_people}	負責人：{shown_people}
+{name} の役: {code}	{name} 的角色：{code}
+標準（{value}）	預設（{value}）
+通知: {shown}	通知：{shown}
+標準に合わせる（{value}）	按預設設定（{value}）
+進捗: {value}%	進度：{value}%
+所要時間の基準: {shown_basis}	耗時基準：{shown_basis}
+ワークスペースの設定（なし）	工作區設定（無）
+ワークスペースの設定（{list}）	工作區設定（{list}）
+ラベル「{c}」を外す	移除標籤「{c}」
+ワークスペースの設定に戻す	恢復為工作區設定
+（消したタスク）	（已刪除的任務）
+親タスク: {shown_parent}	父任務：{shown_parent}
+同期先: {shown_links}	同步到：{shown_links}
+サブタスク「{title}」を外す	移除子任務「{title}」
+同期先	同步到
+スキルを読めませんでした: {error}	無法讀取技能：{error}
+スキルを追加	新增技能
+スキルの名前	技能名稱
+別のウィンドウから、画面のツールの結果を読めませんでした	無法從另一個視窗讀取介面工具的結果
+画面のツールを動かしていたウィンドウが閉じられました	執行介面工具的視窗已關閉
+ウィンドウを開けませんでした: {e}	無法開啟視窗：{e}
+kind は main / pomodoro / timer のどれかです: {other}	kind 必須是 main、pomodoro 或 timer 之一：{other}
+on（true か false）が必要です	需要 on（true 或 false）
+action が正しくありません: {other}	action 無效：{other}
+入れ替えられる新しい版はまだありません	還沒有可取代的新版本
+{n} 件のタスクを {path} に書き出しました。	已將 {n} 個任務匯出到 {path}。
+取り込めませんでした	無法匯入
+{n} 件のタスクを取り込みました。	已匯入 {n} 個任務。
+{key} が正しくありません: {other}	{key} 無效：{other}
+icon と image_path は一緒に渡せません	icon 和 image_path 不能同時傳入
+画像をアイコンにできませんでした	無法將圖片用作圖示
+アイコンを変えられませんでした	無法變更圖示
+bot のアイコンを変えられませんでした	無法變更 bot 的圖示
+「{name}」という名前のテーマがもうあります	已有名為「{name}」的主題
+「{new_name}」という名前のテーマがもうあります	已有名為「{new_name}」的主題
+自分のテーマに「{name}」はありません	自訂主題中沒有「{name}」
+レイアウトは {choices} のどれかです: {name}	版面配置必須是 {choices} 之一：{name}
+expanded が正しくありません	expanded 無效
+expanded の {id} が正しくありません	expanded 中的 {id} 無效
+ワークスペースが見つかりません: {id}	找不到工作區：{id}
+ペインが 1 つだけなので閉じられません	只有一個面板，無法關閉
+「{name}」という配置はありません	沒有名為「{name}」的版面配置
+workspace_id が必要です	需要 workspace_id
+変更履歴は、タスクを開いているときに出せます	開啟任務時才能檢視變更歷史
+task_id が必要です	需要 task_id
+name が正しくありません: {other}	name 無效：{other}
+shell は {list} のどれかです: {shell}	shell 必須是 {list} 之一：{shell}
+auto_lock_minutes は分数です: {value}	auto_lock_minutes 是分鐘數：{value}
+auto_lock_minutes は 0 / {list} のどれかです: {minutes}	auto_lock_minutes 必須是 0 或 {list} 之一：{minutes}
+locked_notices は title / hidden のどれかです: {code}	locked_notices 必須是 title 或 hidden 之一：{code}
+auto_lock_minutes か locked_notices を渡してください	請傳入 auto_lock_minutes 或 locked_notices
+自動でロックするまでの時間を保存できませんでした	無法儲存自動鎖定時間
+ロック中の通知の設定を保存できませんでした	無法儲存鎖定時的通知設定
+pane_keys は herdr / tmux のどれかです: {code}	pane_keys 必須是 herdr 或 tmux 之一：{code}
+リマインダーの設定を保存できませんでした: {e}	無法儲存提醒事項設定：{e}
+キー操作を保存できませんでした	無法儲存鍵盤操作
+テーマは {choices} のどれかです: {name}	主題必須是 {choices} 之一：{name}
+scene は none / sky / forest / dusk か、画像ファイルの場所です（ファイルが見つかりません: {key}）	scene 必須是 none、sky、forest、dusk 或圖片檔案路徑（找不到檔案：{key}）
+{key} は 0〜{max} の整数です: {v}	{key} 必須是 0 到 {max} 的整數：{v}
+text_size は {min}〜{max} の整数です: {v}	text_size 必須是 {min} 到 {max} 的整數：{v}
+書体「{name}」はこの PC にありません。list_fonts で探してください	此電腦上沒有字型「{name}」。請用 list_fonts 查詢
+font が正しくありません: {other}	font 無效：{other}
+app_name が正しくありません: {other}	app_name 無效：{other}
+{key} は #rrggbb の色です: {s}	{key} 必須是 #rrggbb 格式的顏色：{s}
+emoji が必要です	需要 emoji
+詰める前のやり取りがありません	沒有可壓縮的先前對話
+この OS では受け取れない	此作業系統無法接收
+provider は {choices} のどれかです: {p}	provider 必須是 {choices} 之一：{p}
+model が空です	model 為空
+effort は {choices} のどれかです: {e}	effort 必須是 {choices} 之一：{e}
+アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	存取金鑰「{key}」為只讀。{name} 是具有寫入權限的外掛工具，無法使用。
+アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。	無金鑰連線為只讀。{name} 是具有寫入權限的外掛工具，無法使用。
+アクセスキー「{key}」は読み取りのみです。{name} は使えません。	存取金鑰「{key}」為只讀，無法使用 {name}。
+アクセスキーなしの接続は読み取りのみです。{name} は使えません。	無金鑰連線為只讀，無法使用 {name}。
+enabled（true か false）が必要です	需要 enabled（true 或 false）
+ほかのアプリがロックしています	另一個應用程式已將其鎖定
+データベースを開けませんでした。malakt-mahoz mcp を起動し直してください。	無法開啟資料庫。請重新啟動 malakt-mahoz mcp。
+データベースを開けませんでした: {e}	無法開啟資料庫：{e}
+name が必要です	需要 name
+知らないメソッドです: {other}	未知的方法：{other}
+データベースの場所が分からないので、MCP を HTTP で起動できません。	不知道資料庫位置，無法透過 HTTP 啟動 MCP。
+MCP を HTTP で起動できませんでした。{error}	無法透過 HTTP 啟動 MCP。{error}
+MCP の URL をコピーしました。	MCP 的 URL 已複製。
+ロック中もキーなしの接続を許可する	鎖定時也允許無金鑰連線
+ロック中もこのアクセスキーを許可する	鎖定時也允許此存取金鑰
+ロック中も使えるアクセスキーをローテートする	輪換鎖定時也可用的存取金鑰
+アクセスキー「{name}」をローテートしました。	已輪換存取金鑰「{name}」。
+アクセスキー「{name}」を失効させました。	已吊銷存取金鑰「{name}」。
+ポート番号は 1〜65535 の数字です: {text}	埠號必須是 1 到 65535 的數字：{text}
+アプリの実行ファイルの場所が分かりません: {error}	找不到應用程式的可執行檔案：{error}
+MCP の設定を作れませんでした: {error}	無法建立 MCP 設定：{error}
+アクセスキーなし	無存取金鑰
+アクセスキーを発行	發行存取金鑰
+なし（アクセスキー必須）	無（必須使用存取金鑰）
+発行 {date}・{used}	簽發於 {date}，{used}
+無効（{value}）	已停用（{value}）
+追加時	新增時
+発行時	發行時
+利用時間	使用時段
+この決まりを外す	移除此規則
+新しいキーを発行する（今のキーは使えなくなります）	發行新金鑰（當前金鑰將無法使用）
+このキーを失効させる（元に戻せません）	吊銷此金鑰（無法復原）
+アクセスキーの名前	存取金鑰名稱
+始まりの時刻	開始時刻
+終わりの時刻	結束時刻
+接続元: この PC（127.0.0.1）のみ	連線來源：僅此電腦（127.0.0.1）
+起動する	啟動
+起動時に自動起動	應用啟動時自動啟動
+{port}（空きポートを自動で選択）	{port}（自動選擇空閒埠）
+発行したキー（表示は今回のみ）	已發行的金鑰（僅本次顯示）
+Claude Code のコマンド	Claude Code 命令
+Claude Code（HTTP）のコマンド	Claude Code（HTTP）命令
+MCP の設定（JSON）	MCP 設定（JSON）
+Claude Code に登録するコマンドをコピー	複製註冊到 Claude Code 的命令
+Claude Code に HTTP で登録するコマンドをコピー	複製透過 HTTP 註冊到 Claude Code 的命令
+MCP の設定（JSON）をコピー	複製 MCP 設定（JSON）
+アクセスキーをコピーしました。	已複製存取金鑰。
+Claude Code に登録するコマンドをコピーしました。	註冊到 Claude Code 的命令已複製。
+Claude Code に HTTP で登録するコマンドをコピーしました。	透過 HTTP 註冊到 Claude Code 的命令已複製。
+MCP の設定をコピーしました。	已複製 MCP 設定。
+アクセスを許可する	允許存取
+アクセスを不可能にする	設為不可存取
+{n} 秒待っても終わりませんでした	等待 {n} 秒仍未結束
+{shown} を読めません（{e}）	無法讀取 {shown}（{e}）
+{shown} の形が違います	{shown} 的格式不正確
+{shown} の mcpServers の形が違います	{shown} 中 mcpServers 的格式不正確
+{shown} に書けません（{e}）	無法寫入 {shown}（{e}）
+{e}。agy を最新にして、サインインしてください	{e}。請將 agy 更新到最新版本並登入
+Cursor の API キーがありません	沒有 Cursor 的 API 金鑰
+OpenCode の API キーがありません	沒有 OpenCode 的 API 金鑰
+使用量 {left}	用量 {left}
+API 料金 {text}	API 費用 {text}
+従量 {text}	按量 {text}
+今日 {amount}	今天 {amount}
+{month} 月 {amount}	{month} {amount}
+API 料金	API 費用
+使用量のページ	使用量頁面
+従量	按量
+{month} 月	{month}
+スキル@all	技能
+ルーティン@all	例行任務
+定時タスク@all	排程任務
+ルール@all	規則
+発言@me	你的發言
+停止@state	已停止
+〜	～
+{model}（{list}）	{model}（{list}）
+「{name}」: {error}	「{name}」：{error}
+ワークスペース@read	工作區
+添付@read	附件
+タスク@read	任務
+ワークスペースの設定@read	工作區設定
+添付@do	新增附件
+キーなしで使える時間を追加	新增無需金鑰的可用時間
+ロック中@access	鎖定中
+期限@access	期限
+期限なし@access	無期限
+標準（{value}）@basis	預設（{value}）
+ワークスペースの設定（{value}）@basis	工作區設定（{value}）
