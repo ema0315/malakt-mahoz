@@ -2439,6 +2439,45 @@ fn keeps_round_corners_here(
     }
 }
 
+fn draws_delegated_replies_as_bubbles_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    world.say_back("名前はまだ無い");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    let row = reply_row_here(cx, &here);
+    let mut at = 0;
+    cx.update(|cx| {
+        let session = here.chat.read(cx).session().clone();
+        session.update(cx, |s, cx| {
+            at = s.items.len();
+            s.items.push(Item::Thread(ai::ThreadResult {
+                chat: "q7xk2mvp".into(),
+                title: "どこで生れたか".into(),
+                reply: "とんと見当がつかぬ".into(),
+                error: None,
+                ms: 4000,
+                told: true,
+            }));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    ui(&mut here.cx(cx), here.window, |_, _| {});
+    let said = bounds_here(cx, &here, ("ai-assistant", row));
+    let thread = bounds_here(cx, &here, ("ai-thread-reply", at));
+    assert_eq!(
+        (thread.left(), thread.right()),
+        (said.left(), said.right()),
+        "{spot:?}"
+    );
+    keeps_round_corners_here(cx, &here, ("ai-thread-reply", at), spot);
+}
+every_place!(
+    every_place_draws_delegated_replies_as_bubbles,
+    draws_delegated_replies_as_bubbles_here
+);
+
 fn shows_why_an_automatic_run_failed_here(cx: &mut TestAppContext, spot: Spot) {
     const LINK: &str = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
     let world = start(cx);
