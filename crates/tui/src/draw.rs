@@ -263,7 +263,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 13;
+    let others = app.workspaces.len() + app.shells.len() + 15;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -287,11 +287,24 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     head(&mut rows, say!("ワークスペース"; "page"));
     let mut tree = Vec::new();
     branch(app, None, 0, &mut tree);
+    let mut folds = Vec::new();
     for (depth, id, name) in tree {
-        let name = cut(&name, width.saturating_sub(depth * 2 + 4));
+        let name = cut(&name, width.saturating_sub(depth * 2 + 6));
+        let parent = app
+            .workspaces
+            .iter()
+            .any(|w| w.parent_id.as_deref() == Some(&*id));
+        let fold = match (parent, app.folded.contains(&id)) {
+            (false, _) => "  ",
+            (true, true) => "▸ ",
+            (true, false) => "▾ ",
+        };
+        if parent {
+            folds.push((rows.len(), depth * 2, id.clone()));
+        }
         let count = app.counts.get(&id).copied().unwrap_or(0);
         rows.push((
-            format!("{}{name}", "  ".repeat(depth)).into(),
+            format!("{}{fold}{name}", "  ".repeat(depth)).into(),
             if count > 0 {
                 count.to_string()
             } else {
@@ -300,6 +313,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             Some(Go::Tasks(Place::Workspace(id))),
         ));
     }
+    rows.push((
+        Line::styled(say!("+ 新規"), ink(MUTED)),
+        String::new(),
+        Some(Go::NewWorkspace),
+    ));
     head(&mut rows, "bot");
     for bot in &app.bots {
         let chat = latest(app, &bot.id);
@@ -318,6 +336,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             }
         }
     }
+    rows.push((
+        Line::styled(say!("+ 新規"), ink(MUTED)),
+        String::new(),
+        Some(Go::NewBot),
+    ));
     head(&mut rows, say!("ターミナル"));
     for (id, tab) in &app.shells {
         let seen = app
@@ -340,6 +363,14 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         Some(Go::NewShell),
     ));
     let last = inner.height.saturating_sub(1);
+    for (y, x, id) in folds {
+        if (y as u16) < last.saturating_sub(1) {
+            let mut mark = row(inner, y as u16);
+            mark.x += x as u16;
+            mark.width = 2;
+            app.spots.push((mark.intersection(inner), Spot::Fold(id)));
+        }
+    }
     let mut faces = Vec::new();
     let mut under = None;
     let spots: Vec<_> = rows
@@ -430,7 +461,9 @@ fn branch(app: &App, parent: Option<&str>, depth: usize, out: &mut Vec<(usize, S
     for w in &app.workspaces {
         if w.parent_id.as_deref() == parent {
             out.push((depth, w.id.clone(), w.name.clone()));
-            branch(app, Some(&w.id), depth + 1, out);
+            if !app.folded.contains(&w.id) {
+                branch(app, Some(&w.id), depth + 1, out);
+            }
         }
     }
 }
@@ -1375,6 +1408,16 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         put(frame, area, Line::styled(notice.clone(), ink(RED)));
         return;
     }
+    if let Some(naming) = &app.naming {
+        let label = format!("{}  ", naming.label());
+        let room = area.width.saturating_sub(wide(&label));
+        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
+        let text = rows.into_iter().nth(y).unwrap_or_default();
+        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
+        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
+        put(frame, area, line);
+        return;
+    }
     let keys: Vec<(&str, &str)> = if app.prefix {
         vec![
             ("?", say!("一覧"; "keys")),
@@ -1523,6 +1566,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     keys.push(("i".into(), say!("チャット")));
     keys.push(("Space".into(), say!("中身を変える")));
     keys.push(("s".into(), say!("左のメニュー")));
+    keys.push((",".into(), say!("名前を変更")));
     keys.push(("Ctrl+L".into(), say!("ロック")));
     keys.push(("q / Ctrl+Q".into(), say!("画面を閉じる")));
     keys.push(("Ctrl+C × 2".into(), say!("画面を閉じる")));

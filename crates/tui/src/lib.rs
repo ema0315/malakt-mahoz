@@ -13,6 +13,7 @@ mod model;
 mod seat;
 mod shared;
 mod shell;
+mod side;
 pub mod update;
 mod wire;
 
