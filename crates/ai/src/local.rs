@@ -283,7 +283,7 @@ fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
             .and_then(error_message)
             .unwrap_or_else(|| text.chars().take(300).collect());
         let headline = if matches!(status, 401 | 403) {
-            say!("AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確かめてください。")
+            say!("AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確認してください。")
         } else {
             say!("ローカル AI のサーバーからモデルの一覧を読めませんでした。サーバーを起動し直してください。")
         };

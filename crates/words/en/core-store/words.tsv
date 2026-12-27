@@ -136,10 +136,10 @@ URL {urls}を外しました	URLs removed: {urls}
 詰める	Compact
 くっきり	Crisp
 色づく	Tinted
-写しの値を読めません	Can't read a value in the copy
+コピーの値を読めません	Can't read a value in the copy
 届いたファイルを読めません	Can't read the received file
-プロファイルの写しを作れませんでした: {e}	Couldn't make a copy of the profile: {e}
-プロファイルの写しを読めませんでした: {e}	Couldn't read the copy of the profile: {e}
+プロファイルのコピーを作れませんでした: {e}	Couldn't make a copy of the profile: {e}
+プロファイルのコピーを読めませんでした: {e}	Couldn't read the copy of the profile: {e}
 アイコンの名前が正しくありません: {icon}	Invalid icon name: {icon}
 アイコンの画像がありません: {icon}	Icon image not found: {icon}
 色が正しくありません: {color}	Invalid color: {color}

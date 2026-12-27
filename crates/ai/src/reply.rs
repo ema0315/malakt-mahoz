@@ -33,7 +33,7 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
         ])
     {
         return say!(
-            "サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。"
+            "サービスの残高が足りません。サービスの支払いの画面で残高を確認してください。"
         );
     }
     if says(&["overloaded"]) {
@@ -41,9 +41,9 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
     }
     match status {
         Some(401 | 403) => {
-            say!("API キーが通りませんでした。「設定」で API キーを確かめてください。")
+            say!("API キーが通りませんでした。「設定」で API キーを確認してください。")
         }
-        Some(404) => say!("モデルが見つかりませんでした。「設定」でモデルを確かめてください。"),
+        Some(404) => say!("モデルが見つかりませんでした。「設定」でモデルを確認してください。"),
         Some(429) => say!("利用の上限に達しました。少し待ってから送り直してください。"),
         Some(500..=599) => {
             say!("サーバーが応答できませんでした。少し待ってから送り直してください。")
@@ -451,7 +451,7 @@ pub fn plan_error_text(code: &str, param: Option<&str>) -> Option<String> {
             say!("このモデルは ChatGPT のプランでは使えません。ほかのモデルを選んでください。").into()
         }
         "subscription_sharing_unsupported_capability" => crate::fault(
-            say!("ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。"),
+            say!("ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確認してください。"),
             param.unwrap_or_default(),
         ),
         "subscription_sharing_invalid_user" => tell(SIGNED_OUT).into(),

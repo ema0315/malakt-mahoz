@@ -206,12 +206,12 @@ PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {
 倍率「{text}」を読めません	Scale "{text}" isn't a valid number
 倍率は {start}〜{end}% で書いてください	Enter a scale from {start} to {end}%
 偶数ページのみ	Even pages only
-写し「{path}」を消せませんでした: {e}	Couldn't delete the copy "{path}": {e}
+コピー「{path}」を消せませんでした: {e}	Couldn't delete the copy "{path}": {e}
 前を検索（Shift+Enter）	Find previous (Shift+Enter)
 前を検索（⇧Enter）	Find previous (⇧Enter)
 印刷するページがありません	No pages to print
 印刷の設定を渡せませんでした: {e}	Couldn't apply print settings: {e}
-古い写し「{path}」を消せませんでした: {e}	Couldn't delete the old copy "{path}": {e}
+古いコピー「{path}」を消せませんでした: {e}	Couldn't delete the old copy "{path}": {e}
 右クリックのメニューを変えられません	Couldn't customize the context menu
 右クリックのメニューを変えられません: {e}	Couldn't customize the context menu: {e}
 名前のないフォント	Unnamed font

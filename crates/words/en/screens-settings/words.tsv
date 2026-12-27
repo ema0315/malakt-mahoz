@@ -53,7 +53,7 @@ bot@all	Bots
 統計 アナリティクス 週 月曜 日曜	statistics analytics week Monday Sunday
 ワークスペース 新しいワークスペース 追加 位置	workspace new workspace add position
 ワークスペース アイコン AI 自動	workspace icon AI automatic
-ワークスペース 設定 基準日 既定値 ターミナル	workspace settings base date defaults terminal
+ワークスペース 設定 基準日 初期値 ターミナル	workspace settings base date defaults terminal
 ターミナル シェル PC パソコン リモート	terminal shell PC computer remote
 gh ログイン PC パソコン リモート	gh login PC computer remote
 期限 通知 リマインダー 分前 時間前	due notification reminder minutes before hours before

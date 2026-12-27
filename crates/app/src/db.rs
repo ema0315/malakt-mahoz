@@ -403,7 +403,7 @@ pub fn begin_verifying(cx: &mut App) -> bool {
     if db.read(cx).remote && !crate::ipc::call(KEY, &Cmd::Verifying { on: true }, cx) {
         eprintln!(
             "{}",
-            say!("パスキーで確かめていることを、ほかのウィンドウに送れませんでした")
+            say!("パスキーで確認していることを、ほかのウィンドウに送れませんでした")
         );
     }
     true

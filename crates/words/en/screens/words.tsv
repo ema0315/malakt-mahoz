@@ -102,7 +102,7 @@ setting_id が必要です	setting_id is required
 更新@history	Updated
 ファイルをもう一度選んでください	Choose the file again
 PC で開けませんでした	Couldn't open it on the PC
-PC の写しを作れませんでした: {e}	Couldn't create a copy of the PC data: {e}
+PC のデータのコピーを作れませんでした: {e}	Couldn't create a copy of the PC data: {e}
 画像を保存できませんでした: {e}	Couldn't save the image: {e}
 ファイルを置けませんでした: {e}	Couldn't place the file: {e}
 ファイルを読めませんでした: {e}	Couldn't read the file: {e}

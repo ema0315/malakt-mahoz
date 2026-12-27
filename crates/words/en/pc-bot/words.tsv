@@ -37,7 +37,7 @@ message が必要です	message is required
 声かけの会話が見つかりません（会話の一覧から消えています）	The check-in chat wasn't found (it's no longer in the chat list)
 並列: {title}　{doing}	Parallel: {title}　{doing}
 並列: {title}	Parallel: {title}
-「{text}」を取り消しました	"{text}" was canceled
+「{text}」をキャンセルしました	"{text}" was canceled
 外部通知の実行を読めませんでした: {e}	Couldn't read the external notification runs: {e}
 「{title}」の AI への指示は、もう残っていません	The AI instructions for "{title}" no longer exist
 「{title}」の AI への指示を読めませんでした: {e}	Couldn't read the AI instructions for "{title}": {e}
@@ -191,7 +191,7 @@ OpenCode のモデルの一覧を読めませんでした。	Couldn't read the O
 振り分け中: {text}	Routing: {text}
 続き: {text}	Follow-up: {text}
 並列にする	Run in parallel
-取り消す@queue	Cancel
+キャンセル@queue	Cancel
 別ウィンドウで開く	Open in new window
 続きにする	Make follow-up
 会話はまだありません	No chats yet

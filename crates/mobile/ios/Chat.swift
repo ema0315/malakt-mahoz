@@ -1114,7 +1114,7 @@ private struct Rewriting: View {
                 .pane(u(18), line: C.primary, inset: false)
                 .frame(width: wide > 0 ? wide * 0.85 : nil)
             HStack(spacing: s(1)) {
-                Orb("x", tr("取り消す", of: "edit"), tag: "rewrite-cancel") { talk.editing = nil }
+                Orb("x", tr("キャンセル", of: "edit"), tag: "rewrite-cancel") { talk.editing = nil }
                 Orb("check", tr("書き直す"), fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, tag: "rewrite-done") {
                     talk.rewrite(talk.of(row), text)
                 }

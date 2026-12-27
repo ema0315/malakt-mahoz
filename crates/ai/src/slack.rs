@@ -376,7 +376,7 @@ pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
         }
     }
     if !missing.is_empty() {
-        return Err(say!("Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確かめてください", names = missing.join(say!("・"))));
+        return Err(say!("Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確認してください", names = missing.join(say!("・"))));
     }
     let url = host.map(|h| {
         let team = target

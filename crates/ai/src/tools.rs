@@ -3897,7 +3897,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         "create_ai_skill" => say!("スキルを追加: {name}", name = arg("name")),
         "update_ai_skill" => say!("スキルを変更").into(),
         "delete_ai_skill" => say!("スキルを削除").into(),
-        "restore_default_ai_skills" => say!("既定のスキルを戻す").into(),
+        "restore_default_ai_skills" => say!("標準のスキルを戻す").into(),
         "list_artifacts" => say!("アーティファクトの一覧を取得").into(),
         "get_artifact" => say!("アーティファクトを取得").into(),
         "create_artifact" => say!("アーティファクトを作成: {title}", title = arg("title")),

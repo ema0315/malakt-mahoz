@@ -18,7 +18,7 @@ Slack のチャンネルに参加していません	未加入 Slack 頻道
 Slack のトークンにメッセージを読む権限がありません	Slack 權杖沒有讀取訊息的權限
 Slack のメッセージが空でした	Slack 訊息為空
 Slack のメッセージが見つかりません	找不到 Slack 訊息
-Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確かめてください	無法讀取 Slack 負責人姓名（{names}）。請確認權杖具有 users:read 權限
+Slack の担当者の名前を読めませんでした（{names}）。トークンに users:read の権限があるか確認してください	無法讀取 Slack 負責人姓名（{names}）。請確認權杖具有 users:read 權限
 Slack の読み取りが多すぎて断られました	Slack 讀取過於頻繁，請求被拒絕
 Slack の返事を読めませんでした	無法讀取 Slack 的回應
 Slack を読むスクリプトが失敗しました	讀取 Slack 的指令碼執行失敗

@@ -45,7 +45,7 @@ ticket は読むだけなので、本文は要りません	ticket only reads, so
 プロファイルの持ち主を読めませんでした: {error}	Couldn't read the owner of the profile: {error}
 ロックしたときに、メモリの中のデータを消せませんでした: {error}	Couldn't clear the data in memory when locking: {error}
 ロックを解除したことを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the unlock
-パスキーで確かめていることを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the passkey check
+パスキーで確認していることを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the passkey check
 ロックしたことを、ほかのウィンドウに送れませんでした	Couldn't tell other windows about the lock
 音声入力を始められませんでした（NSApplication がありません）	Couldn't start voice input (NSApplication is missing)
 音声入力を始められませんでした。システム設定の「キーボード」で音声入力をオンにしてください	Couldn't start voice input. Turn on Dictation under "Keyboard" in System Settings
@@ -233,7 +233,7 @@ PC が確認しています	The PC is checking
 会話が変更されました。履歴を開き直してください	The chat has changed. Reopen the history
 止めて送信	Stop and send
 並列にする	Run in parallel
-取り消す@queue	Cancel
+キャンセル@queue	Cancel
 続きにする	Make follow-up
 並列: {title}	Parallel: {title}
 会話を削除できませんでした	Couldn't delete the chat

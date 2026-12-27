@@ -196,7 +196,7 @@ impl Worker {
         let store = Store::open(&self.path).map_err(|e| e.to_string())?;
         let packed = store
             .snapshot(&mut self.sent)
-            .map_err(|e| say!("PC の写しを作れませんでした: {e}", e))?;
+            .map_err(|e| say!("PC のデータのコピーを作れませんでした: {e}", e))?;
         let mut said = self.hold(packed);
         self.token = malakt_core::new_id();
         said["token"] = json!(self.token);

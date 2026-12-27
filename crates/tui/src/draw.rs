@@ -1420,7 +1420,7 @@ fn queued(width: usize, said: u64) -> Row {
     let state = say!("送信待ち");
     let acts = [
         (say!("止めて送信"), WaitingAct::Now),
-        (say!("取り消す"; "queue"), WaitingAct::Cancel),
+        (say!("キャンセル"; "queue"), WaitingAct::Cancel),
     ];
     let taken: usize = acts.iter().map(|(name, _)| name.width() + 4).sum();
     let mut x = width.saturating_sub(state.width() + taken);
@@ -2232,7 +2232,7 @@ fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
                         keys.insert(0, ("Esc", say!("停止")));
                     }
                     if chat.is_some_and(|chat| !chat.queued.is_empty()) {
-                        keys.insert(0, ("Ctrl+X", say!("取り消す"; "queue")));
+                        keys.insert(0, ("Ctrl+X", say!("キャンセル"; "queue")));
                         keys.insert(0, ("Ctrl+S", say!("止めて送信")));
                     }
                     if chat.is_some_and(|chat| chat.choices().is_some()) {
@@ -2401,7 +2401,7 @@ mod tests {
                     &Pressed::Waiting(7, WaitingAct::Now)
                 ),
                 (
-                    " 取り消す ".to_owned(),
+                    " キャンセル ".to_owned(),
                     &Pressed::Waiting(7, WaitingAct::Cancel)
                 ),
             ]

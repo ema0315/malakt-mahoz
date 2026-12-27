@@ -24,7 +24,7 @@ fn unsent(error: ureq::Error) -> String {
             say!("返事が時間内に届きませんでした。もう一度送ってください。").to_owned()
         }
         ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => {
-            say!("サーバーの URL を確かめてください。").to_owned()
+            say!("サーバーの URL を確認してください。").to_owned()
         }
         error => say!(
             "スマホからサーバーに接続できませんでした。{why}。",
@@ -62,13 +62,13 @@ impl Post {
             .endpoint
             .url
             .parse::<ureq::http::Uri>()
-            .context(say!("サーバーの URL を確かめてください"))?;
+            .context(say!("サーバーの URL を確認してください"))?;
         let scheme = uri.scheme_str();
         ensure!(
             (scheme == Some("https") || self.open && scheme == Some("http"))
                 && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
                 && uri.query().is_none(),
-            say!("サーバーの URL を確かめてください")
+            say!("サーバーの URL を確認してください")
         );
         Ok(())
     }

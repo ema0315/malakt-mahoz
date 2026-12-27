@@ -672,7 +672,8 @@ impl Room {
             };
         }
         let what = chats::clip(&what, MAX_CANCELLED_CHARS);
-        self.items[last] = json!({"k": "notice", "t": say!("「{what}」を取り消しました", what)});
+        self.items[last] =
+            json!({"k": "notice", "t": say!("「{what}」をキャンセルしました", what)});
         self.marks.remove(&last);
     }
 

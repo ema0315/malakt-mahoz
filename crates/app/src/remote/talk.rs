@@ -62,7 +62,7 @@ fn waits(waiting: &Waiting, session: &Session) -> Value {
             if parallel {
                 acts.push(act("parallel", "split", say!("並列にする")));
             }
-            acts.push(act("cancel", "x", say!("取り消す"; "queue")));
+            acts.push(act("cancel", "x", say!("キャンセル"; "queue")));
             ("clock", say!("送信待ち").to_owned(), acts)
         }
         Waiting::Parallel { title, movable, .. } => {

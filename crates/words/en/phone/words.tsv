@@ -16,7 +16,7 @@ PC のファイルを読めませんでした	Couldn't read the file on the PC
 PC のプロファイルがありません	PC profile not found
 PC のプロファイルでは使えません	Not available in a PC profile
 PC のプロファイルの情報を読めません	Couldn't read the PC profile's information
-PC の写しを読めません	Couldn't read the copy from the PC
+PC のデータのコピーを読めません	Couldn't read the copy from the PC
 PC の同期の状態がありません	No sync status for the PC
 PC の名前を入力してください	Enter a name for the PC
 PC の変更を受け取れません	Couldn't receive changes from the PC
@@ -45,8 +45,8 @@ gh を開けません	Couldn't open gh
 アプリを開き直してください	Reopen the app
 コマンドの長さを確認してください	Check the length of the command
 サインインの途中です。終わってからもう一度試してください	A sign-in is in progress. Try again when it finishes
-サーバーの URL を確かめてください	Check the server URL
-サーバーの URL を確かめてください。	Check the server URL.
+サーバーの URL を確認してください	Check the server URL
+サーバーの URL を確認してください。	Check the server URL.
 サーバーの状態を確認できません	Couldn't check the server status
 サービスのモデルの接続先を確認できません	Couldn't verify the service's model address
 サービスの接続先が変わりました。サービスを選び直してください	The service's address has changed. Select the service again

@@ -69,7 +69,7 @@ pub(super) fn plain(id: &str) -> bool {
 }
 
 pub(in crate::native) const AGENT: &str = PC;
-pub(in crate::native) const UNKNOWN_ADDRESS: &str = mark!("サーバーの URL を確かめてください");
+pub(in crate::native) const UNKNOWN_ADDRESS: &str = mark!("サーバーの URL を確認してください");
 
 pub(in crate::native) fn address(id: &str, raw: &str) -> Option<url::Url> {
     let url = url::Url::parse(raw.trim()).ok()?;

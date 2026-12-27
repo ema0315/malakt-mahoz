@@ -3059,7 +3059,7 @@ impl AiPane {
                             .icon(app_icon("x"))
                             .ghost()
                             .xsmall()
-                            .tooltip(say!("取り消す"; "queue"))
+                            .tooltip(say!("キャンセル"; "queue"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.update(cx, |s, cx| s.unqueue(ix, cx));
                             })),
@@ -4693,7 +4693,7 @@ impl AiPane {
                             .icon(app_icon("x"))
                             .ghost()
                             .xsmall()
-                            .tooltip(say!("取り消す"; "queue"))
+                            .tooltip(say!("キャンセル"; "queue"))
                             .on_click(move |_, _, cx| {
                                 session.update(cx, |s, cx| s.cancel_waiting(ix, cx));
                             }),

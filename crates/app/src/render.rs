@@ -3793,7 +3793,7 @@ impl MainView {
                 .child(feel::gloss(
                     button("ws-settings")
                         .icon(app_icon("sliders-horizontal"))
-                        .tooltip(say!("タスク追加時の既定値"))
+                        .tooltip(say!("タスク追加時の初期値"))
                         .framed(cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_workspace_settings(&d, window, cx)
@@ -8946,7 +8946,7 @@ impl MainView {
                 self.workspace_pick(false, cx),
             ),
             Some(SubModal::WorkspaceSettingsPick) => (
-                say!("基準日と既定値"),
+                say!("基準日と初期値"),
                 px(400.),
                 self.workspace_pick(true, cx),
             ),
