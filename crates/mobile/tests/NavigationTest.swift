@@ -704,7 +704,7 @@ private let turnLimit = 120
             ("changed key", keyChanged), ("keys to go", keyGoes),
             ("tab choices", tabChoices), ("new tab", tabNew), ("menu pull", tabPulls), ("tab name", tabNames), ("restored tabs", tabsRestored),
             ("short pull of a picked list", pullPicked), ("short pull", pullShort), ("pull back", pullBack), ("flick forward", pullFlick), ("flick cancels", pullCancelled),
-            ("short pull of a dialog", dialogShort), ("dialog pull", dialogPull),
+            ("short pull of a dialog", dialogShort), ("dialog pull", dialogPull), ("dialog pull with words", dialogKept), ("called skill", calledSkill),
             ("window in the menu", menuWindow), ("window chosen", menuWindowChosen), ("window closed", menuWindowClosed), ("window from the menu", menuWindowNew),
             ("star", starred), ("light glass", lightGlass), ("dark theme", darkTheme), ("dark home", darkHome), ("dark detail", darkDetail), ("dark chat", darkChat), ("dark settings", darkSettings),
             ("form behind the lock", form), ("short leave", leaveShort), ("long leave", leaveLong), ("lock by hand", leaveByHand), ("lock of another profile", leaveProfile),
@@ -1809,6 +1809,30 @@ private let turnLimit = 120
         await wait("settings") { shows("dialog-close") }
         try await pull(.down, 200) { [self] in await capture("pull-down") }
         await wait("dialog closed by the pull") { m.layers.quiet && m.layers.stack.isEmpty }
+    }
+
+    private func dialogKept() async throws {
+        m.settings("Plugins")
+        await tap("plugin-add")
+        await tap("menu:URL")
+        await enter("plugin-url", "q7xk2mvp")
+        let depth = m.layers.stack.count
+        try await pull(.down, 200)
+        check(m.layers.stack.count == depth && field("plugin-url") != nil, "dialog with words stays after a pull")
+        await tap("plugin-url-cancel")
+        await wait("dialog closed by the button") { field("plugin-url") == nil }
+        m.layers.back()
+        await wait("settings closed") { m.layers.stack.isEmpty }
+    }
+
+    private func calledSkill() async throws {
+        let talk = try await talking("cat")
+        await enter("message", "/")
+        await wait("skills to call") { talk.form?.rows("calls").isEmpty == false }
+        let name = talk.form?.rows("calls").last?.text("name") ?? ""
+        await tap("call:" + name)
+        await wait("called skill in the message") { typed("message")?.hasPrefix("/") == true && typed("message")?.hasSuffix(" ") == true }
+        m.drafts[talk.draft] = ""
     }
 
     private func menuWindow() async throws {

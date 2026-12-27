@@ -332,6 +332,40 @@ final class FingerTest: XCTestCase {
         wait("closed settings") { !thing("dialog-title").exists && dock.isHittable }
     }
 
+    @MainActor
+    func testADialogWithWordsStaysUnderTheFinger() {
+        guard ready() else { return }
+        choose("タスク")
+        touch("設定")
+        wait("settings") { thing("dialog-title").exists }
+        touch("page-nav:Plugins")
+        touch("plugin-add")
+        touch("menu:URL")
+        write("plugin-url", "q7xk2mvp")
+        let head = thing("plugin-url").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: -60))
+        head.press(forDuration: 0.02, thenDragTo: head.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: .default, thenHoldForDuration: 0)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        wait("dialog with words stays") { thing("plugin-url").exists && (thing("plugin-url").value as? String)?.contains("q7xk2mvp") == true }
+        touch("plugin-url-cancel")
+        wait("closed by the button") { !thing("plugin-url").exists }
+        touch("dialog-close")
+        wait("closed settings") { !thing("dialog-title").exists }
+    }
+
+    @MainActor
+    func testSkillsRollAndAreCalledByTheFinger() {
+        guard ready() else { return }
+        choose("bot")
+        write("message", "/")
+        wait("skills to call") { thing("calls").exists }
+        thing("calls").swipeUp()
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'call:'"))
+        wait("a skill under the finger") { rows.allElementsBoundByIndex.contains { $0.isHittable } }
+        rows.allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        wait("called skill in the message") { (thing("message").value as? String)?.hasSuffix(" ") == true }
+        thing("message").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (thing("message").value as? String)?.count ?? 0))
+    }
+
     @MainActor private var row: [String] {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:bot:'")).allElementsBoundByIndex.map(\.label)
     }

@@ -1309,6 +1309,7 @@ pub struct Session {
     pub agent_program: Option<String>,
     pub auto_run: bool,
     pub chat_window: Option<crate::ipc::WinRef>,
+    pub to_type: Option<String>,
     pub shell_place: ShellPlace,
     pub shell_of: Option<String>,
     conversation: String,
@@ -2218,6 +2219,7 @@ impl Session {
             turn_shell: Shell::standard(),
             agent_program: None,
             auto_run,
+            to_type: None,
             chat_window: None,
             shell_place: if ui.shell == "docked" {
                 ShellPlace::Docked
@@ -9170,6 +9172,17 @@ impl Session {
                 self.attach_task(id, title, cx);
             }
         }
+    }
+
+    pub fn ask_to_type(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        if text.is_none() {
+            self.to_type = None;
+        }
+        if self.ask_owner(cx, || Cmd::AskToType { text: text.clone() }) {
+            return;
+        }
+        self.to_type = text;
+        cx.notify();
     }
 
     pub fn attach_task(&mut self, id: &str, title: SharedString, cx: &mut Context<Self>) {

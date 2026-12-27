@@ -1466,20 +1466,17 @@ private struct Message: View {
     let m: Mobile
     let talk: Talk
     @ObservedObject var drafts: Drafts
+    @ObservedObject var caret: Caret
     let key: String
     let hint: String
     let focus: Focus
     let off: Bool
-    @State private var field = Draft()
     @Environment(\.look) private var look
 
-    private var now: Draft {
-        let kept = drafts[key]
-        return kept == field.text ? field : Draft(kept)
-    }
+    private var now: Draft { caret.draft(drafts[key]) }
 
     private func put(_ next: Draft) {
-        field = next
+        if caret.field != next { caret.field = next }
         drafts[key] = next.text
         talk.absorb(next.text)
     }
@@ -1553,6 +1550,7 @@ private struct Talkbox: View {
     let bot: Record
     @State private var focus = Focus()
     @Environment(\.layers) private var layers
+    @State private var caret = Caret()
     @Environment(\.look) private var look
 
     private var off: Bool { m.mirrored && m.signal == "offline" }
@@ -1569,10 +1567,10 @@ private struct Talkbox: View {
                     .padding(.horizontal, s(1)).padding(.top, s(1))
                 }
                 Abouts(talk: talk, drafts: m.drafts)
-                Calls(drafts: m.drafts, key: talk.draft, skills: talk.form?.rows("calls") ?? [])
+                Calls(drafts: m.drafts, caret: caret, key: talk.draft, skills: talk.form?.rows("calls") ?? [])
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
-                    Message(m: m, talk: talk, drafts: m.drafts, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
+                    Message(m: m, talk: talk, drafts: m.drafts, caret: caret, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
                     SendSpot(m: m, talk: talk, drafts: m.drafts, off: off)

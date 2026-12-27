@@ -1033,6 +1033,7 @@ impl AiPane {
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     InputEvent::Change => {
                         this.call_active = 0;
+                        this.calls_closed = None;
                         this.calls_scroll.scroll_to_item(0);
                         this.absorb_task_links(window, cx);
                         cx.notify();
@@ -1146,6 +1147,12 @@ impl AiPane {
             subscriptions.push(cx.observe(&usage, |_, _, cx| cx.notify()));
         }
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.follow_shell_owner(cx)));
+        if mode == PaneMode::ChatWindow {
+            subscriptions.push(cx.observe_in(&shared, window, |this, _, window, cx| {
+                this.type_asked(window, cx)
+            }));
+            cx.defer_in(window, |this, window, cx| this.type_asked(window, cx));
+        }
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.sync_branch_marks(cx)));
         if mode == PaneMode::Pane {
             subscriptions.push(cx.observe(&shared, |this, shared, cx| {
@@ -2477,6 +2484,29 @@ impl AiPane {
         self.focus_input(window, cx);
     }
 
+    fn type_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = ai::shared(cx);
+        let Some(text) = shared.read(cx).to_type.clone() else {
+            return;
+        };
+        shared.update(cx, |s, cx| s.ask_to_type(None, cx));
+        let bot = shared.read(cx).current_bot(cx).ok();
+        let spot = self.panes.clone().zip(bot).and_then(|(panes, bot)| {
+            let id = crate::bot_focus::pane_with(panes.read(cx), &bot.id, cx)?;
+            Some((panes, id))
+        });
+        let talk = spot.and_then(|(panes, id)| {
+            panes.update(cx, |p, cx| {
+                p.focus_pane(id, cx);
+                p.pane_talk(id, cx)
+            })
+        });
+        match talk {
+            Some(talk) => talk.update(cx, |p, cx| p.start_typing(&text, window, cx)),
+            None => self.start_typing(&text, window, cx),
+        }
+    }
+
     pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -2554,8 +2584,10 @@ impl AiPane {
     }
 
     fn skill_calls(&self, cx: &App) -> Vec<(SharedString, SharedString)> {
-        let text = self.input.read(cx).value();
-        if self.calls_closed.as_ref() == Some(&text) || mention::calling(&text).is_none() {
+        let input = self.input.read(cx);
+        let text = input.value();
+        let head = &text[..input.selected_range().start];
+        if self.calls_closed.as_ref() == Some(&text) || mention::calling(head).is_none() {
             return Vec::new();
         }
         let places = self.session.read(cx).skill_places(cx);
@@ -2563,7 +2595,7 @@ impl AiPane {
         let store = &crate::db::shared(cx).read(cx).store;
         let skills = store.callable_skills(&ids).unwrap_or_default();
         let names: Vec<&str> = skills.iter().map(|one| one.shown_name()).collect();
-        mention::callable(&text, &names)
+        mention::callable(head, &names)
             .into_iter()
             .map(|ix| {
                 let about = match skills[ix].shown_description() {
@@ -2576,9 +2608,12 @@ impl AiPane {
     }
 
     fn call_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let next = mention::call(&self.input.read(cx).value(), name);
+        let input = self.input.read(cx);
+        let (text, spot) = (input.value(), input.selected_range());
+        let mut next = mention::call(&text[..spot.start], name);
+        let end = next.len();
+        next.push_str(&text[spot.end..]);
         self.input.update(cx, |s, cx| {
-            let end = next.len();
             s.set_value(next, window, cx);
             s.set_selected_range(end..end, cx);
             s.focus(window, cx);
