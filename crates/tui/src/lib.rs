@@ -12,6 +12,7 @@ pub mod errand;
 mod filter;
 mod head;
 mod history;
+mod landing;
 mod link;
 mod lookup;
 mod manage;
