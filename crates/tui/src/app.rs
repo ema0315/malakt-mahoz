@@ -4060,7 +4060,7 @@ mod tests {
         match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) => {
                 assert_eq!(list.query.status, Some(malakt_core::Status::ALL[0]));
-                assert_eq!(list.typing, Typing::None);
+                assert!(list.typing == Typing::None);
             }
             _ => panic!(),
         }
