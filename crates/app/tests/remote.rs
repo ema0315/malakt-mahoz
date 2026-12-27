@@ -469,6 +469,77 @@ fn a_terminal_closed_on_the_pc_leaves_the_list_of_a_phone_that_connected_again(
 }
 
 #[gpui_kit::test]
+fn the_terminals_and_pages_of_the_pc_are_one_strip_on_the_phone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    start(cx);
+    turn_on(cx);
+    let terms = cx.update(|cx| term::shared(cx));
+    terms.update(cx, |terms, cx| {
+        terms.open(None, None, cx).unwrap();
+        terms.open_page("https://q7xk2mvp.example/w3", cx).unwrap();
+        terms.focus_wanted = false;
+        terms.focus_page = None;
+    });
+    let phone = Handset::joined(cx);
+    phone.open(cx);
+    let seen = phone.look(None);
+    let tabs = seen["strip"]["tabs"].as_array().unwrap().clone();
+    assert_eq!(
+        tabs.iter().map(|tab| &tab["kind"]).collect::<Vec<_>>(),
+        ["terminal", "browser"]
+    );
+    assert_eq!(tabs[1]["url"], "https://q7xk2mvp.example/w3");
+    assert_eq!(seen["strip"]["active"], tabs[1]["tab"]);
+
+    let strip = |cx: &mut TestAppContext, what: &str, more: Value| {
+        let mut ask = more;
+        ask["do"] = json!("strip");
+        ask["strip"] = json!(what);
+        phone.does(cx, ask)
+    };
+    strip(cx, "show", json!({"tab": tabs[0]["tab"]})).unwrap();
+    terms.update(cx, |terms, _| {
+        assert_eq!(terms.active, Some(terms.tabs[0].id));
+        assert!(!terms.focus_wanted);
+    });
+    strip(
+        cx,
+        "page",
+        json!({"tab": tabs[1]["tab"], "url": "https://k9wqtz.example/"}),
+    )
+    .unwrap();
+    phone.wait(cx, "開いた URL が届く", |seen| {
+        seen["strip"]["tabs"][1]["url"] == "https://k9wqtz.example/"
+    });
+    let refused = strip(
+        cx,
+        "page",
+        json!({"tab": tabs[1]["tab"], "url": "file:///q7xk2mvp"}),
+    );
+    assert_eq!(refused.unwrap_err(), "この URL は開けません");
+    let made = strip(cx, "page", json!({"url": ""})).unwrap();
+    phone.wait(cx, "新しいページが届く", |seen| {
+        seen["strip"]["tabs"][2]["tab"] == made["tab"] && seen["strip"]["active"] == made["tab"]
+    });
+    strip(cx, "new", json!({"tab": tabs[0]["tab"]})).unwrap();
+    phone.wait(cx, "グループが届く", |seen| {
+        seen["strip"]["groups"][0]["tabs"] == json!([tabs[0]["tab"]])
+    });
+    strip(cx, "shut", json!({"tab": made["tab"]})).unwrap();
+    strip(cx, "shut", json!({"tab": tabs[0]["tab"]})).unwrap();
+    phone.wait(
+        cx,
+        "閉じたターミナルはバックグラウンドに移る",
+        |seen| {
+            seen["strip"]["tabs"].as_array().unwrap().len() == 1
+                && seen["strip"]["behind"][0]["tab"] == tabs[0]["tab"]
+        },
+    );
+}
+
+#[gpui_kit::test]
 fn a_terminal_restarted_from_the_phone_keeps_the_size_of_the_phone(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;

@@ -58,6 +58,122 @@ impl Terms {
         self.tabs.iter().map(row).collect()
     }
 
+    pub(crate) fn phone_strip(&self, launch: u64) -> Value {
+        let named = |ids: Vec<u64>| -> Vec<Value> {
+            ids.into_iter()
+                .filter_map(|id| self.strip_row(id, launch))
+                .collect()
+        };
+        let groups: Vec<Value> = self
+            .groups
+            .iter()
+            .map(|group| {
+                let mut row = json!(group);
+                let tabs: Vec<u64> = group.tabs.iter().map(|tab| launch | tab).collect();
+                row["tabs"] = json!(tabs);
+                row
+            })
+            .collect();
+        json!({
+            "tabs": named(self.order()),
+            "behind": named(self.background()),
+            "groups": groups,
+            "active": self.active.map(|id| launch | id),
+        })
+    }
+
+    fn strip_row(&self, id: u64, launch: u64) -> Option<Value> {
+        let tab = launch | id;
+        if let Some(have) = self.tab(id) {
+            return Some(json!({"tab": tab, "kind": "terminal", "name": have.label()}));
+        }
+        let page = self.page(id)?;
+        let blank = page.url == crate::browser::BLANK;
+        Some(json!({
+            "tab": tab,
+            "kind": "browser",
+            "name": page.label(),
+            "url": if blank { "" } else { page.url.as_str() },
+        }))
+    }
+
+    pub(crate) fn turn_strip(
+        &mut self,
+        ask: &Value,
+        launch: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let keys = (
+            self.focus_wanted,
+            self.focus_bar,
+            self.focus_page,
+            self.focus_ai,
+        );
+        let said = self.strip_asked(ask, launch, cx);
+        (
+            self.focus_wanted,
+            self.focus_bar,
+            self.focus_page,
+            self.focus_ai,
+        ) = keys;
+        said
+    }
+
+    fn strip_asked(
+        &mut self,
+        ask: &Value,
+        launch: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let text = |key: &str| ask[key].as_str().unwrap_or_default().to_owned();
+        let group = ask["group"].as_u64().unwrap_or_default();
+        let tab = ask["tab"]
+            .as_u64()
+            .map(|tab| tab ^ launch)
+            .filter(|tab| self.holds(*tab));
+        let what = text("strip");
+        if what == "page" {
+            let url = text("url");
+            let url = match url.as_str() {
+                "" => crate::browser::BLANK,
+                web if crate::browser::is_web(web) => web,
+                _ => return Err(tell(crate::remote::NOT_A_PAGE).into()),
+            };
+            if let Some(tab) = tab.filter(|tab| self.page(*tab).is_some()) {
+                self.navigate(tab, url, cx);
+                return Ok(Value::Null);
+            }
+            if ask["tab"].is_u64() {
+                return Err(tell(crate::remote::TAB_CLOSED).into());
+            }
+            let made = self.open_new_tab_for(url, None, cx);
+            let made = made.ok_or(tell(crate::remote::LOCKED))?;
+            return Ok(json!({"tab": launch | made}));
+        }
+        match what.as_str() {
+            "rename" => self.rename_group(group, text("name"), cx),
+            "paint" => self.set_group_color(group, text("color"), cx),
+            "ungroup" => self.ungroup(group, cx),
+            "close" => self.close_group(group, cx),
+            "fold" => {
+                let folded = self.group(group).is_some_and(|group| group.collapsed);
+                self.set_group_collapsed(group, !folded, cx);
+            }
+            "show" | "shut" | "new" | "join" | "leave" => {
+                let tab = tab.ok_or(tell(crate::remote::TAB_CLOSED))?;
+                match what.as_str() {
+                    "show" => self.activate(Some(tab), cx),
+                    "shut" => self.close(tab, cx),
+                    "join" => self.move_to_group(vec![tab], group, cx),
+                    "leave" => self.ungroup_tabs(vec![tab], cx),
+                    _ => return Ok(json!({"made": self.group_tabs(vec![tab], None, cx)})),
+                }
+            }
+            _ => return Err(say!("この操作は PC にありません").into()),
+        }
+        Ok(Value::Null)
+    }
+
     pub(crate) fn phone_shells(&self) -> Value {
         let shells: Vec<Value> = self
             .profiles()
