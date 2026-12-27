@@ -7901,13 +7901,20 @@ impl Session {
         }
     }
 
-    pub(crate) fn usable(&self) -> bool {
-        let provider = self
-            .provider_named(self.provider.as_str())
-            .unwrap_or(self.provider);
+    pub(crate) fn can_use(&self, fitting: &Session) -> bool {
+        let choice = fitting.choice();
+        let Some(provider) = self.provider_named(&choice.provider) else {
+            return false;
+        };
+        let shell = fitting.agent_profile.as_deref();
         match Needs::of(provider) {
-            Needs::Key => matches!(self.key, KeyState::Present { .. }),
-            _ => self.is_set_in(provider, self.agent_profile.as_deref()),
+            Needs::Key => matches!(fitting.key, KeyState::Present { .. }),
+            Needs::Agent => {
+                let found = self.agents_news.agents(shell).is_some()
+                    || self.agents_news.is_linked(provider, shell);
+                (provider.is_custom() || found) && self.is_set_in(provider, shell)
+            }
+            Needs::Address => self.is_set_in(provider, shell),
         }
     }
 
