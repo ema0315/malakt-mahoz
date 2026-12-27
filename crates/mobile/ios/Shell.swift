@@ -286,7 +286,7 @@ extension Mobile {
 
     func whereabouts(_ window: Window) -> String {
         let query = window.place.kind == "list" ? window.query(window.place.id).text("q") : ""
-        return [window.name.isEmpty ? "" : spot(window).title, query].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [window.name.isEmpty ? "" : spot(window).title, query].filter { !$0.isEmpty }.joined(separator: "　")
     }
 
     func toggleBot() {

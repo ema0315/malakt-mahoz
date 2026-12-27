@@ -99,7 +99,7 @@ struct Devices<Label: View>: View {
         let field = change.text("field")
         return Wrap(gap: s(2), gapY: s(1)) {
             VStack(alignment: .leading, spacing: s(0.5)) {
-                Txt("\(change.text("name")) · \(fields[field] ?? field)")
+                Txt("\(change.text("name"))　\(fields[field] ?? field)")
                 Quiet("\(shown(field, change.text("before"))) → \(shown(field, change.text("after")))")
             }
             if change.flag("conflict") {

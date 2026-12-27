@@ -186,7 +186,7 @@ struct CalendarPair: Codable, Equatable {
             var told: [String] = []
             if added > 0 { told.append(tr("追加 {n} 件", ["n": added])) }
             if updated > 0 { told.append(tr("更新 {n} 件", ["n": updated])) }
-            m.say(told.isEmpty ? tr("変更なし") : told.joined(separator: " · "))
+            m.say(told.isEmpty ? tr("変更なし") : told.joined(separator: "　"))
         }
     }
 

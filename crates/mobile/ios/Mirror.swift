@@ -57,7 +57,7 @@ extension Mobile {
         else if accounts.syncing.contains(account) || state.flag("syncing") { (signal, told) = ("updating", tr("更新中")) }
         else if !fault.isEmpty { (signal, told) = ("offline", fault) }
         else { (signal, told) = ("online", tr("オンライン")) }
-        return Tie(signal: signal, told: "\(space.text("synced")) · \(told)", account: space.flag("orphan") ? "" : account)
+        return Tie(signal: signal, told: "\(space.text("synced"))　\(told)", account: space.flag("orphan") ? "" : account)
     }
 
     func syncSheet(_ key: String) {

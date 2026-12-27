@@ -217,7 +217,7 @@ pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
         let (stopped, after) = showing(shown, || {
             (
                 say!("中止しました。"),
-                say!("中止しました・{elapsed}", elapsed = ""),
+                say!("中止しました　{elapsed}", elapsed = ""),
             )
         });
         if text == stopped {
@@ -4361,7 +4361,7 @@ impl Session {
                 let bot = owner(p.asked_by.as_deref().or(worker.bot.as_deref()));
                 let doing = worker.doing().filter(|_| !p.done);
                 let title = match doing {
-                    Some(doing) => say!("並列: {title} ・ {doing}", title = p.title, doing),
+                    Some(doing) => say!("並列: {title}　{doing}", title = p.title, doing),
                     None => say!("並列: {title}", title = p.title),
                 };
                 serde_json::json!({
@@ -7972,7 +7972,7 @@ impl Session {
         if parts.is_empty() {
             return Effort::Default.label().into();
         }
-        parts.join(" · ").into()
+        parts.join("　").into()
     }
 
     pub fn default_model_label(&self) -> SharedString {
@@ -12718,7 +12718,7 @@ mod tests {
             let (stopped, after) = within(saved, || {
                 (
                     say!("中止しました。"),
-                    say!("中止しました・{elapsed}", elapsed = "12s"),
+                    say!("中止しました　{elapsed}", elapsed = "12s"),
                 )
             });
             assert_eq!(stopped_parts(stopped), Some(("中止しました。", None)));

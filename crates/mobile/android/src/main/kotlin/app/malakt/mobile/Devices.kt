@@ -82,7 +82,7 @@ private fun shown(field: String, value: String) = if (value.isEmpty()) tr("（�
 private fun ChangeRow(sync: Sync, index: Int, change: JSONObject) = Wrap(gapY = s(1)) {
     val field = change.text("field")
     Stack(gap = s(.5f)) {
-        Txt("${change.text("name")} · ${fields[field] ?: field}")
+        Txt("${change.text("name")}　${fields[field] ?: field}")
         Quiet("${shown(field, change.text("before"))} → ${shown(field, change.text("after"))}")
     }
     if (change.optBoolean("conflict")) Line(gap = s(1)) {

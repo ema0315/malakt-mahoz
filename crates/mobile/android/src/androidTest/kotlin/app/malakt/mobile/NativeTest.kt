@@ -1668,7 +1668,7 @@ open class NativeTest : Screens() {
             window.ask("all", json("q" to "吾輩"))
             window.menu = true
         }
-        ui.onNodeWithTag("window-place:1", true).assertTextContains("すべてのタスク · 吾輩")
+        ui.onNodeWithTag("window-place:1", true).assertTextContains("すべてのタスク　吾輩")
         capture("menu-windows")
         tap("window:0")
         until { m.active == 0 && !m.window.menu }
@@ -3526,7 +3526,7 @@ open class NativeTest : Screens() {
         setOnThePc({ param("fast", "on") }) { knob("fast") == "on" }
         on { openChat(base.text("mainBotId")) }
         tap("model")
-        tuned("high · Fast")
+        tuned("high　Fast")
     }
 
     @Test fun theSettingsOfTheModelOfThePcAreChosenInTheChat() {
@@ -3535,11 +3535,11 @@ open class NativeTest : Screens() {
         capture("model-settings")
         tap("context:1m")
         tap("sheet-back")
-        tuned("high · 1M · Fast")
+        tuned("high　1M　Fast")
         tap("sheet-effort")
         tap("fast:off")
         tap("sheet-back")
-        tuned("high · 1M")
+        tuned("high　1M")
     }
 
     @Test fun theSettingsOfTheModelOfThePcAreShownInTheDark() {
@@ -4421,7 +4421,7 @@ open class NativeTest : Screens() {
         val pc = m.remote.pcs.single().text("id")
         until { talk.pc == pc }
         on { settings("AiBehavior") }
-        for ((tag, text, used) in listOf(Triple("shell:off", "使わない", ""), Triple("shell:$pc:sh", "t4hz9wqm · sh", pc), Triple("shell:auto", "自動", pc))) {
+        for ((tag, text, used) in listOf(Triple("shell:off", "使わない", ""), Triple("shell:$pc:sh", "t4hz9wqm　sh", pc), Triple("shell:auto", "自動", pc))) {
             tap("menu:AiShell")
             await(tag)
             if (tag == "shell:$pc:sh") capture("ai-shell")

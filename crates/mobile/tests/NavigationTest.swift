@@ -1851,7 +1851,7 @@ private let turnLimit = 120
         m.window.name = "k92cvb"
         m.window.menu = true
         await wait("window in the menu") { shows("window:1") }
-        check(m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
+        check(m.whereabouts(m.window) == "すべてのタスク　吾輩", "window with its place and words")
         await capture("menu-windows")
     }
 
@@ -4743,7 +4743,7 @@ private let turnLimit = 120
         let (_, talk) = try await pcChat()
         let pc = talk.pc
         m.settings("AiBehavior")
-        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "t4hz9wqm · sh", pc), ("shell:auto", "自動", pc)] {
+        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "t4hz9wqm　sh", pc), ("shell:auto", "自動", pc)] {
             await tap("menu:AiShell")
             await tap(tag)
             await wait("shell \(text)") { (try? await setting("AiShell").text("text")) == text }

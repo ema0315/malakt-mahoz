@@ -105,7 +105,7 @@ pub fn state_label(state: &State) -> (String, bool) {
         State::Waiting => (say!("許可待ち").into(), false),
         State::Sending => (say!("送信中").into(), false),
         State::Done { status, received } => (
-            format!("{status} · {}", format_bytes(*received as u64)),
+            format!("{status}　{}", format_bytes(*received as u64)),
             !(200..400).contains(status),
         ),
         State::Failed { .. } => (say!("失敗").into(), true),

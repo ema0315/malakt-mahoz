@@ -30,7 +30,7 @@ fun Mobile.promoteAi() {
     promoting = false
     val unread = runCatching { connections.read(profile) }.isFailure
     if (mirrored || unread || base.optBoolean("aiPromoHidden") || window.place.kind == "bot" || Seat(this).served().ready) return
-    layers.dialog(tr("あなただけのボットです")) { layer -> Promo(this@promoteAi, layer) }
+    layers.dialog(tr("AI bot")) { layer -> Promo(this@promoteAi, layer) }
 }
 
 fun Mobile.offerLook() {
@@ -42,7 +42,7 @@ fun Mobile.showLook() {
     if (!dressing || promoting || locked || base.length() == 0 || layers.stack.isNotEmpty()) return
     dressing = false
     if (mirrored) return
-    layers.dialog(tr("見た目を選びましょう"), 680.dp, bare = true) { layer -> FirstLook(this@showLook, layer) }
+    layers.dialog(tr("見た目を選ぶ"), 680.dp, bare = true) { layer -> FirstLook(this@showLook, layer) }
 }
 
 @Composable
@@ -79,7 +79,7 @@ private fun Promo(m: Mobile, layer: DialogLayer) {
     val offered = (agents + "local").mapNotNull { id -> services.firstOrNull { it.text("id") == id } }
     Line(gap = s(3)) {
         Icon("bot", size = s(8), tint = C.primary)
-        Quiet(tr("ボットがタスクの追加・管理・更新をしてくれます。"), Modifier.weight(1f), Size.SM)
+        Quiet(tr("bot がタスクを追加・管理・更新します。"), Modifier.weight(1f), Size.SM)
     }
     for (row in offered) {
         val id = row.text("id")

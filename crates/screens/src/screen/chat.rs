@@ -489,7 +489,7 @@ pub fn artifacts(ctx: &Ctx<'_>) -> Result<Value> {
             let mut meta = vec![a.kind.label().to_owned()];
             meta.extend(task.map(|t| t.title));
             meta.push(malakt_core::view::format_relative(a.updated_at, now_ms()));
-            json!({"id":a.id,"title":a.title,"icon":a.kind.icon(),"meta":meta.join(" · ")})
+            json!({"id":a.id,"title":a.title,"icon":a.kind.icon(),"meta":meta.join("　")})
         })
         .collect();
     let kinds = Kind::ALL.map(|k| json!({"id":k.as_str(),"name":k.label(),"icon":k.icon()}));

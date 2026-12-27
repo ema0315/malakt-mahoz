@@ -357,7 +357,7 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "now-playing-title").as_deref(), Some("Wq3kz8ma"));
     assert_eq!(
         label(cx, "now-playing-artist").as_deref(),
-        Some("Rp7xn2vd · Lj5ce9tu")
+        Some("Rp7xn2vd　Lj5ce9tu")
     );
     assert_eq!(
         label(cx, "media-toggle").as_deref(),

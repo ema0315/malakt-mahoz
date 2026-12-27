@@ -11,7 +11,7 @@ extension Mobile {
         promoting = false
         do { _ = try connections.read(profile) } catch { return }
         guard !mirrored, !base.flag("aiPromoHidden"), window.place.kind != "bot", !Seat(m: self).served().ready else { return }
-        layers.dialog(tr("あなただけのボットです")) { [self] layer in Promo(m: self, layer: layer) }
+        layers.dialog(tr("AI bot")) { [self] layer in Promo(m: self, layer: layer) }
     }
 }
 
@@ -25,7 +25,7 @@ extension Mobile {
         guard dressing, !promoting, !locked, !base.isEmpty, layers.stack.isEmpty else { return }
         dressing = false
         guard !mirrored else { return }
-        layers.dialog(tr("見た目を選びましょう"), width: 680, bare: true) { [self] layer in FirstLook(m: self, layer: layer) }
+        layers.dialog(tr("見た目を選ぶ"), width: 680, bare: true) { [self] layer in FirstLook(m: self, layer: layer) }
     }
 }
 
@@ -61,7 +61,7 @@ private struct Promo: View {
         VStack(alignment: .leading, spacing: s(4)) {
             HStack(spacing: s(3)) {
                 Icon("bot", size: s(8), tint: C.primary)
-                Quiet(tr("ボットがタスクの追加・管理・更新をしてくれます。"), size: Size.SM)
+                Quiet(tr("bot がタスクを追加・管理・更新します。"), size: Size.SM)
             }
             ForEach(offered, id: \.selfID) { row in
                 PickRow(tag: "ai-promo-\(row.selfID)", label: m.called(row), on: picked == row.selfID, mark: Badged(row)) { Seat(m: m).service(row.selfID) }

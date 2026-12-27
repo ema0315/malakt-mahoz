@@ -438,7 +438,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
                 super::end_jobs(item, tell(STOPPED), Some(now_ms()));
             }
             let text = match malakt_core::view::chat_elapsed_label(now_ms() - since) {
-                Some(elapsed) => say!("中止しました・{elapsed}", elapsed),
+                Some(elapsed) => say!("中止しました　{elapsed}", elapsed),
                 None => say!("中止しました。").into(),
             };
             room.items.push(json!({"k": "notice", "t": text}));

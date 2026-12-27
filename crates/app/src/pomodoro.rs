@@ -831,7 +831,7 @@ impl PomodoroView {
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join("　");
         row()
             .id("now-playing")
             .test_support()
