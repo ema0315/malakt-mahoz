@@ -36,7 +36,7 @@ use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
-use crate::shared::{self, Setting, AUTO_LOCK, DOTS, PANE_KEYS};
+use crate::shared::{self, Setting, AUTONOMY, AUTO_LOCK, DOTS, NEW_RULE, PANE_KEYS};
 use crate::wire::{self, Refusal, Sent};
 use crate::{draw, link, shell};
 
@@ -262,6 +262,7 @@ pub struct App {
     pub album: Album,
     pub grain: Option<Grain>,
     pub listed: Vec<Setting>,
+    unfolded: bool,
     pub tall: f32,
     pub people: Vec<Person>,
     pub columns: Vec<Column>,
@@ -329,6 +330,7 @@ impl App {
             due_format: view::DueFormat::default(),
             keys,
             listed: Vec::new(),
+            unfolded: false,
             head: Head::default(),
             choosing_head: false,
             prefix: false,
@@ -415,7 +417,7 @@ impl App {
 
     fn list_settings(&mut self) -> malakt_core::Result<()> {
         let bot = self.ai_bot(None).map(|bot| bot.name.clone());
-        self.listed = shared::entries(&mut self.store, bot.as_deref())?;
+        self.listed = shared::entries(&mut self.store, bot.as_deref(), self.unfolded)?;
         Ok(())
     }
 
@@ -1573,6 +1575,7 @@ impl App {
                     let text = open.take();
                     let value = Some(text.trim()).filter(|t| !t.is_empty());
                     let done = self.write(|s| match name {
+                        NEW_RULE => value.map_or(Ok(()), |command| shared::add_rule(s, command)),
                         "ai.model" => seat::choose_model(s, &bot, value),
                         _ => s.set_setting(name, value),
                     });
@@ -1588,6 +1591,12 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
+                if name == AUTONOMY {
+                    self.unfolded = !self.unfolded;
+                    let done = self.list_settings();
+                    self.note(done);
+                    return;
+                }
                 if name == head::SETTING {
                     self.choosing_head = true;
                     return;
