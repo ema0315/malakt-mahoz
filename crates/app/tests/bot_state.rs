@@ -14165,3 +14165,35 @@ fn deleting_the_main_bot_hands_main_to_the_first_bot_left(cx: &mut TestAppContex
     let system = world.system(before);
     assert!(!system.contains(&world.a.instructions), "{system}");
 }
+
+fn calls_a_skill_from_the_input_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .create_ai_skill(None, "q7xk2mvp", "吾輩は猫である。")
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        here.chat
+            .update(cx, |pane, cx| pane.focus_input(window, cx));
+        type_text(window, "/q7", cx);
+    });
+    assert!(found_here(cx, &here, "ai-calls"), "{spot:?}");
+
+    here.cx(cx).simulate_keystrokes(here.window, "escape");
+    assert!(!found_here(cx, &here, "ai-calls"), "{spot:?}");
+    assert_eq!(typed_here(cx, &here), "/q7", "{spot:?}");
+
+    type_here(cx, &here, "x");
+    here.cx(cx).simulate_keystrokes(here.window, "enter");
+    assert_eq!(typed_here(cx, &here), "/q7xk2mvp ", "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-calls"), "{spot:?}");
+}
+every_place!(
+    every_place_calls_a_skill_from_the_input,
+    calls_a_skill_from_the_input_here
+);
