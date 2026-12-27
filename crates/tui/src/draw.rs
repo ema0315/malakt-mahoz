@@ -1966,6 +1966,10 @@ fn settings(
     rows
 }
 
+fn rgb(hex: &str) -> Option<u32> {
+    u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()
+}
+
 fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect, usize)> {
     put(
         frame,
@@ -2005,7 +2009,13 @@ fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect,
             }
             None => {
                 let value = line.value.replace('\n', " ⏎ ");
-                put(frame, right, Line::styled(value, ink(MUTED)));
+                let mut spans = Vec::new();
+                if let Some(rgb) = line.swatch.as_deref().and_then(rgb) {
+                    let color = Color::from_u32(rgb);
+                    spans.push(Span::styled("■ ", Style::new().fg(color)));
+                }
+                spans.push(Span::styled(value, ink(MUTED)));
+                put(frame, right, Line::from(spans));
             }
         }
     }
@@ -2817,6 +2827,7 @@ mod tests {
             name: "q7".to_owned(),
             value: String::new(),
             press: crate::manage::Press::Nothing,
+            swatch: None,
         }];
         let text = format!("{}k3v8", "m".repeat(60));
         page.editor = Some(crate::editor::Editor::with(&text));

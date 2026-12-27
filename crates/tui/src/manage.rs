@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::access::{self as keyring, HoursMode, WEEKDAYS};
+use malakt_core::mcp_config::{self, Config, PortMode};
 use malakt_core::phones::OUTSIDE;
-use malakt_core::{lock, view, Error, Store};
+use malakt_core::{lock, palette, view, Error, Store, WORKSPACE_COLORS};
 use malakt_screens::native::{access, tied, Action};
 use malakt_screens::screen::View as Screen;
 use malakt_words::{say, tell};
@@ -26,6 +27,7 @@ pub const IMPORT: &str = "Import";
 pub const SYNC: &str = "PhoneAccess";
 pub const KEYS: &str = "McpKeys";
 pub const RULES: &str = "McpKeyless";
+pub const HTTP: &str = "McpHttp";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
@@ -41,6 +43,7 @@ pub enum Page {
     Sync,
     Keys,
     Rules,
+    Http,
 }
 
 impl Page {
@@ -58,6 +61,7 @@ impl Page {
             SYNC => Some(Self::Sync),
             KEYS => Some(Self::Keys),
             RULES => Some(Self::Rules),
+            HTTP => Some(Self::Http),
             _ => None,
         }
     }
@@ -70,9 +74,13 @@ impl Page {
             Self::Catch => "catch",
             Self::People => "person",
             Self::Bots => "bot",
-            Self::Plugins | Self::Export | Self::Import | Self::Sync | Self::Keys | Self::Rules => {
-                ""
-            }
+            Self::Plugins
+            | Self::Export
+            | Self::Import
+            | Self::Sync
+            | Self::Keys
+            | Self::Rules
+            | Self::Http => "",
         }
     }
 
@@ -90,6 +98,7 @@ impl Page {
             Self::Sync => say!("デバイス間同期"),
             Self::Keys => say!("アクセスキー"),
             Self::Rules => say!("キーなしの接続"),
+            Self::Http => say!("HTTP 接続"),
         }
     }
 }
@@ -144,6 +153,15 @@ pub enum Press {
     },
     Copy(String),
     CopyCommand(String),
+    Serve(&'static str),
+    CopyUrl(String),
+    Autostart(bool),
+    PortMode(PortMode),
+    Port(u16),
+    Icons,
+    Category(Option<usize>),
+    Search(String),
+    IconFile,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +236,7 @@ pub struct Line {
     pub name: String,
     pub value: String,
     pub press: Press,
+    pub swatch: Option<String>,
 }
 
 fn line(name: impl Into<String>, value: impl Into<String>, press: Press) -> Line {
@@ -225,6 +244,7 @@ fn line(name: impl Into<String>, value: impl Into<String>, press: Press) -> Line
         name: name.into(),
         value: value.into(),
         press,
+        swatch: None,
     }
 }
 
@@ -237,6 +257,14 @@ pub enum Step {
     Verify(Change),
     Copy(String),
     CopyCommand(String),
+    Serve(Value),
+    CopyUrl(String),
+}
+
+#[derive(Default)]
+struct Icons {
+    q: String,
+    category: Option<usize>,
 }
 
 pub struct Manage {
@@ -255,6 +283,10 @@ pub struct Manage {
     back_to: usize,
     adding: Option<Adding>,
     per_day: Option<String>,
+    icons: Option<Icons>,
+    picked_from: usize,
+    pub app: bool,
+    pub server: Option<Value>,
 }
 
 fn text(value: &Value) -> String {
@@ -284,7 +316,9 @@ fn native(store: &mut Store, ask: Value) -> malakt_core::Result<Value> {
 fn entries(menu: &Value) -> Vec<Line> {
     let shown = list(menu).iter().filter_map(|entry| {
         let name = text(&entry["name"]);
-        let press = if !entry["act"].is_null() {
+        let press = if let Some(category) = entry.get("category") {
+            Press::Category(category.as_u64().map(|at| at as usize))
+        } else if !entry["act"].is_null() {
             Press::Act(entry["act"].clone())
         } else if !entry["set"].is_null() {
             Press::Scope(entry["set"]["scope"].clone())
@@ -296,7 +330,9 @@ fn entries(menu: &Value) -> Vec<Line> {
             return None;
         };
         let mark = if entry["checked"] == true { "✓" } else { "" };
-        Some(line(name, mark, press))
+        let mut shown = line(name, mark, press);
+        shown.swatch = entry["swatch"].as_str().map(str::to_owned);
+        Some(shown)
     });
     shown.collect()
 }
@@ -566,20 +602,147 @@ fn people(shown: Value) -> Value {
     json!({"add":say!("担当者を追加"),"rows":rows})
 }
 
+fn menu(name: impl Into<String>, entries: Vec<Value>) -> Value {
+    let on = entries.iter().filter(|e| e["checked"] == true);
+    let on: Vec<String> = on.map(|e| text(&e["name"])).collect();
+    json!({"look":"menu","name":name.into(),"text":on.join(say!("、")),"menu":entries})
+}
+
+fn choice(name: impl Into<String>, on: &Value, act: &Value) -> Value {
+    json!({"name":name.into(),"checked":on == &Value::Bool(true),"act":act})
+}
+
+fn icon_shown(icon: &Value) -> String {
+    let name = text(icon);
+    match name.starts_with(malakt_core::icon::CUSTOM_PREFIX) {
+        true => say!("画像").into(),
+        false => name,
+    }
+}
+
+fn colors(id: &Value, held: &Value) -> Value {
+    let chosen = held["color"].as_str();
+    let pick = |color: Option<&str>| {
+        let act = json!({"act":"bot_icon","id":id,"icon":held["icon"],"color":color});
+        let name = color.unwrap_or(say!("標準"));
+        let mut entry = choice(name, &json!(color == chosen), &act);
+        entry["swatch"] = json!(color.and_then(palette::tint));
+        entry
+    };
+    let mut all = vec![pick(None)];
+    all.extend(WORKSPACE_COLORS.iter().map(|color| pick(Some(color))));
+    menu(say!("色"), all)
+}
+
+fn backdrops(held: &Value) -> Value {
+    let mut pictures = 0;
+    let all = list(&held["backdrops"]).iter().map(|row| {
+        let mut name = text(&row["name"]);
+        if !row["picture"].is_null() {
+            pictures += 1;
+            name = format!("{name} {pictures}");
+        }
+        choice(name, &row["on"], &row["act"])
+    });
+    menu(say!("背景"), all.collect())
+}
+
+fn effects(held: &Value) -> Vec<Value> {
+    let rows = list(&held["effects"]).iter().map(|row| {
+        let mark = if row["on"] == true { "✓" } else { "" };
+        let name = format!("  {}", text(&row["name"]));
+        json!({"look":"button","name":name,"value":mark,"act":row["act"]})
+    });
+    rows.collect()
+}
+
+fn shadows(held: &Value) -> Vec<Value> {
+    let groups = list(&held["shadows"]).iter().map(|group| {
+        let all = list(group).iter();
+        let all: Vec<Value> = all
+            .map(|row| choice(text(&row["name"]), &row["on"], &row["act"]))
+            .collect();
+        let chosen = all.iter().find(|e| e["checked"] == true);
+        let name = chosen.or(all.first()).map(|e| text(&e["name"]));
+        json!({"look":"menu","name":name,"menu":all})
+    });
+    groups.collect()
+}
+
+fn bubbles(held: &Value) -> Vec<Value> {
+    let sides = list(&held["bubbles"]).iter().map(|side| {
+        let all = list(&side["rows"]).iter().map(|row| {
+            let fill = row["fill"].as_str();
+            let name = match fill {
+                _ if row["act"].is_null() => say!("カスタム"),
+                Some(fill) => fill,
+                None => say!("標準"),
+            };
+            let mut entry = choice(name, &row["on"], &row["act"]);
+            entry["swatch"] = json!(fill);
+            entry
+        });
+        menu(text(&side["name"]), all.collect())
+    });
+    sides.collect()
+}
+
 fn bot(face: &Value, held: &Value) -> Value {
     let id = &face["id"];
     let memories: Vec<Value> = list(&held["memories"]).to_vec();
     let mut fields = vec![
         held["instructions"].clone(),
-        held["checkIn"].clone(),
-        json!({"look":"acts","name":say!("覚えたこと"),"rows":memories}),
+        json!({"look":"icons","name":say!("アイコン"),"text":icon_shown(&face["icon"])}),
+        colors(id, held),
+        backdrops(held),
     ];
+    fields.extend(effects(held));
+    fields.extend(shadows(held));
+    fields.extend(bubbles(held));
+    fields.push(held["checkIn"].clone());
+    fields.push(json!({"look":"acts","name":say!("覚えたこと"),"rows":memories}));
     let main = face["main"] == true;
     if !main {
         let act = json!({"act":"main_bot","id":id});
         fields.push(json!({"look":"button","name":say!("メインにする"),"act":act}));
     }
     json!({"id":id,"name":face["name"],"tip":say!("名前"),"stays":main,"fields":fields})
+}
+
+fn icon_lines(store: &mut Store, icons: &Icons, id: &str) -> malakt_core::Result<Vec<Line>> {
+    let held = see(store, json!({"view":"bot","id":id}))?;
+    let found = see(
+        store,
+        json!({"view":"glyphs","q":icons.q,"category":icons.category}),
+    )?;
+    let chosen = held["icon"].as_str();
+    let pick = |name: &str, shown: String| {
+        let act = json!({"act":"bot_icon","id":id,"icon":name,"color":held["color"]});
+        let mark = if chosen == Some(name) { "✓" } else { "" };
+        line(shown, mark, Press::Act(act))
+    };
+    let mut all = vec![json!({"name":say!("すべて"),"category":null,"checked":false})];
+    let categories = list(&found["categories"]).iter();
+    all.extend(categories.map(|c| json!({"name":c["name"],"category":c["value"],"checked":false})));
+    let at = icons.category.map_or(0, |at| at + 1);
+    let named = all.get(at).map(|c| text(&c["name"])).unwrap_or_default();
+    let mut lines = vec![
+        line(
+            say!("検索"),
+            icons.q.clone(),
+            Press::Search(icons.q.clone()),
+        ),
+        line(named, "▸", Press::Choose(json!(all))),
+        line(say!("画像を追加"), "", Press::IconFile),
+    ];
+    let own = list(&found["own"]).iter().enumerate();
+    lines.extend(own.map(|(at, name)| {
+        let shown = format!("{} {}", say!("画像"), at + 1);
+        pick(&text(name), shown)
+    }));
+    let glyphs = list(&found["icons"]).iter();
+    lines.extend(glyphs.map(|name| pick(&text(name), text(name))));
+    Ok(lines)
 }
 
 fn fields(field: &Value) -> Vec<Line> {
@@ -609,7 +772,11 @@ fn fields(field: &Value) -> Vec<Line> {
             lines
         }
         "urls" | "labels" | "tags" | "rows" => held(field, &id, name),
-        "button" => vec![line(name, "", Press::Act(field["act"].clone()))],
+        "button" => {
+            let act = Press::Act(field["act"].clone());
+            vec![line(name, text(&field["value"]), act)]
+        }
+        "icons" => vec![line(name, text(&field["text"]), Press::Icons)],
         "acts" => {
             let mut lines = vec![line(name, "", Press::Nothing)];
             lines.extend(list(&field["rows"]).iter().map(|row| {
@@ -688,6 +855,10 @@ impl Manage {
             back_to: 0,
             adding: None,
             per_day: None,
+            icons: None,
+            picked_from: 0,
+            app: false,
+            server: None,
         }
     }
 
@@ -696,7 +867,7 @@ impl Manage {
             Page::Plugins => plugins(store)?,
             Page::Sync => phones(store)?,
             Page::Keys | Page::Rules => keys(store, self.of == Page::Rules)?,
-            Page::Export => json!({}),
+            Page::Export | Page::Http => json!({}),
             Page::Import => destinations(store, self.scope.as_deref())?,
             Page::People => people(see(store, json!({"view":"people"}))?),
             Page::Bots => {
@@ -726,7 +897,13 @@ impl Manage {
         if found.is_none() {
             self.open = None;
         }
+        let picking = match (&self.icons, found, self.choosing.last()) {
+            (Some(icons), Some(row), None) => Some(icon_lines(store, icons, &text(&row["id"]))?),
+            _ => None,
+        };
         self.lines = match (self.choosing.last(), found) {
+            _ if self.of == Page::Http => self.http(mcp_config::config(store)?),
+            _ if picking.is_some() => picking.unwrap_or_default(),
             _ if self.adding.is_some() => self.adding_lines(&shown),
             (Some((menu, _)), _) => entries(menu),
             (None, Some(row)) => self.item(row),
@@ -734,6 +911,71 @@ impl Manage {
         };
         self.at = self.at.min(self.lines.len().saturating_sub(1));
         Ok(())
+    }
+
+    fn url(&self) -> Option<&str> {
+        self.server.as_ref()?["url"].as_str()
+    }
+
+    fn port(&self) -> Option<u16> {
+        self.url()?;
+        let port = self.server.as_ref()?["port"].as_u64()?;
+        u16::try_from(port).ok()
+    }
+
+    fn http(&self, config: Config) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let state = match self.url() {
+            Some(url) => format!("{}  {url}", say!("受付中")),
+            None if self.server.is_some() => say!("停止中").into(),
+            None => String::new(),
+        };
+        if self.app {
+            lines.push(line(say!("状態"), state, Press::Nothing));
+        }
+        lines.push(match self.url() {
+            _ if !self.app => line(say!("起動する"), say!("アプリで行います"), Press::Nothing),
+            Some(_) => line(say!("停止する"), "", Press::Serve("stop")),
+            None => line(say!("起動する"), "", Press::Serve("start")),
+        });
+        if let Some(url) = self.url() {
+            let copy = Press::CopyUrl(url.to_owned());
+            lines.push(line(say!("URL をコピー"), "", copy));
+        }
+        let auto = match config.autostart {
+            true => say!("オン"),
+            false => say!("オフ"),
+        };
+        let turned = Press::Autostart(!config.autostart);
+        lines.push(line(say!("起動時に自動起動"), auto, turned));
+        let other = match config.mode {
+            PortMode::Auto => PortMode::Fixed,
+            PortMode::Fixed => PortMode::Auto,
+        };
+        let turned = Press::PortMode(other);
+        lines.push(line(say!("ポート番号"), config.mode.label(), turned));
+        let port = self.port().unwrap_or(config.port);
+        let press = match config.mode {
+            PortMode::Auto => Press::Nothing,
+            PortMode::Fixed => Press::Port(config.port),
+        };
+        lines.push(line(say!("ポート"), port.to_string(), press));
+        lines
+    }
+
+    fn serving(&self, command: &str, config: Config) -> Value {
+        json!({
+            "do":"mcp","command":command,
+            "fixed":config.mode == PortMode::Fixed,"port":config.port
+        })
+    }
+
+    fn serve_with(&mut self, store: &mut Store, config: Config) -> malakt_core::Result<Step> {
+        if self.app && self.url().is_some() {
+            return Ok(Step::Serve(self.serving("start", config)));
+        }
+        lock::write_while_unlocked(store, |s| mcp_config::save(s, &config))?;
+        Ok(Step::Stay)
     }
 
     fn index(&self, shown: &Value) -> Vec<Line> {
@@ -1146,7 +1388,7 @@ impl Manage {
                     if editor.unchanged()
                         && matches!(
                             self.typing,
-                            Some(Press::Type { .. } | Press::Setting { .. })
+                            Some(Press::Type { .. } | Press::Setting { .. } | Press::Port(_))
                         ) =>
                 {
                     self.editor = None;
@@ -1169,6 +1411,8 @@ impl Manage {
                     self.close_adding();
                 } else if let Some((_, from)) = self.choosing.pop() {
                     self.at = from;
+                } else if self.icons.take().is_some() {
+                    self.at = self.picked_from;
                 } else if self.open.take().is_some() {
                     self.secret = None;
                     self.at = self.back_to;
@@ -1203,6 +1447,24 @@ impl Manage {
             Press::Setting { id, key, .. } => {
                 set(store, id, key, json!(typed))?;
                 Step::Stay
+            }
+            Press::Search(_) => {
+                if let Some(icons) = &mut self.icons {
+                    icons.q = typed.trim().to_owned();
+                }
+                self.at = 0;
+                Step::Stay
+            }
+            Press::Port(_) => {
+                let typed = typed.trim();
+                let invalid = || {
+                    let why = say!("ポート番号は 1〜65535 の数字です: {text}", text = typed);
+                    Error::Invalid(why)
+                };
+                let port = typed.parse().ok().filter(|port| *port > 0);
+                let port = port.ok_or_else(invalid)?;
+                let config = mcp_config::config(store)?;
+                self.serve_with(store, Config { port, ..config })?
             }
             Press::Web(web) => {
                 let adding = self.adding.get_or_insert_with(Adding::default);
@@ -1243,6 +1505,19 @@ impl Manage {
                 }
                 let done = run(store, json!({"act":"export","path":path}))?;
                 Step::Said(text(&done["notice"]))
+            }
+            Press::IconFile => {
+                let png = malakt_ai::picture::fit_file(Path::new(&path)).map_err(Error::Invalid)?;
+                let id = self.open.clone().unwrap_or_default();
+                let color = store.ai_bot(&id)?.color;
+                let icon = lock::write_while_unlocked(store, |s| s.add_custom_icon(&png))?;
+                run(
+                    store,
+                    json!({"act":"bot_icon","id":id,"icon":icon,"color":color}),
+                )?;
+                self.icons = None;
+                self.at = self.picked_from;
+                Step::Stay
             }
             Press::File(_) => {
                 let done = run(
@@ -1324,6 +1599,9 @@ impl Manage {
                     self.at = *from;
                 }
                 self.choosing.clear();
+                if self.icons.take().is_some() {
+                    self.at = self.picked_from;
+                }
                 if making {
                     self.back_to = self.at;
                     self.open = done["id"].as_str().map(str::to_owned);
@@ -1338,6 +1616,54 @@ impl Manage {
                 lock::write_while_unlocked(store, |s| s.set_phone_can_edit(&id, edit))?;
             }
             Press::Pair => return Ok(Step::Pair),
+            Press::Serve(command) => {
+                let config = mcp_config::config(store)?;
+                return Ok(Step::Serve(self.serving(command, config)));
+            }
+            Press::CopyUrl(url) => return Ok(Step::CopyUrl(url)),
+            Press::Autostart(autostart) => {
+                let next = Config {
+                    autostart,
+                    ..mcp_config::config(store)?
+                };
+                lock::write_while_unlocked(store, |s| mcp_config::save(s, &next))?;
+            }
+            Press::PortMode(mode) => {
+                let config = mcp_config::config(store)?;
+                let port = self.port().unwrap_or(config.port);
+                return self.serve_with(
+                    store,
+                    Config {
+                        mode,
+                        port,
+                        ..config
+                    },
+                );
+            }
+            Press::Port(port) => {
+                self.editor = Some(Editor::with(&port.to_string()));
+                self.typing = Some(Press::Port(port));
+            }
+            Press::Icons => {
+                self.picked_from = self.at;
+                self.icons = Some(Icons::default());
+                self.at = 0;
+            }
+            Press::Category(category) => {
+                if let Some(icons) = &mut self.icons {
+                    icons.category = category;
+                }
+                self.choosing.clear();
+                self.at = 0;
+            }
+            Press::Search(q) => {
+                self.editor = Some(Editor::with(&q));
+                self.typing = Some(Press::Search(q));
+            }
+            Press::IconFile => {
+                self.editor = Some(Editor::default());
+                self.typing = Some(Press::IconFile);
+            }
             Press::Outside(on) => {
                 let value = on.then_some("1");
                 lock::write_while_unlocked(store, |s| s.set_setting(OUTSIDE, value))?;
@@ -1535,6 +1861,94 @@ mod tests {
         press(&mut page, &mut s, KeyCode::Enter);
         typed_into(&mut page, &mut s, "インストラクション", "q7xk2mvp");
         assert_eq!(s.ai_bot(&id).unwrap().instructions, "q7xk2mvp");
+    }
+
+    fn first_bot(s: &mut Store) -> (Manage, String) {
+        s.ensure_self().unwrap();
+        let id = s.main_ai_bot().unwrap().id;
+        let mut page = Manage::new(Page::Bots);
+        page.open = Some(id.clone());
+        page.read(s).unwrap();
+        (page, id)
+    }
+
+    #[test]
+    fn the_icon_and_the_color_of_a_bot_are_chosen_on_its_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        let (mut page, id) = first_bot(&mut s);
+        choose(&mut page, &mut s, "アイコン");
+        choose(&mut page, &mut s, "検索");
+        typed_and_entered(&mut page, &mut s, "cat");
+        choose(&mut page, &mut s, "cat");
+        choose(&mut page, &mut s, "色");
+        choose(&mut page, &mut s, "teal");
+        let bot = s.ai_bot(&id).unwrap();
+        assert_eq!(bot.icon.as_deref(), Some("cat"));
+        assert_eq!(bot.color.as_deref(), Some("teal"));
+    }
+
+    #[test]
+    fn the_background_and_its_motion_are_chosen_on_the_page_of_a_bot() {
+        let mut s = Store::open_in_memory().unwrap();
+        let (mut page, id) = first_bot(&mut s);
+        choose(&mut page, &mut s, "背景");
+        choose(&mut page, &mut s, "グラデーション");
+        choose(&mut page, &mut s, "  きらきら");
+        let kept = s.ai_bot(&id).unwrap().background.unwrap();
+        assert!(kept.starts_with("fade"), "{kept}");
+        assert!(kept.contains("sparkle"), "{kept}");
+    }
+
+    #[test]
+    fn the_bubble_of_a_bot_takes_the_fill_chosen_on_its_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        let (mut page, id) = first_bot(&mut s);
+        choose(&mut page, &mut s, "台詞");
+        page.at = 1;
+        let fill = page.lines[1].name.clone();
+        press(&mut page, &mut s, KeyCode::Enter);
+        let kept = s.ai_bot(&id).unwrap().bubbles().key();
+        assert!(kept.is_some_and(|kept| kept.contains(&fill)));
+    }
+
+    fn http(s: &mut Store, app: bool) -> Manage {
+        let mut page = Manage::new(Page::Http);
+        page.app = app;
+        page.read(s).unwrap();
+        page
+    }
+
+    #[test]
+    fn the_server_is_started_and_stopped_through_the_app() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = http(&mut s, true);
+        for (name, command) in [("起動する", "start"), ("停止する", "stop")] {
+            page.at = page.lines.iter().position(|l| l.name == name).unwrap();
+            let Step::Serve(ask) = press(&mut page, &mut s, KeyCode::Enter) else {
+                panic!("{name}");
+            };
+            assert_eq!(ask["command"], command);
+            assert_eq!(ask["port"], mcp_config::DEFAULT_PORT);
+            page.server = Some(json!({"port":40001,"url":"http://127.0.0.1:40001/mcp"}));
+            page.read(&mut s).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_port_and_the_autostart_of_the_server_are_kept_while_the_app_is_closed() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = http(&mut s, false);
+        choose(&mut page, &mut s, "起動時に自動起動");
+        choose(&mut page, &mut s, "ポート番号");
+        choose(&mut page, &mut s, "ポート");
+        page.editor = Some(Editor::default());
+        typed_and_entered(&mut page, &mut s, "40001");
+        let kept = Config {
+            autostart: true,
+            mode: PortMode::Fixed,
+            port: 40001,
+        };
+        assert_eq!(mcp_config::config(&s).unwrap(), kept);
     }
 
     #[test]
