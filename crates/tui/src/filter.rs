@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent};
-use malakt_core::view::{AssigneeFilter, ListQuery, Priority, Sort, TimeFilter};
+use malakt_core::view::{AssigneeFilter, KeptFilters, ListQuery, Priority, Sort, TimeFilter};
 use malakt_core::{Person, Role, Scope, Status};
 use malakt_words::say;
 
@@ -108,7 +108,15 @@ impl App {
     pub(crate) fn task_list(&self, place: Place) -> TaskList {
         let mut list = TaskList::of(place);
         (list.query.sort, list.query.descending) = self.sorting;
+        self.filters.put(&mut list.query);
         list
+    }
+
+    pub(crate) fn save_filters(&mut self, query: &ListQuery) {
+        self.filters = KeptFilters::of(query);
+        let filters = self.filters.clone();
+        let done = self.write(|s| s.keep_filters(&filters));
+        self.note(done);
     }
 
     pub(crate) fn save_sort(&mut self, query: &ListQuery) {
@@ -157,6 +165,7 @@ impl App {
                     &filtering.labels,
                     back,
                 );
+                self.save_filters(&list.query);
                 list.cursor = Cursor::default();
                 let me = self.me();
                 let read = list.read(&self.store, me.as_deref());
@@ -184,6 +193,26 @@ mod tests {
         assert_eq!(query.priority, Some(Priority::Low));
         turn(&mut query, Field::Clear, &[], &[], false);
         assert_eq!(query.active_count(), 0);
+    }
+
+    #[test]
+    fn a_filter_chosen_in_a_list_is_there_after_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("q7.sqlite3");
+        let open = || {
+            let (out, _inbox) = std::sync::mpsc::channel();
+            let mut app = App::new(&db, Vec::new(), out).unwrap();
+            app.unlock = crate::app::Unlock::Open;
+            app.locked = false;
+            app.note(Ok(()));
+            app
+        };
+        let mut app = open();
+        for code in [KeyCode::Char('f'), KeyCode::Enter] {
+            app.key(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        let next = open().task_list(Place::All);
+        assert_eq!(next.query.status, Some(Status::ALL[0]));
     }
 
     #[test]

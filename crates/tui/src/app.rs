@@ -18,6 +18,7 @@ use malakt_core::artifact::Info;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
+use malakt_core::defaults::with_item;
 use malakt_core::folders::{self, Home};
 use malakt_core::mention;
 use malakt_core::notice::Notice;
@@ -149,6 +150,7 @@ pub enum Typing {
     Reply { task: String, root: String },
     Edit(String),
     Choose(Picking),
+    Instruction(String),
     Filter(Filtering),
 }
 
@@ -160,11 +162,18 @@ pub enum Of {
     Delete,
     Percent,
     Repeat,
+    RepeatEvery,
+    RepeatDays,
+    RepeatTime,
     Url,
     Parent,
 }
 
 const WORKDAYS: &str = "workdays";
+const EVERY: &str = "every";
+const DAYS: &str = "weekdays";
+const TIME: &str = "time";
+const INSTRUCTION: &str = "instruction";
 
 const KEEP: &str = "keep";
 const UNLINK: &str = "unlink";
@@ -259,8 +268,49 @@ impl Picking {
                         all.push((WORKDAYS.into(), name, on(Unit::Week, true)));
                     }
                 }
+                if let Some(rule) = &now {
+                    all.push((EVERY.into(), say!("間隔").into(), false));
+                    if rule.unit == Unit::Week {
+                        all.push((DAYS.into(), say!("曜日").into(), false));
+                    }
+                    all.push((TIME.into(), say!("時刻").into(), false));
+                    all.push((INSTRUCTION.into(), say!("AI への指示").into(), false));
+                }
                 all
             }
+            Of::RepeatEvery => store.repeat(&task.id)?.map_or_else(Vec::new, |r| {
+                let rule = r.rule;
+                let all = rule.unit.choices().iter().copied();
+                all.map(|every| {
+                    let name = repeat::every_label(rule.unit, every);
+                    (every.to_string(), name, rule.every == every)
+                })
+                .collect()
+            }),
+            Of::RepeatDays => store.repeat(&task.id)?.map_or_else(Vec::new, |r| {
+                let days = r.rule.weekdays;
+                let mut all: Vec<(String, String, bool)> = (0u8..)
+                    .zip(repeat::WEEKDAYS)
+                    .map(|(day, name)| {
+                        let name = say!("{name}曜", name = malakt_words::tell(name));
+                        (day.to_string(), name, days.contains(&day))
+                    })
+                    .collect();
+                let workdays = days == repeat::WORKDAYS;
+                all.push((WORKDAYS.into(), say!("平日").into(), workdays));
+                all
+            }),
+            Of::RepeatTime => store.repeat(&task.id)?.map_or_else(Vec::new, |r| {
+                let now = r.rule.time.unwrap_or_else(|| "00:00".into());
+                repeat::HOURS
+                    .into_iter()
+                    .map(|hour| {
+                        let time = format!("{hour:02}:00");
+                        let on = now == time;
+                        (time, format!("{hour}:00"), on)
+                    })
+                    .collect()
+            }),
             Of::Parent => {
                 let tasks =
                     store.listed_tasks(workspace.map_or(Scope::Unfiled, Scope::Workspace))?;
@@ -377,7 +427,30 @@ impl Picking {
                     WORKDAYS => Some(Rule::workdays(&from)),
                     unit => Unit::parse(unit).map(|unit| Rule::of(unit, &from)),
                 };
+                let time = store.repeat(&id).ok()?.and_then(|r| r.rule.time);
+                let rule = rule.map(|rule| Rule { time, ..rule });
                 Act::Repeat { id, rule }
+            }
+            Of::RepeatEvery | Of::RepeatDays | Of::RepeatTime => {
+                let mut rule = store.repeat(&id).ok()??.rule;
+                match self.of {
+                    Of::RepeatEvery => rule.every = choice.value.parse().ok()?,
+                    Of::RepeatTime => {
+                        rule.time = Some(choice.value).filter(|t| t != "00:00");
+                    }
+                    _ if choice.value == WORKDAYS => rule.weekdays = repeat::WORKDAYS.to_vec(),
+                    _ => {
+                        let day = choice.value.parse().ok()?;
+                        if rule.weekdays == [day] {
+                            return None;
+                        }
+                        rule.weekdays = with_item(&rule.weekdays, &day, !choice.on);
+                    }
+                }
+                Act::Repeat {
+                    id,
+                    rule: Some(rule),
+                }
             }
             Of::Parent => Act::Parent {
                 id,
@@ -462,6 +535,7 @@ impl Entry {
 pub struct Related {
     pub parent: Option<String>,
     pub repeat: Option<String>,
+    pub instruction: Option<String>,
     pub subtasks: Vec<(Status, String)>,
     pub attached: Vec<String>,
 }
@@ -623,6 +697,7 @@ pub struct App {
     pub folded: HashSet<String>,
     pub naming: Option<Naming>,
     pub(crate) sorting: (view::Sort, bool),
+    pub(crate) filters: view::KeptFilters,
     sorted: bool,
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
@@ -709,6 +784,7 @@ impl App {
             folded: HashSet::new(),
             naming: None,
             sorting: Default::default(),
+            filters: Default::default(),
             sorted: false,
             notice: None,
             spots: Vec::new(),
@@ -772,10 +848,12 @@ impl App {
         let sort = self.store.setting(filter::SORT)?;
         let descending = self.store.setting(filter::DESCENDING)?;
         self.sorting = filter::sorting(sort.as_deref(), descending.as_deref());
+        self.filters = self.store.kept_filters()?;
         if !std::mem::replace(&mut self.sorted, true) {
             for pane in self.panes.values_mut() {
                 if let Pane::Tasks(list) = pane {
                     (list.query.sort, list.query.descending) = self.sorting;
+                    self.filters.put(&mut list.query);
                 }
             }
         }
@@ -792,7 +870,14 @@ impl App {
         let me = self.me();
         for pane in self.panes.values_mut() {
             match pane {
-                Pane::Tasks(list) => list.read(&self.store, me.as_deref())?,
+                Pane::Tasks(list) => {
+                    if let view::AssigneeFilter::Person(id) = &list.query.assignee {
+                        if !self.people.iter().any(|p| p.id == *id) {
+                            list.query.assignee = view::AssigneeFilter::All;
+                        }
+                    }
+                    list.read(&self.store, me.as_deref())?
+                }
                 Pane::Home(home) => home.read(&self.store, me.as_deref())?,
                 _ => {}
             }
@@ -2532,8 +2617,19 @@ impl App {
                     _ => None,
                 };
                 let (task, of, at) = (picking.task.clone(), picking.of, picking.at);
+                if of == Of::Repeat {
+                    if let Some(choice) = picking.shown(&query).get(at) {
+                        let value = choice.value.clone();
+                        if self.open_repeat_part(list, &task, &value) {
+                            return;
+                        }
+                    }
+                }
+                let Typing::Choose(picking) = &list.typing else {
+                    return;
+                };
                 let act = picking.act(&self.store, &query, here.as_deref());
-                let once = !matches!(of, Of::Assignee | Of::Label | Of::Url);
+                let once = !matches!(of, Of::Assignee | Of::Label | Of::Url | Of::RepeatDays);
                 let Some(act) = act else {
                     if once {
                         list.typing = Typing::None;
@@ -2573,6 +2669,33 @@ impl App {
         }
     }
 
+    fn open_repeat_part(&mut self, list: &mut TaskList, task: &str, value: &str) -> bool {
+        let of = match value {
+            EVERY => Of::RepeatEvery,
+            DAYS => Of::RepeatDays,
+            TIME => Of::RepeatTime,
+            INSTRUCTION => {
+                match self.store.repeat(task) {
+                    Ok(now) => {
+                        list.editor = Editor::with(&now.map(|r| r.ai).unwrap_or_default());
+                        list.typing = Typing::Instruction(task.to_owned());
+                    }
+                    Err(error) => self.note(Err(error)),
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        match Picking::read(&self.store, task, of, None) {
+            Ok(picking) => {
+                list.editor.take();
+                list.typing = Typing::Choose(picking);
+            }
+            Err(error) => self.note(Err(error)),
+        }
+        true
+    }
+
     fn undo(&mut self) {
         let undone = lock::write_while_unlocked(&mut self.store, |s| s.undo());
         self.note(undone.map(|_| ()));
@@ -2595,7 +2718,11 @@ impl App {
         let typing = std::mem::replace(&mut list.typing, Typing::None);
         let clears = matches!(
             typing,
-            Typing::Due(_) | Typing::Start(_) | Typing::Description(_) | Typing::Estimate(_)
+            Typing::Due(_)
+                | Typing::Start(_)
+                | Typing::Description(_)
+                | Typing::Estimate(_)
+                | Typing::Instruction(_)
         );
         let edits = matches!(
             typing,
@@ -2605,6 +2732,7 @@ impl App {
                 | Typing::Description(_)
                 | Typing::Estimate(_)
                 | Typing::Edit(_)
+                | Typing::Instruction(_)
         );
         if typing == Typing::Search
             || (text.trim().is_empty() && !clears)
@@ -2646,6 +2774,13 @@ impl App {
             }
             Typing::Description(id) => {
                 let act = Act::Description {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Instruction(id) => {
+                let act = Act::RepeatAi {
                     id: id.clone(),
                     text: text.clone(),
                 };
@@ -3889,9 +4024,13 @@ impl TaskList {
                     let parent = task.parent_id.as_deref();
                     let subtasks = store.subtasks(&task.id)?.into_iter();
                     let attached = store.attachments(&task.id)?.into_iter();
-                    let repeat = store.repeat(&task.id)?.map(|r| r.rule.label());
+                    let repeat = store.repeat(&task.id)?;
+                    let instruction = repeat.as_ref().map(|r| r.ai.clone());
+                    let instruction = instruction.filter(|text| !text.is_empty());
+                    let repeat = repeat.map(|r| r.rule.label());
                     self.related = Related {
                         repeat,
+                        instruction,
                         parent: parent.and_then(|id| store.task(id).ok()).map(|t| t.title),
                         subtasks: subtasks.map(|t| (t.status, t.title)).collect(),
                         attached: attached.map(|file| file.name).collect(),
@@ -4597,6 +4736,41 @@ mod tests {
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.store.task(&id).unwrap().parent_id, Some(other));
+    }
+
+    #[test]
+    fn the_interval_days_time_and_instruction_of_a_repeat_are_changed() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let pick = |app: &mut App, name: &str| {
+            press(app, KeyCode::Char('y'));
+            typed(app, name);
+            press(app, KeyCode::Enter);
+        };
+        let rule = |app: &App| app.store.repeat(&id).unwrap().unwrap().rule;
+        pick(&mut app, say!("毎週"));
+        pick(&mut app, say!("間隔"));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(rule(&app).every, 2);
+        pick(&mut app, say!("時刻"));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(rule(&app).time.as_deref(), Some("06:00"));
+        pick(&mut app, say!("曜日"));
+        typed(&mut app, say!("平日"));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(rule(&app).weekdays, repeat::WORKDAYS);
+        pick(&mut app, say!("AI への指示"));
+        typed(&mut app, "名前はまだ無い。");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.store.repeat(&id).unwrap().unwrap().ai,
+            "名前はまだ無い。"
+        );
+        pick(&mut app, say!("毎日"));
+        assert_eq!(rule(&app).time.as_deref(), Some("06:00"));
     }
 
     #[test]
