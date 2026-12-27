@@ -885,6 +885,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                         RemoveX(task.text("drop"), "drop:${task.text("url")}") { talk.drop(task) }
                     }
                 }
+                Calls(field, talk.form?.rows("calls").orEmpty(), put)
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.Bottom) {
                     Box(Modifier.keep { plus = it }) {
                         Orb("plus", tr("ファイルを添付"), Color.Transparent, null) {

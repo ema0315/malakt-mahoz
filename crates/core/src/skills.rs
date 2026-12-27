@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::folders::is_folder;
+use crate::mention::handle;
 use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
@@ -657,10 +658,48 @@ impl Store {
         }
         Ok(out)
     }
+
+    pub fn callable_skills(&self, workspaces: &[&str]) -> Result<Vec<AiSkill>> {
+        let mut found = self.ai_skills(None)?;
+        found.extend(self.folder_skills()?.into_iter().map(|one| one.skill));
+        for workspace in workspaces {
+            found.extend(
+                self.ai_skills_in(workspace)?
+                    .into_iter()
+                    .map(|(_, one)| one),
+            );
+        }
+        let mut names = std::collections::HashSet::new();
+        found.retain(|one| {
+            one.enabled && !one.body.is_empty() && names.insert(handle(one.shown_name()))
+        });
+        Ok(found)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_skills_to_call_are_the_ones_in_use_here() {
+        let mut store = crate::Store::open_in_memory().unwrap();
+        for given in store.ai_skills(None).unwrap() {
+            store.delete_ai_skill(&given.id).unwrap();
+        }
+        let space = store.create_workspace(None, "k3vn8rtc").unwrap();
+        for (workspace, name) in [(None, "q7xk2mvp"), (Some(space.id.as_str()), "h3nd8wzr")] {
+            store
+                .create_ai_skill(workspace, name, "吾輩は猫である。")
+                .unwrap();
+        }
+        store.create_ai_skill(None, "mv83bz", "").unwrap();
+        let named = |ids: &[&str]| -> Vec<String> {
+            let found = store.callable_skills(ids).unwrap();
+            found.into_iter().map(|one| one.name).collect()
+        };
+        assert_eq!(named(&[]), ["q7xk2mvp"]);
+        assert_eq!(named(&[&space.id]), ["q7xk2mvp", "h3nd8wzr"]);
+    }
+
     #[test]
     fn a_skill_that_comes_with_the_app_is_named_in_the_shown_language_until_it_is_renamed() {
         use malakt_words::{within, Lang};
