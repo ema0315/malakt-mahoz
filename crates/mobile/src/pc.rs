@@ -29,8 +29,9 @@ const STEP: Duration = Duration::from_millis(150);
 const RETURN: Duration = Duration::from_secs(600);
 const STOPPED: &str = mark!("止めました");
 const UNSTOPPED: &str = mark!("PC につながらないので、次につながったときに止めます");
-const ALLOWED: [&str; 11] = [
+const ALLOWED: [&str; 12] = [
     "open", "view", "leave", "fit", "type", "paste", "press", "click", "scroll", "restart", "end",
+    "strip",
 ];
 
 #[derive(Debug, Deserialize)]
