@@ -185,12 +185,39 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     if !r.watches() {
         fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     }
-    fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
-    fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
+    let watches = crate::plugins::watches(ctx.s)?;
+    let title = watches
+        .iter()
+        .find(|(key, _)| *key == r.watch)
+        .map(|(_, title)| title.clone());
+    if !watches.is_empty() || !r.watch.is_empty() {
+        let shown = title.clone().unwrap_or_else(|| match r.watch.is_empty() {
+            true => say!("なし").into(),
+            false => r.watch.clone(),
+        });
+        let none = item(say!("なし"))
+            .checked(r.watch.is_empty())
+            .act(put.act("watch", ""));
+        let choices = watches.iter().map(|(key, title)| {
+            item(title.clone())
+                .checked(*key == r.watch)
+                .act(put.act("watch", key.clone()))
+        });
+        let items = std::iter::once(none).chain(choices).collect();
+        fields.push(menu("watch", say!("プラグイン"), "puzzle", shown, items));
+    }
+    if r.watch.is_empty() {
+        fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
+        fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
+    }
+    let trigger = match title {
+        Some(watch) => say!("{watch} の変化", watch),
+        None => r.trigger_label(),
+    };
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),
-        "note":say!("{name}・{rule}", name, rule = r.trigger_label()),
+        "note":say!("{name}・{rule}", name, rule = trigger),
         "bot":r.bot_id,"run":!r.prompt.trim().is_empty(),
         "state":state(&put, r.enabled),"fields":fields
     }))

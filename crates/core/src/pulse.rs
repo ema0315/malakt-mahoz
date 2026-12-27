@@ -57,7 +57,12 @@ impl Routine {
     }
 
     pub fn message(&self, commands: bool) -> String {
-        let start = if self.watches() {
+        let start = if !self.watch.is_empty() {
+            format!(
+                "ルーティン「{}」の実行です（プラグインの定期実行で変化があったのでアプリが始めました）。",
+                self.name
+            )
+        } else if self.watches() {
             format!(
                 "ルーティン「{}」の実行です（{} の {} を見ているアプリが始めました）。",
                 self.name, self.repo, self.branch
@@ -85,6 +90,9 @@ impl Routine {
             None => "ワークスペースは決めていません".to_owned(),
         };
         let head = match store.routine_heads(self)? {
+            Some((before, head)) if !before.is_empty() && !self.watch.is_empty() => {
+                format!("\nプラグインが確認した状態が変わりました。今回: {head}\n前回: {before}")
+            }
             Some((before, head)) if !before.is_empty() => format!(
                 "\n{} の {} に新しいコミットがあります。最新は {head}、前回は {before} です。",
                 self.repo, self.branch

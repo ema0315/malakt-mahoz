@@ -297,3 +297,6 @@ URL ではありません: {urls}	不是 URL：{urls}
 ブランチの名前が正しくありません: {branch}	分支名稱無效：{branch}
 リポジトリは owner/name か GitHub の URL で指定してください: {repo}	請用 owner/name 或 GitHub URL 指定儲存庫：{repo}
 最新のコミットを読み取れませんでした	無法讀取最新提交
+定期実行はプラグインの ID/定期実行の ID で指定してください: {watch}	請以外掛 ID/定期執行 ID 指定定期執行：{watch}
+{watch} の変化	{watch} 的變化
+{watch} を確認できませんでした	無法檢查 {watch}

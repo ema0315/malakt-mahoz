@@ -891,6 +891,9 @@ op create_routine(
   @doc("見るブランチ。省くと main")
   branch?: string,
 
+  @doc("プラグインの定期実行。list_plugins の watches の id。入れると、時刻でなく内容が変わったときに実行する。空文字で時刻に戻す")
+  watch?: string,
+
   @doc("false で止めておく。標準は true")
   enabled?: boolean,
 ): void;
@@ -905,6 +908,7 @@ op update_routine(
   instruction?: string,
   repository?: string,
   branch?: string,
+  watch?: string,
   enabled?: boolean,
 ): void;
 

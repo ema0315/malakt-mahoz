@@ -730,6 +730,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         before TEXT NOT NULL DEFAULT ''
     ) STRICT;
     "#,
+    "ALTER TABLE bot_routines ADD COLUMN watch TEXT NOT NULL DEFAULT '';",
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

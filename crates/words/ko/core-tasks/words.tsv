@@ -297,3 +297,6 @@ URL ではありません: {urls}	URL이 아닙니다: {urls}
 ブランチの名前が正しくありません: {branch}	브랜치 이름이 올바르지 않습니다: {branch}
 リポジトリは owner/name か GitHub の URL で指定してください: {repo}	저장소는 owner/name 또는 GitHub URL로 지정하세요: {repo}
 最新のコミットを読み取れませんでした	최신 커밋을 읽지 못했습니다
+定期実行はプラグインの ID/定期実行の ID で指定してください: {watch}	정기 실행은 플러그인 ID/정기 실행 ID로 지정하세요: {watch}
+{watch} の変化	{watch}의 변화
+{watch} を確認できませんでした	{watch}을(를) 확인하지 못했습니다

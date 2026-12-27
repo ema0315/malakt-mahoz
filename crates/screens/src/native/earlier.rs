@@ -323,6 +323,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 prompt: get("prompt"),
                 repo: get("repo"),
                 branch: get("branch"),
+                watch: get("watch"),
                 rule,
                 enabled,
             };
