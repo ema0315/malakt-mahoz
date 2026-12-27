@@ -23,6 +23,7 @@ use malakt_core::mention;
 use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
+use malakt_core::repeat::{self, Rule, Unit};
 use malakt_core::{
     door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
 };
@@ -124,6 +125,7 @@ pub enum Typing {
     Due(String),
     Start(String),
     Description(String),
+    Estimate(String),
     Subtask(String),
     Reply { task: String, root: String },
     Edit(String),
@@ -137,7 +139,13 @@ pub enum Of {
     Label,
     Place,
     Delete,
+    Percent,
+    Repeat,
+    Url,
+    Parent,
 }
+
+const WORKDAYS: &str = "workdays";
 
 const KEEP: &str = "keep";
 const UNLINK: &str = "unlink";
@@ -205,6 +213,58 @@ impl Picking {
                 all.insert(0, (String::new(), unfiled, task.workspace_id.is_none()));
                 all
             }
+            Of::Percent => [0u8, 25, 50, 75, 100]
+                .into_iter()
+                .map(|v| (v.to_string(), format!("{v}%"), task.percent == v))
+                .collect(),
+            Of::Url => task
+                .urls
+                .iter()
+                .map(|url| (url.clone(), url.clone(), true))
+                .collect(),
+            Of::Repeat => {
+                let now = store.repeat(&task.id)?.map(|r| r.rule);
+                let on = |unit: Unit, workdays: bool| {
+                    now.as_ref().is_some_and(|r| {
+                        r.unit == unit
+                            && r.every == 1
+                            && (r.weekdays == repeat::WORKDAYS) == workdays
+                    })
+                };
+                let mut all = vec![(String::new(), say!("なし").to_owned(), now.is_none())];
+                for unit in Unit::ALL {
+                    let name = repeat::every_label(unit, 1);
+                    all.push((unit.as_str().to_owned(), name, on(unit, false)));
+                    if unit == Unit::Day {
+                        let name = say!("平日").to_owned();
+                        all.push((WORKDAYS.into(), name, on(Unit::Week, true)));
+                    }
+                }
+                all
+            }
+            Of::Parent => {
+                let tasks =
+                    store.listed_tasks(workspace.map_or(Scope::Unfiled, Scope::Workspace))?;
+                let mut inside = HashSet::from([task.id.clone()]);
+                loop {
+                    let before = inside.len();
+                    for t in tasks.iter() {
+                        if t.parent_id.as_ref().is_some_and(|p| inside.contains(p)) {
+                            inside.insert(t.id.clone());
+                        }
+                    }
+                    if inside.len() == before {
+                        break;
+                    }
+                }
+                let none = say!("なし").to_owned();
+                let mut all = vec![(String::new(), none, task.parent_id.is_none())];
+                all.extend(tasks.iter().filter(|t| !inside.contains(&t.id)).map(|t| {
+                    let on = task.parent_id.as_deref() == Some(t.id.as_str());
+                    (t.id.clone(), t.title.clone(), on)
+                }));
+                all
+            }
             Of::Delete => {
                 asked = say!("{n} 件のタスクを削除します。元に戻せません。", n = 1);
                 let mut all = vec![(KEEP.into(), say!("キャンセル").into(), false)];
@@ -247,7 +307,7 @@ impl Picking {
             })
             .collect();
         let known = self.options.iter().any(|(_, name, _)| name == query);
-        if self.of == Of::Label && !query.is_empty() && !known {
+        if matches!(self.of, Of::Label | Of::Url) && !query.is_empty() && !known {
             shown.push(Choice {
                 value: query.to_owned(),
                 name: query.to_owned(),
@@ -258,7 +318,7 @@ impl Picking {
         shown
     }
 
-    fn act(&self, query: &str, here: Option<&str>) -> Option<Act> {
+    fn act(&self, store: &Store, query: &str, here: Option<&str>) -> Option<Act> {
         let choice = self.shown(query).into_iter().nth(self.at)?;
         let id = self.task.clone();
         Some(match self.of {
@@ -277,6 +337,32 @@ impl Picking {
             Of::Place => Act::Move {
                 ids: vec![id],
                 workspace: Some(choice.value).filter(|w| !w.is_empty()),
+            },
+            Of::Percent => Act::Percent {
+                id,
+                value: choice.value.parse().ok()?,
+            },
+            Of::Url if choice.on => Act::RemoveUrl {
+                id,
+                text: choice.value,
+            },
+            Of::Url => Act::AddUrl {
+                id,
+                text: choice.value,
+            },
+            Of::Repeat if choice.on => return None,
+            Of::Repeat => {
+                let task = store.task(&id).ok()?;
+                let from = repeat::anchor(&task, &view::now());
+                let rule = match choice.value.as_str() {
+                    WORKDAYS => Some(Rule::workdays(&from)),
+                    unit => Unit::parse(unit).map(|unit| Rule::of(unit, &from)),
+                };
+                Act::Repeat { id, rule }
+            }
+            Of::Parent => Act::Parent {
+                id,
+                parent: Some(choice.value).filter(|p| !p.is_empty()),
             },
             Of::Delete => match choice.value.as_str() {
                 DELETE => Act::DeleteTasks { ids: vec![id] },
@@ -356,6 +442,7 @@ impl Entry {
 #[derive(Default)]
 pub struct Related {
     pub parent: Option<String>,
+    pub repeat: Option<String>,
     pub subtasks: Vec<(Status, String)>,
     pub attached: Vec<String>,
 }
@@ -2130,7 +2217,16 @@ impl App {
                     list.typing = Typing::Subtask(task.id.clone());
                 }
             }
-            code @ (KeyCode::Char('w' | 'l' | 'm') | KeyCode::Delete | KeyCode::Backspace) => {
+            KeyCode::Char('h') => {
+                if let Some(task) = list.target() {
+                    let now = task.estimate.map(|e| e.label()).unwrap_or_default();
+                    list.editor = Editor::with(&now);
+                    list.typing = Typing::Estimate(task.id.clone());
+                }
+            }
+            code @ (KeyCode::Char('w' | 'l' | 'm' | 'g' | 'y' | 'U' | 'M')
+            | KeyCode::Delete
+            | KeyCode::Backspace) => {
                 let Some(task) = list.target() else {
                     return;
                 };
@@ -2138,6 +2234,10 @@ impl App {
                     KeyCode::Char('w') => Of::Assignee,
                     KeyCode::Char('l') => Of::Label,
                     KeyCode::Char('m') => Of::Place,
+                    KeyCode::Char('g') => Of::Percent,
+                    KeyCode::Char('y') => Of::Repeat,
+                    KeyCode::Char('U') => Of::Url,
+                    KeyCode::Char('M') => Of::Parent,
                     _ => Of::Delete,
                 };
                 let here = match &list.place {
@@ -2228,8 +2328,8 @@ impl App {
                     _ => None,
                 };
                 let (task, of, at) = (picking.task.clone(), picking.of, picking.at);
-                let act = picking.act(&query, here.as_deref());
-                let once = matches!(of, Of::Place | Of::Delete);
+                let act = picking.act(&self.store, &query, here.as_deref());
+                let once = !matches!(of, Of::Assignee | Of::Label | Of::Url);
                 let Some(act) = act else {
                     if once {
                         list.typing = Typing::None;
@@ -2290,7 +2390,7 @@ impl App {
         let typing = std::mem::replace(&mut list.typing, Typing::None);
         let clears = matches!(
             typing,
-            Typing::Due(_) | Typing::Start(_) | Typing::Description(_)
+            Typing::Due(_) | Typing::Start(_) | Typing::Description(_) | Typing::Estimate(_)
         );
         if typing == Typing::Search || (text.trim().is_empty() && !clears) {
             return;
@@ -2317,6 +2417,13 @@ impl App {
                     id: id.clone(),
                     field: act::When::Start,
                     value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Estimate(id) => {
+                let act = Act::Estimate {
+                    id: id.clone(),
+                    text: text.clone(),
                 };
                 self.change_task(act).map(|_| ())
             }
@@ -3426,7 +3533,9 @@ impl TaskList {
                     let parent = task.parent_id.as_deref();
                     let subtasks = store.subtasks(&task.id)?.into_iter();
                     let attached = store.attachments(&task.id)?.into_iter();
+                    let repeat = store.repeat(&task.id)?.map(|r| r.rule.label());
                     self.related = Related {
+                        repeat,
                         parent: parent.and_then(|id| store.task(id).ok()).map(|t| t.title),
                         subtasks: subtasks.map(|t| (t.status, t.title)).collect(),
                         attached: attached.map(|file| file.name).collect(),
@@ -3963,6 +4072,40 @@ mod tests {
         assert!(app.store.task(&id).is_ok());
         press(&mut app, KeyCode::Char('u'));
         assert_eq!(app.store.comments(&id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_estimate_progress_repeat_url_and_parent_are_changed_from_the_keys() {
+        let (_dir, mut app) = open_with_tasks(2);
+        let id = row_id(&app, 0);
+        let other = row_id(&app, 1);
+        press(&mut app, KeyCode::Char('h'));
+        typed(&mut app, "2h");
+        press(&mut app, KeyCode::Enter);
+        let estimate = app.store.task(&id).unwrap().estimate;
+        assert!(estimate.is_some());
+        press(&mut app, KeyCode::Char('h'));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().estimate, estimate);
+        for key in ['g', 'y'] {
+            press(&mut app, KeyCode::Char(key));
+            press(&mut app, KeyCode::Down);
+            press(&mut app, KeyCode::Enter);
+        }
+        assert_eq!(app.store.task(&id).unwrap().percent, 25);
+        assert!(app.store.repeat(&id).unwrap().is_some());
+        press(&mut app, KeyCode::Char('U'));
+        typed(&mut app, "https://q7xk2mvp.example");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(
+            app.store.task(&id).unwrap().urls,
+            ["https://q7xk2mvp.example"]
+        );
+        press(&mut app, KeyCode::Char('M'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().parent_id, Some(other));
     }
 
     #[test]
