@@ -4976,7 +4976,7 @@ impl Session {
         for v in items {
             let (ix, marks) = (self.items.len(), chats::Marks::of(v));
             let item = item_from(v);
-            if let Some(at) = marks.at.filter(|_| !matches!(item, Item::Assistant(_))) {
+            if let Some(at) = marks.at {
                 self.item_times.insert(ix, at);
             }
             if let Some((start, end)) = marks.span {

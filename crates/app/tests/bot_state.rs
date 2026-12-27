@@ -12922,6 +12922,49 @@ every_place!(
     a_refused_text_stays_in_its_row_here
 );
 
+fn said_over(cx: &mut TestAppContext, here: &Here, ix: usize) -> Vec<String> {
+    use gpui_kit::test::TestEventExt;
+    let row = ["ai-user", "ai-assistant"][ix];
+    let at = bounds_here(cx, here, (row, ix)).center();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        window.pointer_move(at, None, cx);
+    });
+    pump(cx, &mut here.cx(cx));
+    let mut said = Vec::new();
+    ui(&mut here.cx(cx), here.window, |window, _| {
+        let found = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(("ai-said", ix)),
+            None => window.find(("ai-said", ix)),
+        };
+        said = found.label().map(str::to_owned).into_iter().collect();
+    });
+    said
+}
+
+fn a_message_shows_its_time_over_it_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_core::view::ChatTime;
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    for ix in [0, 1] {
+        assert_eq!(said_over(cx, &here, ix), ["たった今"], "{spot:?} {ix}");
+    }
+    cx.update(|cx| {
+        malakt_mahoz::theme::set_chat_time(ChatTime::Absolute, cx).unwrap();
+    });
+    pump(cx, &mut here.cx(cx));
+    for ix in [0, 1] {
+        let shown = said_over(cx, &here, ix);
+        assert!(shown[0].starts_with("今日 "), "{spot:?} {ix} {shown:?}");
+    }
+}
+every_place!(
+    every_place_shows_the_time_of_a_message,
+    a_message_shows_its_time_over_it_here
+);
+
 fn edits_a_message_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {
     let on = &mut here.cx(cx);
     world.say_back("書生");

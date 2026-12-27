@@ -7,7 +7,7 @@ use malakt_ai::view_args::{
     PRIORITIES, SORTS, TIME_FILTERS,
 };
 use malakt_ai::wire::ToolDef;
-use malakt_core::view::{AssigneeFilter, DueFormat, Tab};
+use malakt_core::view::{AssigneeFilter, ChatTime, DueFormat, Tab};
 use malakt_core::{archive, Status};
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
@@ -61,6 +61,10 @@ const FEELS: [(&str, Feel); 4] = [
 
 const DUE_FORMATS: [(&str, DueFormat); 2] =
     [("date", DueFormat::Date), ("relative", DueFormat::Relative)];
+const CHAT_TIMES: [(&str, ChatTime); 2] = [
+    ("relative", ChatTime::Relative),
+    ("absolute", ChatTime::Absolute),
+];
 
 const SCENES: [(&str, Scene); 4] = [
     ("none", Scene::None),
@@ -1292,6 +1296,7 @@ impl MainView {
             "text_size": theme::text_zoom(cx).percent(),
             "feel": key_of(&FEELS, theme::feel(cx)),
             "due_format": key_of(&DUE_FORMATS, theme::due_format(cx)),
+            "chat_time": key_of(&CHAT_TIMES, theme::chat_time(cx)),
             "fonts": crate::fonts::ui_list(cx),
             "mono_fonts": crate::fonts::mono_list(cx),
             "accent": color(Slot::Accent),
@@ -1307,6 +1312,7 @@ impl MainView {
             "densities": names(&DENSITIES),
             "feels": names(&FEELS),
             "due_formats": names(&DUE_FORMATS),
+            "chat_times": names(&CHAT_TIMES),
             "show_app_name": !app.hidden,
             "app_name": app.name,
             "app_icon": app.icon,
@@ -1408,6 +1414,9 @@ impl MainView {
             .transpose()?;
         let due_format = str_arg(args, "due_format")
             .map(|f| parse_in(&DUE_FORMATS, f, "due_format"))
+            .transpose()?;
+        let chat_time = str_arg(args, "chat_time")
+            .map(|f| parse_in(&CHAT_TIMES, f, "chat_time"))
             .transpose()?;
         let installed = theme::fonts(cx);
         let find = |name: &str| -> Result<String, String> {
@@ -1511,6 +1520,9 @@ impl MainView {
         }
         if let Some(format) = due_format {
             theme::set_due_format(format, cx).map_err(core)?;
+        }
+        if let Some(kind) = chat_time {
+            theme::set_chat_time(kind, cx).map_err(core)?;
         }
         if let Some(fonts) = fonts {
             theme::set_fonts(&fonts.unwrap_or_default(), cx).map_err(core)?;

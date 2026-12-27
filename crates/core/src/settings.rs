@@ -12,6 +12,7 @@ pub const DENSITY: &str = "density";
 pub const FEEL: &str = "feel";
 pub const TEXT_ZOOM: &str = "text.zoom";
 pub const DUE_FORMAT: &str = "due.format";
+pub const CHAT_TIME: &str = "chat.time";
 pub const MONO_FONTS: &str = "font.mono";
 pub const APP_NAME: &str = "app.name";
 pub const APP_ICON: &str = "app.icon";

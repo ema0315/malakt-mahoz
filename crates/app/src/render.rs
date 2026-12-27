@@ -504,6 +504,7 @@ pub(crate) enum SettingKey {
     TextZoom,
     Density,
     DueFormat,
+    ChatTime,
     Language,
     Feel,
     Cards,
@@ -9117,6 +9118,13 @@ impl MainView {
             ),
             Setting::new(
                 Section::Display,
+                SettingKey::ChatTime,
+                say!("発言の時間"),
+                Some(say!("会話の発言に乗せたとき")),
+                list(&[mark!("発言"), mark!("時間"), mark!("相対"), mark!("絶対")]),
+            ),
+            Setting::new(
+                Section::Display,
                 SettingKey::Cards,
                 say!("カードで表示"),
                 Some(say!("タスクの一覧")),
@@ -10045,6 +10053,29 @@ impl MainView {
                         .child(reset("due-format-reset", false).placeholder())
                         .into_any_element()
                 }
+                SettingKey::ChatTime => row()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_1()
+                    .children(
+                        view::ChatTime::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, kind)| {
+                                chip(
+                                    ("chat-time", ix),
+                                    kind.label(),
+                                    crate::theme::chat_time(cx) == kind,
+                                    cx,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.set_chat_time(kind, cx)
+                                }))
+                                .test_support()
+                            }),
+                    )
+                    .child(reset("chat-time-reset", false).placeholder())
+                    .into_any_element(),
                 SettingKey::Feel => {
                     row()
                         .flex_wrap()
