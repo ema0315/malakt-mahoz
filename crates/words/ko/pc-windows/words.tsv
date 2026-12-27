@@ -9,7 +9,6 @@ Cursor に登録できませんでした: {reason}	Cursor에 등록하지 못했
 Cursor に登録済みです。	Cursor에 이미 등록되어 있습니다.
 Cursor のフォルダー（~/.cursor）が見つかりません。	Cursor 폴더(~/.cursor)를 찾을 수 없습니다.
 PR の時刻を読み直す	PR 시각 다시 읽기
-Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧	Tab 또는 방향키로 선택, Enter로 열기. Ctrl+B ?로 조작 목록
 URL の欄	URL 입력란
 malakt-mahoz コマンド: {reason}	malakt-mahoz 명령: {reason}
 {bot}（ターミナル）	{bot}(터미널)
