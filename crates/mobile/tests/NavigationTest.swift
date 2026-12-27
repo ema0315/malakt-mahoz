@@ -675,7 +675,7 @@ private let turnLimit = 120
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("PC that returns", pcCut),
-            ("Ctrl on a PC", pcCtrl), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
+            ("Ctrl on a PC", pcCtrl), ("held keys on a PC", pcHeldKeys), ("restarted PC terminal", pcRestarted), ("PC terminal in two tabs", pcTwin), ("ended PC terminal", pcEnded), ("PC terminal in the background", pcBackground),
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
@@ -4387,6 +4387,27 @@ private let turnLimit = 120
         await tap("key:ctrl")
         pane.type("c")
         await wait("letter after Ctrl is let go") { rows(pane).last == "$ c" && !pane.ctrl }
+    }
+
+    private func pcHeldKeys() async throws {
+        let pane = try await farPane()
+        let sent = { (key: String) in pane.sheet.text().components(separatedBy: "[\(key)]").count - 1 }
+        await seek("key:left")
+        guard let left = button("key:left"), let tab = button("key:tab") else { throw Failure("keys of the PC") }
+        left.touchesBegan([], with: nil)
+        left.touchesCancelled([], with: nil)
+        await wait("arrow sent as the finger lands") { sent("left") == 1 }
+        tab.touchesBegan([], with: nil)
+        await wait("Tab sent as the finger lands") { sent("tab") == 1 }
+        await pause(0.6)
+        tab.touchesEnded([], with: nil)
+        left.touchesBegan([], with: nil)
+        await wait("arrow repeated while held") { sent("left") > 3 }
+        left.touchesEnded([], with: nil)
+        await pause(0.4)
+        let all = sent("left")
+        await pause(0.2)
+        check(sent("left") == all && sent("tab") == 1, "keys that stop with the finger")
     }
 
     private func pcRestarted() async throws {

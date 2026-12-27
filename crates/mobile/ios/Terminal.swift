@@ -332,6 +332,28 @@ struct TerminalPage: View {
     var body: some View { Consoles(m: m, window: window, terminal: window.terminal) }
 }
 
+private final class Along: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+private struct PaneTap: UIGestureRecognizerRepresentable {
+    let run: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Along { Along() }
+
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
+        let tap = UITapGestureRecognizer()
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = context.coordinator
+        return tap
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UITapGestureRecognizer, context: Context) {
+        if recognizer.state == .ended { run() }
+    }
+}
+
 private struct Consoles: View {
     @ObservedObject var m: Mobile
     let window: Window
@@ -349,7 +371,7 @@ private struct Consoles: View {
                     .id(terminal.panes[index].id)
                     .pane(tint: paperColor, line: terminal.split && index == terminal.index ? C.primary : nil, inset: false)
                     .environment(\.colorScheme, .dark)
-                    .simultaneousGesture(TapGesture().onEnded { terminal.index = index })
+                    .gesture(PaneTap { if terminal.index != index { terminal.index = index } })
             }
         }
         .padding(.horizontal, 6).padding(.bottom, 6)
