@@ -4,6 +4,8 @@ use rusqlite::{params, OptionalExtension, Row};
 
 const COLUMNS: &str = "id, name, public_key, created_at, used_at, can_edit";
 
+pub const OUTSIDE: &str = "phones.outside";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Phone {
     pub id: String,

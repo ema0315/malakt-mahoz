@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::*;
-use malakt_core::phones::Phone;
+use malakt_core::phones::{Phone, OUTSIDE};
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line, OFFER};
 use malakt_link::knock::knock;
 use malakt_link::{key_text, tailnet, Key, Keys, PC_NEEDS_LOCK};
@@ -38,7 +38,6 @@ pub use hand::{Giving, Handing, Rings};
 pub use near::{Near, Peers};
 
 pub const KEY: &str = "remote";
-const OUTSIDE: &str = "phones.outside";
 const PORT: &str = "phones.port";
 const SLOT: &str = "phones.key";
 const SECRET_WHAT: &str = mark!("スマホの接続の鍵");
@@ -427,6 +426,7 @@ impl Remote {
             })
             .collect();
         *held(&self.known) = phones;
+        self.follow_outside(cx);
         for (id, edit) in access {
             self.access_changed(&id, edit);
             self.tell_later(cx);
@@ -493,22 +493,31 @@ impl Remote {
             return;
         }
         let value = on.then_some("1");
-        if self.write(
+        self.write(
             say!("設定を保存できませんでした"),
             |s| s.set_setting(OUTSIDE, value),
             cx,
-        ) {
-            self.door.outside = on;
-            self.wide.store(on, Ordering::SeqCst);
-            for line in self.lines.values().filter(|line| !self.reaches(line)) {
-                line.close();
-            }
-            if let Some(host) = &self.host {
-                host.look();
-            }
-            self.call_off();
-            self.nearby(cx);
+        );
+    }
+
+    fn follow_outside(&mut self, cx: &mut Context<Self>) {
+        let outside = match self.db.read(cx).store.setting(OUTSIDE) {
+            Ok(outside) => outside.is_some(),
+            Err(e) => return self.fail(say!("デバイス間同期の設定を読めませんでした: {e}", e), cx),
+        };
+        if self.child || outside == self.door.outside {
+            return;
         }
+        self.door.outside = outside;
+        self.wide.store(outside, Ordering::SeqCst);
+        for line in self.lines.values().filter(|line| !self.reaches(line)) {
+            line.close();
+        }
+        if let Some(host) = &self.host {
+            host.look();
+        }
+        self.call_off();
+        self.nearby(cx);
     }
 
     pub fn nearby(&mut self, cx: &mut Context<Self>) {
