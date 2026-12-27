@@ -89,6 +89,7 @@ fun style(
     fontFamily = if (mono) Look.mono else Look.family,
     textDecoration = if (strike) TextDecoration.LineThrough else null,
     shadow = LocalHalo.current,
+    localeList = Words.script,
     textAlign = align,
     lineHeight = leading.em,
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),

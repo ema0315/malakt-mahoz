@@ -363,13 +363,19 @@ fn a_text_inside_a_blank_of_a_phone_is_read_too() {
 }
 
 #[test]
-fn what_ios_shows_for_the_app_has_an_english_text() {
+fn what_ios_shows_for_the_app_has_a_text_in_every_language() {
     let ios = root().join("crates/mobile/ios");
-    let told = |name: &str| fs::read_to_string(ios.join("en.lproj").join(name)).unwrap();
+    for folder in ["en.lproj", "ko.lproj", "zh-Hans.lproj", "zh-Hant.lproj"] {
+        texts_fit(&ios, folder);
+    }
+}
+
+fn texts_fit(ios: &Path, folder: &str) {
+    let told = |name: &str| fs::read_to_string(ios.join(folder).join(name)).unwrap();
     let keys = |text: &str| -> BTreeSet<String> {
         text.lines()
             .filter_map(|line| line.strip_prefix('"')?.split_once("\" = \""))
-            .filter(|(_, en)| en.ends_with("\";") && en.len() > 2)
+            .filter(|(_, told)| told.ends_with("\";") && told.len() > 2)
             .map(|(key, _)| key.to_owned())
             .collect()
     };

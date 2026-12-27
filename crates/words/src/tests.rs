@@ -286,7 +286,7 @@ fn the_same_language_is_kept_once_and_listed_after_the_built_in_ones() {
     let (first, again) = (offer(read()), offer(read()));
     assert!(std::ptr::eq(first[0], again[0]));
     let codes: Vec<_> = languages().into_iter().map(|one| one.code).collect();
-    assert_eq!(codes, ["ja", "en", "fr"]);
+    assert_eq!(codes, ["ja", "en", "ko", "zh-hans", "zh-hant", "fr"]);
 }
 
 #[test]
@@ -340,4 +340,20 @@ fn a_line_in_an_added_language_is_known_as_a_shown_text() {
         assert!(is_english_text("목록 보기"))
     });
     assert!(!is_english_text("목록 보기"));
+}
+
+#[test]
+fn months_are_numbers_in_the_languages_that_count_them() {
+    for code in ["ja", "ko", "zh-hans", "zh-hant"] {
+        assert!(counts_months(asked(Some(code))), "{code}");
+    }
+    assert!(!counts_months(Shown::BuiltIn(Lang::En)));
+}
+
+#[test]
+fn a_language_with_its_own_letter_shapes_names_its_fonts() {
+    assert_eq!(script_fonts(asked(Some("zh-hans")))[0], "PingFang SC");
+    assert_eq!(script_fonts(asked(Some("zh-hant")))[0], "PingFang TC");
+    assert_eq!(script_fonts(asked(Some("ko")))[0], "Apple SD Gothic Neo");
+    assert!(script_fonts(Shown::BuiltIn(Lang::Ja)).is_empty());
 }

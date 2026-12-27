@@ -230,7 +230,7 @@ enum Look {
 
     static func face(_ size: CGFloat, bold: Bool = false, mono: Bool = false) -> UIFont {
         let bold = bold || Look.bold
-        let key = "\(size).\(bold).\(mono)"
+        let key = "\(size).\(bold).\(mono).\(Words.lang)"
         if let kept = fonts[key] { return kept }
         let made = Fonts.chain(data.strings(mono ? "monos" : "fonts"), mono, size, bold)
         fonts[key] = made
@@ -245,6 +245,7 @@ enum Fonts {
 
     static func chain(_ names: [String], _ mono: Bool, _ size: CGFloat, _ bold: Bool) -> UIFont {
         let found = names.compactMap { find($0, size, bold) }
+        if found.isEmpty, !mono, let script = Words.script, let own = find(script, size, bold) { return own }
         guard let lead = found.first ?? find(mono ? stockMono : stock, size, bold) else {
             let weight: UIFont.Weight = bold ? .bold : .regular
             return mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)

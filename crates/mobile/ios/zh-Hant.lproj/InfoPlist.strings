@@ -1,0 +1,8 @@
+"NSAppleMusicUsageDescription" = "透過番茄鐘的音樂按鈕控制播放和切換歌曲。";
+"NSCalendarsUsageDescription" = "比對所選行事曆與任務並同步。";
+"NSCalendarsFullAccessUsageDescription" = "比對所選行事曆與任務並同步。";
+"NSRemindersUsageDescription" = "比對所選列表與任務並同步。";
+"NSRemindersFullAccessUsageDescription" = "比對所選列表與任務並同步。";
+"NSFaceIDUsageDescription" = "解鎖此裝置上的設定檔。";
+"NSCameraUsageDescription" = "掃描 PC 設定中顯示的 QR Code 以新增 PC。";
+"NSLocalNetworkUsageDescription" = "與所選裝置直接同步工作區、任務和 bot。";

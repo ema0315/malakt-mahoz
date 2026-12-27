@@ -23,7 +23,7 @@ else
     set --
 fi
 mkdir -p "$out"
-rm -rf "$out/ui" "$out/en.lproj"
+rm -rf "$out/ui" "$out"/*.lproj
 cp crates/app/assets/icon/icon.png "$out/"
 cp crates/app/assets/scenes/*.jpg crates/app/assets/fonts/*.ttf "$out/"
 for size in 120:60x60@2x 180:60x60@3x 152:76x76@2x~ipad 167:83.5x83.5@2x~ipad; do
@@ -31,9 +31,9 @@ for size in 120:60x60@2x 180:60x60@3x 152:76x76@2x~ipad 167:83.5x83.5@2x~ipad; d
 done
 version=$(sh scripts/version.sh current)
 sed "s/@VERSION@/$version/; s/@BUILD@/${version##*.}/; s/@LEAST@/$least/" crates/mobile/ios/Info.plist > "$out/Info.plist"
-cp -R crates/mobile/ios/en.lproj "$out/"
+cp -R crates/mobile/ios/*.lproj "$out/"
 plutil -insert CFBundleDevelopmentRegion -string ja "$out/Info.plist"
-plutil -insert CFBundleLocalizations -json '["ja","en"]' "$out/Info.plist"
+plutil -insert CFBundleLocalizations -json '["ja","en","ko","zh-Hans","zh-Hant"]' "$out/Info.plist"
 cargo run --locked -p malakt-home-icons -- ios "$out"
 plutil -insert CFBundleIcons.CFBundleAlternateIcons -json "$(cat "${out%.app}.phone.json")" "$out/Info.plist"
 plutil -insert 'CFBundleIcons~ipad.CFBundleAlternateIcons' -json "$(cat "${out%.app}.pad.json")" "$out/Info.plist"

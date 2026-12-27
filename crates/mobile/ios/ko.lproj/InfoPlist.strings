@@ -1,0 +1,8 @@
+"NSAppleMusicUsageDescription" = "뽀모도로의 음악 버튼에서 재생과 곡 넘기기를 조작합니다.";
+"NSCalendarsUsageDescription" = "선택한 캘린더와 작업을 대조하여 동기화합니다.";
+"NSCalendarsFullAccessUsageDescription" = "선택한 캘린더와 작업을 대조하여 동기화합니다.";
+"NSRemindersUsageDescription" = "선택한 목록과 작업을 대조하여 동기화합니다.";
+"NSRemindersFullAccessUsageDescription" = "선택한 목록과 작업을 대조하여 동기화합니다.";
+"NSFaceIDUsageDescription" = "이 기기의 프로필 잠금을 해제합니다.";
+"NSCameraUsageDescription" = "PC 설정에 표시되는 QR 코드를 읽어 PC를 추가합니다.";
+"NSLocalNetworkUsageDescription" = "선택한 기기와 워크스페이스, 작업, bot을 직접 동기화합니다.";

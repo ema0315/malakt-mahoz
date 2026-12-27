@@ -5,6 +5,7 @@ enum Words {
     private static var english: [String: String] = [:]
     private(set) static var lang = "ja"
     private(set) static var languages: [Record] = []
+    static var script: String? { ["zh-hans": "PingFang SC", "zh-hant": "PingFang TC", "ko": "Apple SD Gothic Neo"][lang] }
     static var chosen: String { UserDefaults.standard.string(forKey: key) ?? "" }
 
     static func load() { take((try? Rust.call("", asked(UserDefaults.standard.string(forKey: "current") ?? "data"))) ?? [:]) }

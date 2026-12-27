@@ -166,7 +166,7 @@ object Look {
     val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * minOf(system, ROOM)
     fun letters(size: Float) = size * rem * maxOf(1f, system / ROOM).pow(minOf(1f, Size.SM / size))
     var grip by mutableFloatStateOf(Buttons.STANDARD / 100f)
-    val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: stock }
+    val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: if (Words.script == null) stock else FontFamily.Default }
     val mono by derivedStateOf { Fonts.family(data.strings("monos")) ?: stockMono }
     val floating get() = data.optBoolean("floating")
     val cards get() = data.optBoolean("cards")
