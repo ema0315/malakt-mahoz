@@ -405,7 +405,9 @@ private class GridView(context: Context, private val pane: GridPane, private val
     private val sheet get() = pane.sheet
     private val tall get() = height - pad
     private val wide get() = width - 2 * pad
-    private val farthest get() = (sheet.history * high + maxOf(0f, sheet.rows * high - tall))
+    private val spare get() = sheet.rows * high - tall
+    private val lowest get() = if (zoom < 1f) maxOf(spare, -sheet.rows * high) else maxOf(0f, spare)
+    private val farthest get() = maxOf(0f, sheet.history * high + lowest)
     private val widest get() = maxOf(0f, sheet.cols * cell - wide)
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -606,8 +608,8 @@ private class GridView(context: Context, private val pane: GridPane, private val
     private fun settle() {
         if (width == 0 || height == 0) return
         val at = sheet.inputAt
-        val over = maxOf(0f, sheet.rows * high - tall)
-        val seen = if (at == null || sunk) over else ((at.y + 1) * high - tall).coerceIn(0f, over)
+        val over = maxOf(0f, spare)
+        val seen = if (spare < 0) lowest else if (at == null || sunk) over else ((at.y + 1) * high - tall).coerceIn(0f, over)
         top = sheet.history * high + seen
         val x = (at?.x ?: 0) * cell
         left = if (panned) left.coerceIn(0f, widest) else left.coerceIn(minOf(widest, maxOf(0f, x + 2 * cell - wide)), minOf(widest, x))

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 private var barColor: Color { Look.solid ? hex("1b1e25") : Color.white.opacity(0.06) }
 private var keyColor: Color { Look.solid ? hex("2c303a") : Color.white.opacity(0.12) }
+private var pasteColor: Color { Look.solid ? hex("2c303a") : hex("383a3e") }
 private let keyDown = hex("414654")
 private let typedColor = hex("2c303a")
 private let paperTone = 0x0f1115
@@ -599,7 +600,9 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
     private var sheet: Sheet { pane.sheet }
     private var tall: CGFloat { bounds.height - pad }
     private var wide: CGFloat { bounds.width - 2 * pad }
-    private var farthest: CGFloat { CGFloat(sheet.history) * high + max(0, CGFloat(sheet.rows) * high - tall) }
+    private var spare: CGFloat { CGFloat(sheet.rows) * high - tall }
+    private var lowest: CGFloat { zoom < 1 ? max(spare, -CGFloat(sheet.rows) * high) : max(0, spare) }
+    private var farthest: CGFloat { max(0, CGFloat(sheet.history) * high + lowest) }
     private var widest: CGFloat { max(0, CGFloat(sheet.cols) * cell - wide) }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -665,25 +668,35 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
         let at = gesture.location(in: self)
         switch gesture.state {
         case .began:
-            page.isScrollEnabled = false
-            following = false
-            pinching = (zoom, (at.x + page.contentOffset.x - pad) / cell, (at.y + page.contentOffset.y - pad / 2) / high)
+            pinchBegan(at)
         case .changed:
             if gesture.numberOfTouches > 1 { stretch(gesture.scale, at) }
         default:
-            guard pinching != nil else { return }
-            pinching = nil
-            pinchedAt = CACurrentMediaTime()
-            page.isScrollEnabled = true
-            TerminalZoom.keep(zoom)
-            panned = widest > 0
-            following = page.contentOffset.y >= farthest - 0.5
-            sunk = following
-            renew()
+            pinchEnded()
         }
     }
 
-    private func stretch(_ scale: CGFloat, _ at: CGPoint) {
+    var letters: CGFloat { cell }
+
+    func pinchBegan(_ at: CGPoint) {
+        page.isScrollEnabled = false
+        following = false
+        pinching = (zoom, (at.x + page.contentOffset.x - pad) / cell, (at.y + page.contentOffset.y - pad / 2) / high)
+    }
+
+    func pinchEnded() {
+        guard pinching != nil else { return }
+        pinching = nil
+        pinchedAt = CACurrentMediaTime()
+        page.isScrollEnabled = true
+        TerminalZoom.keep(zoom)
+        panned = widest > 0
+        following = page.contentOffset.y >= farthest - 0.5
+        sunk = following
+        renew()
+    }
+
+    func stretch(_ scale: CGFloat, _ at: CGPoint) {
         guard let from = pinching else { return }
         let whole = sheet.cols > 0 ? wide / (CGFloat(sheet.cols) * still.width) : 1
         zoom = min(max(from.zoom * scale, min(0.5, whole, from.zoom)), max(3, from.zoom))
@@ -832,8 +845,8 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
     }
 
     private func settle() {
-        let over = max(0, CGFloat(sheet.rows) * high - tall)
-        let seen = sunk ? over : sheet.inputAt.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
+        let over = max(0, spare)
+        let seen = spare < 0 ? lowest : sunk ? over : sheet.inputAt.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
         let x = CGFloat(sheet.inputAt?.x ?? 0) * cell
         let left = min(max(page.contentOffset.x, min(widest, max(0, x + 2 * cell - wide))), min(widest, x))
         put(panned ? page.contentOffset.x : left, CGFloat(sheet.history) * high + seen)
@@ -1019,6 +1032,7 @@ private struct PcGridView: UIViewRepresentable {
 private final class PasteHolder: UIView {
     var run: (String) -> Void = { _ in }
     private(set) var control: UIPasteControl?
+    private var fill: UIColor?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1027,13 +1041,15 @@ private final class PasteHolder: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func dress(_ tag: String, _ words: Bool) {
-        guard control == nil else { return }
+    func dress(_ tag: String, _ words: Bool, _ next: UIColor) {
+        guard fill != next else { return }
+        fill = next
+        control?.removeFromSuperview()
         let look = UIPasteControl.Configuration()
         look.displayMode = words ? .iconAndLabel : .iconOnly
         look.cornerStyle = .fixed
         look.cornerRadius = Round.md
-        look.baseBackgroundColor = UIColor(hex("2c303a"))
+        look.baseBackgroundColor = next
         look.baseForegroundColor = UIColor(inkColor)
         let made = UIPasteControl(configuration: look)
         made.target = self
@@ -1068,12 +1084,14 @@ private struct SystemPaste: UIViewRepresentable {
     let tag: String
     let words: Bool
     let run: (String) -> Void
+    @Environment(\.look) private var look
 
     func makeUIView(context: Context) -> PasteHolder { PasteHolder() }
 
     func updateUIView(_ view: PasteHolder, context: Context) {
         view.run = run
-        view.dress(tag, words)
+        let _ = look
+        view.dress(tag, words, UIColor(pasteColor))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PasteHolder, context: Context) -> CGSize? {
