@@ -22,7 +22,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 41] = [
+const IN_A_TERMINAL: [&str; 44] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -64,6 +64,9 @@ const IN_A_TERMINAL: [&str; 41] = [
     manage::CATCH,
     manage::PEOPLE,
     manage::BOTS,
+    manage::PLUGINS,
+    manage::EXPORT,
+    manage::IMPORT,
 ];
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -337,6 +340,8 @@ mod tests {
             [
                 LANGUAGE,
                 AUTO_UPDATE,
+                manage::EXPORT,
+                manage::IMPORT,
                 "TaskStatus",
                 "TaskPriority",
                 "TaskAssignee",
@@ -375,7 +380,8 @@ mod tests {
                 manage::PEOPLE,
                 "LockedNotices",
                 AUTO_LOCK,
-                PANE_KEYS
+                PANE_KEYS,
+                manage::PLUGINS
             ]
         );
         let headings: Vec<&str> = all.iter().filter_map(|e| e.heading.as_deref()).collect();
@@ -391,7 +397,8 @@ mod tests {
                 "通知",
                 "担当者",
                 "セキュリティ",
-                "キー操作"
+                "キー操作",
+                "プラグイン"
             ]
         );
     }
