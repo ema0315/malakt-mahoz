@@ -4139,6 +4139,16 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn set_chat_time(&mut self, kind: malakt_core::view::ChatTime, cx: &mut Context<Self>) {
+        match crate::theme::set_chat_time(kind, cx) {
+            Ok(()) => self.error = None,
+            Err(error) => {
+                self.error = Some(say!("発言の時間を保存できませんでした。{error}", error).into())
+            }
+        }
+        cx.notify();
+    }
+
     pub fn set_feel(&mut self, feel: crate::theme::Feel, cx: &mut Context<Self>) {
         match crate::theme::set_feel(feel, cx) {
             Ok(()) => self.error = None,

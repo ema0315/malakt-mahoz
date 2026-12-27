@@ -9,8 +9,8 @@ use malakt_core::appearance::{fonts_text, FONT, FONTS};
 pub use malakt_core::appearance::{tidy_fonts, STOCK_FONT as DEFAULT_FONT};
 pub use malakt_core::palette::{Color, Colors};
 use malakt_core::settings::{
-    self, Switch, BLUR, CARDS, CLEAR, DENSITY, DUE_FORMAT, FEEL, FLOAT, MODE, OVERLAY, PRESETS,
-    SCENE, TEXT_ZOOM,
+    self, Switch, BLUR, CARDS, CHAT_TIME, CLEAR, DENSITY, DUE_FORMAT, FEEL, FLOAT, MODE, OVERLAY,
+    PRESETS, SCENE, TEXT_ZOOM,
 };
 pub use malakt_core::settings::{Density, Feel, Mode as Choice, TextZoom};
 pub use malakt_core::themes::{Look, Preset, Scene, Slot};
@@ -183,6 +183,19 @@ pub fn set_due_format(
 ) -> malakt_core::Result<()> {
     let saved = (format != malakt_core::view::DueFormat::default()).then(|| format.key());
     db::shared(cx).update(cx, |db, _| db.store.set_setting(DUE_FORMAT, saved))?;
+    cx.refresh_windows();
+    tell_others(cx);
+    Ok(())
+}
+
+pub fn chat_time(cx: &App) -> malakt_core::view::ChatTime {
+    let store = &db::shared(cx).read(cx).store;
+    malakt_core::view::ChatTime::from_key(store.setting(CHAT_TIME).ok().flatten().as_deref())
+}
+
+pub fn set_chat_time(kind: malakt_core::view::ChatTime, cx: &mut App) -> malakt_core::Result<()> {
+    let saved = (kind != malakt_core::view::ChatTime::default()).then(|| kind.key());
+    db::shared(cx).update(cx, |db, _| db.store.set_setting(CHAT_TIME, saved))?;
     cx.refresh_windows();
     tell_others(cx);
     Ok(())

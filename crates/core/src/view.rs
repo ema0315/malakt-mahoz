@@ -769,6 +769,45 @@ impl DueFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChatTime {
+    #[default]
+    Relative,
+    Absolute,
+}
+
+impl ChatTime {
+    pub const ALL: [ChatTime; 2] = [ChatTime::Relative, ChatTime::Absolute];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ChatTime::Relative => say!("相対"),
+            ChatTime::Absolute => say!("絶対"),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ChatTime::Relative => "relative",
+            ChatTime::Absolute => "absolute",
+        }
+    }
+
+    pub fn from_key(key: Option<&str>) -> ChatTime {
+        match key {
+            Some("absolute") => ChatTime::Absolute,
+            _ => ChatTime::Relative,
+        }
+    }
+
+    pub fn show(self, at_ms: i64, now_ms: i64) -> String {
+        match self {
+            ChatTime::Relative => format_relative(at_ms, now_ms),
+            ChatTime::Absolute => format_chat_time(at_ms, now_ms),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DueTone {
     Normal,
@@ -2187,6 +2226,18 @@ mod tests {
         let now = now_for_ai();
         assert!(crate::is_valid_date(&now[..10]));
         assert!(now.contains("曜日 ") && now.contains(" UTC"), "{now}");
+    }
+
+    #[test]
+    fn the_time_of_a_message_reads_as_the_chosen_kind() {
+        let now = 1_700_000_000_000;
+        let at = now - 120_000;
+        assert_eq!(ChatTime::default().show(at, now), "2 分前");
+        assert_eq!(ChatTime::Absolute.show(at, now), format_chat_time(at, now));
+        for kind in ChatTime::ALL {
+            assert_eq!(ChatTime::from_key(Some(kind.key())), kind);
+        }
+        assert_eq!(ChatTime::from_key(None), ChatTime::Relative);
     }
 
     #[test]
