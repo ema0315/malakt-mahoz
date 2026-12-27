@@ -2149,7 +2149,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                             on.screen.resize(Rect::new(0, 0, cols, rows)).is_ok()
                         }
                         Event::Key(key) if key.kind == KeyEventKind::Release => true,
-                        Event::Key(key) if app.locked && head::closes(key) => false,
+                        Event::Key(key) if app.locked && head::leaves_the_lock(key) => false,
                         Event::Key(_) if app.locked => {
                             if app.unlock != Unlock::Asking {
                                 app.unlock = Unlock::Asking;
