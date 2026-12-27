@@ -3007,7 +3007,7 @@ private let turnLimit = 120
         await openServices()
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings of the service without a key") { m.fitting == "gemini" && shows("service") && field("key") != nil }
+        await wait("settings of the service without a key") { m.fitting == "gemini" && shows("dialog-close") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "a service without a key is not chosen")
         await rest()
         m.settings("AiBots")
@@ -3015,11 +3015,11 @@ private let turnLimit = 120
         await tap("bot-service")
         await enter("pick-search", "Gemini")
         await tap("service:gemini")
-        await wait("settings from the bot") { m.fitting == "gemini" && shows("service") && field("key") != nil }
+        await wait("settings from the bot") { m.fitting == "gemini" && shows("dialog-close") && field("key") != nil }
         check(Seat(m: m).served().id == usual && talk.served().id == own, "the bot keeps its service")
         await rest()
         m.setUp("gemini")
-        await wait("settings to save the key") { shows("service") && field("key") != nil }
+        await wait("settings to save the key") { shows("dialog-close") && field("key") != nil }
         let before = try m.connections.read(key)
         try m.stand(nil)
         let kept = Seat(m: m).served().id

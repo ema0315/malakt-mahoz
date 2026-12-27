@@ -9767,6 +9767,64 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_routine_of_a_workspace_asks_for_the_missing_key_in_place(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let workspace = store.create_workspace(None, "q7xk2mvp").unwrap().id;
+    let world = start_keyed(cx, store, "sk-ant-1");
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    click(cx, window, "ws-routines");
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    press(cx, window, "enter");
+    let routine = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .routines(Some(&workspace))
+            .unwrap()
+            .remove(0)
+            .id
+    });
+    let chosen = |cx: &mut TestAppContext| read(cx, |s| s.routine_choice(&routine));
+    let ask = |cx: &mut TestAppContext| {
+        click(cx, window, "routine-service");
+        pick_menu_item(cx, window, &Provider::OpenAi.full_label());
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert_eq!(
+                view.modal,
+                malakt_mahoz::state::Modal::WorkspaceSettings(workspace.clone())
+            );
+            assert_eq!(
+                view.sub_modal,
+                Some(malakt_mahoz::state::SubModal::Routines)
+            );
+        });
+    };
+
+    ask(cx);
+    press(cx, window, "escape");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-key-input").is_none())
+    });
+    assert_eq!(chosen(cx), None);
+
+    ask(cx);
+    click(cx, window, "ai-key-input");
+    input(cx, window, "sk-proj-q7xk2mvp");
+    click(cx, window, "ai-key-save");
+    cx.run_until_parked();
+    assert_eq!(chosen(cx).unwrap().provider, Provider::OpenAi.as_str());
+    assert!(read(cx, |s| s.provider == Provider::Claude));
+}
+
+#[gpui_kit::test]
 fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
