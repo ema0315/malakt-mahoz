@@ -271,7 +271,7 @@ PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {
 通信の許可を読めませんでした: {e}	Couldn't load network permissions: {e}
 選択をコピー	Copy selection
 閉じる（Esc）	Close (Esc)
-開けませんでした	Couldn't open
+ロック中はページを開けません	Pages can't be opened while locked
 このタブは閉じられました	This tab was closed
 この URL は開けません	This URL can't be opened
 このページでは、ページのツールを呼べません	Page tools cannot be called on this page

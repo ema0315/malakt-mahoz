@@ -208,13 +208,18 @@ pub fn bot_asking(cx: &mut App) -> bool {
     cx.default_global::<Views>().asking.is_some()
 }
 
+fn runs_beside_the_tabs(name: &str, args: &Value) -> bool {
+    name == crate::term::groups::TOOL
+        || name == "browser" && args.get("action").and_then(Value::as_str) != Some("show")
+}
+
 pub fn run_view_tool_elsewhere(
     name: &str,
     args: &Value,
     of: Option<&str>,
     cx: &mut App,
 ) -> Option<async_channel::Receiver<Result<String, String>>> {
-    if crate::ipc::is_child(cx) {
+    if crate::ipc::is_child(cx) || runs_beside_the_tabs(name, args) {
         return None;
     }
     let views = cx.default_global::<Views>();

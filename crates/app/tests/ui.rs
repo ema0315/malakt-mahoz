@@ -875,6 +875,30 @@ fn ai_view_tools_run_in_the_last_used_window_of_another_process(
         .is_none());
 }
 
+#[gpui_kit::test]
+fn only_showing_a_tab_is_asked_of_a_window_in_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::ai_tools;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    let asked = |a: &mut TestAppContext, name: &str, action: &str| {
+        let args = serde_json::json!({ "action": action });
+        a.update(|cx| ai_tools::run_view_tool_elsewhere(name, &args, None, cx))
+            .is_some()
+    };
+    assert!(!asked(a, "browser", "open"));
+    assert!(!asked(a, "browser", "list"));
+    assert!(!asked(a, malakt_mahoz::term::groups::TOOL, "group"));
+    assert!(asked(a, "browser", "show"));
+}
+
 struct Gate {
     open: bool,
     from_parent: malakt_mahoz::ipc::wire::Inbox,
