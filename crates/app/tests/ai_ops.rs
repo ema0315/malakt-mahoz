@@ -366,7 +366,7 @@ fn the_ai_opens_a_task_and_changes_the_columns_and_panels(cx: &mut TestAppContex
 
     world.call("open_dialog", json!({"name": "customize"}), "とそれは書。");
     say(cx, window, &pane, "たただ彼の掌に載せら");
-    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
 #[gpui_kit::test]
@@ -851,14 +851,9 @@ fn the_ai_changes_the_lock_options(cx: &mut TestAppContext) {
 
     world.call("open_dialog", json!({"name": "lock"}), "とそれは書。");
     say(cx, window, &pane, "があったばかりである");
-    cx.update(|cx| {
-        let v = view.read(cx);
-        assert_eq!(v.modal, Modal::Appearance);
-        assert_eq!(
-            v.appearance_section,
-            malakt_mahoz::state::CustomizeSection::Lock
-        );
-    });
+    let (result, error) = world.last_result();
+    assert!(error && result.contains("lock"), "{result}");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
 #[gpui_kit::test]

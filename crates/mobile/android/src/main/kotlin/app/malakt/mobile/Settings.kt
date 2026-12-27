@@ -87,6 +87,26 @@ fun Mobile.settings(section: String = "", about: String = "", fitting: String = 
     }
 }
 
+@Composable
+fun ServiceSetup(m: Mobile, id: String) {
+    val seat = remember { Seat(m) { id } }
+    DisposableEffect(m) {
+        onDispose {
+            m.fitting = ""
+            m.chooseSetUp()
+        }
+    }
+    KnowMind(m, m.fitKey(id))
+    val shown = view(m, screen("settings", "q" to "")) ?: return
+    val asked = m.fitted(shown, seat, null).flatMap { it.groups }.flatMap { it.rows }.filter { it.text("look") in fromPc }
+    val unsent = remember { mutableStateMapOf<String, String>() }
+    CompositionLocalProvider(LocalUnsent provides unsent) {
+        Column {
+            asked.forEachIndexed { at, row -> key(row.text("id")) { SettingRow(m, seat, row, at == 0, false, "") {} } }
+        }
+    }
+}
+
 private data class Group(val id: String, val name: String, val icon: String, val rows: List<JSONObject>)
 private data class Page(val id: String, val name: String, val groups: List<Group>)
 private class Slot(val key: String, val page: Int, val show: @Composable () -> Unit)

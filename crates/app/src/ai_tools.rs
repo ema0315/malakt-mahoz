@@ -1046,9 +1046,6 @@ impl MainView {
                 .ok_or_else(|| say!("workspace_id が必要です").to_owned())
         };
         match name {
-            "people" => self.open_people(window, cx),
-            "customize" => self.open_appearance(window, cx),
-            "lock" => self.open_lock_settings(window, cx),
             "notices" => {
                 self.open_notices(cx);
                 self.focus.focus(window, cx);

@@ -158,7 +158,11 @@ extension Mobile {
 
     func unset(_ id: String) -> Bool { shelfNow().contains { $0.strings("bare").contains(id) } }
 
-    func setUp(_ id: String) { settings("AiModel", fitting: id) }
+    func setUp(_ id: String) {
+        fitting = id
+        let title = services().first { $0.selfID == id }.map(called) ?? tr("サービス")
+        layers.dialog(title) { [self] _ in ServiceSetup(m: self, id: id) }
+    }
 
     func fitKey(_ id: String) -> String { mindKey("", "fit:\(id)") }
 

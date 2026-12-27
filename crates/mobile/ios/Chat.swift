@@ -1427,7 +1427,7 @@ private struct Blank: View {
         let _ = look
         let id = bot.selfID
         VStack(spacing: s(1)) {
-            Face(bot, u(56)).tap("bot-face", label: tr("アイコン")) { m.settings("AiBots", id) }
+            Face(bot, u(56)).tap("bot-face", label: tr("アイコン")) { talk.page = "bot" }
             Limit(max: 240) { Name(m, id, bot.text("name")) { m.act("rename_bot", ["id": id, "text": $0]) } }
                 .frame(minHeight: u(28))
                 .press("bot-name", corner: Round.md) { m.naming = id }
