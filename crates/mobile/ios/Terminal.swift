@@ -753,7 +753,7 @@ private struct PcPlaces: View {
             m.layers.menu(rect, link.shells.map { shell in Choice(shell.text("name"), "", shell.selfID == link.shell) { add(shell.selfID) } })
         }
         ForEach(link.terminals ?? [], id: \.selfID) { row in
-            PlaceLine(icon: row.flag("bot") ? "sparkles" : "terminal", text: row.text("name"), tag: "pc-terminal:\(row.selfID)") { _ in
+            PlaceLine(icon: row.flag("bot") ? "bot" : "terminal", text: row.text("name"), tag: "pc-terminal:\(row.selfID)") { _ in
                 m.layers.closeMenus()
                 terminal.show(m, pc, row.int("id"), row.text("name"))
             }
