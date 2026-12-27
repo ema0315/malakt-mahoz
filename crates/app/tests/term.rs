@@ -1701,10 +1701,43 @@ fn the_background_list_groups_the_tabs_by_the_bot_that_opened_them(cx: &mut Test
         let user = window.find_by_label("sh").bounds();
         let owner = window.find_by_label(&bot.name).bounds();
         let by_bot = window
-            .find_by_label(&format!("q7xk2mvp（{}）", bot.name))
+            .find_by_label(&format!("q7xk2mvp（{}#1）", bot.name))
             .bounds();
         assert!(user.top() < owner.top() && owner.top() < by_bot.top());
     });
+}
+
+#[gpui_kit::test]
+fn bot_terminals_reuse_free_numbers_and_follow_the_name_of_the_bot(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
+    let open = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            term::shared(cx).update(cx, |terms, cx| {
+                terms.open_for_bot(&bot, None, None, None, cx).unwrap()
+            })
+        })
+    };
+    let label = |cx: &mut TestAppContext, id| terms(cx, |t| t.tab(id).unwrap().label().to_string());
+    let (one, two) = (open(cx), open(cx));
+    assert_eq!(label(cx, one), format!("{}#1", bot.name));
+    assert_eq!(label(cx, two), format!("{}#2", bot.name));
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.end(one, cx)));
+    let again = open(cx);
+    assert_eq!(label(cx, again), format!("{}#1", bot.name));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let patch = malakt_core::bots::BotPatch {
+                name: Some("q7xk2mvp".into()),
+                ..Default::default()
+            };
+            db.store.update_ai_bot(&bot.id, &patch).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(label(cx, two), "q7xk2mvp#2");
 }
 
 fn tab_look(

@@ -97,6 +97,8 @@ pub struct Tab {
     pub title: Option<SharedString>,
     pub bot: Option<SharedString>,
     pub bot_id: Option<SharedString>,
+    bot_given: Option<SharedString>,
+    bot_number: u32,
     pub lent: bool,
     pub agent: Option<malakt_ai::agent::Cli>,
     pub resume: Option<malakt_core::AgentRun>,
@@ -129,6 +131,8 @@ impl Tab {
             title: None,
             bot: None,
             bot_id: None,
+            bot_given: None,
+            bot_number: 0,
             lent: false,
             agent: None,
             resume: None,
@@ -162,6 +166,22 @@ impl Tab {
     }
 }
 
+struct LaunchStamp(u64);
+
+impl Global for LaunchStamp {}
+
+pub(crate) fn launch_stamp<C: BorrowAppContext>(cx: &mut C) -> u64 {
+    cx.update_default_global(|stamp: &mut LaunchStamp, _| stamp.0)
+}
+
+impl Default for LaunchStamp {
+    fn default() -> Self {
+        let random = std::hash::BuildHasher::build_hasher(&std::hash::RandomState::new());
+        let random = std::hash::Hasher::finish(&random);
+        Self(((random & 0xf_ffff) | 1) << 32)
+    }
+}
+
 fn path_with(before: &std::ffi::OsStr, dir: &std::path::Path) -> Option<String> {
     let mut all: Vec<PathBuf> = std::env::split_paths(before).collect();
     if all.iter().any(|have| have == dir) {
@@ -185,6 +205,7 @@ pub struct Terms {
     pub usage_profile: Option<String>,
     pub acp_profile: Option<String>,
     pub(crate) next: u64,
+    pub(crate) launch: u64,
     pub place: Option<(usize, usize)>,
     pub error: Option<SharedString>,
     pub notice: Option<SharedString>,
@@ -347,8 +368,11 @@ impl Terms {
             }
         })
         .detach();
-        cx.observe(&db, |this, _, cx| this.refresh_artifacts(cx))
-            .detach();
+        cx.observe(&db, |this, _, cx| {
+            this.refresh_artifacts(cx);
+            this.rename_bot_tabs(cx);
+        })
+        .detach();
         let mut terms = Self {
             db,
             tabs: Vec::new(),
@@ -363,6 +387,7 @@ impl Terms {
             usage_profile,
             acp_profile,
             next: 1,
+            launch: launch_stamp(cx),
             place: None,
             error: None,
             notice: None,
@@ -950,6 +975,8 @@ impl Terms {
             title: None,
             bot: None,
             bot_id: None,
+            bot_given: None,
+            bot_number: 0,
             lent: false,
             agent: None,
             resume: None,

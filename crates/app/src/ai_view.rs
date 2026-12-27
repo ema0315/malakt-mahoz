@@ -198,7 +198,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
     }
     for item in &run.items {
         let (text, color) = match item {
-            Item::Tool { summary, state } => (
+            Item::Tool { summary, state, .. } => (
                 match state {
                     ToolState::Failed(why) => format!("{summary}: {why}").into(),
                     _ => summary.clone(),
@@ -4973,7 +4973,7 @@ impl AiPane {
                         }),
                 )
                 .into_any_element(),
-            Item::Tool { summary, state } => {
+            Item::Tool { summary, state, .. } => {
                 let (mark, color, detail): (&str, Hsla, Option<SharedString>) = match state {
                     ToolState::Running => ("…", theme.muted_foreground, None),
                     ToolState::Done => ("✓", theme.success, None),
@@ -5273,8 +5273,9 @@ impl AiPane {
             .iter()
             .any(|item| state_of(item) == Some(ToolState::Running));
         let term_row = tools.iter().rev().find_map(|item| match item {
-            Item::Tool { summary, .. } => crate::browser::summary_page(summary)
+            Item::Tool { summary, tab, .. } => crate::browser::summary_page(summary)
                 .map(ToolShell::Page)
+                .or_else(|| tab.map(|tab| ToolShell::Term(Some(tab))))
                 .or_else(|| term::bot::summary_tab(summary).map(ToolShell::Term)),
             _ => None,
         });

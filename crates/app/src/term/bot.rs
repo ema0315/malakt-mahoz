@@ -113,13 +113,18 @@ impl Terms {
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
         let id = self.open_behind(shell, dir, gate, cx)?;
-        let label = match name.map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => bot_label(name, bot),
-            None => bot.name.clone(),
-        };
+        let given = name.map(str::trim).filter(|name| !name.is_empty());
+        let taken = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.bot_id.as_deref() == Some(bot.id.as_str()))
+            .map(|tab| tab.bot_number);
+        let number = free_number(&taken.collect::<Vec<_>>());
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
-            tab.bot = Some(label.into());
+            tab.bot = Some(bot_label(given, &bot.name, number).into());
             tab.bot_id = Some(bot.id.clone().into());
+            tab.bot_given = given.map(|name| name.to_owned().into());
+            tab.bot_number = number;
         }
         self.watch_idle(cx);
         cx.notify();
@@ -245,6 +250,32 @@ impl Terms {
         }
     }
 
+    pub(super) fn rename_bot_tabs(&mut self, cx: &mut Context<Self>) {
+        if self.is_mirror() || self.tabs.iter().all(|tab| tab.bot_id.is_none()) {
+            return;
+        }
+        let Ok(bots) = self.db.read(cx).store.ai_bots() else {
+            return;
+        };
+        let mut renamed = false;
+        for tab in &mut self.tabs {
+            let Some(bot) = bots
+                .iter()
+                .find(|bot| tab.bot_id.as_deref() == Some(bot.id.as_str()))
+            else {
+                continue;
+            };
+            let label = bot_label(tab.bot_given.as_deref(), &bot.name, tab.bot_number);
+            if tab.bot.as_deref() != Some(label.as_str()) {
+                tab.bot = Some(label.into());
+                renamed = true;
+            }
+        }
+        if renamed {
+            cx.notify();
+        }
+    }
+
     pub fn last_bot_tab(&self) -> Option<u64> {
         self.tabs
             .iter()
@@ -254,8 +285,40 @@ impl Terms {
     }
 }
 
-fn bot_label(name: &str, bot: &AiBot) -> String {
-    format!("{}（{}）", name.trim(), bot.name)
+fn bot_label(given: Option<&str>, bot: &str, number: u32) -> String {
+    match given {
+        Some(given) => format!("{given}（{bot}#{number}）"),
+        None => format!("{bot}#{number}"),
+    }
+}
+
+fn free_number(taken: &[u32]) -> u32 {
+    (1..)
+        .find(|number| !taken.contains(number))
+        .unwrap_or_default()
+}
+
+pub fn row_tab(args: &Value, output: Option<&str>, cx: &mut App) -> Option<u64> {
+    let id = match output {
+        Some(output) => serde_json::from_str::<Value>(output)
+            .ok()?
+            .get("id")?
+            .as_u64()?,
+        None if uses_tab(args) => id_arg(args).ok()?,
+        None => return None,
+    };
+    let launch = super::shared(cx).read(cx).launch;
+    Some(launch | id)
+}
+
+fn tab_in(row: u64, launch: u64) -> Option<u64> {
+    let (stamp, id) = (row & !u64::from(u32::MAX), row & u64::from(u32::MAX));
+    (stamp == 0 || stamp == launch).then_some(id)
+}
+
+fn tab_name(id: u64, cx: &App) -> Option<SharedString> {
+    let terms = cx.try_global::<super::SharedTerms>()?.0.read(cx);
+    terms.tab(id).map(Tab::label)
 }
 
 fn action(args: &Value) -> &str {
@@ -328,11 +391,25 @@ pub fn foreign(args: &Value, cx: &App) -> Option<(u64, SharedString)> {
 
 pub fn confirmation_text(args: &Value, cx: &App) -> String {
     let lent = foreign(args, cx).map(|(_, label)| label);
-    permit::terminal_question(args, &typed(args), lent.as_deref())
+    let named = id_arg(args)
+        .ok()
+        .filter(|_| lent.is_none())
+        .and_then(|id| tab_name(id, cx));
+    permit::terminal_question(args, &typed(args), lent.as_deref(), named.as_deref())
 }
 
 pub fn summary(args: &Value) -> String {
+    summary_of(args, None)
+}
+
+pub fn summary_in(args: &Value, cx: &App) -> String {
+    let name = id_arg(args).ok().and_then(|id| tab_name(id, cx));
+    summary_of(args, name.as_deref())
+}
+
+fn summary_of(args: &Value, name: Option<&str>) -> String {
     let id = args.get("id").and_then(Value::as_u64).unwrap_or_default();
+    let id = name.map_or_else(|| id.to_string(), str::to_owned);
     match action(args) {
         "open" => match text_arg(args, "command").or(text_arg(args, "name")) {
             Some(what) => say!("ターミナルを開く: {what}", what),
@@ -349,10 +426,12 @@ pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
     if action(args) != "open" {
         return None;
     }
-    let id = serde_json::from_str::<Value>(output)
-        .ok()?
-        .get("id")?
-        .as_u64()?;
+    let row = serde_json::from_str::<Value>(output).ok()?;
+    let id = row.get("id")?.as_u64()?;
+    let id = row
+        .get("name")
+        .and_then(Value::as_str)
+        .map_or_else(|| id.to_string(), str::to_owned);
     Some(match text_arg(args, "command").or(text_arg(args, "name")) {
         Some(what) => say!("ターミナル {id} を開く: {what}", id, what),
         None => say!("ターミナル {id} を開く", id),
@@ -375,7 +454,8 @@ pub fn pick(tab: Option<u64>, cx: &mut App) {
     let terms = super::shared(cx);
     let id = {
         let terms = terms.read(cx);
-        tab.filter(|id| terms.tab(*id).is_some())
+        tab.and_then(|row| tab_in(row, terms.launch))
+            .filter(|id| terms.tab(*id).is_some())
             .or_else(|| terms.last_bot_tab())
     };
     if let Some(id) = id {
@@ -419,7 +499,10 @@ pub fn ai_note(runs: &[malakt_core::AgentRun], cx: &App) -> Option<String> {
     }
     lines.extend(malakt_ai::agent::talks_note(runs, |session| {
         Some(match open_in(session, cx) {
-            Some(tab) => format!("ターミナル {tab} で開いている"),
+            Some(tab) => format!(
+                "ターミナル {tab} で開いている（名前は {name}）",
+                name = terms.tab(tab).map(Tab::label).unwrap_or_default()
+            ),
             None => "閉じている".to_owned(),
         })
     }));
@@ -834,7 +917,7 @@ pub async fn run(
                 }
                 None => None,
             };
-            let named = text_arg(args, "name").map(|name| bot_label(name, bot));
+            let named = text_arg(args, "name").map(str::trim);
             let open = terms.read_with(cx, |terms, _| {
                 terms
                     .tabs
@@ -842,10 +925,8 @@ pub async fn run(
                     .find(|tab| {
                         tab.exit.is_none()
                             && tab.bot_id.as_deref() == Some(bot.id.as_str())
-                            && tab
-                                .bot
-                                .as_deref()
-                                .is_some_and(|label| Some(label) == named.as_deref())
+                            && named.is_some()
+                            && tab.bot_given.as_deref() == named
                     })
                     .map(|tab| tab.id)
             });
@@ -936,8 +1017,9 @@ pub async fn run(
         "close" => {
             let id = id_arg(args)?;
             find(id, gate, cx)?;
+            let name = cx.update(|cx| tab_name(id, cx)).unwrap_or_default();
             terms.update(cx, |terms, cx| terms.end(id, cx));
-            Ok(json!({"closed": gate.told(id)}).to_string())
+            Ok(json!({"closed": gate.told(id), "name": name.as_ref()}).to_string())
         }
         other => Err(format!("action が正しくありません: {other}")),
     }
@@ -945,8 +1027,52 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{opened_summary, parse_key, summary, summary_tab, ticks, Kept};
+    use super::{
+        bot_label, free_number, opened_summary, parse_key, summary, summary_of, summary_tab,
+        tab_in, ticks, Kept,
+    };
     use serde_json::json;
+
+    #[test]
+    fn the_number_of_a_new_terminal_is_the_smallest_one_not_in_use() {
+        assert_eq!(free_number(&[]), 1);
+        assert_eq!(free_number(&[1]), 2);
+        assert_eq!(free_number(&[2]), 1);
+        assert_eq!(free_number(&[3, 1]), 2);
+        assert_eq!(free_number(&[2, 1]), 3);
+    }
+
+    #[test]
+    fn the_name_of_a_bot_terminal_carries_its_number() {
+        assert_eq!(bot_label(None, "q7xk2mvp", 1), "q7xk2mvp#1");
+        assert_eq!(
+            bot_label(Some("h3nd8wzr"), "q7xk2mvp", 2),
+            "h3nd8wzr（q7xk2mvp#2）"
+        );
+    }
+
+    #[test]
+    fn a_row_opens_only_a_terminal_of_the_same_launch() {
+        let (now, before) = (3 << 32, 5 << 32);
+        assert_eq!(tab_in(now | 4, now), Some(4));
+        assert_eq!(tab_in(before | 4, now), None);
+        assert_eq!(tab_in(4, now), Some(4));
+    }
+
+    #[test]
+    fn the_row_of_a_terminal_call_says_the_name_of_the_terminal() {
+        let send = summary_of(
+            &json!({"action": "send", "id": 7, "text": "h3nd8wzr"}),
+            Some("q7xk2mvp#1"),
+        );
+        assert_eq!(send, "ターミナル q7xk2mvp#1 に入力: h3nd8wzr");
+        let args = json!({"action": "open"});
+        let output = json!({"id": 4, "name": "q7xk2mvp#2"}).to_string();
+        assert_eq!(
+            opened_summary(&args, &output).unwrap(),
+            "ターミナル q7xk2mvp#2 を開く"
+        );
+    }
 
     #[test]
     fn only_a_running_bot_terminal_in_the_background_is_released() {

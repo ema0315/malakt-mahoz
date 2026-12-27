@@ -151,6 +151,10 @@ pub trait Host: Send + Sync + 'static {
         None
     }
 
+    fn row_tab(&self, _call: &ToolCall, _output: Option<&str>) -> Option<u64> {
+        None
+    }
+
     fn made(&self, _chat: &str, _call: &ToolCall, _output: &str) -> Vec<Value> {
         Vec::new()
     }

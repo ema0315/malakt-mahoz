@@ -558,14 +558,22 @@ pub fn item_json(item: &Item) -> Value {
         }),
         Item::Notice(t) => serde_json::json!({"k": "notice", "t": t}),
         Item::Error(t) => serde_json::json!({"k": "error", "t": t}),
-        Item::Tool { summary, state } => {
+        Item::Tool {
+            summary,
+            state,
+            tab,
+        } => {
             let (state, detail) = match state {
                 ToolState::Done => ("done", None),
                 ToolState::Denied => ("denied", None),
                 ToolState::Failed(e) => ("failed", Some(e.to_string())),
                 ToolState::Running => ("failed", Some(say!("中断しました").to_owned())),
             };
-            serde_json::json!({"k": "tool", "t": summary, "s": state, "d": detail})
+            let mut row = serde_json::json!({"k": "tool", "t": summary, "s": state, "d": detail});
+            if let Some(tab) = tab {
+                row["tab"] = (*tab).into();
+            }
+            row
         }
     }
 }
@@ -697,6 +705,7 @@ pub fn item_from(v: &Value) -> Item {
                 Some("running") => ToolState::Running,
                 _ => ToolState::Failed(v["d"].as_str().unwrap_or_default().to_owned().into()),
             },
+            tab: v["tab"].as_u64(),
         },
         _ => Item::Error(t),
     }
@@ -1050,6 +1059,7 @@ pub enum Item {
     Tool {
         summary: SharedString,
         state: ToolState,
+        tab: Option<u64>,
     },
     Agent(AgentRun),
     AgentTalk {
@@ -3756,6 +3766,9 @@ impl Session {
     fn step_summary(&self, call: &ToolCall, cx: &App) -> String {
         let (name, args) = (call.name.as_str(), &call.args);
         self.ask_summary(name, args, cx)
+            .or_else(|| {
+                (name == crate::term::bot::TOOL).then(|| crate::term::bot::summary_in(args, cx))
+            })
             .or_else(|| crate::ai_tools::summary(name, args))
             .or_else(|| crate::plugins::tool_summary(name, cx))
             .unwrap_or_else(|| tools::summary(name, args))
@@ -4329,6 +4342,7 @@ impl Session {
             Item::Tool {
                 summary,
                 state: ToolState::Running,
+                ..
             } => Some(summary.clone()),
             _ => None,
         })
@@ -4906,9 +4920,11 @@ impl Session {
                 Item::Tool {
                     summary,
                     state: ToolState::Running,
+                    tab,
                 } => Item::Tool {
                     summary,
                     state: ToolState::Failed(say!("中断しました").into()),
+                    tab,
                 },
                 other => other,
             })
@@ -12798,6 +12814,7 @@ mod tests {
         let tool = || Item::Tool {
             summary: "タスクを検索: もな".into(),
             state: ToolState::Done,
+            tab: None,
         };
         let reply = |t: &str| Item::Assistant(t.into());
         let choices = || Item::Choices(vec!["はい".into(), "いいえ".into()]);
