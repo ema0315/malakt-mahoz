@@ -7,6 +7,7 @@ pub struct Editor {
     at: usize,
     pub call_at: usize,
     pub calls_closed: Option<String>,
+    pub editing: Option<(String, usize)>,
 }
 
 impl Editor {
@@ -29,7 +30,9 @@ impl Editor {
 
     pub fn call(&mut self, name: &str) {
         let tail: String = self.text[self.at..].iter().collect();
+        let editing = self.editing.take();
         *self = Self::with(&mention::call(&self.head(), name));
+        self.editing = editing;
         let at = self.at;
         self.insert(&tail);
         self.at = at;

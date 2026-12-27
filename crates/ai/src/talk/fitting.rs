@@ -34,7 +34,7 @@ impl Talk {
         let mut attempt = 0;
         loop {
             let budget = compact::learned_budget(ask.model).unwrap_or(window);
-            let room = compact::room(budget, fixed);
+            let room = compact::aimed_room(budget, fixed, &self.turns);
             let fitted = compact::fit_from(&self.turns, room, self.squeezed);
             let turns = fitted.as_deref().unwrap_or(&self.turns);
             let parts = compact::parts(ask.system, ask.tools, ask.plugins, turns);

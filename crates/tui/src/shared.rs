@@ -22,7 +22,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 37] = [
+const IN_A_TERMINAL: [&str; 40] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -60,6 +60,9 @@ const IN_A_TERMINAL: [&str; 37] = [
     manage::SKILLS,
     manage::ROUTINES,
     manage::SCHEDULES,
+    manage::CATCH,
+    manage::PEOPLE,
+    manage::BOTS,
 ];
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -251,11 +254,15 @@ pub fn entries(
                 continue;
             }
             let seen = shown.iter().copied().find(|r| r["id"] == id);
-            let Some(seen) = seen.or((id == "PaneKeys").then_some(row)) else {
+            let unlisted = id == "PaneKeys" || Page::from_setting(id).is_some();
+            let Some(seen) = seen.or(unlisted.then_some(row)) else {
                 continue;
             };
             let mut found = entry(seen);
-            found.name = text(&row["name"]);
+            found.name = match id {
+                manage::CATCH => Page::Catch.title().into(),
+                _ => text(&row["name"]),
+            };
             found.heading = name.take().map(|name| match shared.take() {
                 Some(shared) => format!("{shared}\n{name}"),
                 None => name,
@@ -335,6 +342,7 @@ mod tests {
                 "TaskWorkspace",
                 "TaskAllDone",
                 "DueFormat",
+                manage::BOTS,
                 LOCAL_URL,
                 KEY,
                 EFFORT,
@@ -352,6 +360,7 @@ mod tests {
                 "AiWatchMinutes",
                 WATCH_ASK,
                 "AiCatchOs",
+                manage::CATCH,
                 "AlertTimed",
                 "AlertDate",
                 "AlertHour",
@@ -360,6 +369,7 @@ mod tests {
                 "DoneRoles",
                 "DonePeople",
                 "DoneWorkspaces",
+                manage::PEOPLE,
                 "LockedNotices",
                 AUTO_LOCK,
                 PANE_KEYS
@@ -376,6 +386,7 @@ mod tests {
                 "タスク",
                 "AI",
                 "通知",
+                "担当者",
                 "セキュリティ",
                 "キー操作"
             ]
