@@ -314,8 +314,134 @@ impl Drop for Scratch {
 
 #[cfg(test)]
 mod tests {
-    use super::{copies, plain, COPIED};
-    use serde_json::json;
+    use super::{copies, plain, work, Worker, COPIED};
+    use crate::native::{tied, ties, Ties};
+    use base64::prelude::{Engine, BASE64_STANDARD};
+    use malakt_caldav::http::Discovery;
+    use malakt_core::{snapshot::Sent, Store};
+    use malakt_link::host::Line;
+    use malakt_plugins::{Plugins, ShelfChange};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{mpsc, Arc};
+    use std::time::{Duration, Instant};
+
+    struct Alone;
+
+    impl Ties for Alone {
+        fn discover(&self, _: &str, _: &str, _: &str) -> Result<Discovery, String> {
+            Err("q7xk2mvp".into())
+        }
+        fn secret(&self, _: &str, _: &str) -> Result<String, String> {
+            Err("q7xk2mvp".into())
+        }
+        fn keep(&self, _: &str, _: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn password(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn keep_password(&self, _: &str, _: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn shelf(&self, _: &Store) -> Result<Plugins, String> {
+            Ok(Plugins::default())
+        }
+        fn change_shelf(&self, _: &mut Store, _: ShelfChange) -> Result<(), String> {
+            Ok(())
+        }
+        fn run_plugin(&self, _: &mut Store, _: &str, _: &str, _: &Value) -> Result<String, String> {
+            Err("q7xk2mvp".into())
+        }
+    }
+
+    fn worker(path: PathBuf) -> Worker {
+        Worker {
+            path,
+            mark: "",
+            client: None,
+            folders_read: None,
+            sent: Sent::default(),
+            token: String::new(),
+            files: HashMap::new(),
+            line: 0,
+        }
+    }
+
+    fn write() -> Value {
+        json!({"op":"act","act":"due_format","value":"relative"})
+    }
+
+    #[test]
+    fn the_ties_of_a_thread_are_there_while_it_is_tied() {
+        assert!(tied(Arc::new(Alone), || ties().is_some()));
+    }
+
+    #[test]
+    fn a_profile_that_can_be_edited_takes_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3vn8rtc");
+        worker(path.clone()).call(write(), true).unwrap();
+        let s = Store::open(path).unwrap();
+        assert_eq!(
+            s.setting("due.format").unwrap().as_deref(),
+            Some("relative")
+        );
+    }
+
+    #[test]
+    fn a_file_put_in_pieces_is_got_back() {
+        let mut worker = worker(PathBuf::from("k3vn8rtc"));
+        for piece in ["q7xk", "2mvp"] {
+            let ask = json!({"do":"put","file":"t4hz9w","data":BASE64_STANDARD.encode(piece)});
+            worker.run(&ask, true).unwrap();
+        }
+        let got = worker
+            .run(&json!({"do":"get","file":"t4hz9w"}), true)
+            .unwrap();
+        assert_eq!(got["data"], BASE64_STANDARD.encode("q7xk2mvp"));
+    }
+
+    #[test]
+    fn skill_folders_read_a_moment_ago_are_not_read_again() {
+        let mut worker = worker(PathBuf::from("k3vn8rtc"));
+        worker.read_skill_folders();
+        let first = worker.folders_read;
+        assert!(first.is_some());
+        std::thread::sleep(Duration::from_millis(5));
+        worker.read_skill_folders();
+        assert_eq!(worker.folders_read, first);
+        worker.folders_read = Instant::now().checked_sub(Duration::from_secs(3));
+        let old = worker.folders_read;
+        worker.read_skill_folders();
+        assert_ne!(worker.folders_read, old);
+    }
+
+    #[test]
+    fn only_a_write_is_told_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wrote, written) = mpsc::channel();
+        let jobs = work(
+            dir.path().join("k3vn8rtc"),
+            Arc::new(Alone),
+            "",
+            move || wrote.send(()).is_ok(),
+        );
+        let (said, heard) = mpsc::channel();
+        let line = Line::here("q7xk2mvp", move |_| said.send(()).is_ok(), || {});
+        let read = json!({"op":"screen","view":"estimate","text":"1h"});
+        for ask in [read.clone(), write(), read] {
+            let job = super::Job {
+                line: line.clone(),
+                ask: json!({"do":"call","ask":ask}),
+                edit: true,
+            };
+            assert!(jobs.send(job).is_ok());
+            heard.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        assert_eq!(written.try_iter().count(), 1);
+    }
 
     #[test]
     fn a_copy_and_its_pieces_do_not_stand_in_the_way_of_the_screens() {
@@ -334,5 +460,22 @@ mod tests {
         assert_eq!(plain("../../t8mz4q.png"), "t8mz4q.png");
         assert_eq!(plain("C:\\w5hk8d\\n4rj9w.txt"), "n4rj9w.txt");
         assert_eq!(plain(".."), "file");
+    }
+
+    #[test]
+    fn a_copy_asked_with_the_last_token_carries_only_what_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3vn8rtc");
+        Store::open(&path)
+            .unwrap()
+            .add_task_in(None, "吾輩は猫である。")
+            .unwrap();
+        let mut worker = worker(path);
+        let first = worker.copy("").unwrap();
+        let next = worker.copy(first["token"].as_str().unwrap()).unwrap();
+        assert!(
+            next["size"].as_u64() < first["size"].as_u64(),
+            "{first} {next}"
+        );
     }
 }

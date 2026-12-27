@@ -238,4 +238,17 @@ mod tests {
         let next = s.all_routines().unwrap().remove(0).next_at;
         assert!(next > made.next_at);
     }
+
+    #[test]
+    fn only_a_comment_that_names_no_bot_may_be_passed_over() {
+        let mut s = Store::open_in_memory().unwrap();
+        let task = s
+            .create_task(None, &malakt_core::TaskDraft::titled("w4n9zt"))
+            .unwrap();
+        let said = s.add_comment(&task.id, None, "吾輩は猫である。").unwrap();
+        assert!(!prompt(&s, &task, &said, true).unwrap().contains(NOT_FOR_ME));
+        assert!(prompt(&s, &task, &said, false)
+            .unwrap()
+            .contains(NOT_FOR_ME));
+    }
 }

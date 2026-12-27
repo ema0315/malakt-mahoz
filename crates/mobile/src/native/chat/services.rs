@@ -553,4 +553,10 @@ mod tests {
         );
         assert_eq!(said["away"], false);
     }
+
+    #[test]
+    fn a_service_that_does_not_tell_the_size_of_its_window_has_none() {
+        let v = Values::from([("provider".into(), "claude".to_owned())]);
+        assert_eq!(window(&v, "q7xk2mvp"), None);
+    }
 }

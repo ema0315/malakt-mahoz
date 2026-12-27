@@ -352,3 +352,24 @@ pub(super) fn named(value: &serde_json::Value) -> String {
         name
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    #[test]
+    fn a_drained_connection_is_read_to_its_end_and_closed_for_writing() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        peer.write_all(b"q7xk2mvp").unwrap();
+        peer.shutdown(Shutdown::Write).unwrap();
+        drain(&stream);
+        let mut rest = [0; 8];
+        assert_eq!(stream.read(&mut rest).unwrap(), 0);
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(peer.read(&mut rest).unwrap(), 0);
+    }
+}

@@ -7390,6 +7390,10 @@ impl Session {
         shelf::is_set(provider.as_str(), Needs::of(provider), signs)
     }
 
+    pub fn asks_setup(&self, provider: Provider, shell: Option<&str>) -> bool {
+        shelf::asks_setup(Needs::of(provider), self.is_set_in(provider, shell))
+    }
+
     pub(crate) fn read_keyed(&self, cx: &mut Context<Self>) {
         let (config, providers) = (self.config.clone(), self.providers());
         cx.spawn(async move |_, cx| {

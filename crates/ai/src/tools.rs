@@ -4636,6 +4636,15 @@ mod tests {
     }
 
     #[test]
+    fn a_talker_keeps_only_the_lines_about_the_tools_it_has() {
+        let system = "q7xk2m get_task\nt4hz9w update_task\nw4n9zt";
+        assert_eq!(
+            super::talk_lines(system, &["get_task"]),
+            "q7xk2m get_task\nw4n9zt"
+        );
+    }
+
+    #[test]
     fn shell_tools_are_told_from_their_summary() {
         use super::{shows_in_shell, summary, RUN_AGENT, RUN_AGENTS, RUN_SHELL};
         use serde_json::json;

@@ -39,3 +39,24 @@ pub fn miss(s: &Store, caught: &Caught) -> bool {
     kept.insert(0, one);
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catch::Source;
+
+    #[test]
+    fn a_missed_notification_is_kept_for_its_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("q7xk2m.sqlite3")).unwrap();
+        let caught = Caught {
+            source: Source::Os,
+            app: "t4hz9w".into(),
+            title: "w4n9zt".into(),
+            body: "吾輩は猫である".into(),
+        };
+        assert!(miss(&s, &caught));
+        let kept: Vec<Caught> = missed(&s).into_iter().map(|one| one.caught).collect();
+        assert_eq!(kept, [caught]);
+    }
+}

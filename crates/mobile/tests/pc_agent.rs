@@ -127,6 +127,21 @@ fn the_models_and_the_answer_come_from_the_agent_of_the_chosen_pc() {
 }
 
 #[test]
+fn a_pc_stays_linked_after_a_reply_and_its_agents_are_listed() {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let mut room = room();
+    let chat = conversation(&room.s, &room.bot, None).unwrap();
+    let web = ureq::Agent::new_with_defaults();
+    ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
+    assert!(!busy());
+    let listed = room.native(json!({"action": "pc", "command": "list"}));
+    assert_eq!(listed["pcs"][0]["state"], "open");
+    assert_eq!(listed["pcs"][0]["agents"][0]["name"], "k3vn8rtc");
+}
+
+#[test]
 fn a_setting_of_a_model_is_kept_and_told_to_the_agent_with_the_message() {
     if ran_in_its_own_process() {
         return;
@@ -345,6 +360,7 @@ fn large_files_go_to_the_pc_in_pieces_before_the_message() {
         .unwrap()
         .contains("q7xk2m/w8dk3r.pdf"));
     assert!(ran.len() > 1);
+    assert_eq!(ran[0]["data"].as_str().unwrap().len(), 4 * 1024 * 1024);
     assert!(ran.iter().all(|one| one["name"] == "w8dk3r.txt"));
     assert_eq!(ran.last().unwrap()["last"], true);
 }

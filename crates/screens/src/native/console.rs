@@ -313,6 +313,27 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_in_single_quotes_does_not_divide_the_line() {
+        assert_eq!(pipeline("echo 'g8w | ph4'"), ["echo 'g8w | ph4'"]);
+    }
+
+    #[test]
+    fn a_line_that_only_reads_is_told_from_one_that_writes() {
+        for line in ["tasks", "list_tasks", "get_task {}"] {
+            assert_eq!(reaches(line), Some(false), "{line}");
+        }
+        assert_eq!(reaches("add 9x7ztq"), Some(true));
+    }
+
+    #[test]
+    fn a_task_is_shown_by_its_id() {
+        let mut s = Store::open_in_memory().unwrap();
+        let task = s.add_task_in(None, "9x7ztq").unwrap().id;
+        let shown = run(&mut s, &format!("show {task}"), &Values::new(), &no_gh).unwrap();
+        assert!(shown["output"].as_str().unwrap().contains("9x7ztq"));
+    }
+
+    #[test]
     fn a_ticket_is_read_then_redeemed_with_a_report() {
         let run = |s: &mut Store, line: &str| super::run(s, line, &Values::new(), &no_gh);
         let mut s = Store::open_in_memory().unwrap();
@@ -333,5 +354,27 @@ mod tests {
             malakt_core::Status::Completed
         );
         assert_eq!(s.comments(&task).unwrap()[0].body, "吾輩は 猫である。");
+    }
+
+    #[test]
+    fn the_usage_counts_the_replies_of_the_chats() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.main_ai_bot().unwrap().id;
+        let id = malakt_core::model::new_id();
+        let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
+            {"k":"user","t":"吾輩は猫である。","at":1},
+            {"k":"assistant","t":"名前はまだ無い。","at":2},
+            {"k":"assistant","t":"名前はまだ無い。","at":3}
+        ]});
+        s.set_setting(&malakt_core::chats::key(&id), Some(&chat.to_string()))
+            .unwrap();
+        let all = json!({"current":id,"chats":[
+            {"id":id,"title":"c5drx9","bot":bot,"updated":1,"preview":""}
+        ]});
+        s.set_setting(malakt_core::chats::INDEX, Some(&all.to_string()))
+            .unwrap();
+        let said = run(&mut s, "usage", &Values::new(), &no_gh).unwrap();
+        let output = said["output"].as_str().unwrap();
+        assert!(output.contains("返信 2 件"), "{output}");
     }
 }

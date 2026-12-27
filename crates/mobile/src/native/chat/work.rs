@@ -806,4 +806,12 @@ mod tests {
         s.set_setting("mobile.pcs", None).unwrap();
         assert_eq!(chosen(&s).unwrap(), None);
     }
+
+    #[test]
+    fn a_way_to_send_a_waiting_message_is_told_with_its_icon_and_name() {
+        assert_eq!(
+            act("q7xk", "w4n9", "k3vn"),
+            serde_json::json!({"id": "q7xk", "icon": "w4n9", "name": "k3vn"})
+        );
+    }
 }

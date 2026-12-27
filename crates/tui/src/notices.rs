@@ -154,4 +154,28 @@ mod tests {
             _ => panic!(),
         }
     }
+
+    #[test]
+    fn down_and_j_choose_the_notice_below_the_chosen_one() {
+        let (_dir, mut app) = open_app();
+        for title in ["q7xk2m", "v8rk3t"] {
+            let draft = TaskDraft::titled(title);
+            let task = app.store.create_task(None, &draft).unwrap();
+            app.store
+                .add_bot_comment_notice("v8r", "n3w", "", title, &task.id)
+                .unwrap();
+        }
+        app.go(Go::Notices);
+        assert_eq!(app.notices.len(), 2);
+        let ids: Vec<String> = app.notices.iter().map(|n| n.id.clone()).collect();
+        for down in [KeyCode::Down, KeyCode::Char('j')] {
+            for (code, at) in [(down, 1), (KeyCode::Up, 0)] {
+                press(&mut app, code);
+                match app.panes.get(&app.focus()) {
+                    Some(Pane::Notices(held)) => assert_eq!(held.as_ref(), Some(&ids[at])),
+                    _ => panic!(),
+                }
+            }
+        }
+    }
 }

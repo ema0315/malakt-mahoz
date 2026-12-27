@@ -598,6 +598,7 @@ mod tests {
         crate::pc::desk::until("定期チェックが終わる", || {
             !CHECKING.load(Ordering::SeqCst)
         });
+        assert!(watched::last(&s).unwrap() <= now_ms() / 1000);
         assert!(runs::all(&s).unwrap().is_empty());
     }
     #[test]

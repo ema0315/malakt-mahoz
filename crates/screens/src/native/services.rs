@@ -109,3 +109,20 @@ pub fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
     }
     rows
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_listed_up_to_the_longest_name() {
+        let longest = "q7xk2mvp".repeat(32);
+        let longer = format!("{longest}t");
+        let list = vec![(longest.clone(), None), (longer, None)];
+        let ids: Vec<Value> = options(None, list)
+            .iter()
+            .map(|row| row["id"].clone())
+            .collect();
+        assert_eq!(ids, [json!(longest)]);
+    }
+}

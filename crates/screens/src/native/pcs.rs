@@ -111,3 +111,18 @@ pub fn at(s: &Store) -> Result<String> {
 pub fn added(s: &Store) -> Result<Vec<Agent>> {
     Ok(on(s)?.map(|(pc, _)| pc.agents).unwrap_or_default())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_turned_off_stays_off_with_a_pc_registered() {
+        let mut s = Store::open_in_memory().unwrap();
+        let pc = serde_json::json!([{"id":"k3vn8rtc","name":"p7a2b4","port":1,"addresses":[],"added":1}]);
+        s.set_setting(SAVED, Some(&pc.to_string())).unwrap();
+        assert_eq!(choice(&s).unwrap().pc, "k3vn8rtc");
+        s.set_setting(SHELL, Some(OFF)).unwrap();
+        assert_eq!(choice(&s).unwrap(), Shell::default());
+    }
+}
