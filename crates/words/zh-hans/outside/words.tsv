@@ -218,3 +218,13 @@ gist のバージョンは 40 文字のリビジョンにしてください	gist
 見えない文字か制御文字があります: {text}	含有不可见字符或控制字符：{text}
 version は 1〜{MAX_NAME_CHARS} 文字にしてください	version 须为 1～{MAX_NAME_CHARS} 个字符
 保存したあとでファイルが書き換えられています。更新すると取得し直します	保存后文件被改写。更新时会重新获取
+request の入力を読めません: {error}	无法读取 request 的输入：{error}
+method {method} は使えません	无法使用 method {method}
+https の URL にしてください: {url}	请使用 https 的 URL：{url}
+{host} は plugin.toml の hosts にありません	{host} 不在 plugin.toml 的 hosts 中
+Host ヘッダーは指定できません	无法指定 Host 标头
+返事が 8 MB を超えています: {url}	响应超过 8 MB：{url}
+返事を文字として読めません: {url}	无法将响应作为文本读取：{url}
+hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください	hosts 中的“{host}”请写成 api.example.com 形式的小写主机名
+{host} に接続する	连接到 {host}
+request を呼べません	无法调用 request

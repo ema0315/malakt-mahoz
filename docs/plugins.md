@@ -126,7 +126,22 @@ type = "string"
 | `read` | `list_` と `get_` で始まるもの |
 | `write` | それ以外（作る・書き換える・削除する） |
 
-PC のファイルを読むツール（`add_attachment`、`add_schedule_attachment`）と、アプリの中の AI だけのツール（シェル、GitHub、Slack）は呼べません。プラグインは、ファイルとネットワークにも触れられません。WASI は付けますが、フォルダーを渡さず、ネットワークも許しません（使えるのは時計と乱数など）。HTTP の関数は付けません。
+PC のファイルを読むツール（`add_attachment`、`add_schedule_attachment`）と、アプリの中の AI だけのツール（シェル、GitHub、Slack）は呼べません。プラグインは、ファイルに触れられません。WASI は付けますが、フォルダーを渡しません（使えるのは時計と乱数など）。ネットワークは、次の「通信」の接続先だけです。
+
+## 通信
+
+外のサービスと連携するプラグインは、接続先のホスト名を `plugin.toml` に書きます。
+
+```toml
+hosts = ["api.example.com"]
+```
+
+接続先は、有効にするときの確認と、URL から追加するときの警告に出ます。ホストの関数 `request`（名前空間 `extism:host/user`）で呼びます。
+
+- 入力: `{"url": "https://api.example.com/…", "method": "GET", "headers": {}, "body": "…"}`。`url` 以外は省けます。`method` は GET・POST・PUT・PATCH・DELETE
+- 返事: `{"ok": {"status": 200, "headers": {…}, "body": "…"}}` か `{"error": "<文>"}`
+
+接続できるのは、`hosts` に書いたホストの https だけです。名前の変換先が手元のネットワークなら接続しません。転送は追わず、`status` と `location` をそのまま返します。返事は UTF-8 の文字で 8 MB まで、待ち時間は 60 秒までで、待つ間は 1 回の呼び出しの 5 秒に数えません。`request` は関数 `command` と `tool` で使えます。接続先があるプラグインのツールは、`write` の権限があるものと同じく、読み取りのみの接続と毎日の声かけでは使えません。
 
 ## 表示言語
 

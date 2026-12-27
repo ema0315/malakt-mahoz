@@ -3494,6 +3494,7 @@ open class NativeTest : Screens() {
         val row = ui.onNodeWithTag("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
         val before = row.getUnclippedBoundsInRoot()
         assertTrue(before.width > ui.onRoot().getUnclippedBoundsInRoot().width)
+        assertTrue(before.width < ui.onRoot().getUnclippedBoundsInRoot().width * 1.6f)
         ui.onNodeWithTag("pick-list").performTouchInput { swipe(Offset(200.dp.toPx(), 20f), Offset(20f, 20f)) }
         until { row.getUnclippedBoundsInRoot().left < before.left }
     }
