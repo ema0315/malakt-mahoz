@@ -8,9 +8,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.fonts.Font as DeviceFont
 import android.graphics.fonts.FontFamily as DeviceFamily
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -187,17 +189,34 @@ object Look {
     }
 
     fun follow(context: Context): () -> Unit {
-        val modes = context.getSystemService(UiModeManager::class.java)
-        val speed = ValueAnimator.DurationScaleChangeListener { calm = it == 0f }
-        val contrasts = UiModeManager.ContrastChangeListener { contrast = it }
-        calm = ValueAnimator.getDurationScale() == 0f
-        contrast = modes.contrast
-        ValueAnimator.registerDurationScaleChangeListener(speed)
-        modes.addContrastChangeListener(context.mainExecutor, contrasts)
+        val speed = if (Build.VERSION.SDK_INT >= 33) followSpeed() else readSpeed()
+        val contrasts: () -> Unit = if (Build.VERSION.SDK_INT >= 34) followContrast(context) else ({})
         return {
-            ValueAnimator.unregisterDurationScaleChangeListener(speed)
-            modes.removeContrastChangeListener(contrasts)
+            speed()
+            contrasts()
         }
+    }
+
+    private fun readSpeed(): () -> Unit {
+        calm = !ValueAnimator.areAnimatorsEnabled()
+        return {}
+    }
+
+    @RequiresApi(33)
+    private fun followSpeed(): () -> Unit {
+        val speed = ValueAnimator.DurationScaleChangeListener { calm = it == 0f }
+        calm = ValueAnimator.getDurationScale() == 0f
+        ValueAnimator.registerDurationScaleChangeListener(speed)
+        return { ValueAnimator.unregisterDurationScaleChangeListener(speed) }
+    }
+
+    @RequiresApi(34)
+    private fun followContrast(context: Context): () -> Unit {
+        val modes = context.getSystemService(UiModeManager::class.java)
+        val contrasts = UiModeManager.ContrastChangeListener { contrast = it }
+        contrast = modes.contrast
+        modes.addContrastChangeListener(context.mainExecutor, contrasts)
+        return { modes.removeContrastChangeListener(contrasts) }
     }
 
     fun load(assets: AssetManager) {
@@ -237,15 +256,16 @@ object Fonts {
     fun family(names: List<String>): FontFamily? {
         val found = names.filter(::has)
         val first = found.firstOrNull() ?: return null
-        if (first in carried && found.size == 1) return if (first == SEED_NAME) Look.stock else Look.stockMono
+        if (first in carried && (found.size == 1 || Build.VERSION.SDK_INT < 29)) return if (first == SEED_NAME) Look.stock else Look.stockMono
         return families.getOrPut(found) {
-            val face = runCatching { joined(found) }.getOrNull() ?: checkNotNull(face(first))
+            val face = (if (Build.VERSION.SDK_INT >= 29) runCatching { joined(found) }.getOrNull() else null) ?: checkNotNull(face(first))
             FontFamily(Ready(face, FontWeight.Normal), Ready(heavy(face), FontWeight.Bold))
         }
     }
 
-    private fun heavy(face: Typeface) = Typeface.create(face, 700, false)
+    private fun heavy(face: Typeface) = if (Build.VERSION.SDK_INT >= 28) Typeface.create(face, 700, false) else Typeface.create(face, Typeface.BOLD)
 
+    @RequiresApi(29)
     private fun joined(names: List<String>): Typeface {
         val parts = names.map { name ->
             val fonts = carried[name]?.map { DeviceFont.Builder(assets, it).build() } ?: listOf(DeviceFont.Builder(files.getValue(name)).build())

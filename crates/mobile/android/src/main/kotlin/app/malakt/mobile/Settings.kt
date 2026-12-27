@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
@@ -595,7 +596,7 @@ private fun AlertSetting(m: Mobile, row: JSONObject) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) m.schedule(true) else m.fail(tr("通知が許可されていません")) }
     OnOff(m.hasAlerts, row.text("name"), "switch:${row.text("id")}") { on ->
-        val need = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        val need = Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (on && need) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else m.schedule(on)
     }
 }

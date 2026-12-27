@@ -87,6 +87,7 @@ irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
 | macOS | 27.3.1 及以上 |
 | Windows | Windows 11 26H2 及以上 |
 | Linux | Ubuntu 26.04 LTS 及以上 |
+| Android | 17 及以上 |
 | iOS | 27.3.1 及以上 |
 
 ## 啟動與建置

@@ -12,12 +12,12 @@ case "$kind" in
 esac
 target=$(echo "$rust" | tr - _)
 linker=$(echo "$target" | tr '[:lower:]' '[:upper:]')
-export "CC_$target=$bin/${rust}35-clang" "AR_$target=$bin/llvm-ar"
-export "CARGO_TARGET_${linker}_LINKER=$bin/${rust}35-clang"
+export "CC_$target=$bin/${rust}26-clang" "AR_$target=$bin/llvm-ar"
+export "CARGO_TARGET_${linker}_LINKER=$bin/${rust}26-clang"
 cargo rustc --locked -p malakt-mobile --lib --target "$rust" --profile "$profile" --features "$features" -- -C link-arg=-Wl,-z,max-page-size=16384
 out=target/mobile-android
 mkdir -p "$out/jniLibs/$abi" "$out/res/drawable" target/gh
-(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=android GOARCH=$go CC=$bin/${rust}35-clang \
+(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=android GOARCH=$go CC=$bin/${rust}26-clang \
     go build -trimpath -ldflags '-s -w -extldflags=-Wl,-z,max-page-size=16384,-soname,libgh.so' -buildmode=c-shared -o "../../../target/gh/$abi.so" .)
 cp "target/gh/$abi.so" "$out/jniLibs/$abi/libgh.so"
 cp crates/app/assets/icon/icon.png "$out/res/drawable/"

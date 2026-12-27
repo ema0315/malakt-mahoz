@@ -7,6 +7,7 @@ import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.DocumentsContract
@@ -53,7 +54,10 @@ import org.json.JSONObject
 val HEARS by lazy { listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT).all(WebViewFeature::isFeatureSupported) }
 
 fun passkeys(context: Context) = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION) &&
-    context.packageManager.queryIntentServices(Intent("android.service.credentials.CredentialProviderService"), PackageManager.ResolveInfoFlags.of(0)).isNotEmpty()
+    context.packageManager.services(Intent("android.service.credentials.CredentialProviderService")).isNotEmpty()
+
+private fun PackageManager.services(intent: Intent) =
+    if (Build.VERSION.SDK_INT >= 33) queryIntentServices(intent, PackageManager.ResolveInfoFlags.of(0)) else queryIntentServices(intent, 0)
 
 private const val SEARCH = "https://www.google.com/search?q="
 
