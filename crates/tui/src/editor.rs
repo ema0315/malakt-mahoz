@@ -1,9 +1,12 @@
+use malakt_core::mention;
 use unicode_width::UnicodeWidthChar;
 
 #[derive(Default, Clone)]
 pub struct Editor {
     text: Vec<char>,
     at: usize,
+    pub call_at: usize,
+    pub calls_closed: Option<String>,
 }
 
 impl Editor {
@@ -12,11 +15,24 @@ impl Editor {
         Self {
             at: text.len(),
             text,
+            ..Self::default()
         }
     }
 
     pub fn text(&self) -> String {
         self.text.iter().collect()
+    }
+
+    pub fn head(&self) -> String {
+        self.text[..self.at].iter().collect()
+    }
+
+    pub fn call(&mut self, name: &str) {
+        let tail: String = self.text[self.at..].iter().collect();
+        *self = Self::with(&mention::call(&self.head(), name));
+        let at = self.at;
+        self.insert(&tail);
+        self.at = at;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -25,6 +41,7 @@ impl Editor {
 
     pub fn take(&mut self) -> String {
         self.at = 0;
+        self.call_at = 0;
         std::mem::take(&mut self.text).into_iter().collect()
     }
 
@@ -35,6 +52,7 @@ impl Editor {
     }
 
     pub fn insert(&mut self, text: &str) {
+        self.call_at = 0;
         for c in text.chars().filter(|c| *c == '\n' || !c.is_control()) {
             self.text.insert(self.at, c);
             self.at += 1;
@@ -42,6 +60,7 @@ impl Editor {
     }
 
     pub fn press(&mut self, key: &str) -> bool {
+        self.call_at = 0;
         match key {
             "backspace" if self.at > 0 => {
                 self.at -= 1;
@@ -104,6 +123,17 @@ mod tests {
         let (rows, caret) = Editor::with("吾輩は猫である").rows(8);
         assert_eq!(rows, ["吾輩は猫", "である"]);
         assert_eq!(caret, (6, 1));
+    }
+
+    #[test]
+    fn a_called_name_replaces_the_word_before_the_caret_and_keeps_the_rest() {
+        let mut editor = Editor::with("/q7 吾輩");
+        for key in ["left", "left", "left"] {
+            editor.press(key);
+        }
+        editor.call("q7xk2mvp");
+        assert_eq!(editor.text(), "/q7xk2mvp  吾輩");
+        assert_eq!(editor.head(), "/q7xk2mvp ");
     }
 
     #[test]

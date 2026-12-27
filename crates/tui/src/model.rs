@@ -7,13 +7,13 @@ use malakt_ai::shelf::{by_access, shelve};
 use malakt_ai::{Effort, Provider};
 use malakt_core::Store;
 use malakt_words::say;
-use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
 use crate::agents::Found;
 use crate::app::Cursor;
 use crate::bot::only_in_app;
 use crate::editor::Editor;
+use crate::lookup::{Lookups, Want};
 use crate::seat::Seat;
 
 pub const COMMAND: &str = "/model";
@@ -51,11 +51,18 @@ pub struct Around<'a> {
     pub app_open: bool,
     pub keyed: Option<&'a [Provider]>,
     pub found: Option<&'a Found>,
+    pub lookups: Option<&'a Lookups>,
 }
 
 impl<'a> Around<'a> {
-    pub fn of(app_open: bool, keyed: &'a Option<Vec<Provider>>, found: &'a Option<Found>) -> Self {
+    pub fn of(
+        app_open: bool,
+        keyed: &'a Option<Vec<Provider>>,
+        found: &'a Option<Found>,
+        lookups: &'a Lookups,
+    ) -> Self {
         Self {
+            lookups: Some(lookups),
             app_open,
             keyed: keyed.as_deref(),
             found: found.as_ref(),
@@ -135,6 +142,12 @@ impl Known {
         }
         let listed = self.lists.of(provider);
         listed.map(seat::Listed::ids).unwrap_or_default()
+    }
+
+    fn unsettled(&self, provider: Provider, shell: Option<&str>, model: &str) -> bool {
+        let found = entry(self.agent_models(provider, shell), model);
+        provider.is_agent()
+            && found.is_none_or(|m| m.agent.as_ref().is_none_or(|a| a.settings.is_none()))
     }
 
     pub fn label(&self, seat: &Seat, width: usize) -> String {
@@ -274,12 +287,20 @@ struct Page {
     step: Step,
     query: Editor,
     cursor: Cursor<Pick>,
+    moved: bool,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Status {
+    pub busy: bool,
+    pub fault: Option<String>,
+    pub reloads: bool,
 }
 
 pub enum Next {
     Stay,
     Close,
-    Look(Value),
+    Look(Want),
     Choose(Choice),
 }
 
@@ -311,10 +332,19 @@ impl Chooser {
             step,
             query: Editor::with(query),
             cursor: Cursor::default(),
+            moved: false,
         });
+        self.settle(known, around);
+    }
+
+    pub fn settle(&mut self, known: &Known, around: Around) {
         let rows = self.rows(known, around);
-        let now = match &self.page().step {
-            _ if !query.is_empty() => None,
+        let page = self.page();
+        if page.moved && page.cursor.on(&picks_of(&rows)).is_some() {
+            return;
+        }
+        let now = match &page.step {
+            _ if !page.query.text().is_empty() => None,
             Step::Model(provider) => {
                 let used = Pick::Model(*provider, known.seats.model_of(*provider).to_owned());
                 let now = rows.iter().position(|row| row.now);
@@ -324,6 +354,44 @@ impl Chooser {
         };
         let picks = picks(rows);
         self.page_mut().cursor.choose(now.unwrap_or(0), &picks);
+    }
+
+    fn asked_of(&self) -> Option<(Provider, &str)> {
+        match &self.page().step {
+            Step::Service => None,
+            Step::Model(provider) => Some((*provider, "")),
+            Step::Effort(provider, model) => Some((*provider, model)),
+        }
+    }
+
+    fn want(&self, known: &Known, provider: Provider, model: &str, again: bool) -> Want {
+        Want {
+            provider,
+            shell: self.shell(known, provider).filter(|_| provider.is_agent()),
+            model: model.to_owned(),
+            picked: false,
+            again,
+        }
+    }
+
+    pub fn status(&self, known: &Known, around: Around) -> Status {
+        let Some((provider, model)) = self.asked_of().filter(|(p, _)| p.is_agent()) else {
+            return Status::default();
+        };
+        let key = self.want(known, provider, model, false).key();
+        let lookups = around.lookups;
+        Status {
+            busy: lookups.is_some_and(|l| l.busy(&key)),
+            fault: lookups.and_then(|l| l.fault(&key)).map(str::to_owned),
+            reloads: true,
+        }
+    }
+
+    pub fn reload(&self, known: &Known) -> Option<Want> {
+        let (provider, model) = self.asked_of().filter(|(p, _)| p.is_agent())?;
+        let used = known.seats.model_of(provider);
+        let model = Some(model).filter(|m| !m.is_empty()).unwrap_or(used);
+        Some(self.want(known, provider, model, true))
     }
 
     pub fn title(&self, known: &Known) -> String {
@@ -374,7 +442,10 @@ impl Chooser {
                     false => known.seats.effort_of(*provider, model),
                 };
                 let shell = self.shell(known, *provider);
-                let efforts = known.efforts(*provider, shell.as_deref(), model);
+                let mut efforts = known.efforts(*provider, shell.as_deref(), model);
+                if efforts.is_empty() {
+                    efforts.push(Effort::Default);
+                }
                 let efforts = efforts.into_iter();
                 let hit = efforts.filter(|e| e.label().to_lowercase().contains(&query));
                 hit.map(|effort| Row {
@@ -403,6 +474,7 @@ impl Chooser {
 
     pub fn step(&mut self, up: bool, known: &Known, around: Around) {
         let picks = picks(self.rows(known, around));
+        self.page_mut().moved = true;
         self.page_mut().cursor.step(up, &picks);
     }
 
@@ -412,6 +484,7 @@ impl Chooser {
 
     pub fn point(&mut self, ix: usize, known: &Known, around: Around) {
         let picks = picks(self.rows(known, around));
+        self.page_mut().moved = true;
         self.page_mut().cursor.choose(ix, &picks);
     }
 
@@ -431,20 +504,21 @@ impl Chooser {
         let (provider, model, effort) = match rows.swap_remove(on).pick {
             Pick::Service(provider) => {
                 self.turn(Step::Model(provider), "", known, around);
-                let chat = format!("fit:{}", provider.as_str());
-                let mut look = json!({"do": "mind", "chat": chat, "models": true});
-                if provider.is_agent() {
-                    look["shell"] = json!(self.shell(known, provider));
-                }
-                return Next::Look(look);
+                let used = known.seats.model_of(provider).to_owned();
+                return Next::Look(self.want(known, provider, &used, false));
             }
             Pick::Model(provider, model) => {
-                if !known
-                    .efforts(provider, self.shell(known, provider).as_deref(), &model)
-                    .is_empty()
-                {
+                let shell = self.shell(known, provider);
+                let shell = shell.as_deref();
+                if !known.efforts(provider, shell, &model).is_empty() {
+                    let unsettled = known.unsettled(provider, shell, &model);
+                    let mut want = self.want(known, provider, &model, false);
+                    want.picked = true;
                     self.turn(Step::Effort(provider, model), "", known, around);
-                    return Next::Stay;
+                    return match unsettled {
+                        true => Next::Look(want),
+                        false => Next::Stay,
+                    };
                 }
                 (provider, model, Effort::Default)
             }
@@ -459,6 +533,10 @@ impl Chooser {
     }
 }
 
+fn picks_of(rows: &[Row]) -> Vec<Pick> {
+    rows.iter().map(|row| row.pick.clone()).collect()
+}
+
 fn picks(rows: Vec<Row>) -> Vec<Pick> {
     rows.into_iter().map(|row| row.pick).collect()
 }
@@ -466,11 +544,13 @@ fn picks(rows: Vec<Row>) -> Vec<Pick> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
 
     const OPEN: Around = Around {
         app_open: true,
         keyed: None,
         found: None,
+        lookups: None,
     };
 
     fn known(settings: &[(&str, serde_json::Value)]) -> Known {
@@ -532,7 +612,7 @@ mod tests {
         let mut chooser = Chooser::open(now, "", &known, OPEN);
         assert!(matches!(
             chooser.enter(&known, OPEN),
-            Next::Look(ask) if ask["chat"] == "fit:claude"
+            Next::Look(want) if want.ask()["chat"] == "fit:claude"
         ));
         assert_eq!(names(&chooser, &known)[0], "Claude Opus 5.6");
         chooser.step(false, &known, OPEN);
@@ -588,6 +668,7 @@ mod tests {
             app_open: true,
             keyed: Some(&[Provider::Claude, Provider::OpenCode]),
             found: None,
+            lookups: None,
         };
         let chooser = Chooser::open(now, "", &known, around);
         let rows = chooser.rows(&known, around);
@@ -606,6 +687,7 @@ mod tests {
                 app_open,
                 keyed: Some(&[Provider::Claude, Provider::OpenAi]),
                 found: Some(&found),
+                lookups: None,
             };
             let chooser = Chooser::open(now.clone(), "", &known, around);
             let rows = chooser.rows(&known, around);
@@ -639,10 +721,10 @@ mod tests {
     fn opened_at_agent(known: &Known) -> (Chooser, Value) {
         let now = sits(Provider::OpenAi, "m8x2", Effort::Default);
         let mut chooser = Chooser::open(now, "acp-codex", known, OPEN);
-        let Next::Look(ask) = chooser.enter(known, OPEN) else {
+        let Next::Look(want) = chooser.enter(known, OPEN) else {
             panic!("サービスを選んでいない");
         };
-        (chooser, ask)
+        (chooser, want.ask())
     }
 
     #[test]
@@ -672,6 +754,24 @@ mod tests {
         assert!(matches!(
             chooser.enter(&known, OPEN),
             Next::Choose(choice) if choice.provider == "acp-codex" && choice.model.is_empty()
+        ));
+    }
+
+    #[test]
+    fn a_list_that_arrives_takes_the_place_of_the_one_model_and_asks_for_its_depths() {
+        let provider = Provider::parse("acp-codex").unwrap();
+        let empty = known(&[]);
+        let (mut chooser, _) = opened_at_agent(&empty);
+        assert_eq!(names(&chooser, &empty), ["標準のモデル"]);
+        let mut model = told("k3v8");
+        model["agent"]["settings"] = Value::Null;
+        let listed = json!({models_key(provider, None): [model]});
+        let filled = known(&[(acp_options::MODELS_SETTING, listed)]);
+        chooser.settle(&filled, OPEN);
+        assert_eq!(names(&chooser, &filled), ["k3v8"]);
+        assert!(matches!(
+            chooser.enter(&filled, OPEN),
+            Next::Look(want) if want.model == "k3v8"
         ));
     }
 }
