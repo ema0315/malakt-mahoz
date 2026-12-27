@@ -484,10 +484,21 @@ fn the_screen_opens_with_the_app() {
     let mut on = locked_desk_with_the_app_open();
     let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
-        s.contains("ロック中") && s.contains("Ctrl+Q で閉じる")
+        s.contains("ロック中") && s.contains("Ctrl+C か Ctrl+Q で閉じる")
     });
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "アプリの解除で開く", task_shown);
+}
+
+#[test]
+fn ctrl_c_closes_the_lock_screen() {
+    let on = locked_desk_with_the_app_open();
+    let terminal = on.desk.open();
+    wait(&terminal, "ロック中で開く", |s| {
+        s.contains("ロック中")
+    });
+    press(&terminal, &["\x03"]);
+    closes(&terminal);
 }
 
 #[test]

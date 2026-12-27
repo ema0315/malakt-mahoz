@@ -4006,6 +4006,17 @@ open class NativeTest : Screens() {
         until { !shown("menu:貼り付け") }
     }
 
+    @Test fun aTapOnATerminalOfThePcClicksInAProgramThatTakesTheMouse() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread {
+            pane.type("mouse")
+            pane.press("enter")
+        }
+        until { "$ mouse" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click(topLeft + Offset(width / 2f, 1f)) }
+        until { pane.sheet.text().lines().any { it.startsWith("click ") && it.endsWith(" 0") } }
+    }
+
     private fun terminalOfPc(): Far {
         knowPc()
         on { window.go(Place("terminal")) }
@@ -4046,6 +4057,19 @@ open class NativeTest : Screens() {
         tap("key:ctrl")
         ui.runOnUiThread { pane.type("c") }
         until { pane.sheet.back == 0 && "$ ^C" in pane.sheet.text().lines() }
+        assertTrue(pane.ctrl)
+        ui.runOnUiThread {
+            val typing = checkNotNull(screenOfPc().onCreateInputConnection(EditorInfo()))
+            typing.setComposingText("ｑ", 1)
+            typing.setComposingText("あ", 1)
+        }
+        tap("key:tab")
+        until { "$ [ctrl+q][ctrl+a][ctrl+tab]" in pane.sheet.text().lines() }
+        tap("key:break")
+        assertTrue(pane.ctrl)
+        tap("key:ctrl")
+        ui.runOnUiThread { pane.type("c") }
+        until { pane.sheet.text().lines().last() == "$ c" }
         assertFalse(pane.ctrl)
     }
 
