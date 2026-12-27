@@ -318,3 +318,6 @@ bot が覚えたことを 1 つ消す	Delete one of the bot's memories
 bot のルーティンを削除する	Delete a routine of a bot
 外部通知のルールを削除する	Delete an external notification rule
 自分で保存したテーマを削除する	Delete a theme you saved
+確認できる人がいない実行では、自動で行う範囲を広げられません	A run nobody can confirm can't widen what runs automatically
+設定で断っている操作です	Your settings refuse this operation
+設定で確認する操作は、確認できる人がいない実行ではできません	Operations set to ask can't be done in a run nobody can confirm
