@@ -6231,7 +6231,9 @@ impl AiPane {
                     .test_support()
             });
         let shown_bot = shown_bot.filter(|_| backdrop.is_some());
-        let halo = shown_bot.as_ref().map(|bot| crate::backdrop::halo(bot, cx));
+        let halo = shown_bot
+            .as_ref()
+            .and_then(|bot| crate::backdrop::halo(bot, cx));
         let ink = shown_bot.and_then(|bot| crate::backdrop::ink(&bot, cx));
         let body = col()
             .relative()

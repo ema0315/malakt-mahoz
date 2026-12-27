@@ -234,6 +234,43 @@ pub struct Shadow {
 }
 
 impl Shadow {
+    pub fn strength(&self) -> f32 {
+        self.alpha.unwrap_or_else(|| self.implied()).clamp(0., 1.)
+    }
+
+    fn implied(&self) -> f32 {
+        if self.color.is_some() || self.width.is_some() || self.blur.is_some() {
+            SHADOW_ALPHA
+        } else {
+            0.
+        }
+    }
+
+    fn settled(mut self) -> Self {
+        if self.alpha == Some(self.implied()) {
+            self.alpha = None;
+        }
+        self
+    }
+
+    pub fn faded(&self, alpha: f32) -> Self {
+        Self {
+            alpha: Some(alpha),
+            ..self.clone()
+        }
+        .settled()
+    }
+
+    pub fn styled(&self, change: impl FnOnce(&mut Self)) -> Self {
+        let mut next = self.clone();
+        change(&mut next);
+        next.alpha = Some(match self.strength() {
+            0. => SHADOW_ALPHA,
+            on => on,
+        });
+        next.settled()
+    }
+
     pub fn key(&self) -> String {
         let tuning = Tuning {
             alpha: self.alpha,
