@@ -1235,6 +1235,11 @@ fn terminal(frame: &mut Frame, area: Rect, terminal: &malakt_term::Terminal, on:
 
 fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
     let area = area.inner(Margin::new(1, 0));
+    if app.quit_asked.is_some() {
+        let ask = say!("もう一度 Ctrl+C で閉じる");
+        put(frame, area, Line::styled(ask, ink(GOLD)));
+        return;
+    }
     if let Some(notice) = &app.notice {
         put(frame, area, Line::styled(notice.clone(), ink(RED)));
         return;
@@ -1373,6 +1378,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     keys.push(("s".into(), say!("左のメニュー")));
     keys.push(("Ctrl+L".into(), say!("ロック")));
     keys.push(("q / Ctrl+Q".into(), say!("画面を閉じる")));
+    keys.push(("Ctrl+C × 2".into(), say!("画面を閉じる")));
     let room = whole.height.saturating_sub(2) as usize;
     let columns = if keys.len() > room && whole.width >= 100 {
         2
