@@ -13,6 +13,8 @@ use crate::shell::{self, Event, Follow, Shell, Spec};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 const AGY: &str = "agy";
+const MUSE: &str = "muse";
+const MUSE_ACP: (&str, &str) = ("MUSE_EXPERIMENTAL_ACP", "on");
 const AGY_WINDOW: u64 = 200_000;
 pub const MODELS_WAIT: Duration = Duration::from_secs(180);
 const AUTH_REQUIRED: i64 = -32000;
@@ -730,11 +732,18 @@ pub fn command_words(line: &str) -> Vec<String> {
     words
 }
 
-pub fn window(command: &str) -> Option<u64> {
+fn program_name(command: &str) -> Option<String> {
     let program = command_words(command).into_iter().next()?;
     let file = program.rsplit(['/', '\\']).next()?;
-    let name = file.split('.').next()?;
-    (name == AGY).then_some(AGY_WINDOW)
+    file.split('.').next().map(str::to_owned)
+}
+
+pub fn window(command: &str) -> Option<u64> {
+    (program_name(command)? == AGY).then_some(AGY_WINDOW)
+}
+
+fn env_of(command: &str) -> Option<(String, String)> {
+    (program_name(command)? == MUSE).then(|| (MUSE_ACP.0.to_owned(), MUSE_ACP.1.to_owned()))
 }
 
 #[derive(Debug, Clone)]
@@ -777,6 +786,12 @@ pub fn programs(command: &str) -> Vec<String> {
 }
 
 fn agent_spec(command: &str, shell: &Shell, installed: impl Fn(&str) -> bool) -> Spec {
+    let mut spec = started(command, shell, installed);
+    spec.env.extend(env_of(command));
+    spec
+}
+
+fn started(command: &str, shell: &Shell, installed: impl Fn(&str) -> bool) -> Spec {
     let ways = ways(command);
     if shell.is_wsl() {
         let tries: String = match ways.as_slice() {
@@ -1618,6 +1633,24 @@ mod tests {
         assert_eq!(launch.spec.cwd, Some(cwd()));
         assert_eq!(launch.dir, cwd());
         assert!(super::launch("k3vn8rtc", "  ", &cwd(), &here).is_err());
+    }
+
+    #[test]
+    fn muse_code_starts_with_its_acp_switch_in_every_shell() {
+        let set = [("MUSE_EXPERIMENTAL_ACP".to_owned(), "on".to_owned())];
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        assert_eq!(agent_spec("muse acp", &here, |_| false).env, set);
+        assert_eq!(
+            agent_spec("\"C:\\q7xk2mvp\\muse.exe\" acp", &here, |_| false).env,
+            set
+        );
+        assert!(agent_spec("k3vn8rtc acp", &here, |_| false).env.is_empty());
+        let wsl = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        };
+        assert_eq!(agent_spec("muse acp", &wsl, |_| false).env[1..], set);
     }
 
     #[test]

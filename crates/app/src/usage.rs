@@ -589,6 +589,7 @@ fn read_meter(
                 .map_err(|e| say!("{e}。agy を最新にして、サインインしてください", e))?;
             meter::antigravity_meter(&output)
         }
+        Plan::Muse => meter::muse_meter(&run(meter::MUSE_USAGE, shell)?),
         Plan::ChatGpt => {
             let email = malakt_ai::chatgpt::Account::load(&*config.keys)?.and_then(|a| a.email);
             meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), shell, talk)

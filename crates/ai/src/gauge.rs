@@ -35,10 +35,11 @@ pub enum Plan {
     CursorAgent,
     GrokBuild,
     Antigravity,
+    Muse,
 }
 
 impl Plan {
-    const ALL: [Plan; 9] = [
+    const ALL: [Plan; 10] = [
         Plan::ChatGpt,
         Plan::Cursor,
         Plan::Go,
@@ -48,6 +49,7 @@ impl Plan {
         Plan::CursorAgent,
         Plan::GrokBuild,
         Plan::Antigravity,
+        Plan::Muse,
     ];
 
     pub fn name(self) -> &'static str {
@@ -61,6 +63,7 @@ impl Plan {
             Plan::CursorAgent => "cursor-agent",
             Plan::GrokBuild => "grok-build",
             Plan::Antigravity => "antigravity",
+            Plan::Muse => "muse",
         }
     }
 
@@ -73,6 +76,7 @@ impl Plan {
                 | Plan::CursorAgent
                 | Plan::GrokBuild
                 | Plan::Antigravity
+                | Plan::Muse
         )
     }
 
@@ -91,6 +95,7 @@ impl Plan {
             Plan::CursorAgent => agent(CURSOR_AGENT),
             Plan::GrokBuild => agent(GROK_AGENT),
             Plan::Antigravity => agent(AGY_AGENT),
+            Plan::Muse => agent(MUSE_AGENT),
         }
     }
 }
@@ -102,6 +107,7 @@ const CLAUDE_AGENT: &str = "acp-claude";
 const CURSOR_AGENT: &str = "acp-cursor";
 const GROK_AGENT: &str = "acp-grok";
 const AGY_AGENT: &str = "acp-agy";
+const MUSE_AGENT: &str = "acp-muse";
 
 fn agent(id: &str) -> Provider {
     Provider::ALL
@@ -130,6 +136,7 @@ pub fn billing(provider: Provider, model: &str) -> Billing {
         provider if provider.as_str() == CURSOR_AGENT => Billing::Plan(Plan::CursorAgent),
         provider if provider.as_str() == GROK_AGENT => Billing::Plan(Plan::GrokBuild),
         provider if provider.as_str() == AGY_AGENT => Billing::Plan(Plan::Antigravity),
+        provider if provider.as_str() == MUSE_AGENT => Billing::Plan(Plan::Muse),
         provider => meter::price_service(provider).map_or(Billing::Free, Billing::Api),
     }
 }
@@ -722,6 +729,7 @@ mod tests {
             billing(agent(GROK_AGENT), ""),
             Billing::Plan(Plan::GrokBuild)
         );
+        assert_eq!(billing(agent(MUSE_AGENT), ""), Billing::Plan(Plan::Muse));
         assert_eq!(
             billing(agent(AGY_AGENT), ""),
             Billing::Plan(Plan::Antigravity)
