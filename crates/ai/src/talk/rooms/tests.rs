@@ -23,6 +23,7 @@ struct World {
     halted: Vec<String>,
     began: Vec<usize>,
     awaits: bool,
+    holds: bool,
     made: Vec<Value>,
     offers: Vec<ToolDef>,
     lacks: Option<Vec<Lack>>,
@@ -150,7 +151,7 @@ impl Tools for Mock {
             plugin_reads: None,
             borrows: false,
             relayed: false,
-            always: false,
+            always: call.name == tools::RUN_SHELL,
         };
         (permit::Run::default(), asked)
     }
@@ -161,6 +162,10 @@ impl Tools for Mock {
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {
         self.with(|world| world.ran.push(call.name.clone()));
+        let mut world = open(&self.0 .0);
+        while world.holds && call.name == tools::RUN_SHELL {
+            world = self.0 .1.wait(world).unwrap();
+        }
         Ok("w5t2hx8b".into())
     }
 }
@@ -467,6 +472,28 @@ fn a_follow_up_is_read_right_after_the_tools() {
     let sent = mock.sent();
     assert_eq!(sent.len(), 2);
     assert!(sent[1].contains("w5t2hx8b") && sent[1].contains(SECOND));
+}
+
+#[test]
+fn a_follow_up_is_read_while_a_command_still_runs_and_the_result_follows() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.holds = true);
+    thinking(&rooms);
+    let command = json!({"command": "q7xk2mvp"});
+    mock.answers(FIRST, reply("", &[(tools::RUN_SHELL, command)]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    mock.answers("w5t2hx8b", reply(THIRD, &[]));
+    until(&rooms, |_| mock.with(|world| !world.ran.is_empty()));
+    say(&rooms, SECOND);
+    until(&rooms, |state| {
+        texts(state).iter().any(|row| *row == ("bot", REPLY))
+    });
+    let read = mock.sent()[1].clone();
+    assert!(read.contains(crate::talk::STILL_RUNNING) && read.contains(SECOND));
+    assert!(!read.contains("w5t2hx8b"));
+    mock.with(|world| world.holds = false);
+    let state = ended(&rooms);
+    assert_eq!(texts(&state).last(), Some(&("bot", THIRD)));
 }
 
 #[test]

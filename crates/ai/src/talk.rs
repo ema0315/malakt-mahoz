@@ -10,12 +10,14 @@ use crate::usage::{self, Tokens};
 use crate::wire::{self, Media, Reply, Request, ToolCall, Turn};
 use crate::{compact, reply, toolbox};
 
+mod behind;
 mod fitting;
 mod rooms;
 #[cfg(feature = "desktop")]
 mod service;
 mod using;
 
+pub use behind::{ended_report, HEARD_GRACE, STILL_RUNNING};
 pub use fitting::COMPACT;
 pub use rooms::{
     AskedBy, Asks, Branch, ChatState, Coordinator, Decision, Errand, Host, Keep, Look, Message,

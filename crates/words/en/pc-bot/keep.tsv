@@ -26,5 +26,3 @@ crates/app/src/ai/mirror.rs	別のウィンドウのシェルの出力が、途�
 crates/app/src/ai/mirror.rs	別のウィンドウのシェルの出力を読めませんでした: {error}
 crates/app/src/ai/reports.rs	*
 crates/app/src/ai_view.rs	ユーザーは、チャットだけのウィンドウを開いています。
-crates/app/src/ai.rs	裏で実行していたコマンドが終わりました。\nコマンド: {command}\n{text}
-crates/app/src/ai.rs	コマンドはまだ動いています。止めていません。結果は終わったらこの会話に届きます。ユーザーから続きの発言が届いたので、先にそれを読んでください。
