@@ -1941,6 +1941,7 @@ mod tests {
         choose(&mut page, &mut s, "起動時に自動起動");
         choose(&mut page, &mut s, "ポート番号");
         choose(&mut page, &mut s, "ポート");
+        page.editor = Some(Editor::default());
         typed_and_entered(&mut page, &mut s, "40001");
         let kept = Config {
             autostart: true,
