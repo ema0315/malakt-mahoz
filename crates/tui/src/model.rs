@@ -687,7 +687,7 @@ mod tests {
         for app_open in [true, false] {
             let around = Around {
                 app_open,
-                keyed: Some(&[Provider::Claude, Provider::OpenAi]),
+                keyed: Some(&[Provider::Claude, Provider::ChatGpt]),
                 found: Some(&found),
                 lookups: None,
             };
@@ -697,7 +697,7 @@ mod tests {
             let agent = Provider::parse("acp-codex").unwrap();
             assert_eq!(
                 picks,
-                [Provider::OpenAi, agent, Provider::Claude].map(Pick::Service)
+                [Provider::ChatGpt, agent, Provider::Claude].map(Pick::Service)
             );
             assert!(rows.iter().skip(3).all(|row| row.note.contains("未設定")));
         }
