@@ -4086,6 +4086,21 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_in_a_folder_is_listed_in_the_settings() {
+        let (dir, mut app) = open_app();
+        let skill = dir.path().join(".claude/skills/q7xk2m");
+        std::fs::create_dir_all(&skill).unwrap();
+        let text = "---\nname: q7xk2m\ndescription: 名前はまだ無い。\n---\n吾輩は猫である。";
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+        app.homes = vec![Home::at(dir.path())];
+        app.go(Go::Settings);
+        let at = app.listed.iter().position(|e| e.key == manage::SKILLS);
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let page = app.opened_page(at.unwrap(), enter).unwrap();
+        assert!(page.lines.iter().any(|line| line.name == "q7xk2m"));
+    }
+
+    #[test]
     fn the_lock_turns_on_only_after_the_passkey_passes() {
         let (_dir, mut app) = open_app();
         settings_at(&mut app, LOCK_ON);

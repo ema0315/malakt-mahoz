@@ -1,6 +1,8 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use malakt_core::prefs::TaskPref;
@@ -159,16 +161,26 @@ fn app_opens(db: &Path) -> std::fs::File {
 
 fn older_background(db: &Path) {
     let listener = door::open(&db.with_extension("tui.json"), "q7xk2mvp", 2).unwrap();
+    listener.set_nonblocking(true).unwrap();
     std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut line = String::new();
-            let _ = BufReader::new(&stream).read_line(&mut line);
-            if line.contains("Stop") {
-                return;
-            }
-            if line.contains("Busy") {
-                let _ = door::say(&mut &stream, &false);
-            }
+        let stopped = Arc::new(AtomicBool::new(false));
+        while !stopped.load(Ordering::Relaxed) {
+            let Ok((stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let stopped = stopped.clone();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut line);
+                if line.contains("Stop") {
+                    stopped.store(true, Ordering::Relaxed);
+                }
+                if line.contains("Busy") {
+                    let _ = door::say(&mut &stream, &false);
+                }
+            });
         }
     });
 }
