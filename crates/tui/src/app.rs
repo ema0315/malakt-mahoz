@@ -3440,6 +3440,11 @@ impl App {
                 self.copying = Some(text);
                 self.notice = Some(say!("アクセスキーをコピーしました。").into());
             }
+            Ok(manage::Step::CopyCommand(text)) => {
+                self.copying = Some(text);
+                let done = say!("Claude Code に HTTP で登録するコマンドをコピーしました。");
+                self.notice = Some(done.into());
+            }
             Ok(manage::Step::Pair) => {
                 self.note(Ok(()));
                 if let Err(error) = link::open(&self.db, home::SYNC_LINK) {
