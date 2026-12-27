@@ -8971,39 +8971,11 @@ impl MainView {
                 let over = self.sub_motion(over);
                 return under(body, list, cx).child(over);
             }
-            Some(SubModal::ClearBrowser) => {
-                let body = col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(say!("アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。")),
-                    )
-                    .child(
-                        row()
-                            .gap_2()
-                            .justify_end()
-                            .child(feel::gloss(
-                                button("browser-clear-cancel")
-                                    .label(say!("キャンセル"))
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.sub_modal = None;
-                                        cx.notify();
-                                    })),
-                            ))
-                            .child(feel::gloss(
-                                button("browser-clear-confirm")
-                                    .label(say!("消す"))
-                                    .danger()
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.clear_browser_data(cx)),
-                                    ),
-                            )),
-                    );
-                (say!("ブラウザのデータを消す"), px(440.), body)
-            }
+            Some(SubModal::ClearBrowser) => (
+                say!("ブラウザのデータを消す"),
+                px(440.),
+                self.clear_browser_question(cx),
+            ),
             Some(SubModal::RemoveAccount) => {
                 let (title, question) = self.caldav_settings.read(cx).remove_question();
                 let body = col()
@@ -9857,6 +9829,70 @@ impl MainView {
             ),
         ]);
         all
+    }
+
+    fn clear_browser_question(&self, cx: &mut Context<Self>) -> Div {
+        col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(say!("アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。")),
+                    )
+                    .child(
+                        row()
+                            .gap_2()
+                            .justify_end()
+                            .child(feel::gloss(
+                                button("browser-clear-cancel")
+                                    .label(say!("キャンセル"))
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sub_modal = None;
+                                        cx.notify();
+                                    })),
+                            ))
+                            .child(feel::gloss(
+                                button("browser-clear-confirm")
+                                    .label(say!("消す"))
+                                    .danger()
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.clear_browser_data(cx)),
+                                    ),
+                            )),
+                    )
+    }
+
+    fn section_dialog(
+        &mut self,
+        section: crate::state::CustomizeSection,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut card = setting_card(cx);
+        let items = self.customize_settings(cx);
+        for (ix, item) in items.iter().filter(|i| i.section == section).enumerate() {
+            card = card.child(self.setting_row(item, ix == 0, cx));
+        }
+        let danger = cx.theme().danger;
+        let body = col()
+            .id("section-body")
+            .gap_3()
+            .max_h(px(520.))
+            .overflow_y_scroll()
+            .child(card.flex_none())
+            .when_some(self.error.clone(), |d, error| {
+                d.child(div().text_sm().text_color(danger).child(error))
+            });
+        let under = self.dialog_as("dialog", px(640.), section.label(), col().child(body), cx);
+        if self.sub_modal != Some(SubModal::ClearBrowser) {
+            return under;
+        }
+        let question = self.clear_browser_question(cx);
+        let title = say!("ブラウザのデータを消す");
+        let over = self.dialog_as("dialog", px(440.), title, question, cx);
+        let over = self.sub_motion(over);
+        div().absolute().inset_0().child(under).child(over)
     }
 
     fn setting_row(&self, item: &Setting, first: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -12019,6 +12055,11 @@ impl MainView {
                 self.dialog(title, body, cx)
             }
             Modal::Appearance => self.render_appearance(cx),
+            Modal::Section(section) => self.section_dialog(*section, cx),
+            Modal::PluginApproval => {
+                let (title, approval) = self.plugin_approval(cx);
+                self.dialog(title, approval, cx)
+            }
             Modal::Stats(scope) => self.stats_dialog(scope.as_deref(), cx),
             Modal::ProfileIcon(id) => {
                 let (title, body) = self.profile_icon_body(id, cx)?;

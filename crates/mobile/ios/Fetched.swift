@@ -89,7 +89,7 @@ private struct FetchedList: View {
                 }
                 Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("ダウンロードの設定"), tag: "downloads-settings") {
                     m.layers.closeMenus()
-                    m.settings("Browser")
+                    m.settingsSection("Browser", tr("ダウンロードの設定"))
                 }
             }
             .padding(.leading, s(2))
