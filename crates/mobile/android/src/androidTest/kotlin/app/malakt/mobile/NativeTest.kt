@@ -4026,6 +4026,12 @@ open class NativeTest : Screens() {
         await("pick:copy")
         tap("pick:copy")
         until { m.clipboard() == "q7xk2mvp" && !shown("pick:copy") }
+        ui.runOnUiThread {
+            pane.mark = checkNotNull(pane.sheet.word(GridSpot(line, 4)))
+            m.remote.push(pane.pc, "type", "terminal" to checkNotNull(pane.terminal), "text" to "\nseq 90\n")
+        }
+        until { pane.sheet.text().lines().let { rows -> "90" in rows && rows.none { "q7xk2mvp" in it } } }
+        ui.runOnUiThread { assertEquals("q7xk2mvp", pane.sheet.text(checkNotNull(pane.mark))) }
         ui.runOnUiThread { pane.mark = pane.sheet.all() }
         await("pick:all")
         ui.runOnUiThread { pane.press("enter") }

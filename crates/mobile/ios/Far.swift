@@ -87,7 +87,7 @@ struct GridRange: Equatable {
 
     func take(_ news: Record) {
         let end = lost + history
-        for (y, line) in lines.enumerated() where first + y < end { passed[first + y] = line }
+        for (y, line) in lines.enumerated() where first + y < end || keep?.contains(first + y) == true { passed[first + y] = line }
         let wide = news.int("cols")
         if news.int("lost") + news.int("history") < end || wide != cols {
             passed = [:]
