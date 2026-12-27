@@ -9,7 +9,6 @@ Cursor に登録できませんでした: {reason}	Couldn't register with Cursor
 Cursor に登録済みです。	Already registered with Cursor.
 Cursor のフォルダー（~/.cursor）が見つかりません。	Cursor folder (~/.cursor) not found.
 PR の時刻を読み直す	Reload PR times
-Tab・矢印で選んで Enter。Ctrl+B ? でキー操作の一覧	Tab or arrows to select, Enter to open. Ctrl+B ? for shortcuts
 URL の欄	URL field
 malakt-mahoz コマンド: {reason}	malakt-mahoz command: {reason}
 {bot}（ターミナル）	{bot} (terminal)
