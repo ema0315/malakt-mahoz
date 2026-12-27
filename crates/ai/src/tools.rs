@@ -4547,11 +4547,9 @@ pub struct SplitPrompt {
 #[cfg(feature = "desktop")]
 pub fn split_prompt(bot: Option<&AiBot>, skills: &str) -> SplitPrompt {
     let whole = system_prompt_as(None, "");
-    let (voice, mut work): (Vec<&str>, Vec<&str>) = whole.lines().partition(|l| speaks(l));
-    let skills = skills_section(skills);
-    work.extend(skills.lines());
+    let (voice, work): (Vec<&str>, Vec<&str>) = whole.lines().partition(|l| speaks(l));
     SplitPrompt {
-        work: work.join("\n"),
+        work: work.join("\n") + &skills_section(skills),
         voice: voice.join("\n") + &bot.map(bot_prompt).unwrap_or_default(),
     }
 }
@@ -5399,7 +5397,7 @@ mod tests {
         let prompt = told();
         let rule = prompt
             .lines()
-            .find(|l| l.contains("「claude で」"))
+            .find(|l| l.contains("「claude で」など CLI（"))
             .expect("CLI 浮いた時ばかりは何だかフ");
         for cli in malakt_ai_clis() {
             assert!(rule.contains(cli), "{cli}: {rule}");
@@ -5582,7 +5580,7 @@ mod tests {
 
     #[test]
     fn the_bot_finishes_the_goal_rewrites_the_whole_document_and_does_not_apologize() {
-        let prompt = super::system_prompt("");
+        let prompt = told();
         let at = |text: &str| prompt.find(text).unwrap_or_else(|| panic!("{text}"));
         let confirm = at("頼まれた操作は、確認を取らずに");
         for rule in [

@@ -579,10 +579,12 @@ fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
         _ => None,
     });
     match first {
-        Some(text) => {
-            let at = text.find(crate::tools::NOTE_HEAD).unwrap_or(text.len());
+        Some(text) if text.starts_with(SUMMARY_HEAD) => {
+            let head = SUMMARY_HEAD.len();
+            let at = text[head..].find("\n\n").map_or(text.len(), |at| head + at);
             text.insert_str(at, &format!("\n\n{lost}"));
         }
+        Some(text) => text.insert_str(0, &format!("{lost}\n\n")),
         None => sent.insert(0, Turn::User(lost)),
     }
 }
