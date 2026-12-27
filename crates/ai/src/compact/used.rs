@@ -133,7 +133,23 @@ pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
         from = ix;
     }
     out.extend_from_slice(&turns[from..]);
+    #[cfg(feature = "desktop")]
+    without_guides(&mut out);
     out
+}
+
+#[cfg(feature = "desktop")]
+fn without_guides(turns: &mut [Turn]) {
+    let every = ["terminal", "ask_bot", "create_artifact"];
+    let guides = crate::tools::guides_for(&every);
+    for turn in turns {
+        let Turn::User(text) = turn else { continue };
+        for (_, guide) in &guides {
+            if text.contains(guide.as_str()) {
+                *text = text.replace(&format!("\n\n{guide}"), "");
+            }
+        }
+    }
 }
 
 fn said_only(request: &[Turn]) -> Vec<Turn> {
