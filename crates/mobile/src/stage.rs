@@ -59,7 +59,11 @@ struct View {
     top: Option<usize>,
 }
 
-const MODELS: [&str; 2] = ["n3v8qd", "w5t2kr"];
+const MODELS: [&str; 3] = [
+    "n3v8qd",
+    "w5t2kr",
+    "h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6",
+];
 
 #[derive(Default)]
 struct Room {
