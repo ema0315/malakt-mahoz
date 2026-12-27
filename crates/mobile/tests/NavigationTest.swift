@@ -4332,6 +4332,13 @@ private let turnLimit = 120
         await seek("menu:貼り付け")
         pane.press("enter")
         await wait("menu put away by a key") { !shows("menu:貼り付け") }
+        pane.type("q7xk2mvp w3")
+        await wait("typed words") { rows(pane).last?.hasSuffix("q7xk2mvp w3") == true }
+        guard let row = rows(pane).indices.last else { return }
+        let prompt = (rows(pane)[row].count - "q7xk2mvp w3".count)
+        grid.choose(at: grid.middle(GridSpot(line: pane.sheet.first + row, col: prompt + 2)))
+        await tap("pick:copy")
+        await wait("copied word") { UIPasteboard.general.string == "q7xk2mvp" }
     }
 
     private func pcClicked() async throws {

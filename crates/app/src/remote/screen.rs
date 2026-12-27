@@ -305,8 +305,12 @@ fn runs(shown: &Snapshot, y: usize) -> Value {
             }),
         }
     }
+    let wrapped = cells.last().map_or(0, |cell| cell.style & style::WRAPPED);
     if let Some(last) = runs.last_mut() {
-        last.trim();
+        if wrapped == 0 {
+            last.trim();
+        }
+        last.style |= wrapped;
     }
     runs.iter()
         .filter(|run| run.width > 0)
@@ -466,5 +470,15 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0][0], 1);
         assert_eq!(texts(&lines[0][1]), [(0, 2, "ce".to_owned())]);
+    }
+
+    #[test]
+    fn a_line_that_goes_on_to_the_next_is_marked_and_keeps_its_spaces() {
+        let state = state("q7xk2mvpq7xk2mvpq7  w3");
+        let shot = state.replica.get().unwrap().snapshot();
+        let first = runs(&shot, 0);
+        assert_eq!(first[0][1], json!(20));
+        assert_eq!(first[0][5], json!(style::WRAPPED));
+        assert_eq!(runs(&shot, 1)[0][5], json!(0));
     }
 }
