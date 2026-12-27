@@ -33,7 +33,28 @@ final class WorkScreen: UIWindow {
         let found = first?.accessibilityIdentifier == "scrim" ? drawn(self, point) ?? first : first
         guard event != nil, let found, !writes(found) else { return found }
         if let text = super.hitTest(point, with: nil), writes(text) { return text }
-        return found
+        if #available(iOS 26.0, *) { return found }
+        return floating(self, point).last { covers($0, found) } ?? found
+    }
+
+    private func floating(_ view: UIView, _ point: CGPoint) -> [UIView] {
+        guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled else { return [] }
+        if view is FocusArea || view is FocusField { return view.bounds.contains(convert(point, to: view)) ? [view] : [] }
+        if view is UIScrollView { return [] }
+        return view.subviews.flatMap { floating($0, point) }
+    }
+
+    private func covers(_ field: UIView, _ found: UIView) -> Bool {
+        if field.isDescendant(of: found) { return true }
+        var branch = field
+        while let parent = branch.superview {
+            if found.isDescendant(of: parent) {
+                guard let under = parent.subviews.firstIndex(where: { found.isDescendant(of: $0) }), let over = parent.subviews.firstIndex(of: branch) else { return false }
+                return over > under
+            }
+            branch = parent
+        }
+        return false
     }
 
     private func drawn(_ view: UIView, _ point: CGPoint) -> UIView? {

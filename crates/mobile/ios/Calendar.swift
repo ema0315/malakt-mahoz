@@ -86,7 +86,11 @@ struct CalendarPair: Codable, Equatable {
     private func ties(_ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
     private func links(_ calendar: String) -> [String: String] { m.prefs.dictionary(forKey: ties(calendar)) as? [String: String] ?? [:] }
 
-    var allowed: Bool { EKEventStore.authorizationStatus(for: kind) == .fullAccess }
+    var allowed: Bool {
+        let state = EKEventStore.authorizationStatus(for: kind)
+        if #available(iOS 17.0, *) { return state == .fullAccess }
+        return state == .authorized
+    }
 
     func turn() {
         guard !busy else { return }
@@ -99,7 +103,10 @@ struct CalendarPair: Codable, Equatable {
     func add() {
         run { [self] in
             if !allowed {
-                let given = reminders ? try await store.requestFullAccessToReminders() : try await store.requestFullAccessToEvents()
+                let given: Bool
+                if #available(iOS 17.0, *) {
+                    given = reminders ? try await store.requestFullAccessToReminders() : try await store.requestFullAccessToEvents()
+                } else { given = try await store.requestAccess(to: kind) }
                 guard given else { throw Failure(reminders ? tr("リマインダーへのアクセスを許可してください") : tr("カレンダーへのアクセスを許可してください")) }
                 store = EKEventStore()
             }
