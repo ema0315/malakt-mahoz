@@ -17,6 +17,11 @@ const AGY: &str = "agy";
 const MUSE: &str = "muse";
 const MUSE_ACP: (&str, &str) = ("MUSE_EXPERIMENTAL_ACP", "on");
 const AGY_WINDOW: u64 = 200_000;
+const OPENCODE: &str = "opencode";
+const OPENCODE_NO_TITLE: (&str, &str) = (
+    "OPENCODE_CONFIG_CONTENT",
+    r#"{"agent":{"title":{"disable":true}}}"#,
+);
 pub const MODELS_WAIT: Duration = Duration::from_secs(180);
 pub const MODELS_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const AUTH_REQUIRED: i64 = -32000;
@@ -745,7 +750,12 @@ pub fn window(command: &str) -> Option<u64> {
 }
 
 fn env_of(command: &str) -> Option<(String, String)> {
-    (program_name(command)? == MUSE).then(|| (MUSE_ACP.0.to_owned(), MUSE_ACP.1.to_owned()))
+    let (name, value) = match program_name(command)?.as_str() {
+        MUSE => MUSE_ACP,
+        OPENCODE => OPENCODE_NO_TITLE,
+        _ => return None,
+    };
+    Some((name.to_owned(), value.to_owned()))
 }
 
 #[derive(Debug, Clone)]
@@ -1651,6 +1661,17 @@ mod tests {
         assert_eq!(launch.spec.cwd, Some(cwd()));
         assert_eq!(launch.dir, cwd());
         assert!(super::launch("k3vn8rtc", "  ", &cwd(), &here).is_err());
+    }
+
+    #[test]
+    fn opencode_starts_without_the_title_request_that_resends_the_whole_message() {
+        let here = Shell::default();
+        let env = agent_spec("opencode acp", &here, |_| false).env;
+        assert_eq!(env.len(), 1);
+        assert_eq!(env[0].0, "OPENCODE_CONFIG_CONTENT");
+        let config: Value = serde_json::from_str(&env[0].1).unwrap();
+        assert_eq!(config["agent"]["title"]["disable"], true);
+        assert!(agent_spec("qwen --acp", &here, |_| false).env.is_empty());
     }
 
     #[test]
