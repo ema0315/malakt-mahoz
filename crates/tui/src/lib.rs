@@ -9,6 +9,7 @@ mod editor;
 pub mod errand;
 mod head;
 mod link;
+mod lookup;
 mod model;
 mod seat;
 mod shared;

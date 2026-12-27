@@ -35,6 +35,7 @@ use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
+use crate::lookup::{self, Answered, Listed, Lookups, Want};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::seat::{self, Seat};
 use crate::shared::{self, Setting, AUTO_LOCK, DOTS, PANE_KEYS};
@@ -52,6 +53,7 @@ pub enum Msg {
     Errand(Told),
     Keyed(Vec<malakt_ai::Provider>),
     Found(Found),
+    Listed(Want, Listed),
     Desk(Value),
     DeskGone,
     Busy(TcpStream),
@@ -252,6 +254,7 @@ pub struct App {
     choosing: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
     found: Option<Found>,
+    lookups: Lookups,
     talked: Option<String>,
     pub docked: bool,
     pub layout: Layout,
@@ -315,6 +318,7 @@ impl App {
             choosing: HashSet::new(),
             keyed: None,
             found: None,
+            lookups: Lookups::default(),
             talked: None,
             docked: false,
             layout: Layout::default(),
@@ -963,6 +967,15 @@ impl App {
             }
             _ => {
                 let id = told["id"].as_u64();
+                match id.and_then(|id| self.lookups.answered(id, told)) {
+                    Some(Answered::Again(want, asks)) => {
+                        let id = self.ask_app(want.ask());
+                        self.lookups.sent(id, want, asks);
+                        return;
+                    }
+                    Some(Answered::Done) => return self.settle_choosers(),
+                    None => {}
+                }
                 if id.is_some_and(|id| self.choosing.remove(&id)) {
                     self.notice = told["error"].as_str().map(str::to_owned);
                 }
@@ -977,6 +990,7 @@ impl App {
 
     fn desk_gone(&mut self) {
         self.desk = None;
+        self.lookups.app_gone();
         let sent = std::mem::take(&mut self.sent);
         if !std::mem::take(&mut self.choosing).is_empty() {
             self.notice = Some(say!("アプリに接続できず、モデルを変更できませんでした").into());
@@ -1092,7 +1106,7 @@ impl App {
     }
 
     pub fn around(&self) -> Around<'_> {
-        Around::of(self.app_open, &self.keyed, &self.found)
+        Around::of(self.app_open, &self.keyed, &self.found, &self.lookups)
     }
 
     fn open_chooser(&mut self, chat: &str, query: &str) -> Option<Chooser> {
@@ -1126,6 +1140,9 @@ impl App {
         };
         let known = Known::read(&self.store);
         let next = match key.code {
+            KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                chooser.reload(&known).map_or(Next::Stay, Next::Look)
+            }
             KeyCode::Up => {
                 chooser.step(true, &known, self.around());
                 Next::Stay
@@ -1148,14 +1165,66 @@ impl App {
         match next {
             Next::Stay => {}
             Next::Close => *open = None,
-            Next::Look(ask) => {
-                if self.app_open {
-                    self.ask_app(ask);
-                }
-            }
+            Next::Look(want) => self.look(want),
             Next::Choose(choice) => {
                 *open = None;
                 self.choose_ai(chat, &choice);
+            }
+        }
+    }
+
+    fn look(&mut self, want: Want) {
+        let now = Instant::now();
+        if self.app_open {
+            let id = self.ask_app(want.ask());
+            if want.provider.is_agent() {
+                self.lookups.start(&want, now);
+                self.lookups.sent(id, want, 1);
+            }
+            return;
+        }
+        let Some(compat) = want.provider.compat().filter(|c| c.is_agent()) else {
+            return;
+        };
+        if compat.base.is_empty() || !self.lookups.due(&want, now) {
+            return;
+        }
+        self.lookups.start(&want, now);
+        let shells = Shells::read(&self.store);
+        let (ask, out) = (self.lookups.ask.clone(), self.out.clone());
+        std::thread::spawn(move || {
+            let shell = shells.shell(want.shell.as_deref());
+            let listed = ask(compat, &shell, &want.model);
+            let _ = out.send(Msg::Listed(want, listed));
+        });
+    }
+
+    fn listed(&mut self, want: &Want, listed: Listed) {
+        let kept = listed
+            .map_err(|e| say!("モデルの一覧を取得できませんでした: {e}", e))
+            .and_then(|listed| {
+                let closed = home::while_app_closed(&self.db).map_err(|e| e.to_string())?;
+                self.app_open = closed.is_none();
+                match closed {
+                    Some(_closed) => lookup::keep(&mut self.store, &want.key(), listed),
+                    None => Ok(()),
+                }
+            });
+        let fault = kept.err().map(|e| malakt_ai::brief(&e).to_owned());
+        self.lookups.finish(want, fault);
+        self.settle_choosers();
+    }
+
+    fn settle_choosers(&mut self) {
+        let known = Known::read(&self.store);
+        let around = Around::of(self.app_open, &self.keyed, &self.found, &self.lookups);
+        for pane in self.panes.values_mut() {
+            if let Pane::Bot {
+                chooser: Some(chooser),
+                ..
+            } = pane
+            {
+                chooser.settle(&known, around);
             }
         }
     }
@@ -1770,7 +1839,8 @@ impl App {
                         chooser: Some(_), ..
                     }) => {
                         let known = Known::read(&self.store);
-                        let around = Around::of(self.app_open, &self.keyed, &self.found);
+                        let around =
+                            Around::of(self.app_open, &self.keyed, &self.found, &self.lookups);
                         if let Some(Pane::Bot {
                             chooser: Some(chooser),
                             ..
@@ -1858,7 +1928,7 @@ impl App {
                 chooser: Some(chooser),
                 ..
             }) => {
-                let around = Around::of(self.app_open, &self.keyed, &self.found);
+                let around = Around::of(self.app_open, &self.keyed, &self.found, &self.lookups);
                 chooser.point(ix, &Known::read(&self.store), around);
                 true
             }
@@ -1920,7 +1990,7 @@ impl App {
                 ..
             }) => {
                 chooser.query_mut().insert(text);
-                let around = Around::of(self.app_open, &self.keyed, &self.found);
+                let around = Around::of(self.app_open, &self.keyed, &self.found, &self.lookups);
                 chooser.typed(&Known::read(&self.store), around);
             }
             Some(Pane::Bot { editor, link, .. }) => {
@@ -2338,6 +2408,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
                 Msg::Found(found) => app.found = Some(found),
+                Msg::Listed(want, listed) => app.listed(&want, listed),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Busy(mut stream) => {

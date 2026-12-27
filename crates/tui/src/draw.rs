@@ -1026,14 +1026,26 @@ fn seated(
     .areas(area);
     match chooser {
         Some(chooser) => {
-            put(
-                frame,
-                row(above, 0),
-                Line::styled(chooser.title(&known), ink(MUTED)),
-            );
+            let status = chooser.status(&known, app.around());
+            let mut title = chooser.title(&known);
+            if status.busy {
+                title = format!("{title}　{}", say!("読み込み中"));
+            }
+            put(frame, row(above, 0), Line::styled(title, ink(MUTED)));
+            let mut head = 1;
+            if let Some(fault) = &status.fault {
+                let fault = cut(fault, above.width as usize);
+                put(frame, row(above, head), Line::styled(fault, ink(RED)));
+                head += 1;
+            }
+            if status.reloads && !status.busy {
+                let hint = format!("Ctrl+R　{}", say!("モデル一覧を更新"));
+                put(frame, row(above, head), Line::styled(hint, ink(MUTED)));
+                head += 1;
+            }
             let list = Rect {
-                y: above.y + 1,
-                height: above.height.saturating_sub(1),
+                y: above.y + head,
+                height: above.height.saturating_sub(head),
                 ..above
             };
             let rows = chooser.rows(&known, app.around());
