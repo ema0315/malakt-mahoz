@@ -125,7 +125,7 @@ private struct EventRow: View {
                     Txt(who.text("name"), bold: true, lines: 1)
                     MainStar()
                 }
-                Told(lead: lead, text: row.text("text"))
+                Remark(lead: lead, text: row.text("text"))
                 if let who, !who.isNull("badge") { Badge(who.text("badge")) }
                 Quiet(row.text("time"), lines: 1)
                 if row.flag("history") { Btn(tr("変更履歴"), fill: .ghost, size: .xs) { m.history(id) } }
@@ -139,7 +139,7 @@ extension EventRow: Equatable {
     nonisolated static func == (a: EventRow, b: EventRow) -> Bool { a.id == b.id && a.mark == b.mark }
 }
 
-private struct Told: View {
+private struct Remark: View {
     let lead: String
     let text: String
     @Environment(\.look) private var look
