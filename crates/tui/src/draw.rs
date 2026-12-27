@@ -25,6 +25,7 @@ use crate::dots;
 use crate::editor::Editor;
 use crate::filter::Field;
 use crate::history::History;
+use crate::landing::Landing;
 use crate::link::{self, Link};
 use crate::manage::Manage;
 use crate::model::{Chooser, Known};
@@ -280,10 +281,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         (Some(Pane::Settings { .. }), Go::Settings) => true,
         (Some(Pane::Notices(_)), Go::Notices) => true,
         (Some(Pane::Pages(_)), Go::Pages) => true,
+        (Some(Pane::Home(_)), Go::Home) => true,
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
-    let others = app.workspaces.len() + app.shells.len() + 17;
+    let others = app.workspaces.len() + app.shells.len() + 18;
     let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
@@ -295,6 +297,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         ));
     };
     let unread = notices::unread(&app.notices);
+    rows.push((say!("ホーム").into(), String::new(), Some(Go::Home)));
     rows.push((
         say!("通知").into(),
         if unread > 0 {
@@ -524,6 +527,7 @@ fn name_of(app: &App, id: PaneId) -> String {
         }),
         Some(Pane::Settings { .. }) => say!("設定").into(),
         Some(Pane::Notices(_)) => say!("通知").into(),
+        Some(Pane::Home(_)) => say!("ホーム").into(),
         Some(Pane::Pages(_)) => say!("アーティファクト"; "page").into(),
         _ => say!("中身を選ぶ").into(),
     }
@@ -622,6 +626,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
         Some(Pane::Pages(held)) => rows = paged(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Home(home)) => rows = landed(app, frame, padded, home, on),
         Some(Pane::Settings {
             page: Some(page), ..
         }) => rows = managed(frame, padded, page, on),
@@ -807,6 +812,81 @@ fn noticed(
             ..line
         };
         put(frame, right, Line::styled(when, ink(MUTED)));
+    }
+    rows
+}
+
+fn landed(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    home: &Landing,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mine = if home.mine { "✓" } else { " " };
+    let mut lines: Vec<(Option<usize>, Line, Line)> = vec![(
+        None,
+        Line::styled(say!("期限が近いタスク"), ink(MUTED)),
+        Line::styled(format!("[{mine}] {}", say!("自分の担当だけ")), ink(MUTED)),
+    )];
+    if home.due.is_empty() {
+        let empty = match home.mine {
+            true => say!("自分が担当の、期限が近いタスクはありません。"),
+            false => say!("期限が近いタスクはありません。"),
+        };
+        lines.push((None, Line::styled(empty, ink(MUTED)), Line::default()));
+    }
+    for (ix, task) in home.due.iter().enumerate() {
+        let name = Line::from(vec![
+            status_mark(task.status),
+            Span::raw(format!(" {}", task.title)),
+        ]);
+        lines.push((Some(ix), name, Line::from(due(task, app.due_format))));
+    }
+    lines.push((None, Line::default(), Line::default()));
+    let head = Line::styled(say!("ワークスペース"; "page"), ink(MUTED));
+    lines.push((None, head, Line::default()));
+    let today = view::today();
+    let roots = app.workspaces.iter().filter(|w| w.parent_id.is_none());
+    for (ix, workspace) in roots.enumerate() {
+        let date = workspace
+            .date
+            .as_deref()
+            .map(|date| view::format_date(date, &today))
+            .unwrap_or_default();
+        let name = Line::raw(workspace.name.clone());
+        let date = Line::styled(date, ink(MUTED));
+        lines.push((Some(home.due.len() + ix), name, date));
+    }
+    let chosen = app.home_at(home);
+    let at = lines
+        .iter()
+        .position(|(ix, ..)| ix.is_some() && *ix == chosen)
+        .unwrap_or(0);
+    let skip = (at + 1).saturating_sub(area.height as usize);
+    let mut rows = Vec::new();
+    let shown = lines.into_iter().skip(skip).take(area.height as usize);
+    for (y, (ix, left, right)) in shown.enumerate() {
+        let line = row(area, y as u16);
+        if let Some(ix) = ix {
+            rows.push((line, ix));
+            if chosen == Some(ix) {
+                let back = if on { CHOSEN } else { RAISED };
+                frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+            }
+        }
+        let side = (right.width() as u16).min(line.width);
+        let room = Rect {
+            width: line.width.saturating_sub(side + 1),
+            ..line
+        };
+        put(frame, room, left);
+        let end = Rect {
+            x: line.right() - side,
+            width: side,
+            ..line
+        };
+        put(frame, end, right);
     }
     rows
 }
@@ -1944,28 +2024,8 @@ fn terminal(frame: &mut Frame, area: Rect, terminal: &malakt_term::Terminal, on:
     }
 }
 
-fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
-    let area = area.inner(Margin::new(1, 0));
-    if app.quit_asked.is_some() {
-        let ask = say!("もう一度 Ctrl+C で閉じる");
-        put(frame, area, Line::styled(ask, ink(GOLD)));
-        return;
-    }
-    if let Some(notice) = &app.notice {
-        put(frame, area, Line::styled(notice.clone(), ink(RED)));
-        return;
-    }
-    if let Some(naming) = &app.naming {
-        let label = format!("{}  ", naming.label());
-        let room = area.width.saturating_sub(wide(&label));
-        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
-        let text = rows.into_iter().nth(y).unwrap_or_default();
-        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
-        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
-        put(frame, area, line);
-        return;
-    }
-    let keys: Vec<(&str, &str)> = if app.prefix {
+fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
+    if app.prefix {
         vec![
             ("?", say!("一覧"; "keys")),
             ("v", say!("右に分割")),
@@ -2155,6 +2215,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
             Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
+            Some(Pane::Home(_)) => vec![("Enter", say!("開く")), ("m", say!("自分の担当だけ"))],
             Some(Pane::Notices(_)) => vec![
                 ("Enter", say!("開く")),
                 ("Space", say!("完了")),
@@ -2163,7 +2224,31 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
-    };
+    }
+}
+
+fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
+    let area = area.inner(Margin::new(1, 0));
+    if app.quit_asked.is_some() {
+        let ask = say!("もう一度 Ctrl+C で閉じる");
+        put(frame, area, Line::styled(ask, ink(GOLD)));
+        return;
+    }
+    if let Some(notice) = &app.notice {
+        put(frame, area, Line::styled(notice.clone(), ink(RED)));
+        return;
+    }
+    if let Some(naming) = &app.naming {
+        let label = format!("{}  ", naming.label());
+        let room = area.width.saturating_sub(wide(&label));
+        let (rows, (x, y)) = naming.editor.rows(room.max(1) as usize);
+        let text = rows.into_iter().nth(y).unwrap_or_default();
+        frame.set_cursor_position(Position::new(area.x + wide(&label) + x as u16, area.y));
+        let line = Line::from(vec![Span::styled(label, ink(GOLD)), Span::raw(text)]);
+        put(frame, area, line);
+        return;
+    }
+    let keys = foot_keys(app);
     let look = if app.prefix {
         Style::new().bg(GOLD).fg(PAGE)
     } else {
@@ -2678,5 +2763,39 @@ mod tests {
         app.docked = true;
         let text = shown_at(&mut app, 80, 12);
         assert!(!app.docked && text.contains("a追加"));
+    }
+
+    #[test]
+    fn the_foot_of_the_tasks_gives_each_key_one_meaning() {
+        use crossterm::event::KeyCode;
+        let (_dir, mut app) = open_app();
+        let once = |app: &App| {
+            let mut keys: Vec<&str> = foot_keys(app).iter().map(|(key, _)| *key).collect();
+            let all = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), all);
+        };
+        let press = |app: &mut App, code| {
+            app.key(crossterm::event::KeyEvent::new(
+                code,
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        };
+        once(&app);
+        press(&mut app, KeyCode::Char('a'));
+        for c in "q7xk2mvp".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        once(&app);
+        press(&mut app, KeyCode::Enter);
+        once(&app);
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Char('q'));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('J'));
+        once(&app);
     }
 }

@@ -39,7 +39,7 @@ const SINGLE_TOPICS: usize = 10;
 
 const ROOM_PERCENT: u64 = 80;
 
-const AIM_TOKENS: u64 = 50_000;
+const AIM_TOKENS: u64 = 30_000;
 
 const AIM_STEP: u64 = 8_192;
 
@@ -920,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_chat_on_a_large_model_is_sent_within_about_fifty_thousand_tokens() {
+    fn a_long_chat_on_a_large_model_is_sent_within_about_thirty_thousand_tokens() {
         let turns = talk(400);
         let fixed = 12_000;
         let room = aimed_room(1_000_000, fixed, &turns);

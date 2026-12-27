@@ -204,6 +204,7 @@ pub struct Manage {
     pub at: usize,
     pub lines: Vec<Line>,
     pub editor: Option<Editor>,
+    typing: Option<Press>,
     pub open: Option<String>,
     pub locked: bool,
     secret: Option<(String, String)>,
@@ -476,7 +477,7 @@ fn fields(field: &Value) -> Vec<Line> {
             }));
             lines
         }
-        "urls" | "labels" | "rows" => held(field, &id, name),
+        "urls" | "labels" | "tags" | "rows" => held(field, &id, name),
         "button" => vec![line(name, "", Press::Act(field["act"].clone()))],
         "acts" => {
             let mut lines = vec![line(name, "", Press::Nothing)];
@@ -528,6 +529,7 @@ impl Manage {
             at: 0,
             lines: Vec::new(),
             editor: None,
+            typing: None,
             open: None,
             locked: false,
             secret: None,
@@ -828,6 +830,9 @@ impl Manage {
     }
 
     pub fn scroll(&mut self, up: bool) {
+        if self.editor.is_some() {
+            return;
+        }
         self.at = match up {
             true => self.at.saturating_sub(1),
             false => (self.at + 1).min(self.lines.len().saturating_sub(1)),
@@ -843,6 +848,11 @@ impl Manage {
         if let Some(editor) = &mut self.editor {
             match key.code {
                 KeyCode::Esc => self.editor = None,
+                KeyCode::Enter
+                    if editor.unchanged() && matches!(self.typing, Some(Press::Type { .. })) =>
+                {
+                    self.editor = None;
+                }
                 KeyCode::Enter => {
                     let typed = editor.take();
                     self.editor = None;
@@ -878,11 +888,11 @@ impl Manage {
     }
 
     fn keep(&mut self, store: &mut Store, typed: String) -> malakt_core::Result<Step> {
-        let Some(chosen) = self.lines.get(self.at) else {
+        let Some(chosen) = self.typing.take() else {
             return Ok(Step::Stay);
         };
         let path = expanded(typed.trim());
-        let step = match &chosen.press {
+        let step = match &chosen {
             Press::Type { kind, id, key, .. } => {
                 run(
                     store,
@@ -941,10 +951,14 @@ impl Manage {
                 self.choosing.clear();
                 self.at = 0;
             }
-            Press::Type { value, .. } | Press::File(value) => {
-                self.editor = Some(Editor::with(&value));
+            Press::Type { ref value, .. } | Press::File(ref value) => {
+                self.editor = Some(Editor::with(value));
+                self.typing = Some(chosen.press.clone());
             }
-            Press::Install => self.editor = Some(Editor::default()),
+            Press::Install => {
+                self.editor = Some(Editor::default());
+                self.typing = Some(Press::Install);
+            }
             Press::Plugin { command, id } => {
                 manage(store, command, [("id", id)])?;
             }
@@ -1183,6 +1197,28 @@ mod tests {
             press(&mut page, &mut s, KeyCode::Esc),
             Step::Leave
         ));
+    }
+
+    #[test]
+    fn the_wheel_keeps_the_field_being_edited() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::Skills, "スキルを追加");
+        choose(&mut page, &mut s, "指示");
+        let at = page.at;
+        page.scroll(true);
+        assert_eq!(page.at, at);
+    }
+
+    #[test]
+    fn a_label_of_a_scheduled_task_is_added_from_its_page() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let mut page = made(&mut s, Page::Schedules, "定時タスクを追加");
+        typed_into(&mut page, &mut s, "  + ラベルを追加", "q7xk2mvp");
+        let id = page.open.clone().unwrap();
+        let labels = s.schedule(&id).unwrap().task.categories;
+        assert_eq!(labels, Some(vec!["q7xk2mvp".to_owned()]));
     }
 
     #[test]

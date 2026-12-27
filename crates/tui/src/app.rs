@@ -45,6 +45,7 @@ use crate::errand::{Errands, Told};
 use crate::filter::{self, Filtering};
 use crate::head::{self, Head};
 use crate::history::History;
+use crate::landing::Landing;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
 use crate::manage::{self, Change, Manage, Page};
 use crate::meter::{self, Meters};
@@ -107,6 +108,7 @@ pub enum Go {
     NewShell,
     NewWorkspace,
     NewBot,
+    Home,
     Notices,
     Pages,
     Chat(String),
@@ -493,6 +495,7 @@ pub enum Pane {
     },
     Shell(u32),
     Notices(Option<String>),
+    Home(Landing),
     Pages(Option<String>),
     Settings {
         at: usize,
@@ -571,7 +574,7 @@ pub struct App {
     keyed: Option<Vec<malakt_ai::Provider>>,
     keychain: Arc<dyn KeyStore>,
     profiles: Option<Vec<Profile>>,
-    removing_service: bool,
+    removing_service: Option<malakt_ai::Provider>,
     github: Option<Option<String>>,
     pub meters: Meters,
     found: Option<Found>,
@@ -656,7 +659,7 @@ impl App {
             keyed: None,
             keychain: Arc::new(keys::Keychain),
             profiles: None,
-            removing_service: false,
+            removing_service: None,
             github: None,
             meters: Meters::default(),
             found: None,
@@ -770,8 +773,10 @@ impl App {
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
         for pane in self.panes.values_mut() {
-            if let Pane::Tasks(list) = pane {
-                list.read(&self.store, me.as_deref())?;
+            match pane {
+                Pane::Tasks(list) => list.read(&self.store, me.as_deref())?,
+                Pane::Home(home) => home.read(&self.store, me.as_deref())?,
+                _ => {}
             }
         }
         for chat in self.chats.values_mut() {
@@ -808,10 +813,28 @@ impl App {
             &self.seat(None),
             keychain,
             self.profiles.as_deref().unwrap_or_default(),
-            self.removing_service,
+            self.removing_service == Some(self.seat(None).provider),
         )?;
         self.listed = listed;
+        self.follow_edited_row();
         Ok(())
+    }
+
+    fn follow_edited_row(&mut self) {
+        let provider = self.seat(None).provider.full_label();
+        for pane in self.panes.values_mut() {
+            let Pane::Settings { at, editor, .. } = pane else {
+                continue;
+            };
+            let Some((key, of)) = editor.as_ref().and_then(|e| e.row.as_ref()) else {
+                continue;
+            };
+            let found = self.listed.iter().position(|e| e.key == *key);
+            match found.filter(|_| *of == provider) {
+                Some(row) => *at = row,
+                None => *editor = None,
+            }
+        }
     }
 
     fn lock(&mut self) {
@@ -957,6 +980,7 @@ impl App {
 
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
+            (String::new(), say!("ホーム").to_owned(), Go::Home),
             (String::new(), say!("通知").to_owned(), Go::Notices),
             (
                 String::new(),
@@ -1229,6 +1253,10 @@ impl App {
         let Some(chat) = self.chats.get(id) else {
             return;
         };
+        if chat.busy() || chat.waiting {
+            self.notice = Some(say!("返事の途中はリアクションを付けられません").into());
+            return;
+        }
         let (saved, bot) = (chat.id().to_owned(), chat.bot.clone());
         let closed = match home::while_app_closed(&self.db) {
             Ok(closed) => closed,
@@ -1288,6 +1316,7 @@ impl App {
             Go::Outside(url) => return self.open_link(url),
             Go::Notices => self.open_notices(),
             Go::Pages => Pane::Pages(None),
+            Go::Home => Pane::Home(Landing::default()),
             Go::Chat(chat) => Pane::bot(chat),
             Go::Task(id) => match self.store.task(&id) {
                 Ok(task) => {
@@ -1430,6 +1459,7 @@ impl App {
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
                     Some(Pane::Notices(_)) => Some(Go::Notices),
                     Some(Pane::Pages(_)) => Some(Go::Pages),
+                    Some(Pane::Home(_)) => Some(Go::Home),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
                     Some(Pane::Bot { chat, .. }) => {
                         self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
@@ -1659,11 +1689,18 @@ impl App {
             self.notice =
                 Some(say!("アプリに接続できませんでした。もう一度送信してください").into());
         }
-        for (id, text) in sent.into_values() {
+        let added = std::mem::take(&mut self.added);
+        for (asked, (id, text)) in sent {
             self.give_back(&id, &text);
+            if let Some(at) = self.edited.remove(&asked) {
+                self.reopen(&id, at);
+            }
         }
-        for (id, text) in std::mem::take(&mut self.added).into_values() {
+        for (asked, (id, text)) in added {
             self.put_back(&id, &text);
+            if let Some(at) = self.edited.remove(&asked) {
+                self.reopen(&id, at);
+            }
         }
         for chat in self.chats.values_mut() {
             chat.left_by_app();
@@ -2055,6 +2092,7 @@ impl App {
             Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list)
                 if list.typing == Typing::None
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
                     && matches!(key.code, KeyCode::Char('W' | '<' | '>' | 'z')) =>
             {
                 next = self.key_workspace(&list.place, key)
@@ -2137,6 +2175,7 @@ impl App {
             },
             Pane::Notices(held) => next = self.key_notices(held, key),
             Pane::Pages(held) => self.key_pages(held, key),
+            Pane::Home(home) => next = self.key_home(home, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -2476,13 +2515,26 @@ impl App {
     }
 
     fn enter(&mut self, list: &mut TaskList) {
+        let held = list.editor.clone();
         let text = list.editor.take();
         let typing = std::mem::replace(&mut list.typing, Typing::None);
         let clears = matches!(
             typing,
             Typing::Due(_) | Typing::Start(_) | Typing::Description(_) | Typing::Estimate(_)
         );
-        if typing == Typing::Search || (text.trim().is_empty() && !clears) {
+        let edits = matches!(
+            typing,
+            Typing::Title(_)
+                | Typing::Due(_)
+                | Typing::Start(_)
+                | Typing::Description(_)
+                | Typing::Estimate(_)
+                | Typing::Edit(_)
+        );
+        if typing == Typing::Search
+            || (text.trim().is_empty() && !clears)
+            || (edits && held.unchanged())
+        {
             return;
         }
         let me = self.me();
@@ -2586,7 +2638,7 @@ impl App {
             }
         };
         if done.is_err() {
-            list.editor = Editor::with(&text);
+            list.editor = held;
             list.typing = typing;
         }
         self.note(done.and_then(|()| list.read(&self.store, me.as_deref())));
@@ -2612,6 +2664,9 @@ impl App {
                 self.notice = Some(error);
             }
             return;
+        }
+        if editor.editing.as_ref().is_some_and(|(of, _)| of != id) {
+            *editor = Editor::default();
         }
         match key.code {
             KeyCode::Char('n') if ctrl => {
@@ -2751,9 +2806,19 @@ impl App {
             if let Some(text) = self.send(id, text) {
                 *editor = Editor::with(&text);
             }
-        } else if let Err(error) = self.minds.say_now(id, &text) {
-            self.notice = Some(say!("送信できませんでした。{error}", error));
-            *editor = Editor::with(&text);
+        } else {
+            match self.minds.say_now(id, &text) {
+                Ok(true) => {}
+                Ok(false) => {
+                    if let Some(text) = self.send(id, text) {
+                        *editor = Editor::with(&text);
+                    }
+                }
+                Err(error) => {
+                    self.notice = Some(say!("送信できませんでした。{error}", error));
+                    *editor = Editor::with(&text);
+                }
+            }
         }
     }
 
@@ -2844,9 +2909,11 @@ impl App {
         let name = entry.key.as_str();
         let provider = self.seat(editing).provider;
         let bot = self.ai_bot(editing).map_or(String::new(), |b| b.id.clone());
+        let row = (name.to_owned(), self.seat(None).provider.full_label());
         if let Some(open) = editor {
             match key.code {
                 KeyCode::Esc => *editor = None,
+                KeyCode::Enter if open.unchanged() => *editor = None,
                 KeyCode::Enter => {
                     let text = open.take();
                     let value = Some(text.trim()).filter(|t| !t.is_empty());
@@ -2888,7 +2955,7 @@ impl App {
             }
             return;
         }
-        let confirmed = std::mem::take(&mut self.removing_service);
+        let confirmed = self.removing_service.take() == Some(provider);
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
@@ -2914,6 +2981,9 @@ impl App {
                 if name == KEY {
                     *editor = Some(Editor::with(""));
                     *held = Some(bot);
+                    if let Some(open) = editor {
+                        open.row = Some(row);
+                    }
                     return;
                 }
                 if name == EFFORT {
@@ -2956,7 +3026,7 @@ impl App {
                             self.write(|s| ai_rows::remove_service(s, &*keychain, &bot, provider));
                         self.note(done);
                     } else {
-                        self.removing_service = true;
+                        self.removing_service = Some(provider);
                     }
                     let listed = self.list_settings();
                     self.note(listed);
@@ -2988,11 +3058,17 @@ impl App {
                 if name == ai_rows::NAME || name == ai_rows::URL {
                     *editor = Some(Editor::with(&entry.value));
                     *held = Some(bot);
+                    if let Some(open) = editor {
+                        open.row = Some(row);
+                    }
                     return;
                 }
                 if name == COORDINATOR {
                     *editor = Some(Editor::with(&entry.value));
                     *held = Some(bot);
+                    if let Some(open) = editor {
+                        open.row = Some(row);
+                    }
                     return;
                 }
                 if name == head::SETTING {
@@ -3043,6 +3119,9 @@ impl App {
                     _ => {
                         *editor = Some(Editor::with(&self.setting(name, None)));
                         *held = Some(bot);
+                        if let Some(open) = editor {
+                            open.row = Some(row);
+                        }
                         return;
                     }
                 };
@@ -3239,6 +3318,14 @@ impl App {
                             *held = Some(self.notices[at].id.clone());
                         }
                     }
+                    Some(Pane::Home(_)) => {
+                        if let Some(id) = under {
+                            if let Some(Pane::Home(mut home)) = self.panes.remove(&id) {
+                                self.step_home(&mut home, up);
+                                self.panes.insert(id, Pane::Home(home));
+                            }
+                        }
+                    }
                     Some(Pane::Pages(held)) => {
                         *held = pages::stepped(&self.pages, held.as_deref(), up);
                     }
@@ -3280,6 +3367,10 @@ impl App {
             Some(Pane::Pick { query, .. }) => self.picks(&query.text()),
             _ => Vec::new(),
         };
+        let landed = match self.panes.get(&id) {
+            Some(Pane::Home(home)) => self.home_rows(home).into_iter().nth(ix),
+            _ => None,
+        };
         let enter = match self.panes.get_mut(&id) {
             Some(Pane::Pick { cursor, .. }) => {
                 cursor.choose(ix, &picks);
@@ -3319,6 +3410,10 @@ impl App {
             }
             Some(Pane::Pages(held)) => {
                 *held = self.pages.get(ix).map(|one| one.id.clone());
+                true
+            }
+            Some(Pane::Home(home)) => {
+                home.held = landed.map(|(id, _)| id);
                 true
             }
             Some(Pane::Notices(held)) => {
@@ -4733,5 +4828,31 @@ mod tests {
         app.go(Go::Tasks(Place::All));
         app.settle_dock();
         assert_eq!(app.bot_in(DOCK), Some(second.as_str()));
+    }
+
+    #[test]
+    fn an_untouched_description_keeps_what_was_written_elsewhere() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('n'));
+        let act = Act::Description {
+            id: id.clone(),
+            text: "q7xk2mvp".into(),
+        };
+        app.change_task(act).unwrap();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().description, "q7xk2mvp");
+    }
+
+    #[test]
+    fn control_z_on_a_workspace_undoes_and_does_not_fold_it() {
+        let (_dir, mut app) = open_app();
+        let id = app.store.create_workspace(None, "q7k").unwrap().id;
+        app.note(Ok(()));
+        app.go(Go::Tasks(Place::Workspace(id)));
+        ctrl(&mut app, 'z');
+        assert!(app.folded.is_empty());
+        press(&mut app, KeyCode::Char('z'));
+        assert_eq!(app.folded.len(), 1);
     }
 }
