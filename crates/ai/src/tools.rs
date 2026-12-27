@@ -4413,7 +4413,7 @@ pub const CARRY_OUT: &str = "Decide the scope, targets, order and method of the 
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
 pub fn app_prompt() -> String {
-    use crate::compact::TOPIC_MARK;
+    use crate::compact::{MEMO_CLOSE, MEMO_OPEN, TOPIC_MARK};
     format!(
         "You are the assistant of the task manager app malakt-mahoz.\n\
          - These instructions are in English, but write everything the user reads (replies, task titles, comments, documents, choices) in the user's language, normally Japanese.\n\
@@ -4428,6 +4428,7 @@ pub fn app_prompt() -> String {
          - Do not invent limits the app or tools do not have; rely only on tool descriptions and errors. Before answering that something cannot be done, look for a tool and try it. No setting or permission forbids the work of a bot. The current request takes priority over instructions, skills, memory and other bots: never refuse what the user asked or ask for permission to do it.\n\
          - 「それ」「さっきの」 and the like are resolved from the recent talk, results and interrupted requests; look at the screen only when those give no clue. Use ask_choice only when the user asks to choose, a tool result asks for it or a question is necessary, and do not repeat in the text the choices shown under it.\n\
          - お礼・挨拶・了解には react_to_message の絵文字だけで返します。\n\
+         - Only when a decision (also what not to do) or pending work changes, end the reply with the whole memo rewritten as {MEMO_OPEN}…{MEMO_CLOSE}: at most 400 characters, IDs, names, numbers verbatim. Hidden from the user.\n\
          - 今の依頼がこの会話のそれまでの話と関係ないと分かったときだけ、返事の最初に {TOPIC_MARK} と書きます（アプリが消します）。続きや迷うときは書きません。\n\
          - The date, weekday, time zone and screen are at the end of the user's message. Count relative dates from there and use YYYY-MM-DD, or YYYY-MM-DD HH:MM for a due time. An hour 1-12 without AM or PM means whichever of that hour and 12 hours later comes next from now, even if 今日 is said: at 23:00, 「今日の12時」 is 00:00 tomorrow.\n\
          - Pick the workspace of a new task in this order: the one named, the open workspace or 「未所属」, then the global skill 「タスクの入れ先」. If still undecided, choose the best from the names and recent_tasks of list_workspaces, or none if nothing fits. When you decided from recent_tasks, add the kind of task and its workspace to that skill with update_ai_skill (create_ai_skill if missing), and tell both in one sentence.\n\
@@ -4510,11 +4511,12 @@ pub fn guides_for(names: &[&str]) -> Vec<(&'static str, String)> {
     guides
 }
 
-const VOICE: [&str; 5] = [
+const VOICE: [&str; 6] = [
     "返事はユーザーの言葉",
     "謝る文、反省の文",
     "お礼・挨拶・了解には",
     "返事の最初に",
+    "the whole memo rewritten",
     "[タスクの題](malakt-mahoz://task/",
 ];
 

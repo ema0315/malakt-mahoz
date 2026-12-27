@@ -226,24 +226,35 @@ impl Talk {
     }
 }
 
+const HIDDEN: [&str; 2] = [compact::TOPIC_MARK, compact::MEMO_OPEN];
+
 fn unmarked(text: &str) -> Cow<'_, str> {
-    if !text.contains(compact::TOPIC_MARK) {
+    if !HIDDEN.iter().any(|mark| text.contains(mark)) {
         return Cow::Borrowed(text);
     }
-    Cow::Owned(text.replace(compact::TOPIC_MARK, "").trim().to_owned())
+    let text = text.replace(compact::TOPIC_MARK, "");
+    Cow::Owned(compact::without_memo(&text).trim().to_owned())
 }
 
 fn shown_now(held: &mut String, text: &str) -> String {
     held.push_str(text);
     *held = held.replace(compact::TOPIC_MARK, "");
-    let keep = compact::TOPIC_MARK
-        .char_indices()
-        .skip(1)
-        .map(|(end, _)| &compact::TOPIC_MARK[..end])
-        .filter(|start| held.ends_with(start))
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
+    while let Some(at) = held.find(compact::MEMO_OPEN) {
+        let Some(end) = held[at..].find(compact::MEMO_CLOSE) else {
+            break;
+        };
+        held.replace_range(at..at + end + compact::MEMO_CLOSE.len(), "");
+    }
+    let keep = match held.find(compact::MEMO_OPEN) {
+        Some(at) => held.len() - at,
+        None => HIDDEN
+            .iter()
+            .flat_map(|mark| mark.char_indices().skip(1).map(|(end, _)| &mark[..end]))
+            .filter(|start| held.ends_with(start))
+            .map(str::len)
+            .max()
+            .unwrap_or(0),
+    };
     let rest = held.split_off(held.len() - keep);
     std::mem::replace(held, rest)
 }
@@ -579,6 +590,28 @@ mod tests {
             .map(|chunk| shown_now(&mut held, chunk))
             .collect();
         assert_eq!(shown, ["", "", "q7x", "k", "⟦2m⟧"]);
+    }
+
+    #[test]
+    fn a_memo_is_kept_for_the_next_send_and_never_shown() {
+        let memoed = "吾輩は猫である。\n⟦メモ⟧q7xk2mvp⟦/メモ⟧";
+        let mock = Mock::writing(Wire::Chat, vec![(memoed, chat(memoed, "stop"))]);
+        let mut talk = talk();
+        let (done, steps) = run(&mut talk, &ask("k3v8"), &mock);
+        assert!(done.is_ok());
+        assert!(!format!("{steps:?}").contains("q7xk2mvp"), "{steps:?}");
+        assert!(steps.contains(&said_step(TEXT, false)), "{steps:?}");
+        assert!(matches!(talk.turns.last(), Some(Turn::Assistant { text, .. }) if text == memoed));
+    }
+
+    #[test]
+    fn a_memo_split_while_written_never_shows() {
+        let mut held = String::new();
+        let shown: Vec<String> = ["q7x⟦メ", "モ⟧h5tq", "⟦/メモ", "⟧k3v"]
+            .iter()
+            .map(|chunk| shown_now(&mut held, chunk))
+            .collect();
+        assert_eq!(shown, ["q7x", "", "", "k3v"]);
     }
 
     #[test]
