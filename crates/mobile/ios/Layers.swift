@@ -259,6 +259,20 @@ struct Choice {
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 
+    @Published private(set) var info: String?
+    private var fading: Task<Void, Never>?
+
+    func inform(_ text: String) {
+        guard !text.isEmpty else { return }
+        fading?.cancel()
+        withAnimation(quint(0.16)) { info = text }
+        UIAccessibility.post(notification: .announcement, argument: text)
+        fading = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_700_000_000)
+            if !Task.isCancelled { withAnimation(quint(0.3)) { self?.info = nil } }
+        }
+    }
+
     func unfold() {
         guard let texts = notice?.texts else { return }
         hush()
@@ -334,6 +348,7 @@ struct Host<Content: View>: View {
             }
             if let tip = layers.tip { TipBubble(tip: tip).id(tip.id) }
             if let notice = layers.notice { Toast(notice: notice, layers: layers).transition(.opacity) }
+            if let info = layers.info { Info(text: info).transition(.opacity) }
         }
         .environment(\.layers, layers)
     }
@@ -625,6 +640,24 @@ private struct TipBubble: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+private struct Info: View {
+    let text: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack {
+            Txt(text, color: C.popoverText)
+                .padding(.horizontal, s(3)).padding(.vertical, s(2))
+                .pane(Round.menu, thick: .menu)
+                .padding(.horizontal, s(4)).padding(.top, TOUCH * 2 + s(6))
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
     }
 }
 

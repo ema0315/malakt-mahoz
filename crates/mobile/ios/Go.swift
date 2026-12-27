@@ -217,6 +217,7 @@ extension Mobile {
         let values: Record = ["id": plugin, "command": command, "export": "command", "target": target]
         let reply = try await send(native("plugin", ["command": "run", "values": values]))
         if !reply.text("copy").isEmpty { copy(reply.text("copy")) }
+        layers.inform(reply.text("notice"))
         try await load()
     }
 

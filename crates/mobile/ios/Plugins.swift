@@ -168,13 +168,14 @@ struct Plugins: View {
 
     private func offer(_ reply: Record) {
         let offer = reply.obj("offer")
-        guard !offer.isEmpty else { return }
+        guard !offer.isEmpty else { return m.layers.inform(reply.text("notice")) }
         let before = offer.text("before")
         let title = before.isEmpty ? "\(offer.text("name")) \(offer.text("version"))" : "\(offer.text("name")) \(before) → \(offer.text("version"))"
         m.layers.dialog(title) { layer in
             PluginOffer(m: m, layer: layer, offer: offer) {
-                guard try await change("keep", ["id": offer.selfID]) != nil else { return }
+                guard let reply = try await change("keep", ["id": offer.selfID]) else { return }
                 m.layers.close(layer)
+                m.layers.inform(reply.text("notice"))
             }
         }
     }
