@@ -9,6 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::notice::HIDDEN_NOTICE;
 use malakt_core::{new_id, now_ms, snapshot, Store};
+use malakt_link::cookies::{merge, Base, Cookie};
 use malakt_link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use malakt_screens::reach::{beside, carry, kind, Carry, Kind};
 use malakt_words::{mark, say};
@@ -104,8 +105,16 @@ enum Command {
         sync: bool,
     },
     Forget,
+    Cookies {
+        cookies: Vec<Cookie>,
+        run: u64,
+    },
+    CookiesKept {
+        base: Base,
+    },
 }
 
+const COOKIES: &str = ".cookies";
 static WRITING: Mutex<()> = Mutex::new(());
 static COPYING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
@@ -329,10 +338,17 @@ impl Command {
                 );
                 info(path, change(path, |far| (far.own, far.sync) = (own, sync))?)
             }
+            Self::Cookies { cookies, run } => swap(path, far, &cookies, run),
+            Self::CookiesKept { base } => {
+                let next = beside(path, ".cookies.new");
+                fs::write(&next, serde_json::to_vec(&base)?)?;
+                fs::rename(&next, beside(path, COOKIES))?;
+                Ok(json!({}))
+            }
             Self::Forget => {
                 super::close(&far.pc.id);
                 let _one = held(&WRITING);
-                for end in [".pc", "", "-wal", "-shm"] {
+                for end in [".pc", COOKIES, "", "-wal", "-shm"] {
                     match fs::remove_file(beside(path, end)) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                         _ => {}
@@ -345,6 +361,30 @@ impl Command {
             }
         }
     }
+}
+
+fn swap(path: &Path, far: Far, cookies: &[Cookie], run: u64) -> Result<Value> {
+    ensure!(far.lock, NEEDS_LOCK);
+    let far = follow(path, far)?;
+    ensure!(far.edit, malakt_words::tell(VIEW_ONLY));
+    let live = live(&far).context(Away)?;
+    ensure!(live.link().open(), Away);
+    let base = match fs::read(beside(path, COOKIES)) {
+        Ok(text) => serde_json::from_slice(&text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Base::default(),
+        Err(e) => return Err(e.into()),
+    };
+    let said = live.long(json!({"do": "cookies"}), LONG)?;
+    let theirs: Vec<Cookie> = serde_json::from_value(said["cookies"].clone())?;
+    let pc_run = said["run"].as_u64().unwrap_or_default();
+    let plan = merge(&base, (cookies, run), (&theirs, pc_run), now_ms() / 1000);
+    if !plan.pc.is_empty() {
+        live.long(
+            json!({"do": "cookies", "set": plan.pc.set, "delete": plan.pc.delete}),
+            LONG,
+        )?;
+    }
+    Ok(json!({"set": plan.phone.set, "delete": plan.phone.delete, "base": plan.base}))
 }
 
 fn sync(path: &Path, far: &Far, secret: &str) -> Result<()> {

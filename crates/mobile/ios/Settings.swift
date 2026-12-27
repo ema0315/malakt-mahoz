@@ -1104,7 +1104,7 @@ private struct EraseSetting: View {
     var body: some View {
         Plain(tr("消す"), tag: "browser-erase") { _ in
             m.layers.confirm(tr("ブラウザのデータを消す"), tr("アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。"), tr("消す")) {
-                let store = WKWebsiteDataStore.default()
+                let store = Cookies.store(m.profile)
                 store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { m.say(tr("ブラウザのデータを消しました")) }
             }
         }
