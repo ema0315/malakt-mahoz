@@ -656,11 +656,30 @@ fn told(name: &str, args: &Value) -> String {
     if name == SLACK_FETCH {
         return malakt_ai::tools::summary(name, args);
     }
-    let id = args["id"].as_u64().unwrap_or_default() & u64::from(u32::MAX);
+    terminal_told(args, None)
+}
+
+pub(super) fn named_row(name: &str, args: &Value, output: &str) -> Option<(String, u64)> {
+    if name != malakt_ai::tools::TERMINAL {
+        return None;
+    }
+    let row: Value = serde_json::from_str(output).ok()?;
+    let tab = row["id"].as_u64().or_else(|| row["closed"].as_u64())?;
+    let said = visible(&terminal_told(args, Some(row["name"].as_str()?)));
+    Some((said, tab))
+}
+
+fn terminal_told(args: &Value, name: Option<&str>) -> String {
+    let given = args["id"].as_u64().unwrap_or_default() & u64::from(u32::MAX);
+    let id = name.map_or_else(|| given.to_string(), str::to_owned);
+    let text = |key: &str| Some(args[key].as_str()?.trim()).filter(|text| !text.is_empty());
+    let opened = text("command").or(text("name")).or(text("resume"));
     match args["action"].as_str() {
-        Some("open") => match text("command").or(text("name")).or(text("resume")) {
-            Some(what) => say!("ターミナルを開く: {what}", what),
-            None => say!("ターミナルを開く"; "log").to_owned(),
+        Some("open") => match (opened, name) {
+            (Some(what), None) => say!("ターミナルを開く: {what}", what),
+            (None, None) => say!("ターミナルを開く"; "log").to_owned(),
+            (Some(what), Some(_)) => say!("ターミナル {id} を開く: {what}", id, what),
+            (None, Some(_)) => say!("ターミナル {id} を開く", id),
         },
         Some("send") => {
             let keys = args["keys"].as_array().into_iter().flatten();
@@ -694,6 +713,15 @@ pub(super) fn shell_name(s: &Store) -> Result<Option<String>> {
 mod tests {
     use super::*;
     use malakt_screens::native::pcs::{chosen, SHELL};
+
+    #[test]
+    fn the_row_of_a_finished_terminal_call_says_the_name_of_the_terminal() {
+        let args = serde_json::json!({"action": "send", "id": 7, "text": "h3nd8wzr"});
+        let output = serde_json::json!({"id": 7, "name": "q7xk2mvp#1"}).to_string();
+        let (row, tab) = named_row(malakt_ai::tools::TERMINAL, &args, &output).unwrap();
+        assert_eq!(row, "ターミナル q7xk2mvp#1 に入力: h3nd8wzr");
+        assert_eq!(tab, 7);
+    }
 
     #[test]
     fn a_tool_call_is_not_shown_as_an_answer() {

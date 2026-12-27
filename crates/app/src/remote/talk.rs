@@ -41,6 +41,7 @@ fn step(item: &Item) -> Option<Value> {
         Item::Tool {
             summary,
             state: ToolState::Running,
+            ..
         } => Some(json!({"k": "tool", "t": summary, "s": "running", "d": null})),
         Item::Tool { .. } => Some(ai::item_json(item)),
         _ => None,

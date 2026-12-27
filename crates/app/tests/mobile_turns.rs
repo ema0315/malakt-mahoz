@@ -34,6 +34,7 @@ fn after(item: &Item) -> Option<Item> {
         Item::Choices(_) => Item::Tool {
             summary: "q3w8rn".into(),
             state: ToolState::Done,
+            tab: None,
         },
         Item::Tool { .. } => Item::Agent(run()),
         Item::Agent(_) => Item::AgentTalk {

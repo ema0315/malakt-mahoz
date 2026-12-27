@@ -105,6 +105,7 @@ AI のサーバーに問い合わせできませんでした。	Couldn't contact
 OpenAI 互換	OpenAI-compatible
 書き出す場所が決まりません。path を渡してください	Couldn't decide where to export. Pass path
 ターミナルに入力します: {typed}	Type in the terminal: {typed}
+ターミナル {name} に入力します: {typed}	Type in terminal {name}: {typed}
 ターミナルを開きます。	Open a terminal.
 ターミナルを開いて実行します: {command}	Open a terminal and run: {command}
 ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。	Hand over your terminal "{label}" to the bot? The bot will be able to read, type in and close this terminal.

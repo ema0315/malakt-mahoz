@@ -514,6 +514,16 @@ impl Host for Desk {
         opened_summary(call, output)
     }
 
+    fn row_tab(&self, call: &ToolCall, output: Option<&str>) -> Option<u64> {
+        if call.name != crate::term::bot::TOOL {
+            return None;
+        }
+        let (args, output) = (call.args.clone(), output.map(str::to_owned));
+        let told =
+            self.of_session(move |_, cx| crate::term::bot::row_tab(&args, output.as_deref(), cx));
+        told.ok().flatten()
+    }
+
     fn made(&self, _: &str, call: &ToolCall, output: &str) -> Vec<Value> {
         if call.name != crate::term::bot::TOOL {
             return Vec::new();

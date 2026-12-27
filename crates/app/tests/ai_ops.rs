@@ -121,7 +121,7 @@ fn last_tool(cx: &mut TestAppContext) -> (String, ToolState) {
             .iter()
             .rev()
             .find_map(|item| match item {
-                Item::Tool { summary, state } => Some((summary.to_string(), state.clone())),
+                Item::Tool { summary, state, .. } => Some((summary.to_string(), state.clone())),
                 _ => None,
             })
             .expect("も薄暗いじめじめし")

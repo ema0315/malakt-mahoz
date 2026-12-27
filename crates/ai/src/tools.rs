@@ -4465,7 +4465,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          \n\
          CLI・bot\n\
          - {RUN_SHELL} のシェルと既存の CLI 会話・ターミナルはユーザーのメッセージの最後にアプリが書きます。シェルの構文を合わせてください。\n\
-         - 「claude で」など CLI（claude、agy、pi、codex、Cursor の agent、opencode）・モデル・effort を指定されたら、{TERMINAL} でターミナルを開き、対話モードで起動して操作します。言い直されるのを待たないでください。自分で対象を調べ、開いている端末を確認し、同じ話は開いてあるターミナルに send してください。別の対象は対象ごとに別のターミナルを開いて並行し、ビルド・サーバーも別にします。不要な端末は close で閉じてください。\n\
+         - 「claude で」など CLI（claude、agy、pi、codex、Cursor の agent、opencode）・モデル・effort を指定されたら、{TERMINAL} でターミナルを開き、対話モードで起動して操作します。言い直されるのを待たないでください。自分で対象を調べ、開いている端末を確認し、同じ話は開いてあるターミナルに send してください。別の対象は対象ごとに別のターミナルを開いて並行し、ビルド・サーバーも別にします。不要な端末は close で閉じてください。ユーザーにはターミナルを id の番号でなく name で伝えます。\n\
          - Keep one CLI session per topic. Reopen closed sessions via {TERMINAL} open with resume=session ID. Never open one session twice. Send only new instructions, corrections and references on follow-ups. Supply missing context for new or reset sessions.\n\
          - Minimize confirmations via CLI flags (check --help), read screen and answer trust/confirmation prompts with keys. Use send, read with a long wait, then report screen results. To refresh a partial screen, read with explicit lines.\n\
          - エージェントの CLI は {RUN_SHELL} で動かさないでください。モデルと effort は指定時だけ起動オプション（{RUN_AGENTS} / {RUN_AGENT} では options）に付けます。claude は --model sonnet --effort xhigh（別名か正式名、low/medium/high/xhigh/max）、codex は -m MODEL -c model_reasoning_effort=high、ほかは --model MODEL です。\n\

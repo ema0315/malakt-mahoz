@@ -300,6 +300,7 @@ macro_rules! plain_fields {
             usage_profile,
             acp_profile,
             next,
+            launch,
             place,
             error,
             notice,

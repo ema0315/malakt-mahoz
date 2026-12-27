@@ -576,6 +576,12 @@ impl<'a> Log<'a> {
                 row["s"] = json!(now);
                 row["d"] = json!(why);
                 row["span"] = json!([slot.since, now_ms()]);
+                if let ToolState::Done(output) = &state {
+                    if let Some((said, tab)) = work::named_row(&call.name, &call.args, output) {
+                        row["t"] = said.into();
+                        row["tab"] = tab.into();
+                    }
+                }
                 work::step(self.turn, Some(slot.step), row);
             }
         }

@@ -16,7 +16,6 @@ mod tool;
 
 use malakt_words::{mark, say, tell};
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -341,7 +340,7 @@ impl Remote {
             told: None,
             telling: false,
             locked: db::locked(cx),
-            launch: launch(),
+            launch: crate::term::launch_stamp(cx),
             notes,
         };
         if child {
@@ -1418,10 +1417,6 @@ fn shown_profile(cx: &App) -> Value {
         "icon": icon,
         "tint": profile.color.as_deref().and_then(malakt_core::palette::tint),
     })
-}
-
-fn launch() -> u64 {
-    ((RandomState::new().build_hasher().finish() & 0xf_ffff) | 1) << 32
 }
 
 fn pc_name() -> String {
