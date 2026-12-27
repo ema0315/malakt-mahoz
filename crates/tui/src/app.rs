@@ -743,6 +743,7 @@ impl App {
     }
 
     fn act(&mut self, action: Action) {
+        let source = self.focus();
         match action {
             Action::Focus(dir) => return self.focus_toward(dir),
             Action::FocusNext => return self.step_focus(1),
@@ -765,7 +766,7 @@ impl App {
                 self.panes.insert(id, Pane::pick());
             }
             Action::Duplicate => {
-                let go = match self.panes.get(&focus) {
+                let go = match self.panes.get(&source) {
                     Some(Pane::Tasks(list)) => Some(Go::Tasks(list.place.clone())),
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
@@ -2676,6 +2677,18 @@ mod tests {
         app.settle_dock();
         assert_eq!(chat_in(&app, DOCK), chat);
         assert_eq!(dock_text(&app), "k3v8x1");
+    }
+
+    #[test]
+    fn duplicating_the_chat_opens_it_in_a_pane_beside_the_tasks() {
+        let (_dir, mut app, bot) = docked_app();
+        after_prefix(&mut app, KeyCode::Char('i'));
+        typed(&mut app, "k3v8x1");
+        after_prefix(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.focus(), 1);
+        assert_eq!(app.bot_in(1), Some(bot.as_str()));
+        assert_eq!(bot_text(&app), "k3v8x1");
+        assert!(matches!(app.panes.get(&0), Some(Pane::Tasks(_))));
     }
 
     #[test]
