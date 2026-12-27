@@ -3,10 +3,14 @@ set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
     simulator|simulator-test)
-        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; least=$(cat crates/mobile/ios/least); triple=arm64-apple-ios$least-simulator; profile=dev; made=debug; speed=-Onone ;;
-    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; least=27.3.1; triple=arm64-apple-ios$least; profile=phone; made=phone; speed=-O ;;
+        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; least=16.0; triple=arm64-apple-ios$least-simulator; profile=dev; made=debug; speed=-Onone ;;
+    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; least=16.0; triple=arm64-apple-ios$least; profile=phone; made=phone; speed=-O ;;
     *) exit 2 ;;
 esac
+if [ "${1:-simulator}" = simulator-test ]; then
+    least=$(cat crates/mobile/ios/least)
+    triple=arm64-apple-ios$least-simulator
+fi
 export IPHONEOS_DEPLOYMENT_TARGET=$least
 features=
 if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
@@ -72,6 +76,9 @@ xcrun appintentsmetadataprocessor --output "$out" --module-name Malakt --binary-
 if ! grep -q AskBot "$out/Metadata.appintents/extract.actionsdata"; then
     echo "ショートカットのアクションがアプリに入っていません" >&2
     exit 1
+fi
+if xcrun otool -L "$out/Malakt" | grep libswiftWebKit | grep -v weak; then
+    echo "iOS 18 にないライブラリを必須で読み込んでいます" >&2
 fi
 if [ "$sdk" = iphonesimulator ]; then
     codesign --force --sign - "$out"

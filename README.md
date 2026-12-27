@@ -88,6 +88,7 @@ Operation is guaranteed on the versions below. The app may also run on older ver
 | Windows | Windows 11 26H2 or later |
 | Linux | Ubuntu 26.04 LTS or later |
 | Android | 17 or later |
+| iOS | 27.3.1 or later |
 
 ## Build and run
 

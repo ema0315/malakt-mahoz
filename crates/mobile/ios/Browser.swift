@@ -462,7 +462,9 @@ struct Browser<Head: View>: View {
         let blank = browsing.page == nil && !browsing.loading
         return ZStack {
             GeometryReader { room in
-                surface(spare(room.safeAreaInsets)).ignoresSafeArea(.container, edges: .vertical)
+                if #available(iOS 26.0, *) {
+                    surface(spare(room.safeAreaInsets)).ignoresSafeArea(.container, edges: .vertical)
+                } else { surface(.zero) }
             }
             .opacity(away || failed || blank ? 0 : 1)
             if away {
@@ -531,7 +533,7 @@ extension WKWebView {
         let top = scrollView.contentOffset.y <= 1 - old.top
         scrollView.contentInset = inset
         scrollView.verticalScrollIndicatorInsets = inset
-        obscuredContentInsets = inset
+        if #available(iOS 26.0, *) { obscuredContentInsets = inset }
         if top { scrollView.contentOffset.y = -inset.top }
     }
 }

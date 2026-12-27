@@ -244,12 +244,12 @@ struct Spoken: ViewModifier {
     }
 
     private var kinds: AccessibilityTraits {
-        if state?.flips == true { return [.isButton, .isToggle] }
+        if #available(iOS 17.0, *), state?.flips == true { return [.isButton, .isToggle] }
         return on == true ? [.isButton, .isSelected] : .isButton
     }
 
     private func traits<V: View>(_ view: V) -> some View {
-        view.contentShape(.accessibility, Rectangle())
+        view.modifier(SpokenArea())
             .accessibilityAddTraits(kinds)
             .accessibilityIdentifier(tag)
             .accessibilityAction {
@@ -260,6 +260,12 @@ struct Spoken: ViewModifier {
             .accessibilityActions { if enabled, let hold, !more.isEmpty { Button(more, action: hold) } }
             .disabled(!enabled)
             .background { if !enabled { Touch(enabled: false) { _ in } } }
+    }
+}
+
+private struct SpokenArea: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) { content.contentShape(.accessibility, Rectangle()) } else { content }
     }
 }
 
@@ -1305,8 +1311,15 @@ struct Resting: ViewModifier {
     @Environment(\.glazed) private var inside
 
     func body(content: Content) -> some View {
-        content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(.interactively)
-            .scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all)
+        if #available(iOS 26.0, *) {
+            quiet(content).scrollDismissesKeyboard(.interactively).scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all)
+        } else {
+            quiet(content).scrollDismissesKeyboard(.immediately)
+        }
+    }
+
+    @ViewBuilder private func quiet(_ content: Content) -> some View {
+        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize) } else { content }
     }
 }
 
@@ -1319,7 +1332,15 @@ struct Side<Content: View>: View {
     }
 
     var body: some View {
-        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()).defaultScrollAnchor(from) }
+        HugWide { ScrollView(.horizontal, showsIndicators: false) { content }.modifier(Resting()).modifier(Leaning(from: from)) }
+    }
+}
+
+private struct Leaning: ViewModifier {
+    let from: UnitPoint?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) { content.defaultScrollAnchor(from) } else { content }
     }
 }
 

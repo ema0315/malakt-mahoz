@@ -28,11 +28,13 @@ struct BotChoices: EntityQuery {
     @MainActor func suggestedEntities() async throws -> [BotChoice] { try await Mobile.shared.choices() }
 }
 
+@available(iOS 16.4, *)
 struct AskBot: AppIntent {
     static var title: LocalizedStringResource = "bot に送る"
     static var description = IntentDescription("bot に文を送り、返事を受け取ります。")
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
+    @available(iOS 26.0, *)
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
     @Parameter(title: "bot") var bot: BotChoice
@@ -42,11 +44,17 @@ struct AskBot: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let reply = try await Mobile.shared.errand(bot.id, text) { why in
-            try await continueInForeground(IntentDialog(stringLiteral: why), alwaysConfirm: false)
+            let dialog = IntentDialog(stringLiteral: why)
+            if #available(iOS 26.0, *) { try await continueInForeground(dialog, alwaysConfirm: false) } else {
+                try await requestToContinueInForeground(dialog)
+            }
         }
         return .result(value: reply)
     }
 }
+
+@available(iOS 16.4, *)
+extension AskBot: ForegroundContinuableIntent {}
 
 extension Mobile {
     static let shared = Mobile()

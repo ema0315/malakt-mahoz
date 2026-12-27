@@ -88,6 +88,7 @@ irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
 | Windows | Windows 11 26H2 이상 |
 | Linux | Ubuntu 26.04 LTS 이상 |
 | Android | 17 이상 |
+| iOS | 27.3.1 이상 |
 
 ## 실행과 빌드
 
