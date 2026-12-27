@@ -4052,6 +4052,40 @@ mod tests {
     }
 
     #[test]
+    fn the_filter_panel_narrows_the_list_and_closes() {
+        let (_dir, mut app) = open_app();
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) => {
+                assert_eq!(list.query.status, Some(malakt_core::Status::ALL[0]));
+                assert_eq!(list.typing, Typing::None);
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_model_list_that_arrives_is_saved_and_the_lookup_ends() {
+        let (_dir, mut app) = open_app();
+        let want = Want {
+            provider: malakt_ai::Provider::parse("acp-codex").unwrap(),
+            shell: None,
+            model: String::new(),
+            picked: false,
+            again: false,
+        };
+        app.lookups.start(&want, Instant::now());
+        let told = serde_json::json!([{"id": "k3v8", "name": null, "api": null, "efforts": [],
+            "tools": null, "vision": null, "context": null}]);
+        app.listed(&want, Ok(serde_json::from_value(told).unwrap()));
+        let saved = app.store.setting(malakt_ai::acp_options::MODELS_SETTING);
+        assert!(saved.unwrap().unwrap().contains("k3v8"));
+        assert!(!app.lookups.busy(&want.key()));
+    }
+
+    #[test]
     fn the_lock_turns_on_only_after_the_passkey_passes() {
         let (_dir, mut app) = open_app();
         settings_at(&mut app, LOCK_ON);
