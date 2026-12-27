@@ -4327,7 +4327,18 @@ private let turnLimit = 120
         let (pane, _) = try await scrolledPane()
         await tap("key:ctrl")
         pane.type("c")
-        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && !pane.ctrl }
+        await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && pane.ctrl }
+        guard let typing = field("pc-input") as? PcTyping else { throw Failure("screen of the PC") }
+        typing.setMarkedText("ｑ", selectedRange: NSRange(location: 1, length: 0))
+        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text.isEmpty }
+        typing.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+        await tap("key:tab")
+        await wait("keys while Ctrl is held") { rows(pane).contains("$ [ctrl+q][ctrl+a][ctrl+tab]") }
+        await tap("key:break")
+        check(pane.ctrl, "Ctrl held after ^C")
+        await tap("key:ctrl")
+        pane.type("c")
+        await wait("letter after Ctrl is let go") { rows(pane).last == "$ c" && !pane.ctrl }
     }
 
     private func pcRestarted() async throws {
