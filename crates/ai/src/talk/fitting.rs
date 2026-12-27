@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{request, Ask, Line, Step, Talk};
 use crate::compact;
+use crate::toolbox;
 use crate::wire::{Reply, Turn, Wire};
 
 pub const COMPACT: &str = "compact_context";
@@ -37,6 +38,8 @@ impl Talk {
             let room = compact::aimed_room(budget, fixed, &self.turns);
             let fitted = compact::fit_from(&self.turns, room, self.squeezed);
             let turns = fitted.as_deref().unwrap_or(&self.turns);
+            let said = toolbox::is_talking(ask.tools).then(|| compact::without_done_tools(turns));
+            let turns = said.as_deref().unwrap_or(turns);
             let parts = compact::parts(ask.system, ask.tools, ask.plugins, turns);
             let estimate = parts.iter().sum();
             match request(ask, turns, &endpoint, line, tell, written) {
