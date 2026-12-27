@@ -739,6 +739,12 @@ impl Terminal {
         true
     }
 
+    pub fn click(&self, at: (usize, usize)) {
+        for action in [Action::Press, Action::Release] {
+            self.mouse(Button::Left, action, at, &Key::default());
+        }
+    }
+
     pub fn wheel(&self, lines: i32, at: (usize, usize), key: &Key) {
         if lines == 0 {
             return;
