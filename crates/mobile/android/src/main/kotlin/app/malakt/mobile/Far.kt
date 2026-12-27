@@ -362,10 +362,25 @@ fun ctrlKeys(text: String): List<String>? {
     return if (plain.all { it in ' '..'~' }) plain.map { letterKey(it.toString()) } else null
 }
 
+object TerminalZoom {
+    const val KEY = "terminal-zoom"
+    private fun prefs(context: Context) = context.getSharedPreferences("profiles", 0)
+    fun kept(context: Context) = prefs(context).getFloat(KEY, 1f)
+    fun keep(context: Context, value: Float) = prefs(context).edit().putFloat(KEY, value).apply()
+}
+
+private class Pinch(val span: Float, val zoom: Float, val col: Float, val line: Float)
+
 private class GridView(context: Context, private val pane: GridPane, private val menu: (Rect) -> Unit, private val offer: (Rect) -> Unit) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private var cell = 1f
     private var high = 1f
+    private var plain = 1f
+    private var stillWide = 1f
+    private var stillHigh = 1f
+    private var zoom = TerminalZoom.kept(context)
+    private var pinching = false
+    private var pinch: Pinch? = null
     private var rise = 0f
     private var pad = 0f
     private var top = 0f
@@ -491,20 +506,69 @@ private class GridView(context: Context, private val pane: GridPane, private val
     }
 
     fun dress(face: Typeface, size: Float, side: Float) {
-        if (paint.typeface == face && paint.textSize == size && pad == side) return
+        if (paint.typeface == face && plain == size && pad == side) return
         paint.typeface = face
-        paint.textSize = size
+        plain = size
         pad = side
-        cell = paint.measureText("0")
-        high = ceil(paint.fontMetrics.descent - paint.fontMetrics.ascent)
-        rise = -paint.fontMetrics.ascent
+        paint.textSize = plain
+        stillWide = paint.measureText("0")
+        stillHigh = ceil(paint.fontMetrics.descent - paint.fontMetrics.ascent)
+        resize()
         measureGrid()
         invalidate()
     }
 
+    private fun resize() {
+        paint.textSize = plain * zoom
+        cell = paint.measureText("0")
+        high = ceil(paint.fontMetrics.descent - paint.fontMetrics.ascent)
+        rise = -paint.fontMetrics.ascent
+    }
+
     private fun measureGrid() {
         if (width == 0 || height == 0) return
-        pane.grid = maxOf(2, floor(wide / cell).toInt()) to maxOf(1, floor(tall / high).toInt())
+        pane.grid = maxOf(2, floor(wide / stillWide).toInt()) to maxOf(1, floor(tall / stillHigh).toInt())
+    }
+
+    private fun span(event: MotionEvent) = maxOf(1f, hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1)))
+
+    private fun startPinch(event: MotionEvent) {
+        if (!pinching) MotionEvent.obtain(event).let {
+            it.action = MotionEvent.ACTION_CANCEL
+            gestures.onTouchEvent(it)
+            it.recycle()
+        }
+        pinching = true
+        held = null
+        following = false
+        scroller.forceFinished(true)
+        parent.requestDisallowInterceptTouchEvent(true)
+        val x = (event.getX(0) + event.getX(1)) / 2
+        val y = (event.getY(0) + event.getY(1)) / 2
+        pinch = Pinch(span(event), zoom, (x + left - pad) / cell, (y + top - pad / 2) / high)
+    }
+
+    private fun stretch(event: MotionEvent) {
+        val from = pinch ?: return
+        val whole = if (sheet.cols > 0) wide / (sheet.cols * stillWide) else 1f
+        zoom = (from.zoom * span(event) / from.span).coerceIn(minOf(.5f, whole, from.zoom), maxOf(3f, from.zoom))
+        resize()
+        val x = (event.getX(0) + event.getX(1)) / 2
+        val y = (event.getY(0) + event.getY(1)) / 2
+        left = (from.col * cell + pad - x).coerceIn(0f, widest)
+        top = (from.line * high + pad / 2 - y).coerceIn(0f, farthest)
+        request()
+        invalidate()
+    }
+
+    private fun endPinch() {
+        pinching = false
+        pinch = null
+        TerminalZoom.keep(context, zoom)
+        panned = widest > 0
+        following = top >= farthest - .5f
+        sunk = following
+        renew()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -520,7 +584,7 @@ private class GridView(context: Context, private val pane: GridPane, private val
             top -= moved
             drift -= moved
         }
-        if (following) settle() else move(left, top)
+        if (following && !pinching) settle() else move(left, top)
         invalidate()
     }
 
@@ -576,6 +640,18 @@ private class GridView(context: Context, private val pane: GridPane, private val
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
+            startPinch(event)
+            return true
+        }
+        if (pinching) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount > 1) stretch(event)
+                MotionEvent.ACTION_POINTER_UP -> pinch = null
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endPinch()
+            }
+            return true
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             held = handleNear(event.x, event.y)
             val mark = pane.mark

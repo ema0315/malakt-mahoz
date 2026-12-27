@@ -585,7 +585,7 @@ impl Room {
             .top
             .map_or(0, |top| (tab.lost + history).saturating_sub(top));
         let back = back.min(history);
-        let more = back.min(2);
+        let more = back.min(view.rows);
         let shown = lines.iter().skip(history - back);
         let rows: Vec<Value> = (0..view.rows + more)
             .zip(

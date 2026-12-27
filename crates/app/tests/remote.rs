@@ -349,12 +349,12 @@ fn only_what_changed_is_read_again_and_the_history_scrolls(cx: &mut TestAppConte
         .unwrap();
     until(
         cx,
-        "見えている行のすぐ下の 2 行も届く",
+        "見えている行のすぐ下の 1 画面分も届く",
         |_| {
             let seen = phone.look(Some(id));
             let lines: Vec<String> = shown(&seen).lines().map(str::to_owned).collect();
-            seen["screen"]["more"] == 2
-                && lines == (110..=117).map(|n| n.to_string()).collect::<Vec<_>>()
+            seen["screen"]["more"] == 6
+                && lines == (110..=121).map(|n| n.to_string()).collect::<Vec<_>>()
         },
     );
     phone

@@ -546,6 +546,14 @@ final class FingerTest: XCTestCase {
         let from = at(screen.frame.width / 2, screen.frame.height * 0.2)
         from.press(forDuration: 0.02, thenDragTo: at(screen.frame.width / 2, screen.frame.height * 0.7), withVelocity: .default, thenHoldForDuration: 0)
         wait("past lines under the finger") { !words().contains("\n90\n") }
+
+        let zoom = { Int(screen.label.dropFirst("zoom ".count)) ?? 0 }
+        XCTAssertEqual(zoom(), 100)
+        screen.pinch(withScale: 2, velocity: 2)
+        wait("letters spread by two fingers") { zoom() > 120 }
+        let spread = zoom()
+        screen.pinch(withScale: 0.4, velocity: -2)
+        wait("letters pinched by two fingers") { zoom() < spread }
     }
 
     @MainActor
