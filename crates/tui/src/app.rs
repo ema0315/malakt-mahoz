@@ -25,7 +25,7 @@ use malakt_core::{
     door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
 };
 use malakt_term::keys::{Action as Press, Button};
-use malakt_term::Terminal;
+use malakt_term::{Profile, Terminal};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
@@ -458,6 +458,8 @@ pub struct App {
     reacting: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
     keychain: Arc<dyn KeyStore>,
+    profiles: Option<Vec<Profile>>,
+    removing_service: bool,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -536,6 +538,8 @@ impl App {
             reacting: HashSet::new(),
             keyed: None,
             keychain: Arc::new(keys::Keychain),
+            profiles: None,
+            removing_service: false,
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -675,7 +679,17 @@ impl App {
             .values()
             .any(|pane| matches!(pane, Pane::Settings { .. }));
         let keychain = shown.then_some(&*self.keychain);
-        ai_rows::fill(&mut listed, &self.store, &self.seat(None), keychain)?;
+        if shown && self.profiles.is_none() {
+            self.profiles = Some(malakt_term::profile::detect());
+        }
+        ai_rows::fill(
+            &mut listed,
+            &self.store,
+            &self.seat(None),
+            keychain,
+            self.profiles.as_deref().unwrap_or_default(),
+            self.removing_service,
+        )?;
         self.listed = listed;
         Ok(())
     }
@@ -2437,9 +2451,11 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
-            _ => match self.listed.iter().find(|e| {
-                e.key == key && (e.field.is_some() || [KEY, EFFORT, COORDINATOR].contains(&key))
-            }) {
+            _ => match self
+                .listed
+                .iter()
+                .find(|e| e.key == key && (e.field.is_some() || ai_rows::owns(key)))
+            {
                 Some(entry) => entry.shown(),
                 None => self.store.setting(key).ok().flatten().unwrap_or_default(),
             },
@@ -2480,6 +2496,17 @@ impl App {
                         NEW_RULE => value.map_or(Ok(()), |command| shared::add_rule(s, command)),
                         "ai.model" => seat::choose_model(s, &bot, value),
                         COORDINATOR => s.set_setting(&coordinator, value),
+                        ai_rows::NAME | ai_rows::URL => match provider.compat() {
+                            Some(custom) => {
+                                let typed = value.unwrap_or_default();
+                                let (title, url) = match name {
+                                    ai_rows::NAME => (typed, custom.base),
+                                    _ => (custom.name, typed),
+                                };
+                                ai_rows::edit_service(s, provider, title, url, custom.shape)
+                            }
+                            None => Ok(()),
+                        },
                         _ => match &entry.field {
                             Some(field) => shared::change(s, field, value.unwrap_or_default()),
                             None => s.set_setting(name, value),
@@ -2487,11 +2514,14 @@ impl App {
                     });
                     self.note(done);
                     *editor = None;
+                    let listed = self.list_settings();
+                    self.note(listed);
                 }
                 _ => edit(open, key),
             }
             return;
         }
+        let confirmed = std::mem::take(&mut self.removing_service);
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(self.listed.len() - 1),
@@ -2525,6 +2555,54 @@ impl App {
                         let done = self.write(|s| seat::choose_effort(s, &bot, next));
                         self.note(done);
                     }
+                    return;
+                }
+                if name == ai_rows::ADD {
+                    let done = self.write(|s| ai_rows::add_service(s, &bot));
+                    self.note(done);
+                    let listed = self.list_settings();
+                    self.note(listed);
+                    return;
+                }
+                if name == ai_rows::REMOVE {
+                    if confirmed {
+                        let keychain = self.keychain.clone();
+                        let done =
+                            self.write(|s| ai_rows::remove_service(s, &*keychain, &bot, provider));
+                        self.note(done);
+                    } else {
+                        self.removing_service = true;
+                    }
+                    let listed = self.list_settings();
+                    self.note(listed);
+                    return;
+                }
+                if name == ai_rows::SHAPE {
+                    let next = entry.next().and_then(malakt_ai::provider::Shape::parse);
+                    if let (Some(next), Some(custom)) = (next, provider.compat()) {
+                        let done = self.write(|s| {
+                            let (title, url) = (custom.name, custom.base);
+                            ai_rows::edit_service(s, provider, title, url, next)
+                        });
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
+                    }
+                    return;
+                }
+                if name == ai_rows::SHELL || name == ai_rows::ACP_SHELL {
+                    if let Some(next) = entry.next() {
+                        let next = Some(next).filter(|id| !id.is_empty());
+                        let done = self.write(|s| s.set_setting(name, next));
+                        self.note(done);
+                        let listed = self.list_settings();
+                        self.note(listed);
+                    }
+                    return;
+                }
+                if name == ai_rows::NAME || name == ai_rows::URL {
+                    *editor = Some(Editor::with(&entry.value));
+                    *held = Some(bot);
                     return;
                 }
                 if name == COORDINATOR {
