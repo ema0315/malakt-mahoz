@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub const TOOL: &str = crate::tools::STAGE_FILES;
-pub const IMPORT: &str = "import_staged_artifacts";
+pub const IMPORT: &str = crate::tools::IMPORT_STAGED;
 
 const ARTIFACTS: &str = "artifacts";
 const TASKS: &str = "tasks";

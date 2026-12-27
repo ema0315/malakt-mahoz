@@ -6,6 +6,8 @@ use malakt_core::Store;
 
 pub mod direct;
 pub mod net;
+#[cfg(feature = "reach")]
+pub mod snapshot;
 
 pub const SCHEME: &str = "artifact";
 pub const ATTACHMENTS: (&str, &str) = ("attachment://", "http://attachment.");
