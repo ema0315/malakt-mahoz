@@ -6430,6 +6430,7 @@ dependencies = [
  "malakt-core",
  "malakt-words",
  "polling",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "snow",
