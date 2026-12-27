@@ -14,6 +14,7 @@
 | `malakt prefix [<キー>]` | プレフィックスキーを表示・変更 |
 | `malakt stop` | 画面を閉じ、bot とシェルも終了 |
 | `malakt update` | 最新のバージョンに更新する。シェルか bot が動いていれば確認する |
+| `malakt version` | バージョンを表示。バックグラウンドが違うバージョンなら、それも表示。`--version` と `-V` も同じ |
 
 `malakt-mahoz` でも同じように使えます。[アプリのコマンド](mcp.md)も `malakt` から呼べます。
 
