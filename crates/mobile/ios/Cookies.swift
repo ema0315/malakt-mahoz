@@ -57,14 +57,17 @@ import WebKit
         let data = Cookies.store(target)
         _ = await data.dataRecords(ofTypes: [WKWebsiteDataTypeCookies])
         let store = data.httpCookieStore
-        let here = await store.allCookies().map(row)
+        let before = await store.allCookies()
+        let here = before.map(row)
         guard ready() else { return }
         let said = try await m.send(distant("cookies", ["cookies": here, "run": launch]), target)
         guard ready() else { return }
-        for gone in said.rows("delete") {
-            for cookie in await store.allCookies() where same(cookie, gone) { await store.deleteCookie(cookie) }
+        let current = await store.allCookies()
+        func untouched(_ row: Record) -> Bool { state(before, row) == state(current, row) }
+        for gone in said.rows("delete") where untouched(gone) {
+            for cookie in current where same(cookie, gone) { await store.deleteCookie(cookie) }
         }
-        let set = said.rows("set")
+        let set = said.rows("set").filter(untouched)
         for one in set {
             if let cookie = made(one) { await store.setCookie(cookie) }
         }
@@ -79,6 +82,12 @@ import WebKit
     private func key(_ row: Record) -> [String] { [row.text("domain"), row.text("path"), row.text("name")] }
 
     private func same(_ cookie: HTTPCookie, _ row: Record) -> Bool { [cookie.domain, cookie.path, cookie.name] == key(row) }
+
+    private func state(_ cookies: [HTTPCookie], _ row: Record) -> [String]? {
+        cookies.first { same($0, row) }.map {
+            [$0.value, "\($0.expiresDate?.timeIntervalSince1970 ?? -1)", "\($0.isSecure)", "\($0.isHTTPOnly)", $0.sameSitePolicy?.rawValue ?? ""]
+        }
+    }
 
     private func row(_ cookie: HTTPCookie) -> Record {
         let policy = cookie.sameSitePolicy?.rawValue.lowercased() ?? ""

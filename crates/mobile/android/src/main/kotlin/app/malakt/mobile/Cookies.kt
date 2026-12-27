@@ -162,8 +162,12 @@ object Cookies {
         val here = read(jar, urls)
         val said = m.send(far("cookies", "cookies" to JSONArray(here.values.map { it.row() }), "run" to launch), target)
         if (!ready()) return
-        for (gone in said.rows("delete").map(Kept::read)) put(jar, gone.url, gone.gone())
-        val set = said.rows("set").map(Kept::read)
+        val gone = said.rows("delete").map(Kept::read)
+        val given = said.rows("set").map(Kept::read)
+        val current = read(jar, (gone + given).map { it.url })
+        fun untouched(cookie: Kept) = current[cookie.key] == here[cookie.key]
+        for (cookie in gone.filter(::untouched)) put(jar, cookie.url, cookie.gone())
+        val set = given.filter(::untouched)
         for (cookie in set) put(jar, cookie.url, cookie.line())
         jar.flush()
         val now = read(jar, set.map { it.url })
