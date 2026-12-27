@@ -68,14 +68,11 @@ pub struct Ruled {
     pub by_command: bool,
 }
 
-<<<<<<< HEAD
 pub fn level_id(level: Option<Level>) -> &'static str {
     let found = LEVELS.iter().find(|(found, _, _)| *found == level);
     found.map_or("standard", |(_, id, _)| id)
 }
 
-=======
->>>>>>> origin/stack-68e5f760
 pub fn operation(name: &str) -> Option<&'static str> {
     let found = OPERATIONS.iter().find(|(key, _)| *key == name);
     found.map(|(_, label)| tell(label))
@@ -237,7 +234,6 @@ impl Autonomy {
         Ok(())
     }
 
-<<<<<<< HEAD
     pub fn view(&self) -> Value {
         let levels: Vec<Value> = LEVELS
             .iter()
@@ -258,8 +254,6 @@ impl Autonomy {
         json!({"levels": levels, "commands": commands, "operations": operations})
     }
 
-=======
->>>>>>> origin/stack-68e5f760
     pub fn change_saved(store: &mut Store, args: &Value) -> std::result::Result<(), String> {
         let text = |e: crate::Error| e.to_string();
         let mut rules = Self::load(store).map_err(text)?;
@@ -502,7 +496,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn the_screens_show_the_level_of_every_operation_and_command() {
         let view = rules(&[("run_shell", Ask)], &[("q7x", Deny)]).view();
         assert_eq!(view["operations"][0]["level"], "ask");
@@ -515,8 +508,6 @@ mod tests {
     }
 
     #[test]
-=======
->>>>>>> origin/stack-68e5f760
     fn rules_read_back_and_clearing_them_leaves_nothing() {
         let mut store = Store::open_in_memory().unwrap();
         let mut r = rules(&[("delete_task", Ask)], &[("  q7x   k2 ", Deny)]);
