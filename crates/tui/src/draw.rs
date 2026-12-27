@@ -1,4 +1,5 @@
 use malakt_core::bots::AiBot;
+use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
 use malakt_core::panes::{Action, PaneId};
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
@@ -897,6 +898,11 @@ fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec
     (rows, links)
 }
 
+fn reactions(item: &Value) -> String {
+    let marks = Marks::of(item).reactions.into_iter();
+    marks.map(|one| one.emoji).collect::<Vec<_>>().join(" ")
+}
+
 fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
     let text = item["t"].as_str().unwrap_or_default();
     let most = (width * 4 / 5).max(10);
@@ -1108,6 +1114,15 @@ fn talk(
             }
         } else {
             lines.extend(said(item, width).into_iter().map(Row::from));
+        }
+        let marks = reactions(item);
+        if !marks.is_empty() {
+            let line = Line::styled(marks, ink(MUTED));
+            let line = match kind {
+                "user" => line.alignment(Alignment::Right),
+                _ => line,
+            };
+            lines.push(line.into());
         }
         if chat.queued.contains(&at) {
             let line = Line::styled(say!("送信待ち"), ink(MUTED));
@@ -1486,6 +1501,15 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reactions_of_both_sides_are_written_together() {
+        let item = serde_json::json!({"k": "assistant", "t": "k3", "r": [
+            {"e": "👍"}, {"e": "🎉", "bot": true},
+        ]});
+        assert_eq!(reactions(&item), "👍 🎉");
+        assert_eq!(reactions(&serde_json::json!({"k": "user", "t": "k3"})), "");
+    }
 
     #[test]
     fn help_lists_only_the_keys_that_work_here() {
