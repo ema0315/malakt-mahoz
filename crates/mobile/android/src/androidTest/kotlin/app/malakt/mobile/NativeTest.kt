@@ -245,7 +245,7 @@ open class NativeTest : Screens() {
     }
 
     private fun hold(tag: String) {
-        ui.onNodeWithTag(tag).performTouchInput { longClick() }
+        reach(tag).performTouchInput { longClick() }
         ui.waitForIdle()
     }
 
