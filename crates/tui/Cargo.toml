@@ -15,6 +15,7 @@ base64 = "0.22"
 malakt-words.workspace = true
 malakt-core.workspace = true
 malakt-ai.workspace = true
+malakt-caldav.workspace = true
 malakt-catch.workspace = true
 malakt-plugins = { path = "../plugins", default-features = false }
 malakt-term.workspace = true

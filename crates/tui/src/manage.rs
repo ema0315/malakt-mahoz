@@ -1,16 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::access::{self as keyring, HoursMode, WEEKDAYS};
 use malakt_core::phones::OUTSIDE;
 use malakt_core::{lock, view, Error, Store};
-use malakt_screens::native::access;
+use malakt_screens::native::{access, tied};
 use malakt_screens::screen::View as Screen;
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
 
 use crate::editor::Editor;
+use crate::shelf::{self, Desktop};
 
 pub const SKILLS: &str = "AiRules";
 pub const ROUTINES: &str = "AiRoutines";
@@ -112,6 +114,17 @@ pub enum Press {
         id: String,
     },
     Install,
+    Web(Web),
+    Setting {
+        id: String,
+        key: String,
+        next: Option<Value>,
+    },
+    Folder {
+        command: &'static str,
+        path: String,
+    },
+    AddFolder,
     File(String),
     Share {
         id: String,
@@ -125,6 +138,24 @@ pub enum Press {
         value: String,
     },
     Copy(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Web {
+    Form,
+    Url,
+    Version,
+    Fetch,
+    Renew(String),
+    Keep(String),
+    Cancel,
+}
+
+#[derive(Default)]
+struct Adding {
+    url: String,
+    version: String,
+    offer: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,6 +246,7 @@ pub struct Manage {
     choosing: Vec<(Value, usize)>,
     doomed: Option<String>,
     back_to: usize,
+    adding: Option<Adding>,
 }
 
 fn text(value: &Value) -> String {
@@ -275,8 +307,11 @@ fn manage<const N: usize>(
     values: [(&str, String); N],
 ) -> malakt_core::Result<Value> {
     let values = values.map(|(key, value)| (key.to_owned(), value));
-    malakt_screens::plugins::manage(store, command, values.into())
-        .map_err(|e| Error::Invalid(malakt_screens::told(&e)))
+    let values = values.into();
+    tied(Arc::new(Desktop), || {
+        malakt_screens::plugins::manage(store, command, values)
+    })
+    .map_err(|e| Error::Invalid(malakt_screens::told(&e)))
 }
 
 fn plugins(store: &mut Store) -> malakt_core::Result<Value> {
@@ -295,7 +330,65 @@ fn plugins(store: &mut Store) -> malakt_core::Result<Value> {
             row
         })
         .collect();
-    Ok(json!({"rows":rows}))
+    Ok(json!({"rows":rows,"folders":found["folders"],"problems":found["problems"]}))
+}
+
+fn folders(shown: &Value, doomed: Option<&str>) -> Vec<Line> {
+    let mut lines = vec![line(say!("フォルダー"), "", Press::Nothing)];
+    lines.extend(list(&shown["folders"]).iter().map(|folder| {
+        let path = text(&folder["path"]);
+        let turn = |command| Press::Folder {
+            command,
+            path: path.clone(),
+        };
+        let used = folder["on"] == true;
+        let (value, press) = match folder["from"].as_str() {
+            Some("default") if used => (say!("標準"), turn("off")),
+            Some("default") => (say!("追加"), turn("on")),
+            Some("setting") if doomed == Some(path.as_str()) => {
+                (say!("もう一度押すと外す"), turn("remove_folder"))
+            }
+            Some("setting") => (say!("外す"), turn("remove_folder")),
+            _ => (malakt_plugins::ENV_DIRS, Press::Nothing),
+        };
+        line(format!("  {path}"), value, press)
+    }));
+    lines.push(line(say!("フォルダーを追加"), "", Press::AddFolder));
+    let problems = list(&shown["problems"]).iter();
+    lines.extend(problems.map(|problem| line(text(problem), "", Press::Nothing)));
+    lines
+}
+
+fn settings(row: &Value) -> Vec<Line> {
+    let id = text(&row["id"]);
+    let fields = list(&row["fields"]).iter();
+    let lines = fields.map(|field| {
+        let key = text(&field["id"]);
+        let value = &field["value"];
+        let (shown, next) = if field["toggle"] == true {
+            let on = value == true;
+            let mark = if on { say!("オン") } else { say!("オフ") };
+            (mark.to_owned(), Some(json!(!on)))
+        } else {
+            let options = list(&field["options"]);
+            let at = options.iter().position(|option| option == value);
+            let next = options.iter().cycle().nth(at.map_or(0, |at| at + 1));
+            (text(value), next.cloned())
+        };
+        let press = Press::Setting {
+            id: id.clone(),
+            key,
+            next,
+        };
+        line(text(&field["name"]), shown, press)
+    });
+    lines.collect()
+}
+
+fn set(store: &mut Store, id: &str, key: &str, value: Value) -> malakt_core::Result<()> {
+    let plugins = shelf::open(store).map_err(failed)?;
+    let found = plugins.by_hash(id).map_err(failed)?;
+    malakt_plugins::shelf::set_value(store, found, key, value).map_err(failed)
 }
 
 fn phones(store: &Store) -> malakt_core::Result<Value> {
@@ -559,6 +652,7 @@ impl Manage {
             choosing: Vec::new(),
             doomed: None,
             back_to: 0,
+            adding: None,
         }
     }
 
@@ -598,6 +692,7 @@ impl Manage {
             self.open = None;
         }
         self.lines = match (self.choosing.last(), found) {
+            _ if self.adding.is_some() => self.adding_lines(&shown),
             (Some((menu, _)), _) => entries(menu),
             (None, Some(row)) => self.item(row),
             (None, None) => self.index(&shown),
@@ -657,6 +752,9 @@ impl Manage {
         }
         if self.of == Page::Plugins {
             lines.push(line(say!("プラグインを追加"), "", Press::Install));
+            let form = Press::Web(Web::Form);
+            lines.push(line(say!("URL から追加"), "", form));
+            lines.extend(folders(shown, self.doomed.as_deref()));
         }
         if self.of == Page::Sync {
             if self.locked {
@@ -679,6 +777,119 @@ impl Manage {
         lines
     }
 
+    fn adding_lines(&self, shown: &Value) -> Vec<Line> {
+        let Some(adding) = &self.adding else {
+            return Vec::new();
+        };
+        let press = Press::Web;
+        let cancel = line(say!("キャンセル"), "", press(Web::Cancel));
+        let Some(offer) = &adding.offer else {
+            let version = match adding.version.is_empty() {
+                true => say!("最新").to_owned(),
+                false => adding.version.clone(),
+            };
+            return vec![
+                line("URL", adding.url.clone(), press(Web::Url)),
+                line(say!("バージョン"), version, press(Web::Version)),
+                line(say!("取得"), "", press(Web::Fetch)),
+                cancel,
+            ];
+        };
+        let words = |name: &str, value: String| line(name, value, Press::Nothing);
+        let warning = say!("ネット上のプラグインです。入手元を信頼できるときだけ追加してください");
+        let before = text(&offer["before"]);
+        let version = match before.is_empty() {
+            true => text(&offer["version"]),
+            false => format!("{before} → {}", text(&offer["version"])),
+        };
+        let mut lines = vec![
+            words(warning, String::new()),
+            words(say!("名前"), text(&offer["name"])),
+            words(say!("バージョン"), version),
+            words(say!("説明"), text(&offer["description"])),
+            words("URL", text(&offer["url"])),
+            words(say!("リビジョン"), text(&offer["revision"])),
+        ];
+        let allowed = list(&offer["permissions"]).iter();
+        lines.extend(allowed.map(|p| words(say!("権限"), text(&p["name"]))));
+        let on = list(&shown["rows"])
+            .iter()
+            .any(|row| row["folder"] == offer["folder"] && row["enabled"] == true);
+        let name = match before.is_empty() {
+            true => say!("追加する"),
+            false => say!("更新する"),
+        };
+        lines.push(match self.locked && on {
+            true => words(name, say!("アプリで行います").into()),
+            false => line(name, "", press(Web::Keep(text(&offer["id"])))),
+        });
+        lines.push(cancel);
+        lines
+    }
+
+    fn fetch(
+        &mut self,
+        store: &mut Store,
+        asked: [(&str, String); 3],
+    ) -> malakt_core::Result<Step> {
+        let done = manage(store, "fetch", asked)?;
+        if done["offer"].is_null() {
+            self.adding = None;
+            return Ok(Step::Said(text(&done["notice"])));
+        }
+        let mut adding = self.adding.take().unwrap_or_default();
+        adding.offer = Some(done["offer"].clone());
+        self.adding = Some(adding);
+        self.at = 0;
+        Ok(Step::Stay)
+    }
+
+    fn web(&mut self, store: &mut Store, web: Web) -> malakt_core::Result<Step> {
+        match web {
+            Web::Form => {
+                self.back_to = self.at;
+                self.adding = Some(Adding::default());
+                self.at = 0;
+            }
+            Web::Url | Web::Version => {
+                let adding = self.adding.get_or_insert_with(Adding::default);
+                let value = match web {
+                    Web::Url => &adding.url,
+                    _ => &adding.version,
+                };
+                self.editor = Some(Editor::with(value));
+                self.typing = Some(Press::Web(web));
+            }
+            Web::Fetch => {
+                let Some(adding) = &self.adding else {
+                    return Ok(Step::Stay);
+                };
+                let (url, version) = (adding.url.clone(), adding.version.clone());
+                if !url.is_empty() {
+                    let asked = [("id", String::new()), ("url", url), ("version", version)];
+                    return self.fetch(store, asked);
+                }
+            }
+            Web::Renew(id) => {
+                let none = String::new;
+                return self.fetch(store, [("id", id), ("url", none()), ("version", none())]);
+            }
+            Web::Keep(token) => {
+                let done = manage(store, "keep", [("id", token)])?;
+                self.close_adding();
+                self.open = None;
+                return Ok(Step::Said(text(&done["notice"])));
+            }
+            Web::Cancel => self.close_adding(),
+        }
+        Ok(Step::Stay)
+    }
+
+    fn close_adding(&mut self) {
+        self.adding = None;
+        self.at = self.back_to;
+    }
+
     fn plugin(&self, row: &Value) -> Vec<Line> {
         let id = text(&row["id"]);
         let words = |name: &str, value: String| line(name, value, Press::Nothing);
@@ -689,6 +900,11 @@ impl Manage {
         ];
         let allowed = list(&row["permissions"]).iter();
         lines.extend(allowed.map(|p| words(say!("権限"), text(&p["name"]))));
+        lines.extend(settings(row));
+        if row["online"] == true {
+            let renew = Press::Web(Web::Renew(id.clone()));
+            lines.push(line(say!("更新"), "", renew));
+        }
         let turn = |name: &str, command| {
             let id = id.clone();
             line(name, "", Press::Plugin { command, id })
@@ -888,7 +1104,11 @@ impl Manage {
             match key.code {
                 KeyCode::Esc => self.editor = None,
                 KeyCode::Enter
-                    if editor.unchanged() && matches!(self.typing, Some(Press::Type { .. })) =>
+                    if editor.unchanged()
+                        && matches!(
+                            self.typing,
+                            Some(Press::Type { .. } | Press::Setting { .. })
+                        ) =>
                 {
                     self.editor = None;
                 }
@@ -906,7 +1126,9 @@ impl Manage {
             KeyCode::Up | KeyCode::Char('k') => self.scroll(true),
             KeyCode::Down | KeyCode::Char('j') => self.scroll(false),
             KeyCode::Esc => {
-                if let Some((_, from)) = self.choosing.pop() {
+                if self.adding.is_some() {
+                    self.close_adding();
+                } else if let Some((_, from)) = self.choosing.pop() {
                     self.at = from;
                 } else if self.open.take().is_some() {
                     self.secret = None;
@@ -939,6 +1161,18 @@ impl Manage {
                 )?;
                 Step::Stay
             }
+            Press::Setting { id, key, .. } => {
+                set(store, id, key, json!(typed))?;
+                Step::Stay
+            }
+            Press::Web(web) => {
+                let adding = self.adding.get_or_insert_with(Adding::default);
+                match web {
+                    Web::Url => adding.url = typed.trim().to_owned(),
+                    _ => adding.version = typed.trim().to_owned(),
+                }
+                Step::Stay
+            }
             Press::Enter { change, .. } => {
                 let mut value = typed.trim().to_owned();
                 if ["from", "to"].contains(&change.command) {
@@ -951,6 +1185,10 @@ impl Manage {
             _ if typed.trim().is_empty() => Step::Stay,
             Press::Install => {
                 manage(store, "install", [("path", path)])?;
+                Step::Stay
+            }
+            Press::AddFolder => {
+                manage(store, "add_folder", [("path", path)])?;
                 Step::Stay
             }
             Press::File(_) if self.of == Page::Export => {
@@ -1003,6 +1241,35 @@ impl Manage {
             }
             Press::Plugin { command, id } => {
                 manage(store, command, [("id", id)])?;
+            }
+            Press::Web(web) => return self.web(store, web),
+            Press::Setting { id, key, next } => match next {
+                Some(next) => set(store, &id, &key, next)?,
+                None => {
+                    let shown = chosen.value.clone();
+                    self.editor = Some(Editor::with(&shown));
+                    self.typing = Some(Press::Setting {
+                        id,
+                        key,
+                        next: None,
+                    });
+                }
+            },
+            Press::Folder { command, path } => {
+                if command == "remove_folder" {
+                    if armed.as_deref() != Some(path.as_str()) {
+                        self.doomed = Some(path);
+                        return Ok(Step::Stay);
+                    }
+                    manage(store, command, [("path", path)])?;
+                } else {
+                    let on = (command == "on").to_string();
+                    manage(store, "default_folder", [("on", on)])?;
+                }
+            }
+            Press::AddFolder => {
+                self.editor = Some(Editor::default());
+                self.typing = Some(Press::AddFolder);
             }
             Press::Act(act) => {
                 let making = act["act"] == "make";
@@ -1368,5 +1635,58 @@ mod tests {
         page.editor = Some(Editor::with("8:30"));
         press(&mut page, &mut s, KeyCode::Enter);
         assert_eq!(s.keyless_rules().unwrap()[0].windows[0].from, 510);
+    }
+
+    #[test]
+    fn a_plugin_of_an_added_folder_is_listed_set_and_the_folder_taken_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = dir.path().join("task-markdown");
+        std::fs::create_dir(&made).unwrap();
+        let example = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/plugins/task-markdown"
+        );
+        for file in ["plugin.toml", "plugin.wasm"] {
+            std::fs::copy(format!("{example}/{file}"), made.join(file)).unwrap();
+        }
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(malakt_plugins::shelf::SETTING_DEFAULT, Some("off"))
+            .unwrap();
+        let mut page = Manage::new(Page::Plugins);
+        page.read(&mut s).unwrap();
+        let folder = dir.path().display().to_string();
+        choose(&mut page, &mut s, "フォルダーを追加");
+        typed_and_entered(&mut page, &mut s, &folder);
+        choose(&mut page, &mut s, "Markdown でコピー");
+        choose(&mut page, &mut s, "期限を付ける");
+        choose(&mut page, &mut s, "進み具合の印");
+        choose(&mut page, &mut s, "見出し");
+        typed_and_entered(&mut page, &mut s, "q7xk2mvp");
+        let saved = malakt_plugins::shelf::saved_values(&s, "task-markdown").unwrap();
+        assert_eq!(saved, json!({"due":false,"bar":"●○","heading":"q7xk2mvp"}));
+        press(&mut page, &mut s, KeyCode::Esc);
+        let row = format!("  {folder}");
+        choose(&mut page, &mut s, &row);
+        choose(&mut page, &mut s, &row);
+        assert!(!page.lines.iter().any(|l| l.name == "Markdown でコピー"));
+    }
+
+    #[test]
+    fn the_address_of_a_plugin_is_typed_on_a_form_that_escape_closes() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Plugins);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "URL から追加");
+        choose(&mut page, &mut s, "URL");
+        typed_and_entered(&mut page, &mut s, "https://q7xk2mvp.example/p");
+        assert_eq!(page.lines[0].value, "https://q7xk2mvp.example/p");
+        assert_eq!(page.lines[1].value, "最新");
+        press(&mut page, &mut s, KeyCode::Esc);
+        assert!(page.lines.iter().any(|l| l.name == "URL から追加"));
+    }
+
+    fn typed_and_entered(page: &mut Manage, s: &mut Store, value: &str) {
+        page.paste(value);
+        press(page, s, KeyCode::Enter);
     }
 }
