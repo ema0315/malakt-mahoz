@@ -706,9 +706,16 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
-    world.call("get_screen", json!({}), "という考も。");
+    world.call("delegate", json!({}), "done");
+    world.replies.lock().unwrap().push_back(
+        json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "という考も。"}]}),
+    );
     say(cx, window, &pane, "今の画面は？");
-    let tools = world.sent.lock().unwrap()[0]["tools"].clone();
+    let sent = world.sent.lock().unwrap().clone();
+    assert!(sent[0]["tools"]
+        .to_string()
+        .contains("\"name\":\"delegate\""));
+    let tools = sent[1]["tools"].clone();
     let names: Vec<&str> = tools
         .as_array()
         .unwrap()
