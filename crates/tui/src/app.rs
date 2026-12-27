@@ -40,6 +40,7 @@ use crate::errand::{Errands, Told};
 use crate::head::{self, Head};
 use crate::history::History;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
+use crate::manage::{self, Manage, Page};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::notices;
@@ -382,6 +383,7 @@ pub enum Pane {
         at: usize,
         bot: Option<String>,
         editor: Option<Editor>,
+        page: Option<Box<Manage>>,
     },
 }
 
@@ -631,6 +633,14 @@ impl App {
         }
         malakt_plugins::languages::speak_own(&self.store, malakt_words::os_locale().as_deref());
         self.list_settings()?;
+        for pane in self.panes.values_mut() {
+            if let Pane::Settings {
+                page: Some(page), ..
+            } = pane
+            {
+                page.read(&mut self.store)?;
+            }
+        }
         self.seen = self.store.data_version()?;
         Ok(())
     }
@@ -1031,6 +1041,7 @@ impl App {
                 at: 0,
                 bot: None,
                 editor: None,
+                page: None,
             },
             Go::Bot(bot) => self.bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
@@ -1832,7 +1843,22 @@ impl App {
                     shell::press(&tab.terminal, key);
                 }
             }
-            Pane::Settings { at, bot, editor } => self.key_settings(at, bot, editor, key),
+            Pane::Settings {
+                at,
+                bot,
+                editor,
+                page,
+            } => match page {
+                Some(open) => {
+                    if self.key_manage(open, key) {
+                        *page = None;
+                    }
+                }
+                None => match self.opened_page(*at, key) {
+                    Some(found) => *page = Some(found),
+                    None => self.key_settings(at, bot, editor, key),
+                },
+            },
             Pane::Notices(held) => next = self.key_notices(held, key),
         }
         self.panes.insert(focus, pane);
@@ -2443,6 +2469,25 @@ impl App {
         }
     }
 
+    fn opened_page(&mut self, at: usize, key: KeyEvent) -> Option<Box<Manage>> {
+        if !matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) {
+            return None;
+        }
+        let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
+        let done = page.read(&mut self.store);
+        self.note(done);
+        Some(page)
+    }
+
+    fn key_manage(&mut self, page: &mut Manage, key: KeyEvent) -> bool {
+        match page.key(&mut self.store, key, edit) {
+            Ok(manage::Step::Leave) => return true,
+            Ok(manage::Step::Stay) => self.note(Ok(())),
+            Err(error) => self.note(Err(error)),
+        }
+        false
+    }
+
     fn mouse(&mut self, mouse: MouseEvent) {
         if matches!(mouse.kind, MouseEventKind::Down(_)) {
             self.quit_asked = None;
@@ -2555,6 +2600,9 @@ impl App {
                         self.note(Ok(()));
                     }
                     Some(Pane::Settings {
+                        page: Some(page), ..
+                    }) => page.scroll(up),
+                    Some(Pane::Settings {
                         at, editor: None, ..
                     }) if up => {
                         *at = at.saturating_sub(1);
@@ -2644,6 +2692,12 @@ impl App {
             }) => {
                 let around = Around::of(self.app_open, &self.keyed, &self.found, &self.lookups);
                 chooser.point(ix, &Known::read(&self.store), around);
+                true
+            }
+            Some(Pane::Settings {
+                page: Some(page), ..
+            }) => {
+                page.hover(ix);
                 true
             }
             Some(Pane::Settings { at, editor, .. }) => {
@@ -2751,6 +2805,9 @@ impl App {
                 editor: Some(editor),
                 ..
             }) => editor.insert(text),
+            Some(Pane::Settings {
+                page: Some(page), ..
+            }) => page.paste(text),
             _ => {}
         }
     }

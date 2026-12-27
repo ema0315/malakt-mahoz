@@ -24,6 +24,7 @@ use crate::dots;
 use crate::editor::Editor;
 use crate::history::History;
 use crate::link::{self, Link};
+use crate::manage::Manage;
 use crate::model::{Chooser, Known};
 use crate::notices;
 use crate::react::{self, React};
@@ -610,7 +611,12 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
-        Some(Pane::Settings { at, bot, editor }) => {
+        Some(Pane::Settings {
+            page: Some(page), ..
+        }) => rows = managed(frame, padded, page, on),
+        Some(Pane::Settings {
+            at, bot, editor, ..
+        }) => {
             let editing = bot.as_deref().filter(|_| editor.is_some());
             rows = settings(app, frame, padded, *at, (editor.as_ref(), editing), on);
         }
@@ -1657,6 +1663,49 @@ fn settings(
     rows
 }
 
+fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect, usize)> {
+    put(
+        frame,
+        row(area, 0),
+        Line::styled(page.of.title().to_owned(), ink(MUTED)),
+    );
+    let below = Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let skip = (page.at + 1).saturating_sub(usize::from(below.height));
+    let widest = page.lines.iter().map(|l| l.name.width()).max().unwrap_or(0);
+    let names = (widest as u16 + 3).min(below.width / 5 * 3);
+    let mut rows = Vec::new();
+    let shown = page.lines.iter().enumerate().skip(skip);
+    for (y, (ix, line)) in shown.take(usize::from(below.height)).enumerate() {
+        let area = row(below, y as u16);
+        rows.push((area, ix));
+        if ix == page.at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let [left, right] =
+            Split::horizontal([Constraint::Length(names), Constraint::Fill(1)]).areas(area);
+        put(frame, left, Line::raw(format!(" {}", line.name)));
+        match page.editor.as_ref().filter(|_| ix == page.at) {
+            Some(editor) => {
+                let (typed, (x, y)) = editor.rows(usize::MAX);
+                let last = typed.get(y).cloned().unwrap_or_default();
+                put(frame, right, Line::styled(last, ink(GOLD)));
+                if on {
+                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                }
+            }
+            None => {
+                let value = line.value.replace('\n', " ⏎ ");
+                put(frame, right, Line::styled(value, ink(MUTED)));
+            }
+        }
+    }
+    rows
+}
+
 fn terminal(frame: &mut Frame, area: Rect, terminal: &malakt_term::Terminal, on: bool) {
     let size = (area.width as usize, area.height as usize);
     if terminal.size() != size {
@@ -1868,6 +1917,14 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
             },
             Some(Pane::Settings { .. }) if app.choosing_head => vec![("Esc", say!("キャンセル"))],
             Some(Pane::Settings {
+                page: Some(page), ..
+            }) if page.editor.is_some() => {
+                vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))]
+            }
+            Some(Pane::Settings { page: Some(_), .. }) => {
+                vec![("Enter", say!("変更")), ("Esc", say!("戻る"))]
+            }
+            Some(Pane::Settings {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
@@ -2076,6 +2133,7 @@ mod tests {
                 at: 0,
                 bot: None,
                 editor: None,
+                page: None,
             },
         );
         let text = shown(&mut app);
