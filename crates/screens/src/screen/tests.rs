@@ -980,6 +980,36 @@ fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
 }
 
 #[test]
+fn the_message_time_chosen_stays_after_reopening_and_after_a_save_from_an_older_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp");
+    let open = || Store::open(&path).unwrap();
+    let chosen = |s: &mut Store| {
+        let told = see(s, json!({"view":"settings","q":"発言の時間"}));
+        let rows = told["pages"][0]["sections"][0]["rows"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == "ChatTime").unwrap();
+        row["value"].clone()
+    };
+    let put = |s: &mut Store, key: &str, value: &str| {
+        act(
+            s,
+            json!({"act":"put","kind":"settings","key":key,"value":value}),
+        );
+    };
+    let kept = |s: &Store| s.setting(malakt_core::settings::CHAT_TIME).unwrap();
+    let mut older = open();
+    assert_eq!(chosen(&mut older), "relative");
+    put(&mut older, "TextZoom", "125");
+    assert_eq!(kept(&older), None);
+    let mut other = open();
+    put(&mut other, "ChatTime", "absolute");
+    put(&mut older, "TextZoom", "110");
+    assert_eq!(kept(&older).as_deref(), Some("absolute"));
+    drop((older, other));
+    assert_eq!(chosen(&mut open()), "absolute");
+}
+
+#[test]
 fn the_arrangement_of_the_settings_is_kept() {
     let mut s = store();
     let chosen = |s: &mut Store| {
