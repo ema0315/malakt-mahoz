@@ -13,6 +13,7 @@ mod head;
 mod history;
 mod link;
 mod lookup;
+mod manage;
 mod meter;
 mod model;
 mod notices;

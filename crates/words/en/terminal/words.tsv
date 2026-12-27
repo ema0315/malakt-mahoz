@@ -160,6 +160,8 @@ Ctrl か Alt と文字キーの組み合わせにしてください	Use Ctrl or 
 許可が必要な操作は実行しません: {question}	Actions that need permission aren't run: {question}
 アプリに接続できませんでした	Couldn't connect to the app
 コマンドを追加	Add a command
+「{name}」を戻す	Restore “{name}”
+もう一度押すと削除	Press again to delete
 通知はありません	No notifications
 絞り込み	Filter
 逆順	Reversed

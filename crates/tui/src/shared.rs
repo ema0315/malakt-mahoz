@@ -3,7 +3,7 @@ use malakt_screens::{native, screen::View};
 use malakt_words::say;
 use serde_json::{json, Value};
 
-use crate::head;
+use crate::{head, manage};
 
 pub const DOTS: &str = "tui.dots";
 pub const PANE_KEYS: &str = "panes.keys";
@@ -13,7 +13,7 @@ pub const LANGUAGE: &str = "Language";
 pub const AUTONOMY: &str = "AiAutonomy";
 pub const NEW_RULE: &str = "autonomy.add";
 
-const IN_A_TERMINAL: [&str; 21] = [
+const IN_A_TERMINAL: [&str; 22] = [
     LANGUAGE,
     "TaskStatus",
     "TaskPriority",
@@ -35,6 +35,7 @@ const IN_A_TERMINAL: [&str; 21] = [
     "AlertHour",
     "AutoLock",
     "PaneKeys",
+    manage::SKILLS,
 ];
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -226,6 +227,11 @@ pub fn entries(
                 found.value = if unfolded { "▾" } else { "▸" }.into();
                 found.choices = Vec::new();
             }
+            if id == manage::SKILLS {
+                found.field = Some(id.into());
+                found.value = "▸".into();
+                found.choices = Vec::new();
+            }
             if seen["multi"] == true {
                 all.extend(each_of(found));
                 continue;
@@ -286,6 +292,7 @@ mod tests {
                 AUTONOMY,
                 "AiArrange",
                 "AiTrack",
+                manage::SKILLS,
                 "AiWatch",
                 "AiWatchMinutes",
                 "AiCatchOs",
