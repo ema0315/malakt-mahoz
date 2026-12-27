@@ -13,6 +13,7 @@ pub mod artifact_list;
 pub mod artifact_net;
 mod artifact_net_view;
 pub mod artifact_save;
+pub mod artifact_snapshot;
 pub mod attachment_page;
 pub mod autoscroll;
 pub mod autostart;
