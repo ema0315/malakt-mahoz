@@ -9972,8 +9972,8 @@ fn bot_opens_two_terminals(cx: &mut TestAppContext, spot: Spot) -> (World, Here,
             .map(|(_, label)| label.as_str())
             .collect::<Vec<_>>(),
         [
-            format!("q7xk2mvp（{}）", world.a.name),
-            format!("h3nd8wzr（{}）", world.a.name)
+            format!("q7xk2mvp（{}#1）", world.a.name),
+            format!("h3nd8wzr（{}#2）", world.a.name)
         ],
         "{spot:?}"
     );
@@ -11091,6 +11091,7 @@ fn keeps_the_terminal_with_the_bot_that_asked_here(
                         s.items.push(Item::Tool {
                             summary: summary.to_owned().into(),
                             state: ai::ToolState::Done,
+                            tab: None,
                         });
                         s.items.push(Item::Assistant("吾輩は猫である。".into()));
                     }

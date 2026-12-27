@@ -943,7 +943,8 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
             Item::Assistant("た時ばか".into()),
             Item::Tool {
                 summary: "タスクを作成: たそうだこ".into(),
-                state: ToolState::Done
+                state: ToolState::Done,
+                tab: None,
             },
             Item::Assistant("たそうだこの書生というのは時。".into()),
         ]
@@ -1015,7 +1016,8 @@ fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) 
             Item::Assistant("た時ばか".into()),
             Item::Tool {
                 summary: "タスクを作成: たそうだこ".into(),
-                state: ToolState::Done
+                state: ToolState::Done,
+                tab: None,
             },
             Item::Assistant("作りました。".into()),
         ]
@@ -1123,7 +1125,8 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     let items = read(cx, |s| s.items.clone());
     assert!(items.contains(&Item::Tool {
         summary: "タスクを削除".into(),
-        state: ToolState::Denied
+        state: ToolState::Denied,
+        tab: None,
     }));
     let result = &world.sent()[1].2["messages"][2]["content"][0];
     assert_eq!(result["is_error"], true);
@@ -1364,7 +1367,8 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     assert_eq!(items.last(), Some(&Item::Notice("中止しました。".into())));
     assert!(items.contains(&Item::Tool {
         summary: format!("コマンドを実行: {command}").into(),
-        state: ToolState::Failed("中止しました".into())
+        state: ToolState::Failed("中止しました".into()),
+        tab: None,
     }));
     assert_eq!(world.sent().len(), 1, "とんと見当が AI うだこの書");
 
@@ -13826,7 +13830,8 @@ fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) 
     assert!(
         items.contains(&Item::Tool {
             summary: "分けて実行: リポジトリ A の issue を調べて".into(),
-            state: ToolState::Done
+            state: ToolState::Done,
+            tab: None,
         }),
         "{items:?}"
     );
@@ -13866,7 +13871,8 @@ fn a_bot_does_a_single_piece_of_work_itself_instead_of_splitting_it(cx: &mut Tes
     assert!(
         items.contains(&Item::Tool {
             summary: "分けて実行: 吾輩は猫である".into(),
-            state: ToolState::Failed(malakt_ai::tools::MISCALLED.into())
+            state: ToolState::Failed(malakt_ai::tools::MISCALLED.into()),
+            tab: None,
         }),
         "{items:?}"
     );
@@ -14604,6 +14610,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         items.contains(&Item::Tool {
             summary: "プラグイン「Markdown でコピー」: checklist".into(),
             state: ToolState::Done,
+            tab: None,
         }),
         "{items:?}"
     );
@@ -14611,6 +14618,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         items.contains(&Item::Tool {
             summary: "ツールの説明を読む: task-markdown__checklist".into(),
             state: ToolState::Done,
+            tab: None,
         }),
         "{items:?}"
     );
@@ -17278,7 +17286,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     let tabs = terminal_tabs(cx);
     assert_eq!(tabs.len(), 1);
     let (id, label, by_bot, lent) = tabs[0].clone();
-    assert_eq!(label, format!("q7xk2mvp（{bot}）"));
+    assert_eq!(label, format!("q7xk2mvp（{bot}#1）"));
     assert!(by_bot && !lent);
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
     let opened: Value = serde_json::from_str(&tool_results(&world)[0].0).unwrap();
@@ -17342,7 +17350,10 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     let screen = read_back["screen"].as_str().unwrap();
     assert!(screen.contains("code-0"), "{screen}");
     assert!(!screen.contains("h3nd8wzr"), "{screen}");
-    assert_eq!(results[5].0, json!({"closed": id}).to_string());
+    assert_eq!(
+        results[5].0,
+        json!({"closed": id, "name": label}).to_string()
+    );
     assert_eq!(results[6].0, json!({"terminals": []}).to_string());
     assert!(terminal_tabs(cx).is_empty());
     assert!(cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).groups.is_empty()));

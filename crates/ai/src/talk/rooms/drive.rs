@@ -573,8 +573,11 @@ impl Seat {
     fn tell_tool(&self, at: usize, call: &ToolCall, state: ToolState) {
         let host = &self.inner.host;
         if state == ToolState::Running {
-            let item = json!({"k": "tool", "t": host.summary(call), "s": "running",
+            let mut item = json!({"k": "tool", "t": host.summary(call), "s": "running",
                 "since": now_ms()});
+            if let Some(tab) = host.row_tab(call, None) {
+                item["tab"] = tab.into();
+            }
             self.change(|room| {
                 room.slots.insert(at, room.items.len());
                 room.items.push(item);
@@ -590,12 +593,13 @@ impl Seat {
             });
             return;
         }
-        let (opened, made) = match &state {
+        let (opened, tab, made) = match &state {
             ToolState::Done(output) => (
                 host.opened(call, output),
+                host.row_tab(call, Some(output)),
                 host.made(&self.chat, call, output),
             ),
-            _ => (None, Vec::new()),
+            _ => (None, None, Vec::new()),
         };
         self.change(|room| {
             let slot = room.slots.get(&at).copied();
@@ -603,6 +607,9 @@ impl Seat {
                 end_row(item, &state);
                 if let Some(opened) = opened {
                     item["t"] = opened.into();
+                }
+                if let Some(tab) = tab {
+                    item["tab"] = tab.into();
                 }
             }
             room.add_made(made);

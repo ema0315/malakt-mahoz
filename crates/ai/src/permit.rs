@@ -328,11 +328,21 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
     }
 }
 
-pub fn terminal_question(args: &Value, typed: &str, lent: Option<&str>) -> String {
-    malakt_words::built_in(|| terminal_question_built_in(args, typed, lent))
+pub fn terminal_question(
+    args: &Value,
+    typed: &str,
+    lent: Option<&str>,
+    named: Option<&str>,
+) -> String {
+    malakt_words::built_in(|| terminal_question_built_in(args, typed, lent, named))
 }
 
-fn terminal_question_built_in(args: &Value, typed: &str, lent: Option<&str>) -> String {
+fn terminal_question_built_in(
+    args: &Value,
+    typed: &str,
+    lent: Option<&str>,
+    named: Option<&str>,
+) -> String {
     let lend = lent.map(|label| {
         say!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。", label)
     });
@@ -342,7 +352,10 @@ fn terminal_question_built_in(args: &Value, typed: &str, lent: Option<&str>) -> 
             Some(command) => say!("ターミナルを開いて実行します: {command}", command),
             None => say!("ターミナルを開きます。").to_owned(),
         }),
-        "send" => Some(say!("ターミナルに入力します: {typed}", typed)),
+        "send" => Some(match named {
+            Some(name) => say!("ターミナル {name} に入力します: {typed}", name, typed),
+            None => say!("ターミナルに入力します: {typed}", typed),
+        }),
         _ => None,
     };
     lend.into_iter().chain(does).collect::<Vec<_>>().join("\n")
@@ -665,11 +678,11 @@ mod tests {
         );
         let args = json!({"action": "open", "command": "k27bz"});
         assert_eq!(
-            terminal_question(&args, "", None),
+            terminal_question(&args, "", None, None),
             "ターミナルを開いて実行します: k27bz"
         );
         let args = json!({"action": "send"});
-        let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"));
+        let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"), None);
         assert!(lent.contains("「q7xk2mvp」") && lent.ends_with("入力します: y9fz3wqd"));
     }
 

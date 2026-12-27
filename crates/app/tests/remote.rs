@@ -1325,7 +1325,7 @@ fn a_bot_on_the_phone_opens_its_own_terminal_but_not_the_users(cx: &mut TestAppC
     let made = bot.uses(cx, "terminal", args).unwrap();
     let made: Value = serde_json::from_str(made.as_str().unwrap()).unwrap();
     assert!(made["screen"].as_str().unwrap().contains("a-3"));
-    assert_eq!(made["name"], "v8kq3m（m2c7yd）");
+    assert_eq!(made["name"], "v8kq3m（m2c7yd#1）");
     assert_eq!(terms(cx, |t| t.active_tab().map(|tab| tab.id)), mine);
     let list = bot.uses(cx, "terminal", json!({"action": "list"})).unwrap();
     let list: Value = serde_json::from_str(list.as_str().unwrap()).unwrap();
@@ -1345,7 +1345,10 @@ fn a_bot_on_the_phone_opens_its_own_terminal_but_not_the_users(cx: &mut TestAppC
     }
     let closed = bot.uses(cx, "terminal", json!({"action": "close", "id": ids[1]}));
     let closed: Value = serde_json::from_str(closed.unwrap().as_str().unwrap()).unwrap();
-    assert_eq!(closed, json!({"closed": ids[1]}));
+    assert_eq!(
+        closed,
+        json!({"closed": ids[1], "name": "v8kq3m（m2c7yd#1）"})
+    );
     let refused = bot.uses(cx, "create_task", json!({"title": "w4"}));
     assert_eq!(refused, Err("このツールは PC にありません".to_owned()));
 }

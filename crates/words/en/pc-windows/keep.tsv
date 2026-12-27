@@ -39,7 +39,7 @@ crates/app/src/term/bot.rs	キー {name} は送れません
 crates/app/src/term/bot.rs	ターミナル
 crates/app/src/term/bot.rs	ターミナル {id} のシェルは終わっています
 crates/app/src/term/bot.rs	ターミナル {id} はありません。list で開いているターミナルを調べてください
-crates/app/src/term/bot.rs	ターミナル {tab} で開いている
+crates/app/src/term/bot.rs	ターミナル {tab} で開いている（名前は {name}）
 crates/app/src/term/bot.rs	ターミナル {} では、エージェントの CLI を起動していません
 crates/app/src/term/bot.rs	会話 {session} が、このチャットにありません。メッセージの補足にある会話の ID を渡してください
 crates/app/src/term/bot.rs	会話 {session} は、ターミナル {tab} で開いています。同じ会話は 2 か所で開けません。ターミナル {tab} に send で頼んでください

@@ -736,6 +736,14 @@ impl Host for Phone {
         hands::label(self.store, call)
     }
 
+    fn opened(&self, call: &ToolCall, output: &str) -> Option<String> {
+        Some(work::named_row(&call.name, &call.args, output)?.0)
+    }
+
+    fn row_tab(&self, call: &ToolCall, output: Option<&str>) -> Option<u64> {
+        Some(work::named_row(&call.name, &call.args, output?)?.1)
+    }
+
     fn made(&self, chat: &str, call: &ToolCall, _: &str) -> Vec<Value> {
         let hands = Self::hands(chat);
         hands.map_or_else(Vec::new, |hands| hands.rows(&call.id))
