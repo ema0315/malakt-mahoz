@@ -13021,6 +13021,11 @@ fn a_message_shows_its_time_over_it_here(cx: &mut TestAppContext, spot: Spot) {
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
     on.update(|cx| talk.update(cx, |s, _| *s.item_times.get_mut(&1).unwrap() -= 7_200_000));
     assert_ne!(said_over(cx, &here, 1), ["たった今"], "{spot:?}");
+    on.update(|cx| {
+        talk.update(cx, |s, _| {
+            *s.item_times.get_mut(&1).unwrap() = malakt_core::model::now_ms()
+        })
+    });
     cx.update(|cx| {
         malakt_mahoz::theme::set_chat_time(ChatTime::Absolute, cx).unwrap();
     });
