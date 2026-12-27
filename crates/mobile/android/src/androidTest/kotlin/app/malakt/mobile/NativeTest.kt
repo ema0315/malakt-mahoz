@@ -4218,12 +4218,25 @@ open class NativeTest : Screens() {
         fun pinch(from: Float, to: Float) = ui.onNodeWithTag("pc-screen").performTouchInput {
             pinch(center - Offset(width * from, 0f), center - Offset(width * to, 0f), center + Offset(width * from, 0f), center + Offset(width * to, 0f))
         }
+        fun letters() = screenOfPc().let { view -> view.javaClass.getDeclaredField("cell").apply { isAccessible = true }.getFloat(view) }
+        val usual = letters()
         pinch(.1f, .2f)
         until { TerminalZoom.kept(context) > 1.5f }
         assertEquals(grid, pane.grid)
+        val spread = letters()
+        assertTrue(spread > usual)
+        val kept = TerminalZoom.kept(context)
+        on { window.go(Place("list", "all")) }
+        until { !shown("pc-screen") }
+        on { window.go(Place("terminal")) }
+        await("pc-screen")
+        assertEquals(spread, letters())
+        assertEquals(kept, TerminalZoom.kept(context))
         pinch(.4f, .1f)
         until { TerminalZoom.kept(context) < 1f }
         assertEquals(grid, pane.grid)
+        ui.runOnUiThread { pane.type("seq 90\n") }
+        until { pane.sheet.back > 0 && pane.sheet.cursor?.let { it.y >= pane.sheet.rows } == true }
         context.getSharedPreferences("profiles", 0).edit().remove(TerminalZoom.KEY).apply()
     }
 
