@@ -76,7 +76,8 @@ import WebKit
         var base = said.obj("base")
         base["marks"] = base.rows("marks").filter { mark in !lost.contains { key($0) == key(mark) } }
         guard ready() else { return }
-        _ = try await m.send(distant("cookies_kept", ["base": base]), target)
+        let applied = now.filter { held in set.contains { same(held, $0) } }.map(row)
+        _ = try await m.send(distant("cookies_kept", ["base": base, "applied": applied]), target)
     }
 
     private func key(_ row: Record) -> [String] { [row.text("domain"), row.text("path"), row.text("name")] }

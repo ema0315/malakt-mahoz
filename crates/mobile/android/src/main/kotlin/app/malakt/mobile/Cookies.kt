@@ -175,7 +175,8 @@ object Cookies {
         val base = said.obj("base")
         val marks = base.rows("marks").filterNot { Triple(it.text("domain"), it.text("path"), it.text("name")) in lost }
         if (!ready()) return
-        m.send(far("cookies_kept", "base" to base.with("marks" to JSONArray(marks))), target)
+        val applied = JSONArray(set.mapNotNull { now[it.key]?.row() })
+        m.send(far("cookies_kept", "base" to base.with("marks" to JSONArray(marks)), "applied" to applied), target)
         visited.removeAll(asked)
         m.prefs.edit().putStringSet("cookies.seen.$target", HashSet(visited)).apply()
     }

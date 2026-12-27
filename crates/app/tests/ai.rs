@@ -15960,7 +15960,7 @@ fn reveal_whole(
             )
         });
     }
-    panic!("{id:?} が全部見えるところまで送れません");
+    panic!("could not scroll {id:?} fully into view");
 }
 
 #[gpui_kit::test]

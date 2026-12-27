@@ -112,6 +112,8 @@ enum Command {
     },
     CookiesKept {
         base: Base,
+        #[serde(default)]
+        applied: Vec<Cookie>,
     },
 }
 
@@ -344,7 +346,8 @@ impl Command {
                 Ok(json!({"places": places(&pc.base, &pc.cookies)}))
             }
             Self::Cookies { cookies, run } => swap(path, far, &cookies, run),
-            Self::CookiesKept { base } => {
+            Self::CookiesKept { mut base, applied } => {
+                base.keep_phone(&applied);
                 keep_synced(path, &base)?;
                 Ok(json!({}))
             }
@@ -408,17 +411,22 @@ fn pc_cookies(path: &Path, far: Far) -> Result<PcCookies> {
 
 fn swap(path: &Path, far: Far, cookies: &[Cookie], run: u64) -> Result<Value> {
     let pc = pc_cookies(path, far)?;
-    let plan = merge(
+    let mut plan = merge(
         &pc.base,
         (cookies, run),
         (&pc.cookies, pc.run),
         now_ms() / 1000,
     );
     if !plan.pc.is_empty() {
-        pc.live.long(
+        let said = pc.live.long(
             json!({"do": "cookies", "set": plan.pc.set, "delete": plan.pc.delete}),
             LONG,
         )?;
+        let held: Vec<Cookie> = match said.get("cookies") {
+            Some(cookies) => serde_json::from_value(cookies.clone())?,
+            None => Vec::new(),
+        };
+        plan.base.keep_pc(&plan.pc.set, &held);
     }
     Ok(json!({"set": plan.phone.set, "delete": plan.phone.delete, "base": plan.base}))
 }
