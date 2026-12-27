@@ -19,7 +19,9 @@ pub use memo::{without as without_memo, CLOSE as MEMO_CLOSE, OPEN as MEMO_OPEN};
 pub use topic::MARK as TOPIC_MARK;
 
 pub use terminal::clip_terminal_output;
-pub use used::without_done_tools;
+#[cfg(feature = "desktop")]
+pub use used::without_told_guides;
+pub use used::{without_done_tools, without_read_text};
 
 pub const FALLBACK_WINDOW: u64 = 200_000;
 
