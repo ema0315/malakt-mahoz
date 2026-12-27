@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.ServerSocket
@@ -3448,6 +3449,18 @@ open class NativeTest : Screens() {
         tap("model")
         tap("model:w5t2kr")
         until { ui.onAllNodesWithText("w5t2kr").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun aLongModelNameOfThePcIsReadBySlidingTheList() {
+        havePc()
+        on { openChat(base.text("mainBotId")) }
+        tap("model")
+        await("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
+        val row = ui.onNodeWithTag("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
+        val before = row.getUnclippedBoundsInRoot()
+        assertTrue(before.width > ui.onRoot().getUnclippedBoundsInRoot().width)
+        ui.onNodeWithTag("pick-list").performTouchInput { swipe(Offset(200.dp.toPx(), 20f), Offset(20f, 20f)) }
+        until { row.getUnclippedBoundsInRoot().left < before.left }
     }
 
     @Test fun theDepthAndTheSpeedOfThePcAreChosenInTheSettings() {

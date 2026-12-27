@@ -28,7 +28,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -50,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
@@ -957,7 +960,7 @@ fun PickRow(tag: String, label: String, on: Boolean, hint: String = "", mark: Ba
 ) {
     Box(Modifier.width(rem(1))) { if (on) Icon("check", size = rem(1)) }
     Txt(label, Modifier.weight(1f), lines = 1)
-    if (hint.isNotEmpty()) Quiet(hint, Modifier.widthIn(max = u(120)), lines = 1)
+    if (hint.isNotEmpty()) Quiet(hint, lines = 1)
     if (mark != null) Mark(mark)
 }
 
@@ -969,8 +972,21 @@ private fun Picker(find: String, change: (String) -> Unit, more: @Composable Row
             more()
         }
         val scroll = rememberScrollState()
-        Column(Modifier.fillMaxWidth().heightIn(max = u(320)).fadingBar(scroll).verticalScroll(scroll).padding(s(1)), content = content)
+        val side = rememberScrollState()
+        Column(Modifier.fillMaxWidth().heightIn(max = u(320)).fadingBar(scroll).verticalScroll(scroll)) {
+            CompositionLocalProvider(LocalSide provides side) {
+                Column(Modifier.horizontalScroll(side).widthIn(min = u(280)).width(IntrinsicSize.Max).padding(s(1)).testTag("pick-list"), content = content)
+            }
+        }
     }
+
+private val LocalSide = compositionLocalOf<ScrollState?> { null }
+
+@Composable
+private fun Modifier.held(): Modifier {
+    val side = LocalSide.current ?: return this
+    return offset { IntOffset(side.value, 0) }
+}
 
 @Composable
 private fun Finder(text: String, change: (String) -> Unit, tip: String, modifier: Modifier = Modifier, tag: String = tip) = Line(modifier.heightIn(min = TOUCH).padding(start = s(2)), s(1)) {
@@ -979,7 +995,7 @@ private fun Finder(text: String, change: (String) -> Unit, tip: String, modifier
 }
 
 @Composable
-private fun Heading(text: String) = Box(Modifier.fillMaxWidth().heightIn(min = rem(Size.SM * 1.618f) + s(2)).padding(horizontal = s(2)).padding(bottom = s(1)), contentAlignment = Alignment.BottomStart) { Quiet(text, lines = 1) }
+private fun Heading(text: String) = Box(Modifier.held().fillMaxWidth().heightIn(min = rem(Size.SM * 1.618f) + s(2)).padding(horizontal = s(2)).padding(bottom = s(1)), contentAlignment = Alignment.BottomStart) { Quiet(text, lines = 1) }
 
 @Composable
 fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
@@ -1025,7 +1041,7 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
     Picker(find, { find = it }, more = {
         Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = tr("モデル一覧を更新"), enabled = m.lists(config), busy = m.listed(config)?.busy ?: false) { m.listModels(config, true) }
     }) {
-        m.listed(config)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.padding(horizontal = s(3), vertical = s(2)), Size.XS, C.danger) }
+        m.listed(config)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.held().width(u(280) - s(2)).padding(horizontal = s(3), vertical = s(2)), Size.XS, C.danger) }
         for ((group, list) in rows.groupBy { it.text("group") }) {
             if (group.isNotEmpty()) Heading(group)
             for (row in list) {

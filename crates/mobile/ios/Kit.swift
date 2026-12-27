@@ -1336,6 +1336,22 @@ struct HugWide: Layout {
     }
 }
 
+struct Spread: Layout {
+    let least: CGFloat
+
+    private func wide(_ view: LayoutSubview) -> CGFloat { max(least, view.sizeThatFits(.unspecified).width) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let wide = wide(view)
+        return CGSize(width: wide, height: view.sizeThatFits(ProposedViewSize(width: wide, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
 struct Corners: Shape {
     var topLeft: CGFloat = 0
     var topRight: CGFloat = 0
