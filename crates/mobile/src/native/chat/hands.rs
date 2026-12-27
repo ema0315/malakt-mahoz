@@ -541,7 +541,11 @@ impl<'a> Log<'a> {
                 self.apart.set(true);
                 self.push(json!({"k":"error","t":malakt_ai::brief(&why)}));
             }
-            Step::Used(tokens) => self.paid.set(Some(tokens)),
+            Step::Used(tokens) => {
+                if let Some(before) = self.paid.replace(Some(tokens)) {
+                    reach.spent(&held(&hands.values), self.model, Some(before));
+                }
+            }
             Step::Context { used, parts } => {
                 usage::sized(used, parts);
                 reach.spent(&held(&hands.values), self.model, self.paid.take());
