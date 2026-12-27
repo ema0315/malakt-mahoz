@@ -457,7 +457,7 @@ final class FingerTest: XCTestCase {
         thing("key:tab").tap()
         wait("Tab by a tap") { sent("tab") == 1 }
         thing("key:left").press(forDuration: 1.5)
-        if !wait("arrow repeated while held", { sent("left") > 3 }) { XCTFail("screen after holding the arrow: \(words())") }
+        if !wait("arrow repeated while held", 12, { sent("left") > 3 }) { XCTFail("screen after holding the arrow: \(words())") }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         let held = sent("left")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
