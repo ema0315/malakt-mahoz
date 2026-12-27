@@ -310,6 +310,11 @@ pub fn title<T: Borrow<Value>>(items: impl IntoIterator<Item = T>) -> String {
     file.map_or(tell(UNTITLED).into(), |name| clip(&name, TITLE_CHARS))
 }
 
+pub fn matches(query: &str, texts: &[&str]) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty() || texts.iter().any(|t| t.to_lowercase().contains(&query))
+}
+
 pub fn preview<T: Borrow<Value>>(items: impl DoubleEndedIterator<Item = T>) -> String {
     let line = |item: T| {
         let item = item.borrow();
@@ -443,6 +448,13 @@ pub fn from_first_ask(turns: &[Turn]) -> &[Turn] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_is_found_by_any_of_its_texts_without_regard_to_case() {
+        assert!(matches(" ", &["q7xk"]));
+        assert!(matches("XK2 ", &["m8", "q7xk2"]));
+        assert!(!matches("k3", &["q7xk2", "m8"]));
+    }
 
     fn store() -> Store {
         let mut store = Store::open_in_memory().unwrap();

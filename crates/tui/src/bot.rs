@@ -270,7 +270,7 @@ impl Chat {
         last["t"].as_str().map(str::to_owned)
     }
 
-    fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         self.saved["id"].as_str().unwrap_or_default()
     }
 
