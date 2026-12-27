@@ -10,7 +10,7 @@ use malakt_ai::files::Shelf;
 use malakt_ai::shell::Shell;
 use malakt_ai::talk::{
     ChatStream, Coordinator, Decision, Host, Message, Rooms, Service, Setup, Start, Tools,
-    WaitState, COMPACT,
+    WaitState, WaitingAct, COMPACT,
 };
 use malakt_ai::usage::{self, Tokens};
 use malakt_ai::wire::Media;
@@ -39,7 +39,7 @@ pub struct Chat {
     pub saved: Value,
     pub state: State,
     pub writing: String,
-    pub queued: Vec<usize>,
+    pub queued: Vec<(usize, u64)>,
     pub since: i64,
     pub waiting: bool,
     pub picked: Option<usize>,
@@ -687,6 +687,18 @@ impl Minds {
         Ok(())
     }
 
+    pub fn say_now(&self, id: &str, text: &str) -> Result<(), String> {
+        let message = Message {
+            text: text.to_owned(),
+            ..Message::default()
+        };
+        self.rooms.steer(id, message, true).map(drop)
+    }
+
+    pub fn waiting(&self, id: &str, said: u64, act: WaitingAct) -> Result<(), String> {
+        self.rooms.waiting(id, said, act)
+    }
+
     pub fn choose(&self, id: &str, chat: &mut Chat, ai: Value) {
         if self.running(id) {
             open(&self.mind.chosen).insert(id.to_owned(), ai.clone());
@@ -741,7 +753,7 @@ impl Minds {
         let waits = |wait: &malakt_ai::talk::RowWait| wait.state == WaitState::Queued;
         let rows = state.rows.iter();
         let rows = rows.filter(|row| row.wait.as_ref().is_some_and(waits));
-        chat.queued = rows.map(|row| row.at).collect();
+        chat.queued = rows.filter_map(|row| Some((row.at, row.id?))).collect();
         chat.writing = state.writing;
         chat.ask = state.ask.as_ref().map(|ask| ask.id);
         chat.state = match (state.ask, chat.failure()) {
