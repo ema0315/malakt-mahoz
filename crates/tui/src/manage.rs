@@ -215,6 +215,7 @@ pub struct Manage {
     choosing: Vec<(Value, usize)>,
     doomed: Option<String>,
     back_to: usize,
+    per_day: Option<String>,
 }
 
 fn text(value: &Value) -> String {
@@ -347,8 +348,11 @@ fn clock(value: &Value) -> String {
     keyring::clock(value.as_u64().unwrap_or_default() as u32)
 }
 
-fn hours_lines(row: &Value, id: &str) -> Vec<Line> {
-    let mode = text(&row["hours"]);
+fn hours_lines(row: &Value, id: &str, per_day: bool) -> Vec<Line> {
+    let mut mode = text(&row["hours"]);
+    if per_day && mode != "always" {
+        mode = "per_day".into();
+    }
     let modes = [
         ("always", HoursMode::Always),
         ("everyday", HoursMode::Everyday),
@@ -559,6 +563,7 @@ impl Manage {
             choosing: Vec::new(),
             doomed: None,
             back_to: 0,
+            per_day: None,
         }
     }
 
@@ -770,7 +775,8 @@ impl Manage {
             let name = format!("  {}", text(&preset["name"]));
             line(name, "", press("expires_in", text(&preset["id"])))
         }));
-        lines.extend(hours_lines(row, &id));
+        let per_day = self.per_day.as_deref() == Some(id.as_str());
+        lines.extend(hours_lines(row, &id, per_day));
         if !rule {
             lines.push(line(text(&row["issued"]), "", Press::Nothing));
             let name = match self.doomed.as_deref() {
@@ -942,8 +948,10 @@ impl Manage {
             Press::Enter { change, .. } => {
                 let mut value = typed.trim().to_owned();
                 if ["from", "to"].contains(&change.command) {
-                    let minutes = keyring::parse_clock(&value);
-                    value = minutes.map_or(value, |m| m.to_string());
+                    let invalid = || Error::Invalid(say!("時刻は 0:00 から 24:00 です").into());
+                    value = keyring::parse_clock(&value)
+                        .ok_or_else(invalid)?
+                        .to_string();
                 }
                 change.clone().with(value).run(store)?;
                 Step::Stay
@@ -1018,12 +1026,17 @@ impl Manage {
                 }
             }
             Press::Run(id) => {
-                store.run_routine_now(&id)?;
+                lock::write_while_unlocked(store, |s| s.run_routine_now(&id))?;
                 return Ok(Step::Ran);
             }
-            Press::Share { id, edit } => store.set_phone_can_edit(&id, edit)?,
+            Press::Share { id, edit } => {
+                lock::write_while_unlocked(store, |s| s.set_phone_can_edit(&id, edit))?;
+            }
             Press::Pair => return Ok(Step::Pair),
-            Press::Outside(on) => store.set_setting(OUTSIDE, on.then_some("1"))?,
+            Press::Outside(on) => {
+                let value = on.then_some("1");
+                lock::write_while_unlocked(store, |s| s.set_setting(OUTSIDE, value))?;
+            }
             Press::Copy(text) => return Ok(Step::Copy(text)),
             Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
             Press::Access(change) => {
@@ -1036,6 +1049,10 @@ impl Manage {
                     return Ok(Step::Verify(change));
                 }
                 let done = change.run(store)?;
+                if change.command == "hours" {
+                    let per_day = change.values.get("value").is_some_and(|m| m == "per_day");
+                    self.per_day = per_day.then(|| change.id.clone());
+                }
                 if ["revoke", "remove_rule"].contains(&change.command) {
                     self.open = None;
                     self.secret = None;
@@ -1051,7 +1068,7 @@ impl Manage {
                 match self.of {
                     Page::Plugins => manage(store, "remove", [("id", id)])?,
                     Page::Sync => {
-                        store.remove_phone(&id)?;
+                        lock::write_while_unlocked(store, |s| s.remove_phone(&id))?;
                         Value::Null
                     }
                     _ => run(store, json!({"act":"drop","kind":self.of.kind(),"id":id}))?,
@@ -1368,5 +1385,46 @@ mod tests {
         page.editor = Some(Editor::with("8:30"));
         press(&mut page, &mut s, KeyCode::Enter);
         assert_eq!(s.keyless_rules().unwrap()[0].windows[0].from, 510);
+    }
+
+    #[test]
+    fn a_device_is_left_as_it_is_once_the_app_has_locked() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.add_phone("q7xk2mvp", "w3hn9tzc", true).unwrap();
+        let mut page = Manage::new(Page::Sync);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "q7xk2mvp");
+        lock::enable(&mut s).unwrap();
+        page.at = page.lines.iter().position(|l| l.name == "権限").unwrap();
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(page.key(&mut s, key, typing).is_err());
+        assert!(s.phones().unwrap()[0].can_edit);
+    }
+
+    #[test]
+    fn a_time_that_cannot_be_read_leaves_the_hours_as_they_were() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Rules);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "キーなしで使える時間を追加");
+        choose(&mut page, &mut s, "利用時間");
+        choose(&mut page, &mut s, "  開始時刻");
+        page.editor = Some(Editor::with("25"));
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(page.key(&mut s, key, typing).is_err());
+        assert_eq!(s.keyless_rules().unwrap()[0].windows[0].from, 540);
+    }
+
+    #[test]
+    fn the_hours_go_round_every_choice() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Rules);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "キーなしで使える時間を追加");
+        for label in ["毎日", "平日", "曜日ごと", "常時"] {
+            choose(&mut page, &mut s, "利用時間");
+            let shown = page.lines.iter().find(|l| l.name == "利用時間").unwrap();
+            assert_eq!(shown.value, label);
+        }
     }
 }
