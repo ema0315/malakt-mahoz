@@ -815,6 +815,7 @@ impl MainView {
             "panes": self.layout.panes().len(),
             "pane_zoomed": self.layout.zoomed(),
             "pane_keys": self.pane_keys.code(),
+            "settings_layout": self.settings_arrange.code(),
             "saved_pane_layouts": self.pane_presets.iter().map(|(n, _)| n).collect::<Vec<_>>(),
             "pane_layouts": malakt_core::panes::PRESETS.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
             "lock_enabled": self.lock_enabled(cx),
@@ -1196,6 +1197,20 @@ impl MainView {
                     .ok_or_else(|| say!("pane_keys は herdr / tmux のどれかです: {code}", code))?,
             ),
         };
+        let arrange = match str_arg(args, "settings_layout") {
+            None => None,
+            Some(code) => Some(
+                malakt_core::prefs::Arrange::ALL
+                    .into_iter()
+                    .find(|a| a.code() == code)
+                    .ok_or_else(|| {
+                        say!(
+                            "settings_layout は columns / stacked のどれかです: {code}",
+                            code
+                        )
+                    })?,
+            ),
+        };
         if let Some(on) = autostart {
             crate::autostart::set_enabled(on, cx)?;
         }
@@ -1212,12 +1227,19 @@ impl MainView {
                 return Err(self.take_error(say!("キー操作を保存できませんでした")));
             }
         }
+        if let Some(arrange) = arrange {
+            self.set_settings_arrange(arrange, cx);
+            if self.settings_arrange != arrange {
+                return Err(self.take_error(say!("設定の並べ方を保存できませんでした")));
+            }
+        }
         cx.notify();
         Ok(json!({
             "reminders": crate::reminders::enabled(cx),
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
             "pane_keys": self.pane_keys.code(),
+            "settings_layout": self.settings_arrange.code(),
         }))
     }
 

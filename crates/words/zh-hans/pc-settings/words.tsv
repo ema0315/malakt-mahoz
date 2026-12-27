@@ -251,3 +251,10 @@ URL から追加	从 URL 添加
 発言の時間	消息时间
 会話の発言に乗せたとき	指向消息时
 言語・Language	语言 · Language
+設定の並べ方	设置布局
+2段組	两栏
+1段	单栏
+並び	排列
+settings_layout は columns / stacked のどれかです: {code}	settings_layout 只能是 columns / stacked：{code}
+設定の並べ方を保存できませんでした	无法保存设置布局
+段組	分栏
