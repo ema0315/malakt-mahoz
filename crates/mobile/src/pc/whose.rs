@@ -28,15 +28,16 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         }
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
-        | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus" | "TaskPriority"
-        | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember" | "TaskAllDone"
-        | "DueFormat" | "TimeBasis" | "StatsPeriod" | "StatsWeek" | "WorkspaceFirst"
-        | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots" | "AiAutoRun" | "AiArrange"
-        | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser" | "AiRules" | "AiRoutines"
-        | "AiSchedules" | "AiWatch" | "AiWatchMinutes" | "AiWatchInstruction" | "AiCatchOs"
-        | "AiCatchBrowser" | "AiCatchRules" | "AiCatchRecent" | "AlertTimed" | "AlertDate"
-        | "AlertHour" | "DoneOn" | "DoneWhen" | "DoneRoles" | "DonePeople" | "DoneWorkspaces"
-        | "People" | "McpKeys" | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" => Whose::Pc,
+        | "SettingsArrange" | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus"
+        | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember"
+        | "TaskAllDone" | "DueFormat" | "TimeBasis" | "StatsPeriod" | "StatsWeek"
+        | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots" | "AiAutoRun"
+        | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser" | "AiRules"
+        | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes" | "AiWatchInstruction"
+        | "AiCatchOs" | "AiCatchBrowser" | "AiCatchRules" | "AiCatchRecent" | "AlertTimed"
+        | "AlertDate" | "AlertHour" | "DoneOn" | "DoneWhen" | "DoneRoles" | "DonePeople"
+        | "DoneWorkspaces" | "People" | "McpKeys" | "McpKeyless" | "CalDav" | "McpHttp"
+        | "Plugins" => Whose::Pc,
         "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
         | "AiShell" | "AiAcpShell" | "AiAccount" | "AiUsageShell" | "PaneKeys" => Whose::Live,
         _ if TWINS.iter().any(|(_, twin)| *twin == id) => Whose::Live,

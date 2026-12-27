@@ -2133,6 +2133,7 @@ impl AiSettings {
                     row_kind.wide(),
                     ix == 0,
                     narrow,
+                    false,
                     &theme,
                 ));
             }

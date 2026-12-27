@@ -3376,6 +3376,69 @@ fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppContext) {
+    use malakt_core::prefs::Arrange;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "open-settings");
+    let tile = |cx: &mut TestAppContext| {
+        let mut x = px(0.);
+        ui(cx, window, |window, _| {
+            x = window.find(("preset", 0usize)).bounds().origin.x
+        });
+        x
+    };
+    let columns = tile(cx);
+    let search = |cx: &mut TestAppContext, text: &'static str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.inputs
+                    .customize_search
+                    .update(cx, |s, cx| s.set_value(text, window, cx))
+            })
+        })
+    };
+    search(cx, "設定の並べ方");
+    click(cx, window, ("settings-arrange", 1usize));
+    cx.update(|cx| assert_eq!(view.read(cx).settings_arrange, Arrange::Stacked));
+    assert_eq!(
+        store(cx, |s| s.setting("settings.arrange").unwrap()).as_deref(),
+        Some("stacked")
+    );
+    search(cx, "");
+    assert!(tile(cx) < columns);
+    let (_, other) = open(cx, wide());
+    cx.update(|cx| assert_eq!(other.read(cx).settings_arrange, Arrange::Stacked));
+    search(cx, "設定の並べ方");
+    click(cx, window, ("settings-arrange", 0usize));
+    assert_eq!(store(cx, |s| s.setting("settings.arrange").unwrap()), None);
+    search(cx, "");
+    assert_eq!(tile(cx), columns);
+}
+
+#[gpui_kit::test]
+fn settings_details_stay_folded_until_opened(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(malakt_core::prefs::Arrange::Fold, cx)
+        })
+    });
+    click(cx, window, "open-settings");
+    click(cx, window, section_nav(Section::Look));
+    let more = ("settings-more", Section::Look.index());
+    ui(cx, window, |window, _| {
+        assert!(window.find(more).visible());
+    });
+    click(cx, window, more);
+    cx.update(|cx| assert!(view.read(cx).unfolded.contains(&Section::Look)));
+    click(cx, window, more);
+    cx.update(|cx| assert!(view.read(cx).unfolded.is_empty()));
+}
+
 fn let_dialogs_settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..12 {
         cx.executor()
@@ -11045,6 +11108,10 @@ fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "intake-pick-redmine");
+    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
+    ui(cx, window, |window, cx| {
+        settings.update(cx, |s, cx| s.set_sync_mode(false, window, cx))
+    });
     click(cx, window, "intake-run");
     assert!(visible(cx, window, "caldav-add-error"));
     cx.update(|cx| {
@@ -11102,13 +11169,6 @@ fn open_sync_service(
     (window, view, secrets)
 }
 
-fn turn_on_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
-}
-
 fn finish_sync(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
     assert!(visible(cx, window, ("caldav-new-on", 0usize)));
@@ -11128,7 +11188,7 @@ fn keyed_projects_are_synced(
 ) {
     use malakt_caldav::http::{Discovery, Found};
     use malakt_mahoz::caldav::Secrets;
-    let (window, view, secrets) = open_sync_service(
+    let (window, _, secrets) = open_sync_service(
         cx,
         provider,
         std::sync::Arc::new(move |got, user, key| {
@@ -11145,11 +11205,6 @@ fn keyed_projects_are_synced(
             })
         }),
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-file").visible());
-    });
-    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
@@ -11214,7 +11269,7 @@ fn token_lists_are_synced(
 ) {
     use malakt_caldav::http::{Discovery, Found};
     use malakt_mahoz::caldav::Secrets;
-    let (window, view, secrets) = open_sync_service(
+    let (window, _, secrets) = open_sync_service(
         cx,
         provider,
         std::sync::Arc::new(move |url, login, key| {
@@ -11231,12 +11286,6 @@ fn token_lists_are_synced(
             })
         }),
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-file").visible());
-        assert!(window.try_find("caldav-password").is_none());
-    });
-    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
@@ -11281,7 +11330,7 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
     use malakt_mahoz::caldav::Secrets;
     let url = malakt_caldav::slack::account_url(&["F0LIST0001".to_owned()]);
     let expected = url.clone();
-    let (window, view, secrets) = open_sync_service(
+    let (window, _, secrets) = open_sync_service(
         cx,
         "intake-pick-slack",
         std::sync::Arc::new(move |url, user, token| {
@@ -11298,11 +11347,6 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
             })
         }),
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-slack-kind").visible());
-    });
-    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-slack-kind").is_none());
         assert!(window.try_find("caldav-password").is_none());

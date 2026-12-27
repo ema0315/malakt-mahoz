@@ -7,7 +7,8 @@ use crate::press::{button, Unpressed};
 use gpui_kit::base::{ElementExt as _, TestSupportExt, TestTextExt, TextSelection};
 use gpui_kit::component::button::{ButtonRounded, ButtonVariants};
 use gpui_kit::component::input::{
-    Copy as CopyText, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
+    Copy as CopyText, Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp,
+    Textarea, TextareaState,
 };
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -35,6 +36,7 @@ use crate::term::{self, TermPane};
 use crate::{ClearShell, CloseChats, StopAi};
 use malakt_core::bots::{AiBot, Speaker};
 use malakt_core::carried;
+use malakt_core::mention;
 
 pub fn chat_help() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -702,6 +704,9 @@ pub struct AiPane {
     held_message: Option<ai::ThreadOf>,
     edit_input: Entity<TextareaState>,
     input: Entity<TextareaState>,
+    call_active: usize,
+    calls_closed: Option<SharedString>,
+    calls_scroll: ScrollHandle,
     pub settings: Entity<crate::ai_settings::AiSettings>,
     pub settings_open: bool,
     pub picker: Entity<AiPicker>,
@@ -1027,6 +1032,8 @@ impl AiPane {
                     } => this.submit_now(window, cx),
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     InputEvent::Change => {
+                        this.call_active = 0;
+                        this.calls_scroll.scroll_to_item(0);
                         this.absorb_task_links(window, cx);
                         cx.notify();
                     }
@@ -1203,6 +1210,9 @@ impl AiPane {
             browser: cx.new(|cx| crate::browser::BrowserPane::new(window, cx)),
             shell_wide: false,
             input,
+            call_active: 0,
+            calls_closed: None,
+            calls_scroll: ScrollHandle::new(),
             settings,
             settings_open: false,
             picker,
@@ -2535,6 +2545,58 @@ impl AiPane {
             self.session
                 .update(cx, |s, cx| s.set_error(Some(error.into()), cx));
         }
+    }
+
+    fn skill_calls(&self, cx: &App) -> Vec<(SharedString, SharedString)> {
+        let text = self.input.read(cx).value();
+        if self.calls_closed.as_ref() == Some(&text) || mention::calling(&text).is_none() {
+            return Vec::new();
+        }
+        let places = self.session.read(cx).skill_places(cx);
+        let ids: Vec<&str> = places.iter().map(String::as_str).collect();
+        let store = &crate::db::shared(cx).read(cx).store;
+        let skills = store.callable_skills(&ids).unwrap_or_default();
+        let names: Vec<&str> = skills.iter().map(|one| one.shown_name()).collect();
+        mention::callable(&text, &names)
+            .into_iter()
+            .map(|ix| {
+                let about = match skills[ix].shown_description() {
+                    "" => skills[ix].about(),
+                    written => written,
+                };
+                (mention::handle(names[ix]).into(), about.to_owned().into())
+            })
+            .collect()
+    }
+
+    fn call_skill(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let next = mention::call(&self.input.read(cx).value(), name);
+        self.input.update(cx, |s, cx| {
+            let end = next.len();
+            s.set_value(next, window, cx);
+            s.set_selected_range(end..end, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn call_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let calls = self.skill_calls(cx);
+        if calls.is_empty() {
+            return;
+        }
+        let n = calls.len();
+        let active = self.call_active.min(n - 1);
+        match key {
+            "down" => self.call_active = (active + 1) % n,
+            "up" => self.call_active = (active + n - 1) % n,
+            "pick" => self.call_skill(&calls[active].0, window, cx),
+            _ => self.calls_closed = Some(self.input.read(cx).value()),
+        }
+        self.calls_scroll.scroll_to_item(self.call_active);
+        crate::caret::cancel(cx);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5783,6 +5845,7 @@ impl AiPane {
         let session = self.session.read(cx);
         let busy = session.busy;
         let typed = !self.input.read(cx).value().trim().is_empty();
+        let calls = self.skill_calls(cx);
         let auto_run = session.auto_run;
         let shell_label = match (session.shell_place, ai::shared(cx).read(cx).shell_place) {
             (ShellPlace::Docked, _) => say!("シェルを閉じる"),
@@ -6345,6 +6408,54 @@ impl AiPane {
                                     .border_color(cx.theme().primary)
                                     .bg(cx.theme().primary.opacity(0.15))
                             })
+                            .when(!calls.is_empty(), |d| {
+                                let active = self.call_active.min(calls.len() - 1);
+                                d.child(
+                                    col()
+                                        .id("ai-calls")
+                                        .max_h(px(192.))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.calls_scroll)
+                                        .children(calls.into_iter().enumerate().map(
+                                            |(ix, (name, about))| {
+                                                let on = ix == active;
+                                                row()
+                                                    .id(("ai-call", ix))
+                                                    .flex_none()
+                                                    .gap_2()
+                                                    .px_2()
+                                                    .py_1()
+                                                    .items_center()
+                                                    .rounded(feel::md())
+                                                    .text_sm()
+                                                    .when(on, |d| d.bg(theme.accent))
+                                                    .hover(|d| d.bg(theme.accent))
+                                                    .child(
+                                                        div()
+                                                            .max_w(relative(0.6))
+                                                            .truncate()
+                                                            .child(format!("/{name}")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .text_color(theme.muted_foreground)
+                                                            .child(about),
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.call_skill(&name, window, cx)
+                                                        },
+                                                    ))
+                                                    .test_support()
+                                            },
+                                        ))
+                                        .test_support(),
+                                )
+                            })
                             .when(
                                 !attached.is_empty()
                                     || !attached_ws.is_empty()
@@ -6535,7 +6646,30 @@ impl AiPane {
                                         div()
                                             .id("ai-input")
                                             .capture_action(cx.listener(
+                                                |this, _: &MoveDown, window, cx| {
+                                                    this.call_key("down", window, cx)
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, action: &Enter, window, cx| {
+                                                    if !action.secondary && !action.shift {
+                                                        this.call_key("pick", window, cx)
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &IndentInline, window, cx| {
+                                                    this.call_key("pick", window, cx)
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &Escape, window, cx| {
+                                                    this.call_key("close", window, cx)
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
                                                 |this, _: &MoveUp, window, cx| {
+                                                    this.call_key("up", window, cx);
                                                     if !this.input.read(cx).value().is_empty() {
                                                         return;
                                                     }

@@ -283,7 +283,7 @@ private class Adding {
     var service by mutableStateOf<Service?>(null)
     var found by mutableStateOf<JSONObject?>(null)
     var off by mutableStateOf(emptySet<Int>())
-    var syncs by mutableStateOf(false)
+    var syncs by mutableStateOf(true)
     var host by mutableStateOf("")
     var user by mutableStateOf("")
     var secret by mutableStateOf("")
@@ -322,7 +322,7 @@ private fun AddAccount(m: Mobile, layer: DialogLayer, form: Adding) {
         for (row in services) {
             val choose = {
                 layer.title = row.name
-                form.syncs = row.login
+                form.syncs = true
                 form.service = row
             }
             Line(Modifier.fillMaxWidth().heightIn(min = u(40)).press("caldav-pick:${row.id}", row.name, corner = Round.md, run = choose).padding(horizontal = s(3)), s(3)) {
@@ -406,7 +406,7 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
     @Composable fun Secret() = if (service.slack && m.mirrored) Unit else Labelled(service.secret) { Entry(form.secret, { form.secret = it }, Modifier.fillMaxWidth(), service.secretHint, service.secret, "caldav-password", secret = true) }
     Stack(Modifier.fillMaxWidth()) {
         if (!service.login) Labelled(tr("方法")) {
-            Pick(way(form.syncs), "intake-mode", tr("方法"), listOf(false, true).map { on ->
+            Pick(way(form.syncs), "intake-mode", tr("方法"), listOf(true, false).map { on ->
                 Choice(way(on), checked = on == form.syncs) {
                     form.syncs = on
                     form.fault = ""

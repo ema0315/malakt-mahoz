@@ -36,6 +36,43 @@ struct Mentions: View {
     }
 }
 
+struct Calls: View {
+    @ObservedObject var drafts: Drafts
+    let key: String
+    let skills: [Record]
+    @Environment(\.look) private var look
+
+    private var found: [Record] {
+        let before = drafts[key]
+        guard !skills.isEmpty, before.contains(where: { "/／".contains($0) }) else { return [] }
+        return (try? Rust.call("", json(["suggest": "calls", "before": before, "names": skills.map { $0.text("name") }])))?.rows("found") ?? []
+    }
+
+    var body: some View {
+        let _ = look
+        let hits = found
+        if !hits.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) { ForEach(Array(hits.indices), id: \.self) { index in row(hits[index]) } }
+            }
+            .frame(height: min(CGFloat(hits.count) * TOUCH, u(192)))
+            .accessibilityIdentifier("calls")
+        }
+    }
+
+    private func row(_ hit: Record) -> some View {
+        let skill = skills[hit.int("at")]
+        let name = skill.text("name")
+        return HStack(spacing: s(2)) {
+            Txt("/" + name, lines: 1).layoutPriority(1)
+            Quiet(skill.text("about"), lines: 1).wide()
+        }
+        .padding(.horizontal, s(2))
+        .frame(minHeight: TOUCH)
+        .press("call:\(name)", active: C.pressed, corner: Round.md) { drafts[key] = hit.text("before") }
+    }
+}
+
 private var strong: Color { Oklab.mix(C.border, C.foreground, 0.35) }
 
 private struct Oklab {

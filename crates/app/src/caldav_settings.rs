@@ -293,7 +293,7 @@ impl CalDavSettings {
             file: None,
             import_to: None,
             slack_kind: SlackKind::Reminders,
-            sync_mode: false,
+            sync_mode: true,
             step: None,
             shown: Step::Pick,
             pending: None,
@@ -376,7 +376,7 @@ impl CalDavSettings {
         self.file = None;
         self.import_to = None;
         self.slack_kind = SlackKind::Reminders;
-        self.sync_mode = false;
+        self.sync_mode = true;
         cx.emit(AddDialog::Open);
         cx.notify();
     }
@@ -447,6 +447,8 @@ impl CalDavSettings {
         self.add_error = None;
         let first = if provider == Provider::Slack {
             &self.list
+        } else if provider.token_only() {
+            &self.password
         } else if provider.server().is_some() {
             &self.user
         } else {
@@ -1281,7 +1283,7 @@ impl CalDavSettings {
                         .w_full()
                         .pop_menu(move |menu, _, _| {
                             let mut menu = menu;
-                            for on in [false, true] {
+                            for on in [true, false] {
                                 let v = view.clone();
                                 menu = menu.item(
                                     PopupMenuItem::new(label(on)).checked(on == sync).on_click(

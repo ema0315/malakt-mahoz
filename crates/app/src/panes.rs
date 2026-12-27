@@ -5,6 +5,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId, Rect, PRESETS};
+use malakt_core::prefs::{Arrange, ARRANGE_SETTING};
 use malakt_words::say;
 
 use crate::ai_view::{AiPane, PaneMode};
@@ -134,6 +135,23 @@ impl MainView {
         if let Ok(Some(code)) = db::shared(cx).read(cx).store.setting(KEYS_SETTING) {
             self.pane_keys = Keys::from_code(&code);
         }
+    }
+
+    pub fn load_settings_arrange(&mut self, cx: &App) {
+        if let Ok(code) = db::shared(cx).read(cx).store.setting(ARRANGE_SETTING) {
+            self.settings_arrange = Arrange::from_code(&code.unwrap_or_default());
+        }
+    }
+
+    pub fn set_settings_arrange(&mut self, arrange: Arrange, cx: &mut Context<Self>) {
+        let code = (arrange != Arrange::default()).then(|| arrange.code());
+        if self
+            .write(cx, |s| s.set_setting(ARRANGE_SETTING, code))
+            .is_some()
+        {
+            self.settings_arrange = arrange;
+        }
+        cx.notify();
     }
 
     pub fn load_pane_presets(&mut self, cx: &App) {

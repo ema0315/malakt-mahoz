@@ -132,6 +132,12 @@ fn the_import_form_picks_its_mode_and_target_from_menus(cx: &mut TestAppContext)
         })
     });
     add(cx, window, &view, "intake-pick-redmine");
+    look(cx, window, |window, _| {
+        assert!(window.try_find("intake-file").is_none());
+        assert!(window.find("caldav-url").visible());
+    });
+    click(cx, window, "intake-mode");
+    pick(cx, window, "ファイルから取り込む");
     click(cx, window, "intake-target");
     pick(cx, window, "k1dq8wmv / z6pt3hrc / n5yx2gje");
     assert_eq!(
@@ -211,6 +217,8 @@ fn the_slack_import_picks_its_kind_and_cancel_closes_it(cx: &mut TestAppContext)
     start(cx);
     let (window, view) = open(cx);
     add(cx, window, &view, "intake-pick-slack");
+    click(cx, window, "intake-mode");
+    pick(cx, window, "取り込む");
     look(cx, window, |window, _| {
         assert!(window.try_find("intake-list").is_none())
     });
