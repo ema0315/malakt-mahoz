@@ -297,3 +297,8 @@ URL ではありません: {urls}	Not a URL: {urls}
 最新のコミットを読み取れませんでした	Couldn't read the latest commit
 {repo} の {branch} の更新	Updates to {branch} in {repo}
 {repo} の {branch} を確認できませんでした	Couldn't check {branch} in {repo}
+接続元: アクセスキーがある接続	From: connections with an access key
+POST で送ってください。	Send with POST.
+このルーティンは Webhook を受け付けていません。	This routine doesn't accept webhooks.
+アクセスキーが必要です。	An access key is required.
+読み取りのみのキーは使えません。	Read-only keys can't be used.

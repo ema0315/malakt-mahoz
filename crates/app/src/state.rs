@@ -88,12 +88,14 @@ pub const NEW_PRESET_NAME: &str = mark!("マイテーマ");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitField {
     Port,
+    Host,
 }
 
 impl LimitField {
     pub fn label(self) -> &'static str {
         match self {
             LimitField::Port => say!("ポート"),
+            LimitField::Host => say!("ホスト"),
         }
     }
 }

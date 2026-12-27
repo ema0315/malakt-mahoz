@@ -1947,6 +1947,7 @@ mod tests {
             autostart: true,
             mode: PortMode::Fixed,
             port: 40001,
+            ..Config::default()
         };
         assert_eq!(mcp_config::config(&s).unwrap(), kept);
     }

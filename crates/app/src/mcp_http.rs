@@ -247,6 +247,7 @@ mod tests {
             autostart: true,
             mode: PortMode::Fixed,
             port: 40001,
+            ..Config::default()
         };
         save(&mut store, &fixed).unwrap();
         assert_eq!(config(&store).unwrap(), fixed);

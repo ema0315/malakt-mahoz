@@ -183,7 +183,7 @@ impl Remote {
                 .ok_or(say!("ポートを指定してください"))?,
             ..mcp_http::config(store).unwrap_or_default()
         };
-        let opening = mcp_http::start(place, config, cx);
+        let opening = mcp_http::start(place, config.clone(), cx);
         Ok(cx.spawn(async move |this, cx| {
             let port = match opening.await {
                 Ok(port) => port,
