@@ -36,7 +36,7 @@ struct Mentions: View {
     }
 }
 
-@MainActor final class Caret: ObservableObject {
+@MainActor final class Typing: ObservableObject {
     @Published var field = Draft()
 
     func draft(_ kept: String) -> Draft { kept == field.text ? field : Draft(kept) }
@@ -44,7 +44,7 @@ struct Mentions: View {
 
 struct Calls: View {
     @ObservedObject var drafts: Drafts
-    @ObservedObject var caret: Caret
+    @ObservedObject var caret: Typing
     let key: String
     let skills: [Record]
     @Environment(\.look) private var look
