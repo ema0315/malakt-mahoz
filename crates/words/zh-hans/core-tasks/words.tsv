@@ -297,3 +297,7 @@ URL ではありません: {urls}	不是 URL：{urls}
 ブランチの名前が正しくありません: {branch}	分支名称无效：{branch}
 リポジトリは owner/name か GitHub の URL で指定してください: {repo}	请用 owner/name 或 GitHub URL 指定仓库：{repo}
 最新のコミットを読み取れませんでした	无法读取最新提交
+タスクの追加	添加任务
+タスクの完了	完成任务
+タスク: {value}	任务: {value}
+task_trigger が正しくありません: {text}	task_trigger 无效: {text}

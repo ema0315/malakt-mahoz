@@ -297,3 +297,7 @@ URL ではありません: {urls}	URL이 아닙니다: {urls}
 ブランチの名前が正しくありません: {branch}	브랜치 이름이 올바르지 않습니다: {branch}
 リポジトリは owner/name か GitHub の URL で指定してください: {repo}	저장소는 owner/name 또는 GitHub URL로 지정하세요: {repo}
 最新のコミットを読み取れませんでした	최신 커밋을 읽지 못했습니다
+タスクの追加	작업 추가
+タスクの完了	작업 완료
+タスク: {value}	작업: {value}
+task_trigger が正しくありません: {text}	task_trigger가 올바르지 않습니다: {text}

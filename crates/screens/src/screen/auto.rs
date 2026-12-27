@@ -7,6 +7,7 @@ use malakt_core::{
     routine::Routine,
     schedule::{due_days_label, Schedule, DUE_DAYS, DUE_HOURS},
     skills::AiSkill,
+    task_events::TaskEventKind,
     time_of, timing,
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
@@ -182,11 +183,35 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     );
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
-    if !r.watches() {
+    if r.timed() {
         fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     }
-    fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
-    fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
+    let text = r
+        .task
+        .map_or_else(|| say!("なし").to_string(), TaskEventKind::label);
+    let choices = [
+        None,
+        Some(TaskEventKind::Added),
+        Some(TaskEventKind::Completed),
+    ];
+    fields.push(menu(
+        "task",
+        say!("タスク"),
+        "list-todo",
+        text,
+        choices
+            .into_iter()
+            .map(|choice| {
+                item(choice.map_or_else(|| say!("なし").to_string(), TaskEventKind::label))
+                    .checked(choice == r.task)
+                    .act(put.act("task", json!(choice)))
+            })
+            .collect(),
+    ));
+    if r.task.is_none() {
+        fields.push(put.text("repo", say!("リポジトリ"), &r.repo, "owner/name"));
+        fields.push(put.text("branch", say!("ブランチ"), &r.branch, "main"));
+    }
     fields.push(put.area("prompt", say!("指示"), &r.prompt, say!("bot への指示")));
     Ok(json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":say!("ルーティンの名前"),

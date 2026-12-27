@@ -891,6 +891,9 @@ op create_routine(
   @doc("見るブランチ。省くと main")
   branch?: string,
 
+  @doc("added か completed。入れると、時刻でなくタスクの追加か完了があったときに実行する。空文字で時刻に戻す")
+  task_trigger?: string,
+
   @doc("false で止めておく。標準は true")
   enabled?: boolean,
 ): void;
@@ -905,6 +908,7 @@ op update_routine(
   instruction?: string,
   repository?: string,
   branch?: string,
+  task_trigger?: string,
   enabled?: boolean,
 ): void;
 

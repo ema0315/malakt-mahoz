@@ -1,8 +1,9 @@
-use rusqlite::params;
+use malakt_words::say;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
-use crate::model::{Id, Status, CREATED_FIELD};
+use crate::model::{now_ms, Id, Status, CREATED_FIELD};
 use crate::{Result, Store};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,7 +13,29 @@ pub enum TaskEventKind {
     Completed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl TaskEventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskEventKind::Added => "added",
+            TaskEventKind::Completed => "completed",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            TaskEventKind::Added => say!("タスクの追加").into(),
+            TaskEventKind::Completed => say!("タスクの完了").into(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [TaskEventKind::Added, TaskEventKind::Completed]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskEvent {
     pub task_id: Id,
     pub title: String,
@@ -63,6 +86,77 @@ impl Store {
             });
         }
         Ok(events)
+    }
+
+    pub(crate) fn forget_task_events(&mut self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM routine_task WHERE routine_id = ?1",
+            params![id],
+        )?;
+        self.conn.execute(
+            "INSERT INTO routine_task(routine_id, seen) \
+             SELECT id, ?2 FROM bot_routines WHERE id = ?1 AND on_task != ''",
+            params![id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn see_task_events(&mut self) -> Result<()> {
+        let watching = self.task_routines()?;
+        if watching.is_empty() {
+            return Ok(());
+        }
+        let latest: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(created_at), 0) FROM changes",
+            [],
+            |r| r.get(0),
+        )?;
+        for routine in watching {
+            let Some(kind) = routine.task else {
+                continue;
+            };
+            let seen: Option<i64> = self
+                .conn
+                .prepare_cached("SELECT seen FROM routine_task WHERE routine_id = ?1")?
+                .query_row(params![routine.id], |r| r.get(0))
+                .optional()?;
+            let Some(seen) = seen else {
+                self.forget_task_events(&routine.id)?;
+                continue;
+            };
+            if latest <= seen {
+                continue;
+            }
+            let mut events = self.task_events(kind, routine.workspace_id.as_deref(), seen)?;
+            let found = !events.is_empty() && !routine.prompt.is_empty();
+            if found {
+                self.run_routine_now(&routine.id)?;
+                let mut waiting = self.found_task_events(&routine.id)?;
+                waiting.retain(|old| events.iter().all(|new| new.task_id != old.task_id));
+                waiting.append(&mut events);
+                self.conn.execute(
+                    "UPDATE routine_task SET found = ?2 WHERE routine_id = ?1",
+                    params![routine.id, serde_json::to_string(&waiting)?],
+                )?;
+            }
+            self.conn.execute(
+                "UPDATE routine_task SET seen = ?2 WHERE routine_id = ?1",
+                params![routine.id, latest],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn found_task_events(&self, id: &str) -> Result<Vec<TaskEvent>> {
+        let found: Option<String> = self
+            .conn
+            .prepare_cached("SELECT found FROM routine_task WHERE routine_id = ?1 AND found != ''")?
+            .query_row(params![id], |r| r.get(0))
+            .optional()?;
+        Ok(match found {
+            Some(found) => serde_json::from_str(&found)?,
+            None => Vec::new(),
+        })
     }
 }
 

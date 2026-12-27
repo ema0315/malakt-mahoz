@@ -1,3 +1,4 @@
+use malakt_core::task_events::TaskEventKind;
 use malakt_core::{
     act::Act,
     bots::{BotPatch, Motion},
@@ -323,6 +324,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 prompt: get("prompt"),
                 repo: get("repo"),
                 branch: get("branch"),
+                task: get("task").map(|text| TaskEventKind::parse(&text)),
                 rule,
                 enabled,
             };

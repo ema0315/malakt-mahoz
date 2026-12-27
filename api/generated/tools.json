@@ -2991,6 +2991,10 @@
             "type": "string",
             "description": "見るブランチ。省くと main"
           },
+          "task_trigger": {
+            "type": "string",
+            "description": "added か completed。入れると、時刻でなくタスクの追加か完了があったときに実行する。空文字で時刻に戻す"
+          },
           "enabled": {
             "type": "boolean",
             "description": "false で止めておく。標準は true"
@@ -3066,6 +3070,9 @@
             "type": "string"
           },
           "branch": {
+            "type": "string"
+          },
+          "task_trigger": {
             "type": "string"
           },
           "enabled": {

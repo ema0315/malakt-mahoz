@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::*;
 use crate::repeat::{date, Rule};
+use crate::task_events::TaskEventKind;
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
@@ -44,6 +45,8 @@ pub struct Routine {
     pub repo: String,
     #[serde(default)]
     pub branch: String,
+    #[serde(default)]
+    pub task: Option<TaskEventKind>,
     pub enabled: bool,
     pub next_at: String,
     pub position: i64,
@@ -59,6 +62,7 @@ pub struct RoutinePatch {
     pub prompt: Option<String>,
     pub repo: Option<String>,
     pub branch: Option<String>,
+    pub task: Option<Option<TaskEventKind>>,
     pub enabled: Option<bool>,
 }
 
@@ -77,7 +81,7 @@ struct Round {
 }
 
 const COLUMNS: &str = "id, workspace_id, bot_id, name, rule, prompt, enabled, next_at, \
-                       position, created_at, updated_at, repo, branch";
+                       position, created_at, updated_at, repo, branch, on_task";
 
 fn from_row(r: &Row) -> rusqlite::Result<Routine> {
     let rule: String = r.get(4)?;
@@ -97,18 +101,20 @@ fn from_row(r: &Row) -> rusqlite::Result<Routine> {
         updated_at: r.get(10)?,
         repo: r.get(11)?,
         branch: r.get(12)?,
+        task: TaskEventKind::parse(r.get_ref(13)?.as_str()?),
     })
 }
 
 pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO bot_routines({COLUMNS}) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
          ON CONFLICT(id) DO UPDATE SET workspace_id = excluded.workspace_id, \
          bot_id = excluded.bot_id, name = excluded.name, rule = excluded.rule, \
          prompt = excluded.prompt, enabled = excluded.enabled, next_at = excluded.next_at, \
          position = excluded.position, created_at = excluded.created_at, \
-         updated_at = excluded.updated_at, repo = excluded.repo, branch = excluded.branch"
+         updated_at = excluded.updated_at, repo = excluded.repo, branch = excluded.branch, \
+         on_task = excluded.on_task"
     ))?
     .execute(params![
         r.id,
@@ -123,7 +129,8 @@ pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
         r.created_at,
         r.updated_at,
         r.repo,
-        r.branch
+        r.branch,
+        r.task.map_or("", TaskEventKind::as_str)
     ])?;
     Ok(())
 }
@@ -195,8 +202,14 @@ impl Routine {
         !self.repo.is_empty()
     }
 
+    pub fn timed(&self) -> bool {
+        self.repo.is_empty() && self.task.is_none()
+    }
+
     pub fn trigger_label(&self) -> String {
-        if self.watches() {
+        if let Some(kind) = self.task {
+            kind.label()
+        } else if self.watches() {
             say!(
                 "{repo} の {branch} の更新",
                 repo = self.repo,
@@ -311,6 +324,7 @@ impl Store {
             prompt: String::new(),
             repo: String::new(),
             branch: String::new(),
+            task: None,
             enabled: true,
             next_at,
             position: last.map_or(0, |p| p + 1),
@@ -339,16 +353,26 @@ impl Store {
         if let Some(enabled) = patch.enabled {
             r.enabled = enabled;
         }
+        if let Some(task) = patch.task {
+            r.task = task;
+        }
         if let Some(repo) = &patch.repo {
             r.repo = clean_repo(repo)?;
+            if !r.repo.is_empty() {
+                r.task = None;
+            }
         }
-        if patch.repo.is_some() || patch.branch.is_some() {
+        if patch.task.flatten().is_some() {
+            r.repo.clear();
+        }
+        if patch.repo.is_some() || patch.branch.is_some() || patch.task.is_some() {
             let branch = patch.branch.as_deref().unwrap_or(&r.branch);
             r.branch = clean_branch(&r.repo, branch)?;
         }
         let moved = r.watched() != before.watched();
         let resumed = r.enabled && !before.enabled;
-        if r.rule != before.rule || resumed || (moved && !r.watches()) {
+        let switched = r.task != before.task;
+        if r.rule != before.rule || resumed || ((moved || switched) && r.timed()) {
             r.next_at = next_at(&r.rule, now)?;
         }
         if r == before {
@@ -361,6 +385,9 @@ impl Store {
                 "DELETE FROM routine_head WHERE routine_id = ?1",
                 params![id],
             )?;
+        }
+        if switched || resumed {
+            self.forget_task_events(id)?;
         }
         Ok(r)
     }
@@ -420,6 +447,18 @@ impl Store {
             .optional()?)
     }
 
+    pub(crate) fn task_routines(&self) -> Result<Vec<Routine>> {
+        let listed: Vec<Routine> = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM bot_routines \
+                 WHERE enabled = 1 AND on_task != '' ORDER BY position, id"
+            ))?
+            .query_map([], from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(listed)
+    }
+
     pub fn delete_routine(&mut self, id: &str) -> Result<()> {
         let n = self
             .conn
@@ -438,6 +477,11 @@ impl Store {
                 name = r.name
             )));
         }
+        self.conn.execute(
+            "UPDATE routine_task SET found = '' WHERE routine_id = ?1 \
+             AND NOT EXISTS(SELECT 1 FROM routine_now WHERE routine_id = ?1)",
+            params![id],
+        )?;
         self.undo_mark()?;
         let queued = self.conn.execute(
             "INSERT OR REPLACE INTO routine_now(routine_id, created_at) VALUES (?1, ?2)",
@@ -452,8 +496,13 @@ impl Store {
         Ok(self
             .conn
             .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM bot_routines WHERE enabled = 1 AND repo = '' AND next_at <= ?1) \
-                 OR EXISTS(SELECT 1 FROM routine_now)",
+                "SELECT EXISTS(SELECT 1 FROM bot_routines \
+                 WHERE enabled = 1 AND repo = '' AND on_task = '' AND next_at <= ?1) \
+                 OR EXISTS(SELECT 1 FROM routine_now) \
+                 OR EXISTS(SELECT 1 FROM bot_routines r \
+                 LEFT JOIN routine_task s ON s.routine_id = r.id \
+                 WHERE r.enabled = 1 AND r.on_task != '' AND (s.seen IS NULL \
+                 OR EXISTS(SELECT 1 FROM changes WHERE created_at > s.seen)))",
             )?
             .query_row(params![now], |r| r.get(0))?)
     }
@@ -467,6 +516,7 @@ impl Store {
         now: &str,
         runs: impl Fn(&Store, &Routine) -> bool,
     ) -> Result<Option<Next>> {
+        self.see_task_events()?;
         let asked: Vec<Id> = self
             .conn
             .prepare_cached("SELECT routine_id FROM routine_now ORDER BY created_at")?
@@ -481,7 +531,7 @@ impl Store {
         let due: Vec<Routine> = self
             .conn
             .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND repo = '' AND next_at <= ?1 \
+                "SELECT {COLUMNS} FROM bot_routines WHERE enabled = 1 AND repo = '' AND on_task = '' AND next_at <= ?1 \
                  ORDER BY next_at, id"
             ))?
             .query_map(params![now], from_row)?
