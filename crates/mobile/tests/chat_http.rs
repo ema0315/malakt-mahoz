@@ -298,7 +298,7 @@ fn a_chatgpt_plan_gets_the_instructions_apart_from_the_conversation() {
     asked(&agent, &[("endpoint", RESPONSES_URL), ("include", "true")]);
     let (_, payload) = received.join().unwrap();
     let told = payload["instructions"].as_str().unwrap();
-    assert!(told.starts_with("あなたはタスク管理アプリ"));
+    assert!(told.starts_with("You are the assistant of the task manager app"));
     let input = payload["input"].as_array().unwrap();
     assert_eq!(input.len(), 1);
     assert_eq!(input[0]["role"], "user");
