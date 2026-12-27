@@ -1319,6 +1319,9 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                         ("Ctrl+N", say!("新しいチャット")),
                         ("PageUp / PageDown", say!("スクロール")),
                     ];
+                    if chat.is_some_and(|chat| chat.state == State::Thinking) {
+                        keys.insert(0, ("Esc", say!("停止")));
+                    }
                     if chat.is_some_and(|chat| chat.links() > 0) {
                         keys.push(("Tab", say!("リンク")));
                     }
