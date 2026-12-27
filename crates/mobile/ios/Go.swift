@@ -13,6 +13,41 @@ extension AnyTransition {
     static var appears: AnyTransition { .asymmetric(insertion: .opacity, removal: .identity) }
 }
 
+@MainActor final class Answers {
+    static let plugins = native("plugin", ["command": "list", "values": [String: Any]()])
+    var kept: [String: Record] = [:]
+
+    func key(_ profile: String, _ ask: Record) -> String { "\(profile)|\(line(ask))" }
+}
+
+private struct AnswersKey: EnvironmentKey {
+    static let defaultValue: Answers? = nil
+}
+
+extension EnvironmentValues {
+    var answers: Answers? {
+        get { self[AnswersKey.self] }
+        set { self[AnswersKey.self] = newValue }
+    }
+}
+
+extension Mobile {
+    func prime(_ answers: Answers) async {
+        let autos = ["rule", "routine", "schedule", "catch"].map { screen("auto", ["kind": $0, "workspace": nil]) }
+        for ask in [screen("people"), screen("bots"), native("access", ["command": "list"])] + autos {
+            if let next = try? await read(ask) { answers.kept[answers.key(profile, ask)] = next }
+        }
+    }
+
+    func primeLists(_ answers: Answers) async {
+        await accounts.load()
+        let target = profile
+        let key = answers.key(target, Answers.plugins)
+        guard answers.kept[key] == nil, let next = try? await send(Answers.plugins, target), target == profile, !locked else { return }
+        answers.kept[key] = next
+    }
+}
+
 struct Reading<Content: View>: View {
     @ObservedObject private var m: Mobile
     private let ask: Record
@@ -25,6 +60,7 @@ struct Reading<Content: View>: View {
     @State private var answered = ""
     @Environment(\.arrival) private var arrival
     @Environment(\.glides) private var glides
+    @Environment(\.answers) private var answers
 
     init(_ m: Mobile, _ ask: Record, left: @escaping () async -> Bool = { false }, lost: @escaping () -> Void = {}, kept: Binding<Record?> = .constant(nil), @ViewBuilder content: @escaping (Record) -> Content) {
         self.m = m
@@ -36,11 +72,15 @@ struct Reading<Content: View>: View {
     }
 
     var body: some View {
+        let now = shown ?? kept.wrappedValue ?? answers.flatMap { $0.kept[$0.key(m.profile, ask)] }
+        #if NAVIGATION_TEST
+        let _ = now == nil && answers != nil ? Drawn.count("settings unread") : ()
+        #endif
         ZStack(alignment: .topLeading) {
-            if let now = shown ?? kept.wrappedValue { content(now) } else { Color.clear.frame(width: 1, height: 1) }
+            if let now { content(now) } else { Color.clear.frame(width: 1, height: 1) }
         }
         .onAppear {
-            guard !waits, shown == nil, kept.wrappedValue == nil, let arrival else { return }
+            guard !waits, now == nil, let arrival else { return }
             waits = true
             arrival.begin()
         }
@@ -53,6 +93,7 @@ struct Reading<Content: View>: View {
                 if glides && answered == asked { withAnimation(quint(0.2)) { shown = next } } else { shown = next }
                 answered = asked
                 kept.wrappedValue = next
+                if let answers { answers.kept[asked] = next }
                 arrived()
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
