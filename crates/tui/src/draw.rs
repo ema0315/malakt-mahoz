@@ -2,6 +2,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::chats::Marks;
 use malakt_core::columns::Column;
 use malakt_core::panes::{Action, PaneId};
+use malakt_core::reactions;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
 use malakt_core::{Status, Task};
 use malakt_term::{style, BACKGROUND};
@@ -23,6 +24,7 @@ use crate::editor::Editor;
 use crate::history::History;
 use crate::link::{self, Link};
 use crate::model::{self, Chooser, Known};
+use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
 
@@ -520,8 +522,11 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             link,
             chooser,
             history,
+            react,
         }) => {
-            if let Some(history) = history {
+            if let Some(react) = react {
+                rows = reacting(frame, padded, react, on);
+            } else if let Some(history) = history {
                 rows = listed(app, frame, padded, history, on);
             } else if let Some(chat) = app.chats.get(chat) {
                 let chooser = chooser.as_deref();
@@ -579,6 +584,35 @@ fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
             inner.y + (y - skip) as u16,
         ));
     }
+}
+
+fn reacting(frame: &mut Frame, area: Rect, react: &React, on: bool) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
+    let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+    let hint = match react.on {
+        Some(_) => say!("絵文字を検索"),
+        None => say!("検索"),
+    };
+    field(frame, top, &react.query, hint, on);
+    let skip = (react.at + 1).saturating_sub(list.height as usize);
+    let shown = react.rows().into_iter().enumerate().skip(skip);
+    for (y, (ix, one)) in shown.take(list.height as usize).enumerate() {
+        let area = row(list, y as u16);
+        rows.push((area, ix));
+        if react.at == ix {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let text = match one {
+            react::Choice::Message(_, line) => format!(" {line}"),
+            react::Choice::Emoji(emoji, mine) => {
+                let mark = if mine { "✓" } else { " " };
+                let name = reactions::name(emoji).unwrap_or_default();
+                format!(" {mark} {emoji}  {name}")
+            }
+        };
+        put(frame, area, Line::raw(cut(&text, area.width as usize)));
+    }
+    rows
 }
 
 fn listed(
@@ -1501,6 +1535,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
             ],
+            Some(Pane::Bot { react: Some(_), .. }) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("決定")),
+                ("Esc", say!("戻る")),
+            ],
             Some(Pane::Bot {
                 history: Some(_), ..
             }) => vec![
@@ -1528,6 +1567,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                         ("Alt+Enter", say!("改行")),
                         ("Ctrl+N", say!("新しいチャット")),
                         ("Ctrl+O", say!("会話の一覧")),
+                        ("Ctrl+R", say!("リアクションを付ける")),
                         ("PageUp / PageDown", say!("スクロール")),
                     ];
                     if chat.is_some_and(|chat| chat.state == State::Thinking) {
@@ -1691,6 +1731,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
         let text = shown(&mut app);
@@ -1778,6 +1819,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
         app.sidebar = false;
@@ -1946,6 +1988,7 @@ mod tests {
                 link: None,
                 chooser: None,
                 history: None,
+                react: None,
             },
         );
     }
