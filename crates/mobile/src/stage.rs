@@ -732,7 +732,9 @@ impl Room {
                     _ => {}
                 }
                 let url = self.listening.then_some("http://127.0.0.1:47811/mcp");
-                return Ok(json!({"epoch": 0, "fixed": false, "port": 47811, "url": url}));
+                return Ok(
+                    json!({"epoch": 0, "fixed": false, "port": 47811, "host": "localhost", "url": url}),
+                );
             }
             "call" => {
                 let text = |key: &str| ask["ask"][key].as_str().unwrap_or_default().to_owned();

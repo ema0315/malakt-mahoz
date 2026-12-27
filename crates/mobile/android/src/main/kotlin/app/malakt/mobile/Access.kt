@@ -305,6 +305,7 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
     var state by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
     var fixed by remember(m.profile) { mutableStateOf(false) }
     var port by remember(m.profile) { mutableStateOf("") }
+    var host by remember(m.profile) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var fault by remember { mutableStateOf("") }
     val owner = LocalLifecycleOwner.current
@@ -316,10 +317,11 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
             fault = ""
             m.scope.launch {
                 try {
-                    val next = m.send(native("mcp", "command" to command, "port" to (port.toIntOrNull() ?: 0), "fixed" to fixed, "epoch" to (state?.optLong("epoch") ?: 0)))
+                    val next = m.send(native("mcp", "command" to command, "port" to (port.toIntOrNull() ?: 0), "fixed" to fixed, "host" to host, "epoch" to (state?.optLong("epoch") ?: 0)))
                     state = next
                     fixed = next.optBoolean("fixed")
                     port = next.text("port")
+                    host = next.text("host")
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { fault = failure.message.orEmpty() }
                 finally { busy = false }
@@ -352,6 +354,11 @@ fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
             }
             if (fixed && !running) Entry(port, { next -> port = next.filter(Char::isDigit).take(5) }, Modifier.widthIn(max = u(120)), tip = tr("ポート"), tag = "http-port", small = true, mono = true, kind = KeyboardType.Number)
             else Quiet(if (fixed) port else tr("{port}（空きポートを自動で選択）", "port" to port), size = Size.SM)
+        }
+        Wrap(Modifier.fillMaxWidth(), s(3)) {
+            Quiet(tr("ホスト"), Modifier.width(u(96)), Size.SM)
+            if (!running) Entry(host, { next -> host = next }, Modifier.widthIn(max = u(160)), tip = tr("ホスト"), tag = "http-host", small = true, mono = true, kind = KeyboardType.Uri)
+            else Quiet(host, size = Size.SM)
         }
         if (fault.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f))) {
             Icon("circle-alert", Modifier.padding(top = s(.5f)), s(4), C.danger)

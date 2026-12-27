@@ -48,6 +48,7 @@ pub fn manage(
     command: &str,
     port: Option<u16>,
     fixed: Option<bool>,
+    host: Option<String>,
     epoch: Option<u64>,
 ) -> Result<Value> {
     let mut config = transport::config(s)?;
@@ -68,6 +69,12 @@ pub fn manage(
             config.port = port
                 .filter(|n| *n != 0)
                 .context(say!("ポートを指定してください"))?;
+            if let Some(host) = host {
+                config.host = match host.trim() {
+                    "" => transport::USUAL_HOST.to_owned(),
+                    host => host.to_owned(),
+                };
+            }
             let db = s
                 .path()
                 .context(say!("プロファイルを開いてください"))?
@@ -86,7 +93,7 @@ pub fn manage(
         _ => bail!(say!("この操作はできません。アプリを更新してください")),
     }
     Ok(
-        json!({"epoch":active.0,"fixed":config.mode==PortMode::Fixed,"port":config.port,"url":active.1.port().map(transport::url)}),
+        json!({"epoch":active.0,"fixed":config.mode==PortMode::Fixed,"port":config.port,"host":config.host,"url":active.1.port().map(transport::url)}),
     )
 }
 
