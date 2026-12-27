@@ -208,7 +208,9 @@ fn a_typed_token_stays_outside_on_escape_and_across_modes(cx: &mut TestAppContex
     assert!(visible(cx, window, "caldav-finish"));
     press_outside(cx, window, &view);
     assert!(is_adding(cx, &view));
-    click(cx, window, "dialog-close");
+    common::ui(cx, window, |window, cx| {
+        window.within("dialog").click("dialog-close", cx)
+    });
     assert!(!is_adding(cx, &view));
 }
 

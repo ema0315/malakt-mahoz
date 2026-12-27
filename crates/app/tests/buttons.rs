@@ -1142,8 +1142,12 @@ fn reveal_page(cx: &mut TestAppContext, world: &World, id: &ElementId) {
                 window.render_frame(cx);
                 let shown = window.try_find(id.clone()).is_some_and(|e| e.visible());
                 if !shown {
+                    let rows: Vec<_> = (0..*ix)
+                        .map(|i| ElementId::NamedInteger(name.clone(), i))
+                        .filter(|row| window.try_find(row.clone()).is_some_and(|e| e.visible()))
+                        .collect();
                     window.scroll(
-                        "customize-nav-list",
+                        rows[rows.len() / 2].clone(),
                         gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(-48.))),
                         cx,
                     );
