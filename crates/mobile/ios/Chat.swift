@@ -1952,11 +1952,11 @@ private struct Heading: View {
         Quiet(text, lines: 1)
             .padding(.horizontal, s(2)).padding(.bottom, s(1))
             .frame(minHeight: rem(Size.SM * 1.618) + s(2), alignment: .bottomLeading)
-            .modifier(Held())
+            .modifier(Stuck())
     }
 }
 
-private struct Held: ViewModifier {
+private struct Stuck: ViewModifier {
     func body(content: Content) -> some View {
         let edge = s(1)
         return content.visualEffect { view, box in view.offset(x: max(0, edge - box.frame(in: .scrollView(axis: .horizontal)).minX)) }
@@ -2048,7 +2048,7 @@ struct ModelPick: View {
         PickList($find, count: rows.count, flat: flat, more: {
             Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("モデル一覧を更新"), enabled: m.lists(config), busy: list?.busy ?? false) { m.listModels(config, again: true) }
         }) { limit in
-            if let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).padding(.horizontal, s(3)).padding(.vertical, s(2)).frame(width: u(280) - 2 - s(2), alignment: .leading).modifier(Held()) }
+            if let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).padding(.horizontal, s(3)).padding(.vertical, s(2)).frame(width: u(280) - 2 - s(2), alignment: .leading).modifier(Stuck()) }
             ForEach(Family.front(Family.of(rows), limit)) { family in
                 if !family.id.isEmpty { Heading(family.id) }
                 ForEach(family.rows, id: \.selfID) { row in
