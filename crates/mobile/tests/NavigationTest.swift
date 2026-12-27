@@ -4347,7 +4347,10 @@ private let turnLimit = 120
         return (pane, typing, grid)
     }
 
-    func leaveTerminal() async throws { _ = try await farPane() }
+    func leaveTerminal() async throws {
+        TerminalZoom.keep(1)
+        _ = try await farPane()
+    }
 
     private func pcPlaces() async throws {
         _ = try await ownPc()

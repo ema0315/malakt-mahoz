@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 
 const FRAME: Duration = Duration::from_millis(40);
 const QUIET: Duration = Duration::from_millis(300);
-const UNDER: usize = 2;
 
 #[derive(Default)]
 struct Flags {
@@ -63,7 +62,7 @@ impl State {
     fn shown(&self, replica: &Terminal) -> Shown {
         let lost = self.lost();
         let view = replica.snapshot();
-        let more = view.offset.min(view.rows).min(UNDER);
+        let more = view.offset.min(view.rows);
         let mut under = Vec::new();
         if more > 0 {
             replica.scroll_to(view.offset - more);

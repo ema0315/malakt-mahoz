@@ -4186,6 +4186,22 @@ open class NativeTest : Screens() {
         assertFalse(pane.ctrl)
     }
 
+    @Test fun aPinchZoomsTheTerminalOfThePcAndKeepsItsSize() {
+        val pane = terminalOfPc()
+        val grid = pane.grid
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun pinch(from: Float, to: Float) = ui.onNodeWithTag("pc-screen").performTouchInput {
+            pinch(center - Offset(width * from, 0f), center - Offset(width * to, 0f), center + Offset(width * from, 0f), center + Offset(width * to, 0f))
+        }
+        pinch(.1f, .2f)
+        until { TerminalZoom.kept(context) > 1.5f }
+        assertEquals(grid, pane.grid)
+        pinch(.4f, .1f)
+        until { TerminalZoom.kept(context) < 1f }
+        assertEquals(grid, pane.grid)
+        context.getSharedPreferences("profiles", 0).edit().remove(TerminalZoom.KEY).apply()
+    }
+
     @Test fun aKeyIsSentAsTheFingerLandsAndAnArrowRepeatsWhileHeld() {
         val pane = terminalOfPc()
         fun sent(key: String) = pane.sheet.text().split("[$key]").size - 1
