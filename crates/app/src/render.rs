@@ -5437,18 +5437,7 @@ impl MainView {
                 })
                 .test_support()
         });
-        let attach = row()
-            .gap_3()
-            .flex_wrap()
-            .child(self.attach_button(which, cx))
-            .child(
-                div()
-                    .max_w_full()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(say!("貼り付けやドラッグ＆ドロップでも添付できます（{size} を超えるファイルは zip に圧縮）", size = view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
-                    )),
-            );
+        let attach = row().child(self.attach_button(which, cx));
         col()
             .gap_2()
             .rounded(feel::md())
@@ -5497,6 +5486,7 @@ impl MainView {
             button(SharedString::from(format!("{key}-attach")))
                 .icon(app_icon("paperclip"))
                 .label(say!("ファイルを添付"))
+                .tooltip(say!("貼り付けやドラッグ＆ドロップでも添付できます（{size} を超えるファイルは zip に圧縮）", size = view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)))
                 .framed(cx)
                 .xsmall()
                 .loading(self.attaching > 0)
@@ -5881,7 +5871,6 @@ impl MainView {
     }
 
     fn render_comment_edit(&self, ix: usize, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme().clone();
         let wide = self.shown_wide() == Some(Compose::Edit);
         col()
             .gap_2()
@@ -5908,6 +5897,7 @@ impl MainView {
                     .child(feel::gloss(
                         button(("comment-edit-save", ix))
                             .label(say!("保存"))
+                            .tooltip(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル"))
                             .primary()
                             .xsmall()
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -5922,13 +5912,7 @@ impl MainView {
                                 this.cancel_comment_edit(window, cx)
                             })),
                     ))
-                    .child(self.attach_button(Compose::Edit, cx))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル")),
-                    ),
+                    .child(self.attach_button(Compose::Edit, cx)),
             )
     }
 
@@ -6889,6 +6873,7 @@ impl MainView {
                         .child(feel::gloss(
                             button("desc-save")
                                 .label(say!("保存"))
+                                .tooltip(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル"))
                                 .primary()
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6903,13 +6888,7 @@ impl MainView {
                                     this.editing = None;
                                     cx.notify();
                                 })),
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(say!("Ctrl / ⌘ + Enter で保存、Esc でキャンセル")),
-                        ),
+                        )),
                 )
         } else if task.description.is_empty() {
             div().child(
@@ -7559,6 +7538,7 @@ impl MainView {
                                     CommentMode::Reply(_) => say!("返信する"),
                                     _ => say!("コメントする"),
                                 })
+                                .tooltip(say!("Ctrl / ⌘ + Enter で送信"))
                                 .primary()
                                 .small()
                                 .disabled(comment_empty)
@@ -7590,20 +7570,15 @@ impl MainView {
                                 .icon(app_icon(status_icon(status)))
                                 .label(label)
                                 .small()
-                                .disabled(reporting && comment_empty),
+                                .disabled(reporting && comment_empty)
+                                .when(reporting, |b| b.tooltip(say!("Ctrl / ⌘ + Enter で送信"))),
                             status,
                             cx,
                         );
                         feel::gloss(button.on_click(cx.listener(move |this, _, window, cx| {
                             this.submit_comment_status(status, window, cx)
                         })))
-                    }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(say!("Ctrl / ⌘ + Enter で送信")),
-                    ),
+                    })),
             );
         let (composer_here, composer_wide) = if comment_wide {
             (None, Some(composer))
