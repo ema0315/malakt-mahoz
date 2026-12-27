@@ -70,7 +70,7 @@ private val roomed = setOf(
 )
 private val broad = setOf(
     "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
-    "keyless", "http", "devices", "calendar", "caldav", "area", "pattern",
+    "keyless", "http", "devices", "calendar", "caldav", "area", "pattern", "autonomy",
 )
 private val gathered = setOf("AlertTimed", "AlertDate")
 private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator")
@@ -483,6 +483,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "color" -> Kept(reset) { ColorWell(row.text("shown"), row.rows("choices").map { it.text("name") }, row.text("name"), "color:$id") { m.put(row, it) } }
         "text" -> Kept(reset) { TextSetting(m, row, Modifier.weight(1f, false)) }
         "area" -> AreaSetting(m, row)
+        "autonomy" -> AutonomySetting(m, row)
         "shell" -> Kept(reset) { ShellSetting(m, row, Modifier.weight(1f, false).widthIn(max = CONTROL)) }
         "app_icon" -> Kept(reset) {
             Opener(row.text("text"), "", "app-icon", Modifier.weight(1f, false).widthIn(max = CONTROL), { AppFace(value, row.text("tint")) }) { m.pickAppIcon(row) }
@@ -574,6 +575,43 @@ private fun TextSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
     }
     val save = { if (text != value) m.put(row, text.trim()) }
     Entry(text, { text = it }, modifier.widthIn(max = CONTROL).fillMaxWidth(), hint, row.text("name"), "text:${row.text("id")}", leave = save, done = save)
+}
+
+@Composable
+private fun AutonomySetting(m: Mobile, row: JSONObject) {
+    var open by remember { mutableStateOf(false) }
+    val rules = JSONObject(row.text("value").ifEmpty { "{}" })
+    val levels = rules.rows("levels")
+    val commands = rules.rows("commands")
+    val change = { kind: String, target: String, level: String -> m.put(row, JSONObject().put(kind, target).put("level", level).toString()) }
+    val picks: @Composable (List<JSONObject>, String, String, String) -> Unit = { offered, now, kind, target ->
+        Wrap(gap = s(1), end = true) {
+            for (level in offered) {
+                val own = level.text("id")
+                Chip(level.text("name"), now == own, tag = "rule:$target:$own") { change(kind, target, own) }
+            }
+        }
+    }
+    Stack(gap = s(2)) {
+        Btn(icon = if (open) "chevron-down" else "chevron-right", fill = Fill.Ghost, size = Big.S, tip = row.text("name"), tag = "autonomy") { open = !open }
+        if (open) {
+            for (command in commands) {
+                val prefix = command.text("prefix")
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+                    Txt(prefix, Modifier.weight(1f))
+                    Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("削除"), tag = "rule-remove:$prefix") { change("command", prefix, "standard") }
+                }
+                picks(levels.filter { it.text("id") != "standard" }, command.text("level"), "command", prefix)
+            }
+            var text by remember(commands.size) { mutableStateOf("") }
+            val add = { if (text.isNotBlank()) change("command", text.trim(), "ask") }
+            Entry(text, { text = it }, Modifier.fillMaxWidth(), tr("コマンドの先頭"), tr("コマンドの先頭"), "rule-input", done = add)
+            for (operation in rules.rows("operations")) {
+                Txt(operation.text("name"))
+                picks(levels, operation.text("level"), "operation", operation.text("id"))
+            }
+        }
+    }
 }
 
 @Composable

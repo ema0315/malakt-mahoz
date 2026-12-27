@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use malakt_words::{mark, say, tell};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{Result, Store};
 
@@ -66,6 +66,11 @@ pub struct Autonomy {
 pub struct Ruled {
     pub level: Level,
     pub by_command: bool,
+}
+
+pub fn level_id(level: Option<Level>) -> &'static str {
+    let found = LEVELS.iter().find(|(found, _, _)| *found == level);
+    found.map_or("standard", |(_, id, _)| id)
 }
 
 pub fn operation(name: &str) -> Option<&'static str> {
@@ -227,6 +232,26 @@ impl Autonomy {
             _ => return Err(say!("operation か command のどちらか一方を指定してください").into()),
         }
         Ok(())
+    }
+
+    pub fn view(&self) -> Value {
+        let levels: Vec<Value> = LEVELS
+            .iter()
+            .map(|(_, id, name)| json!({"id": id, "name": tell(name)}))
+            .collect();
+        let operations: Vec<Value> = OPERATIONS
+            .iter()
+            .map(|(id, name)| {
+                let level = level_id(self.tools.get(*id).copied());
+                json!({"id": id, "name": tell(name), "level": level})
+            })
+            .collect();
+        let commands: Vec<Value> = self
+            .commands
+            .iter()
+            .map(|c| json!({"prefix": c.prefix, "level": level_id(Some(c.level))}))
+            .collect();
+        json!({"levels": levels, "commands": commands, "operations": operations})
     }
 
     pub fn change_saved(store: &mut Store, args: &Value) -> std::result::Result<(), String> {
@@ -468,6 +493,18 @@ mod tests {
         assert_eq!(r, rules(&[], &[("q7x k2", Auto)]));
         let asked = question(&json!({"operation": "delete_task", "level": "deny"}));
         assert_eq!(asked, "自動の範囲を変えます。タスクの削除: 拒否");
+    }
+
+    #[test]
+    fn the_screens_show_the_level_of_every_operation_and_command() {
+        let view = rules(&[("run_shell", Ask)], &[("q7x", Deny)]).view();
+        assert_eq!(view["operations"][0]["level"], "ask");
+        assert_eq!(view["operations"][1]["level"], "standard");
+        assert_eq!(
+            view["commands"],
+            json!([{"prefix": "q7x", "level": "deny"}])
+        );
+        assert_eq!(view["levels"][3], json!({"id": "deny", "name": "拒否"}));
     }
 
     #[test]

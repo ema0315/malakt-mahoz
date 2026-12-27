@@ -1,4 +1,5 @@
 use super::{invalid, option, Form, Result, Store, Values};
+use malakt_core::autonomy::Autonomy;
 use malakt_core::{
     appearance::{fonts_text, parse_fonts, STOCK_FONT},
     done_notice::{DoneNotices, When},
@@ -25,6 +26,7 @@ const SWITCHES: [Switch; 10] = [
     settings::CATCH_OS,
     settings::CATCH_BROWSER,
 ];
+const AUTONOMY: &str = "AiAutonomy";
 const ASK_WHERE: &str = "mobile.download.ask";
 pub const STOCK_MONO: &str = "JetBrainsMono Nerd Font Mono";
 
@@ -79,6 +81,8 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
         }
         f.add(id, value, input, vec![]);
     }
+    let rules = Autonomy::load(s)?.view().to_string();
+    f.add(AUTONOMY, rules, "text", vec![]);
     f.flag("AppNameShown", !settings::NAME_HIDDEN.read(s)?);
     let arrange = Arrange::from_code(&s.setting(ARRANGE_SETTING)?.unwrap_or_default());
     f.choice(
@@ -199,6 +203,10 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         if changed(row.id) {
             row.write(s, on(row.id)?)?;
         }
+    }
+    if changed(AUTONOMY) {
+        let change = serde_json::from_str(&v[AUTONOMY]).map_err(|e| invalid(&e.to_string()))?;
+        Autonomy::change_saved(s, &change).map_err(|e| invalid(&e))?;
     }
     if changed("SettingsArrange") {
         let arrange = Arrange::from_code(&v["SettingsArrange"]);
