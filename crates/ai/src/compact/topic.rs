@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
-use super::{digest_of, elide, join_users, tokens_of, topics, turns_tokens};
+use super::{digest_of, elide, join_users, memo, tokens_of, topics, turns_tokens};
 use crate::tools::NOTE_HEAD;
 use crate::wire::{strip_thinking, Turn};
 
@@ -114,7 +114,7 @@ fn terms(text: &str) -> HashSet<String> {
 fn words_of(turn: &Turn) -> &str {
     match turn {
         Turn::User(text) => text.split_once(NOTE_HEAD).map_or(text, |(words, _)| words),
-        Turn::Assistant { text, .. } => text,
+        Turn::Assistant { text, .. } => text.split(memo::OPEN).next().unwrap_or_default(),
         Turn::Files(_) | Turn::Tool { .. } => "",
     }
 }
@@ -255,6 +255,40 @@ fn recalled(turns: &[Turn], old: &[Segment], words: &str, room: u64) -> Vec<usiz
     }
     taken.sort_unstable();
     taken
+}
+
+fn exchanges(turns: &[Turn]) -> Vec<Segment> {
+    let starts: Vec<usize> = (0..turns.len())
+        .filter(|&ix| request(&turns[ix]).is_some())
+        .map(|ix| match ix.checked_sub(1) {
+            Some(before) if matches!(turns[before], Turn::Files(_)) => before,
+            _ => ix,
+        })
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain([turns.len()]);
+    starts
+        .iter()
+        .zip(ends)
+        .map(|(&start, end)| Segment {
+            range: start..end,
+            terms: turns[start..end]
+                .iter()
+                .flat_map(|turn| terms(words_of(turn)))
+                .collect(),
+            marked: false,
+        })
+        .collect()
+}
+
+pub(super) fn related(older: &[Turn], turns: &[Turn], room: u64) -> Vec<Range<usize>> {
+    let Some((words, _)) = turns.iter().rev().find_map(request) else {
+        return Vec::new();
+    };
+    let old = exchanges(older);
+    recalled(older, &old, words, room)
+        .into_iter()
+        .map(|ix| old[ix].range.clone())
+        .collect()
 }
 
 pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64) -> Option<Vec<Turn>> {
@@ -409,6 +443,22 @@ mod tests {
         let mut turns = vec![asked("q7xk2mvp", "09:00"), answered("q7xk2mvp")];
         turns.push(asked("w8cn3rya d2mk7tqe", "10:00"));
         assert_eq!(sent(&turns), turns);
+    }
+
+    #[test]
+    fn a_long_talk_on_one_topic_brings_back_the_exchange_the_words_are_about() {
+        let mut turns = vec![asked("h5tq9bsm y3fj6ukd", "09:00"), answered("h5tq9bsm")];
+        for _ in 0..12 {
+            turns.extend([asked("q7xk2mvp", "09:00"), answered("q7xk2mvp")]);
+        }
+        for (words, back) in [("h5tq9bsm y3fj6ukd", true), ("q7xk2mvp", false)] {
+            let mut turns = turns.clone();
+            turns.push(asked(words, "09:01"));
+            let room = turns_tokens(&turns) / 3;
+            let out = fit_from(&turns, room, 0).unwrap();
+            assert_eq!(holds(&out, "h5tq9bsm"), back, "{words}");
+            assert!(turns_tokens(&out) <= room, "{words}");
+        }
     }
 
     #[test]
