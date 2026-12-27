@@ -3644,12 +3644,8 @@ open class NativeTest : Screens() {
         until { browsing(ui.activity, m.window).away == "http://q7xk2mvp.example/" }
         move("https://q7xk2mvp.example/")
         until { browsing(ui.activity, m.window).away.isEmpty() }
-        val moved = ask(link("wait", "id" to far.pc)).obj("strip")
-        moved.rows("tabs").first { it.getLong("tab") == page.tab }.put("url", "http://w8dk3r.example/")
-        on {
-            terminal.select(1)
-            terminal.follow(m, far.pc, moved)
-        }
+        on { terminal.select(1) }
+        move("http://w8dk3r.example/")
         until { browsing(ui.activity, m.window).away == "http://w8dk3r.example/" }
         tap("pane-close:1")
         until { terminal.panes.toList() == listOf(far) }

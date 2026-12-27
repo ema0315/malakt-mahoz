@@ -969,7 +969,12 @@ private struct History: View {
     private func settle(_ reader: ScrollViewProxy, _ smooth: Bool) {
         edge.whole = fits
         spot.pin(!edge.whole)
-        if edge.whole { spot.recheck() } else if !smooth || !spot.glide() { bottom(reader) }
+        guard edge.whole else {
+            if !smooth || !spot.glide() { bottom(reader) }
+            return
+        }
+        spot.halt()
+        spot.recheck()
     }
 
     private func land(_ reader: ScrollViewProxy) {

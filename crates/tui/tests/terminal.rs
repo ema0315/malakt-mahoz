@@ -1264,7 +1264,7 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
 }
 
 #[test]
-fn a_title_typed_when_the_app_locks_is_still_there_after_the_unlock_and_is_added_with_enter() {
+fn a_title_being_typed_is_hidden_when_the_app_locks() {
     let mut on = locked_desk_with_the_app_open();
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     let terminal = on.desk.open();
@@ -1276,6 +1276,22 @@ fn a_title_typed_when_the_app_locks_is_still_there_after_the_unlock_and_is_added
     wait(&terminal, "ロックで閉じる", |s| {
         s.contains("ロック中") && !task_shown(s) && !s.contains("w5t2n6")
     });
+}
+
+#[test]
+fn a_title_typed_before_a_lock_is_still_there_after_the_unlock_and_is_added_with_enter() {
+    let mut on = locked_desk_with_the_app_open();
+    on.gate.keep_open(&mut on.store, seconds()).unwrap();
+    let terminal = on.desk.open();
+    wait(&terminal, "一覧が出る", task_shown);
+    press_and_wait(&terminal, &["a", "w5t2n6"], "入力が始まる", |s| {
+        s.contains("Enter 追加") && s.contains("w5t2n6")
+    });
+    press_and_wait(&terminal, &[PREFIX, "\x0c"], "ロックで閉じる", |s| {
+        s.contains("ロック中") && !task_shown(s) && !s.contains("w5t2n6")
+    });
+    let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
+    assert_eq!(turned, Some(false));
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "解除で入力の途中が戻る", |s| {
         task_shown(s) && s.contains("w5t2n6") && s.contains("Enter 追加")

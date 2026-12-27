@@ -177,6 +177,7 @@ struct GridRange: Equatable {
     @Published var barAt: CGFloat?
     var marked: () -> Void = {}
     var bottom: () -> Void = {}
+    var settled: () -> Void = {}
     var events: [Record] = []
 
     override init(_ id: String = UUID().uuidString) {
@@ -386,6 +387,11 @@ final class PcTyping: UITextView, UITextViewDelegate {
         if !said.isEmpty { pane?.type(said) }
     }
 
+    func finish() {
+        if composing { super.unmarkText() }
+        flush()
+    }
+
     private func later() {
         moved()
         DispatchQueue.main.async { [weak self] in self?.flush() }
@@ -551,6 +557,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
             self?.place()
             self?.setNeedsDisplay()
         }
+        pane.settled = { [weak typing] in typing?.finish() }
         pane.focus.view = typing
     }
 
@@ -571,6 +578,10 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         gesture !== grab && other !== grab && !(other is UILongPressGestureRecognizer)
+    }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        gesture === grab && other is UIPanGestureRecognizer
     }
 
     func click(_ at: CGPoint) {
@@ -1074,6 +1085,9 @@ private struct FarKeys: View {
         return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: grip(rem(0.875)), tint: color) } }
             .frame(maxWidth: .infinity)
             .frame(height: TOUCH)
-            .key("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, repeats: repeats, run: run)
+            .key("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, repeats: repeats) {
+                pane.settled()
+                run()
+            }
     }
 }

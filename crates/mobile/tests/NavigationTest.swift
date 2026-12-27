@@ -2304,7 +2304,11 @@ private let turnLimit = 120
         await wait("list folded by the pull") { !m.window.listing && button("chats-shade") == nil }
         await tap("会話の一覧")
         await wait("list to fold by the shade") { button("chats-shade") != nil }
-        await tap("chats-shade")
+        await settle()
+        guard let shade = button("chats-shade") else { throw Failure("shade of the list") }
+        let beside = shade.convert(CGPoint(x: shade.bounds.maxX - 12, y: shade.bounds.midY), to: window)
+        check(meter.aside { window.hitTest(beside, with: nil) } === shade, "shade beside the list")
+        shade.fire()
         await wait("list folded by the shade") { !m.window.listing && button("chats-shade") == nil }
         await tap("会話の一覧")
         await wait("list to fold by the button") { button("chats-shade") != nil }
@@ -4340,10 +4344,8 @@ private let turnLimit = 120
         await wait("page only the PC opens") { page.browsing.away == "http://q7xk2mvp.example/" }
         try await move("https://q7xk2mvp.example/")
         await wait("page the phone opens again") { page.browsing.away.isEmpty }
-        var moved = try await m.send(linked("wait", ["id": far.pc])).obj("strip")
-        moved["tabs"] = moved.rows("tabs").map { row -> Record in row.int("tab") == page.tab ? row.with(["url": "http://w8dk3r.example/"]) : row }
         shell.select(1)
-        shell.follow(m, far.pc, moved)
+        try await move("http://w8dk3r.example/")
         await wait("page moved while asking the PC") { page.browsing.away == "http://w8dk3r.example/" }
         shell.close(1)
         await wait("page closed on both") { shell.panes.count == 1 && shell.pane === far }

@@ -8,7 +8,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
     if grep -Eq '^(OK \(|FAILURES!!!)' android-last.log; then break; fi
     if grep -q 'System has crashed' android-last.log; then
         adb logcat -d -b crash | tail -80
-        timeout 180 adb shell 'sleep 5; until am get-current-user >/dev/null 2>&1 && pm path app.malakt.mobile >/dev/null 2>&1; do sleep 1; done; am wait-for-broadcast-idle' || true
+        timeout 180 adb shell 'sleep 5; until am get-current-user >/dev/null 2>&1 && pm path app.malakt.mobile >/dev/null 2>&1 && am get-started-user-state 0 2>/dev/null | grep -q RUNNING_UNLOCKED; do sleep 1; done; am wait-for-broadcast-idle' || true
     fi
     resume=true
 done
