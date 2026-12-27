@@ -1,0 +1,78 @@
+{
+ "list_workspaces": {
+  "description": "List workspaces, which group tasks and can be nested. recent_tasks holds the titles of up to 8 tasks most recently created there, newest first.",
+  "fields": {}
+ },
+ "list_tasks": {
+  "description": "List tasks. Omit workspace_id for all; \"unfiled\" for those in no workspace.",
+  "fields": {
+   "query": "Partial match over title, description, labels, assignees, URLs, comments, attachment names and artifact titles. Space-separated words must all match",
+   "include_done": "Also include completed and cancelled. Off by default"
+  }
+ },
+ "get_task": {
+  "description": "Get one task with its comments, subtasks, attachments and change history.",
+  "fields": {}
+ },
+ "create_task": {
+  "description": "Create a task. Without workspace_id it goes in no workspace; see the first instructions for choosing one.",
+  "fields": {
+   "status": "not started / in progress / completed / cancelled",
+   "start": "Start date YYYY-MM-DD, or YYYY-MM-DD HH:MM with a time. null clears",
+   "due": "Due date YYYY-MM-DD, or YYYY-MM-DD HH:MM with a time. null clears",
+   "percent": "Progress",
+   "parent_id": "Parent task ID; makes this a subtask",
+   "assignee_ids": "Assignee IDs, added with role R. Use assignees to set roles",
+   "assignees": "Assignees with RACI roles; replaces the list (assignee_ids are appended). Unregistered names are registered. On tasks synced with another service only the people change, not roles",
+   "assignees.person": "Person ID or name, without honorifics",
+   "assignees.roles": "R responsible, A accountable (at most one per task), C consulted, I informed. Omitted: current assignees keep their roles, new ones get R",
+   "categories": "Label names",
+   "urls": "Task URLs; replaces the list. Use add_urls to only add",
+   "add_urls": "URLs to append; duplicates are skipped",
+   "remove_urls": "URLs to remove",
+   "estimate": "Estimated effort combining months, days, hours and minutes, e.g. \"1日3時間\", \"90分\", \"1.5h\", \"2週間\", \"1か月\", \"P1DT3H\". A bare number is hours. null or empty clears",
+   "time_basis": "What this task's elapsed time is measured between. null follows the workspace or global default",
+   "time_basis.start": "created / assigned / set in progress / start date / a GitHub PR on the task was opened",
+   "time_basis.end": "completed / own part completed / first PR review by someone else / PR merged. The app reads PR times with gh; a task completed without one ends at completion"
+  }
+ },
+ "update_task": {
+  "description": "Change a task. Only the fields passed change. ",
+  "fields": {}
+ },
+ "add_comment": {
+  "description": "Add a comment to a task. Only facts a later reader needs: decisions, findings, changed state, next steps. No sentences that only say you did the work (「確認しました」「レビューしました」) or what was not done (「まだ〜していません」). With no fact to write, do not call.",
+  "fields": {
+   "reply_to": "ID of the root comment of the review thread to reply to",
+   "review": "Make it a review comment, whose thread can be replied to and resolved",
+   "session_id": "For a comment recording a run_agent result, that result's session_id; the comment gets a button that reopens the conversation"
+  }
+ },
+ "list_ai_skills": {
+  "description": "List skills: instructions and procedures the user set for the AI. default true marks built-in ones (the user may edit or delete them). Without workspace_id returns global and all workspace skills; a workspace skill also applies to its subworkspaces. body is returned only when ids are passed.",
+  "fields": {
+   "ids": "Return these skills with their body",
+   "file": "A file in the folder of a skill that has one, to read it; ids is that one skill"
+  }
+ },
+ "get_screen": {
+  "description": "Get the current screen state: open place and task, list filters and sort, table columns, widths of the left menu and detail, AI bot and shell, panes, lock, reminder and auto update settings, available shells, and on_top of windows kept in front.",
+  "fields": {}
+ },
+ "react_to_message": {
+  "description": "Put one emoji reaction on the user's last message. For thanks, greetings and acknowledgements that need no words, do only this and write no text. It may also accompany a written answer. emoji is a single one such as 👍 ❤️ 😂 🎉 🙏 👀 ✅ 😊.",
+  "fields": {}
+ },
+ "read_context_pool": {
+  "description": "Read the context pool: the full original text of this chat and the skill list. In long chats the app sends earlier exchanges only as topic headings with a number n. The current request always arrives whole, so do not use this for requests that do not refer back, such as adding a task. When the user refers to something said before, search words with query or read a range with from and to, then answer. With none, reads the latest exchange. rules true reads the rest of omitted skills from character offset.",
+  "fields": {}
+ },
+ "compact_context": {
+  "description": "Shorten the chat now: exchanges before the current request become topic headings and numbers from the next send. The originals stay in the context pool (read_context_pool). Use when the user asks to compact, shrink or lighten the context or chat.",
+  "fields": {}
+ },
+ "ask_choice": {
+  "description": "Show choices as buttons under your reply: 2-4 options of up to 40 characters; the pressed text becomes the user's next message. Use only when asked to let the user choose, when a tool result asks for it, or when nothing can proceed without something only the user knows. Not while requested work remains: decide scope, targets, order, method and whether to start yourself. Buttons appear only under the text of a reply answering the user's last message; if called with other tools or without text, the app holds them for the next reply's text. Do not restate the options in the text.",
+  "fields": {}
+ }
+}

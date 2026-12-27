@@ -92,7 +92,7 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
         .into_iter()
         .partition(|t| CORE.contains(&t.name.as_ref()));
-    shorten_update(&mut sent);
+    brief(&mut sent);
     if rest.is_empty() {
         return sent;
     }
@@ -149,15 +149,43 @@ fn with_the_rest(mut sent: Vec<ToolDef>, rest: &[ToolDef]) -> Vec<ToolDef> {
     sent
 }
 
-const SAME_FIELDS: &str = "項目の意味は create_task と同じ。";
+const BRIEFS: &str = include_str!("core_tools.json");
 
-fn shorten_update(sent: &mut [ToolDef]) {
-    if !sent.iter().any(|t| t.name == "create_task") {
-        return;
+const SAME_FIELDS: &str = "Field meanings are the same as create_task.";
+
+fn brief(sent: &mut [ToolDef]) {
+    let briefs: Value = serde_json::from_str(BRIEFS).expect("core_tools.json を読めません");
+    let paired = sent.iter().any(|t| t.name == "create_task");
+    for tool in sent.iter_mut() {
+        let brief = &briefs[tool.name.as_ref()];
+        let Some(description) = brief["description"].as_str() else {
+            continue;
+        };
+        tool.description = description.to_owned().into();
+        retell(&mut tool.schema, "", &brief["fields"]);
+        if paired && tool.name == "update_task" {
+            undescribe(&mut tool.schema);
+            tool.description = format!("{description}{SAME_FIELDS}").into();
+        }
     }
-    for tool in sent.iter_mut().filter(|t| t.name == "update_task") {
-        undescribe(&mut tool.schema);
-        tool.description = format!("{}{SAME_FIELDS}", tool.description).into();
+}
+
+fn retell(schema: &mut Value, path: &str, told: &Value) {
+    if let Some(items) = schema.get_mut("items") {
+        retell(items, path, told);
+    }
+    let Some(fields) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (name, field) in fields {
+        let path = match path {
+            "" => name.clone(),
+            path => format!("{path}.{name}"),
+        };
+        if let Some(words) = told[&path].as_str() {
+            field["description"] = words.into();
+        }
+        retell(field, &path, told);
     }
 }
 
@@ -331,6 +359,37 @@ mod tests {
         assert!(fields["description"]["type"].is_string());
         assert!(fields["due"]["description"].is_null());
         assert!(found("create_task").schema["properties"]["due"]["description"].is_string());
+    }
+
+    #[test]
+    fn every_core_tool_is_told_briefly_without_losing_a_field_meaning() {
+        fn described(schema: &Value) -> usize {
+            match schema {
+                Value::Object(fields) => {
+                    let own = fields.get("description").is_some_and(Value::is_string);
+                    usize::from(own) + fields.values().map(described).sum::<usize>()
+                }
+                Value::Array(all) => all.iter().map(described).sum(),
+                _ => 0,
+            }
+        }
+        let briefs: Value = serde_json::from_str(BRIEFS).unwrap();
+        let all = crate::api::definitions(crate::api::Group::Data)
+            .into_iter()
+            .chain(crate::api::definitions(crate::api::Group::App))
+            .collect::<Vec<_>>();
+        let sent = offered(all.clone());
+        for name in CORE {
+            let full = all.iter().find(|t| t.name == name).unwrap();
+            let short = sent.iter().find(|t| t.name == name).unwrap();
+            assert!(briefs[name]["description"].is_string(), "{name}");
+            assert!(short.description.len() > 0 && short.description != full.description);
+            let told = briefs[name]["fields"].as_object().unwrap().len();
+            if name != "update_task" {
+                assert_eq!(described(&full.schema), told, "{name}");
+                assert_eq!(described(&short.schema), told, "{name}");
+            }
+        }
     }
 
     #[test]
