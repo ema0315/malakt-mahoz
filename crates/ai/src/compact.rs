@@ -9,6 +9,7 @@ pub use crate::context::{known_window, meter_text, short_count, tokens_of, Conte
 use crate::files::{FilePart, Kind};
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 
+mod table;
 mod terminal;
 mod topic;
 mod used;
@@ -508,7 +509,8 @@ pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
 }
 
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
-    let old = used::without_old_results(turns);
+    let packed = table::packed_results(turns);
+    let old = used::without_old_results(&packed);
     let mut sent = match shortened(&old, room, squeezed) {
         Some(sent) => sent,
         None => old.to_vec(),
