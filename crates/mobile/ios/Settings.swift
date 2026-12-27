@@ -108,7 +108,7 @@ extension Mobile {
 }
 
 private struct Slot: Identifiable {
-    enum Kind { case page, section, row }
+    enum Kind { case page, section, more, row }
 
     let kind: Kind
     let id: String
@@ -116,19 +116,32 @@ private struct Slot: Identifiable {
     let page: Int
     var first = false
     var last = false
+    var open = false
 }
 
-private func slots(_ pages: [Record], titled: Bool = true) -> [Slot] {
+private func arranged(_ all: Record) -> String {
+    let rows = all.rows("pages").flatMap { $0.rows("sections") }.flatMap { $0.rows("rows") }
+    return rows.first { $0.selfID == "SettingsArrange" }?.text("value") ?? "columns"
+}
+
+private func slots(_ pages: [Record], titled: Bool = true, folding: Bool = false, opened: Set<String> = []) -> [Slot] {
     var made: [Slot] = []
     for (index, page) in pages.enumerated() {
         let sections = page.rows("sections")
         if titled { made.append(Slot(kind: .page, id: "page:\(page.selfID)", row: page, page: index)) }
         for section in sections {
             if sections.count > 1 || section.text("name") != page.text("name") { made.append(Slot(kind: .section, id: "section:\(section.selfID)", row: section, page: index)) }
-            let rows = section.rows("rows")
-            for (at, row) in rows.enumerated() {
-                let id = at == 0 ? "card:\(section.selfID)" : "row:\(section.selfID):\(row.selfID)"
-                made.append(Slot(kind: .row, id: id, row: row, page: index, first: at == 0, last: at == rows.count - 1))
+            let all = section.rows("rows")
+            let more = folding ? all.filter { $0.flag("folds") } : []
+            let usual = folding ? all.filter { !$0.flag("folds") } : all
+            let open = opened.contains(section.selfID)
+            var card: [(Slot.Kind, String, Record)] = usual.map { (.row, "row:\(section.selfID):\($0.selfID)", $0) }
+            if !more.isEmpty {
+                card.append((.more, "more:\(section.selfID)", section.with(["names": more.map { $0.text("name") }.joined(separator: tr("・"))])))
+                if open { card += more.map { (.row, "row:\(section.selfID):\($0.selfID)", $0) } }
+            }
+            for (at, (kind, id, row)) in card.enumerated() {
+                made.append(Slot(kind: kind, id: at == 0 ? "card:\(section.selfID)" : id, row: row, page: index, first: at == 0, last: at == card.count - 1, open: open))
             }
         }
     }
@@ -201,8 +214,9 @@ private struct SettingsBody: View {
         let seat = Seat(m: m, fit: m.fitting)
         let pages = m.pagesOf(shown, seat, caught)
         let rail = all.rows("pages").map { ["id": $0.selfID, "name": $0.text("name"), "icon": $0.text("icon")] as Record }
-        let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find] as Record)
-        SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, about: about, close: close, find: $find, targeted: !aimed.isEmpty, aimed: aimed).equatable()
+        let arrange = arranged(all)
+        let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find, "arrange": arrange] as Record)
+        SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, arrange: arrange, about: about, close: close, find: $find, targeted: !aimed.isEmpty, aimed: aimed).equatable()
             .animation(quint(0.2), value: m.stance(seat))
     }
 }
@@ -213,11 +227,13 @@ private struct SettingsList: View {
     let seat: Seat
     let rail: [Record]
     let pages: [Record]
+    let arrange: String
     let about: String
     let close: () -> Void
     @Binding var find: String
     let targeted: Bool
     @State var aimed: String
+    @State private var opened: Set<String> = []
     @State private var here = Here()
     @State private var spots = Spots()
     @Environment(\.look) private var look
@@ -227,7 +243,7 @@ private struct SettingsList: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("settings")
         #endif
-        let slots = slots(pages)
+        let slots = slots(pages, folding: arrange == "fold" && find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, opened: opened)
         GeometryReader { room in
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
@@ -252,7 +268,7 @@ private struct SettingsList: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(.horizontal, s(1)) }
                 ForEach(slots) { slot in
-                    SlotView(m: m, seat: seat, slot: slot, about: about, close: close)
+                    SlotView(m: m, seat: seat, slot: slot, compact: arrange == "columns", about: about, close: close) { opened.formSymmetricDifference([$0]) }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
                         .id(slot.id)
@@ -413,8 +429,10 @@ private struct SlotView: View {
     let m: Mobile
     let seat: Seat
     let slot: Slot
+    let compact: Bool
     let about: String
     let close: () -> Void
+    let unfold: (String) -> Void
     @Environment(\.look) private var look
 
     var body: some View {
@@ -431,9 +449,21 @@ private struct SlotView: View {
             }
             .padding(.horizontal, s(1)).padding(.bottom, s(3))
         case .row:
-            SettingRow(m: m, seat: seat, row: slot.row, first: slot.first, about: about, close: close)
+            SettingRow(m: m, seat: seat, row: slot.row, first: slot.first, compact: compact, about: about, close: close)
                 .padding(.horizontal, s(1))
                 .padding(.bottom, slot.last ? s(8) : 0)
+        case .more:
+            HStack(spacing: s(2)) {
+                Icon(slot.open ? "chevron-down" : "chevron-right", size: rem(0.875))
+                Txt(tr("詳細"))
+                Quiet(slot.row.text("names"), lines: 1)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: TOUCH)
+            .press("more:\(slot.row.selfID)", label: tr("詳細"), corner: Round.md) { unfold(slot.row.selfID) }
+            .overlay(alignment: .top) { if !slot.first { Rule(color: C.border.opacity(0.6)) } }
+            .padding(.horizontal, s(1))
+            .padding(.bottom, slot.last ? s(8) : 0)
         }
     }
 }
@@ -444,14 +474,16 @@ struct SettingsPanel: View {
     let seat: Seat
     var about = ""
     @StateObject private var unsent = Unsent()
+    @State private var opened: Set<String> = []
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { shown in
             Reading(m, screen("caught")) { caught in
                 Scroll(fill: true) {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(slots(m.pagesOf(shown, seat, !caught.rows("rows").isEmpty).filter { $0.selfID == page }, titled: false)) { slot in
-                            SlotView(m: m, seat: seat, slot: slot, about: about, close: {})
+                        let arrange = arranged(shown)
+                        ForEach(slots(m.pagesOf(shown, seat, !caught.rows("rows").isEmpty).filter { $0.selfID == page }, titled: false, folding: arrange == "fold", opened: opened)) { slot in
+                            SlotView(m: m, seat: seat, slot: slot, compact: arrange == "columns", about: about, close: {}) { opened.formSymmetricDifference([$0]) }
                         }
                     }
                     .padding(EdgeInsets(top: s(3), leading: s(3), bottom: 0, trailing: s(3)))
@@ -471,8 +503,10 @@ private struct SettingRow: View {
     let seat: Seat
     let row: Record
     let first: Bool
+    let compact: Bool
     let about: String
     let close: () -> Void
+    @State private var noted = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -500,7 +534,7 @@ private struct SettingRow: View {
                 }
             } else { Split(wraps: kind == "chips" && !folded.contains(id) || kind == "effort", start: kind == "effort") { label } control: { control } }
         }
-        .padding(.vertical, unnamed.contains(kind) || kind == "http" ? s(3) : s(4))
+        .padding(.vertical, compact ? s(2) : unnamed.contains(kind) || kind == "http" ? s(3) : s(4))
         .wide()
         .padding(.top, first ? 0 : 1)
         .overlay(alignment: .top) { if !first { Rule(color: C.border.opacity(0.6)) } }
@@ -512,8 +546,16 @@ private struct SettingRow: View {
     private var label: some View {
         let note = row.text("note")
         return VStack(alignment: .leading, spacing: s(0.5)) {
-            Txt(row.text("name"))
-            if !note.isEmpty { Quiet(note) }
+            if compact && !note.isEmpty {
+                HStack(spacing: s(1)) {
+                    Txt(row.text("name"))
+                    Btn(icon: "info", fill: .ghost, size: .xs, tip: tr("説明"), tag: "note:\(row.selfID)") { noted.toggle() }
+                }
+                if noted { Quiet(note) }
+            } else {
+                Txt(row.text("name"))
+                if !note.isEmpty { Quiet(note) }
+            }
         }
     }
 

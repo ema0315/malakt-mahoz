@@ -5418,6 +5418,33 @@ every_place!(
     jumps_to_a_section_from_a_search_here
 );
 
+fn keeps_the_stacked_settings_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_core::prefs::Arrange;
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(Arrange::Stacked, cx);
+            v.show_appearance_section(CustomizeSection::ALL[0], window, cx)
+        })
+    });
+    settle_settings(cx, window);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        settle_settings(cx, window);
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_keeps_the_stacked_settings_inside_the_round_corners,
+    keeps_the_stacked_settings_inside_the_round_corners_here
+);
+
 fn keeps_the_settings_inside_the_round_corners_here(
     cx: &mut TestAppContext,
     spot: Spot,
@@ -14183,10 +14210,29 @@ fn calls_a_skill_from_the_input_here(cx: &mut TestAppContext, spot: Spot) {
         type_text(window, "/q7", cx);
     });
     assert!(found_here(cx, &here, "ai-calls"), "{spot:?}");
+    {
+        use malakt_mahoz::theme::{self, Choice};
+        let mut on = here.cx(cx);
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(&mut on, here.window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(
+                &mut on,
+                here.window,
+                &format!("{spot:?} {choice:?}"),
+            );
+        }
+    }
 
     here.cx(cx).simulate_keystrokes(here.window, "escape");
     assert!(!found_here(cx, &here, "ai-calls"), "{spot:?}");
     assert_eq!(typed_here(cx, &here), "/q7", "{spot:?}");
+
+    here.cx(cx).simulate_keystrokes(here.window, "backspace");
+    type_here(cx, &here, "7");
+    assert!(found_here(cx, &here, "ai-calls"), "{spot:?}");
+    here.cx(cx).simulate_keystrokes(here.window, "escape");
 
     type_here(cx, &here, "x");
     here.cx(cx).simulate_keystrokes(here.window, "enter");
@@ -14196,4 +14242,53 @@ fn calls_a_skill_from_the_input_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_calls_a_skill_from_the_input,
     calls_a_skill_from_the_input_here
+);
+
+fn calls_a_skill_at_the_caret_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .create_ai_skill(None, "q7xk2mvp", "吾輩は猫である。")
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        here.chat
+            .update(cx, |pane, cx| pane.focus_input(window, cx));
+        type_text(window, "吾輩", cx);
+    });
+    here.cx(cx).simulate_keystrokes(here.window, "home");
+    type_here(cx, &here, "/q7");
+    assert!(found_here(cx, &here, "ai-calls"), "{spot:?}");
+    here.cx(cx).simulate_keystrokes(here.window, "enter");
+    assert_eq!(typed_here(cx, &here), "/q7xk2mvp 吾輩", "{spot:?}");
+}
+every_place!(
+    every_place_calls_a_skill_at_the_caret,
+    calls_a_skill_at_the_caret_here
+);
+
+fn asks_for_a_language_in_the_shown_chat_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let (window, view) = match spot {
+        Spot::Right | Spot::MainPane => (here.window, frame_of(cx, here.window)),
+        Spot::Window | Spot::WindowPane | Spot::Child => open(cx),
+    };
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.ask_for_a_language(window, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        typed_here(cx, &here),
+        "次の表示言語を追加して: ",
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_asks_for_a_language_in_the_shown_chat,
+    asks_for_a_language_in_the_shown_chat_here
 );

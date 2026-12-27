@@ -3390,6 +3390,16 @@ fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppCont
         x
     };
     let columns = tile(cx);
+    let (there, other) = open(cx, wide());
+    click(cx, there, "open-settings");
+    let tile_there = |cx: &mut TestAppContext| {
+        let mut x = px(0.);
+        ui(cx, there, |window, _| {
+            x = window.find(("preset", 0usize)).bounds().origin.x
+        });
+        x
+    };
+    let columns_there = tile_there(cx);
     let search = |cx: &mut TestAppContext, text: &'static str| {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
@@ -3408,13 +3418,21 @@ fn settings_arrangement_moves_the_section_names_and_is_kept(cx: &mut TestAppCont
     );
     search(cx, "");
     assert!(tile(cx) < columns);
-    let (_, other) = open(cx, wide());
     cx.update(|cx| assert_eq!(other.read(cx).settings_arrange, Arrange::Stacked));
+    assert!(tile_there(cx) < columns_there);
+    cx.simulate_keystrokes(there, "escape");
+    click(cx, there, "open-settings");
+    assert!(tile_there(cx) < columns_there);
+    assert_eq!(
+        store(cx, |s| s.setting("settings.arrange").unwrap()).as_deref(),
+        Some("stacked")
+    );
     search(cx, "設定の並べ方");
     click(cx, window, ("settings-arrange", 0usize));
     assert_eq!(store(cx, |s| s.setting("settings.arrange").unwrap()), None);
     search(cx, "");
     assert_eq!(tile(cx), columns);
+    assert_eq!(tile_there(cx), columns_there);
 }
 
 #[gpui_kit::test]
@@ -10532,6 +10550,57 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("Markdown でコピー").is_none());
     });
+}
+
+struct LanguageFolder(std::path::PathBuf);
+
+impl Drop for LanguageFolder {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+#[gpui_kit::test]
+fn a_bot_makes_a_language_plugin_that_the_user_approves(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugins;
+    start(cx);
+    let folder = LanguageFolder(malakt_plugins::default_dir().unwrap().join("language-qx"));
+    std::fs::remove_dir_all(&folder.0).ok();
+    let (window, view) = open(cx, wide());
+    let mut made = String::new();
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            let args = serde_json::json!({"code": "qx", "name": "q7xk2mvp"});
+            made = v
+                .run_ai_tool("new_language_plugin", &args, window, cx)
+                .unwrap();
+        })
+    });
+    let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+    assert_eq!(made["plugin_id"], "language-qx");
+    let file = folder.0.join("words.tsv");
+    assert_eq!(made["file"], serde_json::json!(file));
+    assert!(file.is_file());
+    assert!(folder.0.join("plugin.toml").is_file());
+    let state = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            plugins::get(cx)
+                .plugin("language-qx")
+                .map(|p| plugins::get(cx).state(p))
+        })
+    };
+    assert_eq!(state(cx), Some(plugins::State::Off));
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            let args = serde_json::json!({"plugin_id": "language-qx", "enabled": true});
+            v.run_ai_tool("set_plugin_enabled", &args, window, cx)
+                .unwrap();
+        })
+    });
+    click(cx, window, "plugin-approve");
+    cx.run_until_parked();
+    assert_eq!(state(cx), Some(plugins::State::On));
 }
 
 fn task_with_two_plugins(

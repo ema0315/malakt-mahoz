@@ -36,14 +36,21 @@ struct Mentions: View {
     }
 }
 
+@MainActor final class Caret: ObservableObject {
+    @Published var field = Draft()
+
+    func draft(_ kept: String) -> Draft { kept == field.text ? field : Draft(kept) }
+}
+
 struct Calls: View {
     @ObservedObject var drafts: Drafts
+    @ObservedObject var caret: Caret
     let key: String
     let skills: [Record]
     @Environment(\.look) private var look
 
     private var found: [Record] {
-        let before = drafts[key]
+        let before = caret.draft(drafts[key]).before
         guard !skills.isEmpty, before.contains(where: { "/／".contains($0) }) else { return [] }
         return (try? Rust.call("", json(["suggest": "calls", "before": before, "names": skills.map { $0.text("name") }])))?.rows("found") ?? []
     }
@@ -69,7 +76,12 @@ struct Calls: View {
         }
         .padding(.horizontal, s(2))
         .frame(minHeight: TOUCH)
-        .press("call:\(name)", active: C.pressed, corner: Round.md) { drafts[key] = hit.text("before") }
+        .press("call:\(name)", active: C.pressed, corner: Round.md) {
+            let head = hit.text("before")
+            let next = Draft(head + caret.draft(drafts[key]).after, NSRange(location: (head as NSString).length, length: 0))
+            caret.field = next
+            drafts[key] = next.text
+        }
     }
 }
 

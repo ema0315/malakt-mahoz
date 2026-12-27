@@ -1,6 +1,9 @@
 use anyhow::Result;
 use malakt_core::{
-    alert, appearance::STOCK_FONT, palette, prefs::watch_label, prefs::WATCH_MINUTES,
+    alert,
+    appearance::STOCK_FONT,
+    palette,
+    prefs::{watch_label, Arrange, WATCH_MINUTES},
 };
 use malakt_words::{say, tell, Lang};
 use serde_json::{json, Value};
@@ -142,7 +145,8 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     };
     let mut line = json!({
         "id":id,"name":pick("phone", "name"),"note":pick("phoneNote", "note"),
-        "look":spec["look"],"nested":spec["nested"] == true,"words":spec["words"]
+        "look":spec["look"],"nested":spec["nested"] == true,"words":spec["words"],
+        "folds":spec["folds"] == true
     });
     let key = native::settings_key(id);
     let Some(field) = fields.iter().find(|f| f["id"] == key) else {
@@ -163,6 +167,16 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     line["value"] = json!(value);
     let pair = |id: &str, name: &str| json!({"id":id,"name":name});
     match id {
+        "SettingsArrange" => {
+            if value == Arrange::Rows.code() {
+                line["value"] = json!(Arrange::Stacked.code());
+            }
+            line["choices"] = json!([
+                pair(Arrange::Columns.code(), say!("詰める")),
+                pair(Arrange::Stacked.code(), say!("説明を表示")),
+                pair(Arrange::Fold.code(), say!("詳細を畳む"))
+            ]);
+        }
         "AppNameShown" => {
             line["choices"] = json!([
                 pair("true", say!("表示"; "show")),
@@ -366,6 +380,20 @@ fn except(ctx: &Ctx<'_>, id: &str, line: &mut Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phone_offers_the_three_arrangements_of_the_settings() {
+        let s = malakt_core::Store::open_in_memory().unwrap();
+        let ctx = Ctx::new(&s).unwrap();
+        let whole = settings(&ctx, "設定の並べ方").unwrap();
+        let row = &whole["pages"][0]["sections"][0]["rows"][0];
+        assert_eq!(row["value"], "columns");
+        let names: Vec<&str> = rows(&row["choices"])
+            .iter()
+            .map(|c| text(&c["name"]))
+            .collect();
+        assert_eq!(names, ["詰める", "説明を表示", "詳細を畳む"]);
+    }
 
     #[test]
     fn the_settings_are_listed_in_english_and_found_by_english_words() {

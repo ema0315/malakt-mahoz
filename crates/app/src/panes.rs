@@ -659,7 +659,7 @@ impl MainView {
         }
     }
 
-    fn pane_talk(&self, id: PaneId, cx: &App) -> Option<Entity<AiPane>> {
+    pub(crate) fn pane_talk(&self, id: PaneId, cx: &App) -> Option<Entity<AiPane>> {
         let pane = match self.children.get(&id) {
             Some(child) => child.read(cx).bot_pane.clone(),
             None if self.own_is_chat(id) => None,
@@ -1388,11 +1388,7 @@ impl MainView {
             }
             return;
         }
-        let pane = match self.children.get(&id) {
-            Some(child) => child.read(cx).bot_pane.clone(),
-            None => self.bot_pane.clone(),
-        };
-        if let Some(pane) = pane.filter(|p| !p.read(cx).is_term()) {
+        if let Some(pane) = self.pane_talk(id, cx) {
             pane.update(cx, |p, cx| p.focus_input(window, cx));
         }
     }

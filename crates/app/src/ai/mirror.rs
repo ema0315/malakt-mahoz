@@ -40,6 +40,9 @@ pub enum Cmd {
     AttachPaths {
         paths: Vec<PathBuf>,
     },
+    AskToType {
+        text: Option<String>,
+    },
     AttachTask {
         id: String,
         title: SharedString,
@@ -429,6 +432,7 @@ macro_rules! plain_fields {
             turn_shell,
             agent_program,
             auto_run,
+            to_type,
             chat_window,
             shell_place,
             shell_of,
@@ -923,6 +927,7 @@ impl ipc::Shared for Session {
             Cmd::AttachBytes { name, bytes } => self.attach_bytes(&name, bytes, cx),
             Cmd::AttachComment { id, name } => self.attach_comment(&id, name, cx),
             Cmd::AttachPaths { paths } => self.attach_paths(paths, cx),
+            Cmd::AskToType { text } => self.ask_to_type(text, cx),
             Cmd::AttachTask { id, title } => self.attach_task(&id, title, cx),
             Cmd::AttachWorkspace { id, name } => self.attach_workspace(&id, name, cx),
             Cmd::CancelChatgpt => self.cancel_chatgpt(cx),
