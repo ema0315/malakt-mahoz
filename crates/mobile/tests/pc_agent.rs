@@ -1,6 +1,6 @@
 mod common;
 
-use common::far::{alone, until, Far};
+use common::far::{alone, ran_in_its_own_process, until, Far};
 use malakt_core::Store;
 use malakt_link::Keys;
 use malakt_mobile::{ask, busy, conversation, request, Client};
@@ -87,6 +87,9 @@ fn watch(chat: &str, after: u64) -> Value {
 
 #[test]
 fn the_models_and_the_answer_come_from_the_agent_of_the_chosen_pc() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     let chosen = json!({"pc": room.far.id, "shell": "w8dk3r", "name": "n4rj9w"});
     room.s
@@ -125,6 +128,9 @@ fn the_models_and_the_answer_come_from_the_agent_of_the_chosen_pc() {
 
 #[test]
 fn a_setting_of_a_model_is_kept_and_told_to_the_agent_with_the_message() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     room.v.insert("model".into(), "y9fz3wqd".into());
     room.native(json!({"action": "model_param", "provider": "claude-code",
@@ -140,6 +146,9 @@ fn a_setting_of_a_model_is_kept_and_told_to_the_agent_with_the_message() {
 
 #[test]
 fn the_text_is_shown_while_the_agent_answers_and_stopping_ends_it() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let room = room();
     room.far.front.hold.store(true, Ordering::SeqCst);
     let chat = conversation(&room.s, &room.bot, None).unwrap();
@@ -171,6 +180,9 @@ fn the_text_is_shown_while_the_agent_answers_and_stopping_ends_it() {
 
 #[test]
 fn an_agent_that_ends_midway_leaves_the_message_its_text_and_the_reason_in_the_chat() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     *room.far.front.fails.lock().unwrap() = Some("b4hq9n\nk7vd2x".into());
     let chat = conversation(&room.s, &room.bot, None).unwrap();
@@ -190,6 +202,9 @@ fn an_agent_that_ends_midway_leaves_the_message_its_text_and_the_reason_in_the_c
 
 #[test]
 fn asking_for_the_models_again_reads_them_anew_on_the_pc() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     room.v.insert("fresh".into(), "true".into());
     room.models();
@@ -198,6 +213,9 @@ fn asking_for_the_models_again_reads_them_anew_on_the_pc() {
 
 #[test]
 fn a_pc_removed_while_its_agent_answers_stops_the_agent_and_is_left() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let room = room();
     room.far.front.hold.store(true, Ordering::SeqCst);
     let chat = conversation(&room.s, &room.bot, None).unwrap();
@@ -226,6 +244,9 @@ fn a_pc_removed_while_its_agent_answers_stops_the_agent_and_is_left() {
 
 #[test]
 fn a_new_task_is_arranged_by_the_agent_of_the_pc() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     room.s.set_setting("ai.arrange", Some("1")).unwrap();
     let task = room.s.add_task_in(None, "吾輩は猫である。").unwrap().id;
@@ -237,6 +258,9 @@ fn a_new_task_is_arranged_by_the_agent_of_the_pc() {
 
 #[test]
 fn a_workspace_icon_is_chosen_by_the_agent_of_the_pc_with_the_coordinator_model() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     *room.far.front.says.lock().unwrap() = Some("book".into());
     for (key, value) in [
@@ -255,6 +279,9 @@ fn a_workspace_icon_is_chosen_by_the_agent_of_the_pc_with_the_coordinator_model(
 
 #[test]
 fn a_job_of_the_main_bot_uses_the_connection_of_that_bot() {
+    if ran_in_its_own_process() {
+        return;
+    }
     use malakt_core::{repeat::Rule, TaskDraft};
     let mut room = room();
     let start = "2026-11-27 12:00";
@@ -279,16 +306,11 @@ fn a_job_of_the_main_bot_uses_the_connection_of_that_bot() {
 
 #[test]
 fn large_files_reach_a_pc_that_does_not_tell_what_it_holds() {
-    let mut room = room();
-    let mut files = Vec::new();
-    for name in ["m5hq2z.txt", "w8dk3r.txt"] {
-        let path = room.dir.path().join(name);
-        let line = format!("{name}\n");
-        std::fs::write(&path, line.repeat(1024 * 1024)).unwrap();
-        files.push(room.native(json!({"action": "chat_attach", "path": path})));
+    if ran_in_its_own_process() {
+        return;
     }
-    let mut chat = conversation(&room.s, &room.bot, None).unwrap();
-    chat["files"] = json!(files);
+    let mut room = room();
+    let mut chat = with_a_small_and_a_large_file(&room);
     room.far.front.silent.store(true, Ordering::SeqCst);
     let web = ureq::Agent::new_with_defaults();
     ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
@@ -304,16 +326,11 @@ fn large_files_reach_a_pc_that_does_not_tell_what_it_holds() {
 
 #[test]
 fn large_files_go_to_the_pc_in_pieces_before_the_message() {
-    let mut room = room();
-    let mut files = Vec::new();
-    for name in ["m5hq2z.txt", "w8dk3r.txt"] {
-        let path = room.dir.path().join(name);
-        let line = format!("{name}\n");
-        std::fs::write(&path, line.repeat(1024 * 1024)).unwrap();
-        files.push(room.native(json!({"action": "chat_attach", "path": path})));
+    if ran_in_its_own_process() {
+        return;
     }
-    let mut chat = conversation(&room.s, &room.bot, None).unwrap();
-    chat["files"] = json!(files);
+    let mut room = room();
+    let mut chat = with_a_small_and_a_large_file(&room);
     room.far.front.forgets.store(true, Ordering::SeqCst);
     let web = ureq::Agent::new_with_defaults();
     ask(&mut room.s, chat, room.v.clone(), &web).unwrap();
@@ -332,6 +349,19 @@ fn large_files_go_to_the_pc_in_pieces_before_the_message() {
     assert_eq!(ran.last().unwrap()["last"], true);
 }
 
+fn with_a_small_and_a_large_file(room: &Room) -> Value {
+    let mut files = Vec::new();
+    for (name, lines) in [("m5hq2z.txt", 1), ("w8dk3r.txt", 1_200_000)] {
+        let path = room.dir.path().join(name);
+        let line = format!("{name}\n");
+        std::fs::write(&path, line.repeat(lines)).unwrap();
+        files.push(room.native(json!({"action": "chat_attach", "path": path})));
+    }
+    let mut chat = conversation(&room.s, &room.bot, None).unwrap();
+    chat["files"] = json!(files);
+    chat
+}
+
 fn told(chat: &Value) -> Vec<&str> {
     let rows = chat["history"].as_array().unwrap().iter();
     rows.map(|row| row["t"].as_str().unwrap()).collect()
@@ -339,6 +369,9 @@ fn told(chat: &Value) -> Vec<&str> {
 
 #[test]
 fn a_plan_run_on_the_pc_shows_the_same_meter_as_the_pc() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     room.v.insert("provider".into(), "acp-agy".into());
     let usage = |room: &Room, how: &str| {
@@ -382,6 +415,9 @@ fn state(room: &Room) -> Value {
 
 #[test]
 fn a_terminal_that_could_not_be_ended_is_shown_again_after_the_pc_returns() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     opens(&room, &room.v["pcSecret"]);
     until("つながる", || state(&room) == "open");
@@ -402,6 +438,9 @@ fn a_terminal_that_could_not_be_ended_is_shown_again_after_the_pc_returns() {
 
 #[test]
 fn a_pc_that_refused_is_not_asked_again_at_once() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let room = room();
     room.far.front.removed.store(true, Ordering::SeqCst);
     let knocks = || room.far.front.knocks.load(Ordering::SeqCst);
@@ -423,6 +462,9 @@ fn gh_values(room: &Room) -> Value {
 
 #[test]
 fn a_gh_command_runs_on_the_pc_without_the_sign_in_of_the_phone() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let mut room = room();
     let id = room.far.id.clone();
     room.s.set_setting("mobile.gh", Some(&id)).unwrap();
@@ -448,6 +490,9 @@ fn a_gh_command_runs_on_the_pc_without_the_sign_in_of_the_phone() {
 
 #[test]
 fn the_settings_read_the_gh_account_of_the_pc() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let room = room();
     let told =
         room.native(json!({"action": "gh", "command": "account", "values": gh_values(&room)}));
@@ -456,6 +501,9 @@ fn the_settings_read_the_gh_account_of_the_pc() {
 
 #[test]
 fn a_gh_command_on_the_pc_is_stopped_from_the_phone() {
+    if ran_in_its_own_process() {
+        return;
+    }
     let room = room();
     room.far.front.hold.store(true, Ordering::SeqCst);
     let values = gh_values(&room);

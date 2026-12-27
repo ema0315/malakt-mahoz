@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const DEVICE: &str = "h3n07f";
+const OWN_PROCESS: &str = "MALAKT_MOBILE_OWN_PROCESS";
 
 #[derive(Default)]
 pub(crate) struct Front {
@@ -129,6 +130,24 @@ impl Desk for Front {
     fn changed(&self) {}
 }
 
+pub(crate) fn ran_in_its_own_process() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("main");
+    if name == "main" || std::env::var_os(OWN_PROCESS).is_some() {
+        return false;
+    }
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads=1"])
+        .env(OWN_PROCESS, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let warned = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}{warned}");
+    assert!(said.contains("1 passed"), "{said}");
+    true
+}
+
 pub(crate) fn alone() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -155,7 +174,7 @@ impl Far {
             id: key_text(&keys.public),
             name: name.to_owned(),
             keys,
-            port: free_port(port_for(name), here).unwrap(),
+            port: free_port(port_for(&format!("{name}{}", std::process::id())), here).unwrap(),
             host: None,
         };
         far.opens();
