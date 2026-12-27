@@ -679,7 +679,7 @@ mod tests {
             assert!(!t["description"].as_str().unwrap().contains("元に戻せない"));
             if t["name"] == "add_comment" {
                 assert!(t["description"].as_str().unwrap().contains("事実だけ"));
-                assert!(instructions().contains("していないこと"));
+                assert!(instructions().contains(tools::COMMENT_RULE));
                 assert!(instructions().contains("list_ai_skills"));
             }
         }

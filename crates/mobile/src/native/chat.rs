@@ -1251,28 +1251,37 @@ mod tests {
         values.insert("model".into(), "d79hpa".into());
         values.insert("message".into(), "s8y6tx".into());
         let mut calls = 0;
-        let next = respond(&mut s, original, values, |_, body| {
-            calls += 1;
-            if calls == 1 {
-                assert!(body["tools"]
-                    .to_string()
-                    .contains("task-markdown__checklist"));
-                Ok(
-                    json!({"tool":"task-markdown__checklist","args":{"task_id":task.id}})
-                        .to_string(),
-                )
-            } else {
-                assert!(
-                    body["messages"].as_array().unwrap().last().unwrap()["content"]
-                        .as_str()
-                        .unwrap()
-                        .contains("吾輩は猫である。")
-                );
-                Ok("u3tq94".into())
-            }
-        })
-        .unwrap();
-        assert_eq!(calls, 2);
+        let next =
+            respond(&mut s, original, values, |_, body| {
+                calls += 1;
+                let tools = body["tools"].to_string();
+                match calls {
+                    1 => {
+                        assert!(!tools.contains("task-markdown__checklist"), "{tools}");
+                        Ok(json!({"tool":"delegate","args":{"tools":["task-markdown__checklist"]}})
+                        .to_string())
+                    }
+                    2 => {
+                        assert!(tools.contains("task-markdown__checklist"), "{tools}");
+                        Ok(
+                            json!({"tool":"task-markdown__checklist","args":{"task_id":task.id}})
+                                .to_string(),
+                        )
+                    }
+                    3 => {
+                        assert!(
+                            body["messages"].as_array().unwrap().last().unwrap()["content"]
+                                .as_str()
+                                .unwrap()
+                                .contains("吾輩は猫である。")
+                        );
+                        Ok("h7m2vk".into())
+                    }
+                    _ => Ok("u3tq94".into()),
+                }
+            })
+            .unwrap();
+        assert_eq!(calls, 4);
         assert!(next["history"][1]["t"]
             .as_str()
             .unwrap()
@@ -1315,7 +1324,7 @@ mod tests {
         let sent = respond(&mut s, sent, values, |_, body| {
             let rows = body["messages"].as_array().unwrap();
             let rows: Vec<&str> = rows.iter().filter_map(|m| m["content"].as_str()).collect();
-            assert!(rows[0].starts_with("あなたはタスク管理アプリ"));
+            assert!(rows[0].starts_with("You are the assistant of the task manager app"));
             assert!(rows[0].ends_with(&tools::bot_prompt(&actor)));
             for own in ["react_to_message", "ask_choice", "run_agent"] {
                 assert!(!rows[0].contains(own), "{own}");
