@@ -284,7 +284,7 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
-        let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.thing("会話の一覧").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }]
+        let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.thing("会話の一覧").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }, { self.thing("chats-shade").coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap() }]
         for fold in folds {
             touch("会話の一覧")
             wait("list of chats") { thing("chats-shade").exists }
@@ -439,7 +439,7 @@ final class FingerTest: XCTestCase {
         app.launch()
         let screen = thing("pc-screen")
         let words = { screen.value as? String ?? "" }
-        let sent = { (key: String) in words().components(separatedBy: "[\(key)]").count - 1 }
+        let sent = { (key: String) in words().replacingOccurrences(of: "\n", with: "").components(separatedBy: "[\(key)]").count - 1 }
         guard wait("terminal of the PC", 120, { screen.exists && words().hasSuffix("$") }) else { return }
         let at = { (x: CGFloat, y: CGFloat) in screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
         at(100, 200).tap()
@@ -457,7 +457,7 @@ final class FingerTest: XCTestCase {
         thing("key:tab").tap()
         wait("Tab by a tap") { sent("tab") == 1 }
         thing("key:left").press(forDuration: 1.5)
-        wait("arrow repeated while held") { sent("left") > 3 }
+        if !wait("arrow repeated while held", { sent("left") > 3 }) { XCTFail("screen after holding the arrow: \(words())") }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         let held = sent("left")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
