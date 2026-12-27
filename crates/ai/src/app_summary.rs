@@ -24,14 +24,14 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         },
         "open_terminal" => say!("ターミナルを開く").into(),
         "browser" => match arg("action") {
-            "open" => say!("ブラウザで開く: {url}", url = arg("url")),
-            "navigate" => say!("ブラウザで移動: {url}", url = arg("url")),
-            "open_external" => say!("OS のブラウザで開く").into(),
-            "zoom_in" | "zoom_out" | "zoom_reset" => say!("ブラウザの拡大率を変更").into(),
-            _ => say!("ブラウザを操作").into(),
+            "open" => say!("PC のブラウザで開く: {url}", url = arg("url")),
+            "navigate" => say!("PC のブラウザで移動: {url}", url = arg("url")),
+            "open_external" => say!("PC の OS のブラウザで開く").into(),
+            "zoom_in" | "zoom_out" | "zoom_reset" => say!("PC のブラウザの拡大率を変更").into(),
+            _ => say!("PC のブラウザを操作").into(),
         },
-        "read_browser" => say!("ブラウザのページを読む").into(),
-        "call_page_tool" => say!("ページのツールを呼ぶ: {name}", name = arg("name")),
+        "read_browser" => say!("PC のブラウザのページを読む").into(),
+        "call_page_tool" => say!("PC のブラウザのツールを呼ぶ: {name}", name = arg("name")),
         "lock" => say!("ロックを操作").into(),
         "set_app_options" => say!("アプリの設定を変更").into(),
         "update_now" => say!("アップデートして再起動").into(),
@@ -89,7 +89,11 @@ mod tests {
         let open = serde_json::json!({"action": "open", "url": "https://q7xk2mvp.example"});
         assert_eq!(
             told("browser", open).as_deref(),
-            Some("ブラウザで開く: https://q7xk2mvp.example")
+            Some("PC のブラウザで開く: https://q7xk2mvp.example")
+        );
+        assert_eq!(
+            told("read_browser", serde_json::json!({})).as_deref(),
+            Some("PC のブラウザのページを読む")
         );
         assert_eq!(
             told("undo", serde_json::json!({})).as_deref(),

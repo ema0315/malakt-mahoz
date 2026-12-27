@@ -5804,17 +5804,22 @@ pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
         .get("url")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    Some(say!("ブラウザのタブ {id} で開く: {url}", id, url))
+    Some(say!("PC のブラウザのタブ {id} で開く: {url}", id, url))
 }
 
 pub fn summary_page(summary: &str) -> Option<u64> {
-    ["ブラウザのタブ ", "Open in browser tab "]
-        .iter()
-        .find_map(|before| summary.strip_prefix(before))?
-        .split([' ', ':'])
-        .next()?
-        .parse()
-        .ok()
+    [
+        "PC のブラウザのタブ ",
+        "ブラウザのタブ ",
+        "Open in PC browser tab ",
+        "Open in browser tab ",
+    ]
+    .iter()
+    .find_map(|before| summary.strip_prefix(before))?
+    .split([' ', ':'])
+    .next()?
+    .parse()
+    .ok()
 }
 
 pub fn pick(id: u64, cx: &mut App) {

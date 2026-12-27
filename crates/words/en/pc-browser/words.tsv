@@ -125,7 +125,7 @@ p12 を追加	Add p12
 フォルダで表示	Show in folder
 フォルダを選べませんでした: {e}	Couldn't choose a folder: {e}
 ブラウザが答えを返しませんでした	The browser didn't respond
-ブラウザのタブ {id} で開く: {url}	Open in browser tab {id}: {url}
+PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {url}
 ブラウザのタブのアイコンを保存できませんでした: {e}	Couldn't save browser tab icons: {e}
 ブラウザのタブのアイコンを読めませんでした: {e}	Couldn't load browser tab icons: {e}
 ブラウザのタブのタスクが、タブの数と合わないので読めませんでした	Couldn't load browser tab tasks because they don't match the number of tabs
