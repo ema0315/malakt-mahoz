@@ -78,6 +78,16 @@ irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
 | MCP 서버 | 외부 에이전트에서 작업 읽기·쓰기. 액세스 키별 권한, 키 없이 쓰는 조건, HTTP 포트 |
 | 플러그인 | WASM 플러그인으로 우클릭 명령 추가. 권한을 승인해 활성화 |
 
+## 동작을 보장하는 OS
+
+동작을 보장하는 버전은 다음과 같습니다. 이전 버전에서도 동작할 수 있습니다.
+
+| OS | 버전 |
+| --- | --- |
+| macOS | 27.3.1 이상 |
+| Windows | Windows 11 26H2 이상 |
+| Linux | Ubuntu 26.04 LTS 이상 |
+
 ## 실행과 빌드
 
 [mise](https://mise.jdx.dev/)를 사용합니다.

@@ -78,6 +78,16 @@ irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
 | MCP サーバー | 外のエージェントからタスクを読み書き。アクセスキーごとの権限、キーなしの条件、HTTP のポート |
 | プラグイン | WASM のプラグインで右クリックのコマンドを追加。権限を承認して有効化 |
 
+## 動作を保証する OS
+
+動作を保証するのは次のバージョンです。古い OS でも動くことがあります。
+
+| OS | バージョン |
+| --- | --- |
+| macOS | 27.3.1 以降 |
+| Windows | Windows 11 26H2 以降 |
+| Linux | Ubuntu 26.04 LTS 以降 |
+
 ## 起動とビルド
 
 [mise](https://mise.jdx.dev/) を使います。

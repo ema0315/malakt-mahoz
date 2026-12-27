@@ -78,6 +78,16 @@ irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
 | MCP server | External agents read and write tasks, with permissions per access key, rules for keyless use and an optional HTTP port |
 | Plugins | WASM plugins add commands to context menus and run after you approve their permissions |
 
+## Guaranteed OS versions
+
+Operation is guaranteed on the versions below. The app may also run on older versions.
+
+| OS | Version |
+| --- | --- |
+| macOS | 27.3.1 or later |
+| Windows | Windows 11 26H2 or later |
+| Linux | Ubuntu 26.04 LTS or later |
+
 ## Build and run
 
 Uses [mise](https://mise.jdx.dev/).
