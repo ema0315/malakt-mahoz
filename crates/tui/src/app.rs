@@ -88,6 +88,8 @@ pub enum Typing {
     Task,
     Search,
     Comment,
+    Title(String),
+    Due(String),
 }
 
 pub struct Cursor<T> {
@@ -1341,6 +1343,24 @@ impl App {
                 }
                 return;
             }
+            KeyCode::Char('r') => {
+                let all = view::Sort::ALL;
+                let at = all.iter().position(|sort| *sort == list.query.sort);
+                list.query.sort = all[at.map_or(0, |at| (at + 1) % all.len())];
+                list.cursor = Cursor::default();
+            }
+            KeyCode::Char('e') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(&task.title);
+                    list.typing = Typing::Title(task.id.clone());
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(task.due.as_deref().unwrap_or_default());
+                    list.typing = Typing::Due(task.id.clone());
+                }
+            }
             KeyCode::Tab => {
                 list.query.tab = match list.query.tab {
                     view::Tab::Open => view::Tab::Closed,
@@ -1352,13 +1372,28 @@ impl App {
             KeyCode::Enter => {
                 list.enter_row();
             }
-            KeyCode::Char(c @ (' ' | 's')) => {
+            KeyCode::Char('p') => {
+                let Some(task) = list.target() else {
+                    return;
+                };
+                let all = view::Priority::ALL;
+                let now = view::Priority::of(task.priority);
+                let at = all.iter().position(|p| *p == now).unwrap_or(0);
+                let act = Act::Priority {
+                    id: task.id.clone(),
+                    value: all[(at + 1) % all.len()].value(),
+                };
+                let done = self.change_task(act).map(|_| ());
+                self.note(done);
+            }
+            KeyCode::Char(c @ (' ' | 's' | 'x')) => {
                 let Some(task) = list.target() else {
                     return;
                 };
                 let status = match (c, task.status) {
                     (' ', s) if s.is_open() => Status::Completed,
                     ('s', Status::NeedsAction) => Status::InProcess,
+                    ('x', s) if s != Status::Cancelled => Status::Cancelled,
                     _ => Status::NeedsAction,
                 };
                 let act = Act::Status {
@@ -1396,11 +1431,27 @@ impl App {
     fn enter(&mut self, list: &mut TaskList) {
         let text = list.editor.take();
         let typing = std::mem::replace(&mut list.typing, Typing::None);
-        if text.trim().is_empty() || typing == Typing::Search {
+        let clears = matches!(typing, Typing::Due(_));
+        if typing == Typing::Search || (text.trim().is_empty() && !clears) {
             return;
         }
         let me = self.me();
-        let done = match typing {
+        let done = match &typing {
+            Typing::Title(id) => {
+                let act = Act::Title {
+                    id: id.clone(),
+                    text: text.clone(),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Due(id) => {
+                let act = Act::Date {
+                    id: id.clone(),
+                    field: act::When::Due,
+                    value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
             Typing::Comment => {
                 let Some(id) = list.open.as_ref().map(|(t, _)| t.id.clone()) else {
                     return;
@@ -2362,6 +2413,27 @@ mod tests {
         assert!(ctrl_c(&mut app));
         assert!(ctrl_c(&mut app));
         assert_eq!(app.quit_asked, None);
+    }
+
+    #[test]
+    fn the_keys_of_a_task_change_its_title_priority_due_date_and_state() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('e'));
+        typed(&mut app, "k3");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('d'));
+        typed(&mut app, "2026-07-11");
+        press(&mut app, KeyCode::Enter);
+        let task = app.store.task(&id).unwrap();
+        assert!(task.title.ends_with("k3"));
+        assert_eq!(task.priority, 1);
+        assert_eq!(task.due.as_deref(), Some("2026-07-11"));
+        press(&mut app, KeyCode::Char('r'));
+        assert_eq!(list(&app).query.sort, view::Sort::Priority);
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.store.task(&id).unwrap().status, Status::Cancelled);
     }
 
     #[test]
