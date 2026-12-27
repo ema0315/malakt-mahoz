@@ -8,12 +8,14 @@ use wasmi::{
 };
 use wasmi_wasi::{WasiCtx, WasiCtxBuilder};
 
-use super::{answer, missing, Budget, CallTool, HOST_CALL_TOOL, MEMORY_PAGES};
+use super::{answer, missing, Budget, CallTool, HOST_CALL_TOOL, HOST_REQUEST, MEMORY_PAGES};
+use crate::web::Web;
 
 struct Host {
     limits: StoreLimits,
     wasi: WasiCtx,
     call: CallTool,
+    web: Web,
     input: Vec<u8>,
     heap: Vec<u8>,
     vars: BTreeMap<String, Vec<u8>>,
@@ -222,6 +224,16 @@ fn link(linker: &mut Linker<Host>) -> Done<()> {
             host.put(out.as_bytes())
         },
     )?;
+    linker.func_wrap(
+        "extism:host/user",
+        HOST_REQUEST,
+        |mut s: Run, p: u64| -> Done<u64> {
+            let host = s.data_mut();
+            let input = host.text(p)?;
+            let out = (host.web)(&input);
+            host.put(out.as_bytes())
+        },
+    )?;
     Ok(())
 }
 
@@ -251,6 +263,7 @@ pub fn call(
     export: &str,
     input: &str,
     call: CallTool,
+    web: Web,
     budget: &Arc<Budget>,
 ) -> Result<String, String> {
     let failed = |e: wasmi::Error| say!("プラグインを読み込めませんでした: {e}", e);
@@ -268,6 +281,7 @@ pub fn call(
         limits,
         wasi: WasiCtxBuilder::new().build(),
         call,
+        web,
         input: input.as_bytes().to_vec(),
         heap: vec![0; 8],
         vars: BTreeMap::new(),
@@ -319,7 +333,8 @@ mod tests {
 
     fn run(wasm: &[u8], export: &str, input: &str, tool: CallTool) -> Result<String, String> {
         let budget = Arc::new(Budget::new(Duration::from_secs(2)));
-        call(wasm.to_vec(), export, input, tool, &budget)
+        let web = crate::web::to(Vec::new());
+        call(wasm.to_vec(), export, input, tool, web, &budget)
     }
 
     fn none() -> CallTool {
@@ -349,7 +364,8 @@ mod tests {
             r#"(module (func (export "command") (result i32) (loop $l (br $l)) (i32.const 0)))"#,
         );
         let budget = Arc::new(Budget::new(Duration::from_millis(50)));
-        let stopped = call(wasm.unwrap(), "command", "{}", none(), &budget);
+        let web = crate::web::to(Vec::new());
+        let stopped = call(wasm.unwrap(), "command", "{}", none(), web, &budget);
         assert_eq!(stopped.unwrap_err(), "timeout");
     }
 

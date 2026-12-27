@@ -218,3 +218,13 @@ gist のバージョンは 40 文字のリビジョンにしてください	gist
 見えない文字か制御文字があります: {text}	보이지 않는 문자나 제어 문자가 있습니다: {text}
 version は 1〜{MAX_NAME_CHARS} 文字にしてください	version은 1~{MAX_NAME_CHARS}자여야 합니다
 保存したあとでファイルが書き換えられています。更新すると取得し直します	저장한 뒤에 파일이 수정되었습니다. 업데이트하면 다시 가져옵니다
+request の入力を読めません: {error}	request 입력을 읽을 수 없습니다: {error}
+method {method} は使えません	method {method}은(는) 사용할 수 없습니다
+https の URL にしてください: {url}	https URL로 지정해 주세요: {url}
+{host} は plugin.toml の hosts にありません	{host}은(는) plugin.toml의 hosts에 없습니다
+Host ヘッダーは指定できません	Host 헤더는 지정할 수 없습니다
+返事が 8 MB を超えています: {url}	응답이 8 MB를 넘습니다: {url}
+返事を文字として読めません: {url}	응답을 텍스트로 읽을 수 없습니다: {url}
+hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください	hosts의 "{host}"은(는) api.example.com 형식의 소문자 호스트 이름으로 지정해 주세요
+{host} に接続する	{host}에 연결
+request を呼べません	request를 호출할 수 없습니다
