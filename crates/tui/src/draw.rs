@@ -1265,18 +1265,26 @@ fn settings(
     (editor, editing): (Option<&Editor>, Option<&str>),
     on: bool,
 ) -> Vec<(Rect, usize)> {
+    let of_bot = app
+        .ai_bot(editing)
+        .map_or("AI".into(), |bot| say!("{name} の AI", name = bot.name));
     let mut lines: Vec<Result<usize, &str>> = Vec::new();
     for (ix, setting) in app.listed.iter().enumerate() {
         if let Some(heading) = &setting.heading {
             if ix > 0 {
                 lines.push(Err(""));
             }
-            lines.extend(heading.lines().map(Err));
+            match setting.key.as_str() {
+                "ai.provider" => lines.push(Err(of_bot.as_str())),
+                _ => lines.extend(heading.lines().map(Err)),
+            }
         }
         lines.push(Ok(ix));
     }
     let chosen = lines.iter().position(|line| *line == Ok(at)).unwrap_or(0);
     let skip = (chosen + 1).saturating_sub(usize::from(area.height));
+    let widest = app.listed.iter().map(|s| s.name.width()).max().unwrap_or(0);
+    let names = (widest as u16 + 3).min(area.width / 5 * 3);
     let mut rows = Vec::new();
     let shown = lines.iter().skip(skip).take(usize::from(area.height));
     for (y, line) in shown.enumerate() {
@@ -1295,7 +1303,7 @@ fn settings(
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
         let [left, right] =
-            Split::horizontal([Constraint::Length(22), Constraint::Fill(1)]).areas(area);
+            Split::horizontal([Constraint::Length(names), Constraint::Fill(1)]).areas(area);
         put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {

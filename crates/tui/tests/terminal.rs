@@ -757,7 +757,7 @@ fn the_face_of_an_empty_chat_is_drawn_one_row_down() {
 }
 
 #[test]
-fn enter_changes_the_dots_and_a_paste_goes_into_the_last_setting() {
+fn enter_changes_the_dots_and_a_paste_goes_into_a_text_setting() {
     let desk = Desk::new();
     let store = Store::open(desk.db()).unwrap();
     let terminal = desk.open();
@@ -768,10 +768,10 @@ fn enter_changes_the_dots_and_a_paste_goes_into_the_last_setting() {
     press_and_wait(&terminal, &["\r"], "ドット絵が変わる", |_| {
         saved("tui.dots").as_deref() == Some("2x2")
     });
-    press(&terminal, &[&"\x1b[B".repeat(9), "\r"]);
+    press(&terminal, &[&"\x1b[B".repeat(12), "\r"]);
     terminal.paste("m8x2");
     wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
-    press_and_wait(&terminal, &["\r"], "最後の設定に残る", |_| {
+    press_and_wait(&terminal, &["\r"], "文の設定に残る", |_| {
         saved("ai.local.url").as_deref() == Some("m8x2")
     });
 }
