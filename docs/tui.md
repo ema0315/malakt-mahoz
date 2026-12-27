@@ -6,11 +6,18 @@
 | --- | --- |
 | `malakt` | 画面を開く |
 | `malakt add <タスク名> [--workspace <名前か ID>]` | タスクを追加 |
+| `malakt list [--workspace <名前か ID>] [--query <文字>] [--all]` | タスクの一覧。`--all` で完了・中止も含める |
+| `malakt show <ID>` | タスクの中身、サブタスク、コメント |
+| `malakt done <ID>` | タスクを完了にする |
+| `malakt app` | アプリを開く。開いていれば前に出す |
+| `malakt -p <文>` | メインの bot に送り、返事を出して終了。パイプで渡した内容も一緒に送る。許可が必要な操作は実行しない |
 | `malakt prefix [<キー>]` | プレフィックスキーを表示・変更 |
 | `malakt stop` | 画面を閉じ、bot とシェルも終了 |
 | `malakt update` | 最新のバージョンに更新する。シェルか bot が動いていれば確認する |
 
-`--profile <ID>` でプロファイルを選べます。
+`malakt-mahoz` でも同じように使えます。[アプリのコマンド](mcp.md)も `malakt` から呼べます。
+
+`--profile <ID>` でプロファイルを選べます。ロック中は、タスクの操作と `-p` を使えません。
 
 ## キー
 

@@ -833,10 +833,7 @@ impl App {
                 return Some(text);
             }
         }
-        if !chat.has_own_ai() {
-            let seats = malakt_ai::seat::Seats::load(&self.store).seats;
-            chat.choose(seats.bot(&chat.bot).json());
-        }
+        chat.own_ai(&self.store);
         if let Err(error) = self.minds.say(id, chat, &text) {
             self.notice = Some(say!("送信できませんでした。{error}", error));
             return Some(text);

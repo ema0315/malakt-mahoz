@@ -48,6 +48,8 @@ case "$name" in
     printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$(readlink -f "$0")")/malakt.exe" "$@"' > "$out/malakt"
     cp "$terminal" "$out/malakt.exe"
     cmp "$terminal" "$out/malakt.exe"
+    cp "$terminal" "$out/malakt-mahoz.com"
+    cp "$out/malakt" "$out/malakt-mahoz"
     [ "$(ls "$out" | grep -cx -e malakt -e malakt.exe)" = 2 ]
     (cd "$root/dist" && 7z a "$dir.zip" "$dir" >/dev/null)
     ;;

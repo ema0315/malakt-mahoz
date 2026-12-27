@@ -24,6 +24,19 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if args == [malakt_core::home::OPEN_APP] {
+        args.clear();
+    }
+    if args
+        .first()
+        .is_some_and(|command| malakt_core::home::runs_in_terminal(command))
+    {
+        malakt_term::console::attach();
+        let terminal = malakt_core::home::TERMINAL_BINARY;
+        let Err(error) = malakt_core::home::hand_to(terminal, &args);
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
     malakt_ai::keys::set_service(malakt_mahoz::profiles::key_service_of(&profile));
     let path = malakt_mahoz::database_path();
     malakt_mahoz::autostart::use_system();

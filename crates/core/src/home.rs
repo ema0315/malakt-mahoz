@@ -17,6 +17,60 @@ const DIR: &str = "profiles";
 const OPEN: &str = "open";
 const OPENING: &str = "opening";
 
+pub const APP_BINARY: &str = "malakt-mahoz";
+pub const TERMINAL_BINARY: &str = "malakt";
+pub const OPEN_APP: &str = "app";
+
+const APP_COMMANDS: &[&str] = &[
+    "mcp",
+    "api",
+    "language",
+    "workspaces",
+    "people",
+    "tasks",
+    "task",
+    "call",
+    "redeem",
+    "ticket",
+    "--version",
+    "-V",
+];
+
+const TERMINAL_COMMANDS: &[&str] = &[
+    "add", "list", "show", "done", "-p", "prefix", "stop", "update", "--help", "-h", "help",
+];
+
+pub fn runs_in_app(command: &str) -> bool {
+    APP_COMMANDS.contains(&command)
+}
+
+pub fn runs_in_terminal(command: &str) -> bool {
+    TERMINAL_COMMANDS.contains(&command)
+}
+
+pub fn beside_this(name: &str) -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    Ok(exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+pub fn hand_to(name: &str, args: &[String]) -> Result<std::convert::Infallible, String> {
+    let failed = |e: std::io::Error| say!("{name} を起動できませんでした: {e}", name, e);
+    let mut command = std::process::Command::new(beside_this(name).map_err(failed)?);
+    command.args(args);
+    #[cfg(unix)]
+    {
+        Err(failed(std::os::unix::process::CommandExt::exec(
+            &mut command,
+        )))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(failed)?;
+        std::process::exit(status.code().unwrap_or(1))
+    }
+}
+
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -228,6 +282,17 @@ pub fn while_app_closed(db: &Path) -> std::io::Result<Option<AppClosed>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_command_is_run_by_one_of_the_two_programs() {
+        for command in APP_COMMANDS {
+            assert!(runs_in_app(command) && !runs_in_terminal(command));
+        }
+        for command in TERMINAL_COMMANDS {
+            assert!(runs_in_terminal(command) && !runs_in_app(command));
+        }
+        assert!(!runs_in_app(OPEN_APP) && !runs_in_terminal(OPEN_APP));
+    }
 
     #[test]
     fn what_was_asked_to_open_is_handed_over_once() {

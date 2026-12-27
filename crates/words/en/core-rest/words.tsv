@@ -221,3 +221,4 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 （タイトルなし）	(untitled)
 編集は表示の上で	Edit in place
 編集できるページや画面を作るとき	When making editable pages or screens
+{name} を起動できませんでした: {e}	Couldn't start {name}: {e}

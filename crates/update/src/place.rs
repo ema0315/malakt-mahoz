@@ -278,6 +278,11 @@ mod tests {
         std::fs::write(&staged.payload, b"new").unwrap();
         std::fs::write(staged.payload.with_file_name("malakt.exe"), b"new terminal").unwrap();
         std::fs::write(staged.payload.with_file_name("malakt"), b"new bridge").unwrap();
+        std::fs::write(
+            staged.payload.with_file_name("malakt-mahoz.com"),
+            b"new alias",
+        )
+        .unwrap();
         install(&staged, &exe).unwrap();
         let mut found: Vec<_> = std::fs::read_dir(root.path())
             .unwrap()
@@ -293,6 +298,7 @@ mod tests {
         found.sort();
         let want = [
             ("malakt", "new bridge"),
+            ("malakt-mahoz.com", "new alias"),
             ("malakt-mahoz.exe", "new"),
             ("malakt.exe", "new terminal"),
         ];
