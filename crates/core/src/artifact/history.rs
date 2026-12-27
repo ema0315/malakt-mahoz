@@ -197,11 +197,20 @@ fn object(conn: &Connection, id: &str, hash: &str) -> Result<Vec<u8>> {
         .query_row(params![id, hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
         .ok_or_else(|| {
-            Error::NotFound(say!("アーティファクト {id} の版の中身 {hash}", id, hash))
+            Error::NotFound(say!(
+                "アーティファクト {id} のバージョンの中身 {hash}",
+                id,
+                hash
+            ))
         })?;
     unpack(size, compressed, data)
         .filter(|bytes| hash_of(bytes) == hash)
-        .ok_or_else(|| Error::Invalid(say!("アーティファクト {id} の版の中身が壊れています", id)))
+        .ok_or_else(|| {
+            Error::Invalid(say!(
+                "アーティファクト {id} のバージョンの中身が壊れています",
+                id
+            ))
+        })
 }
 
 pub fn line_change(before: &str, after: &str) -> (i64, i64) {
@@ -295,14 +304,14 @@ fn version_in(conn: &Connection, id: &str, n: i64) -> Result<(Artifact, Files)> 
         .optional()?
         .ok_or_else(|| {
             Error::NotFound(say!(
-                "アーティファクト「{title}」の版 {n}",
+                "アーティファクト「{title}」のバージョン {n}",
                 title = now.title,
                 n
             ))
         })?;
     let body = String::from_utf8(object(conn, &now.id, &version.body)?).map_err(|_| {
         Error::Invalid(say!(
-            "アーティファクト「{title}」の版 {n} の中身が文字ではありません",
+            "アーティファクト「{title}」のバージョン {n} の中身が文字ではありません",
             title = now.title,
             n
         ))

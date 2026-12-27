@@ -145,7 +145,7 @@ bot への指示	bot에 대한 지시
 kind は main / pomodoro / timer のどれかです: {other}	kind는 main, pomodoro, timer 중 하나입니다: {other}
 on（true か false）が必要です	on(true 또는 false)이 필요합니다
 action が正しくありません: {other}	action이 올바르지 않습니다: {other}
-入れ替えられる新しい版はまだありません	교체할 수 있는 새 버전이 아직 없습니다
+入れ替えられる新しいバージョンはまだありません	교체할 수 있는 새 버전이 아직 없습니다
 {n} 件のタスクを {path} に書き出しました。	{n}건의 작업을 {path}에 내보냈습니다.
 取り込めませんでした	가져오지 못했습니다
 {n} 件のタスクを取り込みました。	{n}건의 작업을 가져왔습니다.

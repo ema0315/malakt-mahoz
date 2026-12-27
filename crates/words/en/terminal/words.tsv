@@ -5,7 +5,7 @@ Enter で確認	Press Enter to check
 IPv4 アドレスとポートを確認してください	Check the IPv4 address and port
 OS がメディアの操作を断りました: {text}	The OS refused the media command: {text}
 PC との接続が切れました	Lost the connection to the PC
-PC とスマホのアプリの版が違います。両方を新しくしてください	The app versions on the PC and the phone don't match. Update both
+PC とスマホのアプリのバージョンが違います。両方を新しくしてください	The app versions on the PC and the phone don't match. Update both
 PC と通信できませんでした。PC とスマホのアプリを更新してください	Couldn't communicate with the PC. Update the app on both the PC and the phone
 PC に届きません。PC の電源とスリープ、PC とスマホのネットワークを確認してください	Couldn't reach the PC. Check that it's on and awake, and check the network on both the PC and the phone
 PC のアドレスがありません。PC のネットワークを確認してください	The PC has no address. Check the PC's network

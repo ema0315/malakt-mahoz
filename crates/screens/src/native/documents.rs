@@ -77,11 +77,12 @@ pub fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Resul
                     false => format!("{}:{}", v.artifact_id, v.n),
                 };
                 let words = [
-                    Some(say!("第 {n} 版", n = v.n)),
+                    Some(say!("バージョン {n}", n = v.n)),
                     Some(format_chat_time(v.at, now)),
                     by_name(&v.by),
                     Some(v.title),
-                    v.restored.map(|from| say!("第 {n} 版から戻した", n = from)),
+                    v.restored
+                        .map(|from| say!("バージョン {n} から戻した", n = from)),
                     Some(format!("+{} −{}", v.added, v.removed)),
                 ];
                 versions.push(option(
@@ -149,7 +150,9 @@ impl Version {
             Self::Own(n) => return Ok((id, *n)),
             Self::Named(name) => name.split_once(':').unwrap_or((id, name)),
         };
-        let n = n.parse().map_err(|_| invalid(say!("版を選んでください")))?;
+        let n = n
+            .parse()
+            .map_err(|_| invalid(say!("バージョンを選んでください")))?;
         Ok((id, n))
     }
 }
@@ -169,7 +172,9 @@ fn stamp(s: &Store, a: &Artifact) -> Result<String> {
 pub fn check(s: &Store, id: &str, seen: &str) -> Result<Artifact> {
     let a = s.artifact(id)?;
     if stamp(s, &a)? != seen {
-        return Err(invalid(say!("版が変わりました。開き直してください")));
+        return Err(invalid(say!(
+            "バージョンが変わりました。開き直してください"
+        )));
     }
     Ok(a)
 }

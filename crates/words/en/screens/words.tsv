@@ -49,11 +49,11 @@ gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳
 ツール一覧を開けません	Couldn't open the tool list
 絞り込みは grep、head、tail、sort、uniq、count、wc -l、gh が使えます	You can filter with grep, head, tail, sort, uniq, count, wc -l and gh
 編集中の内容	Current draft
-第 {n} 版	Version {n}
-第 {n} 版から戻した	Restored from version {n}
+バージョン {n}	Version {n}
+バージョン {n} から戻した	Restored from version {n}
 形式を選んでください	Select a format
-版を選んでください	Select a version
-版が変わりました。開き直してください	The version changed. Reopen it
+バージョンを選んでください	Select a version
+バージョンが変わりました。開き直してください	The version changed. Reopen it
 ファイル名がありません	There is no file name
 同じ名前のファイルがあります。名前を変えてください	A file with the same name exists. Change the name
 プレビューは合計 16 MB までです。ZIP に書き出してください	Previews can be up to 16 MB in total. Export it as a ZIP

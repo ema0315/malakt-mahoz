@@ -73,13 +73,13 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 「自分」は、すべてのワークスペースで使います	"Me" is used in all workspaces
 「自分」は削除できません	"Me" can't be deleted
 ほかの bot に送る: {message}	Send to another bot: {message}
-アーティファクト「{title}」のその版に {path} はありません	That version of the artifact "{title}" has no {path}
+アーティファクト「{title}」のそのバージョンに {path} はありません	That version of the artifact "{title}" has no {path}
 アーティファクトの一覧を取得	List artifacts
-アーティファクトの版の一覧を取得	List artifact versions
+アーティファクトのバージョンの一覧を取得	List artifact versions
 アーティファクトを作成: {title}	Create artifact: {title}
 アーティファクトを取得	Get artifact
 アーティファクトを変更	Change artifact
-アーティファクトを版 {n} に戻す	Restore artifact to version {n}
+アーティファクトをバージョン {n} に戻す	Restore artifact to version {n}
 エージェントに並列で頼む: {count} 件	Ask agents in parallel: {count} {count|job|jobs}
 コマンドを実行: {command}	Run command: {command}
 コメントを削除	Delete comment

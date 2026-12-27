@@ -272,9 +272,9 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
                 }
             }
             TrafficButton(m, page.traffic)
-            Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = tr("版の履歴"), place = { at ->
+            Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = tr("バージョン履歴"), place = { at ->
                 m.layers.menu(at, page.choices("version").map { row ->
-                    Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: tr("今の版"), checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
+                    Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: tr("今のバージョン"), checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
                 })
             }) {}
             Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロード", "action")) { download(id) }
@@ -283,13 +283,13 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         }
         if (page.values["version"].orEmpty().isNotEmpty()) Line(Modifier.fillMaxWidth().bottomLine().padding(s(2), s(1)), s(1)) {
             Quiet(page.name("version"), Modifier.weight(1f), lines = 1)
-            Btn(tr("この版に戻す"), "rotate-ccw", fill = Fill.Ghost, size = Big.S, tag = "restore-version") {
+            Btn(tr("このバージョンに戻す"), "rotate-ccw", fill = Fill.Ghost, size = Big.S, tag = "restore-version") {
                 m.run {
                     m.send(native("restore", "id" to id, "n" to version(page.values["version"]), "stamp" to page.values["stamp"]))
                     m.load()
                 }
             }
-            RemoveX(tr("今の版を表示")) { choose("") }
+            RemoveX(tr("今のバージョンを表示")) { choose("") }
         }
         page.traffic.waits.firstOrNull()?.let { AskBar(m, page.traffic, it.origin) }
         page.shown?.let { Paper(m, page, it, Modifier.fillMaxWidth().weight(1f)) }

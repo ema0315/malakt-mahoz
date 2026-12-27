@@ -435,7 +435,7 @@ impl Turn {
                 let version = result["protocolVersion"].as_u64();
                 if version != Some(PROTOCOL_VERSION) {
                     return self.fail(say!(
-                        "{name} の ACP の版 {version} には対応していません",
+                        "{name} の ACP のバージョン {version} には対応していません",
                         name = self.name,
                         version = version
                             .map_or_else(|| say!("不明"; "version").to_owned(), |v| v.to_string())
@@ -1758,7 +1758,7 @@ mod tests {
         assert_eq!(
             old.outcome(),
             Some(&Err(
-                "k3vn8rtc の ACP の版 2 には対応していません".to_owned()
+                "k3vn8rtc の ACP のバージョン 2 には対応していません".to_owned()
             ))
         );
 

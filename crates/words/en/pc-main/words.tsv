@@ -89,7 +89,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 アプリ内ブラウザのログインの情報とキャッシュ	Sign-in data and cache of the in-app browser
 アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。	This clears the in-app browser's sign-in data and cache. You will be signed out of sites.
 アラーム	Alarm
-ウィンドウを閉じたときに新しい版にする	Update to the new version when the window closes
+ウィンドウを閉じたときに新しいバージョンにする	Update to the new version when the window closes
 エージェント	Agent
 カラー	Color
 カードで表示	Show as cards

@@ -125,8 +125,14 @@ impl HistoryView {
                     .update(cx, |terms, cx| terms.navigate(id, &latest, cx));
             }
             Err(error) => {
-                self.error =
-                    Some(say!("版 {n} に戻せませんでした: {error}", n = entry.n, error).into());
+                self.error = Some(
+                    say!(
+                        "バージョン {n} に戻せませんでした: {error}",
+                        n = entry.n,
+                        error
+                    )
+                    .into(),
+                );
             }
         }
         cx.notify();
@@ -276,7 +282,7 @@ impl HistoryView {
                     .icon(app_icon("rotate-ccw"))
                     .label(say!("戻す"))
                     .xsmall()
-                    .tooltip(say!("この版に戻す"))
+                    .tooltip(say!("このバージョンに戻す"))
                     .tooltip_placement(Placement::Top)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();

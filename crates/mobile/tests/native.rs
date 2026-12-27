@@ -747,7 +747,7 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
         .find(|v| v["id"] == format!("{id}:1"))
         .unwrap();
     let name = old["name"].as_str().unwrap();
-    assert!(name.contains("第 1 版") && name.contains("自分") && name.contains("4mf9ba"));
+    assert!(name.contains("バージョン 1") && name.contains("自分") && name.contains("4mf9ba"));
     let shown = send(
         &mut m,
         json!({"action":"page_open","id":parent,"n":old["id"]}),
@@ -768,7 +768,9 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
         save(&mut m, "artifact", Some(&id), between);
         let mut late = back.clone();
         late["op"] = json!("native");
-        assert!(m.call(&late.to_string()).contains("版が変わりました"));
+        assert!(m
+            .call(&late.to_string())
+            .contains("バージョンが変わりました"));
         assert_eq!(edit(&mut m)["body"], "どこで生れたか");
         let mut again = back;
         again["stamp"] = stamp(&mut m);
