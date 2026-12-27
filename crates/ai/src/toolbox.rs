@@ -438,7 +438,7 @@ mod tests {
             let full = all.iter().find(|t| t.name == name).unwrap();
             let short = sent.iter().find(|t| t.name == name).unwrap();
             assert!(briefs[name]["description"].is_string(), "{name}");
-            assert!(short.description.len() > 0 && short.description != full.description);
+            assert!(!short.description.is_empty() && short.description != full.description);
             let told = briefs[name]["fields"].as_object().unwrap().len();
             if name != "update_task" {
                 assert_eq!(described(&full.schema), told, "{name}");

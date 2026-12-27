@@ -5645,11 +5645,10 @@ mod tests {
             assert!(text.contains("what was not done"), "{text}");
             assert!(text.contains("With no fact to write"), "{text}");
         }
-        for text in [&*tool.description] {
-            assert!(text.contains("事実だけ"), "{text}");
-            assert!(text.contains("していないこと"), "{text}");
-            assert!(text.contains("書く事実がなければ"), "{text}");
-        }
+        let text = &*tool.description;
+        assert!(text.contains("事実だけ"), "{text}");
+        assert!(text.contains("していないこと"), "{text}");
+        assert!(text.contains("書く事実がなければ"), "{text}");
     }
 
     #[test]
