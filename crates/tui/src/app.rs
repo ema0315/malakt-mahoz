@@ -4403,6 +4403,13 @@ mod tests {
         let item = json!({"k": "user", "t": title});
         let chat = json!({"id": id, "bot": bot, "items": [item]});
         chats::save(&mut app.store, id, &chat).unwrap();
+        let row = chats::Row {
+            id: id.into(),
+            title: title.into(),
+            bot: Some(bot.into()),
+            ..Default::default()
+        };
+        chats::touch(&mut app.store, row).unwrap();
         app.note(Ok(()));
     }
 
@@ -4983,11 +4990,9 @@ mod tests {
         let bot = app.store.create_ai_bot("w5t2n6", "").unwrap();
         app.note(Ok(()));
         app.put(0, Pane::pick());
-        let at = app
-            .picks("")
-            .iter()
-            .position(|go| *go == Go::Bot(bot.id.clone()));
-        for _ in 0..at.unwrap() {
+        let picks = app.picks("");
+        let at = |wanted: Go| picks.iter().position(|go| *go == wanted).unwrap();
+        for _ in at(Go::Tasks(Place::All))..at(Go::Bot(bot.id.clone())) {
             press(&mut app, KeyCode::Down);
         }
         app.store.create_workspace(None, "k7n3p").unwrap();
@@ -5301,6 +5306,7 @@ mod tests {
     fn paging_back_lets_go_of_the_chosen_reply() {
         let (_dir, mut app, _bot) = docked_app();
         let mut chat = Chat::new("c4", "b2");
+        chat.push("items", serde_json::json!({"k": "assistant", "t": "q7xk"}));
         chat.push("items", serde_json::json!({"k": "choices", "c": ["m8x2"]}));
         app.chats.insert("c4".into(), chat);
         let (mut id, mut editor) = ("c4".to_owned(), Editor::default());
