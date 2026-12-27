@@ -5451,7 +5451,7 @@ mod tests {
 
     const SYSTEM_TOKENS: u64 = 3_000;
 
-    const TOOL_TOKENS: u64 = 5_300;
+    const TOOL_TOKENS: u64 = 4_500;
 
     fn told() -> String {
         let used = [RUN_SHELL, ASK_BOT, "create_artifact"];
@@ -5496,7 +5496,9 @@ mod tests {
     fn the_fixed_instructions_stay_within_their_size() {
         let size = crate::compact::tokens_of(&system_prompt(""));
         assert!(size <= SYSTEM_TOKENS, "{size}");
-        let offered = crate::toolbox::offered(definitions());
+        let mut all = definitions();
+        all.extend(crate::api::definitions(crate::api::Group::App));
+        let offered = crate::toolbox::offered(all);
         let size = crate::compact::fixed_tokens("", &offered);
         assert!(size <= TOOL_TOKENS, "{size}");
     }
