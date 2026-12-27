@@ -165,6 +165,16 @@ impl Turn {
         .to_string()
     }
 
+    pub fn again(&mut self, prompt: &str) {
+        self.text.clear();
+        self.piece = 0;
+        self.view.clear();
+        self.refused = None;
+        self.went_on = false;
+        self.outcome = None;
+        self.prompt(prompt);
+    }
+
     pub fn outcome(&self) -> Option<&Result<String, String>> {
         self.outcome.as_ref()
     }
@@ -1097,6 +1107,30 @@ mod tests {
     }
 
     #[test]
+    fn a_follow_up_is_asked_in_the_same_session_and_read_from_the_start() {
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
+        started(&mut turn);
+        assert_eq!(sent(&mut turn)[0]["method"], "session/prompt");
+        turn.line(&chunk("名前は"));
+        turn.line(&reply(2, json!({"stopReason": "end_turn"})));
+        assert_eq!(turn.outcome(), Some(&Ok("名前は".to_owned())));
+        turn.again("まだ無い");
+        let asked = sent(&mut turn);
+        assert_eq!(asked[0]["method"], "session/prompt");
+        assert_eq!(asked[0]["id"], 3);
+        assert_eq!(asked[0]["params"]["sessionId"], "h3nd8wzr");
+        assert_eq!(
+            asked[0]["params"]["prompt"],
+            json!([{"type": "text", "text": "まだ無い"}])
+        );
+        assert!(!turn.done());
+        assert_eq!(turn.shown(), "");
+        turn.line(&chunk("書生"));
+        turn.line(&reply(3, json!({"stopReason": "end_turn"})));
+        assert_eq!(turn.outcome(), Some(&Ok("書生".to_owned())));
+    }
+
+    #[test]
     fn replies_and_model_lists_leave_no_history_where_the_agent_offers_that() {
         let offered = json!({"sessionCapabilities": {"_meta": {"ephemeral": {}}}});
         let turns = || {
@@ -1665,7 +1699,9 @@ mod tests {
 
     #[test]
     fn opencode_starts_without_the_title_request_that_resends_the_whole_message() {
-        let here = Shell::default();
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
         let env = agent_spec("opencode acp", &here, |_| false).env;
         assert_eq!(env.len(), 1);
         assert_eq!(env[0].0, "OPENCODE_CONFIG_CONTENT");

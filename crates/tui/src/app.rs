@@ -18,7 +18,7 @@ use malakt_core::artifact::Info;
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
-use malakt_core::folders::Home;
+use malakt_core::folders::{self, Home};
 use malakt_core::mention;
 use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
@@ -47,7 +47,7 @@ use crate::head::{self, Head};
 use crate::history::History;
 use crate::landing::Landing;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
-use crate::manage::{self, Manage, Page};
+use crate::manage::{self, Change, Manage, Page};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
 use crate::notices;
@@ -81,11 +81,16 @@ pub enum Msg {
     Stop,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum TurningOn {
-    No,
-    Wanted,
-    Asked,
+#[derive(Clone, PartialEq, Debug)]
+pub enum Owner {
+    LockOn,
+    Change(Change),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Verifying {
+    of: Owner,
+    asked: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -557,7 +562,8 @@ pub struct App {
     lockable: bool,
     seen_by_someone: bool,
     used_at: i64,
-    turning_on: TurningOn,
+    verifying: Option<Verifying>,
+    copying: Option<String>,
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
@@ -582,6 +588,7 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
+    pub unread: u32,
     pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
@@ -609,6 +616,7 @@ pub struct App {
     pub folded: HashSet<String>,
     pub naming: Option<Naming>,
     pub(crate) sorting: (view::Sort, bool),
+    sorted: bool,
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
     pub area: Rect,
@@ -641,7 +649,8 @@ impl App {
             lockable: false,
             seen_by_someone: false,
             used_at: 0,
-            turning_on: TurningOn::No,
+            verifying: None,
+            copying: None,
             app_open: false,
             desk: None,
             sent: HashMap::new(),
@@ -666,6 +675,7 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
+            unread: 0,
             pages: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
@@ -691,6 +701,7 @@ impl App {
             folded: HashSet::new(),
             naming: None,
             sorting: Default::default(),
+            sorted: false,
             notice: None,
             spots: Vec::new(),
             area: Rect::default(),
@@ -708,9 +719,6 @@ impl App {
             app.chats.insert(malakt_core::new_id(), chat);
         }
         app.refresh()?;
-        if let Some(Pane::Tasks(list)) = app.panes.get_mut(&0) {
-            (list.query.sort, list.query.descending) = app.sorting;
-        }
         app.note(Ok(()));
         Ok(app)
     }
@@ -747,6 +755,7 @@ impl App {
         }
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
+        self.unread = self.store.unread_notice_count()?;
         self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
@@ -754,6 +763,13 @@ impl App {
         let sort = self.store.setting(filter::SORT)?;
         let descending = self.store.setting(filter::DESCENDING)?;
         self.sorting = filter::sorting(sort.as_deref(), descending.as_deref());
+        if !std::mem::replace(&mut self.sorted, true) {
+            for pane in self.panes.values_mut() {
+                if let Pane::Tasks(list) = pane {
+                    (list.query.sort, list.query.descending) = self.sorting;
+                }
+            }
+        }
         self.folded = side::folded(&self.store.setting(side::FOLDED)?.unwrap_or_default());
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
@@ -832,6 +848,7 @@ impl App {
 
     fn lock(&mut self) {
         if self.lockable {
+            self.forget_secrets();
             self.unlock = Unlock::Closed(None);
             let done = self.gate.lock(&mut self.store);
             self.note(done);
@@ -840,7 +857,7 @@ impl App {
 
     fn joined(&mut self) {
         self.seen_by_someone = true;
-        self.turning_on = TurningOn::No;
+        self.verifying = None;
         self.quit_asked = None;
         self.gate = lock::Gate::default();
         self.unlock = Unlock::Closed(None);
@@ -850,7 +867,8 @@ impl App {
 
     fn left(&mut self) {
         self.seen_by_someone = false;
-        self.turning_on = TurningOn::No;
+        self.verifying = None;
+        self.forget_secrets();
         let alone = self.lockable && self.unlock == Unlock::Open && !home::held(&self.db);
         self.unlock = Unlock::Closed(None);
         let done = match alone {
@@ -875,23 +893,34 @@ impl App {
         }
     }
 
-    fn asks_to_turn_on(&mut self) -> bool {
-        let wanted = self.turning_on == TurningOn::Wanted;
-        if wanted {
-            self.turning_on = TurningOn::Asked;
+    fn want_owner(&mut self, of: Owner) {
+        if self.verifying.is_none() {
+            self.verifying = Some(Verifying { of, asked: false });
         }
-        wanted
     }
 
-    fn turn_on(&mut self, answer: Result<(), Refusal>) {
-        self.turning_on = TurningOn::No;
+    fn asks_owner(&mut self) -> Option<&'static str> {
+        let waiting = self.verifying.as_mut().filter(|v| !v.asked)?;
+        waiting.asked = true;
+        Some(match &waiting.of {
+            Owner::LockOn => say!("ロックを有効にする"),
+            Owner::Change(change) => change.asked(),
+        })
+    }
+
+    fn verified(&mut self, of: Owner, answer: Result<(), Refusal>) {
         match answer {
             Ok(()) => {
                 let now = malakt_core::now_ms() / 1000;
                 self.used_at = now;
-                let done = self.write(lock::enable);
-                self.note(done);
-                self.keep_open(now);
+                match of {
+                    Owner::LockOn => {
+                        let done = self.write(lock::enable);
+                        self.note(done);
+                        self.keep_open(now);
+                    }
+                    Owner::Change(change) => self.apply(&change),
+                }
             }
             Err(Refusal::NoPasskey) => {
                 self.notice = Some(say!("この端末にはパスキーがありません").into());
@@ -900,9 +929,39 @@ impl App {
         }
     }
 
+    fn apply(&mut self, change: &Change) {
+        match change.run(&mut self.store) {
+            Ok(done) => {
+                for pane in self.panes.values_mut() {
+                    if let Pane::Settings {
+                        page: Some(page), ..
+                    } = pane
+                    {
+                        if page.shows(&change.id) {
+                            page.took(&done);
+                        }
+                    }
+                }
+                self.note(Ok(()));
+            }
+            Err(error) => self.note(Err(error)),
+        }
+    }
+
+    fn forget_secrets(&mut self) {
+        for pane in self.panes.values_mut() {
+            if let Pane::Settings {
+                page: Some(page), ..
+            } = pane
+            {
+                page.forget_secret();
+            }
+        }
+    }
+
     fn unlocked(&mut self, answer: Result<(), Refusal>) {
-        if self.turning_on == TurningOn::Asked {
-            return self.turn_on(answer);
+        if let Some(waiting) = self.verifying.take_if(|v| v.asked) {
+            return self.verified(waiting.of, answer);
         }
         if self.unlock != Unlock::Asking {
             return;
@@ -1092,8 +1151,11 @@ impl App {
             }
             Pane::Tasks(list) => {
                 let lists = &mut self.drafts.lists;
-                let kept =
-                    |(of, kept): &(PaneId, Box<TaskList>)| kept.place == list.place && mine(*of);
+                let target = list.open.as_ref().map(|(task, _)| task.id.clone());
+                let kept = |(of, kept): &(PaneId, Box<TaskList>)| {
+                    let shows = |id| kept.open.as_ref().is_some_and(|(task, _)| task.id == id);
+                    kept.place == list.place && mine(*of) && target.clone().is_none_or(shows)
+                };
                 if let Some(ix) = lists.iter().rposition(kept) {
                     *list = lists.remove(ix).1;
                 }
@@ -2748,11 +2810,7 @@ impl App {
         *back = 0;
         let (busy, far) = (chat.busy(), chat.in_app());
         let text = editor.take();
-        if !busy {
-            if let Some(text) = self.send(id, text) {
-                *editor = Editor::with(&text);
-            }
-        } else if far {
+        if !busy || far {
             if let Some(text) = self.send(id, text) {
                 *editor = Editor::with(&text);
             }
@@ -3026,8 +3084,8 @@ impl App {
                     return;
                 }
                 if name == LOCK_ON {
-                    if !self.lockable && self.turning_on == TurningOn::No {
-                        self.turning_on = TurningOn::Wanted;
+                    if !self.lockable {
+                        self.want_owner(Owner::LockOn);
                     }
                     return;
                 }
@@ -3088,6 +3146,9 @@ impl App {
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
         page.locked = self.lockable;
+        if page.of == Page::Skills {
+            self.store.put_folder_skills(folders::read(&self.homes));
+        }
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
@@ -3100,6 +3161,14 @@ impl App {
             Ok(manage::Step::Said(said)) => {
                 self.note(Ok(()));
                 self.notice = Some(said);
+            }
+            Ok(manage::Step::Verify(change)) => {
+                self.note(Ok(()));
+                self.want_owner(Owner::Change(change));
+            }
+            Ok(manage::Step::Copy(text)) => {
+                self.copying = Some(text);
+                self.notice = Some(say!("アクセスキーをコピーしました。").into());
             }
             Ok(manage::Step::Pair) => {
                 self.note(Ok(()));
@@ -3875,8 +3944,11 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         _ => true,
                     };
                     app.remember_bot();
-                    if app.asks_to_turn_on() {
-                        let _ = wire::ask_verify(&mut on.stream, say!("ロックを有効にする"));
+                    if let Some(action) = app.asks_owner() {
+                        let _ = wire::ask_verify(&mut on.stream, action);
+                    }
+                    if let Some(text) = app.copying.take() {
+                        let _ = wire::copy(&mut on.stream, &text);
                     }
                     if !stay {
                         let _ = on.stream.shutdown(Shutdown::Both);
@@ -3947,19 +4019,37 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_sort_is_applied_to_the_first_list_after_unlocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("q7.sqlite3");
+        let mut store = Store::open(&db).unwrap();
+        lock::enable(&mut store).unwrap();
+        store.set_setting(filter::DESCENDING, Some("1")).unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&db, Vec::new(), out).unwrap();
+        app.unlock = Unlock::Asking;
+        app.unlocked(Ok(()));
+        let descending = app.panes.values().any(|pane| match pane {
+            Pane::Tasks(list) => list.query.descending,
+            _ => false,
+        });
+        assert!(descending);
+    }
+
+    #[test]
     fn the_lock_turns_on_only_after_the_passkey_passes() {
         let (_dir, mut app) = open_app();
         settings_at(&mut app, LOCK_ON);
         for (answer, on) in [(Err(Refusal::NoPasskey), false), (Ok(()), true)] {
             press(&mut app, KeyCode::Enter);
-            assert!(app.asks_to_turn_on());
-            assert!(!app.asks_to_turn_on());
+            assert!(app.asks_owner().is_some());
+            assert!(app.asks_owner().is_none());
             app.unlocked(answer);
             assert_eq!(lock::is_enabled(&app.store).unwrap(), on);
             assert!(!app.locked);
         }
         press(&mut app, KeyCode::Enter);
-        assert!(!app.asks_to_turn_on());
+        assert!(app.asks_owner().is_none());
     }
 
     #[test]

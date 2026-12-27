@@ -11,6 +11,7 @@ name = "malakt"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 malakt-words.workspace = true
 malakt-core.workspace = true
 malakt-ai.workspace = true

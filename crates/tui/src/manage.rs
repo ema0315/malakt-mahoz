@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use malakt_core::{view, Error, Store};
+use malakt_core::access::{self as keyring, HoursMode, WEEKDAYS};
+use malakt_core::{lock, view, Error, Store};
+use malakt_screens::native::access;
 use malakt_screens::screen::View as Screen;
-use malakt_words::say;
+use malakt_words::{say, tell};
 use serde_json::{json, Value};
 
 use crate::editor::Editor;
@@ -18,6 +21,8 @@ pub const PLUGINS: &str = "Plugins";
 pub const EXPORT: &str = "Export";
 pub const IMPORT: &str = "Import";
 pub const SYNC: &str = "PhoneAccess";
+pub const KEYS: &str = "McpKeys";
+pub const RULES: &str = "McpKeyless";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
@@ -31,6 +36,8 @@ pub enum Page {
     Export,
     Import,
     Sync,
+    Keys,
+    Rules,
 }
 
 impl Page {
@@ -46,6 +53,8 @@ impl Page {
             EXPORT => Some(Self::Export),
             IMPORT => Some(Self::Import),
             SYNC => Some(Self::Sync),
+            KEYS => Some(Self::Keys),
+            RULES => Some(Self::Rules),
             _ => None,
         }
     }
@@ -58,7 +67,9 @@ impl Page {
             Self::Catch => "catch",
             Self::People => "person",
             Self::Bots => "bot",
-            Self::Plugins | Self::Export | Self::Import | Self::Sync => "",
+            Self::Plugins | Self::Export | Self::Import | Self::Sync | Self::Keys | Self::Rules => {
+                ""
+            }
         }
     }
 
@@ -74,6 +85,8 @@ impl Page {
             Self::Export => say!("エクスポート"),
             Self::Import => say!("インポート"),
             Self::Sync => say!("デバイス間同期"),
+            Self::Keys => say!("アクセスキー"),
+            Self::Rules => say!("キーなしの接続"),
         }
     }
 }
@@ -104,6 +117,61 @@ pub enum Press {
         edit: bool,
     },
     Pair,
+    Access(Change),
+    Enter {
+        change: Change,
+        value: String,
+    },
+    Copy(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub command: &'static str,
+    pub id: String,
+    pub values: BTreeMap<String, String>,
+}
+
+impl Change {
+    fn new(command: &'static str, id: &str, values: &[(&str, String)]) -> Self {
+        let values = values
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect();
+        Self {
+            command,
+            id: id.to_owned(),
+            values,
+        }
+    }
+
+    fn with(mut self, value: String) -> Self {
+        self.values.insert("value".into(), value);
+        self
+    }
+
+    fn needs_owner(&self, store: &Store) -> malakt_core::Result<bool> {
+        if !lock::is_enabled(store)? {
+            return Ok(false);
+        }
+        Ok(match self.command {
+            "while_locked" => self.values.get("value").is_some_and(|on| on == "true"),
+            "rotate" => store.access_key(&self.id)?.while_locked,
+            _ => false,
+        })
+    }
+
+    pub fn asked(&self) -> &'static str {
+        match (self.command, self.values.contains_key("rule")) {
+            ("rotate", _) => say!("ロック中も使えるアクセスキーをローテートする"),
+            (_, true) => say!("ロック中もキーなしの接続を許可する"),
+            _ => say!("ロック中もこのアクセスキーを許可する"),
+        }
+    }
+
+    pub fn run(&self, store: &mut Store) -> malakt_core::Result<Value> {
+        access::run(store, self.command, &self.id, &self.values)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,6 +195,8 @@ pub enum Step {
     Ran,
     Said(String),
     Pair,
+    Verify(Change),
+    Copy(String),
 }
 
 pub struct Manage {
@@ -137,9 +207,10 @@ pub struct Manage {
     typing: Option<Press>,
     pub open: Option<String>,
     pub locked: bool,
+    secret: Option<(String, String)>,
     scope: Option<String>,
     choosing: Vec<(Value, usize)>,
-    doomed: bool,
+    doomed: Option<String>,
     back_to: usize,
 }
 
@@ -235,14 +306,94 @@ fn phones(store: &Store) -> malakt_core::Result<Value> {
             };
             json!({
                 "id":phone.id,"name":phone.name,"edit":phone.can_edit,
-                "state":{"text":access(phone.can_edit)},"note":seen
+                "state":{"text":permission(phone.can_edit)},"note":seen
             })
         })
         .collect();
     Ok(json!({"rows":rows}))
 }
 
-fn access(edit: bool) -> &'static str {
+fn keys(store: &Store, rules: bool) -> malakt_core::Result<Value> {
+    let mut shown = access::listed(store)?;
+    let listed = shown[if rules { "rules" } else { "keys" }].take();
+    let presets = shown["presets"].take();
+    let rows: Vec<Value> = list(&listed)
+        .iter()
+        .map(|key| {
+            let mut row = key.clone();
+            let name = match rules {
+                true => text(&key["title"]),
+                false => text(&key["name"]),
+            };
+            let note: Vec<String> = list(&key["facts"]).iter().map(text).collect();
+            row["name"] = json!(name);
+            row["state"] = json!({"text":key["state"]});
+            row["note"] = json!(note.join("  "));
+            row["presets"] = presets.clone();
+            row
+        })
+        .collect();
+    let empty = match rules {
+        true => say!("なし（アクセスキー必須）"),
+        false => say!("アクセスキーなし"),
+    };
+    Ok(json!({"rows":rows,"empty":empty,"weekdays":shown["weekdays"]}))
+}
+
+fn clock(value: &Value) -> String {
+    keyring::clock(value.as_u64().unwrap_or_default() as u32)
+}
+
+fn hours_lines(row: &Value, id: &str) -> Vec<Line> {
+    let mode = text(&row["hours"]);
+    let modes = [
+        ("always", HoursMode::Always),
+        ("everyday", HoursMode::Everyday),
+        ("weekdays", HoursMode::Weekdays),
+        ("per_day", HoursMode::PerDay),
+    ];
+    let at = modes.iter().position(|(m, _)| *m == mode).unwrap_or(0);
+    let next = modes[(at + 1) % modes.len()].0.to_owned();
+    let change = Change::new("hours", id, &[("value", next)]);
+    let label = modes[at].1.label();
+    let mut lines = vec![line(say!("利用時間"), label, Press::Access(change))];
+    if mode == "always" {
+        return lines;
+    }
+    let days = list(&row["days"]);
+    let times = |day: Option<usize>, slots: &Value, indent: &str| {
+        let mut lines = Vec::new();
+        for (slot, range) in list(slots).iter().enumerate() {
+            for (command, name) in [("from", say!("開始時刻")), ("to", say!("終了時刻"))] {
+                let mut values = vec![("slot", slot.to_string())];
+                values.extend(day.map(|day| ("day", day.to_string())));
+                let change = Change::new(command, id, &values);
+                let value = clock(&range[command]);
+                let press = Press::Enter {
+                    change,
+                    value: value.clone(),
+                };
+                lines.push(line(format!("{indent}{name}"), value, press));
+            }
+        }
+        lines
+    };
+    if mode == "per_day" {
+        for (day, (name, slots)) in WEEKDAYS.iter().zip(days).enumerate() {
+            let on = !list(slots).is_empty();
+            let change = Change::new("day", id, &[("day", day.to_string())]);
+            let mark = if on { say!("オン") } else { say!("オフ") };
+            let name = format!("  {}", tell(name));
+            lines.push(line(name, mark, Press::Access(change)));
+            lines.extend(times(Some(day), slots, "    "));
+        }
+    } else if let Some(slots) = days.iter().find(|slots| !list(slots).is_empty()) {
+        lines.extend(times(None, slots, "  "));
+    }
+    lines
+}
+
+fn permission(edit: bool) -> &'static str {
     match edit {
         true => say!("編集"),
         false => say!("閲覧のみ"),
@@ -381,9 +532,10 @@ impl Manage {
             typing: None,
             open: None,
             locked: false,
+            secret: None,
             scope: None,
             choosing: Vec::new(),
-            doomed: false,
+            doomed: None,
             back_to: 0,
         }
     }
@@ -392,6 +544,7 @@ impl Manage {
         Ok(match self.of {
             Page::Plugins => plugins(store)?,
             Page::Sync => phones(store)?,
+            Page::Keys | Page::Rules => keys(store, self.of == Page::Rules)?,
             Page::Export | Page::Import => json!({}),
             Page::People => people(see(store, json!({"view":"people"}))?),
             Page::Bots => {
@@ -453,6 +606,17 @@ impl Manage {
                 Press::Open(text(&row["id"])),
             )
         }));
+        if let Page::Keys | Page::Rules = self.of {
+            if lines.is_empty() {
+                lines.push(line(text(&shown["empty"]), "", Press::Nothing));
+            }
+            let (command, name) = match self.of {
+                Page::Keys => ("issue", say!("アクセスキーを発行")),
+                _ => ("add_rule", say!("キーなしで使える時間を追加")),
+            };
+            let change = Change::new(command, "", &[]);
+            lines.push(line(name, "", Press::Access(change)));
+        }
         lines.extend(list(&shown["lost"]).iter().map(|lost| {
             let name = say!("「{name}」を戻す", name = text(&lost["name"]));
             line(name, "", Press::Act(lost["act"].clone()))
@@ -508,14 +672,110 @@ impl Manage {
         };
         vec![
             line(say!("名前"), text(&row["name"]), Press::Nothing),
-            line(say!("権限"), access(edit), share),
+            line(say!("権限"), permission(edit), share),
             line(say!("状態"), text(&row["note"]), Press::Nothing),
             self.delete(id),
         ]
     }
 
+    fn access_key(&self, row: &Value) -> Vec<Line> {
+        let id = text(&row["id"]);
+        let rule = self.of == Page::Rules;
+        let press =
+            |command, value: String| Press::Access(Change::new(command, &id, &[("value", value)]));
+        let enter = |command, value: String| Press::Enter {
+            change: Change::new(command, &id, &[]),
+            value,
+        };
+        let mut lines = Vec::new();
+        if let Some((_, secret)) = self.secret.as_ref().filter(|(of, _)| *of == id) {
+            lines.push(line(say!("キー"), secret.clone(), Press::Nothing));
+            let copy = Press::Copy(secret.clone());
+            lines.push(line(say!("キーをコピー"), "", copy));
+        }
+        if !rule {
+            let name = text(&row["name"]);
+            lines.push(line(say!("名前"), name.clone(), enter("name", name)));
+            lines.push(line(say!("キー"), text(&row["masked"]), Press::Nothing));
+            lines.push(line(
+                say!("状態"),
+                text(&row["state"]["text"]),
+                Press::Nothing,
+            ));
+        }
+        let read_only = row["read_only"] == true;
+        let ability = match read_only {
+            true => say!("読み取りのみ"),
+            false => say!("読み書き"),
+        };
+        let turned = press("read_only", (!read_only).to_string());
+        lines.push(line(say!("できること"), ability, turned));
+        let open = row["while_locked"] == true;
+        let allowed = match open {
+            true => say!("アクセスを許可する"),
+            false => say!("アクセスを不可能にする"),
+        };
+        let mut change = Change::new("while_locked", &id, &[("value", (!open).to_string())]);
+        if rule {
+            change.values.insert("rule".into(), String::new());
+        }
+        lines.push(line(say!("ロック中"), allowed, Press::Access(change)));
+        for (command, name, shown) in [
+            ("starts", say!("開始"), "startsText"),
+            ("expires", say!("期限"), "expiresText"),
+        ] {
+            let typed = enter(command, text(&row[command]));
+            lines.push(line(name, text(&row[shown]), typed));
+        }
+        lines.extend(list(&row["presets"]).iter().map(|preset| {
+            let name = format!("  {}", text(&preset["name"]));
+            line(name, "", press("expires_in", text(&preset["id"])))
+        }));
+        lines.extend(hours_lines(row, &id));
+        if !rule {
+            lines.push(line(text(&row["issued"]), "", Press::Nothing));
+            let name = match self.doomed.as_deref() {
+                Some("rotate") => say!("もう一度押すとローテート"),
+                _ => say!("ローテート"),
+            };
+            let rotate = Press::Access(Change::new("rotate", &id, &[]));
+            lines.push(line(name, "", rotate));
+        }
+        let (command, name) = match (rule, self.doomed.as_deref()) {
+            (false, Some("revoke")) => ("revoke", say!("もう一度押すと失効")),
+            (false, _) => ("revoke", say!("失効させる")),
+            (true, Some("remove_rule")) => ("remove_rule", say!("もう一度押すと削除")),
+            (true, _) => ("remove_rule", say!("削除")),
+        };
+        let gone = Press::Access(Change::new(command, &id, &[]));
+        lines.push(line(name, "", gone));
+        lines
+    }
+
+    pub fn took(&mut self, done: &Value) {
+        if let Some(secret) = done["secret"].as_str() {
+            let id = text(&done["made"]);
+            self.secret = Some((id, secret.to_owned()));
+        }
+        if let Some(id) = done["made"].as_str().filter(|id| !id.is_empty()) {
+            if self.open.as_deref() != Some(id) {
+                self.back_to = self.at;
+                self.open = Some(id.to_owned());
+                self.at = 0;
+            }
+        }
+    }
+
+    pub fn shows(&self, id: &str) -> bool {
+        self.open.as_deref() == Some(id)
+    }
+
+    pub fn forget_secret(&mut self) {
+        self.secret = None;
+    }
+
     fn delete(&self, id: String) -> Line {
-        let name = match (self.of, self.doomed) {
+        let name = match (self.of, self.doomed.is_some()) {
             (Page::Sync, true) => say!("もう一度押すと取り消し"),
             (Page::Sync, false) => say!("登録を取り消す"),
             (_, true) => say!("もう一度押すと削除"),
@@ -528,6 +788,7 @@ impl Manage {
         match self.of {
             Page::Plugins => return self.plugin(row),
             Page::Sync => return self.phone(row),
+            Page::Keys | Page::Rules => return self.access_key(row),
             _ => {}
         }
         let id = text(&row["id"]);
@@ -601,7 +862,7 @@ impl Manage {
             }
             return Ok(Step::Stay);
         }
-        let again = std::mem::take(&mut self.doomed);
+        let armed = self.doomed.take();
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.scroll(true),
             KeyCode::Down | KeyCode::Char('j') => self.scroll(false),
@@ -609,13 +870,14 @@ impl Manage {
                 if let Some((_, from)) = self.choosing.pop() {
                     self.at = from;
                 } else if self.open.take().is_some() {
+                    self.secret = None;
                     self.at = self.back_to;
                 } else {
                     return Ok(Step::Leave);
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => {
-                let step = self.press(store, again)?;
+                let step = self.press(store, armed)?;
                 self.read(store)?;
                 return Ok(step);
             }
@@ -636,6 +898,15 @@ impl Manage {
                     store,
                     json!({"act":"put","kind":kind,"id":id,"key":key,"value":typed}),
                 )?;
+                Step::Stay
+            }
+            Press::Enter { change, .. } => {
+                let mut value = typed.trim().to_owned();
+                if ["from", "to"].contains(&change.command) {
+                    let minutes = keyring::parse_clock(&value);
+                    value = minutes.map_or(value, |m| m.to_string());
+                }
+                change.clone().with(value).run(store)?;
                 Step::Stay
             }
             _ if typed.trim().is_empty() => Step::Stay,
@@ -660,7 +931,7 @@ impl Manage {
         Ok(step)
     }
 
-    fn press(&mut self, store: &mut Store, again: bool) -> malakt_core::Result<Step> {
+    fn press(&mut self, store: &mut Store, armed: Option<String>) -> malakt_core::Result<Step> {
         let Some(chosen) = self.lines.get(self.at) else {
             return Ok(Step::Stay);
         };
@@ -710,9 +981,28 @@ impl Manage {
             }
             Press::Share { id, edit } => store.set_phone_can_edit(&id, edit)?,
             Press::Pair => return Ok(Step::Pair),
+            Press::Copy(text) => return Ok(Step::Copy(text)),
+            Press::Enter { value, .. } => self.editor = Some(Editor::with(&value)),
+            Press::Access(change) => {
+                let grave = ["rotate", "revoke", "remove_rule"].contains(&change.command);
+                if grave && armed.as_deref() != Some(change.command) {
+                    self.doomed = Some(change.command.to_owned());
+                    return Ok(Step::Stay);
+                }
+                if change.needs_owner(store)? {
+                    return Ok(Step::Verify(change));
+                }
+                let done = change.run(store)?;
+                if ["revoke", "remove_rule"].contains(&change.command) {
+                    self.open = None;
+                    self.secret = None;
+                    self.at = self.back_to;
+                }
+                self.took(&done);
+            }
             Press::Delete(id) => {
-                if !again {
-                    self.doomed = true;
+                if armed.as_deref() != Some(id.as_str()) {
+                    self.doomed = Some(id);
                     return Ok(Step::Stay);
                 }
                 match self.of {
@@ -956,5 +1246,58 @@ mod tests {
             let asked = press(&mut page, &mut s, KeyCode::Enter);
             assert_eq!(matches!(asked, Step::Pair), pairs);
         }
+    }
+
+    #[test]
+    fn a_key_is_shown_once_and_revoked_on_the_second_press() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Keys);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "アクセスキーを発行");
+        assert!(page.lines[0].value.starts_with(keyring::SECRET_PREFIX));
+        choose(&mut page, &mut s, "できること");
+        assert!(s.access_keys().unwrap()[0].read_only);
+        press(&mut page, &mut s, KeyCode::Esc);
+        choose(&mut page, &mut s, "新規アクセスキー");
+        assert_eq!(page.lines[0].name, "名前");
+        choose(&mut page, &mut s, "失効させる");
+        assert_eq!(s.access_keys().unwrap().len(), 1);
+        choose(&mut page, &mut s, "もう一度押すと失効");
+        assert!(s.access_keys().unwrap().is_empty());
+    }
+
+    #[test]
+    fn opening_a_key_to_the_locked_app_asks_for_the_passkey() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.issue_access_key("q7xk2mvp", false, false).unwrap().key.id;
+        lock::enable(&mut s).unwrap();
+        lock::mark_open(&mut s, malakt_core::now_ms() / 1000).unwrap();
+        let mut page = Manage::new(Page::Keys);
+        page.read(&mut s).unwrap();
+        press(&mut page, &mut s, KeyCode::Enter);
+        page.at = page
+            .lines
+            .iter()
+            .position(|l| l.name == "ロック中")
+            .unwrap();
+        let Step::Verify(change) = press(&mut page, &mut s, KeyCode::Enter) else {
+            panic!()
+        };
+        assert!(!s.access_key(&id).unwrap().while_locked);
+        change.run(&mut s).unwrap();
+        assert!(s.access_key(&id).unwrap().while_locked);
+    }
+
+    #[test]
+    fn the_hours_of_a_rule_are_typed_as_times() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut page = Manage::new(Page::Rules);
+        page.read(&mut s).unwrap();
+        choose(&mut page, &mut s, "キーなしで使える時間を追加");
+        choose(&mut page, &mut s, "利用時間");
+        choose(&mut page, &mut s, "  開始時刻");
+        page.editor = Some(Editor::with("8:30"));
+        press(&mut page, &mut s, KeyCode::Enter);
+        assert_eq!(s.keyless_rules().unwrap()[0].windows[0].from, 510);
     }
 }

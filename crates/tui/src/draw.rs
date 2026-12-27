@@ -296,7 +296,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             None,
         ));
     };
-    let unread = notices::unread(&app.notices);
+    let unread = app.unread;
     rows.push((say!("ホーム").into(), String::new(), Some(Go::Home)));
     rows.push((
         say!("通知").into(),
@@ -2636,6 +2636,7 @@ mod tests {
         let task = store.create_task(None, &draft).unwrap();
         let related = Related {
             parent: Some("h3nd8w".into()),
+            repeat: None,
             subtasks: vec![(Status::Completed, "t4hz9w".into())],
             attached: vec!["m2kx9p".into()],
         };

@@ -982,6 +982,10 @@ impl Handle {
         run.tree.as_ref().is_some_and(|tree| tree.pid == pid)
     }
 
+    pub fn was_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
     }
