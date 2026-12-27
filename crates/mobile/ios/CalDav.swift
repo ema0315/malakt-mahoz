@@ -371,7 +371,7 @@ private struct AccountForm: View {
     let layer: DialogLayer
     @ObservedObject var accounts: Accounts
     let service: Service
-    @State private var syncs: Bool
+    @State private var syncs = true
     @State private var host = ""
     @State private var user = ""
     @State private var secret = ""
@@ -390,7 +390,6 @@ private struct AccountForm: View {
         self.layer = layer
         self.accounts = accounts
         self.service = service
-        _syncs = State(initialValue: service.login)
     }
 
     var body: some View {
@@ -404,7 +403,7 @@ private struct AccountForm: View {
     @ViewBuilder private var form: some View {
         VStack(alignment: .leading, spacing: s(2)) {
             if !service.login {
-                Labelled(name: tr("方法")) { pick(way(syncs), "intake-mode", tr("方法"), [false, true].map { on in Choice(way(on), "", on == syncs) { syncs = on } }) }
+                Labelled(name: tr("方法")) { pick(way(syncs), "intake-mode", tr("方法"), [true, false].map { on in Choice(way(on), "", on == syncs) { syncs = on } }) }
             }
             if syncs { account } else { source }
         }

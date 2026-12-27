@@ -11042,6 +11042,10 @@ fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "intake-pick-redmine");
+    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
+    ui(cx, window, |window, cx| {
+        settings.update(cx, |s, cx| s.set_sync_mode(false, window, cx))
+    });
     click(cx, window, "intake-run");
     assert!(visible(cx, window, "caldav-add-error"));
     cx.update(|cx| {
@@ -11099,13 +11103,6 @@ fn open_sync_service(
     (window, view, secrets)
 }
 
-fn turn_on_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
-}
-
 fn finish_sync(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
     assert!(visible(cx, window, ("caldav-new-on", 0usize)));
@@ -11125,7 +11122,7 @@ fn keyed_projects_are_synced(
 ) {
     use malakt_caldav::http::{Discovery, Found};
     use malakt_mahoz::caldav::Secrets;
-    let (window, view, secrets) = open_sync_service(
+    let (window, _, secrets) = open_sync_service(
         cx,
         provider,
         std::sync::Arc::new(move |got, user, key| {
@@ -11142,11 +11139,6 @@ fn keyed_projects_are_synced(
             })
         }),
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-file").visible());
-    });
-    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
@@ -11211,7 +11203,7 @@ fn token_lists_are_synced(
 ) {
     use malakt_caldav::http::{Discovery, Found};
     use malakt_mahoz::caldav::Secrets;
-    let (window, view, secrets) = open_sync_service(
+    let (window, _, secrets) = open_sync_service(
         cx,
         provider,
         std::sync::Arc::new(move |url, login, key| {
@@ -11228,12 +11220,6 @@ fn token_lists_are_synced(
             })
         }),
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-file").visible());
-        assert!(window.try_find("caldav-password").is_none());
-    });
-    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
@@ -11278,7 +11264,7 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
     use malakt_mahoz::caldav::Secrets;
     let url = malakt_caldav::slack::account_url(&["F0LIST0001".to_owned()]);
     let expected = url.clone();
-    let (window, view, secrets) = open_sync_service(
+    let (window, _, secrets) = open_sync_service(
         cx,
         "intake-pick-slack",
         std::sync::Arc::new(move |url, user, token| {
@@ -11295,11 +11281,6 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
             })
         }),
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-slack-kind").visible());
-    });
-    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-slack-kind").is_none());
         assert!(window.try_find("caldav-password").is_none());
