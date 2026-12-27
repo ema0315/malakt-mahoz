@@ -61,6 +61,14 @@ final class WorkScreen: UIWindow {
 
     override func sendEvent(_ event: UIEvent) {
         super.sendEvent(event)
+        if event.type == .touches {
+            for touch in event.allTouches ?? [] {
+                TouchView.follow(touch)
+                #if NAVIGATION_TEST
+                Touches.note(touch)
+                #endif
+            }
+        }
         if event.type == .presses || event.allTouches?.contains(where: { $0.phase == .began }) == true { m?.resetTimer() }
         Keyboard.touch()
         Footing.shared.touch(event)
@@ -71,6 +79,32 @@ final class WorkScreen: UIWindow {
         return m != nil
     }
 }
+
+#if NAVIGATION_TEST
+@MainActor private enum Touches {
+    static let file = FileManager.default.temporaryDirectory.appendingPathComponent("touches.txt")
+
+    static func note(_ touch: UITouch) {
+        guard ProcessInfo.processInfo.environment["MALAKT_FINGER_TERMINAL"] != nil else { return }
+        let phase: String
+        switch touch.phase {
+        case .began: phase = "began"
+        case .ended: phase = "ended"
+        case .cancelled: phase = "cancelled"
+        default: return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let view = touch.view.map { "\(type(of: $0)) \($0.accessibilityIdentifier ?? "")" } ?? "no view"
+        let gestures = (touch.gestureRecognizers ?? []).map { "\(type(of: $0)):\($0.state.rawValue)" }.joined(separator: " ")
+        let line = String(format: "TOUCH %.2f %@ late %.2f %@ | %@\n", now, phase, now - touch.timestamp, view, gestures)
+        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        guard let out = try? FileHandle(forWritingTo: file) else { return }
+        _ = try? out.seekToEnd()
+        try? out.write(contentsOf: Data(line.utf8))
+        try? out.close()
+    }
+}
+#endif
 
 @objc(MalaktSceneDelegate)
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
