@@ -1227,7 +1227,37 @@ impl App {
         }
     }
 
-    fn key_history(&mut self, id: &mut String, open: &mut Option<Box<History>>, key: KeyEvent) {
+    fn move_draft(&mut self, from: &str, to: &str, editor: &mut Editor) {
+        let bot = |id| self.chats.get(id).map(|c| c.bot.clone());
+        let (Some(old), Some(new)) = (bot(from), bot(to)) else {
+            return;
+        };
+        if editor.editing.as_ref().is_some_and(|(of, _)| of != to) {
+            *editor = Editor::default();
+        }
+        if old == new {
+            return;
+        }
+        let pane = self.focus();
+        let left = std::mem::take(editor);
+        if !left.is_empty() {
+            self.drafts.bots.push((Some(pane), old, left));
+        }
+        let open = &self.panes;
+        let mine = |of: PaneId| [pane, of].contains(&DOCK) || of == pane || !open.contains_key(&of);
+        let mut kept = self.drafts.bots.iter();
+        if let Some(ix) = kept.rposition(|(of, b, _)| *b == new && of.is_none_or(mine)) {
+            *editor = self.drafts.bots.remove(ix).2;
+        }
+    }
+
+    fn key_history(
+        &mut self,
+        id: &mut String,
+        open: &mut Option<Box<History>>,
+        editor: &mut Editor,
+        key: KeyEvent,
+    ) {
         let Some(history) = open else {
             return;
         };
@@ -1241,6 +1271,7 @@ impl App {
             KeyCode::Enter => {
                 let chosen = found.get(history.at).map(|row| (*row).clone());
                 if let Some(chat) = chosen.and_then(|row| self.open_listed(&row)) {
+                    self.move_draft(id, &chat, editor);
                     *id = chat;
                     *open = None;
                 }
@@ -1666,13 +1697,17 @@ impl App {
                     self.notice = told["error"].as_str().map(str::to_owned);
                 }
                 let edited = id.and_then(|id| self.edited.remove(&id));
-                let added = id.and_then(|id| self.added.remove(&id));
-                if let (Some((id, text)), Some(why)) = (added, told["error"].as_str()) {
-                    self.put_back(&id, &text);
-                    if let Some(at) = edited {
-                        self.reopen(&id, at);
+                if let Some((id, text)) = id.and_then(|id| self.added.remove(&id)) {
+                    match told["error"].as_str() {
+                        Some(why) => {
+                            self.put_back(&id, &text);
+                            if let Some(at) = edited {
+                                self.reopen(&id, at);
+                            }
+                            self.notice = Some(why.to_owned());
+                        }
+                        None => self.follow_again(&id, &text, edited),
                     }
-                    self.notice = Some(why.to_owned());
                 }
                 let sent = id.and_then(|id| self.sent.remove(&id));
                 if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
@@ -1686,9 +1721,20 @@ impl App {
         }
     }
 
+    fn follow_again(&mut self, id: &str, text: &str, edited: Option<usize>) {
+        let Some(chat) = self.chats.get_mut(id).filter(|c| !c.in_app()) else {
+            return;
+        };
+        match edited {
+            Some(at) => chat.edit_in_app(at, text),
+            None => chat.say_in_app(text),
+        }
+    }
+
     fn desk_gone(&mut self) {
         self.desk = None;
         self.lookups.app_gone();
+        self.meters.app_gone();
         let sent = std::mem::take(&mut self.sent);
         if !std::mem::take(&mut self.reacting).is_empty() {
             self.notice =
@@ -2128,7 +2174,10 @@ impl App {
                     *react = self.open_react(chat).map(Box::new);
                 }
                 _ if history.is_some() => {
-                    self.key_history(chat, history, key);
+                    self.key_history(chat, history, editor, key);
+                    if history.is_none() && key.code == KeyCode::Enter {
+                        *chooser = None;
+                    }
                     *back = 0;
                     *link = None;
                 }
@@ -4065,6 +4114,50 @@ mod tests {
         assert_eq!(app.setting(KEY, None), "••••w2ze");
         press(&mut app, KeyCode::Delete);
         assert_eq!(app.keychain.get(provider).unwrap(), None);
+    }
+
+    fn saved_chat(app: &mut App, id: &str, bot: &str, title: &str) {
+        let item = json!({"k": "user", "t": title});
+        let chat = json!({"id": id, "bot": bot, "items": [item]});
+        chats::save(&mut app.store, id, &chat).unwrap();
+        app.note(Ok(()));
+    }
+
+    fn open_from_history(app: &mut App, title: &str) {
+        ctrl(app, 'o');
+        typed(app, title);
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn a_draft_stays_with_its_bot_when_a_chat_of_another_bot_is_opened() {
+        let (_dir, mut app) = open_app();
+        let first = app.bots[0].id.clone();
+        let second = app.store.create_ai_bot("w5t2n6", "").unwrap().id;
+        saved_chat(&mut app, "q7xk", &first, "h3vz");
+        saved_chat(&mut app, "m8k3", &second, "v9p4");
+        app.go(Go::Chat("c4".into()));
+        app.chats.insert("c4".into(), Chat::new("c4", &first));
+        typed(&mut app, "k3v8x1");
+        for (title, chat, draft) in [("v9p4", "m8k3", ""), ("h3vz", "q7xk", "k3v8x1")] {
+            open_from_history(&mut app, title);
+            assert_eq!(bot_chat(&app), chat);
+            assert_eq!(bot_text(&app), draft);
+        }
+    }
+
+    #[test]
+    fn a_follow_up_taken_after_the_answer_ended_is_followed_again() {
+        let (_dir, mut app) = open_app();
+        let mut chat = Chat::new("c4", &app.bots[0].id);
+        chat.say_in_app("q7xk");
+        chat.told_by_app(&json!({"running": false, "steps": [], "text": "w5t2"}));
+        app.chats.insert("c4".into(), chat);
+        app.added.insert(7, ("c4".into(), "m8k3".into()));
+        app.told(&json!({"id": 7, "ok": null}));
+        assert!(app.chats["c4"].in_app() && app.chats["c4"].busy());
+        let last = app.chats["c4"].items().last().unwrap();
+        assert_eq!(last["t"], "m8k3");
     }
 
     #[test]
