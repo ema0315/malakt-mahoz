@@ -4292,6 +4292,16 @@ private let turnLimit = 120
         typing.insertText("\n")
         await wait("answer of the PC") { rows(pane).contains("> 吾輩は猫") }
         await capture("pc-terminal")
+        typing.insertText("吾輩は猫である")
+        for _ in 0..<3 {
+            typing.deleteBackward()
+            let caret = typing.selectedTextRange?.start
+            check(caret.flatMap { typing.position(from: $0, offset: -1) } != nil, "something left for a held delete key")
+        }
+        await wait("repeated delete") { rows(pane).last == "$ 吾輩は猫" }
+        typing.text = ""
+        typing.textViewDidChange(typing)
+        await wait("delete by the keyboard itself") { rows(pane).last == "$ 吾輩は" && typing.text == PcTyping.filler }
     }
 
     private func pcAboveKeyboard() async throws {
@@ -4378,7 +4388,7 @@ private let turnLimit = 120
         await wait("key with Ctrl") { pane.sheet.back == 0 && rows(pane).contains("$ ^C") && pane.ctrl }
         guard let typing = field("pc-input") as? PcTyping else { throw Failure("screen of the PC") }
         typing.setMarkedText("ｑ", selectedRange: NSRange(location: 1, length: 0))
-        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text.isEmpty }
+        await wait("unsettled letter with Ctrl") { rows(pane).contains("$ [ctrl+q]") && !typing.composing && typing.text == PcTyping.filler }
         typing.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
         await tap("key:tab")
         await wait("keys while Ctrl is held") { rows(pane).contains("$ [ctrl+q][ctrl+a][ctrl+tab]") }

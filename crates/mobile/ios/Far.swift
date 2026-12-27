@@ -285,6 +285,7 @@ struct Pointer {
 }
 
 final class PcTyping: UITextView, UITextViewDelegate {
+    static let filler = "\u{200B}"
     weak var pane: GridPane?
     var moved: () -> Void = {}
 
@@ -305,6 +306,7 @@ final class PcTyping: UITextView, UITextViewDelegate {
         smartInsertDeleteType = .no
         keyboardAppearance = .dark
         accessibilityIdentifier = "pc-input"
+        text = PcTyping.filler
     }
 
     required init?(coder: NSCoder) { nil }
@@ -312,14 +314,16 @@ final class PcTyping: UITextView, UITextViewDelegate {
     var composing: Bool { markedTextRange != nil }
 
     private func flush() {
-        guard let said = text, !said.isEmpty else { return }
+        guard let all = text, all != PcTyping.filler else { return }
+        let said = all.replacingOccurrences(of: PcTyping.filler, with: "")
         if composing {
             guard pane?.ctrl == true, GridPane.keys(said) != nil else { return }
             super.unmarkText()
         }
-        text = ""
+        text = PcTyping.filler
         moved()
-        pane?.type(said)
+        if !all.contains(PcTyping.filler) { pane?.press("backspace") }
+        if !said.isEmpty { pane?.type(said) }
     }
 
     private func later() {
@@ -328,6 +332,10 @@ final class PcTyping: UITextView, UITextViewDelegate {
     }
 
     func textViewDidChange(_ view: UITextView) { later() }
+
+    func textViewDidChangeSelection(_ view: UITextView) {
+        if !composing, text == PcTyping.filler, selectedRange.location == 0 { selectedRange = NSRange(location: 1, length: 0) }
+    }
 
     override var hasText: Bool { true }
 
