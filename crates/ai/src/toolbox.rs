@@ -138,11 +138,18 @@ pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
     if !unknown.is_empty() {
         return Err(format!("次のツールはありません: {}", unknown.join("、")));
     }
-    let found: Vec<Value> = names
+    #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
+    let mut found: Vec<Value> = names
         .iter()
         .filter_map(|n| all.iter().find(|t| t.name == *n))
         .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}))
         .collect();
+    #[cfg(feature = "desktop")]
+    found.extend(
+        crate::tools::guides_for(&names)
+            .into_iter()
+            .map(|(_, guide)| json!({ "guide": guide })),
+    );
     Ok(Value::Array(found).to_string())
 }
 
