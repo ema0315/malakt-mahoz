@@ -876,6 +876,7 @@ pub(crate) fn setting_card(cx: &App) -> Div {
         .border_color(theme.border.opacity(0.6))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn setting_line(
     name: &'static str,
     note: Option<&'static str>,

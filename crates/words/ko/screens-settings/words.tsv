@@ -98,3 +98,6 @@ MCP HTTP ポート URL 自動 固定 Streamable HTTP Claude Code	MCP HTTP 포트
 {name}・{rule}	{name}, {rule}
 設定 並び 段組 レイアウト	설정 배치 단 레이아웃
 説明を表示	설명 표시
+発言の時間	메시지 시간
+会話の発言に乗せたとき	메시지에 마우스를 올렸을 때
+発言 時間 相対 絶対	메시지 시간 상대 절대

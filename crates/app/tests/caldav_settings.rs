@@ -191,11 +191,11 @@ fn a_typed_token_stays_outside_on_escape_and_across_modes(cx: &mut TestAppContex
     start(cx);
     let (window, view) = open(cx);
     add(cx, window, &view, "intake-pick-clickup");
-    click(cx, window, "intake-mode");
-    pick(cx, window, "同期する");
+    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
     click_input_press(cx, window, "caldav-password", "g7bn4ksw", "escape");
     assert!(is_adding(cx, &view));
     assert!(cx.update(|cx| view.read(cx).dialog_refused.is_some()));
+    cx.update(|cx| view.update(cx, |v, _| v.motion = false));
     press_outside(cx, window, &view);
     assert!(is_adding(cx, &view));
 

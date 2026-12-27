@@ -101,6 +101,7 @@ const FOLDERS_AND_PROGRAMS_OF_THE_PC: &[&str] = &[
     "フォルダから追加…",
     "拡張機能",
     "MCP に登録",
+    "言語を追加する",
     "AI のタブと同じにする",
 ];
 

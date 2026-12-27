@@ -110,9 +110,9 @@ impl Phone {
             .command("node")
             .args(["scripts/phone-tests.mjs", "record", &run.to_string(), kind])
             .arg("log")
-            .status()
+            .output()
             .unwrap();
-        assert!(done.success());
+        assert!(done.status.success());
     }
 
     fn chosen(&self) -> [String; 2] {

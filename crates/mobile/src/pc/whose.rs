@@ -30,7 +30,7 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
         | "SettingsArrange" | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus"
         | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember"
-        | "TaskAllDone" | "DueFormat" | "TimeBasis" | "StatsPeriod" | "StatsWeek"
+        | "TaskAllDone" | "DueFormat" | "ChatTime" | "TimeBasis" | "StatsPeriod" | "StatsWeek"
         | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots" | "AiAutoRun"
         | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser" | "AiRules"
         | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes" | "AiWatchInstruction"
