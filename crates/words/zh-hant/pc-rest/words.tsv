@@ -117,7 +117,7 @@ malakt-mahoz のアプリが起動していません。アプリを起動して�
 再生中の曲を読めませんでした: {e}	無法讀取正在播放的曲目：{e}
 window は task / pomodoro / timer / chat / shell のどれかです: {key}	window 必須是 task / pomodoro / timer / chat / shell 之一：{key}
 タスクのウィンドウ	任務視窗
-ポモドーロのウィンドウ	番茄鍾視窗
+ポモドーロのウィンドウ	番茄鐘視窗
 タイマーのウィンドウ	計時器視窗
 bots のウィンドウ	bots 視窗
 シェルのウィンドウ	Shell 視窗
