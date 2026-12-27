@@ -54,6 +54,7 @@ pub mod links;
 pub mod localpath;
 pub mod lock;
 pub mod markdown;
+pub mod mcp_config;
 pub mod mention;
 pub mod missed;
 pub mod model;
