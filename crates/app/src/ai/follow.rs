@@ -248,6 +248,7 @@ impl Session {
         self.busy_since = look.since;
         self.agent_wait.waiting = look.awaiting;
         self.streaming = Some(look.writing).filter(|text| !text.is_empty());
+        self.job_title = look.title;
         self.show_ask(look.ask);
         if let Some(scene) = look.scene {
             self.show_scene(scene);

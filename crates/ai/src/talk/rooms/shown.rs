@@ -114,6 +114,7 @@ pub struct ChatState {
     pub rows: Vec<Row>,
     pub writing: String,
     pub doing: String,
+    pub title: Option<String>,
     pub ask: Option<Pending>,
 }
 
@@ -125,7 +126,11 @@ pub(super) fn state(room: &Room, chat: &str) -> ChatState {
         running: room.run.as_ref().is_some_and(|run| !run.stopping),
         rows: rows(room),
         writing: room.writing.clone(),
-        doing: crate::doing::of_items(&room.items, !room.writing.is_empty()),
+        doing: crate::doing::titled(
+            room.title.as_deref(),
+            crate::doing::of_items(&room.items, !room.writing.is_empty()),
+        ),
+        title: room.title.clone(),
         ask: pending(room),
     }
 }

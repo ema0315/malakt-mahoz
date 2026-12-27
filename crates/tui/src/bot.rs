@@ -41,6 +41,7 @@ pub struct Chat {
     pub saved: Value,
     pub state: State,
     pub writing: String,
+    pub title: Option<String>,
     pub queued: Vec<(usize, u64)>,
     pub since: i64,
     pub waiting: bool,
@@ -70,6 +71,7 @@ impl Chat {
             saved,
             state: State::Idle,
             writing: String::new(),
+            title: None,
             queued: Vec::new(),
             since: 0,
             waiting: false,
@@ -856,6 +858,7 @@ impl Minds {
         let rows = rows.filter(|row| row.wait.as_ref().is_some_and(waits));
         chat.queued = rows.filter_map(|row| Some((row.at, row.id?))).collect();
         chat.writing = state.writing;
+        chat.title = state.title;
         chat.ask = state.ask.as_ref().map(|ask| ask.id);
         chat.state = match (state.ask, chat.failure()) {
             (Some(ask), _) => State::Asking(ask.text),

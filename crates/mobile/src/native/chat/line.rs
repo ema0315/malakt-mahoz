@@ -443,7 +443,8 @@ fn heard(
         | Step::Writing(_)
         | Step::Failed(_)
         | Step::Tool { .. }
-        | Step::Choices(_) => {}
+        | Step::Choices(_)
+        | Step::Title(_) => {}
     };
     match Talk::new(script.turns.clone()).round(&ask, line, &tell) {
         Ok(_) => {}
