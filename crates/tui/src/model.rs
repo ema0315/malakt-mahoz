@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 
 use malakt_ai::acp_options::{self, default_label, entry, models_key};
-use malakt_ai::provider::{display_name, Access, CatalogModel};
+use malakt_ai::provider::{display_name, CatalogModel};
 use malakt_ai::seat::{self, Choice, Lists, Seats};
+use malakt_ai::shelf::{by_access, shelve};
 use malakt_ai::{Effort, Provider};
 use malakt_core::Store;
 use malakt_words::say;
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
+use crate::agents::Found;
 use crate::app::Cursor;
 use crate::bot::only_in_app;
 use crate::editor::Editor;
@@ -48,13 +50,15 @@ pub struct Row {
 pub struct Around<'a> {
     pub app_open: bool,
     pub keyed: Option<&'a [Provider]>,
+    pub found: Option<&'a Found>,
 }
 
 impl<'a> Around<'a> {
-    pub fn of(app_open: bool, keyed: &'a Option<Vec<Provider>>) -> Self {
+    pub fn of(app_open: bool, keyed: &'a Option<Vec<Provider>>, found: &'a Option<Found>) -> Self {
         Self {
             app_open,
             keyed: keyed.as_deref(),
+            found: found.as_ref(),
         }
     }
 }
@@ -63,6 +67,7 @@ pub struct Known {
     seats: Seats,
     lists: Lists,
     agents: HashMap<String, Vec<CatalogModel>>,
+    local_url: bool,
 }
 
 impl Known {
@@ -75,11 +80,20 @@ impl Known {
             agents: agents
                 .and_then(|saved| serde_json::from_str(&saved).ok())
                 .unwrap_or_default(),
+            local_url: store
+                .setting(malakt_ai::moved::LOCAL_URL)
+                .ok()
+                .flatten()
+                .is_some_and(|url| !url.is_empty()),
         }
     }
 
     pub fn services(&self) -> Vec<Provider> {
         self.seats.providers()
+    }
+
+    pub fn seats(&self) -> &Seats {
+        &self.seats
     }
 
     fn agent_models(&self, provider: Provider, shell: Option<&str>) -> &[CatalogModel] {
@@ -139,41 +153,46 @@ impl Known {
         fits.unwrap_or(model)
     }
 
-    fn set(&self, provider: Provider, around: Around) -> bool {
+    fn set(&self, provider: Provider, now: &Seat, around: Around) -> bool {
         use malakt_ai::shelf::{is_set, Needs, Signs};
         let addressed = match provider {
-            Provider::Local => true,
+            Provider::Local => self.local_url || self.lists.of(provider).is_some(),
             _ => provider.compat().is_some_and(|c| !c.base.is_empty()),
         };
+        let shell = now.shell_for(&self.seats, provider);
         let signs = Signs {
             keyed: around.keyed.is_none_or(|keyed| keyed.contains(&provider)),
             addressed,
-            agents: None,
+            agents: around
+                .found
+                .and_then(|found| found.get(&shell))
+                .map(Vec::as_slice),
         };
         is_set(provider.as_str(), Needs::of(provider), signs)
     }
 
     fn services_like(&self, query: &str, now: &Seat, around: Around) -> Vec<Row> {
-        let place = |p: &Provider| {
-            let away = only_in_app(*p) && !around.app_open;
-            let access = Access::ALL.iter().position(|a| *a == p.access());
-            (*p != now.provider, !self.set(*p, around), away, access)
-        };
+        let found = around.found.and_then(|found| found.get(&None));
+        let found = found.map_or(&[][..], Vec::as_slice);
         let mut services = self.services();
-        services.sort_by_key(place);
+        by_access(&mut services, found);
+        let shelved = shelve(
+            services.iter().copied(),
+            |p| p.access().group(),
+            |p| self.set(*p, now, around),
+        );
         let mut rows = Vec::new();
-        for &provider in &services {
+        for provider in shelved.into_iter().flat_map(|(_, services)| services) {
             let access = provider.access();
             let words = format!("{} {} {}", provider.label(), access.badge(), access.group());
             if !words.to_lowercase().contains(query) && !provider.as_str().contains(query) {
                 continue;
             }
-            let (_, unset, away, _) = place(&provider);
             let mut notes = vec![access.badge()];
-            if unset {
+            if !self.set(provider, now, around) {
                 notes.push(say!("未設定"));
             }
-            if away {
+            if only_in_app(provider) && !around.app_open {
                 notes.push(say!("アプリが必要"));
             }
             rows.push(Row {
@@ -184,6 +203,11 @@ impl Known {
             });
         }
         if !query.is_empty() {
+            let mut services = self.services();
+            services.sort_by_key(|p| {
+                let place = found.iter().position(|id| id == p.as_str());
+                place.unwrap_or(found.len())
+            });
             for provider in services {
                 let models = self.models_like(provider, query, now).into_iter();
                 rows.extend(models.map(|row| Row {
@@ -442,6 +466,7 @@ mod tests {
     const OPEN: Around = Around {
         app_open: true,
         keyed: None,
+        found: None,
     };
 
     fn known(settings: &[(&str, serde_json::Value)]) -> Known {
@@ -558,12 +583,36 @@ mod tests {
         let around = Around {
             app_open: true,
             keyed: Some(&[Provider::Claude, Provider::OpenCode]),
+            found: None,
         };
         let chooser = Chooser::open(now, "", &known, around);
         let rows = chooser.rows(&known, around);
         let at = |p| rows.iter().position(|row| row.pick == Pick::Service(p));
         assert!(at(Provider::OpenCode) < at(Provider::OpenAi));
         assert!(rows[at(Provider::OpenAi).unwrap()].note.contains("未設定"));
+    }
+
+    #[test]
+    fn services_are_listed_in_the_order_of_the_app_wherever_the_chosen_one_is() {
+        let known = known(&[]);
+        let now = sits(Provider::Claude, "claude-opus-5-6", Effort::Default);
+        let found = Found::from([(None, vec!["acp-codex".to_owned()])]);
+        for app_open in [true, false] {
+            let around = Around {
+                app_open,
+                keyed: Some(&[Provider::Claude, Provider::OpenAi]),
+                found: Some(&found),
+            };
+            let chooser = Chooser::open(now.clone(), "", &known, around);
+            let rows = chooser.rows(&known, around);
+            let picks: Vec<_> = rows.iter().take(3).map(|row| row.pick.clone()).collect();
+            let agent = Provider::parse("acp-codex").unwrap();
+            assert_eq!(
+                picks,
+                [Provider::OpenAi, agent, Provider::Claude].map(Pick::Service)
+            );
+            assert!(rows.iter().skip(3).all(|row| row.note.contains("未設定")));
+        }
     }
 
     #[test]

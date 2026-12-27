@@ -1,3 +1,4 @@
+mod agents;
 mod app;
 pub mod bot;
 mod command;

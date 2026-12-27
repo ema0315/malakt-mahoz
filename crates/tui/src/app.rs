@@ -24,6 +24,7 @@ use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
+use crate::agents::{self, Found, Shells};
 use crate::bot::{self, Chat, Minds, State};
 use crate::desk::Desk;
 use crate::dots::{Album, Grain};
@@ -45,6 +46,7 @@ pub enum Msg {
     Fault(String),
     Errand(Told),
     Keyed(Vec<malakt_ai::Provider>),
+    Found(Found),
     Desk(Value),
     DeskGone,
     Busy(TcpStream),
@@ -243,6 +245,7 @@ pub struct App {
     sent: HashMap<u64, (String, String)>,
     choosing: HashSet<u64>,
     keyed: Option<Vec<malakt_ai::Provider>>,
+    found: Option<Found>,
     talked: Option<String>,
     pub docked: bool,
     pub layout: Layout,
@@ -300,6 +303,7 @@ impl App {
             sent: HashMap::new(),
             choosing: HashSet::new(),
             keyed: None,
+            found: None,
             talked: None,
             docked: false,
             layout: Layout::default(),
@@ -1045,7 +1049,7 @@ impl App {
     }
 
     pub fn around(&self) -> Around<'_> {
-        Around::of(self.app_open, &self.keyed)
+        Around::of(self.app_open, &self.keyed, &self.found)
     }
 
     fn open_chooser(&mut self, chat: &str, query: &str) -> Option<Chooser> {
@@ -1064,6 +1068,11 @@ impl App {
                 })
             });
             let _ = out.send(Msg::Keyed(keyed.collect()));
+        });
+        let shells = Shells::of_services(&self.store, &known, &now);
+        let out = self.out.clone();
+        std::thread::spawn(move || {
+            let _ = out.send(Msg::Found(agents::find(shells)));
         });
         Some(Chooser::open(now, query, &known, self.around()))
     }
@@ -1623,7 +1632,7 @@ impl App {
                         chooser: Some(_), ..
                     }) => {
                         let known = Known::read(&self.store);
-                        let around = Around::of(self.app_open, &self.keyed);
+                        let around = Around::of(self.app_open, &self.keyed, &self.found);
                         if let Some(Pane::Bot {
                             chooser: Some(chooser),
                             ..
@@ -1711,7 +1720,7 @@ impl App {
                 chooser: Some(chooser),
                 ..
             }) => {
-                let around = Around::of(self.app_open, &self.keyed);
+                let around = Around::of(self.app_open, &self.keyed, &self.found);
                 chooser.point(ix, &Known::read(&self.store), around);
                 true
             }
@@ -1772,7 +1781,7 @@ impl App {
                 ..
             }) => {
                 chooser.query_mut().insert(text);
-                let around = Around::of(self.app_open, &self.keyed);
+                let around = Around::of(self.app_open, &self.keyed, &self.found);
                 chooser.typed(&Known::read(&self.store), around);
             }
             Some(Pane::Bot { editor, link, .. }) => {
@@ -2177,6 +2186,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Fault(why) => app.notice = Some(why),
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
+                Msg::Found(found) => app.found = Some(found),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
                 Msg::Busy(mut stream) => {
