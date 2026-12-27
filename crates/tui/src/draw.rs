@@ -2754,6 +2754,7 @@ mod tests {
             name: "q7".to_owned(),
             value: String::new(),
             press: crate::manage::Press::Nothing,
+            swatch: None,
         }];
         let text = format!("{}k3v8", "m".repeat(60));
         page.editor = Some(crate::editor::Editor::with(&text));
