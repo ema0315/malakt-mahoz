@@ -53,7 +53,8 @@ use crate::pages;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
 use crate::shared::{
-    self, Setting, AUTONOMY, AUTO_LOCK, COORDINATOR, DOTS, EFFORT, KEY, NEW_RULE, PANE_KEYS,
+    self, Setting, AUTONOMY, AUTO_LOCK, COORDINATOR, DOTS, EFFORT, KEY, LOCK_ON, NEW_RULE,
+    PANE_KEYS,
 };
 use crate::side::{self, Named, Naming};
 use crate::wire::{self, Refusal, Sent};
@@ -76,6 +77,13 @@ pub enum Msg {
     DeskGone,
     Busy(TcpStream),
     Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TurningOn {
+    No,
+    Wanted,
+    Asked,
 }
 
 #[derive(Clone, PartialEq)]
@@ -459,6 +467,7 @@ pub struct App {
     lockable: bool,
     seen_by_someone: bool,
     used_at: i64,
+    turning_on: TurningOn,
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
@@ -542,6 +551,7 @@ impl App {
             lockable: false,
             seen_by_someone: false,
             used_at: 0,
+            turning_on: TurningOn::No,
             app_open: false,
             desk: None,
             sent: HashMap::new(),
@@ -720,6 +730,7 @@ impl App {
 
     fn joined(&mut self) {
         self.seen_by_someone = true;
+        self.turning_on = TurningOn::No;
         self.quit_asked = None;
         self.gate = lock::Gate::default();
         self.unlock = Unlock::Closed(None);
@@ -729,6 +740,7 @@ impl App {
 
     fn left(&mut self) {
         self.seen_by_someone = false;
+        self.turning_on = TurningOn::No;
         let alone = self.lockable && self.unlock == Unlock::Open && !home::held(&self.db);
         self.unlock = Unlock::Closed(None);
         let done = match alone {
@@ -753,7 +765,35 @@ impl App {
         }
     }
 
+    fn asks_to_turn_on(&mut self) -> bool {
+        let wanted = self.turning_on == TurningOn::Wanted;
+        if wanted {
+            self.turning_on = TurningOn::Asked;
+        }
+        wanted
+    }
+
+    fn turn_on(&mut self, answer: Result<(), Refusal>) {
+        self.turning_on = TurningOn::No;
+        match answer {
+            Ok(()) => {
+                let now = malakt_core::now_ms() / 1000;
+                self.used_at = now;
+                let done = self.write(lock::enable);
+                self.note(done);
+                self.keep_open(now);
+            }
+            Err(Refusal::NoPasskey) => {
+                self.notice = Some(say!("この端末にはパスキーがありません").into());
+            }
+            Err(Refusal::Other(why)) => self.notice = Some(why),
+        }
+    }
+
     fn unlocked(&mut self, answer: Result<(), Refusal>) {
+        if self.turning_on == TurningOn::Asked {
+            return self.turn_on(answer);
+        }
         if self.unlock != Unlock::Asking {
             return;
         }
@@ -2612,6 +2652,8 @@ impl App {
             head::SETTING => self.head.label(),
             PANE_KEYS => self.keys.label().to_owned(),
             DOTS => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
+            LOCK_ON if self.lockable => say!("オン").into(),
+            LOCK_ON => say!("オフ").into(),
             AUTO_LOCK => match self.auto_lock {
                 _ if !self.lockable => say!("ロックなし").into(),
                 Some(minutes) => say!("{minutes} 分後", minutes),
@@ -2798,6 +2840,12 @@ impl App {
                 }
                 if name == head::SETTING {
                     self.choosing_head = true;
+                    return;
+                }
+                if name == LOCK_ON {
+                    if !self.lockable && self.turning_on == TurningOn::No {
+                        self.turning_on = TurningOn::Wanted;
+                    }
                     return;
                 }
                 if name == AUTO_LOCK {
@@ -3606,7 +3654,8 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         Event::Key(_) if app.locked => {
                             if app.unlock != Unlock::Asking {
                                 app.unlock = Unlock::Asking;
-                                let _ = wire::ask_verify(&mut on.stream);
+                                let action = say!("ロックを解除");
+                                let _ = wire::ask_verify(&mut on.stream, action);
                             }
                             true
                         }
@@ -3622,6 +3671,9 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         _ => true,
                     };
                     app.remember_bot();
+                    if app.asks_to_turn_on() {
+                        let _ = wire::ask_verify(&mut on.stream, say!("ロックを有効にする"));
+                    }
                     if !stay {
                         let _ = on.stream.shutdown(Shutdown::Both);
                         guest = None;
@@ -3688,6 +3740,22 @@ mod tests {
         for _ in 0..at {
             press(app, KeyCode::Down);
         }
+    }
+
+    #[test]
+    fn the_lock_turns_on_only_after_the_passkey_passes() {
+        let (_dir, mut app) = open_app();
+        settings_at(&mut app, LOCK_ON);
+        for (answer, on) in [(Err(Refusal::NoPasskey), false), (Ok(()), true)] {
+            press(&mut app, KeyCode::Enter);
+            assert!(app.asks_to_turn_on());
+            assert!(!app.asks_to_turn_on());
+            app.unlocked(answer);
+            assert_eq!(lock::is_enabled(&app.store).unwrap(), on);
+            assert!(!app.locked);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.asks_to_turn_on());
     }
 
     #[test]
