@@ -4071,6 +4071,20 @@ open class NativeTest : Screens() {
         until { !shown("menu:貼り付け") }
     }
 
+    @Test fun aTapOnTheCursorOfATerminalOfThePcOffersToPaste() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread { m.copy("q7xk2mvp", "q7xk2mvp") }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click() }
+        ui.waitForIdle()
+        assertFalse(shown("menu:貼り付け"))
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            advanceEventTime(1000)
+            click(topLeft + Offset(u(32).toPx(), u(12).toPx()))
+        }
+        tap("menu:貼り付け")
+        until { "$ q7xk2mvp" in pane.sheet.text().lines() }
+    }
+
     @Test fun aTapOnATerminalOfThePcClicksInAProgramThatTakesTheMouse() {
         val pane = terminalOfPc()
         ui.runOnUiThread {

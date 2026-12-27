@@ -4459,14 +4459,13 @@ private let turnLimit = 120
         let doubles = grid.subviews.flatMap { $0.gestureRecognizers ?? [] }.compactMap { $0 as? UITapGestureRecognizer }.filter { $0.numberOfTapsRequired == 2 }
         check(doubles.count == 1, "double tap of the screen")
         UIPasteboard.general.string = "q7xk2mvp"
-        let spot = CGRect(origin: grid.convert(CGPoint(x: grid.bounds.midX, y: grid.bounds.midY), to: nil), size: .zero)
-        grid.offer(spot)
-        await tap("menu:貼り付け")
+        guard let typing = field("pc-input") as? PcTyping else { throw Failure("screen of the PC") }
+        grid.choose(at: CGPoint(x: grid.bounds.midX, y: grid.bounds.midY))
+        await wait("system menu to paste") { grid.offering }
+        typing.paste(nil)
         await wait("pasted words") { rows(pane) == ["$ q7xk2mvp"] }
-        grid.offer(spot)
-        await seek("menu:貼り付け")
         pane.press("enter")
-        await wait("menu put away by a key") { !shows("menu:貼り付け") }
+        await wait("menu put away by a key") { !grid.offering }
         pane.type("q7xk2mvp w3")
         await wait("typed words") { rows(pane).last?.hasSuffix("q7xk2mvp w3") == true }
         guard let row = rows(pane).indices.last else { return }

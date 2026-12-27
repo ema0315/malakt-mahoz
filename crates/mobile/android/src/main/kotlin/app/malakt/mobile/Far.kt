@@ -395,6 +395,7 @@ private class GridView(context: Context, private val pane: GridPane, private val
     private var stopping = false
     private var composing = ""
     private var held: Boolean? = null
+    private var asking: Rect? = null
     private var shiftX = 0f
     private var shiftY = 0f
     private val scroller = OverScroller(context)
@@ -417,10 +418,16 @@ private class GridView(context: Context, private val pane: GridPane, private val
         override fun onSingleTapUp(event: MotionEvent): Boolean {
             val at = cellAt(event.x, event.y)
             val mark = pane.mark
+            asking = if (mark == null && !stopping && isFocused && atCursor(event.x, event.y)) spot(event) else null
             if (mark == null) {
                 if (!stopping) click(event.x, event.y)
             } else if (at < mark.from || mark.to < at) pane.mark = null
             type()
+            return true
+        }
+
+        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+            asking?.let(offer)
             return true
         }
 
@@ -455,6 +462,14 @@ private class GridView(context: Context, private val pane: GridPane, private val
         val col = floor((x + left - pad) / cell).toInt()
         val row = floor((y + top - pad / 2) / high).toInt() - sheet.history
         if (col in 0 until sheet.cols && row in 0 until sheet.rows) pane.click(col, row)
+    }
+
+    private fun atCursor(x: Float, y: Float): Boolean {
+        val at = sheet.inputAt ?: return false
+        val near = resources.displayMetrics.density * 22
+        val across = pad + at.x * cell - left + cell / 2
+        val down = pad / 2 + (sheet.history - sheet.back + at.y) * high - top + high / 2
+        return abs(x - across) <= near && abs(y - down) <= near
     }
 
     private fun spot(event: MotionEvent): Rect {
