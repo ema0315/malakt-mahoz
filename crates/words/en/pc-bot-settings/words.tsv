@@ -145,7 +145,7 @@ bot への指示	Instructions for the bot
 kind は main / pomodoro / timer のどれかです: {other}	kind must be main, pomodoro or timer: {other}
 on（true か false）が必要です	on (true or false) is required
 action が正しくありません: {other}	Invalid action: {other}
-入れ替えられる新しい版はまだありません	No new version is ready to install yet
+入れ替えられる新しいバージョンはまだありません	No new version is ready to install yet
 {n} 件のタスクを {path} に書き出しました。	Exported {n} {n|task|tasks} to {path}.
 取り込めませんでした	Couldn't import
 {n} 件のタスクを取り込みました。	Imported {n} {n|task|tasks}.

@@ -72,7 +72,7 @@ p12 を追加	Add p12
 このアプリではブラウザを使えません	The browser isn't available in this app
 このウィンドウに表示	Show in this window
 このページは別のウィンドウで開いています	This page is open in another window
-この版に戻す	Restore this version
+このバージョンに戻す	Restore this version
 ほかのページを開いている途中で、ブラウザを開けませんでした	Couldn't open the browser while another page was opening
 もう一度開く	Reopen
 アプリがロックされています	The app is locked
@@ -247,7 +247,7 @@ PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {
 次を検索（Enter）	Find next (Enter)
 添付が見つかりません	Attachment not found
 添付を読めませんでした: {error}	Couldn't load the attachment: {error}
-版 {n} に戻せませんでした: {error}	Couldn't restore version {n}: {error}
+バージョン {n} に戻せませんでした: {error}	Couldn't restore version {n}: {error}
 用紙サイズ	Paper size
 画面の処理の外です	Not on the main thread
 編集を開けませんでした: {error}	Couldn't open the editor: {error}

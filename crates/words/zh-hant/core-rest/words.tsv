@@ -76,16 +76,16 @@ zip の中の「{name}」が大きすぎます	zip 中的「{name}」過大
 アナログ時計	指標時鐘
 アーティファクト {id}	Artifact {id}
 アーティファクト {id} が見つかりません	找不到 Artifact {id}
-アーティファクト {id} の版の中身 {hash}	Artifact {id} 版本內容 {hash}
-アーティファクト {id} の版の中身が壊れています	Artifact {id} 的版本內容已損壞
+アーティファクト {id} のバージョンの中身 {hash}	Artifact {id} 版本內容 {hash}
+アーティファクト {id} のバージョンの中身が壊れています	Artifact {id} 的版本內容已損壞
 アーティファクト {id} の部品 {part}	Artifact {id} 的部件 {part}
 アーティファクト {id} は、自分の中には出せません	Artifact {id} 不能嵌入到自身中
 アーティファクト@in	Artifact
 アーティファクト {page} の中の {id}	Artifact {page} 中的 {id}
 アーティファクト「{title}」の ID が正しくありません	Artifact「{title}」的 ID 不正確
 アーティファクト「{title}」のファイル {path}	Artifact「{title}」的檔案 {path}
-アーティファクト「{title}」の版 {n}	Artifact「{title}」的第 {n} 版
-アーティファクト「{title}」の版 {n} の中身が文字ではありません	Artifact「{title}」第 {n} 版的內容不是文字
+アーティファクト「{title}」のバージョン {n}	Artifact「{title}」的第 {n} 版
+アーティファクト「{title}」のバージョン {n} の中身が文字ではありません	Artifact「{title}」第 {n} 版的內容不是文字
 アーティファクト「{title}」は、このアーティファクトを中に持つので、部品やフレームワークにできません	Artifact「{title}」包含此 Artifact，無法用作部件或框架
 アーティファクトのファイル {path} の ID が正しくありません	Artifact 檔案 {path} 的 ID 不正確
 アーティファクトのファイル {path} は {max} MB までです（今は {size} MB）	Artifact 檔案 {path} 最大 {max} MB（當前 {size} MB）

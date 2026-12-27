@@ -165,7 +165,7 @@ model Ask {
 
 @doc("会話の状態")
 model ChatState {
-  @doc("変わるたびに増える版")
+  @doc("変わるたびに増えるバージョン")
   version: int64;
 
   chat: string;
@@ -242,5 +242,5 @@ op delete_chat(@doc("会話の ID") chat: string): void;
 @doc("会話の状態を購読する。すぐに今の状態を返し、変わるたびに新しい状態を返す。")
 op watch(
   @doc("会話の ID") chat: string,
-  @doc("持っている状態の版。渡すと、これより新しい状態だけを返す") after?: int64,
+  @doc("持っている状態のバージョン。渡すと、これより新しい状態だけを返す") after?: int64,
 ): ChatState;

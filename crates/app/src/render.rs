@@ -9688,7 +9688,7 @@ impl MainView {
                 Section::Update,
                 SettingKey::AutoUpdate,
                 say!("自動アップデート"),
-                Some(say!("ウィンドウを閉じたときに新しい版にする")),
+                Some(say!("ウィンドウを閉じたときに新しいバージョンにする")),
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
         }

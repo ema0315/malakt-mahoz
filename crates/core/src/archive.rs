@@ -254,7 +254,7 @@ impl Data {
             .find(|v| !self.artifacts.iter().any(|a| a.id == v.artifact_id))
         {
             return Err(Error::Invalid(say!(
-                "アーティファクトの版「{title}」のアーティファクトがありません",
+                "アーティファクトのバージョン「{title}」のアーティファクトがありません",
                 title = v.title
             )));
         }
@@ -269,7 +269,7 @@ impl Data {
                 })
         }) {
             return Err(Error::Invalid(say!(
-                "アーティファクト「{title}」の版 {n} の中身がありません",
+                "アーティファクト「{title}」のバージョン {n} の中身がありません",
                 title = v.title,
                 n = v.n
             )));
@@ -536,7 +536,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         let data = read_entry(zip, &artifact_object_entry(&o), u64::MAX)?;
         if crate::attachment::hash_of(&data) != o.hash {
             return Err(Error::Invalid(say!(
-                "アーティファクト {id} の版の中身が壊れています",
+                "アーティファクト {id} のバージョンの中身が壊れています",
                 id = o.artifact_id
             )));
         }

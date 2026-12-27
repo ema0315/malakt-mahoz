@@ -76,16 +76,16 @@ zip の中の「{name}」が大きすぎます	"{name}" in the zip is too large
 アナログ時計	Analog clock
 アーティファクト {id}	Artifact {id}
 アーティファクト {id} が見つかりません	Artifact {id} not found
-アーティファクト {id} の版の中身 {hash}	Version content {hash} of artifact {id}
-アーティファクト {id} の版の中身が壊れています	The version content of artifact {id} is damaged
+アーティファクト {id} のバージョンの中身 {hash}	Version content {hash} of artifact {id}
+アーティファクト {id} のバージョンの中身が壊れています	The version content of artifact {id} is damaged
 アーティファクト {id} の部品 {part}	Part {part} of artifact {id}
 アーティファクト {id} は、自分の中には出せません	Artifact {id} can't be shown inside itself
 アーティファクト@in	artifact
 アーティファクト {page} の中の {id}	{id} in artifact {page}
 アーティファクト「{title}」の ID が正しくありません	The ID of the artifact "{title}" is invalid
 アーティファクト「{title}」のファイル {path}	File {path} of the artifact "{title}"
-アーティファクト「{title}」の版 {n}	Version {n} of the artifact "{title}"
-アーティファクト「{title}」の版 {n} の中身が文字ではありません	Version {n} of the artifact "{title}" isn't text
+アーティファクト「{title}」のバージョン {n}	Version {n} of the artifact "{title}"
+アーティファクト「{title}」のバージョン {n} の中身が文字ではありません	Version {n} of the artifact "{title}" isn't text
 アーティファクト「{title}」は、このアーティファクトを中に持つので、部品やフレームワークにできません	The artifact "{title}" contains this artifact, so it can't be used as a part or framework
 アーティファクトのファイル {path} の ID が正しくありません	The ID of the artifact file {path} is invalid
 アーティファクトのファイル {path} は {max} MB までです（今は {size} MB）	The artifact file {path} can be up to {max} MB (currently {size} MB)

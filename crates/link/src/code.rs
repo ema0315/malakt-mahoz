@@ -80,7 +80,7 @@ impl Code {
         let mut bytes = Bytes(&bytes);
         ensure!(
             bytes.array::<1>()? == [VERSION],
-            say!("PC とスマホのアプリの版が違います。両方を新しくしてください")
+            say!("PC とスマホのアプリのバージョンが違います。両方を新しくしてください")
         );
         let host = key(bytes.take(32)?)?;
         let once = key(bytes.take(32)?)?;

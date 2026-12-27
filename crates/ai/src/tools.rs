@@ -3414,7 +3414,7 @@ fn execute_built_in(
                             .map(|(_, data)| data.clone())
                             .ok_or_else(|| {
                                 say!(
-                                    "アーティファクト「{title}」のその版に {path} はありません",
+                                    "アーティファクト「{title}」のそのバージョンに {path} はありません",
                                     title = artifact.title,
                                     path
                                 )
@@ -3480,7 +3480,7 @@ fn execute_built_in(
             let n = args
                 .get("revision")
                 .and_then(Value::as_i64)
-                .ok_or("revision に版の番号を渡してください")?;
+                .ok_or("revision にバージョンの番号を渡してください")?;
             let artifact = store
                 .restore_artifact(required(args, "id")?, n)
                 .map_err(core)?;
@@ -3903,9 +3903,9 @@ pub fn summary(name: &str, args: &Value) -> String {
         "create_artifact" => say!("アーティファクトを作成: {title}", title = arg("title")),
         "update_artifact" => say!("アーティファクトを変更").into(),
         "delete_artifact" => say!("アーティファクトを削除").into(),
-        "list_artifact_versions" => say!("アーティファクトの版の一覧を取得").into(),
+        "list_artifact_versions" => say!("アーティファクトのバージョンの一覧を取得").into(),
         "restore_artifact_version" => say!(
-            "アーティファクトを版 {n} に戻す",
+            "アーティファクトをバージョン {n} に戻す",
             n = args
                 .get("revision")
                 .map(Value::to_string)

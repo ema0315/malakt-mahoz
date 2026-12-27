@@ -73,13 +73,13 @@ bot の指定が間違っていたため、実行できませんでした	bot �
 「自分」は、すべてのワークスペースで使います	“自己”在所有工作区中使用
 「自分」は削除できません	“自己”无法删除
 ほかの bot に送る: {message}	发送给其他 bot：{message}
-アーティファクト「{title}」のその版に {path} はありません	Artifact“{title}”的该版本中没有 {path}
+アーティファクト「{title}」のそのバージョンに {path} はありません	Artifact“{title}”的该版本中没有 {path}
 アーティファクトの一覧を取得	获取 Artifact 列表
-アーティファクトの版の一覧を取得	获取 Artifact 版本列表
+アーティファクトのバージョンの一覧を取得	获取 Artifact 版本列表
 アーティファクトを作成: {title}	创建 Artifact ：{title}
 アーティファクトを取得	获取 Artifact
 アーティファクトを変更	更改 Artifact
-アーティファクトを版 {n} に戻す	将 Artifact 恢复到第 {n} 版
+アーティファクトをバージョン {n} に戻す	将 Artifact 恢复到第 {n} 版
 エージェントに並列で頼む: {count} 件	并行交给代理：{count} 项
 コマンドを実行: {command}	执行命令：{command}
 コメントを削除	删除评论

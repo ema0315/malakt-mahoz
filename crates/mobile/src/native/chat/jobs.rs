@@ -524,7 +524,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let previous = s.setting("mobile.release")?;
             s.set_setting("mobile.release", Some(tag))?;
             Ok(
-                json!({"tag":tag,"message":say!("最新の公開版　{tag}", tag),"changed":previous.as_deref()!=Some(tag)}),
+                json!({"tag":tag,"message":say!("最新の公開バージョン　{tag}", tag),"changed":previous.as_deref()!=Some(tag)}),
             )
         }
         "watch" => match Checking::begin() {

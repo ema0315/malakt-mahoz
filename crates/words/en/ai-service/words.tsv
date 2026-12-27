@@ -15,7 +15,7 @@
 {name} の会話を始められませんでした。	Couldn't start a chat with {name}.
 {name} のサインインを使えませんでした。	Couldn't use the sign-in for {name}.
 不明@version	unknown
-{name} の ACP の版 {version} には対応していません	{name} uses ACP version {version}, which is not supported
+{name} の ACP のバージョン {version} には対応していません	{name} uses ACP version {version}, which is not supported
 {name} を始められませんでした。	Couldn't start {name}.
 {name} が理由を知らせずに返事を途中でやめました。もう一度送ってください	{name} stopped replying without giving a reason. Send your message again
 {name} は{what}を許可されなかったため、返事を途中でやめました	{name} stopped replying because it was not allowed to {what}

@@ -440,7 +440,7 @@ impl MainView {
             "set_app_options" => self.ai_set_options(args, cx)?,
             "update_now" => {
                 if crate::update::ready_version(cx).is_none() {
-                    return Err(say!("入れ替えられる新しい版はまだありません").into());
+                    return Err(say!("入れ替えられる新しいバージョンはまだありません").into());
                 }
                 crate::update::install_and_restart(cx)?;
                 json!({"restarting": true})

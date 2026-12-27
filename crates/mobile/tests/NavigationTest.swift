@@ -3776,7 +3776,7 @@ private let turnLimit = 120
         let choices = form.rows("fields").first { $0.selfID == "version" }?.rows("choices") ?? []
         guard let old = choices.first(where: { $0.selfID == "\(part):1" })?.text("name") else { throw Failure("version of the part") }
         m.window.go(Place("artifact", whole))
-        await tap("版の履歴")
+        await tap("バージョン履歴")
         await tap("menu:" + old)
         await tap("restore-version")
         await wait("restored part") { (try? await values(part))?.text("body") == first }

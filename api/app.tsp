@@ -308,7 +308,7 @@ op set_app_options(
   settings_layout?: "columns" | "stacked" | "fold" | "rows",
 ): void;
 
-@doc("取ってきてある新しい版に入れ替えて、アプリを起動し直す。")
+@doc("取ってきてある新しいバージョンに入れ替えて、アプリを起動し直す。")
 @view
 op update_now(): void;
 
