@@ -105,6 +105,112 @@ pub enum Typing {
     Comment,
     Title(String),
     Due(String),
+    Start(String),
+    Description(String),
+    Choose(Picking),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Of {
+    Assignee,
+    Label,
+}
+
+#[derive(PartialEq)]
+pub struct Choice {
+    pub value: String,
+    pub name: String,
+    pub on: bool,
+    pub new: bool,
+}
+
+#[derive(PartialEq)]
+pub struct Picking {
+    pub task: String,
+    pub of: Of,
+    pub options: Vec<(String, String, bool)>,
+    pub at: usize,
+}
+
+impl Picking {
+    fn read(store: &Store, task: &str, of: Of) -> malakt_core::Result<Self> {
+        let task = store.task(task)?;
+        let workspace = task.workspace_id.as_deref();
+        let options = match of {
+            Of::Assignee => store
+                .people_for(workspace, &task.assignee_ids)?
+                .into_iter()
+                .map(|p| {
+                    let on = task.assignee_ids.contains(&p.id);
+                    (p.id, p.name, on)
+                })
+                .collect(),
+            Of::Label => {
+                let mut all =
+                    store.categories(workspace.map_or(Scope::Unfiled, Scope::Workspace))?;
+                let own = task.categories.iter().filter(|own| !all.contains(own));
+                let own: Vec<String> = own.cloned().collect();
+                all.extend(own);
+                all.into_iter()
+                    .map(|name| {
+                        let on = task.categories.contains(&name);
+                        (name.clone(), name, on)
+                    })
+                    .collect()
+            }
+        };
+        Ok(Self {
+            task: task.id,
+            of,
+            options,
+            at: 0,
+        })
+    }
+
+    pub fn shown(&self, query: &str) -> Vec<Choice> {
+        let query = query.trim();
+        let low = query.to_lowercase();
+        let mut shown: Vec<Choice> = self
+            .options
+            .iter()
+            .filter(|(_, name, _)| name.to_lowercase().contains(&low))
+            .map(|(value, name, on)| Choice {
+                value: value.clone(),
+                name: name.clone(),
+                on: *on,
+                new: false,
+            })
+            .collect();
+        let known = self.options.iter().any(|(_, name, _)| name == query);
+        if self.of == Of::Label && !query.is_empty() && !known {
+            shown.push(Choice {
+                value: query.to_owned(),
+                name: query.to_owned(),
+                on: false,
+                new: true,
+            });
+        }
+        shown
+    }
+
+    fn act(&self, query: &str) -> Option<Act> {
+        let choice = self.shown(query).into_iter().nth(self.at)?;
+        let id = self.task.clone();
+        Some(match self.of {
+            Of::Assignee => Act::Person {
+                id,
+                person: choice.value,
+            },
+            Of::Label if choice.on => Act::RemoveLabel {
+                id,
+                text: choice.value,
+            },
+            Of::Label => Act::AddLabel {
+                id,
+                text: choice.value,
+            },
+        })
+    }
 }
 
 pub struct Cursor<T> {
@@ -1677,6 +1783,10 @@ impl App {
     }
 
     fn key_tasks(&mut self, list: &mut TaskList, key: KeyEvent) {
+        if matches!(list.typing, Typing::Choose(_)) {
+            self.key_picking(list, key);
+            return;
+        }
         if list.typing != Typing::None {
             match key.code {
                 KeyCode::Esc => {
@@ -1725,6 +1835,31 @@ impl App {
                 if let Some(task) = list.target() {
                     list.editor = Editor::with(task.due.as_deref().unwrap_or_default());
                     list.typing = Typing::Due(task.id.clone());
+                }
+            }
+            KeyCode::Char('b') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(task.start.as_deref().unwrap_or_default());
+                    list.typing = Typing::Start(task.id.clone());
+                }
+            }
+            KeyCode::Char('n') => {
+                if let Some(task) = list.target() {
+                    list.editor = Editor::with(&task.description);
+                    list.typing = Typing::Description(task.id.clone());
+                }
+            }
+            KeyCode::Char(c @ ('w' | 'l')) => {
+                let Some(task) = list.target() else {
+                    return;
+                };
+                let of = if c == 'w' { Of::Assignee } else { Of::Label };
+                match Picking::read(&self.store, &task.id, of) {
+                    Ok(picking) => {
+                        list.editor.take();
+                        list.typing = Typing::Choose(picking);
+                    }
+                    Err(error) => self.note(Err(error)),
                 }
             }
             KeyCode::Tab => {
@@ -1783,6 +1918,48 @@ impl App {
         }
     }
 
+    fn key_picking(&mut self, list: &mut TaskList, key: KeyEvent) {
+        let Typing::Choose(picking) = &mut list.typing else {
+            return;
+        };
+        let query = list.editor.text();
+        let last = picking.shown(&query).len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => {
+                list.editor.take();
+                list.typing = Typing::None;
+            }
+            KeyCode::Up => picking.at = picking.at.min(last).saturating_sub(1),
+            KeyCode::Down => picking.at = (picking.at + 1).min(last),
+            KeyCode::Enter => {
+                picking.at = picking.at.min(last);
+                let Some(act) = picking.act(&query) else {
+                    return;
+                };
+                let (task, of, at) = (picking.task.clone(), picking.of, picking.at);
+                let done = self.change_task(act).map(|_| ());
+                if done.is_ok() {
+                    list.editor.take();
+                }
+                let me = self.me();
+                let read = done.and_then(|()| list.read(&self.store, me.as_deref()));
+                let again = read.and_then(|()| Picking::read(&self.store, &task, of));
+                match again {
+                    Ok(mut picking) => {
+                        picking.at = if query.trim().is_empty() { at } else { 0 };
+                        list.typing = Typing::Choose(picking);
+                        self.note(Ok(()));
+                    }
+                    Err(error) => self.note(Err(error)),
+                }
+            }
+            _ => {
+                edit(&mut list.editor, key);
+                picking.at = 0;
+            }
+        }
+    }
+
     pub(crate) fn write<T>(
         &mut self,
         write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
@@ -1797,7 +1974,10 @@ impl App {
     fn enter(&mut self, list: &mut TaskList) {
         let text = list.editor.take();
         let typing = std::mem::replace(&mut list.typing, Typing::None);
-        let clears = matches!(typing, Typing::Due(_));
+        let clears = matches!(
+            typing,
+            Typing::Due(_) | Typing::Start(_) | Typing::Description(_)
+        );
         if typing == Typing::Search || (text.trim().is_empty() && !clears) {
             return;
         }
@@ -1815,6 +1995,21 @@ impl App {
                     id: id.clone(),
                     field: act::When::Due,
                     value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Start(id) => {
+                let act = Act::Date {
+                    id: id.clone(),
+                    field: act::When::Start,
+                    value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Description(id) => {
+                let act = Act::Description {
+                    id: id.clone(),
+                    text: text.clone(),
                 };
                 self.change_task(act).map(|_| ())
             }
@@ -2942,6 +3137,49 @@ mod tests {
         assert_eq!(list(&app).query.sort, view::Sort::Priority);
         press(&mut app, KeyCode::Char('x'));
         assert_eq!(app.store.task(&id).unwrap().status, Status::Cancelled);
+    }
+
+    #[test]
+    fn the_keys_of_a_task_change_its_start_date_and_description() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('b'));
+        typed(&mut app, "2026-07-11");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('n'));
+        typed(&mut app, "q7xk2m");
+        press(&mut app, KeyCode::Enter);
+        let task = app.store.task(&id).unwrap();
+        assert_eq!(task.start.as_deref(), Some("2026-07-11"));
+        assert_eq!(task.description, "q7xk2m");
+    }
+
+    #[test]
+    fn a_person_is_assigned_and_taken_off_from_the_choices() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        let person = app.store.create_person("h3vz8n", false).unwrap().id;
+        press(&mut app, KeyCode::Char('w'));
+        typed(&mut app, "h3vz");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).unwrap().assignee_ids.contains(&person));
+        typed(&mut app, "h3vz");
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.store.task(&id).unwrap().assignee_ids.contains(&person));
+        press(&mut app, KeyCode::Esc);
+        assert!(list(&app).typing == Typing::None);
+    }
+
+    #[test]
+    fn a_typed_label_is_added_and_chosen_again_to_take_it_off() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('l'));
+        typed(&mut app, "t4hz9w");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().categories, ["t4hz9w"]);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.store.task(&id).unwrap().categories.is_empty());
     }
 
     #[test]
