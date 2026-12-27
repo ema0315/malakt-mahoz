@@ -1,4 +1,4 @@
-use malakt_words::{mark, say, tell, within, Lang};
+use malakt_words::{mark, say, showing, tell};
 use std::collections::{HashMap, HashSet};
 
 pub use malakt_caldav::http::Found;
@@ -114,9 +114,7 @@ fn is_name_from_uri(name: &str, uri: &str) -> bool {
                 .next()
                 .unwrap_or(uri)
         });
-    let nameless = [Lang::Ja, Lang::En]
-        .into_iter()
-        .any(|lang| within(lang, || name == tell(NAMELESS)));
+    let nameless = malakt_words::every().any(|shown| showing(shown, || name == tell(NAMELESS)));
     nameless || name == "担当者" || name == normalize_line(tail)
 }
 

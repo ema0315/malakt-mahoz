@@ -96,7 +96,11 @@ fn speak(db: &Path) {
     let locale = malakt_words::os_locale();
     match db.exists().then(|| Store::open(db)) {
         Some(Ok(store)) => malakt_plugins::languages::speak_own(&store, locale.as_deref()),
-        _ => malakt_words::show(malakt_words::choose(None, locale.as_deref(), &[])),
+        _ => malakt_words::show(malakt_words::choose(
+            None,
+            locale.as_deref(),
+            &malakt_words::offered(),
+        )),
     };
 }
 

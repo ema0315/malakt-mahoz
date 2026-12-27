@@ -78,7 +78,7 @@ const RUN_LOG_LINES: usize = 40;
 
 use malakt_core::pulse;
 pub use malakt_core::pulse::{CHECK_IN_PROMPT, CHECK_IN_TITLE};
-use malakt_words::{mark, say, tell, within, Lang};
+use malakt_words::{mark, say, showing, tell};
 
 pub use malakt_ai::route::{is_stop, reroute, Moved};
 
@@ -208,14 +208,12 @@ const MAX_EDIT_OLD_CHARS: usize = 400;
 const AGENT_ID_LINES: usize = 200;
 
 fn says(text: &str, phrase: &str) -> bool {
-    [Lang::Ja, Lang::En]
-        .into_iter()
-        .any(|lang| within(lang, || text.contains(tell(phrase))))
+    malakt_words::every().any(|shown| showing(shown, || text.contains(tell(phrase))))
 }
 
 pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
-    [Lang::Ja, Lang::En].into_iter().find_map(|lang| {
-        let (stopped, after) = within(lang, || {
+    malakt_words::every().find_map(|shown| {
+        let (stopped, after) = showing(shown, || {
             (
                 say!("中止しました。"),
                 say!("中止しました・{elapsed}", elapsed = ""),
