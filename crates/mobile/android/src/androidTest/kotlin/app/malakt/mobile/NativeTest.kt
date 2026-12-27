@@ -3985,6 +3985,27 @@ open class NativeTest : Screens() {
         assertNotEquals(PAPER.toArgb(), screenshot().getPixel(tabs.left.toInt(), tabs.top.toInt()))
     }
 
+    @Test fun aDoubleTapOnATerminalOfThePcOffersToPaste() {
+        val pane = terminalOfPc()
+        ui.runOnUiThread { m.copy("q7xk2mvp", "q7xk2mvp") }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click() }
+        ui.waitForIdle()
+        assertFalse(shown("menu:貼り付け"))
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            advanceEventTime(1000)
+            doubleClick()
+        }
+        tap("menu:貼り付け")
+        until { "$ q7xk2mvp" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            advanceEventTime(1000)
+            doubleClick()
+        }
+        await("menu:貼り付け")
+        ui.runOnUiThread { pane.press("enter") }
+        until { !shown("menu:貼り付け") }
+    }
+
     private fun terminalOfPc(): Far {
         knowPc()
         on { window.go(Place("terminal")) }
