@@ -471,8 +471,8 @@ mod tests {
         let known = known(&[]);
         let seat = sits(Provider::OpenAi, "q7xk2mvp", Effort::High);
         for (width, label) in [
-            (25, "ChatGPT　q7xk2mvp (high)"),
-            (24, "q7xk2mvp (high)"),
+            (24, "ChatGPT　q7xk2mvp (high)"),
+            (23, "q7xk2mvp (high)"),
             (15, "q7xk2mvp (high)"),
             (14, "q7xk2mvp"),
         ] {
