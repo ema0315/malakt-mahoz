@@ -81,10 +81,12 @@ pub fn closes(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('q' | 'Q'))
 }
 
+pub fn interrupts(key: KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c' | 'C'))
+}
+
 pub fn leaves_the_lock(key: KeyEvent) -> bool {
-    let interrupts = key.modifiers.contains(KeyModifiers::CONTROL)
-        && matches!(key.code, KeyCode::Char('c' | 'C'));
-    closes(key) || interrupts
+    closes(key) || interrupts(key)
 }
 
 #[cfg(test)]
