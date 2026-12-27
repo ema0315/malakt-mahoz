@@ -7138,7 +7138,7 @@ impl Session {
                             say!(
                                 "{time} のチェックに失敗しました: {error}",
                                 time = now_label(),
-                                error
+                                error = brief_note(&error)
                             )
                             .into(),
                         );

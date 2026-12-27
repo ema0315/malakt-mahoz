@@ -9045,7 +9045,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("account-remove-no")
-                                    .label(say!("いいえ"))
+                                    .label(say!("キャンセル"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
@@ -9053,15 +9053,14 @@ impl MainView {
                                     })),
                             ))
                             .child(feel::gloss(
-                                button("account-remove-yes")
-                                    .label(say!("はい"))
-                                    .danger()
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                button("account-remove-yes").label(title).danger().on_click(
+                                    cx.listener(|this, _, _, cx| {
                                         this.sub_modal = None;
                                         this.caldav_settings
                                             .update(cx, |s, cx| s.confirm_remove(cx));
                                         cx.notify();
-                                    })),
+                                    }),
+                                ),
                             )),
                     );
                 (title, px(440.), body)
@@ -9358,14 +9357,14 @@ impl MainView {
                 Section::Backdrop,
                 SettingKey::Clear,
                 say!("透明度"),
-                Some(say!("画像の上の面の透け方")),
+                None,
                 list(&[mark!("ガラス"), mark!("透明")]),
             ));
             all.push(Setting::new(
                 Section::Backdrop,
                 SettingKey::Blur,
                 say!("ぼかし"),
-                Some(say!("背景の画像のぼかし")),
+                None,
                 list(&[mark!("ガラス")]),
             ));
         }
@@ -9450,7 +9449,7 @@ impl MainView {
                 Section::Display,
                 SettingKey::Float,
                 say!("パネルを浮かせる"),
-                Some(say!("パネルを角丸のカードにする")),
+                None,
                 list(&[mark!("カード"), mark!("パネル")]),
             ),
         ]);
@@ -9843,7 +9842,7 @@ impl MainView {
                 Section::Data,
                 SettingKey::Import,
                 say!("インポート"),
-                Some(say!("書き出したファイルを読み込む")),
+                None,
                 list(&[mark!("読み込み"), mark!("復元")]),
             ),
             Setting::new(
@@ -12070,7 +12069,7 @@ impl MainView {
                             .justify_end()
                             .child(feel::gloss(
                                 button("remove-profile-no")
-                                    .label(say!("いいえ"))
+                                    .label(say!("キャンセル"))
                                     .ghost()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.modal = Modal::None;
@@ -12080,7 +12079,7 @@ impl MainView {
                             ))
                             .child(feel::gloss(
                                 button("remove-profile-yes")
-                                    .label(say!("はい"))
+                                    .label(say!("削除"))
                                     .danger()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.confirm_remove_profile(cx)

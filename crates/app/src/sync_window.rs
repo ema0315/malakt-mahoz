@@ -964,7 +964,7 @@ impl SyncWindow {
                                 .gap_2()
                                 .child(
                                     button("sync-remove-no")
-                                        .label(say!("いいえ"))
+                                        .label(say!("キャンセル"))
                                         .ghost()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.removing = None;
@@ -973,7 +973,7 @@ impl SyncWindow {
                                 )
                                 .child(
                                     button("sync-remove-yes")
-                                        .label(say!("はい"))
+                                        .label(say!("登録を取り消す"))
                                         .danger()
                                         .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                                 ),
