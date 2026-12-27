@@ -39,6 +39,7 @@ use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::errand::{Errands, Told};
+use crate::filter::{self, Filtering};
 use crate::head::{self, Head};
 use crate::history::History;
 use crate::lookup::{self, Answered, Listed, Lookups, Want};
@@ -120,6 +121,7 @@ pub enum Typing {
     Description(String),
     Subtask(String),
     Choose(Picking),
+    Filter(Filtering),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -357,7 +359,7 @@ pub struct TaskList {
     pub empty: &'static str,
     pub counts: view::Counts,
     folded_out: HashSet<String>,
-    cursor: Cursor<String>,
+    pub(crate) cursor: Cursor<String>,
     pub query: view::ListQuery,
     listing: view::Listing,
     pub typing: Typing,
@@ -491,6 +493,7 @@ pub struct App {
     pub sidebar: bool,
     pub folded: HashSet<String>,
     pub naming: Option<Naming>,
+    pub(crate) sorting: (view::Sort, bool),
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
     pub area: Rect,
@@ -564,6 +567,7 @@ impl App {
             sidebar: true,
             folded: HashSet::new(),
             naming: None,
+            sorting: Default::default(),
             notice: None,
             spots: Vec::new(),
             area: Rect::default(),
@@ -581,6 +585,10 @@ impl App {
             app.chats.insert(malakt_core::new_id(), chat);
         }
         app.refresh()?;
+        if let Some(Pane::Tasks(list)) = app.panes.get_mut(&0) {
+            (list.query.sort, list.query.descending) = app.sorting;
+        }
+        app.note(Ok(()));
         Ok(app)
     }
 
@@ -619,6 +627,9 @@ impl App {
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
         self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
+        let sort = self.store.setting(filter::SORT)?;
+        let descending = self.store.setting(filter::DESCENDING)?;
+        self.sorting = filter::sorting(sort.as_deref(), descending.as_deref());
         self.folded = side::folded(&self.store.setting(side::FOLDED)?.unwrap_or_default());
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
@@ -1049,7 +1060,7 @@ impl App {
 
     pub(crate) fn go(&mut self, go: Go) {
         let pane = match go {
-            Go::Tasks(place) => Pane::Tasks(Box::new(TaskList::of(place))),
+            Go::Tasks(place) => Pane::Tasks(Box::new(self.task_list(place))),
             Go::Settings => Pane::Settings {
                 at: 0,
                 bot: None,
@@ -1063,7 +1074,7 @@ impl App {
             Go::Task(id) => match self.store.task(&id) {
                 Ok(task) => {
                     let tab = view::tab_of(&task, self.me().as_deref());
-                    let mut list = TaskList::of(Place::All);
+                    let mut list = self.task_list(Place::All);
                     list.show(task, tab);
                     Pane::Tasks(Box::new(list))
                 }
@@ -1912,6 +1923,10 @@ impl App {
     }
 
     fn key_tasks(&mut self, list: &mut TaskList, key: KeyEvent) {
+        if matches!(list.typing, Typing::Filter(_)) {
+            self.key_filter(list, key);
+            return;
+        }
         if matches!(list.typing, Typing::Choose(_)) {
             self.key_picking(list, key);
             return;
@@ -1953,6 +1968,15 @@ impl App {
                 let at = all.iter().position(|sort| *sort == list.query.sort);
                 list.query.sort = all[at.map_or(0, |at| (at + 1) % all.len())];
                 list.cursor = Cursor::default();
+                self.save_sort(&list.query);
+            }
+            KeyCode::Char('R') => {
+                list.query.descending = !list.query.descending;
+                list.cursor = Cursor::default();
+                self.save_sort(&list.query);
+            }
+            KeyCode::Char('f') => {
+                self.open_filter(list);
             }
             KeyCode::Char('e') => {
                 if let Some(task) = list.target() {
@@ -3003,7 +3027,7 @@ impl TaskList {
         }
     }
 
-    fn read(&mut self, store: &Store, me: Option<&str>) -> malakt_core::Result<()> {
+    pub(crate) fn read(&mut self, store: &Store, me: Option<&str>) -> malakt_core::Result<()> {
         let scope = match &self.place {
             Place::All => Scope::All,
             Place::Unfiled => Scope::Unfiled,
