@@ -15,8 +15,8 @@ use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Cursor, Entry, Go, Pane, Place, Spot, TaskList, Typing, Unlock, BOT_SETTINGS, DOCK,
-    OWN_SETTINGS, SETTINGS,
+    App, Cursor, Entry, Go, Pane, Place, Related, Spot, TaskList, Typing, Unlock, BOT_SETTINGS,
+    DOCK, OWN_SETTINGS, SETTINGS,
 };
 use crate::bot::{Chat, State};
 use crate::dots;
@@ -307,7 +307,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         rows.push((
             Line::from(vec![
                 mark(app, chat),
-                Span::raw(format!(" {}", cut(&bot.name, width.saturating_sub(12)))),
+                Span::raw(format!(" {}", bot_name(app, bot, width.saturating_sub(12)))),
             ]),
             word(chat).into(),
             Some(Go::Bot(bot.id.clone())),
@@ -375,7 +375,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
                         ..area
                     };
                     let chat = latest(app, id);
-                    put(frame, beside, Line::raw(bot.name.clone()));
+                    put(
+                        frame,
+                        beside,
+                        Line::raw(bot_name(app, bot, beside.width as usize)),
+                    );
                     if !word(chat).is_empty() {
                         let state = vec![
                             mark(app, chat),
@@ -409,6 +413,13 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     );
 }
 
+fn bot_name(app: &App, bot: &AiBot, room: usize) -> String {
+    match app.main_bot.as_deref() == Some(&bot.id) {
+        true => format!("{} ★", cut(&bot.name, room.saturating_sub(2))),
+        false => cut(&bot.name, room),
+    }
+}
+
 fn latest<'a>(app: &'a App, bot: &str) -> Option<&'a Chat> {
     app.chats
         .values()
@@ -440,7 +451,7 @@ fn name_of(app: &App, id: PaneId) -> String {
             .chats
             .get(chat)
             .and_then(|c| app.bots.iter().find(|b| b.id == c.bot))
-            .map_or("bot".into(), |b| b.name.clone()),
+            .map_or("bot".into(), |b| bot_name(app, b, usize::MAX)),
         Some(Pane::Shell(id)) => app.shells.get(id).map_or(say!("ターミナル").into(), |t| {
             format!("{} {id}", t.name)
         }),
@@ -684,7 +695,7 @@ fn tasks(
         let share = if wide { 55 } else { 100 };
         let [rest, right] =
             Split::horizontal([Constraint::Fill(1), Constraint::Percentage(share)]).areas(body);
-        detail(app, frame, right, task, comments);
+        detail(app, frame, right, task, comments, &list.related);
         body = rest;
         if body.width == 0 {
             return rows;
@@ -803,6 +814,7 @@ fn detail(
     area: Rect,
     task: &Task,
     comments: &[malakt_core::Comment],
+    related: &Related,
 ) {
     frame.render_widget(Block::new().style(Style::new().bg(SIDE)), area);
     let inner = area.inner(Margin::new(2, 1));
@@ -817,6 +829,36 @@ fn detail(
         due(task, app.due_format),
         Span::styled(format!("  {}", assignees(app, task)), ink(MUTED)),
     ]));
+    let labelled = |name: &str, value: &str| {
+        let text = format!("{name}  {value}");
+        wrap(&text, width).into_iter().map(Line::raw)
+    };
+    let priority = Priority::of(task.priority);
+    if priority != Priority::None {
+        lines.extend(labelled(say!("優先度"), priority.label()));
+    }
+    if !task.categories.is_empty() {
+        let names = task.categories.join(say!("・"; "list"));
+        lines.extend(labelled(say!("ラベル"), &names));
+    }
+    for url in &task.urls {
+        lines.extend(labelled("URL", url));
+    }
+    if let Some(parent) = &related.parent {
+        lines.extend(labelled(say!("親タスク"), parent));
+    }
+    for name in &related.attached {
+        lines.extend(labelled(say!("添付"), name));
+    }
+    if !related.subtasks.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::styled(say!("サブタスク"), ink(MUTED)));
+        for (status, title) in &related.subtasks {
+            let title = cut(title, width.saturating_sub(2));
+            let title = Span::raw(format!(" {title}"));
+            lines.push(Line::from(vec![status_mark(*status), title]));
+        }
+    }
     if !task.description.is_empty() {
         lines.push(Line::default());
         lines.extend(wrap(&task.description, width).into_iter().map(Line::raw));
@@ -1725,6 +1767,51 @@ mod tests {
             assert_eq!(text.contains("v8rk3t"), !hidden);
             assert_eq!(text.contains("2020"), !hidden);
         }
+    }
+
+    #[test]
+    fn the_detail_shows_the_fields_the_app_shows_beside_the_title() {
+        let (_dir, app) = open_app();
+        let mut draft = malakt_core::TaskDraft::titled("q7xk2m");
+        draft.priority = 1;
+        draft.categories = vec!["k3v8".into()];
+        draft.urls = vec!["https://q7xk2mvp.example".into()];
+        let mut store = malakt_core::Store::open_in_memory().unwrap();
+        let task = store.create_task(None, &draft).unwrap();
+        let related = Related {
+            parent: Some("h3nd8w".into()),
+            subtasks: vec![(Status::Completed, "t4hz9w".into())],
+            attached: vec!["m2kx9p".into()],
+        };
+        let backend = ratatui::backend::TestBackend::new(60, 30);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen
+            .draw(|frame| detail(&app, frame, frame.area(), &task, &[], &related))
+            .unwrap();
+        let cells = screen.backend().buffer().content();
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        let text = text.replace(' ', "");
+        for part in [
+            "優先度高",
+            "ラベルk3v8",
+            "q7xk2mvp.example",
+            "親タスクh3nd8w",
+            "添付m2kx9p",
+            "サブタスク",
+            "✓t4hz9w",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn the_main_bot_is_marked_where_its_name_is_shown() {
+        let (_dir, mut app) = open_app();
+        app.bots[0].name = "v8rk3t".into();
+        app.grain = None;
+        assert!(shown(&mut app).contains("v8rk3t★"));
+        app.main_bot = None;
+        assert!(!shown(&mut app).contains('★'));
     }
 
     #[test]
