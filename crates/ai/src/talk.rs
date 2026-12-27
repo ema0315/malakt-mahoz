@@ -17,6 +17,7 @@ mod rooms;
 #[cfg(feature = "desktop")]
 mod service;
 mod using;
+mod work;
 
 pub use behind::{ended_report, HEARD_GRACE, STILL_RUNNING};
 pub use fitting::COMPACT;
@@ -134,6 +135,7 @@ pub struct Talk {
     system: String,
     skills_held: Vec<compact::HeldSkill>,
     thinking_stripped: bool,
+    works: usize,
 }
 
 impl Talk {
@@ -144,6 +146,7 @@ impl Talk {
             system: String::new(),
             skills_held: Vec::new(),
             thinking_stripped: false,
+            works: 0,
         }
     }
 
