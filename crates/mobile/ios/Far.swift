@@ -494,6 +494,16 @@ final class PcTyping: UITextView, UITextViewDelegate {
     }
 }
 
+enum TerminalZoom {
+    static let key = "terminal-zoom"
+    static var kept: CGFloat {
+        let value = UserDefaults.standard.double(forKey: key)
+        return value > 0 ? CGFloat(value) : 1
+    }
+
+    static func keep(_ value: CGFloat) { UserDefaults.standard.set(Double(value), forKey: key) }
+}
+
 final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
     private let pane: GridPane
     private let typing = PcTyping()
@@ -501,6 +511,11 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
     private var font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     private var cell: CGFloat = 1
     private var high: CGFloat = 1
+    private var plain = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private var still = CGSize(width: 1, height: 1)
+    private var zoom = TerminalZoom.kept
+    private var pinching: (zoom: CGFloat, col: CGFloat, line: CGFloat)?
+    private var pinchedAt = 0.0
     private var rise: CGFloat = 0
     private var pad: CGFloat = 0
     private var following = true
@@ -546,6 +561,9 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
         grab.delegate = self
         page.addGestureRecognizer(grab)
         page.panGestureRecognizer.require(toFail: grab)
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
+        pinch.delegate = self
+        page.addGestureRecognizer(pinch)
         addSubview(page)
         typing.pane = pane
         typing.textColor = UIColor(inkColor)
@@ -641,6 +659,45 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
         }
     }
 
+    private var pinchedNow: Bool { pinching != nil || CACurrentMediaTime() - pinchedAt < 0.3 }
+
+    @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+        let at = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            page.isScrollEnabled = false
+            following = false
+            pinching = (zoom, (at.x + page.contentOffset.x - pad) / cell, (at.y + page.contentOffset.y - pad / 2) / high)
+        case .changed:
+            if gesture.numberOfTouches > 1 { stretch(gesture.scale, at) }
+        default:
+            guard pinching != nil else { return }
+            pinching = nil
+            pinchedAt = CACurrentMediaTime()
+            page.isScrollEnabled = true
+            TerminalZoom.keep(zoom)
+            panned = widest > 0
+            following = page.contentOffset.y >= farthest - 0.5
+            sunk = following
+            renew()
+        }
+    }
+
+    private func stretch(_ scale: CGFloat, _ at: CGPoint) {
+        guard let from = pinching else { return }
+        let whole = sheet.cols > 0 ? wide / (CGFloat(sheet.cols) * still.width) : 1
+        zoom = min(max(from.zoom * scale, min(0.5, whole, from.zoom)), max(3, from.zoom))
+        resize()
+        page.contentSize = CGSize(width: bounds.width + widest, height: bounds.height + farthest)
+        page.contentOffset = CGPoint(
+            x: min(max(from.col * cell + pad - at.x, 0), widest),
+            y: min(max(from.line * high + pad / 2 - at.y, 0), farthest)
+        )
+        request()
+        place()
+        setNeedsDisplay()
+    }
+
     private func offerPaste(at point: CGPoint) {
         _ = typing.becomeFirstResponder()
         asking.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: typing.convert(point, from: self)))
@@ -660,6 +717,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        guard !pinchedNow else { return }
         let now = CACurrentMediaTime()
         let point = gesture.location(in: self)
         var again = false
@@ -675,7 +733,9 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
         if again { offerPaste(at: point) }
     }
 
-    @objc private func doubled(_ gesture: UITapGestureRecognizer) { choose(at: gesture.location(in: self)) }
+    @objc private func doubled(_ gesture: UITapGestureRecognizer) {
+        if !pinchedNow { choose(at: gesture.location(in: self)) }
+    }
 
     @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
         let now = gesture.location(in: self)
@@ -700,7 +760,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
     }
 
     @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, handle(near: gesture.location(in: self)) == nil else { return }
+        guard gesture.state == .began, pinching == nil, handle(near: gesture.location(in: self)) == nil else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         menu(CGRect(origin: gesture.location(in: nil), size: .zero))
     }
@@ -713,14 +773,24 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
     }
 
     func dress(_ next: UIFont, _ side: CGFloat) {
-        guard font != next || pad != side else { return }
-        font = next
+        guard plain != next || pad != side else { return }
+        plain = next
         pad = side
+        font = plain
+        still = CGSize(width: max(1, long("0")), height: max(1, ceil(plain.ascender - plain.descender)))
+        resize()
+        setNeedsLayout()
+    }
+
+    private func resize() {
+        font = plain.withSize(plain.pointSize * zoom)
         cell = max(1, long("0"))
         high = max(1, ceil(font.ascender - font.descender))
         rise = font.ascender
         typing.font = font
-        setNeedsLayout()
+        #if NAVIGATION_TEST
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_TERMINAL"] != nil { accessibilityLabel = "zoom \(Int((zoom * 100).rounded()))" }
+        #endif
     }
 
     private func long(_ text: String) -> CGFloat { CGFloat(CTLineGetTypographicBounds(row(text), nil, nil, nil)) }
@@ -735,7 +805,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
         super.layoutSubviews()
         page.frame = bounds
         if bounds.width > 2 * pad, bounds.height > pad {
-            let next = GridPane.Extent(cols: max(2, Int(wide / cell)), rows: max(1, Int(tall / high)))
+            let next = GridPane.Extent(cols: max(2, Int(wide / still.width)), rows: max(1, Int(tall / still.height)))
             DispatchQueue.main.async { [pane] in if pane.grid != next { pane.grid = next } }
         }
         renew()
@@ -747,7 +817,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate, U
         asked = sheet.place
         page.contentSize = CGSize(width: bounds.width + widest, height: bounds.height + farthest)
         if !following, moved > 0 { page.contentOffset.y = max(0, page.contentOffset.y - moved) }
-        if following { settle() } else {
+        if following, pinching == nil { settle() } else {
             put(page.contentOffset.x, page.contentOffset.y)
             following = page.contentOffset.y >= farthest - 0.5
             request()
