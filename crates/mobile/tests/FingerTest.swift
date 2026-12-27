@@ -358,6 +358,7 @@ final class FingerTest: XCTestCase {
         wait("moved by the finger") { order == ["dock:bots", "dock:tasks", "dock:more"] }
 
         touch("dock-off:dock:bots")
+        touch("confirm")
         wait("taken off") { order == ["dock:tasks", "dock:more"] }
         touch("dock-add")
         touch("menu:bot")
@@ -378,6 +379,7 @@ final class FingerTest: XCTestCase {
         wait("bot from the moved stop") { thing("message").exists }
         stop("bot").press(forDuration: 1.2)
         touch("dock-off:dock:bots")
+        touch("confirm")
         touch("dock-add")
         touch("menu:bot")
         touch("dock-done")

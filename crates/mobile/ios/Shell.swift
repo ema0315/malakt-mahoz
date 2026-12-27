@@ -85,7 +85,7 @@ private struct Shown: View {
         Page(m: m, window: m.window, ground: ground).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(Ground.self) { ground = $0 }
             .overlay { StopSorting(m: m) }
-            .bar(.bottom) { Dock(m: m, window: m.window) }
+            .bar(.bottom) { Dock(m: m, window: m.window, lift: m.lift) }
             .bar(.top) {
                 VStack(spacing: 0) {
                     HeaderBar(m: m, window: m.window)
@@ -93,6 +93,7 @@ private struct Shown: View {
                 }
                 .environment(\.floor, ground)
             }
+            .overlay { LiftedStop(m.lift) }
     }
 }
 

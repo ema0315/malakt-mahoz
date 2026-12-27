@@ -934,7 +934,20 @@ private let turnLimit = 120
         await wait("stops to sort") { shows("dock-off:dock:tasks") && shows("dock-off:dock:bots") && shows("dock-done") }
         check(button("dock-off:dock:more") == nil && button("fab") == nil, "the menu stays on the dock")
         await capture("dock-sorting")
+        if let slot = m.lift.slots[0] {
+            let bar = slot.insetBy(dx: -4, dy: -4)
+            m.lift.lift(m, CGPoint(x: slot.midX, y: slot.midY), bar)
+            m.lift.drag(m, CGPoint(x: slot.midX, y: 200), bar)
+            check(m.lift.finger.at.y == 200 - Lift.raise, "held stop follows the finger above the dock")
+            m.lift.drop(m)
+        } else { check(false, "slot of the first stop") }
         await tap("dock-off:dock:tasks")
+        await wait("asked before removing") { shows("confirm") }
+        check(m.dock == [.tasks, .bots, .more], "still on the dock while asked")
+        await tap("dialog-close")
+        await wait("kept on the dock") { !shows("confirm") && m.dock == [.tasks, .bots, .more] }
+        await tap("dock-off:dock:tasks")
+        await tap("confirm")
         await wait("tasks off the dock") { m.dock == [.bots, .more] && m.dockKept() == m.dock }
         await tap("dock-done")
         await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }

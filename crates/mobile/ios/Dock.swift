@@ -143,6 +143,12 @@ extension Mobile {
         dock = dock.map { shown.contains($0) ? next.next() ?? $0 : $0 }
     }
 
+    func askDrop(_ look: StopLook) {
+        layers.confirm(tr("削除しますか？"), tr("「{name}」を下のタブから削除します。", ["name": look.name]), tr("削除する")) { [self] in
+            withAnimation(quint(0.2)) { dropStop(look.stop) }
+        }
+    }
+
     func pinChoice(_ stop: Stop) -> Choice {
         Choice(tr("下のタブに表示"), "", dock.contains(stop)) { [self] in
             if dock.contains(stop) { dropStop(stop) } else { putStop(stop) }
@@ -224,12 +230,14 @@ extension Mobile {
 }
 
 @MainActor final class Lift: ObservableObject {
+    static let raise: CGFloat = 64
+
     @Published var held: StopLook?
     @Published var lifted = false
     @Published var roll: Stop?
     let finger = LiftPoint()
     var slots: [Int: CGRect] = [:]
-    private var grab = CGSize.zero
+    private var grab: CGFloat = 0
     private var clock: Task<Void, Never>?
 
     func slot(_ m: Mobile, _ x: CGFloat, _ bar: CGRect) -> Int? {
@@ -257,10 +265,13 @@ extension Mobile {
         let wide = (bar.width - 8) / CGFloat(m.stops.count)
         let place = m.sorting || m.rolls ? slots[index] : CGRect(x: bar.minX + 4 + wide * CGFloat(index), y: bar.minY + 4, width: wide, height: bar.height - 8)
         guard let place else { return }
-        grab = CGSize(width: point.x - place.midX, height: point.y - place.midY)
+        grab = point.x - place.midX
         finger.at = CGPoint(x: place.midX, y: place.midY)
         held = m.stops[index]
-        withAnimation(quint(0.15)) { lifted = true }
+        withAnimation(Look.still ? nil : quint(0.15)) {
+            lifted = true
+            finger.at = above(point)
+        }
         clock = Task { [weak self, weak m] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 300_000_000)
@@ -272,9 +283,11 @@ extension Mobile {
 
     func drag(_ m: Mobile, _ point: CGPoint, _ bar: CGRect) {
         guard held != nil else { return }
-        finger.at = CGPoint(x: point.x - grab.width, y: point.y - grab.height)
+        finger.at = above(point)
         settle(m, bar)
     }
+
+    private func above(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - grab, y: point.y - Lift.raise) }
 
     private func settle(_ m: Mobile, _ bar: CGRect) {
         guard let held, slots[m.stops.count - 1] != nil, let index = slot(m, finger.at.x, bar), m.stops.firstIndex(where: { $0.stop == held.stop }) != index else { return }
@@ -415,7 +428,7 @@ private struct Shaking: ViewModifier {
     }
 }
 
-private struct LiftedStop: View {
+struct LiftedStop: View {
     @ObservedObject var lift: Lift
     @ObservedObject var finger: LiftPoint
 
@@ -430,11 +443,13 @@ private struct LiftedStop: View {
                 let origin = room.frame(in: .global).origin
                 StopFace(look: look, color: C.foreground)
                     .frame(width: DrawnStops.cell, height: Dock.height - 8)
+                    .pane(DrawnStops.cell / 2, thick: .menu, inset: false)
                     .scaleEffect(lift.lifted ? 1.18 : 1)
                     .shadow(color: .black.opacity(lift.lifted ? 0.3 : 0), radius: 6, y: 4)
                     .position(x: finger.at.x - origin.x, y: finger.at.y - origin.y)
             }
         }
+        .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -496,7 +511,7 @@ struct Dock: View {
 
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
-    @StateObject private var lift = Lift()
+    @ObservedObject var lift: Lift
     @State private var typing = false
     @Environment(\.look) private var look
 
@@ -507,8 +522,6 @@ struct Dock: View {
         HStack(spacing: 10) {
             stops.frame(height: Dock.height)
                 .background(DockHold(m: m, lift: lift, shown: shown))
-                .overlay(LiftedStop(lift))
-                .zIndex(1)
             if m.edits { side }
         }
         .padding(.horizontal, 21).padding(.top, 8)
@@ -522,7 +535,10 @@ struct Dock: View {
         .onChange(of: window.place) { _ in settle(0.4) }
         .onChange(of: window.task) { _ in settle(0.4) }
         .onChange(of: "\(window.key) \(window.place) \(window.task) \(window.menu) \(typing)") { _ in m.endSorting() }
-        .onDisappear { m.endSorting() }
+        .onDisappear {
+            lift.drop(m)
+            m.endSorting()
+        }
     }
 
     private var side: some View {
@@ -652,7 +668,7 @@ private struct DrawnStops: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .modifier(Pressing(look: look, on: chosen, sorting: sorting, index: index, count: stops.count, m: m, run: run))
             .overlay(alignment: .top) {
-                if sorting && look.stop != .more { OffBadge(look: look) { withAnimation(quint(0.2)) { m.dropStop(look.stop) } }.offset(x: -15, y: -6) }
+                if sorting && look.stop != .more { OffBadge(look: look) { m.askDrop(look) }.offset(x: -15, y: -6) }
             }
             .modifier(Shaking(on: sorting, turn: Double(index) * 2.1))
             .opacity(lift.held?.stop == look.stop ? 0 : 1)
