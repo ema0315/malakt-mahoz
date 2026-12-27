@@ -40,9 +40,18 @@ struct Plugins: View {
     @State private var busy = false
     @State private var fault = ""
     @State private var renewing = ""
+    @Environment(\.answers) private var answers
+
+    private var listed: Record? { catalog ?? answers.flatMap { $0.kept[$0.key(m.profile, Answers.plugins)] } }
+
+    private func keep(_ reply: Record) {
+        catalog = reply
+        if let answers { answers.kept[answers.key(m.profile, Answers.plugins)] = reply }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: s(3)) {
+        let catalog = listed
+        return VStack(alignment: .leading, spacing: s(3)) {
             if let catalog {
                 VStack(alignment: .leading, spacing: s(1)) {
                     ForEach(catalog.rows("packages"), id: \.selfID) { row in line(row) }
@@ -98,7 +107,7 @@ struct Plugins: View {
     private func choices(_ row: Record) -> [Choice] {
         var made = row.rows("commands").filter { $0.text("export") == "command" && $0.text("on") == "workspace" }.map { command in
             Choice(command.text("name"), PluginLine.icon(command)) {
-                guard let catalog else { return }
+                guard let catalog = listed else { return }
                 m.layers.dialog(command.text("name")) { layer in PluginRun(m: m, layer: layer, catalog: catalog, plugin: row, command: command) }
             }
         }
@@ -120,7 +129,7 @@ struct Plugins: View {
         m.layers.dialog(tr("{name} の設定", ["name": row.text("name")])) { _ in
             PluginSettings(m: m, plugin: row) { values, old in
                 let reply = try await m.send(native("plugin", ["command": "save", "values": ["id": row.selfID, "settings": try encoded(values), "original": try encoded(old)] as Record]))
-                catalog = reply
+                keep(reply)
                 try await m.load()
             }
         }
@@ -176,7 +185,7 @@ struct Plugins: View {
         let target = m.profile
         let reply = try await m.send(native("plugin", ["command": command, "values": values]), target)
         guard m.profile == target, !m.locked else { return nil }
-        catalog = reply
+        keep(reply)
         if command == "list" || command == "fetch" { return reply }
         Words.load()
         try await m.load()
