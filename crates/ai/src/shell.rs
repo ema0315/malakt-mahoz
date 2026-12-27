@@ -757,6 +757,10 @@ fn launch(
 }
 
 impl Handle {
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.done, &other.done)
+    }
+
     fn via(via: &Via) -> Self {
         Self {
             via: via.clone(),
