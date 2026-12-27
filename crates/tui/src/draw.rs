@@ -22,8 +22,10 @@ use crate::bot::{Chat, State};
 use crate::calls;
 use crate::dots;
 use crate::editor::Editor;
+use crate::filter::Field;
 use crate::history::History;
 use crate::link::{self, Link};
+use crate::manage::Manage;
 use crate::model::{Chooser, Known};
 use crate::notices;
 use crate::react::{self, React};
@@ -610,7 +612,12 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
-        Some(Pane::Settings { at, bot, editor }) => {
+        Some(Pane::Settings {
+            page: Some(page), ..
+        }) => rows = managed(frame, padded, page, on),
+        Some(Pane::Settings {
+            at, bot, editor, ..
+        }) => {
             let editing = bot.as_deref().filter(|_| editor.is_some());
             rows = settings(app, frame, padded, *at, (editor.as_ref(), editing), on);
         }
@@ -794,6 +801,26 @@ fn noticed(
     rows
 }
 
+fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usize) {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(ink(MUTED));
+    let inner = block.inner(area).inner(Margin::new(1, 0));
+    frame.render_widget(block, area);
+    for (y, field) in Field::ALL.iter().enumerate() {
+        let line = row(inner, y as u16);
+        if line.height == 0 {
+            break;
+        }
+        if y == at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
+        }
+        let value = field.value(&list.query, &app.people);
+        let text = format!("{}  {value}", field.label());
+        put(frame, line, Line::raw(cut(&text, line.width as usize)));
+    }
+}
+
 fn status_mark(status: Status) -> Span<'static> {
     match status {
         Status::NeedsAction => Span::styled("○", ink(MUTED)),
@@ -840,6 +867,7 @@ fn tasks(
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
+        Typing::Filter(_) => Field::ALL.len() as u16 + 2,
         Typing::Choose(picking) => {
             let about = told(picking, area.width as usize).len();
             (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
@@ -874,12 +902,23 @@ fn tasks(
             ink(GOLD),
         ));
     }
-    if list.query.sort != view::Sort::default() {
-        let sort = format!("  {}", list.query.sort.label());
+    let filters = list.query.active_count() - usize::from(!list.query.q.trim().is_empty());
+    if filters > 0 {
+        let told = format!("  {} {filters}", say!("絞り込み"));
+        line.push(Span::styled(told, ink(GOLD)));
+    }
+    if list.query.sort != view::Sort::default() || list.query.descending {
+        let turned = match list.query.descending {
+            true => format!(" ({})", say!("逆順")),
+            false => String::new(),
+        };
+        let sort = format!("  {}{turned}", list.query.sort.label());
         line.push(Span::styled(sort, ink(MUTED)));
     }
     put(frame, head, Line::from(line));
-    if list.typing != Typing::None {
+    if let Typing::Filter(filtering) = &list.typing {
+        filters_of(app, frame, bottom, list, filtering.at);
+    } else if list.typing != Typing::None {
         let hint = match list.typing {
             Typing::Search => say!("キーワード"),
             Typing::Comment => say!("コメント"),
@@ -1637,10 +1676,21 @@ fn settings(
         put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {
-                let (rows, (x, _)) = editor.rows(usize::MAX);
-                put(frame, right, Line::styled(rows.concat(), ink(GOLD)));
+                let secret = key == crate::shared::KEY;
+                let (mut lines, (x, y)) = editor.rows(usize::MAX);
+                if secret {
+                    lines = lines
+                        .iter()
+                        .map(|l| "•".repeat(l.chars().count()))
+                        .collect();
+                }
+                let before: usize = lines.iter().take(y).map(|l| l.width() + 1).sum();
+                let skipped = (before + x).saturating_sub(usize::from(right.width) - 1);
+                let line = Line::styled(lines.join(" "), ink(GOLD));
+                frame.render_widget(Paragraph::new(line).scroll((0, skipped as u16)), right);
                 if on {
-                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                    let x = (before + x - skipped) as u16;
+                    frame.set_cursor_position(Position::new(right.x + x, right.y));
                 }
             }
             None => {
@@ -1649,8 +1699,51 @@ fn settings(
                 put(
                     frame,
                     right,
-                    Line::styled(app.setting(key, editing), ink(color)),
+                    Line::styled(app.setting(key, editing).replace('\n', " "), ink(color)),
                 );
+            }
+        }
+    }
+    rows
+}
+
+fn managed(frame: &mut Frame, area: Rect, page: &Manage, on: bool) -> Vec<(Rect, usize)> {
+    put(
+        frame,
+        row(area, 0),
+        Line::styled(page.of.title().to_owned(), ink(MUTED)),
+    );
+    let below = Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let skip = (page.at + 1).saturating_sub(usize::from(below.height));
+    let widest = page.lines.iter().map(|l| l.name.width()).max().unwrap_or(0);
+    let names = (widest as u16 + 3).min(below.width / 5 * 3);
+    let mut rows = Vec::new();
+    let shown = page.lines.iter().enumerate().skip(skip);
+    for (y, (ix, line)) in shown.take(usize::from(below.height)).enumerate() {
+        let area = row(below, y as u16);
+        rows.push((area, ix));
+        if ix == page.at {
+            frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
+        }
+        let [left, right] =
+            Split::horizontal([Constraint::Length(names), Constraint::Fill(1)]).areas(area);
+        put(frame, left, Line::raw(format!(" {}", line.name)));
+        match page.editor.as_ref().filter(|_| ix == page.at) {
+            Some(editor) => {
+                let (typed, (x, y)) = editor.rows(usize::MAX);
+                let last = typed.get(y).cloned().unwrap_or_default();
+                put(frame, right, Line::styled(last, ink(GOLD)));
+                if on {
+                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                }
+            }
+            None => {
+                let value = line.value.replace('\n', " ⏎ ");
+                put(frame, right, Line::styled(value, ink(MUTED)));
             }
         }
     }
@@ -1736,6 +1829,11 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
         ]
     } else {
         match app.panes.get(&app.focus()) {
+            Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Filter(_)) => vec![
+                ("↑↓", say!("選ぶ")),
+                ("Enter", say!("変更")),
+                ("Esc", say!("閉じる")),
+            ],
             Some(Pane::Tasks(list)) if matches!(list.typing, Typing::Choose(_)) => vec![
                 ("↑↓", say!("選ぶ")),
                 ("Enter", say!("決定")),
@@ -1807,6 +1905,8 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("u", say!("元に戻す")),
                 ("x", say!("中止")),
                 ("r", say!("並び順")),
+                ("R", say!("逆順")),
+                ("f", say!("絞り込み")),
             ],
             Some(Pane::Bot { react: Some(_), .. }) => vec![
                 ("↑↓", say!("選ぶ")),
@@ -1867,6 +1967,14 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 }
             },
             Some(Pane::Settings { .. }) if app.choosing_head => vec![("Esc", say!("キャンセル"))],
+            Some(Pane::Settings {
+                page: Some(page), ..
+            }) if page.editor.is_some() => {
+                vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))]
+            }
+            Some(Pane::Settings { page: Some(_), .. }) => {
+                vec![("Enter", say!("変更")), ("Esc", say!("戻る"))]
+            }
             Some(Pane::Settings {
                 editor: Some(_), ..
             }) => vec![("Enter", say!("保存")), ("Esc", say!("キャンセル"))],
@@ -2076,6 +2184,7 @@ mod tests {
                 at: 0,
                 bot: None,
                 editor: None,
+                page: None,
             },
         );
         let text = shown(&mut app);
