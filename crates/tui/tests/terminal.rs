@@ -529,7 +529,6 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     click(&terminal, place(&terminal, "設定"));
-    let shown = format!("k3v8x1 · {}", bot.name);
     let heading = format!("{} の AI", bot.name);
     wait(&terminal, "bot のモデルが出る", |s| {
         s.contains("k3v8x1") && s.contains(&heading)
