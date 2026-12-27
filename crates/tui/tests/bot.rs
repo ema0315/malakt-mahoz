@@ -3,6 +3,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use malakt_ai::talk::Decision;
 use malakt_ai::watch::{Activity, Snapshot};
 use malakt_ai::watched::{self, Watched};
 use malakt_ai::{runs, MAX_TOOL_OUTPUT_CHARS};
@@ -109,7 +110,11 @@ fn until_answered(
         minds.hear(&id, chat, save).unwrap();
         if let State::Asking(_) = chat.state {
             asked += 1;
-            minds.decide(&id, chat, allow).unwrap();
+            let answer = match allow {
+                true => Decision::Allow,
+                false => Decision::Deny,
+            };
+            minds.decide(&id, chat, answer).unwrap();
         }
     }
     asked

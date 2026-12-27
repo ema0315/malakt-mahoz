@@ -1100,6 +1100,13 @@ fn talk(
                 ])
                 .into(),
             );
+            lines.push(
+                Line::from(vec![
+                    Span::styled(" a ", Style::new().bg(RAISED).fg(INK)),
+                    Span::raw(format!(" {}", say!("このチャットでは常に許可"))),
+                ])
+                .into(),
+            );
         }
         State::Failed(error) => {
             lines.push(Line::default().into());
