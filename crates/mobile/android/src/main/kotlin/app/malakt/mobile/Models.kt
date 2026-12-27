@@ -121,7 +121,7 @@ suspend fun Mobile.findAgents() {
 fun Mobile.shelfAsk(): String {
     val asked = services().map { row ->
         val shown = json("id" to row.text("id"), "group" to row.text("group"))
-        if (mirrored) shown.with("unset" to row.optBoolean("unset")) else shown.with("link" to connection(row).link(row.text("kind")))
+        if (mirrored) shown.with("unset" to row.optBoolean("unset"), "agent" to row.optBoolean("agent")) else shown.with("link" to connection(row).link(row.text("kind")))
     }
     val agents = if (base.text("agentAt") == "/") emptyList() else agentsHere[agentPlace]
     return json("judge" to "shelf", "services" to asked, "signed" to signed(), "agents" to agents).toString()
@@ -138,7 +138,7 @@ fun Mobile.shelved(rows: List<JSONObject>, groups: List<JSONObject> = shelve(she
     return groups.map { group -> Family(group.text("name"), group.strings("ids").mapNotNull(known::get), group.optBoolean("unset")) }.filter { it.rows.isNotEmpty() }
 }
 
-fun Mobile.unset(id: String) = shelve(shelfAsk()).any { it.optBoolean("unset") && id in it.strings("ids") }
+fun Mobile.unset(id: String) = shelve(shelfAsk()).any { id in it.strings("bare") }
 
 fun Mobile.setUp(id: String) = settings("AiModel", fitting = id)
 

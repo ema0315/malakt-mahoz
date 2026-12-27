@@ -125,7 +125,7 @@ extension Mobile {
     func shelfAsk() -> Record {
         let asked = services().map { row -> Record in
             let shown: Record = ["id": row.selfID, "group": row.text("group")]
-            return shown.with(mirrored ? ["unset": row.flag("unset")] : ["link": connection(row).link(row.text("kind"))])
+            return shown.with(mirrored ? ["unset": row.flag("unset"), "agent": row.flag("agent")] : ["link": connection(row).link(row.text("kind"))])
         }
         var ask: Record = ["judge": "shelf", "services": asked, "signed": ((try? connections.plan(profile)) ?? nil) != nil]
         let agents: [String]? = base.text("agentAt") == "/" ? [] : agentsHere[agentPlace]
@@ -156,7 +156,7 @@ extension Mobile {
         }
     }
 
-    func unset(_ id: String) -> Bool { shelfNow().contains { $0.flag("unset") && $0.strings("ids").contains(id) } }
+    func unset(_ id: String) -> Bool { shelfNow().contains { $0.strings("bare").contains(id) } }
 
     func setUp(_ id: String) { settings("AiModel", fitting: id) }
 

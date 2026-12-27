@@ -13532,7 +13532,6 @@ fn an_unset_service_picked_for_a_bot_opens_its_settings_and_keeps_the_bot(cx: &m
 enum Kind {
     Key,
     Plan,
-    Agent,
     Local,
     Own,
 }
@@ -13582,7 +13581,6 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
     let id = match kind {
         Kind::Key => "openai".to_owned(),
         Kind::Plan => "chatgpt".to_owned(),
-        Kind::Agent => "acp-codex".to_owned(),
         Kind::Local => "local".to_owned(),
         Kind::Own => cx.update(|cx| {
             shared.update(cx, |s, cx| {
@@ -13626,11 +13624,6 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
             let picked = cx.update(|cx| settings.read(cx).picked().clone());
             cx.update(|cx| picked.update(cx, |s, cx| s.refresh_key(cx)));
         }
-        Kind::Agent => {
-            reveal_settings(cx, window, "agent-shell-choice", -360.);
-            click(cx, window, "agent-shell-choice");
-            pick_menu_item(cx, window, "h3nd8wzr");
-        }
         Kind::Local => {
             reveal_settings(cx, window, "ai-local-url", -360.);
             retype(cx, window, "ai-local-url", url);
@@ -13655,16 +13648,83 @@ fn a_service_is_set_up_from_the_menu_of_a_bot(cx: &mut TestAppContext, kind: Kin
     pick(cx);
     let after = read(cx, |s| s.bot_choice(&world.a.id));
     assert_eq!(after.provider, id);
-    let shell = matches!(kind, Kind::Agent).then_some(WSL_PLACE);
-    assert_eq!(after.shell.as_deref(), shell);
+    assert_eq!(after.shell, None);
 }
 each_case!(every_kind_of_service_is_set_up_from_the_menu_of_a_bot, a_service_is_set_up_from_the_menu_of_a_bot, {
     a_service_with_a_key => (Kind::Key),
     a_subscription => (Kind::Plan),
-    an_agent => (Kind::Agent),
     a_local_server => (Kind::Local),
     an_own_service => (Kind::Own),
 });
+
+#[gpui_kit::test]
+fn an_agent_that_was_not_found_is_chosen_for_a_bot_from_its_menu(cx: &mut TestAppContext) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-codex"]);
+    let shared = session(cx);
+    let opencode = |s: &Session| s.provider_named("acp-opencode").unwrap();
+    cx.update(|cx| shared.update(cx, |s, cx| s.want_saved_models(cx)));
+    until_shared(cx, "未設定になる", |s| !s.is_set(opencode(s)));
+
+    let (window, view) = open(cx);
+    open_place(cx, window, &view, Place::Customize);
+    press_row(cx, window, &view, Place::Customize, 1);
+    let label = read(cx, |s| opencode(s).full_label());
+    reveal_settings(cx, window, "ai-bot-service", -360.);
+    click(cx, window, "ai-bot-service");
+    pick_menu_item(cx, window, &label);
+    cx.run_until_parked();
+
+    let after = read(cx, |s| s.bot_choice(&world.a.id));
+    assert_eq!(after.provider, "acp-opencode");
+}
+
+fn an_agent_that_was_not_found_is_chosen_from_the_talk_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    agents_only_in_wsl(cx, &world, &["acp-codex"]);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let opencode = Provider::ALL
+        .into_iter()
+        .find(|p| p.as_str() == "acp-opencode")
+        .unwrap();
+    let settle = |cx: &mut TestAppContext, done: &dyn Fn(&Session) -> bool| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            let on = here.cx(cx);
+            on.run_until_parked();
+            if on.update(|cx| done(here.chat.read(cx).session().read(cx))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{spot:?}");
+    };
+    here.cx(cx).update(|cx| {
+        let talk = here.chat.read(cx).session().clone();
+        talk.update(cx, |s, cx| s.want_saved_models(cx));
+    });
+    settle(cx, &|s| !s.is_set(opencode));
+
+    click_here(cx, &here, "ai-pick-provider");
+    type_here(cx, &here, "opencode");
+    let at = here.cx(cx).update(|cx| {
+        use malakt_mahoz::ai_pick::{entries, Entry, Kind};
+        let talk = here.chat.read(cx).session().read(cx);
+        entries(Kind::Service, "opencode", talk)
+            .iter()
+            .position(|row| *row == Entry::Service(opencode))
+            .unwrap()
+    });
+    click_here(cx, &here, ("ai-pick-row", at));
+
+    settle(cx, &|s| s.provider == opencode);
+    let opened = here.cx(cx).update(|cx| here.chat.read(cx).settings_open);
+    assert!(!opened, "{spot:?}");
+}
+every_place!(
+    every_place_chooses_an_agent_that_was_not_found,
+    an_agent_that_was_not_found_is_chosen_from_the_talk_here
+);
 
 fn an_unset_agent_is_set_up_in_the_shell_of_the_talk_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);

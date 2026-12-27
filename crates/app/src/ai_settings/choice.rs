@@ -43,7 +43,8 @@ pub fn buttons(
         .into_iter()
         .map(|(group, services)| {
             let rows = services.into_iter();
-            (group, rows.map(|p| (p, set(&p), to(p))).collect())
+            let asks = |p: Provider| session.asks_setup(p, to(p).shell.as_deref());
+            (group, rows.map(|p| (p, asks(p), to(p))).collect())
         })
         .collect();
     let service =
@@ -70,8 +71,8 @@ pub fn buttons(
                 }
                 for (group, rows) in &services {
                     menu = menu.label(group.clone());
-                    for (provider, set, to) in rows {
-                        let (provider, set) = (*provider, *set);
+                    for (provider, asks, to) in rows {
+                        let (provider, asks) = (*provider, *asks);
                         let (pick, to, set_up) = (pick.clone(), to.clone(), set_up.clone());
                         let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
                         menu = menu.item(
@@ -85,7 +86,7 @@ pub fn buttons(
                             })
                             .checked(checked)
                             .on_click(move |_, _, cx| {
-                                if !set {
+                                if asks {
                                     set_up(provider, to.shell.clone(), cx)
                                 } else if !checked {
                                     pick(Some(to.clone()), cx)

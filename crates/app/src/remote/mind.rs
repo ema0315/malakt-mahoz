@@ -4,6 +4,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use malakt_ai::cursor::param_value;
 use malakt_ai::provider::Effort;
+use malakt_ai::shelf::Needs;
 use malakt_ai::Provider;
 use malakt_link::host::Line;
 use serde_json::{json, Value};
@@ -52,6 +53,7 @@ fn services(session: &Session) -> Vec<Value> {
     let rows = ai_pick::services(session).into_iter().map(|provider| {
         let mut row = service(provider);
         row["unset"] = json!(!session.is_set(provider));
+        row["agent"] = json!(Needs::of(provider) == Needs::Agent);
         row
     });
     rows.collect()
