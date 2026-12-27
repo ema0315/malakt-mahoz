@@ -18219,6 +18219,33 @@ fn a_notification_rule_is_added_and_written_in_the_settings(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_recent_notifications_list_opens_after_a_rule_list_was_closed(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai_settings::AiRow;
+    let _world = start(cx);
+    hear(cx, "r4tn.q7xk", "w8dz", "c6ni");
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.set_settings_arrange(malakt_core::prefs::Arrange::Rows, cx)
+        })
+    });
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiCatch,
+    );
+    click(cx, window, ("settings-list", AiRow::CatchRules as usize));
+    click(cx, window, "catch-add");
+    ui(cx, window, |window, cx| {
+        window.within("dialog-list").click("dialog-close", cx)
+    });
+    click(cx, window, ("settings-list", AiRow::CatchRecent as usize));
+    assert!(ui_find(cx, window, "catch-recent").is_some());
+    assert!(ui_find(cx, window, "catch-add").is_none());
+}
+
+#[gpui_kit::test]
 fn a_rule_is_added_from_a_recent_notification(cx: &mut TestAppContext) {
     let _world = start(cx);
     hear(cx, "r4tn.q7xk", "w8dz", "c6ni");

@@ -353,6 +353,42 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheArrangedSettingsOpenAndScrollUnderTheFinger() {
+        guard ready() else { return }
+        choose("タスク")
+        touch("設定")
+        wait("settings") { thing("dialog-title").exists }
+        touch("page-nav:Appearance")
+        rollTo(thing("note:Cards"))
+        touch("note:Cards")
+        wait("note of the cards") { app.staticTexts["タスクの一覧"].exists }
+        let folded = app.buttons["詳細を畳む"].firstMatch
+        rollTo(folded)
+        folded.tap()
+        let more = thing("more:Display")
+        rollTo(more)
+        more.tap()
+        wait("folded row of the settings") { thing("setting:Density").exists }
+        let shown = thing("setting:Density").frame.minY
+        up()
+        wait("settings rolled after unfolding") { !thing("setting:Density").exists || thing("setting:Density").frame.minY < shown }
+        let compact = app.buttons["詰める"].firstMatch
+        rollTo(compact)
+        compact.tap()
+        wait("compact settings") { !thing("more:Display").exists }
+        touch("dialog-close")
+        wait("closed settings") { !thing("dialog-title").exists }
+    }
+
+    @MainActor private func rollTo(_ element: XCUIElement) {
+        for move in [up, up, up, down, down, down, down, down, down, up, up, up] {
+            if element.exists && element.isHittable { return }
+            move()
+        }
+        wait("see after rolling") { element.exists && element.isHittable }
+    }
+
+    @MainActor
     func testSkillsRollAndAreCalledByTheFinger() {
         guard ready() else { return }
         choose("bot")

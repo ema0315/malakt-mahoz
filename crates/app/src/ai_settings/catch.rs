@@ -254,6 +254,13 @@ impl AiSettings {
             .and_then(|id| self.catch_rule(id, cx))
     }
 
+    pub(crate) fn close_catch(&mut self, cx: &mut Context<Self>) {
+        if self.save_open_catch(cx) {
+            self.catch_open = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn save_open_catch(&mut self, cx: &mut Context<Self>) -> bool {
         Part::ALL
             .into_iter()
