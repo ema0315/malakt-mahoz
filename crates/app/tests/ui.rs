@@ -3084,14 +3084,24 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         assert!(window.try_find("mcp-http-error").is_none());
         assert!(window.find("mcp-http-url").visible());
     });
+    click(cx, window, "mcp-http-stop");
+    let own = free_port();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let config = Config {
+                autostart: false,
+                mode: PortMode::Auto,
+                port: own,
+            };
+            mcp_http::save(&mut db.store, &config).unwrap()
+        })
+    });
     for _ in 0..3 {
+        click(cx, window, "mcp-http-start");
+        assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(own));
         click(cx, window, "mcp-http-stop");
         assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
-        click(cx, window, "mcp-http-start");
-        assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(port));
     }
-    click(cx, window, "mcp-http-stop");
-    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     drop(taken);
 }
 
