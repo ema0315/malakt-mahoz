@@ -4093,6 +4093,7 @@ private let turnLimit = 120
         await tap("sheet-models")
         await seek("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6")
         check(button("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6").map { $0.bounds.width > ($0.window?.bounds.width ?? .infinity) } == true, "a long model name is whole")
+        check(button("model:h4kq9zr2mw7xv3nd8tj5bp6fy1sg0cl9ae2uo4ik7rz3qm8wx5vh1nt6").map { $0.bounds.width < ($0.window?.bounds.width ?? 0) * 1.6 } == true, "the list is no wider than its longest name")
         await tap("model:w5t2kr")
         await wait("model chosen on the phone") { button("model")?.accessibilityLabel?.contains("w5t2kr") == true }
     }
