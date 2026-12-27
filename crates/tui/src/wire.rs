@@ -107,6 +107,21 @@ pub fn listen(db: &Path) -> Result<(TcpListener, String), String> {
     Ok((listener, token))
 }
 
+fn told_version(here: &str, behind: Option<&str>) -> String {
+    match behind.map(|build| build.split('+').next().unwrap_or_default()) {
+        Some("") => say!("malakt {here}、バックグラウンドは古いバージョン", here),
+        Some(there) if there != here => {
+            say!("malakt {here}、バックグラウンドは {there}", here, there)
+        }
+        _ => format!("malakt {here}"),
+    }
+}
+
+pub fn version(db: &Path) -> String {
+    let behind = connect(db).map(|(_, door)| door.build);
+    told_version(env!("CARGO_PKG_VERSION"), behind.as_deref())
+}
+
 fn connect(db: &Path) -> Option<(TcpStream, Door)> {
     door::knock(&door_path(db))
 }
@@ -442,6 +457,21 @@ mod tests {
         assert!(!same_as_this(&door(PROTOCOL + 1, &this_build())));
         assert!(!same_as_this(&door(PROTOCOL, "")));
         assert!(!same_as_this(&door(PROTOCOL, "q7xk2mvp")));
+    }
+
+    #[test]
+    fn a_background_is_named_only_when_its_version_differs() {
+        for behind in [None, Some("1.0.q7"), Some("1.0.q7+8.9")] {
+            assert_eq!(told_version("1.0.q7", behind), "malakt 1.0.q7");
+        }
+        assert_eq!(
+            told_version("1.0.q7", Some("1.0.k3")),
+            "malakt 1.0.q7、バックグラウンドは 1.0.k3"
+        );
+        assert_eq!(
+            told_version("1.0.q7", Some("")),
+            "malakt 1.0.q7、バックグラウンドは古いバージョン"
+        );
     }
 
     #[test]

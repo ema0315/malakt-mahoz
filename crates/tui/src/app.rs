@@ -5,19 +5,22 @@ use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::talk::Decision;
 use malakt_core::act::{self, Act, Done};
 use malakt_core::bots::AiBot;
 use malakt_core::chats;
+use malakt_core::columns::{self, Column};
 use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
-use malakt_core::view::DueFormat;
-use malakt_core::{door, home, lock, view, Comment, Person, Scope, Status, Store, Task, Workspace};
+use malakt_core::{
+    door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
+};
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -77,6 +80,7 @@ pub enum Spot {
     Tab(PaneId),
     Head,
     Link(String),
+    Say(PaneId, String),
 }
 
 #[derive(PartialEq)]
@@ -154,6 +158,7 @@ pub struct TaskList {
     pub place: Place,
     pub rows: Vec<Entry>,
     pub empty: &'static str,
+    pub counts: view::Counts,
     folded_out: HashSet<String>,
     cursor: Cursor<String>,
     pub query: view::ListQuery,
@@ -215,6 +220,8 @@ pub struct Tab {
 }
 
 pub const DOCK: PaneId = PaneId::MAX;
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
 pub struct App {
     pub store: Store,
     db: PathBuf,
@@ -248,12 +255,15 @@ pub struct App {
     pub listed: Vec<Setting>,
     pub tall: f32,
     pub people: Vec<Person>,
+    pub columns: Vec<Column>,
+    pub due_format: view::DueFormat,
     pub keys: Keys,
     pub head: Head,
     pub choosing_head: bool,
     pub prefix: bool,
     pub resizing: bool,
     pub help: bool,
+    pub quit_asked: Option<Instant>,
     pub sidebar: bool,
     pub notice: Option<String>,
     pub spots: Vec<(Rect, Spot)>,
@@ -305,6 +315,8 @@ impl App {
             grain: None,
             tall: 2.,
             people: Vec::new(),
+            columns: Vec::new(),
+            due_format: view::DueFormat::default(),
             keys,
             listed: Vec::new(),
             head: Head::default(),
@@ -312,6 +324,7 @@ impl App {
             prefix: false,
             resizing: false,
             help: false,
+            quit_asked: None,
             sidebar: true,
             notice: None,
             spots: Vec::new(),
@@ -331,11 +344,6 @@ impl App {
         }
         app.refresh()?;
         Ok(app)
-    }
-
-    pub fn due_format(&self) -> DueFormat {
-        let chosen = self.listed.iter().find(|s| s.key == "DueFormat");
-        DueFormat::from_key(chosen.map(|s| s.value.as_str()))
     }
 
     pub fn me(&self) -> Option<String> {
@@ -374,6 +382,9 @@ impl App {
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
+        self.columns = columns::shown(&self.store)?;
+        let due_format = self.store.setting(settings::DUE_FORMAT)?;
+        self.due_format = view::DueFormat::from_key(due_format.as_deref());
         self.head = Head::from_setting(self.store.setting(head::SETTING)?);
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
@@ -407,6 +418,7 @@ impl App {
 
     fn joined(&mut self) {
         self.seen_by_someone = true;
+        self.quit_asked = None;
         self.gate = lock::Gate::default();
         self.unlock = Unlock::Closed(None);
         self.used_at = malakt_core::now_ms() / 1000;
@@ -984,8 +996,14 @@ impl App {
         }
     }
 
+    fn lapse(&mut self, now: Instant) -> bool {
+        let over = |at: &mut Instant| now.duration_since(*at) >= QUIT_WAIT;
+        self.quit_asked.take_if(over).is_some()
+    }
+
     fn key(&mut self, key: KeyEvent) -> bool {
         self.notice = None;
+        let asked = self.quit_asked.take();
         if self.choosing_head {
             self.choose_head(key);
             return true;
@@ -995,6 +1013,14 @@ impl App {
         }
         if self.help {
             self.help = false;
+            return true;
+        }
+        let in_shell = matches!(self.panes.get(&self.focus()), Some(Pane::Shell(_)));
+        if head::interrupts(key) && !self.prefix && !in_shell {
+            if asked.is_some_and(|at| at.elapsed() < QUIT_WAIT) {
+                return false;
+            }
+            self.quit_asked = Some(Instant::now());
             return true;
         }
         if self.resizing {
@@ -1411,16 +1437,17 @@ impl App {
             return;
         };
         if let State::Asking(_) = chat.state {
-            let allow = match key.code {
-                KeyCode::Char('y') => true,
-                KeyCode::Char('n') | KeyCode::Esc => false,
+            let answer = match key.code {
+                KeyCode::Char('y') => Decision::Allow,
+                KeyCode::Char('a') => Decision::Always,
+                KeyCode::Char('n') | KeyCode::Esc => Decision::Deny,
                 _ => return,
             };
             chat.state = State::Thinking;
-            if let (Some(answer), Some(desk)) = (chat.app_answer(allow), &mut self.desk) {
+            if let (Some(answer), Some(desk)) = (chat.app_answer(answer), &mut self.desk) {
                 desk.ask(answer);
             }
-            if let Err(error) = self.minds.decide(id, chat, allow) {
+            if let Err(error) = self.minds.decide(id, chat, answer) {
                 self.notice = Some(error);
             }
             return;
@@ -1433,10 +1460,26 @@ impl App {
             }
             KeyCode::PageUp => *back += 10,
             KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::Esc if chat.state == State::Thinking => {
+                if let (Some(stop), Some(desk)) = (chat.app_stop(), &mut self.desk) {
+                    desk.ask(stop);
+                }
+                self.minds.stop(id);
+            }
+            KeyCode::Up | KeyCode::Down
+                if editor.is_empty() && chat.pick(key.code == KeyCode::Up) =>
+            {
+                *back = 0;
+            }
             KeyCode::Enter if !newline(key) => {
+                let picked = editor.is_empty().then(|| chat.take_picked()).flatten();
+                if let Some(text) = picked {
+                    *editor = Editor::with(&text);
+                }
                 if chat.in_app() || editor.text().trim().is_empty() {
                     return;
                 }
+                chat.picked = None;
                 *back = 0;
                 let text = editor.take();
                 if let Some(text) = self.send(id, text) {
@@ -1445,6 +1488,15 @@ impl App {
             }
             _ => edit(editor, key),
         }
+    }
+
+    fn say_choice(&mut self, id: PaneId, text: String) {
+        self.set_focus(id);
+        let Some(Pane::Bot { chat, .. }) = self.panes.get(&id) else {
+            return;
+        };
+        let chat = chat.clone();
+        self.send(&chat, text);
     }
 
     fn remember_bot(&mut self) {
@@ -1578,6 +1630,9 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        if matches!(mouse.kind, MouseEventKind::Down(_)) {
+            self.quit_asked = None;
+        }
         let at = (mouse.column, mouse.row).into();
         let under = self
             .inner
@@ -1603,6 +1658,7 @@ impl App {
                         return;
                     }
                     Some(Spot::Link(url)) => return self.open_link(&url),
+                    Some(Spot::Say(id, text)) => return self.say_choice(id, text),
                     None => {}
                 }
                 match under {
@@ -1779,6 +1835,7 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        self.quit_asked = None;
         let text = &text.replace("\r\n", "\n").replace('\r', "\n");
         let focus = self.focus();
         match self.panes.get_mut(&focus) {
@@ -1859,6 +1916,7 @@ impl TaskList {
             place,
             rows: Vec::new(),
             empty: "",
+            counts: view::Counts::default(),
             folded_out: HashSet::new(),
             cursor: Cursor::default(),
             query: view::ListQuery::default(),
@@ -1954,7 +2012,7 @@ impl TaskList {
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
         let workspaces = store.workspaces()?;
-        let (_, outline) = self.listing.read(&view::Source {
+        let (counts, outline) = self.listing.read(&view::Source {
             tasks: &tasks,
             inner_texts: store.searched_texts(&self.query)?.as_ref(),
             people: &people,
@@ -1972,6 +2030,7 @@ impl TaskList {
             open: &self.folded_out,
         });
         self.empty = view::empty_text(&tasks, &self.query);
+        self.counts = counts;
         self.rows = outline
             .rows
             .iter()
@@ -2117,19 +2176,20 @@ pub fn serve(db: &Path) -> Result<(), String> {
 fn run(app: &mut App, inbox: &Receiver<Msg>) {
     let mut guest: Option<Guest> = None;
     loop {
-        let wait = match (&guest, app.busy()) {
+        let wait = match (&guest, app.busy() || app.quit_asked.is_some()) {
             (Some(_), true) => Duration::from_millis(120),
             _ => Duration::from_secs(1),
         };
         let first = inbox.recv_timeout(wait).ok();
         app.beat(&view::now());
+        let lapsed = app.lapse(Instant::now());
         if first.is_none() {
             app.tick += 1;
             let changed = app.store.data_version().is_ok_and(|v| v != app.seen);
             let changed = changed || home::held(&app.db) != app.app_open;
             if changed || app.locked || app.tick.is_multiple_of(30) {
                 app.note(Ok(()));
-            } else if !app.busy() {
+            } else if !app.busy() && !lapsed {
                 continue;
             }
         }
@@ -2258,6 +2318,45 @@ mod tests {
         list.choose(1);
         list.enter_row();
         assert_eq!(list.open.as_ref().unwrap().0.title, "a1");
+    }
+
+    fn ctrl_c(app: &mut App) -> bool {
+        app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+    }
+
+    #[test]
+    fn a_second_ctrl_c_closes_the_screen_and_another_input_starts_over() {
+        let (_dir, mut app) = open_app();
+        assert!(ctrl_c(&mut app));
+        assert!(!ctrl_c(&mut app));
+        assert!(ctrl_c(&mut app));
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.quit_asked, None);
+        assert!(ctrl_c(&mut app));
+        app.paste("q7");
+        assert_eq!(app.quit_asked, None);
+    }
+
+    #[test]
+    fn the_wait_for_a_second_ctrl_c_ends_after_two_seconds() {
+        let (_dir, mut app) = open_app();
+        assert!(ctrl_c(&mut app));
+        let at = app.quit_asked.unwrap();
+        assert!(!app.lapse(at + QUIT_WAIT - Duration::from_millis(1)));
+        assert!(app.lapse(at + QUIT_WAIT));
+        assert_eq!(app.quit_asked, None);
+        app.quit_asked = Instant::now().checked_sub(QUIT_WAIT);
+        assert!(ctrl_c(&mut app));
+    }
+
+    #[test]
+    fn ctrl_c_in_a_shell_pane_never_closes_the_screen() {
+        let (_dir, mut app) = open_app();
+        let focus = app.focus();
+        app.panes.insert(focus, Pane::Shell(7));
+        assert!(ctrl_c(&mut app));
+        assert!(ctrl_c(&mut app));
+        assert_eq!(app.quit_asked, None);
     }
 
     #[test]

@@ -3,6 +3,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use malakt_ai::talk::Decision;
 use malakt_ai::watch::{Activity, Snapshot};
 use malakt_ai::watched::{self, Watched};
 use malakt_ai::{runs, MAX_TOOL_OUTPUT_CHARS};
@@ -109,7 +110,11 @@ fn until_answered(
         minds.hear(&id, chat, save).unwrap();
         if let State::Asking(_) = chat.state {
             asked += 1;
-            minds.decide(&id, chat, allow).unwrap();
+            let answer = match allow {
+                true => Decision::Allow,
+                false => Decision::Deny,
+            };
+            minds.decide(&id, chat, answer).unwrap();
         }
     }
     asked
@@ -158,6 +163,21 @@ fn a_check_in_becomes_a_chat_of_its_bot_and_a_notice_when_it_ends() {
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].text, "q7xk2mvp から");
     assert_eq!(told[0].excerpt, "名前は まだ無い。");
+}
+
+#[test]
+fn a_reply_that_is_stopped_ends_the_thinking() {
+    let mut desk = Desk::new();
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", door.local_addr().unwrap());
+    let bot = seat(&mut desk, &url);
+    let (out, inbox) = channel();
+    let minds = Minds::new(&desk.db(), Vec::new(), out).unwrap();
+    let mut chat = Chat::new("c4", &bot.id);
+    minds.say("c4", &mut chat, "k3").unwrap();
+    minds.stop("c4");
+    until_answered(&mut desk, &minds, &inbox, &mut chat, true);
+    assert!(!minds.running("c4"));
 }
 
 #[test]
