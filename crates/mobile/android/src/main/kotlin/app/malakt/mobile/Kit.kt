@@ -15,6 +15,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -43,6 +46,7 @@ import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -242,6 +246,35 @@ fun Modifier.press(
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     clip(RoundedCornerShape(corner)).background(pressed(down, base, active)).tap(source, enabled, tag, label, hold, more, role, run)
+}
+
+private const val FIRST_REPEAT = 400L
+private const val NEXT_REPEAT = 50L
+
+fun Modifier.key(tag: String, label: String, base: Color, active: Color, repeats: Boolean, run: () -> Unit): Modifier = composed {
+    var down by remember { mutableStateOf(false) }
+    val now by rememberUpdatedState(run)
+    clip(RoundedCornerShape(Round.md)).background(pressed(down, base, active)).testTag(tag)
+        .semantics(mergeDescendants = true) {
+            if (label.isNotEmpty()) contentDescription = label
+            role = Role.Button
+            onClick { now(); true }
+        }
+        .pointerInput(repeats) {
+            awaitEachGesture {
+                awaitFirstDown()
+                down = true
+                try {
+                    now()
+                    var rest = FIRST_REPEAT
+                    while (repeats && withTimeoutOrNull(rest) { waitForUpOrCancellation(); true } == null) {
+                        now()
+                        rest = NEXT_REPEAT
+                    }
+                    if (!repeats) waitForUpOrCancellation()
+                } finally { down = false }
+            }
+        }
 }
 
 fun Modifier.folds(open: Boolean) = semantics { stateDescription = if (open) tr("開いている") else tr("閉じている") }

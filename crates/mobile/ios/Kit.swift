@@ -185,6 +185,13 @@ extension View {
         ))
     }
 
+    func key(_ tag: String, label: String, base: Color, active: Color, repeats: Bool, run: @escaping () -> Void) -> some View {
+        modifier(Press(
+            tag: tag, label: label, enabled: true, base: base, active: active, corner: Round.md, on: nil, state: nil, more: "", hold: nil,
+            strike: repeats ? .repeated : .once, run: { _ in run() }
+        ))
+    }
+
     func tap(
         _ tag: String = "", label: String = "", enabled: Bool = true, state: Told? = nil, more: String = tr("メニュー"), hold: ((CGRect) -> Void)? = nil,
         run: @escaping () -> Void
@@ -297,13 +304,14 @@ struct Press: ViewModifier {
     let state: Told?
     let more: String
     let hold: ((CGRect) -> Void)?
+    var strike = Strike.release
     let run: (CGRect) -> Void
     @State private var down = false
     @State private var anchor = Anchor()
 
     func body(content: Content) -> some View {
         content
-            .background(Touch(tag: tag, label: label, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
+            .background(Touch(tag: tag, label: label, enabled: enabled, on: on == true, strike: strike, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
             .modifier(Rounded(corner: corner))
             .spoken(tag, label, enabled: enabled, on: on, state: state, more: more, hold: hold.map { hold in { hold(anchor.rect) } }) { run(anchor.rect) }
@@ -323,6 +331,8 @@ final class Anchor {
     @MainActor var rect: CGRect { view.map { $0.convert($0.bounds, to: nil) } ?? .zero }
 }
 
+enum Strike { case release, once, repeated }
+
 struct Touch: UIViewRepresentable {
     var tag = ""
     var label = ""
@@ -330,6 +340,7 @@ struct Touch: UIViewRepresentable {
     var on = false
     var spoken = false
     var tapOnly = false
+    var strike = Strike.release
     var anchor: Anchor? = nil
     var hold: ((CGRect) -> Void)? = nil
     var change: (Bool) -> Void = { _ in }
@@ -345,6 +356,7 @@ struct Touch: UIViewRepresentable {
         if spoken { view.accessibilityTraits.insert(.button) }
         view.enabled = enabled
         view.tapOnly = tapOnly
+        view.strike = strike
         view.hold = hold
         view.change = change
         view.run = run
@@ -375,6 +387,7 @@ struct Pin: UIViewRepresentable {
 class TouchView: UIView {
     var enabled = true
     var tapOnly = false
+    var strike = Strike.release
     var hold: ((CGRect) -> Void)?
     var change: (Bool) -> Void = { _ in }
     var run: (CGRect) -> Void = { _ in }
@@ -409,6 +422,8 @@ class TouchView: UIView {
         start = touches.first?.location(in: nil) ?? .zero
         change(true)
         lighten(touches.first?.location(in: self))
+        if strike != .release { fire() }
+        if strike == .repeated { return again() }
         guard hold != nil else { return }
         clock = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 450_000_000)
@@ -416,6 +431,21 @@ class TouchView: UIView {
             self.stop()
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             self.fireHold()
+        }
+    }
+
+    static let firstRepeat: UInt64 = 400_000_000
+    static let nextRepeat: UInt64 = 50_000_000
+
+    private func again() {
+        clock = Task { [weak self] in
+            var rest = Self.firstRepeat
+            while true {
+                try? await Task.sleep(nanoseconds: rest)
+                guard let self, !Task.isCancelled, self.down, self.window != nil else { return }
+                self.fire()
+                rest = Self.nextRepeat
+            }
         }
     }
 
@@ -429,6 +459,7 @@ class TouchView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard down else { return }
         stop()
+        guard strike == .release else { return }
         if let touch = touches.first, picked(touch.location(in: self)) { return }
         fire()
     }
