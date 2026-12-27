@@ -1005,6 +1005,10 @@ impl Talked {
     }
 }
 
+pub fn calls_tools(text: &str) -> bool {
+    cursor_parse(&json!({ "result": text })).is_ok_and(|reply| !reply.calls.is_empty())
+}
+
 fn cursor_parse(response: &Value) -> Result<Reply, String> {
     let result = response
         .get("result")

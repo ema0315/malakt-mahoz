@@ -3377,8 +3377,7 @@ impl App {
         if account.is_some_and(|account| account.signed_in()) {
             self.signing = Some(SigningIn::Out);
             std::thread::spawn(move || {
-                let form = &malakt_ai::http::post_form;
-                let done = chatgpt::sign_out(&*keys, form, &malakt_ai::http::get_text);
+                let done = chatgpt::sign_out_online(&*keys);
                 let _ = out.send(Msg::ChatGpt(done));
             });
             return Ok(());
@@ -3390,7 +3389,7 @@ impl App {
         std::thread::spawn(move || {
             let done = sign_in
                 .wait(&cancel, chatgpt::SIGN_IN_TIMEOUT)
-                .and_then(|callback| sign_in.finish(callback, &*keys, &malakt_ai::http::post_form))
+                .and_then(|callback| chatgpt::finish_online(sign_in, callback, &*keys))
                 .map(drop);
             let _ = out.send(Msg::ChatGpt(done));
         });

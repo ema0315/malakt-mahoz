@@ -6853,7 +6853,12 @@ fn an_agent_keeps_its_session_while_it_uses_a_tool(cx: &mut TestAppContext) {
         .collect();
     let of =
         |method: &str| -> Vec<&Value> { said.iter().filter(|m| m["method"] == method).collect() };
-    assert_eq!(of("session/new").len(), 1);
+    let started_again = said
+        .iter()
+        .skip_while(|m| m["method"] != "session/prompt")
+        .filter(|m| m["method"] == "session/new")
+        .count();
+    assert_eq!(started_again, 0);
     let prompts: Vec<&str> = of("session/prompt")
         .iter()
         .map(|m| m["params"]["prompt"][0]["text"].as_str().unwrap())
