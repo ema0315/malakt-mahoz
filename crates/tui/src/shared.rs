@@ -3,7 +3,7 @@ use malakt_screens::{native, screen::View};
 use malakt_words::say;
 use serde_json::{json, Value};
 
-use crate::{head, manage};
+use crate::{ai_rows, head, manage};
 
 pub const DOTS: &str = "tui.dots";
 pub const PANE_KEYS: &str = "panes.keys";
@@ -17,7 +17,7 @@ pub const EFFORT: &str = "ai.effort";
 pub const COORDINATOR: &str = "ai.coordinator";
 pub const WATCH_ASK: &str = "AiWatchInstruction";
 
-const IN_A_TERMINAL: [&str; 26] = [
+const IN_A_TERMINAL: [&str; 28] = [
     LANGUAGE,
     "TaskStatus",
     "TaskPriority",
@@ -30,6 +30,8 @@ const IN_A_TERMINAL: [&str; 26] = [
     "AiKey",
     "AiEffort",
     "AiCoordinator",
+    "AiShell",
+    "AiAcpShell",
     "AiAutoRun",
     AUTONOMY,
     "AiArrange",
@@ -85,9 +87,11 @@ fn entry(row: &Value) -> Setting {
         "AiKey" => KEY,
         "AiEffort" => EFFORT,
         "AiCoordinator" => COORDINATOR,
+        "AiShell" => ai_rows::SHELL,
+        "AiAcpShell" => ai_rows::ACP_SHELL,
         id => id,
     };
-    let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK, KEY, EFFORT, COORDINATOR].contains(&key);
+    let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK].contains(&key) || ai_rows::owns(key);
     let mut choices: Vec<(String, String)> = list(&row["choices"])
         .iter()
         .map(|c| (text(&c["id"]), text(&c["name"])))
@@ -286,8 +290,8 @@ mod tests {
             .skip(4)
             .map(|e| e.key.as_str())
             .filter(|key| {
-                let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK, KEY, EFFORT, COORDINATOR];
-                !key.contains('.') || own.contains(key)
+                let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK];
+                !key.contains('.') || own.contains(key) || ai_rows::owns(key)
             })
             .collect();
         assert_eq!(
@@ -309,6 +313,8 @@ mod tests {
                 AUTONOMY,
                 "AiArrange",
                 "AiTrack",
+                ai_rows::SHELL,
+                ai_rows::ACP_SHELL,
                 manage::SKILLS,
                 "AiWatch",
                 "AiWatchMinutes",
