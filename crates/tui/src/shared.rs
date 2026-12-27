@@ -22,7 +22,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 44] = [
+const IN_A_TERMINAL: [&str; 45] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -67,6 +67,7 @@ const IN_A_TERMINAL: [&str; 44] = [
     manage::PLUGINS,
     manage::EXPORT,
     manage::IMPORT,
+    manage::SYNC,
 ];
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -378,6 +379,7 @@ mod tests {
                 "DonePeople",
                 "DoneWorkspaces",
                 manage::PEOPLE,
+                manage::SYNC,
                 "LockedNotices",
                 AUTO_LOCK,
                 PANE_KEYS,
@@ -396,6 +398,7 @@ mod tests {
                 "AI",
                 "通知",
                 "担当者",
+                "連携と同期",
                 "セキュリティ",
                 "キー操作",
                 "プラグイン"
