@@ -4080,6 +4080,34 @@ fn a_terminal_hears_the_confirmation_and_the_text_while_the_bot_answers(cx: &mut
     assert_eq!(done["text"], "名前はまだ無い");
 }
 
+#[gpui_kit::test]
+fn a_terminal_hears_that_the_reply_failed_after_the_text_of_an_earlier_round(
+    cx: &mut TestAppContext,
+) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let rounds = Arc::new(Mutex::new(0));
+    let answers = move |_: &Value, _: &dyn Fn(&str)| {
+        let mut round = rounds.lock().unwrap();
+        *round += 1;
+        if *round > 1 {
+            return json!({});
+        }
+        json!({"stop_reason": "tool_use", "content": [
+            {"type": "text", "text": "どこで生れたか"},
+            {"type": "tool_use", "id": "t1", "name": "list_tasks", "input": {}}]})
+    };
+    let (_dir, bot) = start_answering(cx, Arc::new(answers));
+    let mut here = Here::opened(cx);
+    let chat = cx.update(|cx| ai::shared(cx).read(cx).chat_id().to_owned());
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    let done = here.hears(cx, "返答が終わる", |said| said["running"] == false);
+    assert_eq!(done["text"], "どこで生れたか");
+    assert!(done["failed"].is_string(), "{done}");
+}
+
 fn settings(phone: &Synced, cx: &mut TestAppContext) -> Vec<Value> {
     let shown = phone
         .ask(cx, json!({"op": "screen", "view": "settings", "q": ""}))
