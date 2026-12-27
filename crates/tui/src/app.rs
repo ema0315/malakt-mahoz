@@ -16,6 +16,7 @@ use malakt_core::bots::AiBot;
 use malakt_core::chats;
 use malakt_core::columns::{self, Column};
 use malakt_core::folders::Home;
+use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
 use malakt_core::{
@@ -38,6 +39,7 @@ use crate::head::{self, Head};
 use crate::history::History;
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
+use crate::notices;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
 use crate::shared::{self, Setting, AUTONOMY, AUTO_LOCK, DOTS, NEW_RULE, PANE_KEYS};
@@ -77,6 +79,9 @@ pub enum Go {
     NewShell,
     NewWorkspace,
     NewBot,
+    Notices,
+    Chat(String),
+    Task(String),
     Settings,
     Outside(&'static str),
 }
@@ -203,6 +208,7 @@ pub enum Pane {
         react: Option<Box<React>>,
     },
     Shell(u32),
+    Notices(Option<String>),
     Settings {
         at: usize,
         bot: Option<String>,
@@ -211,6 +217,18 @@ pub enum Pane {
 }
 
 impl Pane {
+    fn bot(chat: String) -> Self {
+        Pane::Bot {
+            chat,
+            editor: Editor::default(),
+            back: 0,
+            link: None,
+            chooser: None,
+            history: None,
+            react: None,
+        }
+    }
+
     fn pick() -> Self {
         Self::Pick {
             query: Editor::default(),
@@ -271,6 +289,7 @@ pub struct App {
     pub chats: BTreeMap<String, Chat>,
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
+    pub notices: Vec<Notice>,
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
@@ -339,6 +358,7 @@ impl App {
             chats: BTreeMap::new(),
             shells: BTreeMap::new(),
             next_shell: 1,
+            notices: Vec::new(),
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
@@ -412,6 +432,7 @@ impl App {
             return Ok(());
         }
         self.workspaces = self.store.workspaces()?;
+        self.notices = self.store.notices(notices::SHOWN)?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
         self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
@@ -515,6 +536,7 @@ impl App {
 
     pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
         let mut out = vec![
+            (String::new(), say!("通知").to_owned(), Go::Notices),
             (
                 say!("タスク").to_owned(),
                 say!("すべてのタスク").to_owned(),
@@ -699,15 +721,7 @@ impl App {
             }
             None => self.new_chat(bot),
         });
-        Pane::Bot {
-            chat,
-            editor: Editor::default(),
-            back: 0,
-            link: None,
-            chooser: None,
-            history: None,
-            react: None,
-        }
+        Pane::bot(chat)
     }
 
     fn open_history(&mut self, chat: &str) -> Option<History> {
@@ -845,6 +859,17 @@ impl App {
             },
             Go::Bot(bot) => self.bot_pane(&bot),
             Go::Outside(url) => return self.open_link(url),
+            Go::Notices => self.open_notices(),
+            Go::Chat(chat) => Pane::bot(chat),
+            Go::Task(id) => match self.store.task(&id) {
+                Ok(task) => {
+                    let tab = view::tab_of(&task, self.me().as_deref());
+                    let mut list = TaskList::of(Place::All);
+                    list.show(task, tab);
+                    Pane::Tasks(Box::new(list))
+                }
+                Err(error) => return self.note(Err(error)),
+            },
             Go::NewWorkspace => match self.add_workspace(None) {
                 Some(go) => return self.go(go),
                 None => return,
@@ -970,6 +995,7 @@ impl App {
                 let go = match self.panes.get(&source) {
                     Some(Pane::Tasks(list)) => Some(Go::Tasks(list.place.clone())),
                     Some(Pane::Settings { .. }) => Some(Go::Settings),
+                    Some(Pane::Notices(_)) => Some(Go::Notices),
                     Some(Pane::Shell(_)) => Some(Go::NewShell),
                     Some(Pane::Bot { chat, .. }) => {
                         self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
@@ -1524,6 +1550,7 @@ impl App {
                 }
             }
             Pane::Settings { at, bot, editor } => self.key_settings(at, bot, editor, key),
+            Pane::Notices(held) => next = self.key_notices(held, key),
         }
         self.panes.insert(focus, pane);
         match next {
@@ -2073,6 +2100,15 @@ impl App {
                     }) => {
                         *at = (*at + 1).min(self.listed.len().saturating_sub(1));
                     }
+                    Some(Pane::Notices(held)) => {
+                        if let Some(at) = notices::chosen(&self.notices, held.as_deref()) {
+                            let at = match up {
+                                true => at.saturating_sub(1),
+                                false => (at + 1).min(self.notices.len() - 1),
+                            };
+                            *held = Some(self.notices[at].id.clone());
+                        }
+                    }
                     Some(Pane::Shell(id)) => {
                         if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
                             let at = self.place_in(pane, mouse);
@@ -2140,6 +2176,10 @@ impl App {
             Some(Pane::Settings { at, editor, .. }) => {
                 *at = ix;
                 *editor = None;
+                true
+            }
+            Some(Pane::Notices(held)) => {
+                *held = self.notices.get(ix).map(|n| n.id.clone());
                 true
             }
             Some(Pane::Tasks(list)) => {
@@ -2306,6 +2346,12 @@ impl TaskList {
 
     fn ids(&self) -> Vec<String> {
         self.rows.iter().map(|row| row.id().to_owned()).collect()
+    }
+
+    pub(crate) fn show(&mut self, task: Task, tab: view::Tab) {
+        self.query.tab = tab;
+        self.cursor.held = Some(task.id.clone());
+        self.open = Some((task, Vec::new()));
     }
 
     pub fn choose(&mut self, ix: usize) {

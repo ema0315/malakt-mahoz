@@ -12,6 +12,7 @@ mod history;
 mod link;
 mod meter;
 mod model;
+mod notices;
 mod react;
 mod seat;
 mod shared;
