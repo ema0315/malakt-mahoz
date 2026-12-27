@@ -68,13 +68,13 @@ private struct Sheeting: View {
             Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url"), tr("リンクをコピーしました。")) }
             Btn(icon: "bookmark", size: .s, tip: tr("完了チケット")) { m.tickets(id) }
             Btn(icon: "ellipsis", size: .s, tip: tr("メニュー"), tag: "detail-menu", place: { rect in
-                m.layers.menu(rect, [
+                m.menuOf(rect, "sheet", ["id": id], .topRight, more: [
                     Choice(tr("タブで出す"), "panels-top-left") {
                         m.addWindow(window.place)
                         m.window.task = id
                     },
                     Choice(tr("一覧に戻す"), "list-todo") { window.task = "" },
-                ], .topRight)
+                ])
             })
             Btn(icon: "x", size: .s, tip: tr("閉じる"), tag: "detail-close") { window.task = "" }
         }

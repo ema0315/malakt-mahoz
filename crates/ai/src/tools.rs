@@ -1562,6 +1562,7 @@ fn routine_json(store: &Store, r: &malakt_core::routine::Routine) -> Result<Valu
         "repository": r.repo,
         "branch": r.branch,
         "webhook": r.hook,
+        "watch": r.watch,
         "task_trigger": r.task.map_or("", |kind| kind.as_str()),
         "enabled": r.enabled,
         "next_at": r.next_at,
@@ -1591,6 +1592,7 @@ fn routine_patch(args: &Value, from: &str) -> Result<malakt_core::routine::Routi
         repo: optional(args, "repository").map(str::to_owned),
         branch: optional(args, "branch").map(str::to_owned),
         hook: args.get("webhook").and_then(Value::as_bool),
+        watch: optional(args, "watch").map(str::to_owned),
         task: match optional(args, "task_trigger") {
             None => None,
             Some("") => Some(None),

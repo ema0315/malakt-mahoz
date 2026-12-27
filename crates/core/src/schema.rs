@@ -737,6 +737,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         body TEXT NOT NULL
     ) STRICT;
     "#,
+    "ALTER TABLE bot_routines ADD COLUMN watch TEXT NOT NULL DEFAULT '';",
     r#"
     ALTER TABLE bot_routines ADD COLUMN on_task TEXT NOT NULL DEFAULT '';
     CREATE TABLE routine_task (

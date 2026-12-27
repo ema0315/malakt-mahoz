@@ -449,22 +449,31 @@ fn watch_branches(s: &mut Store, v: &Values) -> Result<()> {
         if !due {
             continue;
         }
-        let read = gh::run(s, &head_args(&r.repo, &r.branch), "", v)
-            .map_err(|why| why.to_string())
-            .and_then(|told| match told.code {
-                0 => parse_head(&told.output).map_err(|e| e.to_string()),
-                _ => Err(told.output.trim().to_owned()),
-            });
+        let read = if r.watch.is_empty() {
+            gh::run(s, &head_args(&r.repo, &r.branch), "", v)
+                .map_err(|why| why.to_string())
+                .and_then(|told| match told.code {
+                    0 => parse_head(&told.output).map_err(|e| e.to_string()),
+                    _ => Err(told.output.trim().to_owned()),
+                })
+                .map(Some)
+        } else {
+            crate::plugins::watched(s, &r.watch).map_err(|e| e.to_string())
+        };
         match read {
-            Ok(head) => {
+            Ok(None) => {}
+            Ok(Some(head)) => {
                 lock::write_while_unlocked(s, |s| s.see_head(&r, &head))?;
             }
             Err(why) => {
-                let text = say!(
-                    "{repo} の {branch} を確認できませんでした",
-                    repo = r.repo,
-                    branch = r.branch
-                );
+                let text = match r.watch.is_empty() {
+                    true => say!(
+                        "{repo} の {branch} を確認できませんでした",
+                        repo = r.repo,
+                        branch = r.branch
+                    ),
+                    false => say!("{watch} を確認できませんでした", watch = r.watch),
+                };
                 let dedupe = format!("branch:{}:{why}", r.id);
                 lock::write_while_unlocked(s, |s| {
                     s.add_bot_check_in_notice(&text, &why, "", &dedupe)

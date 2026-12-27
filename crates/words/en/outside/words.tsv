@@ -228,3 +228,8 @@ Host ヘッダーは指定できません	The Host header can't be set
 hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください	Write "{host}" in hosts as a lowercase host name like api.example.com
 {host} に接続する	Connect to {host}
 request を呼べません	Couldn't call request
+定期実行@plugin	Watch
+結果の state が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	The result's state is too long (up to {MAX_OUTCOME_CHARS} characters)
+結果の state は文字列にしてください: {other}	The result's state must be a string: {other}
+プラグインの定期実行 {key} がありません	There is no plugin watch {key}
+ルーティンの定期実行「{title}」	Routine watch "{title}"

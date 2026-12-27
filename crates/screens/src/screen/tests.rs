@@ -1700,6 +1700,26 @@ fn a_task_moves_up_and_down_in_the_order_by_hand() {
 }
 
 #[test]
+fn the_menu_of_a_task_detail_has_the_operations_of_the_row_menu() {
+    let mut s = store();
+    let id = s.add_task_in(None, "q7xk2m").unwrap().id;
+    let mut names = |of: &str| -> Vec<String> {
+        see(&mut s, json!({"view":"menu","of":of,"id":id}))["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let row = names("task");
+    assert_eq!(
+        row,
+        ["開く", "状態を変更", "コピー", "複製", "貼り付け", "削除"]
+    );
+    assert_eq!(names("sheet"), row[1..]);
+}
+
+#[test]
 fn a_notice_without_a_rule_makes_the_rule_of_its_app() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = crate::Client::open(dir.path().join("k92cvb")).unwrap();

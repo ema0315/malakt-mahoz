@@ -297,6 +297,9 @@ URL ではありません: {urls}	Not a URL: {urls}
 最新のコミットを読み取れませんでした	Couldn't read the latest commit
 {repo} の {branch} の更新	Updates to {branch} in {repo}
 {repo} の {branch} を確認できませんでした	Couldn't check {branch} in {repo}
+定期実行はプラグインの ID/定期実行の ID で指定してください: {watch}	Give the watch as plugin ID/watch ID: {watch}
+{watch} の変化	Changes in {watch}
+{watch} を確認できませんでした	Couldn't check {watch}
 接続元: アクセスキーがある接続	From: connections with an access key
 POST で送ってください。	Send with POST.
 このルーティンは Webhook を受け付けていません。	This routine doesn't accept webhooks.

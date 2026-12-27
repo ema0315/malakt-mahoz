@@ -228,3 +228,8 @@ Host ヘッダーは指定できません	无法指定 Host 标头
 hosts の「{host}」は api.example.com の形の小文字のホスト名にしてください	hosts 中的“{host}”请写成 api.example.com 形式的小写主机名
 {host} に接続する	连接到 {host}
 request を呼べません	无法调用 request
+定期実行@plugin	定期执行
+結果の state が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）	结果中的 state 过长（最多 {MAX_OUTCOME_CHARS} 个字符）
+結果の state は文字列にしてください: {other}	结果中的 state 必须是字符串：{other}
+プラグインの定期実行 {key} がありません	没有插件定期执行 {key}
+ルーティンの定期実行「{title}」	例行任务的定期执行“{title}”
