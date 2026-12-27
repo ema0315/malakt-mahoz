@@ -74,7 +74,7 @@ import UIKit
     }
 
     private var guided: CGFloat? {
-        guard UIResponder.writing != nil, let window = stage?.view.window else { return nil }
+        guard #available(iOS 17.0, *), UIResponder.writing != nil, let window = stage?.view.window else { return nil }
         window.keyboardLayoutGuide.usesBottomSafeArea = false
         let frame = window.keyboardLayoutGuide.layoutFrame
         return frame.height > 100 && frame.maxY >= window.bounds.maxY - 1 ? frame.minY : nil
