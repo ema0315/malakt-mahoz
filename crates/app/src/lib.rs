@@ -108,6 +108,8 @@ mod stats_chart;
 mod studio;
 pub mod sync_window;
 mod task_chip;
+#[cfg(any(windows, test))]
+mod taskbar;
 pub mod term;
 pub mod theme;
 pub mod timer;

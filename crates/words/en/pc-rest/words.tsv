@@ -147,6 +147,7 @@ gh が失敗しました（終了コード {code}）: {tail}	gh failed (exit cod
 gh が {n} 秒たっても終わりませんでした	gh didn't finish within {n} {n|second|seconds}
 ウィンドウのアイコンを変えられませんでした: {error}	Couldn't change the window icon: {error}
 ウィンドウのアイコンを変えられませんでした: {e}	Couldn't change the window icon: {e}
+ショートカットのアイコンを変えられませんでした: {file}: {error}	Couldn't change the shortcut icon: {file}: {error}
 プロファイル: {name}	Profile: {name}
 {phones} 台	{phones} {phones|phone|phones}
 「{name}」のアイコン	Icon for "{name}"
