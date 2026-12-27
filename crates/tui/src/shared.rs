@@ -15,8 +15,12 @@ pub const LOCAL_URL: &str = "ai.local.url";
 pub const LANGUAGE: &str = "Language";
 pub const AUTONOMY: &str = "AiAutonomy";
 pub const NEW_RULE: &str = "autonomy.add";
+pub const KEY: &str = "ai.key";
+pub const EFFORT: &str = "ai.effort";
+pub const COORDINATOR: &str = "ai.coordinator";
+pub const WATCH_ASK: &str = "AiWatchInstruction";
 
-const IN_A_TERMINAL: [&str; 24] = [
+const IN_A_TERMINAL: [&str; 28] = [
     LANGUAGE,
     "TaskStatus",
     "TaskPriority",
@@ -26,12 +30,16 @@ const IN_A_TERMINAL: [&str; 24] = [
     "TaskAllDone",
     "DueFormat",
     "AiServer",
+    "AiKey",
+    "AiEffort",
+    "AiCoordinator",
     "AiAutoRun",
     AUTONOMY,
     "AiArrange",
     "AiTrack",
     "AiWatch",
     "AiWatchMinutes",
+    WATCH_ASK,
     "AiCatchOs",
     "AlertTimed",
     "AlertDate",
@@ -79,9 +87,12 @@ fn entry(row: &Value) -> Setting {
         "AiServer" => LOCAL_URL,
         "PaneKeys" => PANE_KEYS,
         "AutoLock" => AUTO_LOCK,
+        "AiKey" => KEY,
+        "AiEffort" => EFFORT,
+        "AiCoordinator" => COORDINATOR,
         id => id,
     };
-    let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK].contains(&key);
+    let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK, KEY, EFFORT, COORDINATOR].contains(&key);
     let mut choices: Vec<(String, String)> = list(&row["choices"])
         .iter()
         .map(|c| (text(&c["id"]), text(&c["name"])))
@@ -279,7 +290,10 @@ mod tests {
             .iter()
             .skip(4)
             .map(|e| e.key.as_str())
-            .filter(|key| !key.contains('.') || [LOCAL_URL, PANE_KEYS, AUTO_LOCK].contains(key))
+            .filter(|key| {
+                let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK, KEY, EFFORT, COORDINATOR];
+                !key.contains('.') || own.contains(key)
+            })
             .collect();
         assert_eq!(
             keys,
@@ -293,6 +307,9 @@ mod tests {
                 "TaskAllDone",
                 "DueFormat",
                 LOCAL_URL,
+                KEY,
+                EFFORT,
+                COORDINATOR,
                 "AiAutoRun",
                 AUTONOMY,
                 "AiArrange",
@@ -302,6 +319,7 @@ mod tests {
                 manage::SCHEDULES,
                 "AiWatch",
                 "AiWatchMinutes",
+                WATCH_ASK,
                 "AiCatchOs",
                 "AlertTimed",
                 "AlertDate",

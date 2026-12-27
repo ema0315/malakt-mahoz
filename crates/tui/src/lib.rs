@@ -1,4 +1,5 @@
 mod agents;
+mod ai_rows;
 mod app;
 pub mod bot;
 mod calls;
@@ -8,6 +9,7 @@ mod dots;
 mod draw;
 mod editor;
 pub mod errand;
+mod filter;
 mod head;
 mod history;
 mod link;
