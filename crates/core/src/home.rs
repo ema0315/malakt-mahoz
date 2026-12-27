@@ -137,6 +137,8 @@ pub fn base_dir() -> PathBuf {
     usual_base()
 }
 
+pub const SYNC_LINK: &str = "malakt-mahoz://sync";
+
 pub fn ask_open(dir: &Path, url: &str) -> std::io::Result<()> {
     let mut asked = OpenOptions::new()
         .create(true)

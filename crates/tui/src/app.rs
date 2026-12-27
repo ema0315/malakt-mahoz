@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use malakt_ai::github;
 use malakt_ai::keys::{self, KeyStore};
 use malakt_ai::talk::{Decision, WaitingAct};
 use malakt_core::act::{self, Act, Done};
@@ -22,6 +23,7 @@ use malakt_core::mention;
 use malakt_core::notice::Notice;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::pulse::Pulse;
+use malakt_core::repeat::{self, Rule, Unit};
 use malakt_core::{
     door, home, lock, settings, view, Comment, Person, Scope, Status, Store, Task, Workspace,
 };
@@ -52,7 +54,8 @@ use crate::pages;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
 use crate::shared::{
-    self, Setting, AUTONOMY, AUTO_LOCK, COORDINATOR, DOTS, EFFORT, KEY, NEW_RULE, PANE_KEYS,
+    self, Setting, AUTONOMY, AUTO_LOCK, COORDINATOR, DOTS, EFFORT, KEY, LOCK_ON, NEW_RULE,
+    PANE_KEYS,
 };
 use crate::side::{self, Named, Naming};
 use crate::wire::{self, Refusal, Sent};
@@ -69,11 +72,19 @@ pub enum Msg {
     Errand(Told),
     Keyed(Vec<malakt_ai::Provider>),
     Found(Found),
+    Github(Option<String>),
     Listed(Want, Listed),
     Desk(Value),
     DeskGone,
     Busy(TcpStream),
     Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TurningOn {
+    No,
+    Wanted,
+    Asked,
 }
 
 #[derive(Clone, PartialEq)]
@@ -122,6 +133,7 @@ pub enum Typing {
     Due(String),
     Start(String),
     Description(String),
+    Estimate(String),
     Subtask(String),
     Reply { task: String, root: String },
     Edit(String),
@@ -135,7 +147,13 @@ pub enum Of {
     Label,
     Place,
     Delete,
+    Percent,
+    Repeat,
+    Url,
+    Parent,
 }
+
+const WORKDAYS: &str = "workdays";
 
 const KEEP: &str = "keep";
 const UNLINK: &str = "unlink";
@@ -203,6 +221,58 @@ impl Picking {
                 all.insert(0, (String::new(), unfiled, task.workspace_id.is_none()));
                 all
             }
+            Of::Percent => [0u8, 25, 50, 75, 100]
+                .into_iter()
+                .map(|v| (v.to_string(), format!("{v}%"), task.percent == v))
+                .collect(),
+            Of::Url => task
+                .urls
+                .iter()
+                .map(|url| (url.clone(), url.clone(), true))
+                .collect(),
+            Of::Repeat => {
+                let now = store.repeat(&task.id)?.map(|r| r.rule);
+                let on = |unit: Unit, workdays: bool| {
+                    now.as_ref().is_some_and(|r| {
+                        r.unit == unit
+                            && r.every == 1
+                            && (r.weekdays == repeat::WORKDAYS) == workdays
+                    })
+                };
+                let mut all = vec![(String::new(), say!("なし").to_owned(), now.is_none())];
+                for unit in Unit::ALL {
+                    let name = repeat::every_label(unit, 1);
+                    all.push((unit.as_str().to_owned(), name, on(unit, false)));
+                    if unit == Unit::Day {
+                        let name = say!("平日").to_owned();
+                        all.push((WORKDAYS.into(), name, on(Unit::Week, true)));
+                    }
+                }
+                all
+            }
+            Of::Parent => {
+                let tasks =
+                    store.listed_tasks(workspace.map_or(Scope::Unfiled, Scope::Workspace))?;
+                let mut inside = HashSet::from([task.id.clone()]);
+                loop {
+                    let before = inside.len();
+                    for t in tasks.iter() {
+                        if t.parent_id.as_ref().is_some_and(|p| inside.contains(p)) {
+                            inside.insert(t.id.clone());
+                        }
+                    }
+                    if inside.len() == before {
+                        break;
+                    }
+                }
+                let none = say!("なし").to_owned();
+                let mut all = vec![(String::new(), none, task.parent_id.is_none())];
+                all.extend(tasks.iter().filter(|t| !inside.contains(&t.id)).map(|t| {
+                    let on = task.parent_id.as_deref() == Some(t.id.as_str());
+                    (t.id.clone(), t.title.clone(), on)
+                }));
+                all
+            }
             Of::Delete => {
                 asked = say!("{n} 件のタスクを削除します。元に戻せません。", n = 1);
                 let mut all = vec![(KEEP.into(), say!("キャンセル").into(), false)];
@@ -245,7 +315,7 @@ impl Picking {
             })
             .collect();
         let known = self.options.iter().any(|(_, name, _)| name == query);
-        if self.of == Of::Label && !query.is_empty() && !known {
+        if matches!(self.of, Of::Label | Of::Url) && !query.is_empty() && !known {
             shown.push(Choice {
                 value: query.to_owned(),
                 name: query.to_owned(),
@@ -256,7 +326,7 @@ impl Picking {
         shown
     }
 
-    fn act(&self, query: &str, here: Option<&str>) -> Option<Act> {
+    fn act(&self, store: &Store, query: &str, here: Option<&str>) -> Option<Act> {
         let choice = self.shown(query).into_iter().nth(self.at)?;
         let id = self.task.clone();
         Some(match self.of {
@@ -275,6 +345,32 @@ impl Picking {
             Of::Place => Act::Move {
                 ids: vec![id],
                 workspace: Some(choice.value).filter(|w| !w.is_empty()),
+            },
+            Of::Percent => Act::Percent {
+                id,
+                value: choice.value.parse().ok()?,
+            },
+            Of::Url if choice.on => Act::RemoveUrl {
+                id,
+                text: choice.value,
+            },
+            Of::Url => Act::AddUrl {
+                id,
+                text: choice.value,
+            },
+            Of::Repeat if choice.on => return None,
+            Of::Repeat => {
+                let task = store.task(&id).ok()?;
+                let from = repeat::anchor(&task, &view::now());
+                let rule = match choice.value.as_str() {
+                    WORKDAYS => Some(Rule::workdays(&from)),
+                    unit => Unit::parse(unit).map(|unit| Rule::of(unit, &from)),
+                };
+                Act::Repeat { id, rule }
+            }
+            Of::Parent => Act::Parent {
+                id,
+                parent: Some(choice.value).filter(|p| !p.is_empty()),
             },
             Of::Delete => match choice.value.as_str() {
                 DELETE => Act::DeleteTasks { ids: vec![id] },
@@ -354,6 +450,7 @@ impl Entry {
 #[derive(Default)]
 pub struct Related {
     pub parent: Option<String>,
+    pub repeat: Option<String>,
     pub subtasks: Vec<(Status, String)>,
     pub attached: Vec<String>,
 }
@@ -457,6 +554,7 @@ pub struct App {
     lockable: bool,
     seen_by_someone: bool,
     used_at: i64,
+    turning_on: TurningOn,
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
@@ -468,6 +566,7 @@ pub struct App {
     keychain: Arc<dyn KeyStore>,
     profiles: Option<Vec<Profile>>,
     removing_service: Option<malakt_ai::Provider>,
+    github: Option<Option<String>>,
     pub meters: Meters,
     found: Option<Found>,
     lookups: Lookups,
@@ -539,6 +638,7 @@ impl App {
             lockable: false,
             seen_by_someone: false,
             used_at: 0,
+            turning_on: TurningOn::No,
             app_open: false,
             desk: None,
             sent: HashMap::new(),
@@ -550,6 +650,7 @@ impl App {
             keychain: Arc::new(keys::Keychain),
             profiles: None,
             removing_service: None,
+            github: None,
             meters: Meters::default(),
             found: None,
             lookups: Lookups::default(),
@@ -734,6 +835,7 @@ impl App {
 
     fn joined(&mut self) {
         self.seen_by_someone = true;
+        self.turning_on = TurningOn::No;
         self.quit_asked = None;
         self.gate = lock::Gate::default();
         self.unlock = Unlock::Closed(None);
@@ -743,6 +845,7 @@ impl App {
 
     fn left(&mut self) {
         self.seen_by_someone = false;
+        self.turning_on = TurningOn::No;
         let alone = self.lockable && self.unlock == Unlock::Open && !home::held(&self.db);
         self.unlock = Unlock::Closed(None);
         let done = match alone {
@@ -767,7 +870,35 @@ impl App {
         }
     }
 
+    fn asks_to_turn_on(&mut self) -> bool {
+        let wanted = self.turning_on == TurningOn::Wanted;
+        if wanted {
+            self.turning_on = TurningOn::Asked;
+        }
+        wanted
+    }
+
+    fn turn_on(&mut self, answer: Result<(), Refusal>) {
+        self.turning_on = TurningOn::No;
+        match answer {
+            Ok(()) => {
+                let now = malakt_core::now_ms() / 1000;
+                self.used_at = now;
+                let done = self.write(lock::enable);
+                self.note(done);
+                self.keep_open(now);
+            }
+            Err(Refusal::NoPasskey) => {
+                self.notice = Some(say!("この端末にはパスキーがありません").into());
+            }
+            Err(Refusal::Other(why)) => self.notice = Some(why),
+        }
+    }
+
     fn unlocked(&mut self, answer: Result<(), Refusal>) {
+        if self.turning_on == TurningOn::Asked {
+            return self.turn_on(answer);
+        }
         if self.unlock != Unlock::Asking {
             return;
         }
@@ -1903,7 +2034,7 @@ impl App {
             Pane::Pick { query, cursor } => next = self.key_pick(query, cursor, key),
             Pane::Tasks(list)
                 if list.typing == Typing::None
-                    && matches!(key.code, KeyCode::Char('w' | '<' | '>' | 'z')) =>
+                    && matches!(key.code, KeyCode::Char('W' | '<' | '>' | 'z')) =>
             {
                 next = self.key_workspace(&list.place, key)
             }
@@ -2057,8 +2188,8 @@ impl App {
                     list.typing = Typing::Edit(id);
                 }
             }
-            KeyCode::Char('R') => {
-                if let Some(comment) = list.chosen_comment().filter(|comment| comment.review) {
+            KeyCode::Char('R') if list.chosen_comment().is_some_and(|comment| comment.review) => {
+                if let Some(comment) = list.chosen_comment() {
                     let root = comment.reply_to.as_ref().unwrap_or(&comment.id).clone();
                     let task = comment.task_id.clone();
                     list.editor.take();
@@ -2082,6 +2213,15 @@ impl App {
                     let act = Act::PinComment {
                         id: comment.id.clone(),
                         on: !comment.pinned,
+                    };
+                    let done = self.change_task(act).map(|_| ());
+                    self.note(done);
+                }
+            }
+            KeyCode::Delete | KeyCode::Backspace if list.chosen_comment().is_some() => {
+                if let Some(comment) = list.chosen_comment() {
+                    let act = Act::DeleteComment {
+                        id: comment.id.clone(),
                     };
                     let done = self.change_task(act).map(|_| ());
                     self.note(done);
@@ -2146,7 +2286,16 @@ impl App {
                     list.typing = Typing::Subtask(task.id.clone());
                 }
             }
-            code @ (KeyCode::Char('w' | 'l' | 'm') | KeyCode::Delete | KeyCode::Backspace) => {
+            KeyCode::Char('h') => {
+                if let Some(task) = list.target() {
+                    let now = task.estimate.map(|e| e.label()).unwrap_or_default();
+                    list.editor = Editor::with(&now);
+                    list.typing = Typing::Estimate(task.id.clone());
+                }
+            }
+            code @ (KeyCode::Char('w' | 'l' | 'm' | 'g' | 'y' | 'U' | 'M')
+            | KeyCode::Delete
+            | KeyCode::Backspace) => {
                 let Some(task) = list.target() else {
                     return;
                 };
@@ -2154,6 +2303,10 @@ impl App {
                     KeyCode::Char('w') => Of::Assignee,
                     KeyCode::Char('l') => Of::Label,
                     KeyCode::Char('m') => Of::Place,
+                    KeyCode::Char('g') => Of::Percent,
+                    KeyCode::Char('y') => Of::Repeat,
+                    KeyCode::Char('U') => Of::Url,
+                    KeyCode::Char('M') => Of::Parent,
                     _ => Of::Delete,
                 };
                 let here = match &list.place {
@@ -2244,8 +2397,8 @@ impl App {
                     _ => None,
                 };
                 let (task, of, at) = (picking.task.clone(), picking.of, picking.at);
-                let act = picking.act(&query, here.as_deref());
-                let once = matches!(of, Of::Place | Of::Delete);
+                let act = picking.act(&self.store, &query, here.as_deref());
+                let once = !matches!(of, Of::Assignee | Of::Label | Of::Url);
                 let Some(act) = act else {
                     if once {
                         list.typing = Typing::None;
@@ -2307,7 +2460,7 @@ impl App {
         let typing = std::mem::replace(&mut list.typing, Typing::None);
         let clears = matches!(
             typing,
-            Typing::Due(_) | Typing::Start(_) | Typing::Description(_)
+            Typing::Due(_) | Typing::Start(_) | Typing::Description(_) | Typing::Estimate(_)
         );
         let edits = matches!(
             typing,
@@ -2315,6 +2468,7 @@ impl App {
                 | Typing::Due(_)
                 | Typing::Start(_)
                 | Typing::Description(_)
+                | Typing::Estimate(_)
                 | Typing::Edit(_)
         );
         if typing == Typing::Search
@@ -2345,6 +2499,13 @@ impl App {
                     id: id.clone(),
                     field: act::When::Start,
                     value: Some(text.trim().to_owned()),
+                };
+                self.change_task(act).map(|_| ())
+            }
+            Typing::Estimate(id) => {
+                let act = Act::Estimate {
+                    id: id.clone(),
+                    text: text.clone(),
                 };
                 self.change_task(act).map(|_| ())
             }
@@ -2653,6 +2814,8 @@ impl App {
             head::SETTING => self.head.label(),
             PANE_KEYS => self.keys.label().to_owned(),
             DOTS => self.grain.map_or(say!("なし"), Grain::label).to_owned(),
+            LOCK_ON if self.lockable => say!("オン").into(),
+            LOCK_ON => say!("オフ").into(),
             AUTO_LOCK => match self.auto_lock {
                 _ if !self.lockable => say!("ロックなし").into(),
                 Some(minutes) => say!("{minutes} 分後", minutes),
@@ -2660,6 +2823,7 @@ impl App {
             },
             "ai.provider" => self.seat(editing).provider.full_label(),
             "ai.model" => self.seat(editing).model,
+            ai_rows::ACCOUNT => ai_rows::account_text(self.github.as_ref()),
             _ => match self.listed.iter().find(|e| {
                 e.key == key
                     && (e.field.is_some() || ai_rows::owns(key) || key == shared::AUTO_UPDATE)
@@ -2770,6 +2934,14 @@ impl App {
                     }
                     return;
                 }
+                if name == ai_rows::ACCOUNT {
+                    let out = self.out.clone();
+                    std::thread::spawn(move || {
+                        let login = github::read_login(&github::whoami(true));
+                        let _ = out.send(Msg::Github(login));
+                    });
+                    return;
+                }
                 if name == shared::AUTO_UPDATE {
                     if let Some(next) = entry.next() {
                         let next = Some(next).filter(|value| !value.is_empty());
@@ -2843,6 +3015,12 @@ impl App {
                     self.choosing_head = true;
                     return;
                 }
+                if name == LOCK_ON {
+                    if !self.lockable && self.turning_on == TurningOn::No {
+                        self.turning_on = TurningOn::Wanted;
+                    }
+                    return;
+                }
                 if name == AUTO_LOCK {
                     let next = match self.auto_lock {
                         None => lock::AUTO_CHOICES.first().copied(),
@@ -2899,6 +3077,7 @@ impl App {
             return None;
         }
         let mut page = Box::new(Manage::new(Page::from_setting(&self.listed.get(at)?.key)?));
+        page.locked = self.lockable;
         let done = page.read(&mut self.store);
         self.note(done);
         Some(page)
@@ -2908,6 +3087,16 @@ impl App {
         match page.key(&mut self.store, key, edit) {
             Ok(manage::Step::Leave) => return true,
             Ok(manage::Step::Stay) => self.note(Ok(())),
+            Ok(manage::Step::Said(said)) => {
+                self.note(Ok(()));
+                self.notice = Some(said);
+            }
+            Ok(manage::Step::Pair) => {
+                self.note(Ok(()));
+                if let Err(error) = link::open(&self.db, home::SYNC_LINK) {
+                    self.notice = Some(error);
+                }
+            }
             Ok(manage::Step::Ran) => {
                 self.note(Ok(()));
                 if !self.app_open {
@@ -3467,7 +3656,9 @@ impl TaskList {
                     let parent = task.parent_id.as_deref();
                     let subtasks = store.subtasks(&task.id)?.into_iter();
                     let attached = store.attachments(&task.id)?.into_iter();
+                    let repeat = store.repeat(&task.id)?.map(|r| r.rule.label());
                     self.related = Related {
+                        repeat,
                         parent: parent.and_then(|id| store.task(id).ok()).map(|t| t.title),
                         subtasks: subtasks.map(|t| (t.status, t.title)).collect(),
                         attached: attached.map(|file| file.name).collect(),
@@ -3641,7 +3832,8 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         Event::Key(_) if app.locked => {
                             if app.unlock != Unlock::Asking {
                                 app.unlock = Unlock::Asking;
-                                let _ = wire::ask_verify(&mut on.stream);
+                                let action = say!("ロックを解除");
+                                let _ = wire::ask_verify(&mut on.stream, action);
                             }
                             true
                         }
@@ -3657,6 +3849,9 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         _ => true,
                     };
                     app.remember_bot();
+                    if app.asks_to_turn_on() {
+                        let _ = wire::ask_verify(&mut on.stream, say!("ロックを有効にする"));
+                    }
                     if !stay {
                         let _ = on.stream.shutdown(Shutdown::Both);
                         guest = None;
@@ -3669,6 +3864,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                 Msg::Errand(told) => app.errand(told),
                 Msg::Keyed(keyed) => app.keyed = Some(keyed),
                 Msg::Found(found) => app.found = Some(found),
+                Msg::Github(login) => app.github = Some(login),
                 Msg::Listed(want, listed) => app.listed(&want, listed),
                 Msg::Desk(told) => app.told(&told),
                 Msg::DeskGone => app.desk_gone(),
@@ -3722,6 +3918,22 @@ mod tests {
         for _ in 0..at {
             press(app, KeyCode::Down);
         }
+    }
+
+    #[test]
+    fn the_lock_turns_on_only_after_the_passkey_passes() {
+        let (_dir, mut app) = open_app();
+        settings_at(&mut app, LOCK_ON);
+        for (answer, on) in [(Err(Refusal::NoPasskey), false), (Ok(()), true)] {
+            press(&mut app, KeyCode::Enter);
+            assert!(app.asks_to_turn_on());
+            assert!(!app.asks_to_turn_on());
+            app.unlocked(answer);
+            assert_eq!(lock::is_enabled(&app.store).unwrap(), on);
+            assert!(!app.locked);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.asks_to_turn_on());
     }
 
     #[test]
@@ -3988,6 +4200,55 @@ mod tests {
         assert!(first.pinned && first.resolved_at.is_some());
         let reply = comments.iter().find(|c| c.id != root).unwrap();
         assert_eq!(reply.reply_to.as_ref(), Some(&root));
+    }
+
+    #[test]
+    fn delete_on_a_chosen_comment_removes_only_the_comment_and_undo_brings_it_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        app.store.add_comment(&id, None, "q7xk2m").unwrap();
+        app.note(Ok(()));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('J'));
+        press(&mut app, KeyCode::Delete);
+        assert!(app.store.comments(&id).unwrap().is_empty());
+        assert!(app.store.task(&id).is_ok());
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.store.comments(&id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_estimate_progress_repeat_url_and_parent_are_changed_from_the_keys() {
+        let (_dir, mut app) = open_with_tasks(2);
+        let id = row_id(&app, 0);
+        let other = row_id(&app, 1);
+        press(&mut app, KeyCode::Char('h'));
+        typed(&mut app, "2h");
+        press(&mut app, KeyCode::Enter);
+        let estimate = app.store.task(&id).unwrap().estimate;
+        assert!(estimate.is_some());
+        press(&mut app, KeyCode::Char('h'));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().estimate, estimate);
+        for key in ['g', 'y'] {
+            press(&mut app, KeyCode::Char(key));
+            press(&mut app, KeyCode::Down);
+            press(&mut app, KeyCode::Enter);
+        }
+        assert_eq!(app.store.task(&id).unwrap().percent, 25);
+        assert!(app.store.repeat(&id).unwrap().is_some());
+        press(&mut app, KeyCode::Char('U'));
+        typed(&mut app, "https://q7xk2mvp.example");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(
+            app.store.task(&id).unwrap().urls,
+            ["https://q7xk2mvp.example"]
+        );
+        press(&mut app, KeyCode::Char('M'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.store.task(&id).unwrap().parent_id, Some(other));
     }
 
     #[test]

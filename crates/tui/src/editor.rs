@@ -1,10 +1,13 @@
 use malakt_core::mention;
+use std::cell::Cell;
 use unicode_width::UnicodeWidthChar;
 
 #[derive(Default, Clone)]
 pub struct Editor {
     text: Vec<char>,
     at: usize,
+    width: Cell<usize>,
+    column: Option<usize>,
     pub call_at: usize,
     pub calls_closed: Option<String>,
     pub editing: Option<(String, usize)>,
@@ -51,6 +54,7 @@ impl Editor {
 
     pub fn take(&mut self) -> String {
         self.at = 0;
+        self.column = None;
         self.call_at = 0;
         std::mem::take(&mut self.text).into_iter().collect()
     }
@@ -63,6 +67,7 @@ impl Editor {
 
     pub fn insert(&mut self, text: &str) {
         self.call_at = 0;
+        self.column = None;
         for c in text.chars().filter(|c| *c == '\n' || !c.is_control()) {
             self.text.insert(self.at, c);
             self.at += 1;
@@ -71,6 +76,11 @@ impl Editor {
 
     pub fn press(&mut self, key: &str) -> bool {
         self.call_at = 0;
+        if matches!(key, "up" | "down") {
+            self.step_row(key == "up");
+            return true;
+        }
+        self.column = None;
         match key {
             "backspace" if self.at > 0 => {
                 self.at -= 1;
@@ -88,19 +98,40 @@ impl Editor {
         true
     }
 
-    pub fn rows(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+    fn step_row(&mut self, up: bool) {
+        let width = match self.width.get() {
+            0 => usize::MAX,
+            width => width,
+        };
+        let (rows, spots) = self.laid(width);
+        let (x, y) = spots[self.at];
+        let row = if up {
+            y.checked_sub(1)
+        } else {
+            Some(y + 1).filter(|row| *row < rows.len())
+        };
+        let Some(row) = row else {
+            self.at = if up { 0 } else { self.text.len() };
+            self.column = None;
+            return;
+        };
+        let column = *self.column.get_or_insert(x);
+        if let Some(at) = spots.iter().rposition(|&(x, y)| y == row && x <= column) {
+            self.at = at;
+        }
+    }
+
+    fn laid(&self, width: usize) -> (Vec<String>, Vec<(usize, usize)>) {
         let mut rows = vec![String::new()];
         let mut used = 0;
-        let mut caret = (0, 0);
-        for (ix, c) in self.text.iter().enumerate() {
+        let mut spots = Vec::with_capacity(self.text.len() + 1);
+        for c in &self.text {
             let wide = c.width().unwrap_or(0);
             if *c != '\n' && used + wide > width.max(2) {
                 rows.push(String::new());
                 used = 0;
             }
-            if ix == self.at {
-                caret = (used, rows.len() - 1);
-            }
+            spots.push((used, rows.len() - 1));
             if *c == '\n' {
                 rows.push(String::new());
                 used = 0;
@@ -109,10 +140,14 @@ impl Editor {
                 used += wide;
             }
         }
-        if self.at == self.text.len() {
-            caret = (used, rows.len() - 1);
-        }
-        (rows, caret)
+        spots.push((used, rows.len() - 1));
+        (rows, spots)
+    }
+
+    pub fn rows(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+        self.width.set(width);
+        let (rows, spots) = self.laid(width);
+        (rows, spots[self.at])
     }
 }
 
@@ -162,5 +197,24 @@ mod tests {
         editor.insert("だ");
         assert!(!editor.unchanged());
         assert!(!Editor::default().unchanged());
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column_and_go_to_the_ends_from_the_outer_rows() {
+        let mut editor = Editor::with("吾輩は猫\n名\n名前はまだ");
+        let mut heads = Vec::new();
+        for key in ["up", "up", "up", "down", "down", "down"] {
+            editor.press(key);
+            heads.push(editor.head().chars().count());
+        }
+        assert_eq!(heads, [6, 4, 0, 5, 7, 12]);
+    }
+
+    #[test]
+    fn up_goes_to_the_row_above_in_a_wrapped_line() {
+        let mut editor = Editor::with("吾輩は猫である");
+        editor.rows(8);
+        editor.press("up");
+        assert_eq!(editor.head(), "吾輩は");
     }
 }

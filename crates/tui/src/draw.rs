@@ -972,6 +972,11 @@ fn tasks(
             Typing::Title(_) => say!("タイトル"),
             Typing::Due(_) | Typing::Start(_) => "YYYY-MM-DD",
             Typing::Description(_) => say!("説明"),
+            Typing::Estimate(_) => say!("予想工数"),
+            Typing::Choose(ref picking) if picking.of == Of::Percent => say!("進捗"),
+            Typing::Choose(ref picking) if picking.of == Of::Repeat => say!("繰り返し"),
+            Typing::Choose(ref picking) if picking.of == Of::Url => "URL",
+            Typing::Choose(ref picking) if picking.of == Of::Parent => say!("親タスク"),
             Typing::Choose(ref picking) if picking.of == Of::Assignee => say!("担当"),
             Typing::Choose(ref picking) if picking.of == Of::Label => say!("ラベル"),
             Typing::Choose(ref picking) if picking.of == Of::Place => say!("タスクを移動"),
@@ -1234,6 +1239,15 @@ fn detail(
     if !task.categories.is_empty() {
         let names = task.categories.join(say!("・"; "list"));
         lines.extend(labelled(say!("ラベル"), &names));
+    }
+    if let Some(estimate) = task.estimate {
+        lines.extend(labelled(say!("予想工数"), &estimate.label()));
+    }
+    if task.percent > 0 {
+        lines.extend(labelled(say!("進捗"), &format!("{}%", task.percent)));
+    }
+    if let Some(repeat) = &related.repeat {
+        lines.extend(labelled(say!("繰り返し"), repeat));
     }
     for url in &task.urls {
         lines.extend(labelled("URL", url));
@@ -1990,6 +2004,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                     | Typing::Due(_)
                     | Typing::Start(_)
                     | Typing::Description(_)
+                    | Typing::Estimate(_)
                     | Typing::Edit(_) => say!("保存"),
                     Typing::Reply { .. } => say!("送信"),
                     _ => say!("追加"),
@@ -2006,6 +2021,7 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("R", say!("返信")),
                 ("V", say!("解決済みにする")),
                 ("P", say!("ピン留め")),
+                ("Delete", say!("削除")),
                 ("Esc", say!("閉じる")),
             ],
             Some(Pane::Tasks(list)) if list.open.is_some() => vec![
