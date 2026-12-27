@@ -11,6 +11,7 @@ use crate::{
 pub const DOTS: &str = "tui.dots";
 pub const PANE_KEYS: &str = "panes.keys";
 pub const AUTO_LOCK: &str = "lock.auto_minutes";
+pub const LOCK_ON: &str = "lock.on";
 pub const LOCAL_URL: &str = "ai.local.url";
 pub const LANGUAGE: &str = "Language";
 pub const AUTONOMY: &str = "AiAutonomy";
@@ -22,7 +23,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 45] = [
+const IN_A_TERMINAL: [&str; 46] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -55,6 +56,7 @@ const IN_A_TERMINAL: [&str; 45] = [
     "DoneRoles",
     "DonePeople",
     "DoneWorkspaces",
+    "LockOn",
     "LockedNotices",
     "AutoLock",
     "PaneKeys",
@@ -105,6 +107,7 @@ fn entry(row: &Value) -> Setting {
     let key = match row["id"].as_str().unwrap_or_default() {
         "AiServer" => LOCAL_URL,
         "PaneKeys" => PANE_KEYS,
+        "LockOn" => LOCK_ON,
         "AutoLock" => AUTO_LOCK,
         "AutoUpdate" => AUTO_UPDATE,
         "AiKey" => KEY,
@@ -115,7 +118,7 @@ fn entry(row: &Value) -> Setting {
         "AiAcpShell" => ai_rows::ACP_SHELL,
         id => id,
     };
-    let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK].contains(&key) || ai_rows::owns(key);
+    let own = [LOCAL_URL, PANE_KEYS, LOCK_ON, AUTO_LOCK].contains(&key) || ai_rows::owns(key);
     let mut choices: Vec<(String, String)> = list(&row["choices"])
         .iter()
         .map(|c| {
@@ -260,7 +263,7 @@ pub fn entries(
                 continue;
             }
             let seen = shown.iter().copied().find(|r| r["id"] == id);
-            let unlisted = id == "PaneKeys" || Page::from_setting(id).is_some();
+            let unlisted = id == "PaneKeys" || id == "LockOn" || Page::from_setting(id).is_some();
             let Some(seen) = seen.or(unlisted.then_some(row)) else {
                 continue;
             };
@@ -332,7 +335,7 @@ mod tests {
             .skip(4)
             .map(|e| e.key.as_str())
             .filter(|key| {
-                let own = [LOCAL_URL, PANE_KEYS, AUTO_LOCK, AUTO_UPDATE];
+                let own = [LOCAL_URL, PANE_KEYS, LOCK_ON, AUTO_LOCK, AUTO_UPDATE];
                 !key.contains('.') || own.contains(key) || ai_rows::owns(key)
             })
             .collect();
@@ -380,6 +383,7 @@ mod tests {
                 "DoneWorkspaces",
                 manage::PEOPLE,
                 manage::SYNC,
+                LOCK_ON,
                 "LockedNotices",
                 AUTO_LOCK,
                 PANE_KEYS,
