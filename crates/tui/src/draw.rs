@@ -1676,10 +1676,21 @@ fn settings(
         put(frame, left, Line::raw(format!(" {}", setting.name)));
         match editor.filter(|_| ix == at) {
             Some(editor) => {
-                let (rows, (x, _)) = editor.rows(usize::MAX);
-                put(frame, right, Line::styled(rows.concat(), ink(GOLD)));
+                let secret = key == crate::shared::KEY;
+                let (mut lines, (x, y)) = editor.rows(usize::MAX);
+                if secret {
+                    lines = lines
+                        .iter()
+                        .map(|l| "•".repeat(l.chars().count()))
+                        .collect();
+                }
+                let before: usize = lines.iter().take(y).map(|l| l.width() + 1).sum();
+                let skipped = (before + x).saturating_sub(usize::from(right.width) - 1);
+                let line = Line::styled(lines.join(" "), ink(GOLD));
+                frame.render_widget(Paragraph::new(line).scroll((0, skipped as u16)), right);
                 if on {
-                    frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
+                    let x = (before + x - skipped) as u16;
+                    frame.set_cursor_position(Position::new(right.x + x, right.y));
                 }
             }
             None => {
@@ -1688,7 +1699,7 @@ fn settings(
                 put(
                     frame,
                     right,
-                    Line::styled(app.setting(key, editing), ink(color)),
+                    Line::styled(app.setting(key, editing).replace('\n', " "), ink(color)),
                 );
             }
         }
