@@ -959,13 +959,12 @@ impl MainView {
             cx.subscribe_in(
                 &ai_settings,
                 window,
-                |this, settings, event: &crate::ai_settings::SetUp, window, cx| {
-                    if this.modal != Modal::Appearance || this.sub_modal.is_some() {
-                        this.keep_own_typed(window, cx);
-                        this.open_appearance(window, cx);
-                        settings.update(cx, |s, cx| s.set_up(event.clone(), cx));
+                |this, _, _: &crate::ai_settings::SetUp, window, cx| {
+                    if this.sub_modal.is_some() {
+                        this.redraw_settings(cx);
+                    } else if this.modal == Modal::Appearance {
+                        this.show_appearance_section(CustomizeSection::AiModel, window, cx);
                     }
-                    this.show_appearance_section(CustomizeSection::AiModel, window, cx);
                 },
             ),
             cx.observe(&download_settings, |_, _, cx| cx.notify()),
@@ -5797,8 +5796,10 @@ impl MainView {
         let Modal::WorkspaceSettings(id) = self.modal.clone() else {
             return;
         };
-        self.ai_settings
-            .update(cx, |s, cx| s.show_routines(Some(id), cx));
+        self.ai_settings.update(cx, |s, cx| {
+            s.stop_fitting(cx);
+            s.show_routines(Some(id), cx)
+        });
         self.sub_modal = Some(SubModal::Routines);
         cx.notify();
     }
@@ -6855,6 +6856,11 @@ impl MainView {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
         }
+        if self.sub_modal == Some(SubModal::Routines) {
+            self.ai_settings.update(cx, |s, cx| {
+                s.stop_fitting(cx);
+            });
+        }
         self.error = None;
         cx.notify();
         if self.cancel_ws_drag(cx)
@@ -6906,6 +6912,11 @@ impl MainView {
     pub fn dismiss_own(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
+        }
+        if self.sub_modal == Some(SubModal::Routines) {
+            self.ai_settings.update(cx, |s, cx| {
+                s.stop_fitting(cx);
+            });
         }
         self.error = None;
         cx.notify();

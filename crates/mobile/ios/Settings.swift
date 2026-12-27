@@ -49,6 +49,11 @@ extension Mobile {
         }
     }
 
+    fileprivate func wanting(_ shown: Record, _ seat: Seat) -> [Record] {
+        let asked: Set = ["custom", "server", "plan", "key"]
+        return pagesOf(shown, seat, false).flatMap { $0.rows("sections") }.flatMap { $0.rows("rows") }.filter { asked.contains($0.text("look")) }
+    }
+
     fileprivate func stance(_ seat: Seat) -> String {
         let served = seat.served()
         return line([
@@ -503,6 +508,29 @@ struct SettingsPanel: View {
         }
         .environment(\.glides, true)
         .environmentObject(unsent)
+    }
+}
+
+struct ServiceSetup: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    @StateObject private var unsent = Unsent()
+
+    var body: some View {
+        let seat = Seat(m: m, fit: id)
+        Reading(m, screen("settings", ["q": ""])) { shown in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(m.wanting(shown, seat).enumerated()), id: \.element.selfID) { at, row in
+                    SettingRow(m: m, seat: seat, row: row, first: at == 0, compact: false, about: "", close: {})
+                }
+            }
+        }
+        .environmentObject(unsent)
+        .knowsMind(m, m.fitKey(id))
+        .onDisappear {
+            m.fitting = ""
+            m.chooseSetUp()
+        }
     }
 }
 

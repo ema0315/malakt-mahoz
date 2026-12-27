@@ -186,12 +186,10 @@ op pane(
   new_name?: string,
 ): void;
 
-@doc("ダイアログを開く。people は担当者、customize はカスタマイズ、lock はロックの設定、notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。")
+@doc("ダイアログを開く。notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。")
 @view
 op open_dialog(
   name:
-    | "people"
-    | "customize"
     | "notices"
     | "keys"
     | "artifacts"

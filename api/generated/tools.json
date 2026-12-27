@@ -3929,15 +3929,13 @@
     {
       "name": "open_dialog",
       "group": "app",
-      "description": "ダイアログを開く。people は担当者、customize はカスタマイズ、lock はロックの設定、notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。",
+      "description": "ダイアログを開く。notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。",
       "input_schema": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
             "enum": [
-              "people",
-              "customize",
               "notices",
               "keys",
               "artifacts",
