@@ -891,6 +891,9 @@ op create_routine(
   @doc("見るブランチ。省くと main")
   branch?: string,
 
+  @doc("true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する")
+  webhook?: boolean,
+
   @doc("false で止めておく。標準は true")
   enabled?: boolean,
 ): void;
@@ -905,6 +908,9 @@ op update_routine(
   instruction?: string,
   repository?: string,
   branch?: string,
+
+  @doc("true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する")
+  webhook?: boolean,
   enabled?: boolean,
 ): void;
 

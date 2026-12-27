@@ -730,6 +730,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         before TEXT NOT NULL DEFAULT ''
     ) STRICT;
     "#,
+    r#"
+    ALTER TABLE bot_routines ADD COLUMN hook INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE routine_hook (
+        routine_id TEXT PRIMARY KEY NOT NULL REFERENCES bot_routines(id) ON DELETE CASCADE,
+        body TEXT NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

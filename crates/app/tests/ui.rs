@@ -2989,6 +2989,7 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
             autostart: false,
             mode: PortMode::Auto,
             port: first,
+            ..Config::default()
         },
     )
     .unwrap();
@@ -3075,6 +3076,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
             autostart: false,
             mode: PortMode::Fixed,
             port: busy,
+            ..Config::default()
         },
     )
     .unwrap();
@@ -3111,6 +3113,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
             autostart: false,
             mode: PortMode::Auto,
             port
+            ..Config::default()
         }
     );
     cx.update(|cx| assert!(view.read(cx).mcp_http_error.is_none()));
@@ -3126,6 +3129,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
                 autostart: false,
                 mode: PortMode::Auto,
                 port: own,
+                ..Config::default()
             };
             mcp_http::save(&mut db.store, &config).unwrap()
         })
@@ -3152,6 +3156,7 @@ fn mcp_http_started_at_launch_on_a_port_that_is_already_taken(cx: &mut TestAppCo
             autostart: true,
             mode: PortMode::Fixed,
             port: taken.local_addr().unwrap().port(),
+            ..Config::default()
         },
     )
     .unwrap();
@@ -17433,6 +17438,7 @@ fn mcp_http_runs_in_the_app_from_another_process_window(
             autostart: false,
             mode: PortMode::Fixed,
             port: free,
+            ..Config::default()
         },
     )
     .unwrap();
@@ -17478,6 +17484,7 @@ fn mcp_http_runs_in_the_app_from_another_process_window(
                     autostart: false,
                     mode: PortMode::Fixed,
                     port: busy,
+                    ..Config::default()
                 },
             )
             .unwrap()

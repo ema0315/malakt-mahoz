@@ -2991,6 +2991,10 @@
             "type": "string",
             "description": "見るブランチ。省くと main"
           },
+          "webhook": {
+            "type": "boolean",
+            "description": "true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する"
+          },
           "enabled": {
             "type": "boolean",
             "description": "false で止めておく。標準は true"
@@ -3067,6 +3071,10 @@
           },
           "branch": {
             "type": "string"
+          },
+          "webhook": {
+            "type": "boolean",
+            "description": "true で、MCP の HTTP 接続の /webhook/<ルーティンの id> への POST を受けたときに実行する"
           },
           "enabled": {
             "type": "boolean"
