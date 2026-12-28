@@ -196,6 +196,26 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS)
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+      - id: site
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.SITE_APP_ID }}
+          private-key: ${{ secrets.SITE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: malakt-mahoz.ema0315.link
+          permission-actions: write
+      - name: サイトを更新する
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.site.outputs.token }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::GitHub App のトークンを作れなかったので、サイトのデプロイを起動していません。"
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY_OWNER/malakt-mahoz.ema0315.link/actions/workflows/deploy.yml/dispatches" -f ref=main
 
   next:
     name: 割り当てられなかったジョブを確かめる
