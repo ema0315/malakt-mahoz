@@ -1862,6 +1862,30 @@ pub enum Redraw {
     Parts(Vec<Bounds<DevicePixels>>),
 }
 
+static FULL_REDRAWS: AtomicU64 = AtomicU64::new(0);
+static PARTIAL_REDRAWS: AtomicU64 = AtomicU64::new(0);
+static PARTIAL_PIXELS: AtomicU64 = AtomicU64::new(0);
+
+/// What [`Shown::redraw`] has asked for in this process since it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RedrawCounts {
+    /// Times every pixel had to be drawn.
+    pub full: u64,
+    /// Times only parts had to be drawn.
+    pub partial: u64,
+    /// Pixels in those parts.
+    pub partial_pixels: u64,
+}
+
+/// Returns [`RedrawCounts`] as they are now.
+pub fn redraw_counts() -> RedrawCounts {
+    RedrawCounts {
+        full: FULL_REDRAWS.load(Ordering::Relaxed),
+        partial: PARTIAL_REDRAWS.load(Ordering::Relaxed),
+        partial_pixels: PARTIAL_PIXELS.load(Ordering::Relaxed),
+    }
+}
+
 /// The scene a window shows, as far as needed to tell which areas of it changed: while the
 /// same scene is presented again, only its animated sprites can differ.
 #[derive(Default)]
@@ -1913,6 +1937,19 @@ impl Shown {
         self.revision = scene.revision;
         self.size = size;
         self.sprites = sprites;
+        match &redraw {
+            Redraw::All => {
+                FULL_REDRAWS.fetch_add(1, Ordering::Relaxed);
+            }
+            Redraw::Parts(parts) => {
+                PARTIAL_REDRAWS.fetch_add(1, Ordering::Relaxed);
+                let pixels = parts
+                    .iter()
+                    .map(|part| part.size.width.0 as u64 * part.size.height.0 as u64)
+                    .sum();
+                PARTIAL_PIXELS.fetch_add(pixels, Ordering::Relaxed);
+            }
+        }
         redraw
     }
 

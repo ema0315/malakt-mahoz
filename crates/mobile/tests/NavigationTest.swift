@@ -1158,14 +1158,16 @@ private let turnLimit = 120
 
     private func detailEnd() async throws {
         await openTask(task)
-        await seek("comment-send")
+        guard await wait("comment box", 10, { field("composer") != nil }), let box = field("composer") else { return }
+        reveal(box)
+        await settle()
         await capture("comments")
     }
 
     private func detailStatus() async throws {
         await openTask(task)
         await tap("p-status")
-        await tap("コメントを付けて変更…")
+        await tap("menu:コメントを付けて変更…")
         await capture("status")
     }
 

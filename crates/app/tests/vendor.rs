@@ -1222,7 +1222,8 @@ fn moving_icons_redraw_where_they_were_and_are_at_every_scale(cx: &mut gpui_kit:
 
 #[gpui_kit::test]
 fn a_drawn_or_resized_window_redraws_everything(cx: &mut gpui_kit::TestAppContext) {
-    use gpui_kit::{px, size, AppContext, Redraw, Shown, VisualTestContext};
+    use gpui_kit::{px, redraw_counts, size, AppContext, Redraw, Shown, VisualTestContext};
+    let before = redraw_counts();
     let (window, faces) = cx.update(|cx| {
         gpui_kit::open_window(Default::default(), cx, |_, cx| {
             cx.new(|_| Faces {
@@ -1251,4 +1252,7 @@ fn a_drawn_or_resized_window_redraws_everything(cx: &mut gpui_kit::TestAppContex
     assert_eq!(redraw(&mut v), Redraw::Parts(Vec::new()));
     shown.forget();
     assert_eq!(v.update(|w, _| w.redraw_over(&mut shown).0), Redraw::All);
+    let counted = redraw_counts();
+    assert!(counted.full - before.full >= 4);
+    assert!(counted.partial - before.partial >= 1);
 }
