@@ -1017,7 +1017,7 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
         let routine = s
-            .create_routine(None, Some(&bot.id), "h3nd8wzr", None, "2024-01-01T09:00")
+            .create_routine(None, Some(&bot.id), "h3nd8wzr", None, "2024-01-01 09:00")
             .unwrap();
         let mut looked = Looked::default();
         assert!(looked.due(&routine.look_key(), 1000));
@@ -1028,7 +1028,7 @@ mod tests {
                     repo: Some("h3nd8wzr/m2kx9pqa".into()),
                     ..Default::default()
                 },
-                "2024-01-01T09:00",
+                "2024-01-01 09:00",
             )
             .unwrap();
         assert!(looked.due(&changed.look_key(), 1001));

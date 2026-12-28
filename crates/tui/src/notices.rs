@@ -138,16 +138,14 @@ mod tests {
     #[test]
     fn a_notice_shows_its_task_over_a_search_left_in_the_list() {
         let (_dir, mut app) = open_app();
-        let task = app
-            .store
-            .create_task(None, &TaskDraft::titled("q7xk2m"))
-            .unwrap();
+        let mut draft = TaskDraft::titled("q7xk2m");
+        draft.due = Some("2024-02-17 10:00".into());
+        let task = app.store.create_task(None, &draft).unwrap();
         press(&mut app, KeyCode::Char('/'));
         press(&mut app, KeyCode::Char('z'));
         press(&mut app, KeyCode::Enter);
-        app.store
-            .add_bot_comment_notice("v8r", "n3w", "", "q7xk2m", &task.id)
-            .unwrap();
+        let now = malakt_core::alert::due_at("2024-02-17 10:00").unwrap();
+        app.store.sweep_due_alerts(now).unwrap();
         app.go(Go::Notices);
         press(&mut app, KeyCode::Enter);
         match app.panes.get(&app.focus()) {
