@@ -1608,7 +1608,7 @@ private struct Talkbox: View {
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
                     Message(m: m, talk: talk, drafts: m.drafts, caret: caret, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
-                        .padding(.horizontal, s(2.5))
+                        .padding(.trailing, s(2.5))
                         .frame(minHeight: ORB)
                     SendSpot(m: m, talk: talk, drafts: m.drafts, off: off)
                 }
@@ -1667,6 +1667,17 @@ private struct Caret: View {
 
     var body: some View {
         let _ = look
+        Group {
+            if whole {
+                Side { pressed }.clipShape(RoundedRectangle(cornerRadius: TOUCH / 2, style: .circular))
+            } else {
+                pressed
+            }
+        }
+        .pane(TOUCH / 2, thick: .menu, inset: false)
+    }
+
+    private var pressed: some View {
         Limit(max: whole ? .infinity : 260) {
             HStack(spacing: s(1)) {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
@@ -1677,7 +1688,6 @@ private struct Caret: View {
             .frame(minHeight: TOUCH)
         }
         .press(tag, label: tip == label ? label : "\(tip): \(spoken)", active: C.pressed, corner: TOUCH / 2, at: place)
-        .pane(TOUCH / 2, thick: .menu, inset: false)
     }
 }
 
@@ -1701,7 +1711,7 @@ private struct Pills: View {
         let _ = look
         let served = talk.served()
         HStack(spacing: s(1.5)) {
-            Side { model(served) }
+            model(served)
             Meter(m: m, talk: talk, usage: talk.usage).fixedSize()
         }
         .wide()
