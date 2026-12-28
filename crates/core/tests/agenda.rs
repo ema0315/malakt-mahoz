@@ -575,3 +575,75 @@ fn choosing_a_workspace_off_the_calendar_of_all_leaves_the_others_chosen() {
         vec![first, second]
     );
 }
+
+#[test]
+fn widening_a_calendar_of_one_workspace_to_all_adds_only_what_is_new() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    p.write(CAT, None, None);
+    assert_eq!(p.sync(), (1, 0));
+    p.s.add_task_in(Some(&*other), NAMELESS).unwrap();
+    p.workspace = ALL.into();
+
+    assert_eq!(p.sync(), (1, 0));
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 2);
+    assert_eq!(p.tasks().len(), 2);
+}
+
+#[test]
+fn a_task_already_in_the_calendar_of_all_stays_there_when_its_workspace_gets_a_calendar() {
+    let mut p = Phone::new(Kind::Reminder);
+    let home = p.workspace.clone();
+    p.write(CAT, None, None);
+    p.workspace = ALL.into();
+    assert_eq!(p.sync(), (1, 0));
+    let links = std::mem::take(&mut p.links);
+    let items = std::mem::take(&mut p.items);
+
+    p.workspace = home.clone();
+    p.elsewhere = links.values().cloned().collect();
+    p.others = vec![vec![ALL.into()]];
+    assert_eq!(p.sync(), (0, 0));
+
+    p.workspace = ALL.into();
+    p.links = links;
+    p.items = items;
+    p.elsewhere.clear();
+    p.others = vec![vec![home]];
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 1);
+}
+
+#[test]
+fn leaving_a_workspace_out_of_a_calendar_keeps_the_reminder_and_the_task() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    p.write(CAT, None, None);
+    assert_eq!(p.sync(), (1, 0));
+    let home = std::mem::replace(&mut p.workspace, other);
+
+    assert_eq!(p.sync(), (0, 0));
+    p.workspace = home;
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 1);
+    assert_eq!(p.tasks().len(), 1);
+}
+
+#[test]
+fn a_task_moved_to_another_workspace_is_not_written_into_a_second_calendar() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    let task = p.write(CAT, None, None);
+    p.others = vec![vec![ALL.into()]];
+    assert_eq!(p.sync(), (1, 0));
+    p.s.move_task(&task.id, Some(&other)).unwrap();
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 1);
+
+    let home = std::mem::replace(&mut p.workspace, ALL.into());
+    p.elsewhere = std::mem::take(&mut p.links).into_values().collect();
+    p.items.clear();
+    p.others = vec![vec![home]];
+    assert_eq!(p.sync(), (0, 0));
+}
