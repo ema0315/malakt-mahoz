@@ -1344,7 +1344,7 @@ mod tests {
             let rows = body["messages"].as_array().unwrap();
             let rows: Vec<&str> = rows.iter().filter_map(|m| m["content"].as_str()).collect();
             assert!(rows[0].starts_with("You are the assistant of the task manager app"));
-            assert!(rows[0].ends_with(&tools::bot_prompt(&actor)));
+            assert!(rows[0].ends_with(&guided(&tools::bot_prompt(&actor))));
             for own in ["react_to_message", "ask_choice", "run_agent"] {
                 assert!(!rows[0].contains(own), "{own}");
             }

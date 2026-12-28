@@ -2,7 +2,14 @@ crates/ai/src/tools.rs	*
 crates/ai/src/route.rs	*
 crates/ai/src/settings_patch.rs	watch_instruction が空です
 crates/ai/src/settings_patch.rs	watch_minutes は 60 / 180 / 360 / 720 / 1440 のどれかです: {v}
-crates/ai/src/toolbox.rs	names に読むツールの名前を渡してください
+crates/ai/src/toolbox.rs	names に読むツールの名前を配列で渡してください
+crates/ai/src/toolbox.rs	{key} がありません
+crates/ai/src/toolbox.rs	{key} という引数はありません
+crates/ai/src/toolbox.rs	{key} の値が違います: {value}
+crates/ai/src/toolbox.rs	{text}\n近い名前: {}
+crates/ai/src/toolbox.rs	{}\n{name} の引数: {}
+crates/ai/src/toolbox.rs	近い名前: {}
+crates/ai/src/toolbox.rs	項目の意味は create_task と同じ。
 crates/ai/src/toolbox.rs	次のツールはありません: {}
 crates/ai/src/view_args.rs	assignee が正しくありません: {other}
 crates/ai/src/view_args.rs	category が正しくありません: {other}

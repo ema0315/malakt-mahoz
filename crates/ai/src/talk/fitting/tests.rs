@@ -248,9 +248,9 @@ fn an_agent_is_sent_the_tools_of_done_requests_again() {
         name: "list_tasks".into(),
         args: json!({}),
     };
-    let asked = |turns: &[Turn], wire: Wire| {
-        let offered = crate::toolbox::offered(crate::tools::definitions());
-        let tools = crate::toolbox::talking(&offered, crate::tools::definitions()).unwrap();
+    let worker = crate::toolbox::offered(crate::tools::definitions());
+    let talker = crate::toolbox::talking(&worker, crate::tools::definitions()).unwrap();
+    let asked = |turns: &[Turn], wire: Wire, tools: &[crate::wire::ToolDef]| {
         let line = Mock {
             agent: wire == Wire::Cursor,
             ..Mock::new(vec![match wire {
@@ -259,7 +259,7 @@ fn an_agent_is_sent_the_tools_of_done_requests_again() {
             }])
         };
         let ask = Ask {
-            tools: &tools,
+            tools,
             ..ask("q7xk2mvp", None)
         };
         Talk::new(turns.to_vec())
@@ -287,6 +287,6 @@ fn an_agent_is_sent_the_tools_of_done_requests_again() {
         },
         Turn::User("名前はまだ無い".into()),
     ];
-    assert!(asked(&turns, Wire::Cursor).contains("zr4n8wdc"));
-    assert!(!asked(&turns, Wire::Chat).contains("zr4n8wdc"));
+    assert!(asked(&turns, Wire::Cursor, &worker).contains("zr4n8wdc"));
+    assert!(!asked(&turns, Wire::Chat, &talker).contains("zr4n8wdc"));
 }
