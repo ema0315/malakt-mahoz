@@ -24650,7 +24650,7 @@ fn asking_to_undo_over_the_artifact_list_comes_back_to_the_list(cx: &mut TestApp
     start(cx);
     let (window, view) = open(cx, wide());
     store(cx, |s| {
-        s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
+        s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))
             .unwrap()
     });
     for answer in ["modal-cancel", "confirm-undo"] {
