@@ -22,6 +22,7 @@ const LINES: usize = 200;
 const WAIT: f64 = 15.;
 const IDLE: f64 = 2.;
 const REPEATING: f64 = 20.;
+const STILL_MOVING: &str = "画面はまだ動いています。途中の画面なので、最終の結果として扱わず、read に wait を渡して待ってください";
 const PROMPT_WAIT: f64 = 5.;
 const IDLE_LOOK: Duration = Duration::from_secs(10 * 60);
 
@@ -839,6 +840,7 @@ async fn report(
     }
     if changing {
         out["changing"] = json!(true);
+        out["note"] = json!(STILL_MOVING);
     }
     if cut {
         out["truncated"] = json!(true);
