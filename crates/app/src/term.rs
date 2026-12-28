@@ -311,6 +311,18 @@ pub fn agent_shell_label(id: Option<&str>, cx: &App) -> String {
     named.unwrap_or_else(|| agent_shell(id, cx).name())
 }
 
+pub fn agent_shell_shown(chosen: Option<&str>, runs: Option<&str>, cx: &App) -> String {
+    let actual = agent_shell_label(runs, cx);
+    let Some(chosen) = chosen else {
+        return say!("標準（{name}）", name = actual);
+    };
+    let picked = agent_shell_label(Some(chosen), cx);
+    match picked == actual {
+        true => picked,
+        false => format!("{picked} → {actual}"),
+    }
+}
+
 pub fn agent_shell_choices(cx: &App) -> Vec<(String, Option<String>)> {
     let mut out = vec![(
         say!("標準（{name}）", name = agent_shell(None, cx).name()),

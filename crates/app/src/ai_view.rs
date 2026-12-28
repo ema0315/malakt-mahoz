@@ -5659,7 +5659,11 @@ impl AiPane {
         }
         let context = session.context_meter();
         let agent = provider.is_agent().then(|| crate::usage::AgentShell {
-            label: crate::term::agent_shell_label(agent_runs.as_deref(), cx),
+            label: crate::term::agent_shell_shown(
+                agent_profile.as_deref(),
+                agent_runs.as_deref(),
+                cx,
+            ),
             profile: agent_profile.clone(),
             runs: agent_runs.clone(),
         });
