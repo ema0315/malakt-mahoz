@@ -12201,7 +12201,7 @@ impl Session {
             let ask = (more, Some(id));
             match Self::run_cursor(this, place, seat, ask, writing.as_deref_mut(), cx).await {
                 Ok(value) => done = Some(value),
-                Err((why, true)) => return Err(why),
+                Err((why, true, _)) => return Err(why),
                 Err(_) => {}
             }
         }
@@ -12212,7 +12212,7 @@ impl Session {
                 let ask = (prompt.clone(), None);
                 Self::run_cursor(this, place, seat, ask, writing, cx)
                     .await
-                    .map_err(|(why, _)| why)?
+                    .map_err(|(why, ..)| why)?
             }
         };
         let id = value["session_id"].as_str().map(str::to_owned);
@@ -12240,12 +12240,24 @@ impl Session {
         (prompt, resume): (String, Option<&str>),
         mut writing: Option<&mut Writing>,
         cx: &mut AsyncApp,
-    ) -> Result<Value, (String, bool)> {
+    ) -> Result<Value, (String, bool, Option<String>)> {
         let ask = (prompt.clone(), resume);
-        let first = Self::start_cursor(this, place, seat, ask, true, writing.as_deref_mut(), cx);
-        match first.await {
-            Err((_, false)) => {
-                Self::start_cursor(this, place, seat, (prompt, resume), false, writing, cx).await
+        let mut stream = malakt_ai::cursor::CliStream::default();
+        let how = (!place.own_tools, &mut stream);
+        let first =
+            Self::start_cursor(this, place, seat, ask, how, writing.as_deref_mut(), cx).await;
+        match first {
+            Err((_, false, _)) => {
+                let mut stream = malakt_ai::cursor::CliStream::default();
+                let ask = (prompt, resume);
+                let how = (false, &mut stream);
+                Self::start_cursor(this, place, seat, ask, how, writing, cx).await
+            }
+            Err((_, true, Some(id))) => {
+                let ask = (malakt_ai::wire::ANSWER_NOW.to_owned(), Some(id.as_str()));
+                let mut stream = stream.carry_on();
+                let how = (true, &mut stream);
+                Self::start_cursor(this, place, seat, ask, how, writing, cx).await
             }
             done => done,
         }
@@ -12256,14 +12268,13 @@ impl Session {
         place: &side::Seat,
         (program, model, key): (&str, &str, &str),
         (prompt, resume): (String, Option<&str>),
-        limited: bool,
+        (limited, stream): (bool, &mut malakt_ai::cursor::CliStream),
         writing: Option<&mut Writing>,
         cx: &mut AsyncApp,
-    ) -> Result<Value, (String, bool)> {
-        let mut stream = malakt_ai::cursor::CliStream::default();
-        let how = (limited && !place.own_tools, resume);
+    ) -> Result<Value, (String, bool, Option<String>)> {
+        let how = (limited, resume);
         let mut spec = seated_cursor_spec(place, how, program, model, key, prompt)
-            .map_err(|why| (why, true))?;
+            .map_err(|why| (why, true, None))?;
         spec.env
             .extend(this.read_with(cx, |s, cx| s.bot_env(cx)).ok().flatten());
         let failed = |e: std::io::Error| {
@@ -12272,31 +12283,34 @@ impl Session {
             } else {
                 malakt_ai::fault(say!("Cursor の CLI を起動できませんでした。"), e)
             };
-            (why, true)
+            (why, true, None)
         };
         let (handle, events, _) = Self::start_following(this, &spec, None, true, None, cx)
             .await
             .map_err(failed)?;
-        let following: Following = Some((&mut stream, writing));
+        let following: Following = Some((&mut *stream, writing));
         let output = Self::read_following(this, &handle, &events, following, false, cx)
             .await
             .map_err(failed)?;
-        let last = handle.was_stopped() && stream.result().is_none() || !stream.shown().is_empty();
+        let last = handle.was_stopped() && stream.result().is_none()
+            || !stream.shown().is_empty()
+            || stream.used_own_tools();
         if output.code != Some(0) {
             let why =
                 malakt_ai::cursor::cli_failure(output.code, &clip_tail(output.all.trim(), 2000));
-            return Err((why, last));
+            return Err((why, last, None));
         }
         let found = stream
             .result()
             .cloned()
             .or_else(|| malakt_ai::cursor::cli_result(&output.stdout));
         found.ok_or_else(|| {
-            let why = malakt_ai::fault(
-                say!("Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。"),
-                clip_tail(output.all.trim(), 2000),
-            );
-            (why, last)
+            let why = malakt_ai::fault(&stream.cut_off(), clip_tail(output.all.trim(), 2000));
+            let resume = stream
+                .session()
+                .filter(|_| !handle.was_stopped())
+                .map(str::to_owned);
+            (why, last, resume)
         })
     }
 
