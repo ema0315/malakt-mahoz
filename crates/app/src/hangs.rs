@@ -26,12 +26,20 @@ pub fn start(cx: &mut App) {
     };
     let mut collector = cx.foreground_journal().collector();
     let origin = Instant::now();
+    let mut seen = gpui_kit::redraw_counts();
     let spawned = std::thread::Builder::new()
         .name("malakt-hangs".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
             let drained = collector.collect_unseen();
-            let summary = summarize(&drained.entries, origin, drained.lost, &mut file);
+            let mut summary = summarize(&drained.entries, origin, drained.lost, &mut file);
+            let now = gpui_kit::redraw_counts();
+            summary["redraws"] = serde_json::json!({
+                "full": now.full - seen.full,
+                "partial": now.partial - seen.partial,
+                "partial_pixels": now.partial_pixels - seen.partial_pixels,
+            });
+            seen = now;
             if writeln!(file, "{summary}")
                 .and_then(|()| file.flush())
                 .is_err()
