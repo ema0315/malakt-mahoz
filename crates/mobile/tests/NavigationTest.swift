@@ -2916,7 +2916,10 @@ private let turnLimit = 120
         await settle(1)
         guard let page = chatPage else { return check(false, "page of the chat") }
         func end() -> CGFloat { page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height }
-        let film = Film { [page.contentOffset.y, end()] }
+        let film = Film { [self] in
+            let mine = views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-me" }.map { $0.convert($0.bounds, to: window).minY }
+            return [page.contentOffset.y, end(), page.contentSize.height, page.adjustedContentInset.bottom, page.bounds.height, mine.max() ?? 0]
+        }
         talk.send(second)
         await wait("answer that glides", 60) { !talk.running && said(talk, "bot").count == 4 }
         await settle(1)
@@ -2924,6 +2927,9 @@ private let turnLimit = 120
         let steps = zip(film.frames, film.frames.dropFirst()).map { (gap: abs($1[1] - $0[0]), move: abs($1[0] - $0[0])) }
         let jumps = steps.filter { $0.gap > 8 && $0.move > $0.gap * 0.6 }
         check(steps.contains { $0.move > 1 }, "chat moved to the new message")
+        for at in steps.indices.filter({ steps[$0].gap > 8 && steps[$0].move > steps[$0].gap * 0.6 }).prefix(3) {
+            for frame in max(0, at - 3)...min(film.frames.count - 1, at + 4) { say("Jump at \(at), frame \(frame): \(film.frames[frame])") }
+        }
         check(jumps.isEmpty, "chat jumped by \(jumps.prefix(8))")
         check(abs(page.contentOffset.y - end()) < 2, "chat rests at the end, \(page.contentOffset.y) of \(end())")
         await lift(page, 300)
