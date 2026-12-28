@@ -132,6 +132,13 @@ pub fn profile_of(host: &Key) -> String {
     format!("pc-{id}")
 }
 
+pub(crate) fn settings_of(path: &Path) -> PathBuf {
+    match malakt_screens::reach::is_far(path) {
+        true => path.with_file_name(HOME),
+        false => path.to_owned(),
+    }
+}
+
 fn saved(path: &Path) -> Result<Option<Far>> {
     let read = {
         let _one = held(&FILE);
