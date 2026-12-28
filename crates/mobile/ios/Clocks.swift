@@ -892,15 +892,22 @@ private struct ClockBar<Tools: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: s(0.5)) {
-            if let back { Btn(icon: "arrow-left", fill: .ghost, size: .xs, tip: tr("戻る"), run: back) }
-            Txt(title, size: Size.SM, lines: 1).padding(.horizontal, s(1)).wide()
-            tools
+        if let back {
+            HStack(spacing: s(0.5)) {
+                Btn(icon: "arrow-left", fill: .ghost, size: .xs, tip: tr("戻る"), run: back)
+                Txt(title, size: Size.SM, lines: 1).padding(.horizontal, s(1)).wide()
+                tools
+            }
+            .padding(.horizontal, s(1))
+            .frame(height: TOUCH)
+            .bottomLine()
+            .snug()
+        } else {
+            Cluster { tools }
+                .wide(.trailing)
+                .padding(.horizontal, 6).padding(.vertical, 6)
+                .snug()
         }
-        .padding(.horizontal, s(1))
-        .frame(height: TOUCH)
-        .bottomLine()
-        .snug()
     }
 }
 
@@ -977,9 +984,9 @@ struct TimerPage: View {
         let _ = look
         VStack(spacing: 0) {
             ClockBar {
-                Btn(icon: "hourglass", fill: .ghost, size: .xs, tip: tr("カウントダウン"), tag: "countdown", on: countdown) { send("countdown") }
-                Btn(icon: "timer", fill: .ghost, size: .xs, tip: tr("ストップウォッチ"), tag: "stopwatch", on: !countdown) { send("stopwatch") }
-                Btn(icon: "palette", fill: .ghost, size: .xs, tip: tr("表示テーマ"), place: { m.pickFace($0, clock, "face") })
+                Btn(icon: "hourglass", fill: .ghost, size: .s, tip: tr("カウントダウン"), tag: "countdown", on: countdown) { send("countdown") }
+                Btn(icon: "timer", fill: .ghost, size: .s, tip: tr("ストップウォッチ"), tag: "stopwatch", on: !countdown) { send("stopwatch") }
+                Btn(icon: "palette", fill: .ghost, size: .s, tip: tr("表示テーマ"), place: { m.pickFace($0, clock, "face") })
             }
             VStack(spacing: s(3)) {
                 if state.has("face") { shown } else { Spacer(minLength: 0) }
@@ -1085,8 +1092,8 @@ struct PomodoroPage: View {
                 FocusSettings(m: m)
             } else {
                 ClockBar {
-                    Btn(icon: "palette", fill: .ghost, size: .xs, tip: tr("表示テーマ"), place: { m.pickFace($0, clock, "focusFace") })
-                    Btn(icon: "settings", fill: .ghost, size: .xs, tip: tr("設定"), tag: "pomodoro-settings") { page = "settings" }
+                    Btn(icon: "palette", fill: .ghost, size: .s, tip: tr("表示テーマ"), place: { m.pickFace($0, clock, "focusFace") })
+                    Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定"), tag: "pomodoro-settings") { page = "settings" }
                 }
                 main
             }
