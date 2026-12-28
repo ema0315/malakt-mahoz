@@ -20,7 +20,7 @@ mod used;
 pub use memo::{without as without_memo, CLOSE as MEMO_CLOSE, OPEN as MEMO_OPEN};
 pub use topic::MARK as TOPIC_MARK;
 
-pub use places::{recent_talk, remind, used_before, used_log};
+pub use places::{recent_talk, remind, used_before, used_log, used_paths};
 pub use terminal::clip_terminal_output;
 #[cfg(feature = "desktop")]
 pub use used::without_told_guides;

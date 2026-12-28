@@ -364,6 +364,9 @@ impl Host for Desk {
         let desk = self.clone();
         let (live, config) = (self.live(start.chat), self.config.clone());
         let (turns, context) = (start.turns.to_vec(), start.context.clone());
+        let mut talked = turns.clone();
+        talked.push(malakt_ai::wire::Turn::User(said.clone()));
+        let work = malakt_ai::side::of_work(&talked);
         let (seat, bot, notes, all, (window, alone)) =
             self.bridge.ask(&ticket, async move |cx| {
                 if let Some(reading) = cx.update(crate::skill_folders::reread) {
@@ -413,6 +416,7 @@ impl Host for Desk {
             key,
             context: Mutex::default(),
             kept: kept::Keep::default(),
+            work,
         });
         let local = provider == Provider::Local;
         Ok(Setup {
@@ -460,6 +464,7 @@ impl Host for Desk {
             key,
             context: Mutex::default(),
             kept: kept::Keep::default(),
+            work: None,
         });
         Ok(Coordinator { model, line })
     }
@@ -611,6 +616,7 @@ struct Wired {
     key: String,
     context: Mutex<Option<u32>>,
     kept: kept::Keep,
+    work: Option<malakt_ai::side::Work>,
 }
 
 impl Wired {
@@ -629,17 +635,22 @@ impl Wired {
         let (live, config) = (self.live.clone(), self.desk.config.clone());
         let (key, model, effort) = (self.key.clone(), self.model.clone(), self.effort);
         let keep = self.kept.clone();
+        let work = self.work.clone();
         self.desk
             .bridge
             .follow(&self.ticket, on_text, async move |tell, cx| {
-                let told = String::new();
+                let mut writing = Writing {
+                    told: String::new(),
+                    tell,
+                };
                 let ask = CliAsk {
                     key: &key,
                     model: &model,
                     effort,
                     prompt,
-                    writing: Some(Writing { told, tell }),
+                    writing: Some(&mut writing),
                     keep: Some(keep),
+                    work,
                 };
                 Session::ask_cli(&live, &config, cli, ask, cx).await
             })
