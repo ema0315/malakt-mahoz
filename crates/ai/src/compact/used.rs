@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{memo, skills_of, starts_message, table, turn_tokens, POOL_TOOL, WORK_MARK};
 use crate::toolbox::{self, DELEGATE, READ_TOOLS};
-use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
+use crate::tools::{NOTE_HEAD, WORKSPACE_SKILLS_HEAD};
 use crate::wire::{from_app, strip_thinking, ToolCall, Turn};
 
 const KEPT_CHARS: usize = 200;
@@ -500,31 +500,6 @@ fn repeated_notes(turns: &mut [Turn]) {
         }
         before = now;
     }
-    without_old_lists(turns);
-}
-
-fn without_old_lists(turns: &mut [Turn]) {
-    let mut newer = false;
-    for turn in turns.iter_mut().rev() {
-        let Turn::User(text) = turn else { continue };
-        let Some(at) = text.rfind(NOTE_HEAD) else {
-            continue;
-        };
-        let note = blocks(&text[at + NOTE_HEAD.len()..]);
-        let listed = |block: &String| block.starts_with(SCREEN_LIST_HEAD);
-        if !note.iter().any(listed) {
-            continue;
-        }
-        if newer {
-            let kept: Vec<&str> = note
-                .iter()
-                .filter(|block| !listed(block))
-                .map(String::as_str)
-                .collect();
-            *text = format!("{}{NOTE_HEAD}{}", &text[..at], kept.join("\n"));
-        }
-        newer = true;
-    }
 }
 
 #[cfg(test)]
@@ -533,6 +508,7 @@ mod tests {
 
     use super::*;
     use crate::compact::{fit_from, read_pool};
+    use crate::tools::SCREEN_LIST_HEAD;
     use crate::wire::ToolCall;
     use crate::wire::CONTINUE;
 
@@ -638,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_newest_task_list_of_the_screen_is_sent() {
+    fn a_newer_task_list_of_the_screen_is_added_without_rewriting_the_older_one() {
         let asked = |rows: &str| {
             Turn::User(format!(
                 "q7xk2mvp{NOTE_HEAD}k3vn8rtc\n{SCREEN_LIST_HEAD}（1 件）:\n- {rows}\ny9fz3wqd"
@@ -646,10 +622,7 @@ mod tests {
         };
         let turns = [asked("t6rc1vbn"), said("", &[]), asked("w2hd5qpe")];
         let sent = fit_from(&turns, u64::MAX, 0).unwrap();
-        let Turn::User(old) = &sent[0] else {
-            panic!("{sent:?}")
-        };
-        assert_eq!(old, &format!("q7xk2mvp{NOTE_HEAD}k3vn8rtc\ny9fz3wqd"));
+        assert_eq!(sent[0], turns[0]);
         let Turn::User(new) = &sent[2] else {
             panic!("{sent:?}")
         };

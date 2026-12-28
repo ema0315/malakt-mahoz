@@ -167,7 +167,7 @@ pub fn bill(rows: &[UsageRow], prices: Option<&Prices>, today: &str) -> Option<B
         let estimate = if counted(row) {
             bill.estimated = true;
             let price = meter::price_for(prices?, &row.service, &row.model);
-            price.map(|p| meter::cost(&tokens, p))
+            price.map(|p| meter::cost(&tokens, &meter::sent_price(&row.service, *p)))
         } else {
             Some(0.)
         };

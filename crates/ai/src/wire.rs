@@ -3,6 +3,7 @@ use crate::script::{self, Script};
 use malakt_core::chats;
 use malakt_words::say;
 use serde_json::{json, Map, Value};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::files::{
     self, chat_user, gemini_user, messages_user, responses_user, user_text, FilePart, Kind, Message,
@@ -381,13 +382,16 @@ fn messages_body(request: &Request) -> Value {
     if let Some(last) = tools.last_mut() {
         last["cache_control"] = prefix.clone();
     }
-    if let Some(block) = messages
-        .last_mut()
-        .filter(|m| m["role"] == "user")
-        .and_then(|m| m["content"].as_array_mut())
-        .and_then(|blocks| blocks.last_mut())
-    {
-        block["cache_control"] = prefix.clone();
+    if messages.last().is_some_and(|m| m["role"] == "user") {
+        for block in messages
+            .iter_mut()
+            .rev()
+            .filter(|m| m["role"] == "user")
+            .take(2)
+            .filter_map(|m| m["content"].as_array_mut()?.last_mut())
+        {
+            block["cache_control"] = prefix.clone();
+        }
     }
     let mut body = json!({
         "model": request.model,
@@ -562,6 +566,15 @@ fn chat_parse(response: &Value) -> Result<Reply, String> {
     Ok(reply)
 }
 
+fn cache_key(request: &Request) -> String {
+    let mut hasher = DefaultHasher::new();
+    request.system.hash(&mut hasher);
+    for tool in request.tools {
+        tool.name.hash(&mut hasher);
+    }
+    format!("malakt-{:016x}", hasher.finish())
+}
+
 fn responses_body(request: &Request) -> Value {
     let mut input: Vec<Value> = Vec::new();
     let flags = inline_of(request.turns, request.media);
@@ -630,6 +643,7 @@ fn responses_body(request: &Request) -> Value {
         "input": input,
         "tools": tools,
         "store": false,
+        "prompt_cache_key": cache_key(request),
     });
     if !request.tools.is_empty() {
         body["include"] = json!(["reasoning.encrypted_content"]);
@@ -1362,7 +1376,8 @@ mod tests {
         let mut long = request(&turns, &tools, Effort::Default);
         long.prefix_ttl = Some("1h");
         let second = body(Wire::Messages, &long);
-        assert_eq!(breakpoints(&second), 3);
+        assert_eq!(breakpoints(&second), 4);
+        assert_eq!(second["messages"][0]["content"][0]["cache_control"], hour);
         let results = second["messages"][2]["content"].as_array().unwrap();
         assert!(results[0].get("cache_control").is_none());
         assert_eq!(results[1]["cache_control"], hour);
@@ -1641,6 +1656,42 @@ mod tests {
             .unwrap_err()
             .contains("create_task"));
         assert!(parse(Wire::Chat, &json!({"choices": []})).is_err());
+    }
+
+    #[test]
+    fn the_next_request_starts_with_what_the_last_one_sent_on_every_wire() {
+        fn unmarked(value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    map.remove("cache_control");
+                    map.values_mut().for_each(unmarked);
+                }
+                Value::Array(items) => items.iter_mut().for_each(unmarked),
+                _ => {}
+            }
+        }
+        let tools = tools();
+        let first = conversation(None);
+        let mut next = first.clone();
+        next.push(Turn::User("k3vn8rtc".into()));
+        for (wire, list, system) in [
+            (Wire::Messages, "messages", "system"),
+            (Wire::Chat, "messages", "tools"),
+            (Wire::Responses, "input", "instructions"),
+            (Wire::Gemini, "contents", "systemInstruction"),
+        ] {
+            let mut before = body(wire, &request(&first, &tools, Effort::Default));
+            let mut after = body(wire, &request(&next, &tools, Effort::Default));
+            unmarked(&mut before);
+            unmarked(&mut after);
+            assert_eq!(before[system], after[system], "{wire:?}");
+            assert_eq!(before["tools"], after["tools"], "{wire:?}");
+            assert_eq!(before["prompt_cache_key"], after["prompt_cache_key"]);
+            let before = before[list].as_array().unwrap();
+            let after = after[list].as_array().unwrap();
+            assert!(after.len() > before.len(), "{wire:?}");
+            assert_eq!(&after[..before.len()], &before[..], "{wire:?}");
+        }
     }
 
     #[test]

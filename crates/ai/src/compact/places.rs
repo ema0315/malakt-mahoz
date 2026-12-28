@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::{memo, tokens_of, used, TOPIC_MARK, WORK_MARK};
+use super::{memo, tokens_of, TOPIC_MARK, WORK_MARK};
 use crate::toolbox::{self, DELEGATE};
 use crate::tools::{NOTE_HEAD, RUN_SHELL, TERMINAL};
 use crate::wire::{from_app, Turn};
@@ -218,21 +218,27 @@ fn shows(turn: &Turn, item: &str) -> bool {
 }
 
 pub fn remind(turns: &[Turn], sent: &mut [Turn]) {
-    let mut found = found(&turns[..used::request_start(turns)]);
-    let gone = |item: &String| !sent.iter().any(|turn| shows(turn, item));
-    found.paths.retain(gone);
-    found.commands.retain(gone);
-    let lines = found.lines();
-    if lines.is_empty() {
-        return;
-    }
-    let asked = sent.iter_mut().rev().find_map(|turn| match turn {
-        Turn::User(text) if !from_app(text) => Some(text),
-        _ => None,
-    });
-    if let Some(text) = asked {
-        text.push_str(REMINDER);
-        text.push_str(&lines);
+    let asked = |turn: &Turn| matches!(turn, Turn::User(text) if !from_app(text));
+    let at =
+        |list: &[Turn]| -> Vec<usize> { (0..list.len()).filter(|&i| asked(&list[i])).collect() };
+    let (kept, shown) = (at(turns), at(sent));
+    let skipped = kept.len().saturating_sub(shown.len());
+    for (&from, &to) in kept[skipped..]
+        .iter()
+        .zip(&shown[shown.len().saturating_sub(kept.len())..])
+    {
+        let mut found = found(&turns[..from]);
+        let gone = |item: &String| !sent[..=to].iter().any(|turn| shows(turn, item));
+        found.paths.retain(gone);
+        found.commands.retain(gone);
+        let lines = found.lines();
+        if lines.is_empty() {
+            continue;
+        }
+        if let Turn::User(text) = &mut sent[to] {
+            text.push_str(REMINDER);
+            text.push_str(&lines);
+        }
     }
 }
 
@@ -335,6 +341,25 @@ mod tests {
         let mut whole = turns.to_vec();
         remind(&turns, &mut whole);
         assert_eq!(whole, turns);
+    }
+
+    #[test]
+    fn what_was_reminded_is_sent_the_same_on_the_next_request() {
+        let mut turns = vec![
+            Turn::User("q7xk2mvp".into()),
+            ran("c1", "git -C /mnt/q7xk/zr4n status"),
+            got("c1", false),
+            said("h5tq9bsm"),
+            Turn::User("y3fj6ukd".into()),
+        ];
+        let sent = |turns: &[Turn]| {
+            let mut sent = without_done_tools(turns);
+            remind(turns, &mut sent);
+            sent
+        };
+        let before = sent(&turns);
+        turns.extend([said("k3vn8rtc"), Turn::User("zr4n8wdc".into())]);
+        assert_eq!(sent(&turns)[..before.len()], before);
     }
 
     #[test]
