@@ -2,57 +2,106 @@
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
+tested=${1:-}
 names=$(sh "$here/stack-name.sh" --all)
 refs=
 for name in main $names; do refs="$refs +refs/heads/$name:refs/remotes/origin/$name"; done
 git fetch -q --no-tags origin $refs
 old=$(git rev-parse refs/remotes/origin/main)
-new=$old
+combined=$old
+merged=
+
+within() {
+  git merge-base --is-ancestor "$1" "$2"
+}
+take() {
+  if within "$1" "$combined"; then return; fi
+  if within "$combined" "$1"; then
+    combined=$1
+    return
+  fi
+  git checkout -q --detach "$1"
+  git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+    merge -q --no-edit -m "main を取り込む" "$combined"
+  combined=$(git rev-parse HEAD)
+  merged=1
+}
+
 stacks=
 for name in $names; do
   tip=$(git rev-parse "refs/remotes/origin/$name")
   stacks="$stacks $name:$tip"
-  if git merge-base --is-ancestor "$tip" "$new"; then continue; fi
-  if git merge-base --is-ancestor "$new" "$tip"; then
-    new=$tip
-    continue
-  fi
-  git checkout -q --detach "$tip"
-  git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
-    merge -q --no-edit -m "main を取り込む" "$new"
-  new=$(git rev-parse HEAD)
+  take "$tip"
 done
 
+land=
+if [ -n "$tested" ]; then
+  if [ "$tested" != "$old" ] && within "$old" "$tested" && within "$tested" "$combined"; then
+    land=$tested
+  fi
+else
+  commits=$(git rev-list --topo-order "$old..$combined")
+  for sha in $commits; do
+    within "$old" "$sha" || continue
+    passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs" -f check_name=ビルドと単体テスト \
+      --jq '[.check_runs[] | select(.conclusion == "success")] | length')
+    if [ "$passed" -gt 0 ]; then
+      land=$sha
+      break
+    fi
+  done
+fi
+
+case "$names" in
+stack-????????)
+  if [ -z "$land$merged" ]; then
+    echo "main に入れる、CI が通った変更はありません。"
+    exit 0
+  fi
+  ;;
+esac
+
 next=stack-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-git push -q --atomic origin "$new:refs/heads/main" "$new:refs/heads/$next"
+git push -q origin "$combined:refs/heads/$next"
 echo "次のスタックは $next です。"
 
+for stack in $stacks; do
+  name=${stack%%:*}
+  tip=${stack#*:}
+  tries=0
+  while :; do
+    pulls=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$name&per_page=100" --jq '.[].number')
+    for number in $pulls; do
+      gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f base="$next" --jq .number >/dev/null
+    done
+    if git push -q --force-with-lease="refs/heads/$name:$tip" origin ":refs/heads/$name"; then break; fi
+    tries=$((tries + 1))
+    if [ "$tries" -ge 5 ]; then
+      echo "$name を消せませんでした。もう一度実行してください。" >&2
+      exit 1
+    fi
+    git fetch -q --no-tags origin "+refs/heads/$name:refs/remotes/origin/$name"
+    tip=$(git rev-parse "refs/remotes/origin/$name")
+    take "$tip"
+    git push -q origin "$combined:refs/heads/$next"
+  done
+done
+
 start() {
-  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref=main
+  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref="${2:-main}"
 }
 changed() {
-  ! git diff --quiet "$old" "$new" -- "$@"
+  ! git diff --quiet "$old" "$land" -- "$@"
 }
 
-if [ "$new" = "$old" ]; then
-  echo "スタックした変更はありません。"
+if [ -z "$land" ]; then
+  echo "main に入れる、CI が通った変更はありません。"
 else
-  git log --first-parent --format='main に入れました: %s' "$old..$new"
+  git push -q origin "$land:refs/heads/main"
+  git log --first-parent --format='main に入れました: %s' "$old..$land"
   start ci.yml
   phone="crates/mobile crates/ai crates/core crates/link crates/screens crates/home-icons crates/words crates/caldav crates/plugins crates/reminders crates/app/assets crates/app/plugins api/generated Cargo.toml Cargo.lock rust-toolchain.toml"
   if changed $phone .github/workflows/mobile.yml; then start mobile.yml; fi
   if changed $phone .github/workflows/ios.yml; then start ios.yml; fi
 fi
-
-for stack in $stacks; do
-  name=${stack%%:*}
-  tip=${stack#*:}
-  pulls=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$name&per_page=100" --jq '.[].number')
-  for number in $pulls; do
-    gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f base="$next" --jq .number >/dev/null
-  done
-  if ! git push -q --force-with-lease="refs/heads/$name:$tip" origin ":refs/heads/$name"; then
-    echo "$name を消せませんでした。main に入れている間に変更が入ったときは、もう一度実行すると main に入ります。" >&2
-    exit 1
-  fi
-done
+if [ "$combined" != "${land:-$old}" ]; then start stack-ci.yml "$next"; fi

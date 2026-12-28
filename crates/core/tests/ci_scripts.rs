@@ -797,6 +797,12 @@ case "$*" in
     name=${call#*git/ref/heads/}
     git rev-parse "origin/${name%% *}" ;;
   *"pulls?state=open&base="*) echo "$OPEN_PULLS" ;;
+  *"-X PATCH"*pulls*) git ls-remote origin refs/heads/main >> "$GH_LOG" ;;
+  */check-runs*)
+    call=$*
+    sha=${call#*commits/}
+    sha=${sha%%/*}
+    case "${PASSED-$sha}" in *"$sha"*) echo 1 ;; *) echo 0 ;; esac ;;
   *"--jq .head.ref") echo q7xk2mvp ;;
   *"--jq .title") echo w8pz ;;
 esac"#,
@@ -893,10 +899,18 @@ esac"#,
     }
 
     fn run(&self, name: &str, args: &[&str]) -> Vec<String> {
+        self.run_passing(name, args, None)
+    }
+
+    fn run_passing(&self, name: &str, args: &[&str], passed: Option<&str>) -> Vec<String> {
         let log = self.root.path().join("calls");
         std::fs::write(&log, "").unwrap();
-        let out = self
-            .clean("sh")
+        let mut command = self.clean("sh");
+        command.env_remove("PASSED");
+        if let Some(passed) = passed {
+            command.env("PASSED", passed);
+        }
+        let out = command
             .arg(script(name))
             .args(args)
             .current_dir(self.root.path().join("work"))
@@ -929,7 +943,11 @@ esac"#,
     }
 
     fn started_by_landing(&self) -> Vec<String> {
-        self.run("stack-land.sh", &[])
+        Self::started(&self.run("stack-land.sh", &[]))
+    }
+
+    fn started(calls: &[String]) -> Vec<String> {
+        calls
             .iter()
             .filter(|call| call.contains("/dispatches"))
             .map(|call| {
@@ -1037,10 +1055,12 @@ fn landing_again_takes_in_a_stack_that_was_left_behind() {
 #[test]
 fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
     let workflow = checked_out(script("../.github/workflows/stack-ci.yml"));
-    assert!(workflow.contains("\non:\n  push:\n    branches: ['stack-*']\n\n"));
-    assert!(workflow.contains("  cancel-in-progress: true\n"));
-    assert_eq!(workflow.matches("runs-on: ").count(), 1);
-    assert!(workflow.contains("    runs-on: ubuntu-latest\n"));
+    assert!(
+        workflow.contains("\non:\n  push:\n    branches: ['stack-*']\n  workflow_dispatch:\n\n")
+    );
+    assert!(workflow.contains("  group: stack-ci\n  cancel-in-progress: false\n"));
+    assert_eq!(workflow.matches("runs-on: ").count(), 2);
+    assert_eq!(workflow.matches("    runs-on: ubuntu-latest\n").count(), 2);
     let runs: Vec<_> = workflow
         .lines()
         .filter_map(|line| line.strip_prefix("      - run: "))
@@ -1081,6 +1101,104 @@ fn the_stack_lands_only_when_it_is_started_by_hand() {
     assert!(land.contains("    if: ${{ !inputs.after }}\n"));
     assert!(land.contains("scripts/stack-land.sh"));
     assert!(!retry.contains("scripts/stack-land.sh"));
+}
+
+#[test]
+fn the_stack_lands_when_its_ci_passed() {
+    let workflow = checked_out(script("../.github/workflows/stack-ci.yml"));
+    let (test, land) = workflow.split_once("\n  land:\n").unwrap();
+    assert!(test.contains("    name: ビルドと単体テスト\n"));
+    assert!(land.contains("    needs: test\n"));
+    assert!(!land.contains("    if:"));
+    assert!(land.contains("      group: stack\n      cancel-in-progress: false\n"));
+    assert!(land.contains("        run: sh scripts/stack-land.sh \"$GITHUB_SHA\"\n"));
+}
+
+fn stacked_twice() -> (Stack, String, String) {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    let first = stack.head();
+    stack.put_on_the_stack("crates/app/w8pz", "w8pz");
+    let second = stack.head();
+    (stack, first, second)
+}
+
+fn carried_over(stack: &Stack, calls: &[String], main: &str, next: &str) {
+    let left = stack.stacks();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(stack.tip("main"), main);
+    assert_eq!(stack.tip(&left[0]), next);
+    assert_eq!(Stack::started(calls), ["ci.yml", "stack-ci.yml"]);
+    assert!(calls.contains(&format!(
+        "api -X POST repos/q7xk2mvp/zr8w3n/actions/workflows/stack-ci.yml/dispatches -f ref={}",
+        left[0]
+    )));
+}
+
+#[test]
+fn landing_by_hand_stops_at_the_last_commit_that_passed() {
+    let (stack, first, second) = stacked_twice();
+    let calls = stack.run_passing("stack-land.sh", &[], Some(&first));
+    carried_over(&stack, &calls, &first, &second);
+}
+
+#[test]
+fn a_passed_run_lands_its_commit_and_carries_over_what_was_stacked_after_it() {
+    let (stack, first, second) = stacked_twice();
+    let calls = stack.run_passing("stack-land.sh", &[&first], Some(""));
+    carried_over(&stack, &calls, &first, &second);
+}
+
+#[test]
+fn the_next_stack_takes_the_pull_requests_before_main_moves() {
+    let (stack, first, _) = stacked_twice();
+    let main = stack.tip("main");
+    let calls = stack.run("stack-land.sh", &[&first]);
+    assert!(calls.contains(&format!("{main}\trefs/heads/main")));
+}
+
+#[test]
+fn a_stack_whose_ci_did_not_pass_stays_where_it_is() {
+    let (stack, _, second) = stacked_twice();
+    let main = stack.tip("main");
+    let calls = stack.run_passing("stack-land.sh", &[], Some(""));
+    assert!(Stack::started(&calls).is_empty());
+    assert_eq!(stack.tip("main"), main);
+    assert_eq!(stack.tip(FIRST), second);
+    assert_eq!(stack.stacks(), [FIRST]);
+}
+
+#[test]
+fn a_run_for_a_commit_already_on_main_lands_nothing() {
+    let (stack, first, second) = stacked_twice();
+    stack.run("stack-land.sh", &[&second]);
+    let left = stack.stacks();
+    let calls = stack.run("stack-land.sh", &[&first]);
+    assert!(Stack::started(&calls).is_empty());
+    assert_eq!(stack.tip("main"), second);
+    assert_eq!(stack.stacks(), left);
+}
+
+#[test]
+fn a_stack_without_the_newest_main_is_tested_again_before_it_lands() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    let tested = stack.head();
+    stack.git("work", &["checkout", "-q", "-b", "other", "HEAD~1"]);
+    stack.commit("crates/app/w8pz", "w8pz");
+    stack.publish("main");
+    let main = stack.head();
+    let calls = stack.run("stack-land.sh", &[&tested]);
+    assert_eq!(stack.tip("main"), main);
+    assert_eq!(Stack::started(&calls), ["stack-ci.yml"]);
+    let left = stack.stacks();
+    assert_eq!(
+        stack.git("origin", &["grep", "", &left[0], "--", "crates/app"]),
+        format!(
+            "{0}:crates/app/k3vd:k3vd\n{0}:crates/app/w8pz:w8pz",
+            left[0]
+        )
+    );
 }
 
 #[test]
