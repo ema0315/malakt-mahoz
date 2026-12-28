@@ -93,6 +93,27 @@ private struct Film: View {
     }
 }
 
+struct Frost: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let shape = RoundedRectangle(cornerRadius: Round.menu, style: .continuous)
+        let veil = C.veil.opacity(Ground.busy)
+        Group {
+            if Look.solid {
+                shape.fill(C.veil)
+            } else if #available(iOS 26.0, *) {
+                shape.fill(veil).glassEffect(.regular, in: shape)
+            } else {
+                shape.fill(veil).background(.ultraThinMaterial, in: shape)
+            }
+        }
+        .overlay(shape.strokeBorder(C.border, lineWidth: 1))
+        .allowsHitTesting(false)
+    }
+}
+
 private struct Rim: View {
     let corner: CGFloat
     let line: Color?

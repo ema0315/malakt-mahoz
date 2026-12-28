@@ -20,30 +20,36 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,15 +57,17 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import kotlin.math.floor
@@ -574,11 +582,11 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     Box(modifier.fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxSize().fadingBar(scroll).testTag("history"), scroll, PaddingValues(start = s(3), top = s(3), end = s(3), bottom = s(1)), verticalArrangement = Arrangement.spacedBy(s(2))) {
         if (head > 0) item(key = "root") { opening() }
-        itemsIndexed(rows, key = { index, _ -> index }) { _, row ->
+        itemsIndexed(rows, key = { index, _ -> index }, contentType = { index, row -> if (row.text("kind") == "tools") "fold:$index" else null }) { index, row ->
             when (row.text("kind")) {
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)
                 "note" -> Noted(row.text("text"))
-                "tools" -> Tools(talk, row)
+                "tools" -> Tools(talk, row, HeadSeat(scroll, "fold:$index"))
                 "me" -> if (talk.editing?.same(talk.of(row)) == true) Rewriting(talk, row) else Said(m, row, mine, true, talk)
                 in TURNS -> Turned(m, window, talk, bot, row, theirs)
                 else -> Said(m, row, theirs, false, talk)
@@ -588,17 +596,17 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         if (talk.sentFiles.isNotEmpty()) item { SentFiles(m, talk, null, talk.sentFiles) }
         if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent, "reactions" to talk.reacted.map { mapOf("emoji" to it, "who" to bot.text("name")) }), mine, true) }
         if (talk.rows.isEmpty()) {
-            if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
+            if (talk.steps.isNotEmpty()) item(contentType = "fold") { Steps(talk.steps, HeadSeat(scroll, "fold")) }
             if (talk.writing.isNotEmpty()) item(key = "writing") { Writing(m, talk.writing, theirs) }
         }
-        for (row in talk.rows) item {
+        talk.rows.forEachIndexed { index, row -> item(contentType = "fold:now$index") {
             when (row.text("kind")) {
                 "me" -> Followed(m, talk, row, row.optJSONObject("wait"), mine)
-                "steps" -> Steps(row.rows("steps"))
+                "steps" -> Steps(row.rows("steps"), HeadSeat(scroll, "fold:now$index"))
                 "note" -> Noted(row.text("text"))
                 else -> Writing(m, row.text("text"), theirs)
             }
-        }
+        } }
         for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text, "files" to one.files), json("icon" to "clock", "text" to tr("送信待ち")), mine) }
         talk.asker?.let { asker -> asker.asks?.let { asks -> item { PcAsk(asker, asks) } } }
         item(key = "working") {
@@ -776,8 +784,38 @@ private fun Writing(m: Mobile, text: String, look: Triple<Color, Color, Color?>)
     Said(m, row, look, false)
 }
 
+private class HeadSeat(val scroll: LazyListState, val type: String) {
+    var head = 0
+
+    fun lift(gap: Int): Int {
+        scroll.firstVisibleItemScrollOffset
+        val laid = scroll.layoutInfo
+        val card = laid.visibleItemsInfo.firstOrNull { it.contentType == type } ?: return 0
+        return Stick.lift(card.offset - laid.viewportStartOffset, card.size, head, gap)
+    }
+}
+
+private fun Modifier.stuck(seat: HeadSeat) = zIndex(1f)
+    .offset { IntOffset(0, seat.lift(s(1).roundToPx())) }
+    .onSizeChanged { seat.head = it.height }
+    .drawBehind {
+        drawRect(C.background)
+        if (seat.lift(s(1).roundToPx()) > 0) drawRect(C.border, Offset(0f, size.height - 1.dp.toPx()), androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
+    }
+
 @Composable
-private fun Tools(talk: Talk, row: JSONObject) {
+private fun folding(seat: HeadSeat, open: () -> Boolean, toggle: () -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val gap = with(LocalDensity.current) { s(1).roundToPx() }
+    return {
+        val up = if (open()) seat.lift(gap) else 0
+        if (up > 0) scope.launch { seat.scroll.scrollBy(-up.toFloat()) }
+        toggle()
+    }
+}
+
+@Composable
+private fun Tools(talk: Talk, row: JSONObject, seat: HeadSeat) {
     val at = row.optInt("at")
     val open = at in talk.opened
     val last = at == talk.history.lastOrNull { it.text("kind") == "tools" }?.optInt("at")
@@ -785,7 +823,7 @@ private fun Tools(talk: Talk, row: JSONObject) {
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md)) {
             Folded(
-                Modifier.fillMaxWidth().folds(open).press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) },
+                Modifier.fillMaxWidth().stuck(seat).folds(open).press("tools:$at", active = C.accent, run = folding(seat, { at in talk.opened }) { if (at in talk.opened) talk.opened.remove(at) else talk.opened.add(at) }),
                 open, false, row.optBoolean("failed"), row.text("text"), rows.lastOrNull()?.text("text").orEmpty(), row.text("time"),
             )
             Unfold(open) {
@@ -816,11 +854,11 @@ private fun Folded(modifier: Modifier, open: Boolean, running: Boolean, failed: 
     }
 
 @Composable
-private fun Steps(steps: List<JSONObject>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+private fun Steps(steps: List<JSONObject>, seat: HeadSeat) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
     var open by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md).testTag("pc-steps")) {
         Folded(
-            Modifier.fillMaxWidth().folds(open).press("steps", active = C.accent) { open = !open },
+            Modifier.fillMaxWidth().stuck(seat).folds(open).press("steps", active = C.accent, run = folding(seat, { open }) { open = !open }),
             open, steps.any { it.text("s") == "running" }, steps.any { it.text("s") == "failed" || it.text("s") == "denied" },
             tr("ツール {n} 件", "n" to steps.size), steps.lastOrNull()?.text("t").orEmpty(), "",
         )
