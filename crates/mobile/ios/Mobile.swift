@@ -45,7 +45,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
     @Published private(set) var awake: Bool
     private var verifying = false
-    private(set) var greeting = Int.random(in: 0..<4)
+    private(set) var greeting = Int.random(in: 0..<10_000)
     private var asks = false
     private var wearing = false
     private var adding = false
@@ -702,6 +702,18 @@ private let earlierKeys: [String: String] = [
         Pictures.forget()
         let held = path
         run { _ = try await Rust.later(held, ["forget": held]) }
+    }
+
+    func greeter() async -> Record? {
+        let held = path
+        do {
+            let said = try await Rust.later(held, ["greeter": held])
+            Art.keep(said.obj("art"))
+            return said
+        } catch {
+            fail(error)
+            return nil
+        }
     }
 
     func keep() {

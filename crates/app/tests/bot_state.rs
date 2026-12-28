@@ -11328,7 +11328,7 @@ fn shows_the_terminal_pane_of_another_window(cx: &mut TestAppContext, spot: Spot
             "{spot:?}: {what}"
         );
         assert!(!found_here(cx, &here, "term-screen"), "{spot:?}: {what}");
-        assert!(!found_here(cx, &here, "ai-shell-clear"), "{spot:?}: {what}");
+        assert!(!found_here(cx, &here, "ai-shell-more"), "{spot:?}: {what}");
         if what == "メニュー" {
             return;
         }
@@ -12855,7 +12855,7 @@ every_place!(
     the_service_button_shows_how_the_service_is_paid_for_here
 );
 
-fn the_service_button_names_the_kind_only_where_it_fits_here(cx: &mut TestAppContext, spot: Spot) {
+fn the_service_button_names_the_kind_only_in_its_list_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let on = here.cx(cx);
@@ -12868,13 +12868,18 @@ fn the_service_button_names_the_kind_only_where_it_fits_here(cx: &mut TestAppCon
         let room = bounds_here(cx, &here, "ai-pills").size.width;
         seen.push((room, found_here(cx, &here, "access-name")));
     }
-    assert!(seen[0].1 || seen[0].0 < px(700.), "{spot:?}: {seen:?}");
-    assert!(!seen[1].1, "{spot:?}: {seen:?}");
+    assert!(seen.iter().all(|(_, named)| !named), "{spot:?}: {seen:?}");
+    gpui_kit::VisualTestContext::from_window(here.window, &on)
+        .simulate_resize(gpui_kit::size(px(2400.), px(800.)));
+    cx.run_until_parked();
+    on.run_until_parked();
+    click_here(cx, &here, "ai-pick-model");
+    assert!(found_here(cx, &here, "access-name"), "{spot:?}");
 }
 
 every_place!(
-    the_service_button_names_the_kind_only_where_it_fits,
-    the_service_button_names_the_kind_only_where_it_fits_here
+    the_service_button_names_the_kind_only_in_its_list,
+    the_service_button_names_the_kind_only_in_its_list_here
 );
 
 fn keeps_the_narrow_buttons_inside_the_round_corners_here(

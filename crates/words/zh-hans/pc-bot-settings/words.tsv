@@ -171,9 +171,10 @@ shell は {list} のどれかです: {shell}	shell 必须是 {list} 之一：{sh
 auto_lock_minutes は分数です: {value}	auto_lock_minutes 是分钟数：{value}
 auto_lock_minutes は 0 / {list} のどれかです: {minutes}	auto_lock_minutes 必须是 0 或 {list} 之一：{minutes}
 locked_notices は title / hidden のどれかです: {code}	locked_notices 必须是 title 或 hidden 之一：{code}
-auto_lock_minutes か locked_notices を渡してください	请传入 auto_lock_minutes 或 locked_notices
+auto_lock_minutes か locked_notices か lock_screen_bot を渡してください	请传入 auto_lock_minutes、locked_notices 或 lock_screen_bot
 自動でロックするまでの時間を保存できませんでした	无法保存自动锁定时间
 ロック中の通知の設定を保存できませんでした	无法保存锁定时的通知设置
+ロック画面の bot の設定を保存できませんでした	无法保存锁屏 bot 的设置
 pane_keys は herdr / tmux のどれかです: {code}	pane_keys 必须是 herdr 或 tmux 之一：{code}
 リマインダーの設定を保存できませんでした: {e}	无法保存提醒事项设置：{e}
 キー操作を保存できませんでした	无法保存键盘操作

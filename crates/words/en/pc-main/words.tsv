@@ -126,6 +126,7 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 ログイン	Sign in
 ログインしたときに起動	Open at login
 ロック中の通知	Notifications while locked
+ロック画面の bot	Bot on the lock screen
 一覧の行の間隔	Spacing between list rows
 並べ方	Arrangement
 乗せたとき・押したときの見え方	Look on hover and press
@@ -222,3 +223,4 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 定時タスク@page	Scheduled tasks
 「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?
 絞り込み {n}	Filter {n}
+ロック bot メイン 表示	lock bot main show

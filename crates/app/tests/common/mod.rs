@@ -543,6 +543,16 @@ pub fn click_menu_item(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui
     panic!("{label} did not scroll into the menu");
 }
 
+pub fn add_tab(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    click(cx, window, "term-new");
+    pick_menu_item(cx, window, label);
+}
+
+pub fn shell_menu(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    click(cx, window, "ai-shell-more");
+    pick_menu_item(cx, window, label);
+}
+
 pub fn effort_chip(effort: malakt_ai::Effort) -> gpui_kit::SharedString {
     format!("ai-effort-{}", effort.as_str()).into()
 }

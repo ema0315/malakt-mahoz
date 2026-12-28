@@ -272,6 +272,7 @@ impl Speak {
         let mut said = words_of(shown);
         said["languages"] = json!(languages());
         said["grown"] = json!(malakt_words::grown());
+        said["greetings"] = json!(malakt_core::lock::GREETINGS.as_slice());
         said
     }
 }
@@ -312,6 +313,15 @@ fn forget(path: &str) -> Result<Value> {
     Ok(json!({}))
 }
 
+#[derive(Deserialize)]
+struct Greeter {
+    greeter: String,
+}
+
+fn greeter(path: &str) -> Result<Value> {
+    screen::look::greeter(&Client::open(path)?.store)
+}
+
 pub fn request(path: &str, input: &str) -> String {
     answer(path, input, false)
 }
@@ -323,6 +333,11 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     }
     if let Ok(ask) = serde_json::from_str::<Forget>(input) {
         return forget(&ask.forget)
+            .unwrap_or_else(|e| json!({"error":told(&e)}))
+            .to_string();
+    }
+    if let Ok(ask) = serde_json::from_str::<Greeter>(input) {
+        return greeter(&ask.greeter)
             .unwrap_or_else(|e| json!({"error":told(&e)}))
             .to_string();
     }
@@ -472,6 +487,19 @@ mod tests {
         let japanese = words_of(Shown::BuiltIn(Lang::Ja));
         assert_eq!(japanese["lang"], "ja");
         assert_eq!(japanese["words"], json!({}));
+    }
+
+    #[test]
+    fn a_phone_gets_the_greetings_of_the_computer() {
+        let asked = Speak {
+            speak: "ja".into(),
+            chosen: None,
+            profile: None,
+        };
+        assert_eq!(
+            asked.run()["greetings"],
+            json!(malakt_core::lock::GREETINGS.as_slice())
+        );
     }
 
     #[test]

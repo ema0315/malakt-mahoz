@@ -1320,6 +1320,7 @@ pub struct Session {
     github_known: u64,
     pub listed: Vec<SharedString>,
     pub listed_fresh: bool,
+    models_wanted: bool,
     catalog_fresh: bool,
     models_fetching: Option<Provider>,
     pub agents_news: agents::News,
@@ -2276,6 +2277,7 @@ impl Session {
             github_known: 0,
             listed: Vec::new(),
             listed_fresh: false,
+            models_wanted: false,
             catalog_fresh: false,
             models_fetching: None,
             agents_news: agents::News::default(),
@@ -7953,14 +7955,14 @@ impl Session {
         }
     }
 
-    fn forget_side(&mut self, cx: &mut Context<Self>) {
+    fn set_side_aside(&mut self, cx: &mut Context<Self>) {
         let chat = self.conversation.clone();
         if self.held_side(&chat, cx).is_none() {
             return;
         }
         let mut sides = None;
         let saved = self.keep(cx, |store| {
-            sides = Some(side::forget(store, &chat)?);
+            sides = Some(side::set_aside(store, &chat)?);
             Ok(())
         });
         if let Some(sides) = sides.filter(|_| saved) {
@@ -8638,7 +8640,7 @@ impl Session {
             return;
         }
         self.agent_profile = id.map(str::to_owned);
-        self.forget_side(cx);
+        self.set_side_aside(cx);
         if let Some(target) = self.agent_target() {
             agents::ask_again(&target, cx);
         }
@@ -8957,6 +8959,9 @@ impl Session {
                     this.read_github(cx);
                 }
                 this.load_catalog(cx);
+                if this.models_wanted {
+                    this.want_models(cx);
+                }
                 cx.notify();
             });
         })
@@ -9149,6 +9154,7 @@ impl Session {
         if self.provider.is_agent() {
             return self.look_up_agent(false, cx);
         }
+        self.models_wanted = matches!(self.key, KeyState::Unknown);
         if !self.listed_fresh && matches!(self.key, KeyState::Present { .. }) {
             self.fetch_models(cx);
         }

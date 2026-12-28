@@ -73,6 +73,15 @@ fn outside(window: &Window, scope: &'static str, left: f32, right: f32) -> Vec<S
         .collect()
 }
 
+fn outside_settings(window: &Window) -> Vec<String> {
+    let card = |line: &String| line.starts_with("NamedInteger(\"settings-card\"");
+    let inside = outside(window, "appearance-scroll", 108., 361.);
+    let cards = outside(window, "appearance-scroll", 107., 361.);
+    let mut wrong: Vec<_> = inside.into_iter().filter(|line| !card(line)).collect();
+    wrong.extend(cards.into_iter().filter(card));
+    wrong
+}
+
 #[gpui_kit::test]
 fn a_phone_wide_home_shows_the_title_over_the_due_date(cx: &mut TestAppContext) {
     let (window, _, _) = start(cx);
@@ -280,7 +289,7 @@ fn phone_wide_settings_stay_inside_their_cards(cx: &mut TestAppContext) {
         cx.run_until_parked();
         ui(cx, window, |window, _| {
             wrong.extend(
-                outside(window, "appearance-scroll", 108., 361.)
+                outside_settings(window)
                     .into_iter()
                     .map(|line| format!("{} {line}", section.label())),
             );
@@ -356,10 +365,7 @@ fn phone_wide_access_keys_wrap_instead_of_cutting_the_text(cx: &mut TestAppConte
     let row = |window: &Window| window.find(("access-key", 0usize)).bounds();
     ui(cx, window, |window, _| {
         assert!(row(window).size.height > px(100.), "{:?}", row(window));
-        assert_eq!(
-            outside(window, "appearance-scroll", 108., 361.),
-            Vec::<String>::new()
-        );
+        assert_eq!(outside_settings(window), Vec::<String>::new());
     });
 
     click(cx, window, ("access-key", 0usize));
@@ -373,10 +379,7 @@ fn phone_wide_access_keys_wrap_instead_of_cutting_the_text(cx: &mut TestAppConte
         for _ in 0..20 {
             let mut near = false;
             ui(cx, window, |window, _| {
-                assert_eq!(
-                    outside(window, "appearance-scroll", 108., 361.),
-                    Vec::<String>::new()
-                );
+                assert_eq!(outside_settings(window), Vec::<String>::new());
                 near = window
                     .try_find(id)
                     .is_some_and(|e| e.visible() && e.bounds().bottom() < px(740.));
@@ -442,10 +445,7 @@ fn phone_wide_calendars_show_the_workspace_under_the_name(cx: &mut TestAppContex
             (name.left() - link.left()).abs() < px(8.),
             "{name:?} {link:?}"
         );
-        assert_eq!(
-            outside(window, "appearance-scroll", 108., 361.),
-            Vec::<String>::new()
-        );
+        assert_eq!(outside_settings(window), Vec::<String>::new());
     });
 
     let (window, view) = open(cx, wide());

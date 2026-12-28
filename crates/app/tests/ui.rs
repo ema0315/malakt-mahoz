@@ -2002,6 +2002,30 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn workspace_settings_take_two_columns_only_in_a_wide_window(cx: &mut TestAppContext) {
+    start(cx);
+    for (size, two) in [(win(1280., 1200.), true), (win(420., 1200.), false)] {
+        let (window, view) = open(cx, size);
+        let ws = write_in(cx, &view, |s| {
+            Ok(s.create_workspace(None, "名前はまだ無い")?.id)
+        })
+        .unwrap();
+        cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
+        cx.run_until_parked();
+        click(cx, window, "ws-settings");
+        ui(cx, window, |window, _| {
+            let task = window.find("def-due-none").bounds();
+            let workspace = window.find("ws-routines").bounds();
+            if two {
+                assert!(task.right() <= workspace.left());
+            } else {
+                assert!(task.bottom() <= workspace.top());
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
@@ -5250,6 +5274,11 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
                 cx.notify();
             })
         });
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
+            })
+        });
         click(cx, window, ("preset", editor));
     };
     pick(cx, &["LINE Seed JP", "Menlo", "Consolas"]);
@@ -5281,6 +5310,11 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
+        })
     });
     let presets = Preset::recommended();
     let pick = |cx: &mut TestAppContext, name: &str| {
@@ -7085,6 +7119,30 @@ fn the_update_card_keeps_its_content_inside_the_round_corners(cx: &mut TestAppCo
         });
         round_corners_show_what_is_around(cx, window, &format!("update-card {choice:?}"));
     }
+}
+
+#[gpui_kit::test]
+fn narrow_settings_still_reach_the_version_and_the_update_card(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, win(800., 800.));
+    let root = tempfile::tempdir().unwrap();
+    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    click(cx, window, "open-settings");
+    assert!(!has(cx, window, "settings-update-card"));
+    click(cx, window, "settings-version");
+    assert!(has(cx, window, "settings-update-card"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("narrow-update {choice:?}"));
+    }
+    let mut restart = cx.expect_restart();
+    click(cx, window, "settings-update-now");
+    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+    assert!(restart.try_recv().unwrap().is_some());
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
 
 #[gpui_kit::test]
@@ -21856,9 +21914,33 @@ fn the_languages_stand_in_one_column_and_an_added_one_brings_a_search_box(cx: &m
         assert!(window.try_find("language-search").is_none());
     });
 
-    malakt_words::offer(vec![
-        malakt_words::Tongue::read("qx", "Q7xk2mvp", "").unwrap()
-    ]);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("language-qx");
+    std::fs::create_dir(&dir).unwrap();
+    for (file, text) in malakt_plugins::languages::started("qx", "Q7xk2mvp").unwrap() {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(malakt_mahoz::plugins::SETTING_DEFAULT, Some("off"))
+                .unwrap();
+            db.store
+                .set_setting(malakt_mahoz::plugins::SETTING_DIRS, Some(&folders))
+                .unwrap();
+        })
+    });
+    cx.update(malakt_mahoz::plugins::refresh);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            let args = serde_json::json!({"plugin_id": "language-qx", "enabled": true});
+            v.run_ai_tool("set_plugin_enabled", &args, window, cx)
+                .unwrap();
+        })
+    });
+    click(cx, window, "plugin-approve");
+    cx.run_until_parked();
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     show(cx);
     ui(cx, window, |window, cx| {
@@ -22248,6 +22330,7 @@ fn a_task_found_by_search_moves_to_another_workspace_and_stays_found_there(
         Some(src.as_str())
     );
 
+    click(cx, window, "close-panel");
     click(cx, window, "task-search-clear");
     cx.update(|cx| assert_eq!(view.read(cx).query.q, ""));
     go(cx, &dst);
@@ -23150,6 +23233,7 @@ fn a_renamed_assignee_shows_under_the_new_name_in_the_filter_and_the_list(cx: &m
     click(cx, window, "nav-all");
     click(cx, window, "tab-others");
     assert_eq!(listed(cx), vec!["じめじめした所".to_owned()]);
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-assignee");
     pick(cx, window, "k3pz9vdw");
     assert_eq!(listed(cx), vec!["じめじめした所".to_owned()]);
@@ -24859,4 +24943,27 @@ fn the_filters_open_under_one_button_and_close_by_escape(cx: &mut TestAppContext
     click(cx, window, "filters-toggle");
     click(cx, window, "filters-toggle");
     cx.update(|cx| assert!(!view.read(cx).list_filters_open));
+}
+
+#[gpui_kit::test]
+fn the_lock_screen_shows_the_main_bot_unless_it_is_turned_off(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let bot = db.store.create_ai_bot("q7xk2mvp", "").unwrap();
+            db.store.set_main_ai_bot(&bot.id).unwrap();
+            cx.notify();
+        })
+    });
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.find("lock-face").visible())
+    });
+
+    cx.update(|cx| view.update(cx, |v, cx| assert!(v.set_lock_screen_bot(false, cx))));
+    cx.run_until_parked();
+    ui(cx, window, |window, _| assert!(unseen(window, "lock-face")));
 }

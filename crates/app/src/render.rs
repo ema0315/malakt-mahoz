@@ -440,6 +440,7 @@ fn glass(color: Hsla, cx: &App) -> Hsla {
 }
 
 const APPEARANCE_WIDTH: Pixels = px(1280.);
+const WS_SETTINGS_WIDTH: Pixels = px(680.);
 const APPEARANCE_HEIGHT: Pixels = px(700.);
 const PREVIEW_WIDTH: Pixels = px(300.);
 const PREVIEW_FRAME_HEIGHT: Pixels = px(236.);
@@ -525,6 +526,7 @@ pub(crate) enum SettingKey {
     LockOn,
     AutoLock,
     LockedNotices,
+    LockBot,
     Reminders,
     Autostart,
     Version,
@@ -645,6 +647,7 @@ impl SettingKey {
                 | SettingKey::AutoLock
                 | SettingKey::LockNow
                 | SettingKey::LockedNotices
+                | SettingKey::LockBot
                 | SettingKey::DoneWhen
                 | SettingKey::DoneRoles
                 | SettingKey::DonePeople
@@ -862,6 +865,78 @@ pub(crate) fn row() -> Div {
 
 pub(crate) fn col() -> Div {
     div().flex().flex_col()
+}
+
+fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
+    let theme = cx.theme().clone();
+    col()
+        .gap_2()
+        .items_start()
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+        )
+        .children(crate::update::ready_version(cx).map(|version| {
+            col()
+                .id("settings-update-card")
+                .w_full()
+                .gap_2()
+                .p_3()
+                .rounded(px(12.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(say!("新しいバージョン")),
+                )
+                .child(
+                    div()
+                        .id("settings-update-version")
+                        .aria_label(version.clone())
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child(version)
+                        .test_support(),
+                )
+                .child(feel::gloss(
+                    button("settings-update-now")
+                        .icon(app_icon("refresh-cw"))
+                        .label(say!("更新して再起動"))
+                        .primary()
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| this.update_now(cx));
+                        })
+                        .w_full(),
+                ))
+                .test_support()
+        }))
+}
+
+fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
+    let view = cx.entity();
+    let ready = crate::update::ready_version(cx).is_some();
+    let trigger = Button::new("settings-version")
+        .icon(app_icon(if ready { "refresh-cw" } else { "info" }))
+        .tooltip(say!("バージョン"))
+        .small();
+    let trigger = if ready {
+        trigger.primary()
+    } else {
+        trigger.ghost()
+    };
+    gpui_kit::component::popover::Popover::new("settings-version-menu")
+        .anchor(Anchor::BottomLeft)
+        .w(px(220.))
+        .trigger(trigger)
+        .content(move |_, _, cx| settings_version(view.clone(), cx))
+        .into_any_element()
 }
 
 fn settings_sides<T: Styled>(list: T, compact: bool) -> T {
@@ -1782,15 +1857,19 @@ impl MainView {
         move |menu: PopupMenu| {
             let item =
                 |label: &'static str,
+                 icon: &'static str,
                  run: fn(&mut MainView, Id, &mut Window, &mut Context<MainView>)| {
                     let view = view.clone();
                     let id = id.clone();
-                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| run(this, id.clone(), window, cx));
-                    })
+                    PopupMenuItem::new(label)
+                        .icon(app_icon(icon))
+                        .on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| run(this, id.clone(), window, cx));
+                        })
                 };
             menu.item(item(
                 say!("アイコンを変更"),
+                "image",
                 |this, id, window, cx| {
                     this.inputs.icon_search.update(cx, |state, cx| {
                         state.set_value("", window, cx);
@@ -1801,32 +1880,41 @@ impl MainView {
                     cx.notify();
                 },
             ))
-            .item(item(say!("名前を変更"), |this, id, window, cx| {
-                this.rename_workspace(id, window, cx)
-            }))
+            .item(item(
+                say!("名前を変更"),
+                "pen",
+                |this, id, window, cx| this.rename_workspace(id, window, cx),
+            ))
             .item(item(
                 say!("サブワークスペースを追加"),
+                "plus",
                 |this, id, window, cx| this.add_workspace(Some(id), window, cx),
             ))
-            .item(item(say!("設定"), |this, id, window, cx| {
+            .item(item(say!("設定"), "settings", |this, id, window, cx| {
                 this.open_workspace_settings(&id, window, cx)
             }))
-            .item(item(say!("スキル"; "page"), |this, id, window, cx| {
-                this.open_workspace_skills(&id, window, cx)
-            }))
+            .item(item(
+                say!("スキル"; "page"),
+                "scroll-text",
+                |this, id, window, cx| this.open_workspace_skills(&id, window, cx),
+            ))
             .item(item(
                 say!("ルーティン"; "page"),
+                "calendar-clock",
                 |this, id, window, cx| this.open_workspace_routines(&id, window, cx),
             ))
             .item(item(
                 say!("定時タスク"; "page"),
+                "alarm-clock",
                 |this, id, window, cx| this.open_workspace_schedules(&id, window, cx),
             ))
             .separator()
-            .item(item(say!("AI bot に添える"), |this, id, window, cx| {
-                this.attach_workspace_to_chat(&id, window, cx)
-            }))
-            .item(item(say!("コピー"), |this, id, _, cx| {
+            .item(item(
+                say!("AI bot に添える"),
+                "paperclip",
+                |this, id, window, cx| this.attach_workspace_to_chat(&id, window, cx),
+            ))
+            .item(item(say!("コピー"), "copy", |this, id, _, cx| {
                 this.copy_workspace_link(&id, cx)
             }))
             .map(|menu| {
@@ -1838,7 +1926,7 @@ impl MainView {
                 )
             })
             .separator()
-            .item(item(say!("削除"), |this, id, _, cx| {
+            .item(item(say!("削除"), "trash", |this, id, _, cx| {
                 this.modal = Modal::DeleteWorkspace(id);
                 cx.notify();
             }))
@@ -8554,6 +8642,13 @@ impl MainView {
                         .child(rail)
                         .overflow_y_scrollbar(),
                 )
+                .child(
+                    col()
+                        .items_center()
+                        .pt_2()
+                        .pr_2()
+                        .child(compact_version(cx)),
+                )
                 .into_any_element();
         }
         let mut list = col()
@@ -8624,56 +8719,7 @@ impl MainView {
                     .child(list)
                     .overflow_y_scrollbar(),
             )
-            .child(
-                col()
-                    .px_3()
-                    .pt_2()
-                    .gap_2()
-                    .items_start()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                    )
-                    .children(crate::update::ready_version(cx).map(|version| {
-                        col()
-                            .id("settings-update-card")
-                            .w_full()
-                            .gap_2()
-                            .p_3()
-                            .rounded(px(12.))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.secondary)
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(say!("新しいバージョン")),
-                            )
-                            .child(
-                                div()
-                                    .id("settings-update-version")
-                                    .aria_label(version.clone())
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(version)
-                                    .test_support(),
-                            )
-                            .child(feel::gloss(
-                                button("settings-update-now")
-                                    .icon(app_icon("refresh-cw"))
-                                    .label(say!("更新して再起動"))
-                                    .primary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
-                                    .w_full(),
-                            ))
-                            .test_support()
-                    })),
-            )
+            .child(settings_version(cx.entity(), cx).px_3().pt_2())
             .into_any_element()
     }
 
@@ -9863,6 +9909,13 @@ impl MainView {
                 None,
                 list(&[mark!("ロック"), mark!("通知")]),
             ));
+            all.push(Setting::new(
+                Section::Lock,
+                SettingKey::LockBot,
+                say!("ロック画面の bot"),
+                None,
+                list(&[mark!("ロック"), mark!("表示")]),
+            ));
         }
         if crate::autostart::available(cx) {
             all.push(Setting::new(
@@ -10907,6 +10960,18 @@ impl MainView {
                             menu
                         })
                         .into_any_element()
+                }
+                SettingKey::LockBot => {
+                    let on = self.lock_screen_bot(cx);
+                    on_off(
+                        on,
+                        Switch::new("lock-bot-switch")
+                            .checked(on)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.set_lock_screen_bot(*on, cx);
+                            })),
+                        cx,
+                    )
                 }
                 SettingKey::LockedNotices => {
                     let view = cx.entity().downgrade();
@@ -13189,8 +13254,11 @@ impl MainView {
                         .test_support(),
                     );
                 }
-                let form = col()
+                let new_tasks = col()
+                    .flex_1()
+                    .min_w_0()
                     .gap_3()
+                    .child(muted(say!("新しいタスク").to_owned()))
                     .child(
                         col()
                             .gap_1()
@@ -13202,7 +13270,6 @@ impl MainView {
                                 cx,
                             )),
                     )
-                    .child(div().h(px(1.)).bg(theme.border))
                     .child(col().gap_1().child(label(say!("担当者"))).child(assignees))
                     .child(
                         col()
@@ -13224,7 +13291,12 @@ impl MainView {
                             .gap_1()
                             .child(label(say!("説明の雛形")))
                             .child(Textarea::new(&self.inputs.def_description).h(px(96.))),
-                    )
+                    );
+                let workspace = col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(muted(say!("ワークスペース").to_owned()))
                     .child(
                         col()
                             .gap_1()
@@ -13232,25 +13304,16 @@ impl MainView {
                             .child(self.skills_opener(id, cx)),
                     )
                     .child(
-                        row()
-                            .gap_2()
-                            .items_start()
-                            .child(
-                                col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_1()
-                                    .child(label(say!("ルーティン")))
-                                    .child(self.routines_opener(id, cx)),
-                            )
-                            .child(
-                                col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_1()
-                                    .child(label(say!("定時タスク")))
-                                    .child(self.schedules_opener(id, cx)),
-                            ),
+                        col()
+                            .gap_1()
+                            .child(label(say!("ルーティン")))
+                            .child(self.routines_opener(id, cx)),
+                    )
+                    .child(
+                        col()
+                            .gap_1()
+                            .child(label(say!("定時タスク")))
+                            .child(self.schedules_opener(id, cx)),
                     )
                     .child(self.workspace_basis_setting(id, cx))
                     .child(
@@ -13271,6 +13334,18 @@ impl MainView {
                                 .child(links),
                         )
                     });
+                let wide = self.viewport_width * 0.94 >= WS_SETTINGS_WIDTH;
+                let width = if wide { WS_SETTINGS_WIDTH } else { px(460.) };
+                let form = if wide {
+                    row()
+                        .items_start()
+                        .gap_6()
+                        .child(new_tasks)
+                        .child(div().w(px(1.)).flex_none().self_stretch().bg(theme.border))
+                        .child(workspace)
+                } else {
+                    col().gap_4().child(new_tasks).child(workspace)
+                };
                 let body = col()
                     .gap_3()
                     .min_h_0()
@@ -13322,7 +13397,7 @@ impl MainView {
                         self.ai_settings
                             .update(cx, |s, cx| s.schedules_editor(false, cx)),
                     ),
-                    _ => return Some(self.dialog(title, body, cx)),
+                    _ => return Some(self.dialog_as("dialog", width, title, body, cx)),
                 };
                 let over =
                     self.dialog_as("dialog", px(560.), over_title, col().child(over_body), cx);
@@ -13330,7 +13405,7 @@ impl MainView {
                 div()
                     .absolute()
                     .inset_0()
-                    .child(self.dialog_as("dialog-under", px(460.), title, body, cx))
+                    .child(self.dialog_as("dialog-under", width, title, body, cx))
                     .child(over)
             }
         })
@@ -13367,6 +13442,23 @@ impl MainView {
             .into_any_element()
     }
 
+    fn lock_face(&self, cx: &App) -> AnyElement {
+        match self.db.read(cx).store.main_ai_bot() {
+            Ok(bot) => div()
+                .id("lock-face")
+                .child(crate::bot_look::face(
+                    "lock-face-look",
+                    &bot,
+                    LOCK_FACE,
+                    true,
+                    cx,
+                ))
+                .test_support()
+                .into_any_element(),
+            Err(_) => lock_bot(cx.theme().primary, cx.reduce_motion()),
+        }
+    }
+
     fn render_lock_screen(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         col()
@@ -13376,21 +13468,21 @@ impl MainView {
             .gap_3()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(lock_bot(theme.primary, cx.reduce_motion()))
-            .child(
-                div()
-                    .mt_1()
-                    .w(px(77.))
-                    .h(px(11.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(theme.foreground.opacity(0.1)),
-            )
+            .when(self.lock_screen_bot(cx), |d| {
+                d.child(self.lock_face(cx)).child(
+                    svg()
+                        .path(crate::state::icon_path("lock-shadow"))
+                        .w(px(48.))
+                        .h(px(5.))
+                        .flex_none()
+                        .text_color(theme.foreground.opacity(0.1)),
+                )
+            })
             .child(
                 div()
                     .px_4()
                     .text_center()
-                    .text_size(rems(2.75))
+                    .text_size(rems(1.25))
                     .font_weight(FontWeight::BOLD)
                     .child(crate::db::greeting(cx)),
             )
@@ -13399,7 +13491,6 @@ impl MainView {
                 button("unlock")
                     .icon(app_icon("fingerprint-pattern"))
                     .label(say!("ロックを解除して続ける"))
-                    .large()
                     .primary()
                     .loading(self.verifying(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.request_unlock(window, cx))),
@@ -13410,8 +13501,10 @@ impl MainView {
     }
 }
 
+const LOCK_FACE: Pixels = px(84.);
+
 fn lock_bot(color: Hsla, still: bool) -> AnyElement {
-    let size = px(128.);
+    let size = LOCK_FACE;
     let bot = svg()
         .path(crate::state::icon_path("lock-bot"))
         .size(size)

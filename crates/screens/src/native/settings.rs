@@ -168,6 +168,7 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
             all.iter().map(|(k, v)| option(k, v)).collect(),
         );
     }
+    f.flag("LockBot", lock::shows_bot(s)?);
     f.choice(
         "LockedNotices",
         lock::locked_notices(s)?.code(),
@@ -274,6 +275,9 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
                 )
             },
         )?;
+    }
+    if changed("LockBot") {
+        lock::set_shows_bot(s, on("LockBot")?)?;
     }
     if changed("LockedNotices") {
         lock::set_locked_notices(

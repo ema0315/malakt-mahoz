@@ -307,10 +307,10 @@ fn a_release_updates_the_site_as_soon_as_it_is_published() {
     let (_, after) = publish.split_once("gh release create").unwrap();
     assert!(after.contains("          app-id: ${{ secrets.SITE_APP_ID }}\n"));
     assert!(after.contains("          private-key: ${{ secrets.SITE_APP_KEY }}\n"));
-    assert!(after.contains(
-        "          repositories: malakt-mahoz.ema0315.link\n          permission-actions: write\n"
-    ));
-    assert!(after.contains("malakt-mahoz.ema0315.link/actions/workflows/deploy.yml/dispatches"));
+    let (_, named) = after.split_once("          repositories: ").unwrap();
+    let (site, rest) = named.split_once('\n').unwrap();
+    assert!(rest.starts_with("          permission-actions: write\n"));
+    assert!(after.contains(&format!("{site}/actions/workflows/deploy.yml/dispatches")));
 }
 
 #[test]

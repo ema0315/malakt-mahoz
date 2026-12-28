@@ -1837,7 +1837,7 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "泣いていた");
 
-    click(cx, window, "ai-shell-detach");
+    shell_menu(cx, window, "別ウィンドウで開く");
     let shell_window = match read(cx, |s| s.shell_place) {
         ShellPlace::Window(at) => handle(cx, at),
         other => panic!("した感じがあったばかりであ: {other:?}"),
@@ -1848,8 +1848,8 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     });
     ui(cx, shell_window, |window, cx| {
         assert!(window.find("ai-shell").visible());
-        window.click("ai-shell-attach", cx);
     });
+    shell_menu(cx, shell_window, "チャットの横に戻す");
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 
@@ -2760,7 +2760,7 @@ fn long_lines_wrap_and_the_clear_button_empties_the_screen(cx: &mut TestAppConte
     type_line(cx, window, &format!("echo {long}"));
     assert_eq!(read(cx, |s| s.shell.len()), 2);
     assert!(visible(cx, window, ("ai-shell-line", 4usize)));
-    click(cx, window, "ai-shell-clear");
+    shell_menu(cx, window, "クリア（Ctrl+L）");
     assert!(shell_texts(cx).is_empty());
 }
 
@@ -5939,7 +5939,7 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     open_chat(cx, window, &view);
     open_shell(cx, window);
-    click(cx, window, "ai-shell-detach");
+    shell_menu(cx, window, "別ウィンドウで開く");
     let shell_window = match read(cx, |s| s.shell_place) {
         ShellPlace::Window(at) => handle(cx, at),
         other => panic!("した感じがあったばかりであ: {other:?}"),
@@ -13904,7 +13904,7 @@ fn a_bot_chooses_from_the_models_of_an_agent(cx: &mut TestAppContext) {
     open_settings(cx, window, &pane);
     reveal(cx, window, "ai-chat", ("ai-bot-fold", 1usize));
     click(cx, window, ("ai-bot-fold", 1usize));
-    reveal(cx, window, "ai-chat", "ai-bot-service");
+    reveal_whole(cx, window, "ai-chat", "ai-bot-service");
     choose_a_model_of_the_agent(
         cx,
         window,
@@ -16444,7 +16444,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
     );
     click(cx, window, "ai-settings-toggle");
     click(cx, window, "ai-pick-model");
-    click(cx, window, "ai-pick-effort-low");
+    click(cx, window, ("ai-pick-param", 0usize));
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
@@ -16805,7 +16805,7 @@ fn the_whole_shell_is_copied_from_its_button(cx: &mut TestAppContext) {
     open_chat(cx, window, &view);
     open_shell(cx, window);
     type_line(cx, window, "echo q7xk2mvp");
-    click(cx, window, "ai-shell-copy");
+    shell_menu(cx, window, "すべてコピー");
     let copied = cx
         .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();
@@ -16813,7 +16813,7 @@ fn the_whole_shell_is_copied_from_its_button(cx: &mut TestAppContext) {
     assert!(copied.ends_with("q7xk2mvp"), "{copied}");
     cx.executor().advance_clock(Duration::from_millis(1300));
     cx.run_until_parked();
-    click(cx, window, "ai-shell-copy");
+    shell_menu(cx, window, "すべてコピー");
     let again = cx
         .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();

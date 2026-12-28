@@ -1106,6 +1106,7 @@ impl MainView {
             "enabled": self.lock_enabled(cx),
             "auto_lock_minutes": self.auto_lock(cx).unwrap_or(0),
             "locked_notices": self.locked_notices(cx).code(),
+            "lock_screen_bot": self.lock_screen_bot(cx),
         })
     }
 
@@ -1145,8 +1146,12 @@ impl MainView {
                 })?,
             ),
         };
-        if minutes.is_none() && notices.is_none() {
-            return Err(say!("auto_lock_minutes か locked_notices を渡してください").into());
+        let bot = bool_arg(args, "lock_screen_bot")?;
+        if minutes.is_none() && notices.is_none() && bot.is_none() {
+            return Err(say!(
+                "auto_lock_minutes か locked_notices か lock_screen_bot を渡してください"
+            )
+            .into());
         }
         if let Some(minutes) = minutes {
             if !self.set_auto_lock(minutes, cx) {
@@ -1158,6 +1163,11 @@ impl MainView {
         if let Some(notices) = notices {
             if !self.set_locked_notices(notices, cx) {
                 return Err(self.take_error(say!("ロック中の通知の設定を保存できませんでした")));
+            }
+        }
+        if let Some(shows) = bot {
+            if !self.set_lock_screen_bot(shows, cx) {
+                return Err(self.take_error(say!("ロック画面の bot の設定を保存できませんでした")));
             }
         }
         Ok(self.lock_json(cx))

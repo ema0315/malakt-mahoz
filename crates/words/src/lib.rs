@@ -282,6 +282,7 @@ areas!(
     "outside",
     "terminal",
     "languages",
+    "greetings",
 );
 
 fn plain(text: &'static str) -> &'static str {
