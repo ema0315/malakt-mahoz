@@ -87,7 +87,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             shut.value = on
             Main.holdHttp(on)
         }
-    var greeting = (0..3).random()
+    var greeting = (0 until 10_000).random()
         private set
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null
@@ -758,6 +758,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun expire() {
         if (lockEnabled) lock() else opened = false
+    }
+
+    suspend fun greeter(): JSONObject? {
+        val held = path
+        val said = offMain { JSONObject(Main.call(held, json("greeter" to held).toString())) }
+        if (said.has("error")) {
+            fail(said.text("error"))
+            return null
+        }
+        said.optJSONObject("art")?.let(Art::keep)
+        return said
     }
 
     fun lockIfIdle() {

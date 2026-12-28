@@ -1,5 +1,5 @@
 use malakt_core::{
-    agenda::{Entry, Item, Kind, Outside, Synced, UNFILED},
+    agenda::{Entry, Item, Kind, Outside, Synced, ALL, UNFILED},
     alert::TaskAlerts,
     view::{add_days, today},
     Scope, Status, Store, Task, TaskDraft, TaskFilter,
@@ -13,6 +13,9 @@ struct Phone {
     s: Store,
     kind: Kind,
     workspace: String,
+    also: Vec<String>,
+    into: Option<String>,
+    others: Vec<Vec<String>>,
     writable: bool,
     items: Vec<Item>,
     links: BTreeMap<String, String>,
@@ -28,6 +31,9 @@ impl Phone {
             s,
             kind,
             workspace,
+            also: vec![],
+            into: None,
+            others: vec![],
             writable: true,
             items: vec![],
             links: BTreeMap::new(),
@@ -57,7 +63,11 @@ impl Phone {
         self.s
             .sync_agenda(&Outside {
                 kind: self.kind,
-                workspace: self.workspace.clone(),
+                workspaces: std::iter::once(self.workspace.clone())
+                    .chain(self.also.clone())
+                    .collect(),
+                into: self.into.clone().unwrap_or_else(|| self.workspace.clone()),
+                others: self.others.clone(),
                 writable: self.writable,
                 items: self.items.clone(),
                 links: self.links.clone(),
@@ -467,6 +477,66 @@ fn ties_kept_as_a_bare_task_id_still_work() {
 }
 
 #[test]
+fn all_the_workspaces_go_into_one_calendar_and_what_it_brings_goes_to_the_place_to_add_to() {
+    let mut p = Phone::new(Kind::Reminder);
+    let home = p.workspace.clone();
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    for (place, title) in [
+        (Some(home), "h3nd8wzr"),
+        (Some(other.clone()), "q7xk2mvp"),
+        (None, "t5hv1c"),
+    ] {
+        let mut draft = p.s.quick_draft(place.as_deref()).unwrap();
+        draft.title = title.into();
+        p.s.create_task_shown(place.as_deref(), &draft).unwrap();
+    }
+    p.workspace = ALL.into();
+    p.into = Some(other.clone());
+    p.put("w3nq8r", "", "");
+
+    assert_eq!(p.sync(), (4, 0));
+    assert_eq!(p.task("w3nq8r").workspace_id, Some(other));
+}
+
+#[test]
+fn a_calendar_chosen_for_a_workspace_takes_it_from_the_calendar_of_all() {
+    let mut p = Phone::new(Kind::Reminder);
+    let home = p.workspace.clone();
+    let inner = p.s.create_workspace(Some(&home), "c7ge82").unwrap().id;
+    for (place, title) in [(Some(inner), "h3nd8wzr"), (None, "q7xk2mvp")] {
+        let mut draft = p.s.quick_draft(place.as_deref()).unwrap();
+        draft.title = title.into();
+        p.s.create_task_shown(place.as_deref(), &draft).unwrap();
+    }
+    p.workspace = ALL.into();
+    p.into = Some(UNFILED.into());
+    p.others = vec![vec![home.clone()]];
+
+    assert_eq!(p.sync(), (1, 0));
+    assert_eq!(p.items[0].entry.title, "q7xk2mvp");
+
+    p.workspace = home;
+    p.others = vec![vec![ALL.into()]];
+    p.items.clear();
+    p.links.clear();
+
+    assert_eq!(p.sync(), (1, 0));
+    assert_eq!(p.items[0].entry.title, "h3nd8wzr");
+}
+
+#[test]
+fn every_chosen_workspace_is_synced_into_the_same_calendar() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    let mut draft = p.s.quick_draft(Some(&other)).unwrap();
+    draft.title = "h3nd8wzr".into();
+    p.s.create_task_shown(Some(&other), &draft).unwrap();
+    p.also = vec![other];
+
+    assert_eq!(p.sync(), (1, 0));
+}
+
+#[test]
 fn the_places_to_choose_are_the_workspaces_and_the_unfiled() {
     let mut s = Store::open_in_memory().unwrap();
     let id = s.create_workspace(None, "m5zx82").unwrap().id;
@@ -475,7 +545,105 @@ fn the_places_to_choose_are_the_workspaces_and_the_unfiled() {
         .agenda_places()
         .unwrap()
         .into_iter()
-        .map(|p| p.1)
+        .map(|p| p.name)
         .collect();
     assert_eq!(names, ["m5zx82", "m5zx82 / c7ge82", "未分類"]);
+}
+
+#[test]
+fn choosing_a_workspace_off_the_calendar_of_all_leaves_the_others_chosen() {
+    let mut s = Store::open_in_memory().unwrap();
+    let first = s.create_workspace(None, "m5zx82").unwrap().id;
+    let inner = s.create_workspace(Some(&first), "c7ge82").unwrap().id;
+    let second = s.create_workspace(None, "k3vw9r").unwrap().id;
+    let all = vec![ALL.to_owned()];
+
+    assert!(s.agenda_toggle(&all, ALL).unwrap().is_empty());
+    assert_eq!(s.agenda_toggle(&[], ALL).unwrap(), all);
+    assert_eq!(
+        s.agenda_toggle(&all, &first).unwrap(),
+        vec![second.clone(), UNFILED.to_owned()]
+    );
+    assert_eq!(
+        s.agenda_toggle(std::slice::from_ref(&first), &inner)
+            .unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        s.agenda_toggle(std::slice::from_ref(&first), &second)
+            .unwrap(),
+        vec![first, second]
+    );
+}
+
+#[test]
+fn widening_a_calendar_of_one_workspace_to_all_adds_only_what_is_new() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    p.write(CAT, None, None);
+    assert_eq!(p.sync(), (1, 0));
+    p.s.add_task_in(Some(&*other), NAMELESS).unwrap();
+    p.workspace = ALL.into();
+
+    assert_eq!(p.sync(), (1, 0));
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 2);
+    assert_eq!(p.tasks().len(), 2);
+}
+
+#[test]
+fn a_task_already_in_the_calendar_of_all_stays_there_when_its_workspace_gets_a_calendar() {
+    let mut p = Phone::new(Kind::Reminder);
+    let home = p.workspace.clone();
+    p.write(CAT, None, None);
+    p.workspace = ALL.into();
+    assert_eq!(p.sync(), (1, 0));
+    let links = std::mem::take(&mut p.links);
+    let items = std::mem::take(&mut p.items);
+
+    p.workspace = home.clone();
+    p.elsewhere = links.values().cloned().collect();
+    p.others = vec![vec![ALL.into()]];
+    assert_eq!(p.sync(), (0, 0));
+
+    p.workspace = ALL.into();
+    p.links = links;
+    p.items = items;
+    p.elsewhere.clear();
+    p.others = vec![vec![home]];
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 1);
+}
+
+#[test]
+fn leaving_a_workspace_out_of_a_calendar_keeps_the_reminder_and_the_task() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    p.write(CAT, None, None);
+    assert_eq!(p.sync(), (1, 0));
+    let home = std::mem::replace(&mut p.workspace, other);
+
+    assert_eq!(p.sync(), (0, 0));
+    p.workspace = home;
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 1);
+    assert_eq!(p.tasks().len(), 1);
+}
+
+#[test]
+fn a_task_moved_to_another_workspace_is_not_written_into_a_second_calendar() {
+    let mut p = Phone::new(Kind::Reminder);
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    let task = p.write(CAT, None, None);
+    p.others = vec![vec![ALL.into()]];
+    assert_eq!(p.sync(), (1, 0));
+    p.s.move_task(&task.id, Some(&other)).unwrap();
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.items.len(), 1);
+
+    let home = std::mem::replace(&mut p.workspace, ALL.into());
+    p.elsewhere = std::mem::take(&mut p.links).into_values().collect();
+    p.items.clear();
+    p.others = vec![vec![home]];
+    assert_eq!(p.sync(), (0, 0));
 }

@@ -23,9 +23,8 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         "Version" | "AutoUpdate" | "ButtonSize" | "Language" | "NewWindow" | "Pomodoro"
         | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import"
         | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow"
-        | "LockedNotices" | "Keys" | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => {
-            Whose::Phone
-        }
+        | "LockedNotices" | "LockBot" | "Keys" | "AiService" | "AiModel" | "AiEffort"
+        | "Devices" | "Pcs" => Whose::Phone,
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
         | "SettingsArrange" | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus"
@@ -188,7 +187,7 @@ mod tests {
             "AppName",
             "AppIcon",
         ];
-        let lock = ["LockOn", "AutoLock", "LockNow", "LockedNotices"];
+        let lock = ["LockOn", "AutoLock", "LockNow", "LockedNotices", "LockBot"];
         let phone_only = [
             "Version",
             "ButtonSize",
@@ -216,7 +215,7 @@ mod tests {
 
     #[test]
     fn a_change_goes_to_the_side_that_shows_the_setting() {
-        for name in ["AutoLock", "LockedNotices"] {
+        for name in ["AutoLock", "LockedNotices", "LockBot"] {
             assert_eq!(key(settings_key(name)), Whose::Phone, "{name}");
         }
         for name in [

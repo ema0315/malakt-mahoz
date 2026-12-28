@@ -251,7 +251,7 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         "coordinator" -> kind != "agent"
         in apple -> false
         else -> when (row.text("id")) {
-            "AutoLock", "LockedNotices" -> lockEnabled
+            "AutoLock", "LockedNotices", "LockBot" -> lockEnabled
             "AiBrowserLinks", "AiSlackBrowser" -> mirrored
             else -> true
         }

@@ -15,11 +15,20 @@ import android.provider.CalendarContract.Instances
 import android.provider.CalendarContract.Reminders
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -45,16 +54,32 @@ private fun moment(at: Long, day: Boolean): String {
     return if (day) instant.atZone(ZoneOffset.UTC).toLocalDate().toString() else instant.atZone(whole).format(minute)
 }
 
-private class Shelf(val id: String, val name: String, val writable: Boolean)
+private const val EVERYWHERE = "all"
+private const val UNFILED = "unfiled"
+private const val GOOGLE = "com.google"
 
-internal data class CalendarPair(val calendar: String, val space: String)
+private class Shelf(val id: String, val name: String, val writable: Boolean, val account: String, val type: String, val color: Int) {
+    val source get() = if (type == GOOGLE) "Google" else account
+    val heading get() = if (type == GOOGLE) "Google  $account" else account
+}
+
+internal data class CalendarPair(val calendar: String, val spaces: List<String>, val into: String)
+
+private fun pairOf(saved: JSONObject): CalendarPair {
+    val one = saved.text("space")
+    return CalendarPair(
+        saved.text("calendar"),
+        if (saved.has("spaces")) saved.strings("spaces") else listOf(one).filter { it.isNotEmpty() },
+        saved.text("into").ifEmpty { one.ifEmpty { UNFILED } },
+    )
+}
 
 private fun calendars(resolver: ContentResolver): List<Shelf> {
     val made = mutableListOf<Shelf>()
     resolver.query(
-        Calendars.CONTENT_URI, arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.CALENDAR_ACCESS_LEVEL),
+        Calendars.CONTENT_URI, arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.CALENDAR_ACCESS_LEVEL, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE, Calendars.CALENDAR_COLOR),
         "${Calendars.VISIBLE}=1 AND ${Calendars.CALENDAR_ACCESS_LEVEL}>=?", arrayOf(Calendars.CAL_ACCESS_READ.toString()), null,
-    )?.use { rows -> while (rows.moveToNext()) made += Shelf(rows.getString(0), rows.getString(1).orEmpty(), rows.getInt(2) >= Calendars.CAL_ACCESS_CONTRIBUTOR) }
+    )?.use { rows -> while (rows.moveToNext()) made += Shelf(rows.getString(0), rows.getString(1).orEmpty(), rows.getInt(2) >= Calendars.CAL_ACCESS_CONTRIBUTOR, rows.getString(3).orEmpty(), rows.getString(4).orEmpty(), rows.getInt(5)) }
     return made
 }
 
@@ -174,7 +199,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     private val links = context.getSharedPreferences("calendar", 0)
     private val shelf = context.getSharedPreferences("agenda", 0)
     private val profile = m.profile
-    var pairs by mutableStateOf(shelf.getString(profile, null)?.let { json("pairs" to JSONArray(it)).rows("pairs") }.orEmpty().map { CalendarPair(it.text("calendar"), it.text("space")) })
+    var pairs by mutableStateOf(shelf.getString(profile, null)?.let { json("pairs" to JSONArray(it)).rows("pairs") }.orEmpty().map(::pairOf))
         private set
     var calendars by mutableStateOf(emptyList<Shelf>())
         private set
@@ -186,13 +211,21 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         private set
 
     val free get() = calendars.filter { place -> pairs.none { it.calendar == place.id } }
-    val ready get() = pairs.any { calendar(it) != null && space(it).isNotEmpty() }
+    val ready get() = pairs.any { calendar(it) != null && it.spaces.isNotEmpty() }
     fun calendar(pair: CalendarPair) = calendars.firstOrNull { it.id == pair.calendar }
-    fun space(pair: CalendarPair) = places.firstOrNull { it.text("id") == pair.space }?.text("name").orEmpty()
+    fun checked(pair: CalendarPair, place: JSONObject) = pair.spaces.any { it == EVERYWHERE || it == place.text("id") || it in place.strings("within") }
+
+    fun spaces(pair: CalendarPair): String {
+        if (EVERYWHERE in pair.spaces) return tr("すべて")
+        val chosen = places.filter { checked(pair, it) }
+        return if (chosen.size > 1) tr("{n} 件", "n" to chosen.size) else chosen.firstOrNull()?.text("name") ?: tr("ワークスペース")
+    }
+
+    fun into(pair: CalendarPair) = (places.firstOrNull { it.text("id") == pair.into } ?: places.firstOrNull { it.text("id") == UNFILED })?.text("name").orEmpty()
 
     private fun keep(next: List<CalendarPair>) {
         pairs = next
-        shelf.edit().putString(profile, JSONArray(next.map { json("calendar" to it.calendar, "space" to it.space) }).toString()).apply()
+        shelf.edit().putString(profile, JSONArray(next.map { json("calendar" to it.calendar, "spaces" to JSONArray(it.spaces), "into" to it.into) }).toString()).apply()
     }
 
     private fun ties(calendar: String) = "$profile.$calendar.".let { prefix ->
@@ -211,10 +244,15 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     fun add() = run {
         look()
         check(calendars.isNotEmpty()) { tr("カレンダーがありません") }
-        (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let { keep(pairs + CalendarPair(it.id, "")) }
+        (free.firstOrNull { it.writable } ?: free.firstOrNull())?.let { keep(pairs + CalendarPair(it.id, listOf(EVERYWHERE), UNFILED)) }
     }
 
-    fun put(pair: CalendarPair, next: CalendarPair) { if (!busy) keep(pairs.map { if (it == pair) next else it }) }
+    fun put(pair: CalendarPair, next: CalendarPair) = keep(pairs.map { if (it == pair) next else it })
+
+    fun toggle(pair: CalendarPair, place: String) = run {
+        val made = m.send(native("agenda_toggle", "chosen" to JSONArray(pair.spaces), "place" to place), profile)
+        put(pair, pair.copy(spaces = made.strings("chosen")))
+    }
 
     fun remove(pair: CalendarPair) {
         if (busy) return
@@ -227,7 +265,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         try {
             for (pair in pairs) {
                 val calendar = calendar(pair) ?: continue
-                if (space(pair).isEmpty()) continue
+                if (pair.spaces.isEmpty()) continue
                 sync(pair, calendar)
             }
         } finally { m.run { m.load() } }
@@ -236,12 +274,13 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = offMain {
         val known = ties(pair.calendar)
         val found = events(resolver, pair.calendar, known.keys)
+        val claims = pairs.filter { it.calendar != pair.calendar && calendar(it)?.writable == true }.map { JSONArray(it.spaces) }
         val elsewhere = pairs.filter { it.calendar != pair.calendar }.flatMap { other ->
             ties(other.calendar).filterKeys { alive(resolver, other.calendar, it) }.values
         }
         val made = m.send(
             native(
-                "agenda", "kind" to "event", "workspace" to pair.space, "writable" to calendar.writable, "items" to found,
+                "agenda", "kind" to "event", "workspaces" to JSONArray(pair.spaces), "into" to pair.into, "others" to JSONArray(claims), "writable" to calendar.writable, "items" to found,
                 "links" to json(*known.toList().toTypedArray()), "elsewhere" to elsewhere,
             ),
             profile,
@@ -296,16 +335,16 @@ fun CalendarSetting(m: Mobile) {
 @Composable
 private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
     val id = pair.calendar
-    val name = plan.calendar(pair)?.name ?: tr("未選択")
-    Stack(Modifier.fillMaxWidth(), s(1.5f)) {
+    val place = plan.calendar(pair)
+    val name = place?.name ?: tr("未選択")
+    fun pick(what: Picking) {
+        val at = plan.pairs.indexOfFirst { it.calendar == id }
+        if (at >= 0) m.layers.sheet(fit = true) { layer -> CalendarPick(plan, what, at) { m.layers.close(layer) } }
+    }
+    Stack(Modifier.fillMaxWidth().framedBox(glass(C.popover)).padding(s(3)), s(2)) {
         Line(Modifier.fillMaxWidth()) {
             Box(Modifier.weight(1f)) {
-                Select(name, tag = "calendar-list:$id", tip = tr("カレンダー"), icon = "calendar", small = true, enabled = !plan.busy) { at ->
-                    m.layers.menu(at, plan.calendars.map { one ->
-                        val mine = one.id == id
-                        Choice(one.name, checked = mine, enabled = mine || one in plan.free) { plan.put(pair, pair.copy(calendar = one.id)) }
-                    })
-                }
+                Select(name, tag = "calendar-list:$id", tip = tr("カレンダー"), small = true, enabled = !plan.busy, dot = place?.let { Color(it.color) }, note = place?.source.orEmpty()) { pick(Picking.Calendar) }
             }
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("連携を外す"), tag = "calendar-remove:$id", enabled = !plan.busy) {
                 m.layers.dialog(tr("連携を外す")) { layer ->
@@ -320,11 +359,92 @@ private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
                 }
             }
         }
-        Line(Modifier.fillMaxWidth()) {
-            Icon("arrow-up-down", size = rem(.875f), tint = C.mutedText)
-            Select(plan.space(pair).ifEmpty { tr("ワークスペース") }, tag = "calendar-space:$id", tip = tr("ワークスペース"), icon = "folder", small = true, enabled = !plan.busy) { at ->
-                m.layers.menu(at, plan.places.map { one -> Choice(one.text("name"), checked = one.text("id") == pair.space) { plan.put(pair, pair.copy(space = one.text("id"))) } })
+        Choose(tr("ワークスペース"), plan.spaces(pair), "layers", "calendar-space:$id", !plan.busy) { pick(Picking.Spaces) }
+        Choose(tr("追加先"), plan.into(pair), "inbox", "calendar-into:$id", !plan.busy) { pick(Picking.Into) }
+    }
+}
+
+@Composable
+private fun Choose(label: String, value: String, icon: String, tag: String, enabled: Boolean, open: () -> Unit) =
+    Line(Modifier.fillMaxWidth()) {
+        Quiet(label, Modifier.weight(1f), Size.SM)
+        Select(value, tag = tag, tip = label, icon = icon, small = true, enabled = enabled) { open() }
+    }
+
+private enum class Picking { Calendar, Spaces, Into }
+
+@Composable
+private fun ColumnScope.CalendarPick(plan: CalendarPlan, what: Picking, at: Int, close: () -> Unit) {
+    Line(Modifier.fillMaxWidth().padding(horizontal = s(4))) {
+        val title = when (what) {
+            Picking.Calendar -> tr("カレンダー")
+            Picking.Spaces -> tr("ワークスペース")
+            Picking.Into -> tr("追加先")
+        }
+        Txt(title, Modifier.weight(1f).heads(), Size.LG, lines = 1)
+        Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "dialog-close") { close() }
+    }
+    val pair = plan.pairs.getOrNull(at) ?: return
+    Stack(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = s(4)).padding(bottom = s(6)), s(2)) {
+        when (what) {
+            Picking.Calendar -> for ((heading, found) in plan.calendars.groupBy { it.heading }) {
+                Quiet(heading, Modifier.padding(horizontal = s(3)))
+                Block {
+                    for (one in found) {
+                        val mine = one.id == pair.calendar
+                        Pick("pick:${one.id}", one.name, mine, mine || one in plan.free, { Box(Modifier.size(s(2.5f)).clip(RoundedCornerShape(50)).background(Color(one.color))) }, {
+                            if (mine) Icon("check", size = rem(1f), tint = C.primary)
+                            else if (!one.writable) Icon("lock", size = rem(.875f), tint = C.mutedText)
+                        }) {
+                            plan.put(pair, pair.copy(calendar = one.id))
+                            close()
+                        }
+                    }
+                }
+            }
+            Picking.Spaces -> {
+                Block { Check("pick:$EVERYWHERE", tr("すべて"), "layers", EVERYWHERE in pair.spaces, !plan.busy) { plan.toggle(pair, EVERYWHERE) } }
+                Block {
+                    for (place in plan.places) {
+                        val to = place.text("id")
+                        Check("pick:$to", place.text("name"), mark(to), plan.checked(pair, place), !plan.busy) { plan.toggle(pair, to) }
+                    }
+                }
+            }
+            Picking.Into -> Block {
+                for (place in plan.places) {
+                    val to = place.text("id")
+                    val on = to == pair.into
+                    Pick("pick:$to", place.text("name"), on, true, { Icon(mark(to), size = rem(1f), tint = C.mutedText) }, {
+                        if (on) Icon("check", size = rem(1f), tint = C.primary)
+                    }) {
+                        plan.put(pair, pair.copy(into = to))
+                        close()
+                    }
+                }
             }
         }
     }
+}
+
+private fun mark(place: String) = if (place == UNFILED) "inbox" else "folder"
+
+@Composable
+private fun Block(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().framedBox(glass(C.popover)).padding(vertical = s(1)), content = content)
+
+@Composable
+private fun Check(tag: String, label: String, icon: String, on: Boolean, enabled: Boolean, run: () -> Unit) =
+    Pick(tag, label, on, enabled, { Icon(icon, size = rem(1f), tint = C.mutedText) }, {
+        Icon(if (on) "square-check" else "square", size = rem(1.25f), tint = if (on) C.primary else C.mutedText)
+    }, run)
+
+@Composable
+private fun Pick(tag: String, label: String, on: Boolean, enabled: Boolean, lead: @Composable () -> Unit, tail: @Composable () -> Unit, run: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = TOUCH).press(tag, label, enabled, active = C.pressed, run = run).semantics { selected = on }.padding(horizontal = s(3)),
+    Arrangement.spacedBy(s(2.5f)), Alignment.CenterVertically,
+) {
+    lead()
+    Txt(label, Modifier.weight(1f), color = if (enabled) ink() else C.mutedText, lines = 1)
+    tail()
 }

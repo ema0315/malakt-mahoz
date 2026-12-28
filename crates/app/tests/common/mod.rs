@@ -543,6 +543,16 @@ pub fn click_menu_item(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui
     panic!("{label} did not scroll into the menu");
 }
 
+pub fn add_tab(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    click(cx, window, "term-new");
+    pick_menu_item(cx, window, label);
+}
+
+pub fn shell_menu(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    click(cx, window, "ai-shell-more");
+    pick_menu_item(cx, window, label);
+}
+
 pub fn effort_chip(effort: malakt_ai::Effort) -> gpui_kit::SharedString {
     format!("ai-effort-{}", effort.as_str()).into()
 }
@@ -593,6 +603,25 @@ pub fn fake_acp_agent(dir: &std::path::Path) -> String {
     let program = dir.join("q7xk2mvp-acp");
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
+pub fn fake_opencode_acp_agent(dir: &std::path::Path) -> String {
+    let usual = fake_acp_agent(dir);
+    let reading = "while IFS= read -r line; do\n";
+    let script = std::fs::read_to_string(&usual)
+        .unwrap()
+        .replace("sleep 1; ", "")
+        .replace(
+            reading,
+            &format!(
+                "{reading}case \"$line\" in *'\"session/prompt\"'*) printf '%s\\n' \"$OPENCODE_CONFIG_CONTENT\" >> \"$(dirname \"$0\")/config.jsonl\" ;; esac\n"
+            ),
+        );
+    std::fs::write(&usual, script).unwrap();
+    let program = dir.join("opencode");
+    std::fs::rename(usual, &program).unwrap();
     program.display().to_string()
 }
 

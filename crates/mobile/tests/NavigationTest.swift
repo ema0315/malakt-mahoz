@@ -5153,7 +5153,7 @@ private let turnLimit = 120
             event.addAlarm(EKAlarm(relativeOffset: -600))
         }
         try store.save(event, span: weekly ? .futureEvents : .thisEvent, commit: true)
-        m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: place.calendarIdentifier, space: space)]), forKey: "agenda.\(key).calendar")
+        m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: place.calendarIdentifier, spaces: [space], into: space)]), forKey: "agenda.\(key).calendar")
         m.settings("Sync")
         await calendarSynced(place)
         return place
@@ -5179,14 +5179,15 @@ private let turnLimit = 120
         m.settings("Sync")
         await tap("calendar-start")
         await wait("calendar to sync") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("calendar-list:") == true } }
-        check(button("calendar-sync") == nil, "nothing to sync before a workspace is chosen")
         let id = place.calendarIdentifier
         if button("calendar-list:" + id) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("calendar-list:") }) {
             await tap(other)
-            await tap("menu:" + place.title)
+            await tap("pick:" + id)
         }
         await tap("calendar-space:" + id)
-        await tap("menu:m5zx82")
+        await tap("pick:all")
+        await tap("pick:" + space)
+        await tap("dialog-close")
         await seek("calendar-sync")
         await capture("calendar")
     }
@@ -5304,7 +5305,10 @@ private let turnLimit = 120
         let idle = try await m.send(native("mcp", ["command": "status"]))
         let server = try await m.send(native("mcp", ["command": "start", "port": 39217, "epoch": idle["epoch"]])).text("url")
         m.verified(true)
+        let greeting = m.greeting
         m.lock()
+        m.lock()
+        check(m.greeting == greeting + 1, "one greeting for each lock")
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
         check(m.shell.isEmpty && m.base["mainBot"] == nil && m.base.obj("jobs")["waiting"] == nil && !m.base.rows("services").isEmpty && m.minds.isEmpty, "names forgotten behind the lock")

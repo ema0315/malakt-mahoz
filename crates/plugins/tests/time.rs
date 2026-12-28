@@ -28,7 +28,7 @@ fn a_plugin_that_never_returns_is_stopped() {
 #[test]
 fn a_plugin_that_traps_tells_so_without_the_words_of_the_runtime() {
     let wat = r#"(module (func (export "command") (result i32) unreachable))"#;
-    let call: CallTool = Box::new(|_, _| Err("フワした".into()));
+    let call: CallTool = Box::new(|_, _| Err("名前はまだ無い。".into()));
     let error = call_wasm(
         wat.as_bytes().to_vec(),
         EXPORT,
