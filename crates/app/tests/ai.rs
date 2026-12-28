@@ -10014,6 +10014,89 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert_eq!(notices(cx).len(), 3);
 }
 
+fn hooked_routine(store: &mut Store, bot: Option<&str>) -> malakt_core::routine::Routine {
+    let now = "2099-01-05 08:00";
+    let made = store
+        .create_routine(None, bot, "h3nd8wzr", None, now)
+        .unwrap();
+    let patch = malakt_core::routine::RoutinePatch {
+        hook: Some(true),
+        prompt: Some("吾輩は猫である。".into()),
+        ..Default::default()
+    };
+    store.update_routine(&made.id, &patch, now).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_run(
+    cx: &mut TestAppContext,
+) {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = hooked_routine(&mut store, None);
+    let world = start_keyed(cx, store, "sk-ant-1");
+    session(cx).update(cx, |s, cx| s.set_auto_run(true, cx));
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    let receive = |cx: &mut TestAppContext, body: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| db.store.receive_hook(&made.id, body).unwrap())
+        })
+    };
+    let run = |cx: &mut TestAppContext| {
+        session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx))
+    };
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    assert!(receive(cx, "w4n9zt"));
+    assert_eq!(run(cx), 1);
+    wait(cx, "確認カード", |s| s.pending.is_some());
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    assert!(read(cx, |s| {
+        s.items
+            .iter()
+            .any(|i| matches!(i, Item::User(text) if text.contains("w4n9zt")))
+    }));
+
+    assert!(receive(cx, "h8mk45"));
+    assert_eq!(run(cx), 0);
+    world.reply(text_reply("名前はまだ無い。"));
+    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Deny, cx));
+    wait(cx, "返事", |s| !s.busy);
+
+    world.reply(text_reply("どこで生れたか"));
+    assert_eq!(run(cx), 1);
+    wait(cx, "次の返事", |s| {
+        !s.busy
+            && s.items
+                .iter()
+                .any(|i| matches!(i, Item::User(text) if text.contains("h8mk45")))
+    });
+}
+
+#[gpui_kit::test]
+fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("t6wy8k", "").unwrap();
+    let made = hooked_routine(&mut store, Some(&helper.id));
+    let world = start_keyed(cx, store, "sk-ant-1");
+    let front = read(cx, |s| s.chat_id().to_owned());
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.receive_hook(&made.id, "w4n9zt").unwrap()
+        })
+    });
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 1);
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), front);
+    let notices = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
+    let chat = notices[0].chat_id.clone().unwrap();
+    session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
+    wait(cx, "確認カード", |s| s.pending.is_some());
+    world.reply(text_reply("名前はまだ無い。"));
+    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Allow, cx));
+    wait(cx, "返事", |s| !s.busy);
+}
+
 #[gpui_kit::test]
 fn a_branch_routine_runs_when_the_branch_moves(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();

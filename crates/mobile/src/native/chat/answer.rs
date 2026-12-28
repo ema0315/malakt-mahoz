@@ -53,7 +53,7 @@ pub(super) fn alone(
         values.insert(key.into(), "true".into());
     }
     values.insert("message".into(), message);
-    if !v.contains_key(peers::ASKER) {
+    if !v.contains_key(peers::ASKER) && !v.contains_key(super::HOOKED) {
         values.insert("unattended".into(), "true".into());
     }
     respond_with(s, original, values, talks, reach)

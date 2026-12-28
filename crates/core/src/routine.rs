@@ -660,9 +660,21 @@ impl Store {
         Ok(taken? > 0)
     }
 
+    pub fn webhook_run(&self, r: &Routine) -> Result<bool> {
+        Ok(r.hook && self.hooked_body(r)?.is_some())
+    }
+
     pub fn claim_routine(&mut self, now: &str) -> Result<Option<Routine>> {
+        self.claim_routine_unless(now, |_, _| false)
+    }
+
+    pub fn claim_routine_unless(
+        &mut self,
+        now: &str,
+        held: impl Fn(&Store, &Routine) -> bool,
+    ) -> Result<Option<Routine>> {
         loop {
-            match self.next_routine(now)? {
+            match self.next_routine_of(now, |s, r| !held(s, r))? {
                 None => return Ok(None),
                 Some(Next::Asked(routine)) => {
                     self.take_asked_routine(&routine.id)?;
@@ -906,6 +918,32 @@ mod tests {
         assert_eq!(moved.watch, "");
         assert!(!s.see_head(&r, "m2kx9pqa").unwrap());
         assert!(clean_watch("q7xk2mvp").is_err());
+    }
+
+    #[test]
+    fn a_held_webhook_stays_queued_and_keeps_every_body_apart_from_its_instruction() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 08:00";
+        let r = s
+            .create_routine(Some(&ws), None, "h3nd8wzr", None, now)
+            .unwrap();
+        let patch = RoutinePatch {
+            hook: Some(true),
+            ..prompt("吾輩は猫である。")
+        };
+        let r = s.update_routine(&r.id, &patch, now).unwrap();
+        assert!(!s.webhook_run(&r).unwrap());
+        s.receive_hook(&r.id, "w4n9zt").unwrap();
+        assert_eq!(s.claim_routine_unless(now, |_, _| true).unwrap(), None);
+        s.receive_hook(&r.id, "h8mk45").unwrap();
+        assert_eq!(s.claim_routine(now).unwrap(), Some(r.clone()));
+        assert!(s.webhook_run(&r).unwrap());
+        let message = r.hooked_message(&s).unwrap();
+        assert!(message.contains("吾輩は猫である。"));
+        assert!(message.ends_with("w4n9zt\nh8mk45"));
+        assert!(!r.hooked_place(&s).unwrap().contains("w4n9zt"));
+        s.run_routine_now(&r.id).unwrap();
+        assert!(!s.webhook_run(&r).unwrap());
     }
 
     #[test]
