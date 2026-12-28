@@ -87,6 +87,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             shut.value = on
             Main.holdHttp(on)
         }
+    var greeting = (0..3).random()
+        private set
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null
     var switching by mutableStateOf<Boolean?>(null)
@@ -695,6 +697,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         timer?.cancel()
         following?.cancel()
         layers.veil()
+        if (!locked) greeting++
         locked = true
         opened = false
         asks = !shown && authentication == null

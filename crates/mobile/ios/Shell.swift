@@ -115,8 +115,9 @@ struct LockScreen: View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
             if !locked { PcNeedsLock() } else if m.lockEnabled {
-                Txt(tr("おかえりなさい！"), size: Size.XL)
-                Btn(tr("ロックを解除する"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
+                LockBot()
+                Txt(greeting, size: 2, bold: true).multilineTextAlignment(.center).padding(.horizontal, s(4))
+                Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }
             if m.profiles.count > 1 {
                 Limit(max: 260) {
@@ -129,6 +130,27 @@ struct LockScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension LockScreen {
+    var greeting: String {
+        let all = [tr("おかえりなさい！"), tr("待っていましたよ！"), tr("また会えましたね！"), tr("さあ、始めましょう！")]
+        return all[m.greeting % all.count]
+    }
+}
+
+private struct LockBot: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var up = false
+
+    var body: some View {
+        Circle().fill(C.primary.opacity(0.16))
+            .overlay { Icon("bot", size: s(18), tint: C.primary).rotationEffect(.degrees(-6)) }
+            .frame(width: s(32), height: s(32))
+            .offset(y: still ? 0 : up ? -s(2) : s(2))
+            .onAppear { if !still { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { up = true } } }
+            .accessibilityHidden(true)
     }
 }
 

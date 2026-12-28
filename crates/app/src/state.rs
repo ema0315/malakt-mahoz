@@ -7077,6 +7077,7 @@ macro_rules! bundled_icons {
 
 bundled_icons! {
     "folder",
+    "lock-bot",
     "briefcase",
     "house",
     "book",
