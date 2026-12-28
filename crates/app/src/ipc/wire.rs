@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::queue::{queue, Queue, Queued};
+
 const MAX_FRAME: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +28,12 @@ pub enum Msg {
         key: String,
     },
     Ready,
+    Resend {
+        key: String,
+    },
+    Stale {
+        key: String,
+    },
     Call {
         key: String,
         cmd: Value,
@@ -66,12 +74,12 @@ pub fn read_msg(input: &mut impl Read) -> std::io::Result<Option<Msg>> {
 
 #[derive(Clone)]
 pub struct Peer {
-    out: async_channel::Sender<Msg>,
+    out: Queue,
 }
 
 impl Peer {
     pub fn send(&self, msg: Msg) -> bool {
-        self.out.try_send(msg).is_ok()
+        self.out.push(msg)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -79,11 +87,11 @@ impl Peer {
     }
 }
 
-pub struct Inbox(pub async_channel::Receiver<Msg>);
+pub struct Inbox(pub Queued);
 
 pub fn pair() -> ((Peer, Inbox), (Peer, Inbox)) {
-    let (a_tx, a_rx) = async_channel::unbounded();
-    let (b_tx, b_rx) = async_channel::unbounded();
+    let (a_tx, a_rx) = queue();
+    let (b_tx, b_rx) = queue();
     (
         (Peer { out: a_tx }, Inbox(b_rx)),
         (Peer { out: b_tx }, Inbox(a_rx)),
@@ -94,8 +102,8 @@ pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer,
     stream.set_nodelay(true)?;
     let mut reader = stream.try_clone()?;
     let mut writer = stream.try_clone()?;
-    let (out_tx, out_rx) = async_channel::unbounded::<Msg>();
-    let (in_tx, in_rx) = async_channel::unbounded::<Msg>();
+    let (out_tx, out_rx) = queue();
+    let (in_tx, in_rx) = queue();
     std::thread::Builder::new()
         .name(format!("ipc-write-{name}"))
         .spawn({
@@ -119,7 +127,7 @@ pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer,
             loop {
                 match read_msg(&mut reader) {
                     Ok(Some(msg)) => {
-                        if in_tx.send_blocking(msg).is_err() {
+                        if !in_tx.push(msg) {
                             break;
                         }
                     }
