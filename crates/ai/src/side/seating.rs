@@ -39,6 +39,8 @@ pub struct Held {
     pub switched: bool,
     pub profile: Option<String>,
     pub usual: String,
+    #[serde(default)]
+    pub set_aside: bool,
 }
 
 pub type Sides = BTreeMap<String, Held>;
@@ -138,6 +140,7 @@ pub fn seated(
 ) -> (Seat, bool) {
     let again = held
         .filter(|_| !around.fixed && !matches!(around.setting, Shell::Unix { .. }))
+        .filter(|held| !held.set_aside)
         .filter(|held| held.switched && held.work.as_ref() == work)
         .filter(|held| held.setting == around.setting.profile_id())
         .and_then(|held| around.on(held.at.side, held.at.distro.as_deref()))
@@ -180,11 +183,13 @@ pub fn held(
         switched,
         profile: profile.map(str::to_owned),
         usual: usual.profile_id(),
+        set_aside: false,
     })
 }
 
 pub fn launched(held: Option<&Held>, profile: Option<&str>) -> Option<String> {
-    held.filter(|held| held.profile.as_deref() == profile && held.ran != held.usual)
+    held.filter(|held| !held.set_aside)
+        .filter(|held| held.profile.as_deref() == profile && held.ran != held.usual)
         .map(|held| held.ran.clone())
 }
 
@@ -396,9 +401,10 @@ pub fn read_all(store: &Store) -> Sides {
     }
 }
 
-pub fn forget(store: &mut Store, chat: &str) -> malakt_core::Result<Sides> {
+pub fn set_aside(store: &mut Store, chat: &str) -> malakt_core::Result<Sides> {
     let mut sides = read_all(store);
-    if sides.remove(chat).is_some() {
+    if let Some(held) = sides.get_mut(chat).filter(|held| !held.set_aside) {
+        held.set_aside = true;
         let saved = serde_json::to_string(&sides)?;
         store.set_setting(SIDES, Some(&saved))?;
     }
@@ -676,8 +682,13 @@ mod tests {
         assert_eq!(read_held(&again, "p5tj"), None);
         assert_eq!(again.setting(SIDES).unwrap(), written);
         let mut again = again;
-        forget(&mut again, "zr4n").unwrap();
-        assert_eq!(read_held(&again, "zr4n"), None);
+        set_aside(&mut again, "zr4n").unwrap();
+        let aside = Held {
+            set_aside: true,
+            ..ran(&wsl("q7xk"))
+        };
+        assert_eq!(launched(Some(&aside), None), None);
+        assert_eq!(read_held(&again, "zr4n"), Some(aside));
         assert_eq!(read_held(&again, "w8cn"), Some(ran(&Shell::Cmd)));
     }
 

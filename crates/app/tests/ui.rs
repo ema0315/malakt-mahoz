@@ -7112,6 +7112,30 @@ fn the_update_card_keeps_its_content_inside_the_round_corners(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn narrow_settings_still_reach_the_version_and_the_update_card(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, win(800., 800.));
+    let root = tempfile::tempdir().unwrap();
+    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    click(cx, window, "open-settings");
+    assert!(!has(cx, window, "settings-update-card"));
+    click(cx, window, "settings-version");
+    assert!(has(cx, window, "settings-update-card"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("narrow-update {choice:?}"));
+    }
+    let mut restart = cx.expect_restart();
+    click(cx, window, "settings-update-now");
+    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+    assert!(restart.try_recv().unwrap().is_some());
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
+
+#[gpui_kit::test]
 fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());

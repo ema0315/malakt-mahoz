@@ -969,6 +969,7 @@ pub struct CliStream {
     view: String,
     doing: Calls,
     used_own_tools: bool,
+    streamed: bool,
     open: Vec<(String, String)>,
     session: Option<String>,
     result: Option<Value>,
@@ -987,7 +988,11 @@ impl CliStream {
             Some("result") if event.get("result").is_some_and(Value::is_string) => {
                 let mut event = event;
                 if self.used_own_tools {
-                    event["result"] = Value::String(format!("{}{}", self.calls, self.text));
+                    let last = match self.streamed {
+                        true => self.text.as_str(),
+                        false => event["result"].as_str().unwrap_or_default(),
+                    };
+                    event["result"] = Value::String(format!("{}{last}", self.calls));
                 }
                 self.result = Some(event);
                 true
@@ -1005,6 +1010,7 @@ impl CliStream {
                     self.open
                         .push((id.to_owned(), own_name(&event["tool_call"])));
                     self.used_own_tools = true;
+                    self.streamed = true;
                     self.calls.push_str(&fenced_calls(&self.text));
                     self.before = self.joined(&prose(&self.text));
                     self.text.clear();
@@ -1020,6 +1026,7 @@ impl CliStream {
                         for part in parts {
                             if let Some(text) = part["text"].as_str() {
                                 self.text.push_str(text);
+                                self.streamed = true;
                                 self.doing.wrote();
                                 self.look();
                             }
@@ -1582,6 +1589,13 @@ mod tests {
             .to_string(),
         );
         assert_eq!(resumed.shown(), "吾輩は猫である。\n\n名前はまだ無い。");
+    }
+
+    #[test]
+    fn a_resumed_cursor_cli_that_only_returns_a_result_keeps_that_answer() {
+        let mut resumed = CliStream::default().carry_on();
+        resumed.line(&json!({"type": "result", "result": "名前はまだ無い。"}).to_string());
+        assert_eq!(resumed.result().unwrap()["result"], "名前はまだ無い。");
     }
 
     #[test]

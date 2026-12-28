@@ -274,6 +274,7 @@ pub struct AiPicker {
     open: Option<Kind>,
     cursor: usize,
     aimed: Option<Entry>,
+    on_service: bool,
     scroll: UniformListScrollHandle,
     name: &'static str,
     whole: bool,
@@ -313,6 +314,7 @@ impl AiPicker {
             open: None,
             cursor: 0,
             aimed: None,
+            on_service: false,
             scroll: UniformListScrollHandle::new(),
             name,
             whole: false,
@@ -390,6 +392,7 @@ impl AiPicker {
 
     fn aim(&mut self, ix: usize, cx: &App) {
         self.cursor = ix;
+        self.on_service = false;
         self.aimed = self.rows(cx).get(ix).cloned();
     }
 
@@ -463,7 +466,29 @@ impl AiPicker {
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         let count = rows.len();
-        if !rows.iter().any(Entry::selectable) {
+        let has_service = self.whole && self.open == Some(Kind::Model);
+        if self.on_service {
+            let next = match down {
+                true => rows.iter().position(Entry::selectable),
+                false => rows.iter().rposition(Entry::selectable),
+            };
+            if let Some(at) = next {
+                self.aim(at, cx);
+                self.reveal(at);
+                cx.notify();
+            }
+            return;
+        }
+        let end = match down {
+            true => rows.iter().rposition(Entry::selectable),
+            false => rows.iter().position(Entry::selectable),
+        };
+        if has_service && end.is_none_or(|end| end == self.cursor) {
+            self.on_service = true;
+            cx.notify();
+            return;
+        }
+        if end.is_none() {
             return;
         }
         let mut at = self.cursor.min(count - 1);
@@ -483,6 +508,10 @@ impl AiPicker {
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_service {
+            self.show(Kind::Service, window, cx);
+            return;
+        }
         let rows = self.rows(cx);
         if let Some(row) = rows.get(self.cursor).filter(|row| row.selectable()) {
             self.pick(row.clone(), window, cx);
@@ -598,7 +627,7 @@ impl AiPicker {
                 None,
             ),
         };
-        let active = self.cursor == ix;
+        let active = !self.on_service && self.cursor == ix;
         let badge = match entry {
             Entry::Service(p) => Some(p.access()),
             _ => None,
@@ -738,6 +767,8 @@ impl AiPicker {
                 div()
                     .id("ai-pick-service")
                     .aria_label(provider.full_label())
+                    .aria_selected(self.on_service)
+                    .when(self.on_service, |d| d.bg(theme.accent))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -870,6 +901,7 @@ impl AiPicker {
                             .id(row)
                             .child(
                                 Switch::new(("ai-pick-knob", ix))
+                                    .accessibility_label(control.label.clone())
                                     .checked(malakt_ai::cursor::is_on(current))
                                     .on_click(move |_, _, cx| {
                                         session

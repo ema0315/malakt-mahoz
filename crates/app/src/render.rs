@@ -867,6 +867,78 @@ pub(crate) fn col() -> Div {
     div().flex().flex_col()
 }
 
+fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
+    let theme = cx.theme().clone();
+    col()
+        .gap_2()
+        .items_start()
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+        )
+        .children(crate::update::ready_version(cx).map(|version| {
+            col()
+                .id("settings-update-card")
+                .w_full()
+                .gap_2()
+                .p_3()
+                .rounded(px(12.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(say!("新しいバージョン")),
+                )
+                .child(
+                    div()
+                        .id("settings-update-version")
+                        .aria_label(version.clone())
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child(version)
+                        .test_support(),
+                )
+                .child(feel::gloss(
+                    button("settings-update-now")
+                        .icon(app_icon("refresh-cw"))
+                        .label(say!("更新して再起動"))
+                        .primary()
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| this.update_now(cx));
+                        })
+                        .w_full(),
+                ))
+                .test_support()
+        }))
+}
+
+fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
+    let view = cx.entity();
+    let ready = crate::update::ready_version(cx).is_some();
+    let trigger = Button::new("settings-version")
+        .icon(app_icon(if ready { "refresh-cw" } else { "info" }))
+        .tooltip(say!("バージョン"))
+        .small();
+    let trigger = if ready {
+        trigger.primary()
+    } else {
+        trigger.ghost()
+    };
+    gpui_kit::component::popover::Popover::new("settings-version-menu")
+        .anchor(Anchor::BottomLeft)
+        .w(px(220.))
+        .trigger(trigger)
+        .content(move |_, _, cx| settings_version(view.clone(), cx))
+        .into_any_element()
+}
+
 fn settings_sides<T: Styled>(list: T, compact: bool) -> T {
     if compact {
         list.pl_5().pr_4()
@@ -8570,6 +8642,13 @@ impl MainView {
                         .child(rail)
                         .overflow_y_scrollbar(),
                 )
+                .child(
+                    col()
+                        .items_center()
+                        .pt_2()
+                        .pr_2()
+                        .child(compact_version(cx)),
+                )
                 .into_any_element();
         }
         let mut list = col()
@@ -8640,56 +8719,7 @@ impl MainView {
                     .child(list)
                     .overflow_y_scrollbar(),
             )
-            .child(
-                col()
-                    .px_3()
-                    .pt_2()
-                    .gap_2()
-                    .items_start()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                    )
-                    .children(crate::update::ready_version(cx).map(|version| {
-                        col()
-                            .id("settings-update-card")
-                            .w_full()
-                            .gap_2()
-                            .p_3()
-                            .rounded(px(12.))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.secondary)
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(say!("新しいバージョン")),
-                            )
-                            .child(
-                                div()
-                                    .id("settings-update-version")
-                                    .aria_label(version.clone())
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(version)
-                                    .test_support(),
-                            )
-                            .child(feel::gloss(
-                                button("settings-update-now")
-                                    .icon(app_icon("refresh-cw"))
-                                    .label(say!("更新して再起動"))
-                                    .primary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
-                                    .w_full(),
-                            ))
-                            .test_support()
-                    })),
-            )
+            .child(settings_version(cx.entity(), cx).px_3().pt_2())
             .into_any_element()
     }
 
