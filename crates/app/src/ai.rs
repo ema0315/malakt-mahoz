@@ -7953,14 +7953,14 @@ impl Session {
         }
     }
 
-    fn forget_side(&mut self, cx: &mut Context<Self>) {
+    fn set_side_aside(&mut self, cx: &mut Context<Self>) {
         let chat = self.conversation.clone();
         if self.held_side(&chat, cx).is_none() {
             return;
         }
         let mut sides = None;
         let saved = self.keep(cx, |store| {
-            sides = Some(side::forget(store, &chat)?);
+            sides = Some(side::set_aside(store, &chat)?);
             Ok(())
         });
         if let Some(sides) = sides.filter(|_| saved) {
@@ -8638,7 +8638,7 @@ impl Session {
             return;
         }
         self.agent_profile = id.map(str::to_owned);
-        self.forget_side(cx);
+        self.set_side_aside(cx);
         if let Some(target) = self.agent_target() {
             agents::ask_again(&target, cx);
         }
