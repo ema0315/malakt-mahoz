@@ -322,6 +322,10 @@ impl Transformation {
         self
     }
 
+    pub(crate) fn translation(&self) -> Point<Pixels> {
+        self.translate
+    }
+
     pub(crate) fn into_matrix(
         self,
         center: Point<Pixels>,

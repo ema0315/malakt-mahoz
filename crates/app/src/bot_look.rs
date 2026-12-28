@@ -1,5 +1,4 @@
 use malakt_words::say;
-use std::f32::consts::PI;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
@@ -9,32 +8,88 @@ use malakt_core::bots::AiBot;
 
 const PERIOD: u64 = 1400;
 
-fn lift(t: f32, size: Pixels) -> Pixels {
-    size * (0.12 * (2. * PI * t).sin())
+fn bob(size: Pixels) -> TimedTransformation {
+    let reach = size * 0.12;
+    let at = |y: Pixels| Transformation::translate(point(px(0.), y));
+    TimedTransformation::new(Duration::from_millis(PERIOD))
+        .from(at(reach))
+        .to(at(-reach))
+        .with_easing(Easing::EaseInOut)
+        .alternate()
 }
 
-fn animation() -> Animation {
-    Animation::new(Duration::from_millis(PERIOD)).repeat()
+struct BobbingImage {
+    image: AnyElement,
+    motion: TimedTransformation,
 }
 
-fn hold(id: ElementId, child: AnyElement, size: Pixels, moving: bool) -> AnyElement {
-    let frame = div()
+impl Element for BobbingImage {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.image.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.image.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let motion = Some(self.motion);
+        window.with_image_motion(motion, |window| self.image.paint(window, cx));
+    }
+}
+
+fn hold(child: AnyElement, size: Pixels) -> AnyElement {
+    div()
         .size(size)
         .flex_none()
         .flex()
         .items_center()
-        .justify_center();
-    if !moving {
-        return frame.child(child).into_any_element();
-    }
-    frame
-        .child(
-            div()
-                .relative()
-                .child(child)
-                .with_animation(id, animation(), move |d, t| d.top(-lift(t, size))),
-        )
+        .justify_center()
+        .child(child)
         .into_any_element()
+}
+
+fn picture(image: std::sync::Arc<RenderImage>, size: Pixels, moving: bool, cx: &App) -> AnyElement {
+    let image = round_image(image, size);
+    if !moving || cx.reduce_motion() {
+        return hold(image, size);
+    }
+    let motion = bob(size);
+    hold(BobbingImage { image, motion }.into_any_element(), size)
 }
 
 #[derive(IntoElement)]
@@ -46,19 +101,12 @@ struct Bobbing {
 
 impl RenderOnce for Bobbing {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let reach = self.size * 0.12;
-        let at = |y: Pixels| Transformation::translate(point(px(0.), y));
-        let bob = TimedTransformation::new(Duration::from_millis(PERIOD))
-            .from(at(reach))
-            .to(at(-reach))
-            .with_easing(Easing::EaseInOut)
-            .alternate();
         svg()
             .path(self.path)
             .size(self.size)
             .flex_none()
             .text_color(self.color.unwrap_or(window.text_style().color))
-            .with_timed_transformation(bob)
+            .with_timed_transformation(bob(self.size))
     }
 }
 
@@ -81,7 +129,7 @@ pub fn avatar(
 }
 
 pub fn look(
-    id: impl Into<ElementId>,
+    _: impl Into<ElementId>,
     icon: &str,
     color: Option<&str>,
     size: Pixels,
@@ -93,7 +141,7 @@ pub fn look(
         .then(|| crate::icons::custom_image(icon, cx))
         .flatten();
     let image = match custom {
-        Some(image) => return hold(id.into(), round_image(image, size), size, moving),
+        Some(image) => return picture(image, size, moving, cx),
         None if is_custom => {
             crate::state::workspace_icon_path(Some(malakt_core::bots::DEFAULT_BOT_ICON))
         }
@@ -106,13 +154,13 @@ pub fn look(
             color,
             size,
         };
-        return hold(id.into(), bobbing.into_any_element(), size, false);
+        return hold(bobbing.into_any_element(), size);
     }
     let mut icon = Icon::default().path(image).size(size).flex_none();
     if let Some(color) = color {
         icon = icon.text_color(color);
     }
-    hold(id.into(), icon.into_any_element(), size, false)
+    hold(icon.into_any_element(), size)
 }
 
 pub fn face(
@@ -127,7 +175,7 @@ pub fn face(
         .then(|| crate::icons::custom_image(icon, cx))
         .flatten();
     if let Some(image) = custom {
-        return hold(id.into(), round_image(image, size), size, moving);
+        return picture(image, size, moving, cx);
     }
     let ground = crate::render::workspace_color(bot.color.as_deref())
         .map(|c| c.opacity(0.16))

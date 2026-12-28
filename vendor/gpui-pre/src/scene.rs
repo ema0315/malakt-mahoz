@@ -225,6 +225,39 @@ impl Scene {
         }
     }
 
+    pub(crate) fn insert_animated_image(
+        &mut self,
+        sprite: PolychromeSprite,
+        mut animation: SpriteAnimation,
+    ) {
+        animation.image = Some(sprite.bounds);
+        let pieces = match self.round_masks(&Primitive::PolychromeSprite(sprite), true) {
+            Some(masks) => masks
+                .into_iter()
+                .map(|bounds| ContentMask { bounds })
+                .collect(),
+            None => SmallVec::<[ContentMask<ScaledPixels>; 1]>::from_iter([sprite.content_mask]),
+        };
+        for content_mask in pieces {
+            let sprite = PolychromeSprite {
+                animation: SpriteAnimationId(self.animations.len() as u32),
+                content_mask,
+                ..sprite
+            };
+            if self.insert_reaching(sprite.into(), content_mask.bounds) {
+                self.animations.push(animation);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn image_motions(&self) -> Vec<Bounds<ScaledPixels>> {
+        self.animations
+            .iter()
+            .filter_map(|animation| animation.image)
+            .collect()
+    }
+
     fn sprite_pieces(&self, sprite: MonochromeSprite) -> SmallVec<[MonochromeSprite; 1]> {
         match self.round_masks(&Primitive::MonochromeSprite(sprite), true) {
             Some(masks) => masks
@@ -280,6 +313,7 @@ impl Scene {
                     base_color,
                     sprite_index: usize::MAX,
                     shimmer: Some((shimmer, at)),
+                    image: None,
                 });
             }
         }
@@ -289,6 +323,16 @@ impl Scene {
     /// synced animation clock, without the scene being rebuilt.
     pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
         for animation in &self.animations {
+            if let Some(base) = animation.image {
+                if let Some(sprite) = self.polychrome_sprites.get_mut(animation.sprite_index) {
+                    let pose = animation.transformation.at(elapsed);
+                    sprite.bounds = Bounds {
+                        origin: base.origin + pose.translation().scale(animation.scale_factor),
+                        size: base.size,
+                    };
+                }
+                continue;
+            }
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
@@ -489,7 +533,16 @@ impl Scene {
             match operation {
                 PaintOperation::Primitive(primitive) => {
                     // Animation ids index the scene they were inserted into.
-                    if let Primitive::MonochromeSprite(sprite) = primitive
+                    if let Primitive::PolychromeSprite(sprite) = primitive
+                        && let Some(animation) =
+                            prev_scene.animations.get(sprite.animation.0 as usize)
+                        && let Some(bounds) = animation.image
+                    {
+                        self.insert_animated_image(
+                            PolychromeSprite { bounds, ..*sprite },
+                            *animation,
+                        );
+                    } else if let Primitive::MonochromeSprite(sprite) = primitive
                         && let Some(animation) =
                             prev_scene.animations.get(sprite.animation.0 as usize)
                     {
@@ -548,6 +601,11 @@ impl Scene {
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
+                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
+                    animation.sprite_index = index;
+                }
+            }
+            for (index, sprite) in self.polychrome_sprites.iter().enumerate() {
                 if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
                     animation.sprite_index = index;
                 }
@@ -1532,6 +1590,7 @@ pub(crate) struct SpriteAnimation {
     base_color: Hsla,
     sprite_index: usize,
     shimmer: Option<(TextShimmer, Pixels)>,
+    image: Option<Bounds<ScaledPixels>>,
 }
 
 /// A band of light that keeps passing over the text painted inside
@@ -1586,6 +1645,7 @@ impl SpriteAnimation {
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
             shimmer: None,
+            image: None,
         }
     }
 }
@@ -1620,7 +1680,7 @@ impl From<SubpixelSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    pub animation: SpriteAnimationId,
     pub tile: AtlasTile,
     pub grayscale: PaddedBool32,
     pub opacity: f32,

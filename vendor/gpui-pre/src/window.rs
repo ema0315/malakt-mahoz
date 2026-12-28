@@ -20,7 +20,7 @@ use crate::{
     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
-    TextShimmer,
+    TextShimmer, TimedTransformation,
     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
     TextHalo, TextInk, TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
     TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
@@ -1290,6 +1290,9 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     text_shimmer: Option<TextShimmer>,
+    image_motion: Option<TimedTransformation>,
+    #[cfg(any(test, feature = "test-support"))]
+    draws: u64,
     text_halo: Option<TextHalo>,
     text_ink: Option<TextInk>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
@@ -2510,6 +2513,9 @@ impl Window {
             rounded_clip_stack: Vec::new(),
             element_opacity: 1.0,
             text_shimmer: None,
+            image_motion: None,
+            #[cfg(any(test, feature = "test-support"))]
+            draws: 0,
             text_halo: None,
             text_ink: None,
             requested_autoscroll: None,
@@ -3393,6 +3399,12 @@ impl Window {
         self.rendered_frame.drawn_views.clone()
     }
 
+    /// How many frames of this window were drawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
     /// Returns `view` and the views around it, from `view` out to the window's root, in the
     /// most recently rendered frame.
     #[cfg(any(test, feature = "test-support"))]
@@ -3416,6 +3428,25 @@ impl Window {
         let result = f(self);
         self.text_shimmer = outer;
         result
+    }
+
+    /// Paints the images inside `f` moving by the translation of `motion`,
+    /// without them being drawn again.
+    pub fn with_image_motion<R>(
+        &mut self,
+        motion: Option<TimedTransformation>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = std::mem::replace(&mut self.image_motion, motion);
+        let result = f(self);
+        self.image_motion = outer;
+        result
+    }
+
+    /// Where each image that moves on its own was painted in the last frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn image_motions(&self) -> Vec<Bounds<ScaledPixels>> {
+        self.rendered_frame.scene.image_motions()
     }
 
     /// Paints the text and the still icons inside `f` over a halo of `halo`, so they can be
@@ -4046,6 +4077,10 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.draws += 1;
+        }
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -5848,7 +5883,7 @@ impl Window {
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
-                pad: 0,
+                animation: SpriteAnimationId::NONE,
                 grayscale: false.into(),
                 bounds,
                 corner_radii: Default::default(),
@@ -6088,16 +6123,25 @@ impl Window {
             .scale(self.scale_factor());
         let opacity = self.element_opacity();
 
-        self.next_frame.scene.insert_primitive(PolychromeSprite {
+        let sprite = PolychromeSprite {
             order: 0,
-            pad: 0,
+            animation: SpriteAnimationId::NONE,
             grayscale: grayscale.into(),
             bounds: visible_bounds_snapped,
             content_mask,
             corner_radii,
             tile: sub_tile,
             opacity,
-        });
+        };
+        match self.image_motion {
+            Some(motion) => {
+                let animation = SpriteAnimation::new(motion, Point::default(), self.scale_factor());
+                self.next_frame
+                    .scene
+                    .insert_animated_image(sprite, animation);
+            }
+            None => self.next_frame.scene.insert_primitive(sprite),
+        }
         Ok(())
     }
 
