@@ -6974,6 +6974,12 @@ fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
     assert_eq!(*checked.lock().unwrap(), [None]);
     assert!(has(cx, window, "update-now"));
     assert!(installed.lock().unwrap().is_empty());
+    ui(cx, window, |window, _| {
+        assert!(
+            window.find("update-now").bounds().right()
+                < window.find(("theme", 0usize)).bounds().left()
+        );
+    });
     cx.update(malakt_mahoz::update::check_now);
     cx.run_until_parked();
     assert_eq!(checked.lock().unwrap().len(), 1);
@@ -7003,6 +7009,21 @@ fn settings_show_the_version_of_the_app_without_an_updater(cx: &mut TestAppConte
         );
         assert!(unseen(window, "auto-update-switch"));
     });
+}
+
+#[gpui_kit::test]
+fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, _) = open(cx, wide());
+    click(cx, window, "open-settings");
+    assert!(!has(cx, window, "settings-update-now"));
+
+    let root = tempfile::tempdir().unwrap();
+    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    let mut restart = cx.expect_restart();
+    click(cx, window, "settings-update-now");
+    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+    assert!(restart.try_recv().unwrap().is_some());
 }
 
 #[gpui_kit::test]
