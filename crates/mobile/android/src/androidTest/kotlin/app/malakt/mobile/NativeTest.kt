@@ -1298,7 +1298,7 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         ui.onNodeWithTag("app-mark-icon", true).assertDoesNotExist()
         val top = ui.onNodeWithTag("app-mark", true).fetchSemanticsNode().boundsInRoot.top
-        val bottom = ui.onNodeWithTag("unlock").fetchSemanticsNode().boundsInRoot.bottom
+        val bottom = ui.onNodeWithTag(if (shown("profile")) "profile" else "unlock").fetchSemanticsNode().boundsInRoot.bottom
         val room = ui.onRoot().fetchSemanticsNode().boundsInRoot
         assertEquals(room.center.y, (top + bottom) / 2, with(ui.density) { 4.dp.toPx() })
         unlock()
@@ -4765,7 +4765,7 @@ open class NativeTest : Screens() {
         tap("calendar-into:$calendar")
         tap("pick:$space")
         capture("calendar")
-        val (workspace, into) = listOf("ワークスペース", "追加先").map { ui.onNodeWithText(tr(it), useUnmergedTree = true).fetchSemanticsNode().size.height }
+        val (workspace, into) = listOf("ワークスペース", "追加先").map { ui.onNode(hasText(tr(it)) and hasAnyAncestor(hasTestTag("calendar")), true).fetchSemanticsNode().size.height }
         assertEquals(into, workspace)
         tap("calendar-sync")
         until { calendarTasks().any { it.text("title") == CAT } }
