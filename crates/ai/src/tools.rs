@@ -5539,6 +5539,12 @@ mod tests {
         assert!(voice.contains("返事はユーザーの言葉"));
     }
 
+    fn every_tool() -> Vec<ToolDef> {
+        let mut all = definitions();
+        all.extend(crate::api::definitions(crate::api::Group::App));
+        all
+    }
+
     fn told() -> String {
         let used = [RUN_SHELL, ASK_BOT, "create_artifact"];
         let guides = guides_for(&used).into_iter().map(|(_, guide)| guide);
@@ -5581,11 +5587,67 @@ mod tests {
     #[test]
     fn the_fixed_instructions_stay_within_their_size() {
         let size = crate::compact::tokens_of(&system_prompt(""));
-        let mut all = definitions();
-        all.extend(crate::api::definitions(crate::api::Group::App));
-        let offered = crate::toolbox::offered(all);
+        let offered = crate::toolbox::offered(every_tool());
         let size = size + crate::compact::fixed_tokens("", &offered);
         assert!(size <= crate::compact::FIXED_TOKENS, "{size}");
+    }
+
+    #[test]
+    fn a_roomy_model_gets_whole_definitions_within_the_fixed_size() {
+        use crate::compact::FIXED_TOKENS;
+        use crate::toolbox;
+        let system = system_prompt("");
+        let offered = toolbox::offered(every_tool());
+        let talker = toolbox::talking_in_detail(&offered, every_tool()).unwrap();
+        let given: Vec<&str> = talker.iter().map(|t| t.name.as_ref()).collect();
+        let size = crate::compact::fixed_tokens(&talk_lines(&system, &given), &talker);
+        assert!(size <= FIXED_TOKENS, "{size}");
+        let listed = &talker.last().unwrap().description;
+        assert!(listed.contains("\nterminal: "), "{listed}");
+        let whole = every_tool()
+            .into_iter()
+            .find(|t| t.name == "create_task")
+            .unwrap();
+        assert!(talker.contains(&whole));
+        for name in ["list_ai_skills", "set_assignee", "navigate"] {
+            assert!(given.contains(&name), "{name}");
+        }
+
+        let room = FIXED_TOKENS - 1_000 - crate::compact::tokens_of(&system);
+        let worker = toolbox::worker_in_detail(every_tool(), &[], room);
+        let given: Vec<&str> = worker.iter().map(|t| t.name.as_ref()).collect();
+        for name in ["set_assignee", "create_artifact", "terminal"] {
+            assert!(given.contains(&name), "{name}: {given:?}");
+        }
+        let guides: String = guides_for(&given).into_iter().map(|(_, g)| g).collect();
+        let size = crate::compact::fixed_tokens(&format!("{system}{guides}"), &worker);
+        assert!(size <= FIXED_TOKENS, "{size}");
+    }
+
+    #[test]
+    fn the_fixed_part_is_the_same_bytes_every_time() {
+        use crate::toolbox;
+        let made = || {
+            let offered = toolbox::offered(every_tool());
+            let talker = toolbox::talking_in_detail(&offered, every_tool()).unwrap();
+            let worker = toolbox::worker_in_detail(every_tool(), &[], 16_000);
+            (system_prompt("- q7xk2mvp"), offered, talker, worker)
+        };
+        assert_eq!(made(), made());
+    }
+
+    #[test]
+    fn tools_named_for_a_job_follow_the_unchanged_usual_ones() {
+        let usual = crate::toolbox::worker_in_detail(every_tool(), &[], 17_000);
+        let named = crate::toolbox::worker_in_detail(every_tool(), &["set_appearance"], 17_000);
+        assert_eq!(&named[..usual.len()], usual.as_slice());
+        assert_eq!(named.len(), usual.len() + 1);
+    }
+
+    #[test]
+    fn a_small_window_keeps_the_short_definitions() {
+        assert!(!crate::toolbox::roomy("q7xk2mvp", Some(127_999)));
+        assert!(crate::toolbox::roomy("q7xk2mvp", Some(128_000)));
     }
 
     #[test]

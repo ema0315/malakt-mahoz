@@ -3454,7 +3454,9 @@ fn reads_and_calls_a_listed_tool_here(cx: &mut TestAppContext, spot: Spot) {
     assert_eq!(bot(cx, &world.b.id).name, "て煮て食う", "{spot:?}");
     let sent = world.sent.lock().unwrap().clone();
     assert!(
-        !sent[0]["tools"].to_string().contains("update_ai_bot"),
+        !sent[0]["tools"]
+            .to_string()
+            .contains("\"name\":\"update_ai_bot\""),
         "{spot:?}"
     );
     let offered = sent[1]["tools"].to_string();

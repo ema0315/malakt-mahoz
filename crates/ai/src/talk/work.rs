@@ -3,7 +3,10 @@ use std::cell::RefCell;
 use serde_json::Value;
 
 use super::{Ask, Halt, Line, Step, Talk, Tools};
-use crate::compact::{fixed_tokens, said_talk, used_before, work_log, TALK_TOKENS, WORK_MARK};
+use crate::api::ToolDef;
+use crate::compact::{
+    fixed_tokens, said_talk, tokens_of, used_before, work_log, FIXED_TOKENS, TALK_TOKENS, WORK_MARK,
+};
 use crate::fresh;
 use crate::toolbox;
 use crate::tools::{work_lines, NOTE_HEAD};
@@ -38,7 +41,15 @@ impl Talk {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        let offered = toolbox::worker(tools.all(), &names);
+        let roomy = toolbox::roomy(ask.model, ask.window);
+        let offered = match roomy {
+            true => {
+                let all = tools.all();
+                let room = room_for_tools(ask.system, &all);
+                toolbox::worker_in_detail(all, &names, room)
+            }
+            false => toolbox::worker(tools.all(), &names),
+        };
         let given: Vec<&str> = offered.iter().map(|tool| tool.name.as_ref()).collect();
         #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
         let mut system = format!("{WORKER_PROMPT}\n\n{}", work_lines(ask.system, &given));
@@ -53,7 +64,11 @@ impl Talk {
             show_writing: false,
             ..*ask
         };
-        let room = TALK_TOKENS.saturating_sub(fixed_tokens(&system, &offered));
+        let fixed = fixed_tokens(&system, &offered);
+        let room = match roomy {
+            true => TALK_TOKENS,
+            false => TALK_TOKENS.saturating_sub(fixed),
+        };
         let mut worker = Talk::new(brief(&self.turns, args["context"].as_str(), room));
         let briefed = worker.turns.len();
         worker.lean = true;
@@ -109,6 +124,16 @@ impl Talk {
         };
         Worked { output, heard }
     }
+}
+
+const SPARE_TOKENS: u64 = 1_000;
+
+fn room_for_tools(system: &str, all: &[ToolDef]) -> u64 {
+    let every: Vec<&str> = all.iter().map(|tool| tool.name.as_ref()).collect();
+    let told = tokens_of(WORKER_PROMPT)
+        + tokens_of(&work_lines(system, &every))
+        + tokens_of(&toolbox::index(all));
+    FIXED_TOKENS.saturating_sub(told + SPARE_TOKENS)
 }
 
 fn brief(turns: &[Turn], context: Option<&str>, room: u64) -> Vec<Turn> {

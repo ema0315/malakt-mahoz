@@ -102,12 +102,17 @@ impl Talk {
             }
             fits
         };
-        let alone = (self.alone && runs_an_agent(line))
+        let roomy = toolbox::roomy(ask.model, ask.window);
+        let mut alone = (self.alone && runs_an_agent(line))
             .then(|| toolbox::alone(ask.tools, tools.all()))
             .flatten();
+        if let Some(alone) = alone.as_mut().filter(|_| roomy) {
+            toolbox::detailed(alone, &tools.all());
+        }
         self.lean |= alone.is_some();
         let light = match alone {
             Some(_) => None,
+            None if roomy => toolbox::talking_in_detail(ask.tools, tools.all()),
             None => toolbox::talking(ask.tools, tools.all()),
         };
         let system = light.as_ref().map(|light| {
