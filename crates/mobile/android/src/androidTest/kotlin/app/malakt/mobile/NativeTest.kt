@@ -4120,7 +4120,7 @@ open class NativeTest : Screens() {
 
     @Test fun aDoubleTapOnATerminalOfThePcOffersToPaste() {
         val pane = terminalOfPc()
-        ui.runOnUiThread { m.copy("q7xk2mvp", "q7xk2mvp") }
+        ui.runOnUiThread { m.copy("q7xk2mvp") }
         ui.onNodeWithTag("pc-screen").performTouchInput { click() }
         ui.waitForIdle()
         assertFalse(shown("menu:貼り付け"))
@@ -4141,7 +4141,7 @@ open class NativeTest : Screens() {
 
     @Test fun aTapOnTheCursorOfATerminalOfThePcOffersToPaste() {
         val pane = terminalOfPc()
-        ui.runOnUiThread { m.copy("q7xk2mvp", "q7xk2mvp") }
+        ui.runOnUiThread { m.copy("q7xk2mvp") }
         ui.onNodeWithTag("pc-screen").performTouchInput { click() }
         ui.waitForIdle()
         assertFalse(shown("menu:貼り付け"))

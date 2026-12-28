@@ -70,7 +70,10 @@ impl Read for Until<'_> {
         if left.is_zero() {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
-        self.stream.set_read_timeout(Some(left))?;
+        match self.stream.set_read_timeout(Some(left)) {
+            Err(e) if e.kind() != std::io::ErrorKind::InvalidInput => return Err(e),
+            _ => {}
+        }
         self.stream.read(buf)
     }
 }

@@ -699,7 +699,7 @@ impl CalDavSettings {
             });
             let marked = store.undo_mark();
             cx.notify();
-            result.and_then(|_| marked).map_err(|e| e.to_string())
+            result.and(marked).map_err(|e| e.to_string())
         })
     }
 

@@ -915,6 +915,7 @@ impl Watched {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn pill(
     provider: Provider,
     model: &str,
