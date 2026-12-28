@@ -9900,7 +9900,7 @@ impl MainView {
         let body = col()
             .id("ai-editor-body")
             .max_h(px(520.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(inner.flex_none());
         self.dialog_as("dialog", px(560.), title, col().child(body), cx)
     }
@@ -9920,7 +9920,7 @@ impl MainView {
             .id("section-body")
             .gap_3()
             .max_h(px(520.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(card.flex_none())
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().text_sm().text_color(danger).child(error))
