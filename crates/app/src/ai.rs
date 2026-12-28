@@ -12000,8 +12000,12 @@ impl Session {
             effort,
             settings: chosen.clone(),
         };
+        let worker = malakt_ai::talk::is_worker_prompt(&prompt);
         let held = keep.as_ref().and_then(|keep| {
             let mut kept = keep.lock();
+            if !worker {
+                kept.close_workers(&keep.chat);
+            }
             kept.agents
                 .keep_only(&keep.chat, |agent| agent.seat == seat);
             let now = cx.background_executor().now();
@@ -12083,6 +12087,7 @@ impl Session {
             events,
             turn,
             talked: Talked::new(String::new(), String::new()),
+            worker,
         };
         let output = output?;
         if !listed.is_empty() {
@@ -12189,9 +12194,14 @@ impl Session {
             true => place.shell.profile_id(),
             false => program.clone(),
         };
+        let worker = malakt_ai::talk::is_worker_prompt(&prompt);
         let held = keep.as_ref().and_then(|keep| {
             let now = cx.background_executor().now();
-            keep.lock().cursors.take(&keep.chat, now, |held| {
+            let mut kept = keep.lock();
+            if !worker {
+                kept.close_workers(&keep.chat);
+            }
+            kept.cursors.take(&keep.chat, now, |held| {
                 held.program == seated
                     && held.model == model
                     && held.key == key
@@ -12232,6 +12242,7 @@ impl Session {
                 key: key.to_owned(),
                 id,
                 talked: Talked::new(prompt, answered),
+                worker,
             };
             keep.lock().cursors.put(&keep.chat, executor.now(), cursor);
             keep.sweep_later(executor);

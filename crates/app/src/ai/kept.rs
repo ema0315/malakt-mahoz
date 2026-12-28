@@ -26,6 +26,7 @@ pub(crate) struct Agent {
     pub events: Events,
     pub turn: Turn,
     pub talked: Talked,
+    pub worker: bool,
 }
 
 pub(crate) enum Lost {
@@ -72,6 +73,7 @@ pub(crate) struct Cursor {
     pub key: String,
     pub id: String,
     pub talked: Talked,
+    pub worker: bool,
 }
 
 #[derive(Default)]
@@ -84,6 +86,11 @@ impl Kept {
     pub fn close(&mut self, chat: &str) {
         self.agents.close(chat);
         self.cursors.close(chat);
+    }
+
+    pub fn close_workers(&mut self, chat: &str) {
+        self.agents.keep_only(chat, |agent| !agent.worker);
+        self.cursors.keep_only(chat, |cursor| !cursor.worker);
     }
 
     pub fn clear(&mut self) {
