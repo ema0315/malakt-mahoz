@@ -1,7 +1,9 @@
 pub mod host;
+pub mod queue;
 pub mod wire;
 
 use malakt_words::say;
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -174,19 +176,21 @@ pub trait Shared: Sized + 'static {
 
     fn take(&mut self, fields: Map<String, Value>, cx: &mut Context<Self>);
 
-    fn lists() -> &'static [&'static str] {
-        &[]
-    }
+    fn lists(&self, _only: Option<&HashSet<String>>, _send: &mut Lists<'_>) {}
 
     fn run(&mut self, cmd: Self::Cmd, cx: &mut Context<Self>);
 
     fn take_event(&mut self, _event: Value, _cx: &mut Context<Self>) {}
+
+    fn fell_behind(&mut self, _cx: &mut Context<Self>) {}
 }
 
 type Shown = Rc<dyn Fn(Option<&HashSet<String>>, &App) -> Option<Map<String, Value>>>;
+type ShownLists = Rc<dyn Fn(Option<&HashSet<String>>, &mut Lists<'_>, &App)>;
 type Run = Rc<dyn Fn(Value, &mut App) -> Result<(), String>>;
 type Take = Rc<dyn Fn(Map<String, Value>, &mut App) -> bool>;
 type TakeEvent = Rc<dyn Fn(Value, &mut App) -> bool>;
+type FellBehind = Rc<dyn Fn(&mut App)>;
 type Maker = Rc<dyn Fn(&str, &mut App) -> bool>;
 type Handler = Rc<dyn Fn(Value, Option<u64>, &mut App)>;
 type OnReady = Box<dyn FnOnce(&mut App)>;
@@ -197,15 +201,17 @@ struct Owned {
     id: EntityId,
     entity: AnyWeakEntity,
     shown: Shown,
+    lists: ShownLists,
     run: Run,
     last: Map<String, Value>,
-    lists: &'static [&'static str],
+    sent: SentLists,
     _subscriptions: Vec<Subscription>,
 }
 
 struct Mirror {
     take: Take,
     event: TakeEvent,
+    fell_behind: FellBehind,
     held: Option<AnyEntity>,
 }
 
@@ -263,6 +269,14 @@ pub fn share<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App
             weak.upgrade().map(|e| e.read(cx).shown(only, cx))
         }
     });
+    let lists: ShownLists = Rc::new({
+        let weak = weak.clone();
+        move |only: Option<&HashSet<String>>, send: &mut Lists<'_>, cx: &App| {
+            if let Some(e) = weak.upgrade() {
+                e.read(cx).lists(only, send);
+            }
+        }
+    });
     let run: Run = Rc::new({
         let weak = weak.clone();
         move |cmd: Value, cx: &mut App| {
@@ -288,9 +302,10 @@ pub fn share<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App
         id,
         entity: entity.downgrade().into(),
         shown,
+        lists,
         run,
         last: Map::new(),
-        lists: T::lists(),
+        sent: SentLists::default(),
         _subscriptions: vec![changed, released],
     };
     ipc(cx).owned.insert(key.clone(), owned);
@@ -398,17 +413,39 @@ fn schedule_flush(cx: &mut App) {
 pub(crate) fn flush(cx: &mut App) {
     let dirty: Vec<(String, Option<HashSet<String>>)> = ipc(cx).dirty.drain().collect();
     for (key, only) in dirty {
-        let Some(shown) = ipc(cx).owned.get(&key).map(|o| o.shown.clone()) else {
+        let Some((shown, lists)) = ipc(cx)
+            .owned
+            .get(&key)
+            .map(|o| (o.shown.clone(), o.lists.clone()))
+        else {
             continue;
         };
         let Some(now) = shown(only.as_ref(), cx) else {
             continue;
         };
+        let Some(mut sent) = ipc(cx)
+            .owned
+            .get_mut(&key)
+            .map(|o| std::mem::take(&mut o.sent))
+        else {
+            continue;
+        };
+        let mut changed = Map::new();
+        lists(
+            only.as_ref(),
+            &mut Lists {
+                sent: &mut sent,
+                whole: false,
+                out: &mut changed,
+            },
+            cx,
+        );
         let state = ipc(cx);
         let Some(owned) = state.owned.get_mut(&key) else {
             continue;
         };
-        let changed = changed_fields(&owned.last, &now, owned.lists);
+        owned.sent = sent;
+        changed.extend(changed_fields(&owned.last, &now));
         if changed.is_empty() {
             continue;
         }
@@ -422,24 +459,103 @@ pub(crate) fn flush(cx: &mut App) {
     }
 }
 
-fn changed_fields(
-    last: &Map<String, Value>,
-    now: &Map<String, Value>,
-    lists: &[&str],
-) -> Map<String, Value> {
+fn changed_fields(last: &Map<String, Value>, now: &Map<String, Value>) -> Map<String, Value> {
     now.iter()
         .filter(|(name, value)| last.get(*name) != Some(*value))
-        .map(|(name, value)| {
-            let spliced = match (lists.contains(&name.as_str()), last.get(name), value) {
-                (true, Some(Value::Array(before)), Value::Array(after)) => {
-                    let at = before.iter().zip(after).take_while(|(a, b)| a == b).count();
-                    Some(serde_json::json!({ "at": at, "tail": after[at..] }))
-                }
-                _ => None,
-            };
-            (name.clone(), spliced.unwrap_or_else(|| value.clone()))
-        })
+        .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
+}
+
+#[derive(Default)]
+struct SentLists(HashMap<&'static str, Box<dyn Any>>);
+
+pub struct Lists<'a> {
+    sent: &'a mut SentLists,
+    whole: bool,
+    out: &'a mut Map<String, Value>,
+}
+
+impl Lists<'_> {
+    pub fn put<T>(&mut self, name: &'static str, now: &[T])
+    where
+        T: Clone + PartialEq + Serialize + 'static,
+    {
+        let before = self
+            .sent
+            .0
+            .get_mut(name)
+            .and_then(|list| list.downcast_mut::<Vec<T>>());
+        let value = match before {
+            Some(before) if !self.whole => {
+                let was = before.len();
+                let at = before.iter().zip(now).take_while(|(a, b)| a == b).count();
+                if at == was && at == now.len() {
+                    return;
+                }
+                serde_json::to_value(&now[at..]).map(|tail| {
+                    before.truncate(at);
+                    before.extend_from_slice(&now[at..]);
+                    serde_json::json!({ "was": was, "at": at, "tail": tail })
+                })
+            }
+            before => {
+                let first = before.is_none();
+                serde_json::to_value(now).inspect(|_| {
+                    if first {
+                        self.sent.0.insert(name, Box::new(now.to_vec()));
+                    }
+                })
+            }
+        };
+        match value {
+            Ok(value) => {
+                self.out.insert(name.to_owned(), value);
+            }
+            Err(error) => eprintln!(
+                "{}",
+                say!(
+                    "一覧「{name}」を別のウィンドウに送れる形にできませんでした: {error}",
+                    name,
+                    error
+                )
+            ),
+        }
+    }
+}
+
+fn whole(key: &str, cx: &mut App) -> Option<Map<String, Value>> {
+    let (shown, lists) = ipc(cx)
+        .owned
+        .get(key)
+        .map(|o| (o.shown.clone(), o.lists.clone()))?;
+    let mut fields = shown(None, cx)?;
+    let mut sent = std::mem::take(&mut ipc(cx).owned.get_mut(key)?.sent);
+    if ipc(cx).children.is_empty() {
+        sent = SentLists::default();
+    }
+    let mut all = Map::new();
+    lists(
+        None,
+        &mut Lists {
+            sent: &mut sent,
+            whole: true,
+            out: &mut all,
+        },
+        cx,
+    );
+    let owned = ipc(cx).owned.get_mut(key)?;
+    owned.sent = sent;
+    owned.last = fields.clone();
+    fields.extend(all);
+    Some(fields)
+}
+
+pub fn ask_again(key: &str, cx: &mut App) -> bool {
+    ipc(cx).parent.as_ref().is_some_and(|p| {
+        p.send(Msg::Resend {
+            key: key.to_owned(),
+        })
+    })
 }
 
 pub fn take_list<T: DeserializeOwned>(list: &mut Vec<T>, value: Value) -> bool {
@@ -459,9 +575,10 @@ pub fn take_list<T: DeserializeOwned>(list: &mut Vec<T>, value: Value) -> bool {
         },
         Value::Object(mut splice) => {
             let at = splice.get("at").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let was = splice.get("was").and_then(Value::as_u64);
             let tail = splice.remove("tail").unwrap_or(Value::Array(Vec::new()));
             match serde_json::from_value::<Vec<T>>(tail) {
-                Ok(tail) if at <= list.len() => {
+                Ok(tail) if at <= list.len() && was.is_none_or(|was| was == list.len() as u64) => {
                     list.truncate(at);
                     list.extend(tail);
                     true
@@ -502,14 +619,8 @@ pub fn add_child_as(id: u64, peer: Peer, inbox: Inbox, cx: &mut App) {
     flush(cx);
     let keys: Vec<String> = ipc(cx).owned.keys().cloned().collect();
     for key in keys {
-        let Some(shown) = ipc(cx).owned.get(&key).map(|o| o.shown.clone()) else {
-            continue;
-        };
-        if let Some(now) = shown(None, cx) {
-            if let Some(owned) = ipc(cx).owned.get_mut(&key) {
-                owned.last = now.clone();
-            }
-            peer.send(Msg::State { key, fields: now });
+        if let Some(fields) = whole(&key, cx) {
+            peer.send(Msg::State { key, fields });
         }
     }
     peer.send(Msg::Ready);
@@ -597,6 +708,15 @@ fn from_child(id: u64, msg: Msg, cx: &mut App) {
                         error
                     )
                 );
+            }
+        }
+        Msg::Resend { key } => {
+            flush(cx);
+            let Some(peer) = child_peer(id, cx) else {
+                return;
+            };
+            if let Some(fields) = whole(&key, cx) {
+                peer.send(Msg::State { key, fields });
             }
         }
         Msg::Window(note) => {
@@ -761,6 +881,13 @@ fn from_parent(msg: Msg, cx: &mut App) {
             ipc(cx).waiting.remove(&key);
             ipc(cx).waiting_events.remove(&key);
         }
+        Msg::Stale { key } => {
+            ask_again(&key, cx);
+            let hook = ipc(cx).mirrors.get(&key).map(|m| m.fell_behind.clone());
+            if let Some(hook) = hook {
+                hook(cx);
+            }
+        }
         Msg::Ready => {
             let state = ipc(cx);
             state.ready = true;
@@ -861,14 +988,26 @@ fn add_mirror<T: Shared>(key: String, entity: &Entity<T>, held: Option<AnyEntity
         let weak = weak.clone();
         move |fields, cx| weak.update(cx, |this, cx| this.take(fields, cx)).is_ok()
     });
+    let fell_behind: FellBehind = Rc::new({
+        let weak = weak.clone();
+        move |cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| this.fell_behind(cx));
+        }
+    });
     let event: TakeEvent = Rc::new(move |event, cx| {
         weak.update(cx, |this, cx| this.take_event(event, cx))
             .is_ok()
     });
     let state = ipc(cx);
-    state
-        .mirrors
-        .insert(key.clone(), Mirror { take, event, held });
+    state.mirrors.insert(
+        key.clone(),
+        Mirror {
+            take,
+            event,
+            fell_behind,
+            held,
+        },
+    );
     let waiting = state.waiting.remove(&key);
     let events = state.waiting_events.remove(&key).unwrap_or_default();
     if let Some(fields) = waiting {

@@ -104,6 +104,7 @@ pub struct Turn {
     models: Vec<CatalogModel>,
     writes: Vec<String>,
     voice: Option<Voice>,
+    wsl: bool,
     desk: Option<Arc<Desk>>,
     cut: Vec<Arc<Mutex<Option<Call>>>>,
     bare: Option<String>,
@@ -169,6 +170,7 @@ impl Turn {
             models: Vec::new(),
             writes: Vec::new(),
             voice: None,
+            wsl: false,
             desk: None,
             cut: Vec::new(),
             bare: None,
@@ -176,8 +178,9 @@ impl Turn {
     }
 
     pub fn hears(&mut self, agent: &str, shell: &Shell, voice: Voice) {
-        if !shell.is_wsl() && !TOOLS_APART.contains(&agent) {
+        if !TOOLS_APART.contains(&agent) {
             self.voice = Some(voice);
+            self.wsl = shell.is_wsl();
         }
     }
 
@@ -188,7 +191,7 @@ impl Turn {
         let Some(offered) = crate::wire::offered(prompt) else {
             return;
         };
-        match Desk::open(&offered.tools, voice) {
+        match Desk::open(&offered.tools, voice, self.wsl) {
             Ok(desk) => {
                 self.desk = Some(Arc::new(desk));
                 self.bare = Some(offered.bare);
