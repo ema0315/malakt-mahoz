@@ -60,7 +60,7 @@ fun Mobile.go(to: JSONObject, window: Window = this.window) {
             window.task = id
         }
         "status" -> changeStatus(id)
-        "copy" -> copy(to.text("text"), to.text("notice"))
+        "copy" -> copy(to.text("text"))
         "delete_tasks" -> deleteTasks(to.strings("ids"), to.optBoolean("shared"))
         "paste_tasks" -> pasteTasks(window)
         "plugin" -> run { runPlugin(to.text("plugin"), to.text("command"), id) }
