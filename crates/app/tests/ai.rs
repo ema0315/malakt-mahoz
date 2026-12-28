@@ -10059,7 +10059,7 @@ fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_
     assert!(receive(cx, "h8mk45"));
     assert_eq!(run(cx), 0);
     world.reply(text_reply("名前はまだ無い。"));
-    session(cx).update(cx, |s, cx| s.answer(Decision::Deny, cx));
+    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Deny, cx));
     wait(cx, "返事", |s| !s.busy);
 
     world.reply(text_reply("どこで生れたか"));
@@ -10093,7 +10093,7 @@ fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mu
     session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
     wait(cx, "確認カード", |s| s.pending.is_some());
     world.reply(text_reply("名前はまだ無い。"));
-    session(cx).update(cx, |s, cx| s.answer(Decision::Allow, cx));
+    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Allow, cx));
     wait(cx, "返事", |s| !s.busy);
 }
 
