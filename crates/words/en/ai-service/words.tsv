@@ -325,3 +325,5 @@ bot のルーティンを削除する	Delete a routine of a bot
 bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした	The bot finished without writing a reply. Asking it to continue got no reply either
 セッション	Session
 セッション {amount}	Session {amount}
+{name} から {minutes} 分たっても返事が届きません。もう一度送ってください	No reply from {name} after {minutes} {minutes|minute|minutes}. Send it again
+（{name} から終わりの知らせが届かないため、ここまでを返事にします）	({name} never said it had finished, so this is the reply so far)

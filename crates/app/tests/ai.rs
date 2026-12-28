@@ -6851,6 +6851,33 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn an_answer_that_an_agent_never_ends_reaches_the_bot(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_agent_command(cx, &common::acp_agent_that_never_ends(dir.path()));
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    say(cx, window, &pane, "吾輩は猫である");
+    for _ in 0..200 {
+        if !read(cx, |s| s.busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(malakt_ai::acp::ANSWERED_PATIENCE);
+        cx.run_until_parked();
+    }
+    assert!(read(cx, |s| s.items.iter().any(
+        |item| format!("{item:?}").contains("終わりの知らせが届かない")
+    )));
+    assert!(world.sent().is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn an_agent_keeps_its_session_while_it_uses_a_tool(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let dir = tempfile::tempdir().unwrap();

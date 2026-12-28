@@ -96,7 +96,11 @@ pub struct Turn {
     outcome: Option<Result<String, String>>,
     models: Vec<CatalogModel>,
     writes: Vec<String>,
+    gave_up: bool,
 }
+
+pub const ANSWERED_PATIENCE: Duration = Duration::from_secs(3 * 60);
+pub const SILENT_PATIENCE: Duration = Duration::from_secs(15 * 60);
 
 impl Turn {
     pub fn reply(
@@ -157,6 +161,7 @@ impl Turn {
             outcome: None,
             models: Vec::new(),
             writes: Vec::new(),
+            gave_up: false,
         }
     }
 
@@ -195,6 +200,14 @@ impl Turn {
 
     pub fn outcome(&self) -> Option<&Result<String, String>> {
         self.outcome.as_ref()
+    }
+
+    pub fn gave_up(&self) -> bool {
+        self.gave_up
+    }
+
+    fn answered(&self) -> bool {
+        self.step == Step::Prompt && self.calls.now().is_none() && !self.text.trim().is_empty()
     }
 
     pub fn filled(&self, command: &str) -> bool {
@@ -770,6 +783,39 @@ impl Follow for Turn {
 
     fn take_writes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.writes)
+    }
+
+    fn patience(&self) -> Option<Duration> {
+        if self.outcome.is_some() {
+            return None;
+        }
+        Some(match self.answered() {
+            true => ANSWERED_PATIENCE,
+            false => SILENT_PATIENCE,
+        })
+    }
+
+    fn give_up(&mut self) {
+        if self.outcome.is_some() {
+            return;
+        }
+        self.gave_up = true;
+        if self.answered() {
+            let note = say!(
+                "（{name} から終わりの知らせが届かないため、ここまでを返事にします）",
+                name = self.name
+            );
+            let text = format!("{}\n\n{note}", self.reply_text().trim_end());
+            self.step = Step::Done;
+            self.outcome = Some(Ok(text));
+        } else {
+            let text = say!(
+                "{name} から {minutes} 分たっても返事が届きません。もう一度送ってください",
+                name = self.name,
+                minutes = SILENT_PATIENCE.as_secs() / 60
+            );
+            self.fail(text);
+        }
     }
 }
 
@@ -1671,6 +1717,40 @@ mod tests {
         started(&mut turn);
         sent(&mut turn);
         turn
+    }
+
+    #[test]
+    fn an_answer_without_an_end_becomes_the_reply() {
+        let mut turn = prompted();
+        assert_eq!(turn.patience(), Some(SILENT_PATIENCE));
+        turn.line(&update(
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "名前はまだ無い"}}),
+        ));
+        assert_eq!(turn.patience(), Some(ANSWERED_PATIENCE));
+        turn.give_up();
+        assert!(turn.gave_up() && turn.done());
+        assert_eq!(
+            turn.outcome(),
+            Some(&Ok(
+                "名前はまだ無い\n\n（k3vn8rtc から終わりの知らせが届かないため、ここまでを返事にします）"
+                    .to_owned()
+            ))
+        );
+        assert_eq!(turn.patience(), None);
+    }
+
+    #[test]
+    fn a_silent_agent_is_reported_after_a_longer_wait() {
+        let mut turn = prompted();
+        turn.line(&own_tool("search"));
+        assert_eq!(turn.patience(), Some(SILENT_PATIENCE));
+        turn.give_up();
+        assert_eq!(
+            turn.outcome(),
+            Some(&Err(
+                "k3vn8rtc から 15 分たっても返事が届きません。もう一度送ってください".to_owned()
+            ))
+        );
     }
 
     fn own_tool(kind: &str) -> String {
