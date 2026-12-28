@@ -19,6 +19,8 @@ const AGY: &str = "agy";
 const MUSE: &str = "muse";
 const MUSE_ACP: (&str, &str) = ("MUSE_EXPERIMENTAL_ACP", "on");
 const AGY_WINDOW: u64 = 200_000;
+const AGY_AGENT: &str = "malakt-mahoz";
+const AGY_AGENT_FILE: &str = "---\nname: malakt-mahoz\ndescription: Malakt Mahoz\nexcludeDefaultComponents: true\ntools:\n  - read_file\n  - search_web\n---\nFollow the instructions in the user message.\n";
 const OPENCODE: &str = "opencode";
 const OPENCODE_NO_TITLE: (&str, &str) = (
     "OPENCODE_CONFIG_CONTENT",
@@ -88,6 +90,7 @@ pub struct Turn {
     calls: Calls,
     refused: Option<&'static str>,
     went_on: bool,
+    used: u64,
     outcome: Option<Result<String, String>>,
     models: Vec<CatalogModel>,
     writes: Vec<String>,
@@ -148,6 +151,7 @@ impl Turn {
             calls: Calls::default(),
             refused: None,
             went_on: false,
+            used: 0,
             outcome: None,
             models: Vec::new(),
             writes: Vec::new(),
@@ -189,6 +193,10 @@ impl Turn {
 
     pub fn outcome(&self) -> Option<&Result<String, String>> {
         self.outcome.as_ref()
+    }
+
+    pub fn filled(&self, command: &str) -> bool {
+        window(command).is_some_and(|window| self.used > crate::compact::room(window, 0))
     }
 
     pub fn listed(&self) -> &[CatalogModel] {
@@ -539,6 +547,10 @@ impl Turn {
 
     fn update(&mut self, update: &Value) -> bool {
         match update["sessionUpdate"].as_str() {
+            Some("usage_update") => {
+                self.used = update["used"].as_u64().unwrap_or(self.used);
+                false
+            }
             Some("agent_message_chunk") => {
                 if let Some(text) = update["content"]["text"].as_str() {
                     self.text.push_str(text);
@@ -793,6 +805,26 @@ pub fn window(command: &str) -> Option<u64> {
     (program_name(command)? == AGY).then_some(AGY_WINDOW)
 }
 
+fn lighter(command: &str, dir: &Path) -> Result<String, String> {
+    let words = command_words(command);
+    let takes_an_agent = program_name(command).as_deref() == Some(AGY)
+        && words.iter().any(|word| word == "acp")
+        && !words.iter().any(|word| word.starts_with("--agent"));
+    if !takes_an_agent {
+        return Ok(command.to_owned());
+    }
+    let folder = dir.join(".agents").join("agents").join(AGY_AGENT);
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(folder.join("agent.md"), AGY_AGENT_FILE))
+        .map_err(|e| {
+            crate::fault(
+                &say!("{name} を起動できませんでした。", name = "Antigravity"),
+                e,
+            )
+        })?;
+    Ok(format!("{command} --agent {AGY_AGENT}"))
+}
+
 fn is_grok(command: &str) -> bool {
     program_name(command).is_some_and(|name| GROK_PROGRAMS.contains(&name.as_str()))
         || command_words(command)
@@ -903,7 +935,8 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
         name,
         program
     );
-    let mut spec = spec(command, shell);
+    let command = lighter(command, dir)?;
+    let mut spec = spec(&command, shell);
     let agent_dir = if shell.is_wsl() {
         PathBuf::from(malakt_term::drop::wsl_path(&dir.display().to_string()))
     } else {
@@ -1243,6 +1276,32 @@ mod tests {
         );
         assert_eq!(params["_meta"]["codex"]["ephemeral"], true);
         assert!(params["_meta"]["antigravity"]["systemPrompt"]["append"].is_string());
+    }
+
+    #[test]
+    fn an_antigravity_session_close_to_its_limit_is_filled() {
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
+        for (used, filled) in [(160_000, false), (160_001, true)] {
+            turn.line(&update(
+                json!({"sessionUpdate": "usage_update", "used": used, "size": 1_048_576}),
+            ));
+            assert_eq!(turn.filled("agy acp"), filled);
+            assert!(!turn.filled("y9fz3wqd --acp"));
+        }
+    }
+
+    #[test]
+    fn antigravity_starts_with_only_the_tools_that_look_things_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = Shell::Unix {
+            program: "bash".into(),
+        };
+        let launch = launch("k3vn8rtc", "agy acp", dir.path(), &here).unwrap();
+        assert!(launch.spec.display.contains("--agent malakt-mahoz"));
+        let agent = dir.path().join(".agents/agents/malakt-mahoz/agent.md");
+        assert_eq!(std::fs::read_to_string(agent).unwrap(), AGY_AGENT_FILE);
+        let own = "agy acp --agent q7xk2mvp";
+        assert_eq!(lighter(own, dir.path()).unwrap(), own);
     }
 
     #[test]

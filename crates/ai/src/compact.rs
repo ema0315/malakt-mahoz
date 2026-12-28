@@ -879,21 +879,30 @@ pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, St
         let (from, to) = (from.min(to).min(last), from.max(to).min(last));
         let mut items: Vec<Value> = Vec::new();
         let mut left = POOL_READ_CHARS;
+        let mut skipped = number("offset").unwrap_or(0);
+        let mut next = None;
         for (ix, turn) in turns.iter().enumerate().take(to + 1).skip(from) {
             let text = plain(turn);
-            let count = text.chars().count();
-            let shown = if count > left {
-                clip(&text, left)
-            } else {
-                text
-            };
-            left = left.saturating_sub(count);
-            items.push(serde_json::json!({"n": ix, "role": role(turn), "text": shown}));
+            let rest: String = text.chars().skip(skipped).collect();
+            let count = rest.chars().count();
             if left == 0 {
+                next = Some(serde_json::json!({"from": ix, "to": to, "offset": 0}));
                 break;
             }
+            let shown: String = rest.chars().take(left).collect();
+            items.push(serde_json::json!({"n": ix, "role": role(turn), "text": shown}));
+            if count > left {
+                next = Some(serde_json::json!({"from": ix, "to": to, "offset": skipped + left}));
+                break;
+            }
+            left -= count;
+            skipped = 0;
         }
-        return Ok(serde_json::json!({"total": turns.len(), "turns": items}).to_string());
+        let mut told = serde_json::json!({"total": turns.len(), "turns": items});
+        if let Some(next) = next {
+            told["next"] = next;
+        }
+        return Ok(told.to_string());
     }
     let query = query.unwrap_or_default();
     let needle = query.to_lowercase();
@@ -1261,6 +1270,27 @@ mod tests {
             .unwrap()
             .contains("吾輩は猫である。"));
         assert_eq!(read["turns"][1]["text"], "名前はまだ無い。0");
+    }
+
+    #[test]
+    fn a_read_of_the_pool_that_is_cut_tells_where_to_go_on() {
+        let turns = vec![
+            Turn::User("q".repeat(POOL_READ_CHARS + 7)),
+            Turn::User("k3vn8rtc".into()),
+        ];
+        let read = |args: Value| -> Value {
+            serde_json::from_str(&read_pool(&turns, "", &args).unwrap()).unwrap()
+        };
+        let first = read(json!({"from": 0, "to": 1}));
+        assert_eq!(first["turns"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            first["next"],
+            json!({"from": 0, "to": 1, "offset": POOL_READ_CHARS})
+        );
+        let rest = read(first["next"].clone());
+        assert_eq!(rest["turns"][0]["text"], "q".repeat(7));
+        assert_eq!(rest["turns"][1]["text"], "k3vn8rtc");
+        assert_eq!(rest.get("next"), None);
     }
 
     #[test]
