@@ -639,6 +639,28 @@ pub fn acp_agent_that_looks_things_up(dir: &std::path::Path) -> String {
 }
 
 #[cfg(unix)]
+pub fn acp_agent_that_never_ends(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let answer = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "w6tb9n", "update":
+        {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "名前はまだ無い"}}}});
+    let script = format!(
+        "#!/bin/sh\n\
+         while IFS= read -r line; do\n\
+           id=$(printf '%s' \"${{line%%'\"params\"'*}}\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$line\" in\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"sessionId\":\"w6tb9n\"}}}}' ;;\n\
+             *'\"session/prompt\"'*) echo '{answer}' ;;\n\
+           esac\n\
+         done\n",
+    );
+    let program = dir.join("m2vq7c-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
 pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
     use std::os::unix::fs::PermissionsExt;
     let chunk = |text: &str| {

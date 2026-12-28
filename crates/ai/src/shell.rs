@@ -361,6 +361,10 @@ pub trait Follow {
     fn take_writes(&mut self) -> Vec<String> {
         Vec::new()
     }
+    fn patience(&self) -> Option<std::time::Duration> {
+        None
+    }
+    fn give_up(&mut self) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

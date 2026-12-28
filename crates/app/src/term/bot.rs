@@ -1,4 +1,5 @@
 use malakt_words::say;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +20,7 @@ const SCREEN_CHARS: usize = 20_000;
 const LINES: usize = 200;
 const WAIT: f64 = 15.;
 const IDLE: f64 = 2.;
+const REPEATING: f64 = 20.;
 const PROMPT_WAIT: f64 = 5.;
 const IDLE_LOOK: Duration = Duration::from_secs(10 * 60);
 
@@ -588,25 +590,69 @@ fn ticks(seconds: f64) -> u64 {
     (seconds / STEP.as_secs_f64()).ceil() as u64
 }
 
+struct Watch {
+    most: u64,
+    quiet: u64,
+    repeating: u64,
+    spent: u64,
+    still: u64,
+    stale: u64,
+    last: u64,
+    seen: HashSet<u64>,
+}
+
+impl Watch {
+    fn new(wait: f64, idle: f64, check: u64, words: u64) -> Self {
+        let quiet = ticks(idle).max(1);
+        Self {
+            most: ticks(wait),
+            quiet,
+            repeating: quiet.max(ticks(REPEATING)),
+            spent: 0,
+            still: 0,
+            stale: 0,
+            last: check,
+            seen: HashSet::from([words]),
+        }
+    }
+
+    fn settled(&self) -> Option<bool> {
+        if self.still >= self.quiet {
+            Some(false)
+        } else if self.stale >= self.repeating {
+            Some(true)
+        } else {
+            (self.spent >= self.most).then_some(self.most > 0)
+        }
+    }
+
+    fn look(&mut self, check: u64, words: u64) {
+        self.spent += 1;
+        if check == self.last {
+            self.still += 1;
+        } else {
+            self.still = 0;
+            self.last = check;
+        }
+        if self.seen.insert(words) {
+            self.stale = 0;
+        } else {
+            self.stale += 1;
+        }
+    }
+}
+
 async fn settle(terminal: &Terminal, wait: f64, idle: f64, cx: &mut AsyncApp) -> bool {
-    let (most, quiet) = (ticks(wait), ticks(idle).max(1));
-    let (mut last, mut still, mut spent) = (terminal.check(), 0, 0);
+    let mut watch = Watch::new(wait, idle, terminal.check(), terminal.words());
     loop {
-        if terminal.exited() || still >= quiet {
+        if terminal.exited() {
             return false;
         }
-        if spent >= most {
-            return wait > 0.;
+        if let Some(changing) = watch.settled() {
+            return changing;
         }
         cx.background_executor().timer(STEP).await;
-        spent += 1;
-        let now = terminal.check();
-        if now == last {
-            still += 1;
-        } else {
-            still = 0;
-            last = now;
-        }
+        watch.look(terminal.check(), terminal.words());
     }
 }
 
@@ -1036,7 +1082,7 @@ pub async fn run(
 mod tests {
     use super::{
         bot_label, free_number, opened_summary, parse_key, summary, summary_of, summary_tab,
-        tab_in, ticks, unknown_session, Kept,
+        tab_in, ticks, unknown_session, Kept, Watch,
     };
     use serde_json::json;
 
@@ -1182,5 +1228,33 @@ mod tests {
         assert_eq!(ticks(0.), 0);
         assert_eq!(ticks(0.25), 3);
         assert_eq!(ticks(2.), 20);
+    }
+
+    fn until(watch: &mut Watch, screen: impl Fn(u64) -> (u64, u64)) -> (u64, bool) {
+        loop {
+            if let Some(changing) = watch.settled() {
+                return (watch.spent, changing);
+            }
+            let (check, words) = screen(watch.spent);
+            watch.look(check, words);
+        }
+    }
+
+    #[test]
+    fn a_still_screen_is_settled_after_the_idle_time() {
+        let mut watch = Watch::new(600., 2., 7, 7);
+        assert_eq!(until(&mut watch, |_| (7, 7)), (20, false));
+    }
+
+    #[test]
+    fn a_screen_that_only_repeats_itself_does_not_hold_a_long_wait() {
+        let mut watch = Watch::new(600., 2., 0, 0);
+        assert_eq!(until(&mut watch, |at| (at % 4 + 1, at % 4)), (203, true));
+    }
+
+    #[test]
+    fn a_screen_with_new_words_is_waited_for_to_the_end() {
+        let mut watch = Watch::new(30., 2., 0, 0);
+        assert_eq!(until(&mut watch, |at| (at + 1, at + 1)), (300, true));
     }
 }
