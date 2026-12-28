@@ -70,7 +70,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Txt(tr("タスクの詳細"), Modifier.weight(1f).heads(), bold = true, lines = 1)
-                Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー")) { m.copy(task.text("url")) }
+                Btn(icon = "link", size = Big.S, tip = tr("リンクをコピー"), ticks = true) { m.copy(task.text("url")) }
                 Btn(icon = "bookmark", size = Big.S, tip = tr("完了チケット")) { m.tickets(id) }
                 Btn(icon = "ellipsis", size = Big.S, tip = tr("メニュー"), tag = "detail-menu", place = { at ->
                     m.menuOf(at, "sheet", "id" to id, corner = Corner.TopRight, more = listOf(

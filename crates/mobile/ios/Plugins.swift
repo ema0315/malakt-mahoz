@@ -61,7 +61,7 @@ struct Plugins: View {
             ForEach(catalog?.strings("problems") ?? [], id: \.self) { Txt($0, color: C.danger) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Wrap {
-                Btn(tr("読み直す"), "refresh-cw", tag: "plugins-reload", busy: busy) { work("list") }
+                Btn(tr("読み直す"), "refresh-cw", tag: "plugins-reload", busy: busy) { work("list") }.ticking()
                 Btn(tr("追加"), "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
                     m.layers.menu(rect, [
                         Choice("URL", "link", run: askURL), Choice(tr("フォルダー"), "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) },
