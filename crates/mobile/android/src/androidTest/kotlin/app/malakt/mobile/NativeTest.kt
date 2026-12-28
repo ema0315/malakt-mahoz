@@ -605,6 +605,7 @@ open class NativeTest : Screens() {
         capture("sort-menu")
         tap("menu:降順")
         until { titles() == listOf("c5drx9", "b8nq3v") }
+        ui.onNode(hasText("優先度") and hasAnyAncestor(hasTestTag("filter:priority")), useUnmergedTree = true).assertIsDisplayed()
         tap("filter:priority")
         tap("menu:高")
         await("clear:優先度")
