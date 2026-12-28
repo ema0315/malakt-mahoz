@@ -43,6 +43,7 @@ pub mod http;
 mod job;
 #[cfg(feature = "desktop")]
 pub mod kept;
+#[cfg(feature = "desktop")]
 pub mod keys;
 pub mod link;
 pub mod local;
