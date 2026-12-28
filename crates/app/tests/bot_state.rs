@@ -2395,6 +2395,37 @@ every_place!(
     shows_a_failure_in_one_short_line_here
 );
 
+fn wraps_a_long_working_line_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let work = |cx: &mut TestAppContext, summary: &str| {
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.busy = true;
+                s.items = vec![Item::Tool {
+                    summary: summary.to_owned().into(),
+                    state: ai::ToolState::Running,
+                    tab: None,
+                }];
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    work(cx, "吾輩は猫である。");
+    let short = bounds_here(cx, &here, "ai-working-text");
+    work(cx, &"吾輩は猫である。名前はまだ無い。".repeat(12));
+    let row = bounds_here(cx, &here, "ai-working");
+    let long = bounds_here(cx, &here, "ai-working-text");
+    assert!(long.right() <= row.right(), "{spot:?}");
+    assert!(long.size.height > short.size.height, "{spot:?}");
+}
+every_place!(
+    every_place_wraps_a_long_working_line,
+    wraps_a_long_working_line_here
+);
+
 fn texts_here(
     cx: &mut TestAppContext,
     here: &Here,
