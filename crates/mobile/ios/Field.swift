@@ -439,14 +439,14 @@ final class FocusField: UITextField {
 final class FocusArea: UITextView {
     var focus: Focus?
     var send: (() -> Void)?
-    private var taker: Taker?
+    private var taker: NextSwipe?
 
     var offering: Bool { taker?.take != nil }
 
     func offer(_ take: (() -> Void)?) {
         if taker == nil && take != nil {
-            let made = Taker()
-            let pan = UIPanGestureRecognizer(target: made, action: #selector(Taker.moved))
+            let made = NextSwipe()
+            let pan = UIPanGestureRecognizer(target: made, action: #selector(NextSwipe.moved))
             pan.delegate = made
             addGestureRecognizer(pan)
             taker = made
@@ -477,7 +477,7 @@ final class FocusArea: UITextView {
     }
 }
 
-private final class Taker: NSObject, UIGestureRecognizerDelegate {
+private final class NextSwipe: NSObject, UIGestureRecognizerDelegate {
     var take: (() -> Void)?
 
     @objc func moved(_ pan: UIPanGestureRecognizer) {

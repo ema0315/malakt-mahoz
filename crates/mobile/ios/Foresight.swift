@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
