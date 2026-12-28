@@ -130,7 +130,6 @@ const GIVEN_BY_THE_OS_OF_THE_PHONE: &[&str] = &[
     "ウィンドウに収める",
     "ファイル名",
     "更新して再起動",
-    "新しいバージョン",
 ];
 
 const TOLD_BY_HOVERING_ON_THE_PC: &[&str] = &[

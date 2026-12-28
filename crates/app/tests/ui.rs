@@ -5274,6 +5274,11 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
                 cx.notify();
             })
         });
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
+            })
+        });
         click(cx, window, ("preset", editor));
     };
     pick(cx, &["LINE Seed JP", "Menlo", "Consolas"]);
@@ -5305,6 +5310,11 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
+        })
     });
     let presets = Preset::recommended();
     let pick = |cx: &mut TestAppContext, name: &str| {
@@ -21904,9 +21914,33 @@ fn the_languages_stand_in_one_column_and_an_added_one_brings_a_search_box(cx: &m
         assert!(window.try_find("language-search").is_none());
     });
 
-    malakt_words::offer(vec![
-        malakt_words::Tongue::read("qx", "Q7xk2mvp", "").unwrap()
-    ]);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("language-qx");
+    std::fs::create_dir(&dir).unwrap();
+    for (file, text) in malakt_plugins::languages::started("qx", "Q7xk2mvp").unwrap() {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(malakt_mahoz::plugins::SETTING_DEFAULT, Some("off"))
+                .unwrap();
+            db.store
+                .set_setting(malakt_mahoz::plugins::SETTING_DIRS, Some(&folders))
+                .unwrap();
+        })
+    });
+    cx.update(malakt_mahoz::plugins::refresh);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            let args = serde_json::json!({"plugin_id": "language-qx", "enabled": true});
+            v.run_ai_tool("set_plugin_enabled", &args, window, cx)
+                .unwrap();
+        })
+    });
+    click(cx, window, "plugin-approve");
+    cx.run_until_parked();
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     show(cx);
     ui(cx, window, |window, cx| {
@@ -22296,6 +22330,7 @@ fn a_task_found_by_search_moves_to_another_workspace_and_stays_found_there(
         Some(src.as_str())
     );
 
+    click(cx, window, "close-panel");
     click(cx, window, "task-search-clear");
     cx.update(|cx| assert_eq!(view.read(cx).query.q, ""));
     go(cx, &dst);
@@ -23198,6 +23233,7 @@ fn a_renamed_assignee_shows_under_the_new_name_in_the_filter_and_the_list(cx: &m
     click(cx, window, "nav-all");
     click(cx, window, "tab-others");
     assert_eq!(listed(cx), vec!["じめじめした所".to_owned()]);
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-assignee");
     pick(cx, window, "k3pz9vdw");
     assert_eq!(listed(cx), vec!["じめじめした所".to_owned()]);
