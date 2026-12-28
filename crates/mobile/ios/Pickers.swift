@@ -704,9 +704,11 @@ struct Opener<Front: View>: View {
     private let tag: String
     private let run: () -> Void
     private let front: Front
+    private let hug: Bool
     @Environment(\.look) private var look
 
-    init(_ value: String, _ icon: String = "", tag: String? = nil, run: @escaping () -> Void, @ViewBuilder front: () -> Front) {
+    init(_ value: String, _ icon: String = "", tag: String? = nil, hug: Bool = false, run: @escaping () -> Void, @ViewBuilder front: () -> Front) {
+        self.hug = hug
         self.value = value
         self.icon = icon
         self.tag = tag ?? value
@@ -719,7 +721,7 @@ struct Opener<Front: View>: View {
         HStack(spacing: s(2)) {
             front
             if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText) }
-            Txt(value, lines: 1).wide()
+            if hug { Txt(value, lines: 1) } else { Txt(value, lines: 1).wide() }
             Icon("chevron-right", size: rem(0.875), tint: C.mutedText)
         }
         .padding(.horizontal, s(Front.self == EmptyView.self ? 3 : 2) + 1)
@@ -730,8 +732,8 @@ struct Opener<Front: View>: View {
 }
 
 extension Opener where Front == EmptyView {
-    init(_ value: String, _ icon: String = "", tag: String? = nil, run: @escaping () -> Void) {
-        self.init(value, icon, tag: tag, run: run) { EmptyView() }
+    init(_ value: String, _ icon: String = "", tag: String? = nil, hug: Bool = false, run: @escaping () -> Void) {
+        self.init(value, icon, tag: tag, hug: hug, run: run) { EmptyView() }
     }
 }
 
