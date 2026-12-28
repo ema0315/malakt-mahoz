@@ -17,7 +17,9 @@ use std::time::Instant;
 
 const UPDATE_PC: &str = mark!("PC のアプリを更新してください");
 
-type Paid = (&'static str, String, Tokens);
+type Paid = (Option<String>, &'static str, String, Tokens);
+
+pub(super) const PAYING: &str = "paying";
 
 #[derive(Default)]
 struct Turned {
@@ -92,7 +94,8 @@ pub(super) fn spent(place: Option<&agent::Place>, v: &Values, model: &str, token
     };
     match (gauge::billing(provider, model), tokens) {
         (Billing::Api(service), Some(tokens)) => {
-            PAID.with_borrow_mut(|paid| paid.push((service, model.to_owned(), tokens)));
+            let chat = v.get(PAYING).cloned();
+            PAID.with_borrow_mut(|paid| paid.push((chat, service, model.to_owned(), tokens)));
         }
         (Billing::Plan(plan), _) => {
             let now = Instant::now();
@@ -117,9 +120,9 @@ pub(super) fn keep(chat: &mut Value) {
 }
 
 pub(in crate::native) fn record(s: &Store) {
-    for (service, model, tokens) in PAID.take() {
+    for (chat, service, model, tokens) in PAID.take() {
         let at = (home(s), service);
-        match meter::record(s, service, &model, &tokens) {
+        match meter::record_in(s, chat.as_deref(), service, &model, &tokens) {
             Ok(()) => held(&UNKEPT).remove(&at),
             Err(why) => held(&UNKEPT).insert(at, why),
         };
@@ -184,7 +187,7 @@ fn plan_seen(s: &Store, v: &Values, plan: Plan, how: How) -> Reading {
     reading.clone()
 }
 
-fn bill(s: &Store, service: &'static str, how: How, gauge: &mut Gauge) {
+fn bill(s: &Store, chat: &str, service: &'static str, how: How, gauge: &mut Gauge) {
     let at = (home(s), service);
     if matches!(how, How::Open | How::Retry) {
         held(&UNKEPT).remove(&at);
@@ -215,6 +218,12 @@ fn bill(s: &Store, service: &'static str, how: How, gauge: &mut Gauge) {
     let prices = lists.entry(file).or_default();
     if let Some(read) = read {
         prices.took(read);
+    }
+    if !chat.is_empty() {
+        match meter::recorded_in(s, chat) {
+            Ok(rows) => gauge.session = Some(prices.session(&rows)),
+            Err(why) => gauge.fault = Some(why),
+        }
     }
     match prices.bill(&rows, &gauge::today()) {
         Ok(bill) => gauge.bill = bill,
@@ -296,7 +305,7 @@ pub(in crate::native) fn drawn(
         Billing::Plan(plan) => {
             plan_seen(s, &v, plan, how).show(&mut gauge, Instant::now());
         }
-        Billing::Api(service) => bill(s, service, how, &mut gauge),
+        Billing::Api(service) => bill(s, chat, service, how, &mut gauge),
         Billing::Free => {}
     }
     if runs {

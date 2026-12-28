@@ -330,6 +330,16 @@ impl Reading {
 }
 
 pub fn record(store: &Store, service: &str, model: &str, tokens: &Tokens) -> Result<(), String> {
+    record_in(store, None, service, model, tokens)
+}
+
+pub fn record_in(
+    store: &Store,
+    chat: Option<&str>,
+    service: &str,
+    model: &str,
+    tokens: &Tokens,
+) -> Result<(), String> {
     let spent = Spent {
         input: tokens.input,
         output: tokens.output,
@@ -338,18 +348,19 @@ pub fn record(store: &Store, service: &str, model: &str, tokens: &Tokens) -> Res
         reported: tokens.cost,
     };
     store
-        .add_ai_usage(&crate::gauge::today(), service, model, &spent)
+        .add_ai_usage_in(chat, &crate::gauge::today(), service, model, &spent)
         .map_err(|e| say!("API 料金を記録できませんでした: {e}", e))
 }
 
 pub fn charge(
     store: &Store,
+    chat: Option<&str>,
     provider: Provider,
     model: &str,
     tokens: &Tokens,
 ) -> Result<(), String> {
     match crate::gauge::billing(provider, model) {
-        crate::gauge::Billing::Api(service) => record(store, service, model, tokens),
+        crate::gauge::Billing::Api(service) => record_in(store, chat, service, model, tokens),
         _ => Ok(()),
     }
 }
@@ -357,6 +368,12 @@ pub fn charge(
 pub fn recorded(store: &Store, service: &str) -> Result<Vec<UsageRow>, String> {
     store
         .ai_usage_since(service, &crate::gauge::month_start())
+        .map_err(|e| say!("API 料金の記録を読めませんでした: {e}", e))
+}
+
+pub fn recorded_in(store: &Store, chat: &str) -> Result<Vec<UsageRow>, String> {
+    store
+        .chat_ai_usage(chat)
         .map_err(|e| say!("API 料金の記録を読めませんでした: {e}", e))
 }
 

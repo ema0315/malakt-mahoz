@@ -15,7 +15,7 @@ pub const FED: &str = "owner.fed";
 pub const LENT: &str = "owner.lent";
 pub const HEARD: &str = "owner.heard";
 
-const OWN: [&str; 43] = [
+const OWN: [&str; 44] = [
     "lock.*",
     "owner.*",
     "phones.*",
@@ -49,6 +49,7 @@ const OWN: [&str; 43] = [
     "ai.start_shells",
     "ai.usage_shell",
     "ai.runs*",
+    "ai.paid.*",
     "ai.promo.hidden",
     "ai.agent_models",
     "ai.listed",

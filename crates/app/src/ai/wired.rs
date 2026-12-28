@@ -339,10 +339,16 @@ impl Desk {
         open(&self.apart).contains_key(chat)
     }
 
-    fn live(&self, chat: &str) -> Live {
+    fn conversation_of(&self, chat: &str) -> String {
         let apart = open(&self.apart);
-        let conv = apart.get(chat).map_or(chat, |lent| lent.conv.as_str());
-        Live::anywhere(self.session.clone(), conv.to_owned())
+        apart
+            .get(chat)
+            .map_or(chat, |lent| lent.conv.as_str())
+            .to_owned()
+    }
+
+    fn live(&self, chat: &str) -> Live {
+        Live::anywhere(self.session.clone(), self.conversation_of(chat))
     }
 }
 
@@ -399,6 +405,7 @@ impl Host for Desk {
             live: self.live(start.chat),
             ticket,
             chat: start.chat.to_owned(),
+            pays: self.conversation_of(start.chat),
             bot,
             provider,
             model: model.clone(),
@@ -445,6 +452,7 @@ impl Host for Desk {
             live: self.live(chat),
             ticket,
             chat: own,
+            pays: self.conversation_of(chat),
             bot: bot.to_owned(),
             provider,
             model: model.clone(),
@@ -595,6 +603,7 @@ struct Wired {
     live: Live,
     ticket: Ticket,
     chat: String,
+    pays: String,
     bot: String,
     provider: Provider,
     model: String,
@@ -717,8 +726,9 @@ impl Line for Wired {
             return Ok(response);
         }
         let (provider, model, wire) = (self.provider, self.model.clone(), endpoint.wire);
+        let pays = self.pays.clone();
         self.ask(async move |_, _, cx| {
-            cx.update(|cx| count_use(provider, &model, wire, &response, cx));
+            cx.update(|cx| count_use(Some(&pays), provider, &model, wire, &response, cx));
             Ok(response)
         })
     }

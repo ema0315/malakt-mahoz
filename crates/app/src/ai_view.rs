@@ -5624,8 +5624,17 @@ impl AiPane {
         });
         let talk = self.session.downgrade();
         let words = tight == Tight::Full;
+        let conversation = self.session.read(cx).conversation.clone();
         if let Some(usage) = crate::usage::pill(
-            provider, &model, &usage_key, context, agent, talk, words, cx,
+            provider,
+            &model,
+            &usage_key,
+            context,
+            agent,
+            talk,
+            conversation,
+            words,
+            cx,
         ) {
             pills.push(usage);
         }

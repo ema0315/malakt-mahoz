@@ -601,7 +601,8 @@ impl Host for Mind {
             return;
         };
         let store = self.store();
-        let kept = store.and_then(|store| usage::charge(&store, provider, &model, &tokens));
+        let kept =
+            store.and_then(|store| usage::charge(&store, Some(chat), provider, &model, &tokens));
         if let Err(why) = kept {
             let _ = self.out.send(Msg::Fault(why));
         }
