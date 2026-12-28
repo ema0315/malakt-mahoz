@@ -305,7 +305,11 @@ fn a_release_updates_the_site_as_soon_as_it_is_published() {
     let (_, publish) = workflow.split_once("\n  publish:\n").unwrap();
     let (publish, _) = publish.split_once("\n  next:\n").unwrap();
     let (_, after) = publish.split_once("gh release create").unwrap();
-    assert!(after.contains("          GH_TOKEN: ${{ secrets.SITE_TOKEN }}\n"));
+    assert!(after.contains("          app-id: ${{ secrets.SITE_APP_ID }}\n"));
+    assert!(after.contains("          private-key: ${{ secrets.SITE_APP_KEY }}\n"));
+    assert!(after.contains(
+        "          repositories: malakt-mahoz.ema0315.link\n          permission-actions: write\n"
+    ));
     assert!(after.contains("malakt-mahoz.ema0315.link/actions/workflows/deploy.yml/dispatches"));
 }
 

@@ -31,7 +31,7 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 
 失敗、キャンセル、Mac が割り当てられなかった実行は、通過として扱いません。
 
-公開のあとに、ドキュメントサイトのデプロイを起動します。シークレット `SITE_TOKEN` は、サイトのリポジトリの Actions への書き込み権限を持つトークンです。
+公開のあとに、ドキュメントサイトのデプロイを起動します。トークンは GitHub App から作ります。シークレット `SITE_APP_ID` は App ID、`SITE_APP_KEY` は秘密鍵の PEM です。App はサイトのリポジトリにインストールして、Actions への書き込みを許可します。
 
 `release.yml` の `AUTO_RELEASE` が `'on'` のときだけ公開します。`'off'` のときは、公開するはずの番号をログに出します。
 
