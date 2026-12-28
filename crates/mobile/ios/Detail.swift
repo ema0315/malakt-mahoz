@@ -95,21 +95,21 @@ private struct Sheeting: View {
             }
             Hand(m: m, window: window, task: task)
             Made(m: m, task: task)
+            Description(m: m, window: window, task: task).equatable()
             Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, id: task.selfID, title: task.text("title"), tracked: task.text("tracked"), prop: $0, mark: Same($0)).equatable() } }
             Actions(m: m, task: task)
             Pinned(m: m, window: window, task: task, crew: crew)
             Reports(m: m, window: window, task: task, crew: crew)
-            Description(m: m, window: window, task: task).equatable()
             if lower { more(crew) }
         }
         .wide()
     }
 
     @ViewBuilder private func more(_ crew: String) -> some View {
+        Comments(m: m, window: window, task: task, crew: crew, limit: whole ? nil : rows)
         ForEach(task.rows("plugins"), id: \.selfID) { PluginCard(m: m, task: task, plugin: $0) }
         Subtasks(m: m, window: window, task: task)
         Attachments(m: m, task: task)
-        Comments(m: m, window: window, task: task, crew: crew, limit: whole ? nil : rows)
         if whole {
             Card {
                 Section(tr("削除"))
@@ -780,7 +780,6 @@ private struct Actions: View {
                 ForEach(task.rows("actions"), id: \.name) { action in
                     StateBtn(action.text("name"), action.obj("look")) { m.act(action.obj("act")) { _ in m.arrange(id, comment: true) } }
                 }
-                Btn(icon: "message-square-plus", tip: tr("コメントを付けて状態を変更")) { m.changeStatus(id) }
             }
             if !task.isNull("note") { Quiet(task.text("note")) }
         }
