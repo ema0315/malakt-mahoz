@@ -441,7 +441,6 @@ const PREVIEW_WIDTH: Pixels = px(300.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
 pub(crate) const NARROW: Pixels = px(448.);
-const UPDATE_LABEL: Pixels = px(720.);
 const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::Light, "sun"),
     (crate::theme::Choice::Dark, "moon"),
@@ -2961,7 +2960,6 @@ impl MainView {
         };
         let is_main = crate::session::main_window(cx) == Some(window.window_handle());
         let unread = self.unread_notices;
-        let update_ready = crate::update::ready_version(cx);
         let controls = window_controls(HEADER_HEIGHT, floating, window, cx);
         bar.child(
             row()
@@ -3012,18 +3010,6 @@ impl MainView {
                 .gap_1()
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
-                .children(update_ready.map(|version| {
-                    let labelled = window.viewport_size().width >= UPDATE_LABEL;
-                    feel::gloss(
-                        button("update-now")
-                            .icon(app_icon("refresh-cw"))
-                            .when(labelled, |b| b.label(say!("再起動して更新")))
-                            .ghost()
-                            .small()
-                            .tooltip(say!("v{version} に更新して再起動", version))
-                            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
-                    )
-                }))
                 .child(if window.viewport_size().width < NARROW {
                     self.theme_menu(cx)
                 } else {
@@ -8478,23 +8464,49 @@ impl MainView {
                     .pt_2()
                     .gap_2()
                     .items_start()
-                    .children(crate::update::ready_version(cx).map(|version| {
-                        feel::gloss(
-                            button("settings-update-now")
-                                .icon(app_icon("refresh-cw"))
-                                .label(say!("再起動して更新"))
-                                .outline()
-                                .small()
-                                .tooltip(say!("v{version} に更新して再起動", version))
-                                .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
-                        )
-                    }))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                    ),
+                    )
+                    .children(crate::update::ready_version(cx).map(|version| {
+                        col()
+                            .id("settings-update-card")
+                            .w_full()
+                            .gap_2()
+                            .p_3()
+                            .rounded(px(12.))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.secondary)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(say!("新しいバージョン")),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-update-version")
+                                    .aria_label(version.clone())
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(version)
+                                    .test_support(),
+                            )
+                            .child(feel::gloss(
+                                button("settings-update-now")
+                                    .icon(app_icon("refresh-cw"))
+                                    .label(say!("更新して再起動"))
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
+                                    .w_full(),
+                            ))
+                            .test_support()
+                    })),
             )
             .into_any_element()
     }

@@ -6962,24 +6962,25 @@ fn has(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> bo
     .unwrap()
 }
 
+fn offers_update(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    click(cx, window, "open-settings");
+    let offered = has(cx, window, "settings-update-now");
+    click(cx, window, "dialog-close");
+    offered
+}
+
 #[gpui_kit::test]
 fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    assert!(!has(cx, window, "update-now"));
+    assert!(!offers_update(cx, window));
     cx.update(|cx| assert_eq!(malakt_mahoz::update::menu_label(cx), None));
 
     let root = tempfile::tempdir().unwrap();
     let (checked, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
     assert_eq!(*checked.lock().unwrap(), [None]);
-    assert!(has(cx, window, "update-now"));
+    assert!(offers_update(cx, window));
     assert!(installed.lock().unwrap().is_empty());
-    ui(cx, window, |window, _| {
-        assert!(
-            window.find("update-now").bounds().right()
-                < window.find(("theme", 0usize)).bounds().left()
-        );
-    });
     cx.update(malakt_mahoz::update::check_now);
     cx.run_until_parked();
     assert_eq!(checked.lock().unwrap().len(), 1);
@@ -6988,7 +6989,7 @@ fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
     cx.update(malakt_mahoz::update::install_on_quit);
     assert_eq!(installed.lock().unwrap().len(), 1);
-    assert!(!has(cx, window, "update-now"));
+    assert!(!offers_update(cx, window));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
 
@@ -7014,16 +7015,44 @@ fn settings_show_the_version_of_the_app_without_an_updater(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppContext) {
     start(cx);
-    let (window, _) = open(cx, wide());
+    let (window, view) = open(cx, wide());
     click(cx, window, "open-settings");
     assert!(!has(cx, window, "settings-update-now"));
 
     let root = tempfile::tempdir().unwrap();
     let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
     let mut restart = cx.expect_restart();
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            window.find("settings-update-version").label(),
+            Some("0.2.0")
+        );
+        assert_eq!(
+            window.find("settings-update-now").label(),
+            Some("更新して再起動")
+        );
+    });
     click(cx, window, "settings-update-now");
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
     assert!(restart.try_recv().unwrap().is_some());
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_update_card_keeps_its_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, _) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    click(cx, window, "open-settings");
+    assert!(has(cx, window, "settings-update-card"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("update-card {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]
@@ -7033,7 +7062,7 @@ fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let staged = staged_update(root.path());
     let (checked, installed) = updater(cx, Ok(Some(staged.clone())), Ok(()));
-    assert!(has(cx, window, "update-now"));
+    assert!(offers_update(cx, window));
 
     press_in_settings(
         cx,
@@ -7042,7 +7071,7 @@ fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
         malakt_mahoz::state::CustomizeSection::Update,
         "auto-update-switch",
     );
-    assert!(!has(cx, window, "update-now"));
+    assert!(!offers_update(cx, window));
     assert!(!staged.dir.exists());
     cx.update(malakt_mahoz::update::install_on_quit);
     assert!(installed.lock().unwrap().is_empty());
@@ -7059,7 +7088,7 @@ fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert_eq!(checked.lock().unwrap().len(), 2);
-    assert!(has(cx, window, "update-now"));
+    assert!(offers_update(cx, window));
 }
 
 fn launcher(
@@ -7170,7 +7199,7 @@ fn a_bad_download_is_reported_but_being_offline_is_not(cx: &mut TestAppContext) 
     let (window, view) = open(cx, wide());
     updater(cx, Err(Error::Offline("る名前はまだ無".into())), Ok(()));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
-    assert!(!has(cx, window, "update-now"));
+    assert!(!offers_update(cx, window));
 
     updater(
         cx,
@@ -7185,7 +7214,7 @@ fn a_bad_download_is_reported_but_being_offline_is_not(cx: &mut TestAppContext) 
             Some("v0.2.0 の a.zip が SHA256SUMS と合いません。")
         )
     });
-    assert!(!has(cx, window, "update-now"));
+    assert!(!offers_update(cx, window));
 }
 
 fn a_workspace_dated_today(cx: &mut TestAppContext) -> malakt_core::Workspace {
@@ -17264,7 +17293,7 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
     let (main, main_view) = open(a, wide());
     let (window, view) = open(b, wide());
     pump(a, b);
-    assert!(!has(b, window, "update-now"));
+    assert!(!offers_update(b, window));
     b.update(|cx| assert_eq!(malakt_mahoz::update::menu_label(cx), None));
 
     let root = tempfile::tempdir().unwrap();
@@ -17272,7 +17301,7 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
     let (checked, installed) = updater(a, Ok(Some(staged.clone())), Err("r4kz8wqn"));
     pump(a, b);
     assert_eq!(checked.lock().unwrap().len(), 1);
-    assert!(has(b, window, "update-now"), "親が取ってきた版が子に出ない");
+    assert!(offers_update(b, window), "親が取ってきた版が子に出ない");
     b.update(|cx| {
         assert_eq!(
             malakt_mahoz::update::menu_label(cx),
@@ -17296,8 +17325,8 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
         !staged.dir.exists(),
         "子で無効にしても、親が取ってきた版を消さない"
     );
-    assert!(!has(a, main, "update-now"));
-    assert!(!has(b, window, "update-now"));
+    assert!(!offers_update(a, main));
+    assert!(!offers_update(b, window));
     b.update(|cx| {
         assert_eq!(
             malakt_mahoz::update::menu_label(cx),
@@ -17320,10 +17349,13 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
         2,
         "子で有効にしても、親が確かめない"
     );
-    assert!(has(a, main, "update-now"));
-    assert!(has(b, window, "update-now"));
+    assert!(offers_update(a, main));
+    assert!(offers_update(b, window));
 
-    ui(b, window, |window, cx| tap(window, "update-now", cx));
+    click(b, window, "open-settings");
+    ui(b, window, |window, cx| {
+        tap(window, "settings-update-now", cx)
+    });
     pump(a, b);
     assert_eq!(
         *installed.lock().unwrap(),
@@ -17331,10 +17363,11 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
         "子の「更新」で親が入れ替えない"
     );
     assert!(!staged.dir.exists());
+    click(b, window, "dialog-close");
     for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
         assert_eq!(view_error(cx, v).as_deref(), Some("r4kz8wqn"));
     }
-    assert!(!has(b, window, "update-now"));
+    assert!(!offers_update(b, window));
 }
 
 #[gpui_kit::test]
@@ -18275,18 +18308,6 @@ fn the_bot_menu_opens_the_bot_settings(cx: &mut TestAppContext) {
             Some(first.id.as_str())
         );
     });
-}
-
-#[gpui_kit::test]
-fn update_now_installs_the_staged_version(cx: &mut TestAppContext) {
-    start(cx);
-    let (window, view) = open(cx, wide());
-    let root = tempfile::tempdir().unwrap();
-    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
-    assert!(has(cx, window, "update-now"));
-    click(cx, window, "update-now");
-    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
-    cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
 
 #[gpui_kit::test]
