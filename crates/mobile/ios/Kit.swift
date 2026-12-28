@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 var BAR: CGFloat { max(TOUCH, grip(rem(1.5)) + 10) }
-var HEADER: CGFloat { BAR + 12 }
+var HEADER: CGFloat { BAR * 2 + 18 }
 
 enum Capped {
     static let buttons: CGFloat = 10

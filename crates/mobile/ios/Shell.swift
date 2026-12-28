@@ -240,23 +240,20 @@ private struct HeaderBar: View {
 
     var body: some View {
         let _ = look
-        HStack(spacing: 0) {
+        VStack(spacing: 6) {
             title
                 .padding(.leading, Capped.cells).padding(.trailing, Capped.buttons)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: BAR)
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
-            Spacer(minLength: 4)
-            Limit(max: Look.wide - 138) {
-                ViewThatFits(in: .horizontal) {
-                    buttons
-                    Side(from: .trailing) { buttons }
-                }
+            ViewThatFits(in: .horizontal) {
+                buttons
+                Side(from: .trailing) { buttons }
             }
             .frame(height: BAR)
             .background(Touch { _ in })
             .pane(BAR / 2, thick: .menu, inset: false)
-            .layoutPriority(1)
         }
         .padding(.horizontal, 6)
         .frame(height: HEADER)
@@ -265,16 +262,19 @@ private struct HeaderBar: View {
 
     private var buttons: some View {
         HStack(spacing: 0) {
-            Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色"), place: { rect in
-                m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
-            })
-            Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { m.pickPane() })
-            Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
-            Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { m.notices() }
-                .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
-            Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル"), place: { m.profileMenu($0) })
-            if m.mirrored { SyncButton(m: m) }
-            Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { m.settings() }
+            Group {
+                Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色"), place: { rect in
+                    m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topLeft)
+                })
+                Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { m.pickPane() })
+                Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
+                Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { m.notices() }
+                    .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
+                Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル"), place: { m.profileMenu($0) })
+                if m.mirrored { SyncButton(m: m) }
+                Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { m.settings() }
+            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, Capped.cells)
     }

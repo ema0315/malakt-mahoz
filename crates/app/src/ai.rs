@@ -7953,6 +7953,21 @@ impl Session {
         }
     }
 
+    fn forget_side(&mut self, cx: &mut Context<Self>) {
+        let chat = self.conversation.clone();
+        if self.held_side(&chat, cx).is_none() {
+            return;
+        }
+        let mut sides = None;
+        let saved = self.keep(cx, |store| {
+            sides = Some(side::forget(store, &chat)?);
+            Ok(())
+        });
+        if let Some(sides) = sides.filter(|_| saved) {
+            self.sides = sides;
+        }
+    }
+
     pub fn agent_place(&self) -> Option<String> {
         let held = self.sides.get(&self.conversation);
         side::launched(held, self.agent_profile.as_deref()).or_else(|| self.agent_profile.clone())
@@ -8623,6 +8638,7 @@ impl Session {
             return;
         }
         self.agent_profile = id.map(str::to_owned);
+        self.forget_side(cx);
         if let Some(target) = self.agent_target() {
             agents::ask_again(&target, cx);
         }
@@ -10616,7 +10632,8 @@ impl Session {
             true => self.agent_shell(cx),
             false => crate::term::ai_shell(cx),
         };
-        around_of(setting, work, cx)
+        let fixed = agent && self.agent_profile.is_some();
+        around_of(setting, work, fixed, cx)
     }
 
     fn talk_before(&self, args: &Value) -> Option<AgentRun> {
@@ -10649,9 +10666,9 @@ impl Session {
             let Some(work) = args["dir"].as_str().and_then(side::of_path) else {
                 continue;
             };
-            let Ok(around) =
-                this.read_with(cx, |s, cx| around_of(s.turn_shell.clone(), Some(&work), cx))
-            else {
+            let Ok(around) = this.read_with(cx, |s, cx| {
+                around_of(s.turn_shell.clone(), Some(&work), false, cx)
+            }) else {
                 return;
             };
             let need = side::Need::cli(cli);
@@ -10706,7 +10723,7 @@ impl Session {
             }
         }
         if let Some(work) = text("dir").and_then(side::of_path) {
-            let around = around_of(shell, Some(&work), cx);
+            let around = around_of(shell, Some(&work), false, cx);
             let need = side::Need::cli(cli);
             shell = side::shell_for(Some(&work), &around, |shell| side::ready(shell, &need));
         }
@@ -13810,7 +13827,12 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     provider::parse_catalog(&value)
 }
 
-pub(crate) fn around_of(setting: Shell, work: Option<&side::Work>, cx: &App) -> side::Around {
+pub(crate) fn around_of(
+    setting: Shell,
+    work: Option<&side::Work>,
+    fixed: bool,
+    cx: &App,
+) -> side::Around {
     let windows = match setting.is_wsl() {
         true => Shell::standard(),
         false => setting.clone(),
@@ -13822,6 +13844,7 @@ pub(crate) fn around_of(setting: Shell, work: Option<&side::Work>, cx: &App) -> 
         setting,
         windows,
         wsl,
+        fixed,
     }
 }
 
