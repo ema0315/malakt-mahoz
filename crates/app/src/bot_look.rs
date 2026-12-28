@@ -7,7 +7,7 @@ use gpui_kit::*;
 use malakt_core::bots::AiBot;
 
 const PERIOD: u64 = 1400;
-pub const FPS: f32 = 30.;
+const FPS: f32 = 30.;
 
 fn bob(size: Pixels) -> TimedTransformation {
     let reach = size * 0.12;

@@ -6113,7 +6113,7 @@ fn lights_the_working_words_without_redrawing_here(cx: &mut TestAppContext, spot
     assert!(words, "{spot:?}");
     assert_eq!(lit(cx), 1, "{spot:?}");
     cx.update_window(window, |_, window, _| {
-        assert_eq!(window.text_shimmers()[0].max_fps, Some(30.), "{spot:?}");
+        assert_eq!(window.text_shimmers()[0].max_fps, Some(60.), "{spot:?}");
     })
     .unwrap();
     let counts = malakt_mahoz::part::redraw_counts();
