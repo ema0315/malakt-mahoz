@@ -7868,6 +7868,19 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一");
     key(cx, "secondary-shift-z");
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
+    ui(cx, window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::shortcuts::AskUndo), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
+    click(cx, window, "confirm-undo");
+    assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一");
+    ui(cx, window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::shortcuts::AskRedo), cx)
+    });
+    cx.run_until_parked();
+    click(cx, window, "confirm-undo");
+    assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
 
     key(cx, "delete");
     click(cx, window, "confirm-delete-tasks");

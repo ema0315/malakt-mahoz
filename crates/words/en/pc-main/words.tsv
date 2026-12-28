@@ -219,3 +219,4 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 スキル@page	Skills
 ルーティン@page	Routines
 定時タスク@page	Scheduled tasks
+「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?

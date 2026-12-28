@@ -573,6 +573,7 @@ open class NativeTest : Screens() {
         tap("ai-log")
         capture("track-done")
         tap("tracked-undo")
+        tap("confirm")
         until { percent() == 0 }
         until { !shown("tracked-undo") }
     }
@@ -679,6 +680,7 @@ open class NativeTest : Screens() {
         on { headerMenu(androidx.compose.ui.geometry.Rect.Zero) }
         capture("redo-menu")
         tap("menu:やり直す")
+        tap("confirm")
         until { title() == NAMELESS }
     }
 
@@ -918,6 +920,7 @@ open class NativeTest : Screens() {
         on { layers.hush() }
         ui.onNodeWithTag("title").performTouchInput { longClick() }
         tap("menu:元に戻す")
+        tap("confirm")
         until { status() == before }
         on { act("status", "id" to task, "status" to "in_process") }
         on { shortcut(keyText("元に戻す")) }

@@ -68,6 +68,8 @@ pub enum Modal {
     ArtifactEdit,
     Section(CustomizeSection),
     PluginApproval,
+    ConfirmUndo(bool, malakt_core::undo::Ask),
+    ConfirmTrackUndo(Id),
     AiEditor(AiEditor),
 }
 

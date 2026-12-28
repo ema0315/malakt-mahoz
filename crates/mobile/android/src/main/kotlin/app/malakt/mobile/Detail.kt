@@ -315,7 +315,10 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
                         Spinner(rem(.875f))
                         Shimmer(tr("AI がコメントから更新中"))
                     }
-                    else if (tracked.isNotEmpty()) Btn(icon = "undo-2", fill = Fill.Ghost, size = Big.S, tip = tr("AI の更新（{what}）を元に戻す", "what" to tracked), tag = "tracked-undo") { m.hand("undo", id) }
+                    else if (tracked.isNotEmpty()) Btn(icon = "undo-2", fill = Fill.Ghost, size = Big.S, tip = tr("AI の更新（{what}）を元に戻す", "what" to tracked), tag = "tracked-undo") {
+                        val question = tr("「{name}」の AI の更新（{tracked}）を元に戻しますか？", "name" to task.text("title"), "tracked" to tracked)
+                        m.layers.confirm(tr("元に戻す"), question, tr("元に戻す")) { m.hand("undo", id) }
+                    }
                 }
                 "estimate" -> Cell("p-estimate", { m.pickEstimate(it, id, prop.text("text")) }) {
                     if (prop.isNull("text")) Quiet(tr("未設定"), size = Size.SM) else Txt(prop.text("text"))

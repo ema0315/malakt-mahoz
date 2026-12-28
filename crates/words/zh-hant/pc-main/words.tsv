@@ -219,3 +219,4 @@ Ctrl+B のあとに押すキー	在 Ctrl+B 之後按的鍵
 スキル@page	技能
 ルーティン@page	例行任務
 定時タスク@page	排程任務
+「{name}」の AI の更新（{tracked}）を元に戻しますか？	要復原 AI 對「{name}」的更新（{tracked}）嗎？

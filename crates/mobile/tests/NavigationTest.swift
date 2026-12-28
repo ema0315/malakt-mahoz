@@ -1248,7 +1248,10 @@ private let turnLimit = 120
         m.act("status", ["id": late, "status": "in_process"])
         await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" }
         again()
-        if !m.layers.stack.isEmpty { await tap("menu:元に戻す") }
+        if !m.layers.stack.isEmpty {
+            await tap("menu:元に戻す")
+            await tap("confirm")
+        }
         await wait("status that came back") { await sheet(late).obj("status").selfID == before }
     }
 
@@ -1280,6 +1283,7 @@ private let turnLimit = 120
         await wait("title before") { await sheet(late).text("title") == title }
         m.headerMenu(.zero)
         await tap("menu:やり直す")
+        await tap("confirm")
         await wait("title again") { await sheet(late).text("title") == "h6zm9r" }
     }
 
@@ -3619,6 +3623,7 @@ private let turnLimit = 120
         await tap("ai-log")
         await capture("track-done")
         await tap("tracked-undo")
+        await tap("confirm")
         await wait("progress before the comment") { await percent() == old && !shows("tracked-undo") }
         await tap("detail-close")
         try await put("settings", "", "AiTrack", false)
