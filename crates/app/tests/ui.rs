@@ -14466,6 +14466,40 @@ fn shows_comments_as_chat_bubbles_here(cx: &mut TestAppContext, spot: TaskSpot) 
         }
     }
 }
+#[gpui_kit::test]
+fn a_narrow_window_puts_the_description_and_comments_higher_in_the_detail(cx: &mut TestAppContext) {
+    let here = task_place(cx, TaskSpot::Main);
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("どこで生れたか"))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    let ids = [
+        "detail-description",
+        "p-status",
+        "comment-submit",
+        "subtask-input",
+    ];
+    let order = |cx: &mut TestAppContext| {
+        let mut tops = ids.map(|id| (place_here(cx, &here, id).top(), id));
+        tops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        tops.map(|(_, id)| id)
+    };
+    assert_eq!(
+        order(cx),
+        [
+            "p-status",
+            "detail-description",
+            "subtask-input",
+            "comment-submit"
+        ]
+    );
+    gpui_kit::VisualTestContext::from_window(here.window, cx).simulate_resize(win(390., 844.));
+    cx.run_until_parked();
+    assert_eq!(order(cx), ids);
+}
+
 every_task_place!(
     every_task_place_shows_comments_as_chat_bubbles,
     shows_comments_as_chat_bubbles_here
