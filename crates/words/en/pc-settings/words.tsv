@@ -97,6 +97,7 @@ Slack リストの URL を入れてください	Enter the Slack list URL
 変更 {n} 件	{n} {n|change|changes}
 反映	Apply
 プラグインが途中で止まりました	The plugin stopped unexpectedly
+プラグインの実行中にエラーが起きました	The plugin hit an error while running
 プラグイン「{name}」の列「{title}」を作れませんでした: {error}	Plugin "{name}" couldn't create the column "{title}": {error}
 プラグイン「{name}」の欄を作れませんでした: {error}	Plugin "{name}" couldn't create its field: {error}
 プラグイン「{name}」: {error}	Plugin "{name}": {error}
