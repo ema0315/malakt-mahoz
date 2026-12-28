@@ -4803,6 +4803,10 @@ open class NativeTest : Screens() {
         await("theme:midnight")
         assertFalse(shown("theme-save"))
         ui.onNodeWithTag("first-look-done").assertIsDisplayed()
+        val (first, beside) = listOf("theme:standard", "theme:sky").map { ui.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot }
+        assertEquals(first.top, beside.top, 1f)
+        assertEquals(first.width, beside.width, 1f)
+        assertTrue(beside.left >= first.right)
         capture("first-look")
         tap("theme:midnight")
         until { Look.dark }

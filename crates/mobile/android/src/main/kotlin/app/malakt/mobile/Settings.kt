@@ -63,6 +63,7 @@ val CONTROL get() = u(220)
 private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins", "language", "bots")
+private val pictured = setOf("themes", "layouts")
 private val roomed = setOf(
     "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
@@ -358,6 +359,7 @@ private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, c
     val id = row.text("id")
     val line = if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f))
     val inset = if (row.optBoolean("nested")) Modifier.padding(start = s(6)) else Modifier
+    val gap = if (compact) s(2) else if (look in unnamed || look == "http") s(3) else s(4)
     var noted by remember { mutableStateOf(false) }
     val label: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(s(.5f))) {
@@ -375,7 +377,7 @@ private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, c
         }
     }
     val control: @Composable () -> Unit = { Control(m, seat, row, about, close) }
-    Box(Modifier.fillMaxWidth().then(inset).then(line).padding(vertical = if (compact) s(2) else if (look in unnamed || look == "http") s(3) else s(4)).testTag("setting:$id")) {
+    Box(Modifier.fillMaxWidth().then(inset).then(line).padding(top = if (look in pictured) 0.dp else gap, bottom = gap).testTag("setting:$id")) {
         when {
             look in unnamed -> control()
             look == "http" -> HttpSetting(m, label)

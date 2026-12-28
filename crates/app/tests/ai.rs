@@ -19607,6 +19607,33 @@ fn a_routine_of_an_agent_is_done_and_reported_without_a_worker(cx: &mut TestAppC
     assert_eq!(notices[0].excerpt, "名前はまだ無い。");
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_cursor_cli_that_ends_partway_is_resumed_once_without_resending(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let script = format!(
+        "#!/bin/sh\ncat >> '{}'\ncase \"$*\" in\n*--resume*) echo '{}' ;;\n*) echo '{}' ;;\nesac\n",
+        asked.display(),
+        json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。", "session_id": "q7xk2mvp"}),
+        json!({"type": "assistant", "timestamp_ms": 1, "session_id": "q7xk2mvp",
+            "message": {"content": [{"text": "吾輩は猫である。"}]}})
+    );
+    let program = dir.path().join("cursor-agent");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
+    let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "返事", |s| !s.busy && !s.command_running());
+    let prompt = std::fs::read_to_string(&asked).unwrap();
+    assert_eq!(prompt.matches("どこで生れたか").count(), 1, "{prompt}");
+    assert!(prompt.contains(malakt_ai::wire::ANSWER_NOW), "{prompt}");
+}
+
 #[gpui_kit::test]
 fn choices_made_in_a_parallel_chat_join_the_ones_of_the_app(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);

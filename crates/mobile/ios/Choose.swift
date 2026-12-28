@@ -21,29 +21,87 @@ struct ScenePicture: View {
     }
 }
 
-private struct Tile<Content: View>: View {
+private struct Tile<Picture: View, Label: View>: View {
     private let on: Bool
     private let tag: String
-    private let wide: CGFloat
     private let run: () -> Void
-    private let content: Content
+    private let picture: Picture
+    private let label: Label
     @Environment(\.look) private var look
 
-    init(_ on: Bool, _ tag: String, _ wide: CGFloat, run: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+    init(_ on: Bool, _ tag: String, run: @escaping () -> Void, @ViewBuilder picture: () -> Picture, @ViewBuilder label: () -> Label) {
         self.on = on
         self.tag = tag
-        self.wide = wide
         self.run = run
-        self.content = content()
+        self.picture = picture()
+        self.label = label()
     }
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(1)) { content }
-            .padding(s(1) + 2)
-            .frame(width: wide, alignment: .leading)
-            .press(tag, base: C.inner, active: C.primary.opacity(0.4), corner: Round.lg, on: on, run: run)
-            .overlay(Frame(color: on ? C.primary : .clear, corner: Round.lg, width: 2))
+        VStack(alignment: .leading, spacing: s(0.5)) {
+            picture
+                .padding(3)
+                .overlay(Frame(color: on ? C.primary : .clear, corner: Round.md + 3, width: 2))
+                .overlay(alignment: .bottomTrailing) { if on { Checked() } }
+            label.padding(.horizontal, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .press(tag, active: C.primary.opacity(0.4), corner: Round.lg, on: on, run: run)
+    }
+}
+
+private struct Checked: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Icon("check", size: rem(0.8), tint: C.primaryText)
+            .frame(width: s(5), height: s(5))
+            .background(Circle().fill(C.primary))
+            .padding(s(2))
+            .allowsHitTesting(false)
+    }
+}
+
+private struct Tiles: Layout {
+    let least: CGFloat
+    var gap: CGFloat = s(1)
+
+    private func columns(_ wide: CGFloat) -> Int { max(2, Int((wide + gap) / (least + gap))) }
+
+    private func each(_ wide: CGFloat) -> CGFloat {
+        let many = CGFloat(columns(wide))
+        return max(0, (wide - gap * (many - 1)) / many)
+    }
+
+    private func heights(_ wide: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        let many = columns(wide)
+        let tall = subviews.map { $0.sizeThatFits(ProposedViewSize(width: each(wide), height: nil)).height }
+        return stride(from: 0, to: tall.count, by: many).map { tall[$0..<min($0 + many, tall.count)].max() ?? 0 }
+    }
+
+    private func width(_ proposal: ProposedViewSize) -> CGFloat {
+        if let wide = proposal.width, wide.isFinite { return wide }
+        return least * 2 + gap
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let wide = width(proposal)
+        let rows = heights(wide, subviews)
+        return CGSize(width: wide, height: rows.reduce(0, +) + gap * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let many = columns(bounds.width)
+        let wide = each(bounds.width)
+        let rows = heights(bounds.width, subviews)
+        var top = bounds.minY
+        for (index, view) in subviews.enumerated() {
+            let column = index % many
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(column) * (wide + gap), y: top), anchor: .topLeading, proposal: ProposedViewSize(width: wide, height: nil))
+            if column == many - 1 { top += rows[index / many] + gap }
+        }
     }
 }
 
@@ -71,13 +129,14 @@ struct Themes: View {
 
     var body: some View {
         let _ = look
-        Wrap(gap: s(1)) {
+        Tiles(least: u(124)) {
             ForEach(row.rows("choices"), id: \.selfID) { theme($0) }
             if saves {
-                Tile(false, "theme-save", u(124), run: save) {
+                Tile(false, "theme-save", run: save) {
                     ZStack { Icon("plus", size: rem(1), tint: C.mutedText) }
                         .frame(maxWidth: .infinity).frame(height: u(56)).dashed(C.border, Round.md, inset: false)
-                    Txt(tr("今のテーマを保存"), lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
+                } label: {
+                    Txt(tr("今のテーマを保存"), lines: 1).frame(minHeight: s(6))
                 }
             }
         }
@@ -90,8 +149,9 @@ struct Themes: View {
     private func theme(_ choice: Record) -> some View {
         let id = choice.selfID
         let name = choice.text("name")
-        return Tile(choice.flag("on"), "theme:\(id)", u(124), run: { put("preset", id) }) {
+        return Tile(choice.flag("on"), "theme:\(id)", run: { put("preset", id) }) {
             ThemePicture(choice: choice)
+        } label: {
             label(choice)
         }
         .overlay(alignment: .topTrailing) {
@@ -106,7 +166,7 @@ struct Themes: View {
 
     @ViewBuilder private func label(_ choice: Record) -> some View {
         let id = choice.selfID
-        let name = Name(m, id, choice.text("name")) { put("rename.\(id)", $0) }.wide().padding(.horizontal, s(1)).frame(minHeight: s(6))
+        let name = Name(m, id, choice.text("name")) { put("rename.\(id)", $0) }.wide().frame(minHeight: s(6))
         if choice.flag("own") { name.tap("theme-name:\(id)") { m.naming = id } } else { name }
     }
 
@@ -170,12 +230,13 @@ struct Layouts: View {
     let row: Record
 
     var body: some View {
-        Wrap(gap: s(1)) {
+        Tiles(least: u(124)) {
             ForEach(row.rows("choices"), id: \.selfID) { choice in
                 let id = choice.selfID
-                Tile(id == row.text("value"), "layout:\(id)", u(124), run: { m.put(row, id) }) {
+                Tile(id == row.text("value"), "layout:\(id)", run: { m.put(row, id) }) {
                     LayoutPicture(id: id)
-                    Txt(choice.text("name"), lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
+                } label: {
+                    Txt(choice.text("name"), lines: 1).frame(minHeight: s(6))
                 }
             }
         }
@@ -325,7 +386,7 @@ private struct Scenes: View {
         let _ = look
         let now = Look.scene
         let own = now.hasPrefix(Scenery.own)
-        Wrap {
+        Tiles(least: u(152)) {
             ForEach(row.rows("choices"), id: \.selfID) { choice in
                 let id = choice.selfID
                 tile(id == now, "scene:\(id)", choice.text("name"), id.isEmpty ? "x" : "", id) { put(id) }
@@ -335,8 +396,9 @@ private struct Scenes: View {
     }
 
     private func tile(_ on: Bool, _ tag: String, _ label: String, _ icon: String, _ scene: String, run: @escaping () -> Void) -> some View {
-        Tile(on, tag, u(152), run: run) {
+        Tile(on, tag, run: run) {
             ZStack { if icon.isEmpty { ScenePicture(scene, Look.dark) } else { Icon(icon, tint: C.mutedText) } }.pictured(80, C.muted)
+        } label: {
             Txt(label, lines: 1)
         }
     }

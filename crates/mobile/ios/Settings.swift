@@ -5,6 +5,7 @@ import WebKit
 var CONTROL: CGFloat { u(220) }
 private var PAGES: CGFloat { u(760) }
 private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins", "language", "bots"]
+private let pictured: Set<String> = ["themes", "layouts"]
 private let broad: Set<String> = [
     "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern", "autonomy",
@@ -598,7 +599,8 @@ private struct SettingRow: View {
                 }
             } else { Split(wraps: kind == "chips" && !folded.contains(id) || kind == "effort", start: kind == "effort") { label } control: { control } }
         }
-        .padding(.vertical, compact ? s(2) : unnamed.contains(kind) || kind == "http" ? s(3) : s(4))
+        .padding(.top, pictured.contains(kind) ? 0 : compact ? s(2) : unnamed.contains(kind) || kind == "http" ? s(3) : s(4))
+        .padding(.bottom, compact ? s(2) : unnamed.contains(kind) || kind == "http" ? s(3) : s(4))
         .wide()
         .padding(.top, first ? 0 : 1)
         .overlay(alignment: .top) { if !first { Rule(color: C.border.opacity(0.6)) } }
