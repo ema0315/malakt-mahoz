@@ -73,10 +73,17 @@ pub(super) fn call(
     let result = plugin
         .call::<&str, &str>(export, input)
         .map(str::to_owned)
-        .map_err(|e| format!("{e}"));
+        .map_err(|e| worded(e.root_cause().to_string(), format!("{e}")));
     budget.finish();
     if watch.join().is_err() {
         return Err(say!("プラグインの時間を測るスレッドが止まりました").into());
     }
     result
+}
+
+fn worded(cause: String, whole: String) -> String {
+    match cause.starts_with("wasm ") {
+        true => malakt_words::tell(super::CRASHED).into(),
+        false => whole,
+    }
 }

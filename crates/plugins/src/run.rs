@@ -420,6 +420,7 @@ pub fn start(
 }
 
 pub const STOPPED: &str = mark!("プラグインが途中で止まりました");
+pub const CRASHED: &str = mark!("プラグインの実行中にエラーが起きました");
 
 pub fn run_here(
     found: &Found,

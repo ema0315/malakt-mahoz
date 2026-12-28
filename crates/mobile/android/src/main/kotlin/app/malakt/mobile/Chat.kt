@@ -503,16 +503,19 @@ internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
     val failed = row.optBoolean("failed")
     val size = if (small) Size.XS else Size.SM
     var open by remember(id) { mutableStateOf(false) }
+    val repeated = open && row.text("detail").startsWith(row.text("reason"))
     Line(Modifier.fillMaxWidth().heightIn(min = if (small) s(7) else s(10)).padding(horizontal = s(2), vertical = s(1))) {
         Line(Modifier.weight(1f).folds(open).tap(tag = "run:$id") { open = !open }) {
             Icon(if (failed) "circle-x" else "circle-check", size = if (small) s(3.5f) else s(4), tint = if (failed) C.danger else C.success)
             Column(Modifier.weight(1f)) {
-                Txt(row.text("title"), size = size, lines = 1)
-                if (failed) Txt(row.text("reason"), size = size, color = C.danger)
+                Line(Modifier.fillMaxWidth(), s(2)) {
+                    Txt(row.text("title"), Modifier.weight(1f), size = size, lines = 1)
+                    if (!small && !Look.big) Quiet(row.text("time"), lines = 1)
+                }
+                if (failed && !repeated) Txt(row.text("reason"), size = size, color = C.danger)
                 if (!small && Look.big) Quiet(row.text("time"), lines = 1)
             }
             if (small) Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
-            else if (!Look.big) Quiet(row.text("time"), lines = 1)
         }
         if (failed) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = tr("もう一度実行"), tag = "run-again:$id") { m.again(id) }
         if (task.isNotEmpty()) Btn(icon = "list-todo", fill = Fill.Ghost, size = Big.XS, tip = tr("タスクを開く"), tag = "run-task:$id") { m.window.task = task }

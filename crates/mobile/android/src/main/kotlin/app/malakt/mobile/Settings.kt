@@ -62,7 +62,7 @@ import org.json.JSONObject
 val CONTROL get() = u(220)
 private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
-private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins", "language")
+private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins", "language", "bots")
 private val pictured = setOf("themes", "layouts")
 private val roomed = setOf(
     "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",

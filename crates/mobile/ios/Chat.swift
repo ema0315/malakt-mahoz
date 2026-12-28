@@ -323,7 +323,7 @@ private struct SideBar: View {
         HStack(spacing: s(0.5)) {
             Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: tr("チャットに戻る"), run: back)
             Txt(title, lines: 1).padding(.leading, s(1)).wide()
-            Orb("x", tr("閉じる"), tag: "side-close", run: back)
+            Orb("x", tr("閉じる"), tag: "side-close", run: back).environment(\.orbSide, BAR - 8)
         }
         .padding(.horizontal, s(3))
         .frame(height: BAR)
@@ -774,17 +774,21 @@ struct Run: View {
         let id = row.selfID
         let failed = row.flag("failed")
         let size = small ? Size.XS : Size.SM
+        let repeated = open && row.text("detail").hasPrefix(row.text("reason"))
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: s(2)) {
                 HStack(spacing: s(2)) {
                     Icon(failed ? "circle-x" : "circle-check", size: small ? s(3.5) : s(4), tint: failed ? C.danger : C.success)
                     VStack(alignment: .leading, spacing: 0) {
-                        Txt(row.text("title"), size: size, lines: 1)
-                        if failed { Txt(row.text("reason"), size: size, color: C.danger) }
+                        HStack(spacing: s(2)) {
+                            Txt(row.text("title"), size: size, lines: 1).wide()
+                            if !small, !Look.big { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
+                        }
+                        if failed, !repeated { Txt(row.text("reason"), size: size, color: C.danger) }
                         if !small, Look.big { Quiet(row.text("time"), lines: 1) }
                     }
                     .wide()
-                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else if !Look.big { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
+                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) }
                 }
                 .tap("run:\(id)", state: .folds(open)) { withAnimation(quint(0.2)) { open.toggle() } }
                 if failed { Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("もう一度実行"), tag: "run-again:\(id)") { m.again(id) } }
