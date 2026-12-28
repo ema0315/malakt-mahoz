@@ -327,3 +327,18 @@ bot が返事を書かずに終わりました。続きを頼んでも返事が�
 セッション {amount}	Session {amount}
 {name} から {minutes} 分たっても返事が届きません。もう一度送ってください	No reply from {name} after {minutes} {minutes|minute|minutes}. Send it again
 （{name} から終わりの知らせが届かないため、ここまでを返事にします）	({name} never said it had finished, so this is the reply so far)
+{name} の Go の利用上限に達しました。枠が戻るまで待つか、モデルを選び直してください	{name} reached its Go usage limit. Wait for it to reset or choose another model
+{name} の利用枠を使い切りました。枠が戻るまで待つか、モデルを選び直してください	{name} is out of usage quota. Wait for it to reset or choose another model
+{name} の無料の利用枠を使い切りました。時間を置くか、モデルを選び直してください	{name} is out of free usage. Try later or choose another model
+{name} ではこのモデルを使えません。モデルを選び直してください	{name} can't use this model. Choose another model
+{name} の送る回数の制限に当たりました。少し待ってもう一度送ってください	{name} hit a rate limit. Wait a moment and send the message again
+{name} のモデルのサーバーでエラーが起きました。少し待ってもう一度送ってください	The model server for {name} failed. Wait a moment and send the message again
+{name} がモデルのサーバーにつながりませんでした。ネットワークを確かめて、もう一度送ってください	{name} couldn't connect to the model server. Check the network and send the message again
+{name} のモデルが内容を理由に返事を止めました	The model for {name} stopped the reply because of its content
+{name} のモデルが空の返事を返しました。もう一度送ってください	The model for {name} returned an empty reply. Send the message again
+{name} のモデルが依頼を受け付けませんでした（{code}）。会話を新しくするか、モデルを選び直してください	The model for {name} rejected the request ({code}). Start a new chat or choose another model
+{name} から返事を受け取れませんでした（{code}）。	Couldn't get a reply from {name} ({code}).
+再試行中: 送る回数の制限	Retrying: rate limit
+再試行中: モデルのサーバーのエラー	Retrying: model server error
+再試行中: 接続の失敗	Retrying: connection failed
+再試行中	Retrying
