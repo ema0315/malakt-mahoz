@@ -184,8 +184,8 @@ class Layers(private val scope: CoroutineScope) {
         content: @Composable ColumnScope.(DialogLayer) -> Unit,
     ) = DialogLayer(title, width, tall, bare, leave, content).also { open(it, 200) }
 
-    fun sheet(content: @Composable ColumnScope.(DialogLayer) -> Unit) {
-        open(DialogLayer("", Dp.Infinity, true, true, { true }, content).also { it.sheet = true }, 200)
+    fun sheet(fit: Boolean = false, content: @Composable ColumnScope.(DialogLayer) -> Unit) {
+        open(DialogLayer("", Dp.Infinity, !fit, true, { true }, content).also { it.sheet = true }, 200)
     }
 
     fun close(layer: Layer) {
@@ -327,7 +327,7 @@ private fun BoxScope.Frame(layer: DialogLayer, outside: () -> Boolean, close: ()
                 translationY = (1f - alpha) * 48.dp.toPx()
             }
                 .pullsDown { outside().also { if (it) close() } }
-                .fillMaxWidth().fillMaxHeight(.92f)
+                .fillMaxWidth().then(if (layer.tall) Modifier.fillMaxHeight(.92f) else Modifier.fillMaxHeight(.92f).wrapContentHeight(Alignment.Bottom))
                 .clip(shape).background(C.background).edge(1.dp, C.border, shape)
                 .pointerInput(Unit) { detectTapGestures { } }.padding(top = s(2)),
             Arrangement.spacedBy(s(2)),

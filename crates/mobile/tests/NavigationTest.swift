@@ -5153,7 +5153,7 @@ private let turnLimit = 120
             event.addAlarm(EKAlarm(relativeOffset: -600))
         }
         try store.save(event, span: weekly ? .futureEvents : .thisEvent, commit: true)
-        m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: place.calendarIdentifier, space: space)]), forKey: "agenda.\(key).calendar")
+        m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: place.calendarIdentifier, spaces: [space], into: space)]), forKey: "agenda.\(key).calendar")
         m.settings("Sync")
         await calendarSynced(place)
         return place
@@ -5179,14 +5179,15 @@ private let turnLimit = 120
         m.settings("Sync")
         await tap("calendar-start")
         await wait("calendar to sync") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("calendar-list:") == true } }
-        check(button("calendar-sync") == nil, "nothing to sync before a workspace is chosen")
         let id = place.calendarIdentifier
         if button("calendar-list:" + id) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("calendar-list:") }) {
             await tap(other)
-            await tap("menu:" + place.title)
+            await tap("pick:" + id)
         }
         await tap("calendar-space:" + id)
-        await tap("menu:m5zx82")
+        await tap("pick:all")
+        await tap("pick:" + space)
+        await tap("dialog-close")
         await seek("calendar-sync")
         await capture("calendar")
     }
