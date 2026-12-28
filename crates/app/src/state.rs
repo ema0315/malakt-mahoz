@@ -736,12 +736,10 @@ pub struct MainView {
     pub defaults_draft: TaskDefaults,
     ws_settings_opened: WorkspaceForm,
     pub error: Option<SharedString>,
-    pub notice: Option<SharedString>,
     pub faults: Vec<SharedString>,
     pub faults_open: bool,
     fault_seen: Option<(usize, usize)>,
     unrecorded_faults: Vec<SharedString>,
-    pub notice_clock: NoticeClock,
     pub sidebar_open: bool,
     pub ai_open: bool,
     pub ai_log_open: bool,
@@ -1003,8 +1001,7 @@ impl MainView {
                             this.sub_modal = Some(SubModal::RemoveAccount);
                         }
                         crate::caldav_settings::AddDialog::Refused => this.shake_dialog(cx),
-                        crate::caldav_settings::AddDialog::Imported(done) => {
-                            this.show_notice(done.clone());
+                        crate::caldav_settings::AddDialog::Imported => {
                             this.reload(cx);
                         }
                     }
@@ -1498,12 +1495,10 @@ impl MainView {
             ws_settings_opened: WorkspaceForm::default(),
             error: crate::update::take_failure(cx)
                 .or_else(|| crate::theme::take_failure(cx).map(Into::into)),
-            notice: None,
             faults: Vec::new(),
             faults_open: false,
             fault_seen: None,
             unrecorded_faults: Vec::new(),
-            notice_clock: NoticeClock::default(),
             sidebar_open: false,
             ai_open: false,
             ai_log_open: false,
@@ -2085,7 +2080,6 @@ impl MainView {
             self.selected.clear();
             self.cursor = None;
             self.panel = None;
-            self.notice = None;
         }
         self.reload(cx);
         if moved
@@ -5350,12 +5344,7 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn show_notice(&mut self, text: SharedString) {
-        self.notice = Some(text);
-        self.notice_clock.shown += 1;
-    }
-
-    fn hold_fault(&mut self, cx: &mut Context<Self>) {
+    pub fn hold_fault(&mut self, cx: &mut Context<Self>) {
         if let Some(error) = &self.error {
             if self.fault_seen != Some((error.as_ptr() as usize, error.len())) {
                 let own = SharedString::from(error.to_string());
@@ -5382,79 +5371,6 @@ impl MainView {
         self.fault_seen = None;
         self.error = None;
         cx.notify();
-    }
-
-    pub fn arm_notice(&mut self, cx: &mut Context<Self>) {
-        self.hold_fault(cx);
-        let shown = self.notice.is_some().then_some(self.notice_clock.shown);
-        let clock = &mut self.notice_clock;
-        if clock.armed == shown {
-            return;
-        }
-        if shown.is_none() {
-            *clock = NoticeClock {
-                shown: clock.shown,
-                closes: clock.closes,
-                ..NoticeClock::default()
-            };
-            return;
-        }
-        clock.armed = shown;
-        clock.expired = false;
-        clock.closing = false;
-        clock.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_LIFE).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.notice_clock.armed == shown {
-                    this.notice_clock.expired = true;
-                    this.close_notice_if_idle(cx);
-                }
-            });
-        }));
-    }
-
-    fn close_notice_if_idle(&mut self, cx: &mut Context<Self>) {
-        let clock = &mut self.notice_clock;
-        if !clock.expired || clock.hovered || clock.closing {
-            return;
-        }
-        if !self.motion {
-            self.clear_bar();
-            cx.notify();
-            return;
-        }
-        clock.closing = true;
-        clock.closes += 1;
-        let armed = clock.armed;
-        clock.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_FADE).await;
-            let _ = this.update(cx, |this, cx| {
-                let clock = &this.notice_clock;
-                if clock.armed == armed && clock.closing {
-                    this.clear_bar();
-                    cx.notify();
-                }
-            });
-        }));
-        cx.notify();
-    }
-
-    fn clear_bar(&mut self) {
-        self.notice = None;
-    }
-
-    pub fn hover_notice(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        let clock = &mut self.notice_clock;
-        clock.hovered = hovered;
-        if hovered {
-            if clock.closing {
-                clock.closing = false;
-                clock.task = None;
-                cx.notify();
-            }
-        } else {
-            self.close_notice_if_idle(cx);
-        }
     }
 
     pub fn deliver_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6201,17 +6117,7 @@ impl MainView {
 
     pub fn export_to(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         match archive::export_to_path(&self.db.read(cx).store, path) {
-            Ok(manifest) => {
-                self.error = None;
-                self.show_notice(
-                    say!(
-                        "{n} 件のタスクを {path} に書き出しました。",
-                        n = manifest.counts.tasks,
-                        path = path.display()
-                    )
-                    .into(),
-                );
-            }
+            Ok(_) => self.error = None,
             Err(error) => self.error = Some(error.to_string().into()),
         }
         cx.notify();
@@ -6238,15 +6144,7 @@ impl MainView {
 
     pub fn import_from(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         if archive::is_export(path) {
-            if let Some(manifest) = self.write(cx, |s| archive::import_from_path(s, path)) {
-                self.notice = Some(
-                    say!(
-                        "{n} 件のタスクを取り込みました。",
-                        n = manifest.counts.tasks
-                    )
-                    .into(),
-                );
-            }
+            self.write(cx, |s| archive::import_from_path(s, path));
             return;
         }
         let batch = match malakt_core::intake::read_file(path, &Default::default()) {
@@ -6259,10 +6157,7 @@ impl MainView {
         };
         let workspace = self.current_workspace().map(str::to_owned);
         let name = batch.source.label();
-        let report = self.write(cx, |s| act::import(s, workspace.as_deref(), name, &batch));
-        if let Some(report) = report {
-            self.show_notice(report.summary(batch.source).into());
-        }
+        self.write(cx, |s| act::import(s, workspace.as_deref(), name, &batch));
     }
 
     pub fn chat_about_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -6977,8 +6872,6 @@ const AI_PLACE_CHARS: usize = 1500;
 
 const NOTICES_SHOWN: usize = 100;
 
-pub const NOTICE_LIFE: std::time::Duration = std::time::Duration::from_secs(60);
-
 pub const COMPOSE_LEAST_ROWS: usize = 2;
 
 pub const COMMENT_FOCUS_LIFE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -6987,18 +6880,6 @@ pub struct CommentFocus {
     pub id: Id,
     pub scroll: Rc<Cell<bool>>,
     _clear: Task<()>,
-}
-pub const NOTICE_FADE: std::time::Duration = std::time::Duration::from_millis(240);
-
-#[derive(Default)]
-pub struct NoticeClock {
-    shown: u64,
-    armed: Option<u64>,
-    expired: bool,
-    hovered: bool,
-    pub closing: bool,
-    pub closes: u64,
-    task: Option<Task<()>>,
 }
 
 pub const SIDEBAR_WIDTH: f32 = 256.;

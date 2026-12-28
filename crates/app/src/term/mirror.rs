@@ -51,9 +51,6 @@ pub enum Cmd {
     TypeMcp {
         agent: crate::mcp_register::Agent,
     },
-    HoverNotice {
-        hovered: bool,
-    },
     AddToCursor,
     SetAiProfile {
         id: Option<String>,
@@ -300,8 +297,6 @@ macro_rules! plain_fields {
             launch,
             place,
             error,
-            notice,
-            notice_closing,
             cursor_home,
             focus_wanted,
             register_mcp,
@@ -427,7 +422,6 @@ impl ipc::Shared for Terms {
                 self.restart(id, cx);
             }
             Cmd::TypeMcp { agent } => self.type_mcp_command(agent, cx),
-            Cmd::HoverNotice { hovered } => self.hover_notice(hovered, cx),
             Cmd::AddToCursor => self.add_to_cursor(cx),
             Cmd::SetAiProfile { id } => self.set_ai_profile(id.as_deref(), cx),
             Cmd::SetUsageProfile { id } => self.set_usage_profile(id.as_deref(), cx),

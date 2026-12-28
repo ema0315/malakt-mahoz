@@ -5,7 +5,6 @@ AI のタブ	AI tab
 AI のタブのシェルを保存できませんでした: {e}	Couldn't save the shell of the AI tab: {e}
 Ctrl+クリック	Ctrl+Click
 Cursor に登録できませんでした: {reason}	Couldn't register with Cursor: {reason}
-Cursor に登録済みです。	Already registered with Cursor.
 Cursor のフォルダー（~/.cursor）が見つかりません。	Cursor folder (~/.cursor) not found.
 PR の時刻を読み直す	Reload PR times
 URL の欄	URL field

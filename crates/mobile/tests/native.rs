@@ -2778,3 +2778,59 @@ fn copies_made_on_the_phone_take_a_new_due_and_go_away_step_by_step_with_undo() 
     assert_eq!(act(&mut m, json!({"act":"undo"}))["undone"], true);
     assert_eq!((count(true, &old), dues().len()), (2, 2));
 }
+
+#[test]
+fn an_enabled_plugin_runs_once_for_an_added_task_and_once_for_its_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("q7xk2mvp");
+    std::fs::create_dir(&folder).unwrap();
+    let request = json!({"name": "create_task", "args": {"title": "名前はまだ無い"}}).to_string();
+    let stores: String = request
+        .bytes()
+        .enumerate()
+        .map(|(i, b)| {
+            format!("(call $store (i64.add (local.get $p) (i64.const {i})) (i32.const {b}))")
+        })
+        .collect();
+    let wasm = format!(
+        r#"(module
+            (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+            (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+            (import "extism:host/user" "call_tool" (func $call (param i64) (result i64)))
+            (func (export "event") (result i32) (local $p i64)
+              (local.set $p (call $alloc (i64.const {})))
+              {stores}
+              (drop (call $call (local.get $p)))
+              (i32.const 0)))"#,
+        request.len()
+    );
+    std::fs::write(folder.join("plugin.wasm"), wat::parse_str(wasm).unwrap()).unwrap();
+    let about = "id = \"q7xk2mvp\"\nname = \"h3nd8wzr\"\nversion = \"1\"\napi = 1\n\
+                 permissions = [\"write\"]\nevents = [\"added\", \"completed\"]\n";
+    std::fs::write(folder.join("plugin.toml"), about).unwrap();
+    let mut m = Client::open(dir.path().join("k3vn8rtc")).unwrap();
+    let mut plugin = |command: &str, values: Value| {
+        send(
+            &mut m,
+            json!({"action":"plugin","command":command,"values":values}),
+        )
+    };
+    let kept = plugin("install", json!({"path":folder}));
+    let packages = kept["packages"].as_array().unwrap();
+    let package = packages.iter().find(|p| p["name"] == "h3nd8wzr").unwrap();
+    plugin("enable", json!({"id":package["id"]}));
+    let hand = |m: &mut Client| {
+        send(m, json!({"action":"job","command":"routine"}));
+        listed(m, "all")
+            .iter()
+            .filter(|t| t["title"] == "名前はまだ無い")
+            .count()
+    };
+    assert_eq!(hand(&mut m), 0);
+    let id = save(&mut m, "task", None, json!({"title":"吾輩は猫である"}));
+    assert_eq!(hand(&mut m), 1);
+    assert_eq!(hand(&mut m), 1);
+    save(&mut m, "task", Some(&id), json!({"status":"completed"}));
+    assert_eq!(hand(&mut m), 2);
+    assert_eq!(hand(&mut m), 2);
+}

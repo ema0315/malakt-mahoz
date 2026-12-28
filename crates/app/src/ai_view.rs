@@ -7355,13 +7355,7 @@ impl AiPane {
             let terms = term::shared(cx).read(cx);
             (terms.active.is_none(), terms.active_tab().is_some())
         };
-        let (term_error, term_failed, term_closing) = {
-            let terms = term::shared(cx).read(cx);
-            match (&terms.error, &terms.notice) {
-                (Some(error), _) => (Some(error.clone()), true, terms.notice_closing),
-                (None, notice) => (notice.clone(), false, terms.notice_closing),
-            }
-        };
+        let term_error = term::shared(cx).read(cx).error.clone();
 
         let header = row()
             .flex_none()
@@ -7616,22 +7610,18 @@ impl AiPane {
             .min_h_0()
             .child(header)
             .when_some(term_error, |d, error| {
-                let line = div().flex_none().child(
-                    row()
-                        .id("term-error")
-                        .flex_none()
-                        .px_3()
-                        .py_1()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(if term_failed {
-                            theme.danger
-                        } else {
-                            theme.muted_foreground
-                        })
-                        .child(div().flex_1().min_w_0().child(error.clone()))
-                        .when(term_failed, |d| {
-                            d.child(feel::gloss(
+                d.child(
+                    div().flex_none().child(
+                        row()
+                            .id("term-error")
+                            .flex_none()
+                            .px_3()
+                            .py_1()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(theme.danger)
+                            .child(div().flex_1().min_w_0().child(error.clone()))
+                            .child(feel::gloss(
                                 button("term-error-copy")
                                     .icon(app_icon("copy"))
                                     .tooltip(say!("コピー"))
@@ -7643,32 +7633,20 @@ impl AiPane {
                                         ))
                                     }),
                             ))
-                        })
-                        .child(feel::gloss(
-                            button("term-error-close")
-                                .icon(app_icon("x"))
-                                .tooltip(say!("閉じる"))
-                                .ghost()
-                                .xsmall()
-                                .on_click(|_, _, cx| {
-                                    term::shared(cx).update(cx, |terms, cx| terms.clear_line(cx))
-                                }),
-                        ))
-                        .on_hover(|hovered, _, cx| {
-                            let hovered = *hovered;
-                            term::shared(cx).update(cx, |terms, cx| terms.hover_notice(hovered, cx))
-                        })
-                        .test_support(),
-                );
-                if term_closing {
-                    d.child(line.with_animation(
-                        "term-notice-out",
-                        Animation::new(crate::state::NOTICE_FADE).with_easing(ease_in_out),
-                        |d, t| d.opacity(1. - t),
-                    ))
-                } else {
-                    d.child(line)
-                }
+                            .child(feel::gloss(
+                                button("term-error-close")
+                                    .icon(app_icon("x"))
+                                    .tooltip(say!("閉じる"))
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(|_, _, cx| {
+                                        term::shared(cx)
+                                            .update(cx, |terms, cx| terms.clear_line(cx))
+                                    }),
+                            ))
+                            .test_support(),
+                    ),
+                )
             })
             .when(on_term, |d| d.child(self.term.clone()))
             .when(!on_ai && !on_term, |d| d.child(self.browser.clone()))
