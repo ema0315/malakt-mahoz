@@ -7,6 +7,7 @@ use gpui_kit::*;
 pub const PERIOD: Duration = Duration::from_millis(1600);
 pub const BAND: Pixels = px(30.);
 pub const REST: f32 = 0.45;
+const FPS: f32 = 60.;
 
 pub struct Shimmer {
     text: AnyElement,
@@ -38,7 +39,7 @@ pub fn light(bounds: Bounds<Pixels>) -> TextShimmer {
         span: bounds.size.width,
         band: BAND,
         rest: REST,
-        max_fps: Some(crate::bot_look::FPS),
+        max_fps: Some(FPS),
     }
 }
 
