@@ -8978,6 +8978,27 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_failure_is_hidden_while_locked_and_comes_back_after_unlock(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.error = Some("吾輩は猫である。".into());
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    assert!(!found(cx, window, "fault-card"));
+    passkey(cx, Ok(()));
+    click(cx, window, "unlock");
+    cx.run_until_parked();
+    assert!(found(cx, window, "fault-card"));
+}
+
+#[gpui_kit::test]
 fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
     use malakt_mahoz::PaneMode;
     start(cx);
@@ -24622,4 +24643,27 @@ fn a_person_deleted_elsewhere_leaves_the_assignee_filter(cx: &mut TestAppContext
         assert_eq!(v.query.assignee, AssigneeFilter::All);
         assert_eq!(v.visible.len(), 1);
     });
+}
+
+#[gpui_kit::test]
+fn asking_to_undo_over_the_artifact_list_comes_back_to_the_list(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    store(cx, |s| {
+        s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
+            .unwrap()
+    });
+    for answer in ["modal-cancel", "confirm-undo"] {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_artifacts(window, cx))
+        });
+        ui(cx, window, |window, cx| {
+            window.dispatch_action(Box::new(malakt_mahoz::shortcuts::AskUndo), cx)
+        });
+        cx.run_until_parked();
+        click(cx, window, answer);
+        cx.update(|cx| {
+            assert!(view.read(cx).modal == Modal::Artifacts);
+        });
+    }
 }

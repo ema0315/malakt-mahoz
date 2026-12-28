@@ -158,6 +158,7 @@ struct Choice {
     @Published private(set) var tip: Tip?
     @Published private(set) var keyRows = 0
     private var hint: Task<Void, Never>?
+    private var held: [String] = []
     @Published private var kept: Set<ObjectIdentifier> = []
 
     var quiet: Bool { stack.allSatisfy { $0.leaving || veiled($0) } }
@@ -168,11 +169,16 @@ struct Choice {
 
     func veil() {
         closeMenus()
+        held += notice?.texts ?? []
         hush()
         kept = Set(stack.filter { !$0.leaving }.map { ObjectIdentifier($0) })
     }
 
-    func unveil() { kept = [] }
+    func unveil() {
+        kept = []
+        for text in held { say(text) }
+        held = []
+    }
 
     private func open(_ layer: Layer) {
         tip = nil

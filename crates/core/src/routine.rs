@@ -227,6 +227,12 @@ pub fn parse_head(output: &str) -> Result<String> {
 }
 
 impl Routine {
+    pub fn look_key(&self) -> String {
+        [&self.id, &self.repo, &self.branch, &self.watch]
+            .map(String::as_str)
+            .join("\n")
+    }
+
     pub fn watches(&self) -> bool {
         !self.repo.is_empty() || !self.watch.is_empty()
     }
@@ -1004,6 +1010,26 @@ mod tests {
         );
         assert!(clean_branch("q7xk2m/t4hz9w", "a?b").is_err());
         assert_eq!(clean_branch("", "").unwrap(), "");
+    }
+
+    #[test]
+    fn a_routine_whose_watched_target_changed_is_looked_at_right_away() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        let routine = s.create_routine(None, &bot.id, "2024-01-01T09:00").unwrap();
+        let mut looked = Looked::default();
+        assert!(looked.due(&routine.look_key(), 1000));
+        let changed = s
+            .update_routine(
+                &routine.id,
+                &RoutinePatch {
+                    repo: Some("h3nd8wzr/m2kx9pqa".into()),
+                    ..Default::default()
+                },
+                "2024-01-01T09:00",
+            )
+            .unwrap();
+        assert!(looked.due(&changed.look_key(), 1001));
     }
 
     #[test]

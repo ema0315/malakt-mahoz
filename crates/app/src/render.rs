@@ -11891,7 +11891,7 @@ impl MainView {
                 button("modal-cancel")
                     .label(say!("キャンセル"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.modal = Modal::None;
+                        this.close_modal(cx);
                         this.issued_ticket = None;
                         cx.notify();
                     })),
@@ -13237,7 +13237,7 @@ impl MainView {
     }
 
     fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let latest = self.faults.last()?.clone();
+        let latest = self.faults.last().filter(|_| self.unlocked(cx))?.clone();
         let theme = cx.theme().clone();
         let close = feel::gloss(
             button("fault-close")

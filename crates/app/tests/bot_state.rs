@@ -3299,8 +3299,12 @@ fn updates_api_cost_after_a_reply_here(cx: &mut TestAppContext, spot: Spot) {
     hover_usage_here(cx, &here, None);
     let month = chrono::Local::now().format("%-m").to_string();
     assert_eq!(
-        usage_tip_here(cx, &here)[..2],
-        ["今日 約 $6.00".to_owned(), format!("{month} 月 約 $6.00")],
+        usage_tip_here(cx, &here)[..3],
+        [
+            "セッション 約 $6.00".to_owned(),
+            "今日 約 $6.00".to_owned(),
+            format!("{month} 月 約 $6.00")
+        ],
         "{spot:?}"
     );
 }
@@ -3619,7 +3623,11 @@ fn shows_api_cost_on_hover_here(cx: &mut TestAppContext, spot: Spot) {
     let month = chrono::Local::now().format("%-m").to_string();
     assert_eq!(
         usage_tip_here(cx, &here),
-        ["今日 $0.00".to_owned(), format!("{month} 月 $0.00")],
+        [
+            "セッション $0.00".to_owned(),
+            "今日 $0.00".to_owned(),
+            format!("{month} 月 $0.00")
+        ],
         "{spot:?}"
     );
 }
@@ -4746,6 +4754,59 @@ every_place!(
     opens_a_task_chip_in_the_main_window
 );
 
+fn redraws_a_task_chip_after_the_task_is_renamed_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db
+                .store
+                .create_task(None, &TaskDraft::titled("吾輩は"))
+                .unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back(&format!("[猫である](malakt-mahoz://task/{task})"));
+    say_here(cx, &here, "名前は");
+    wait_here(cx, &here, "まだ無い");
+    let before = bounds_here(cx, &here, ("task-chip", 0usize)).size.width;
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_task(
+                    &task,
+                    &TaskDraft::titled("吾輩は猫である。名前はまだ無い。"),
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    let after = bounds_here(cx, &here, ("task-chip", 0usize)).size.width;
+    assert!(after > before, "{spot:?}: {before:?} {after:?}");
+}
+every_place!(
+    every_place_redraws_a_task_chip_after_the_task_is_renamed,
+    redraws_a_task_chip_after_the_task_is_renamed_here
+);
+
+fn removes_a_reaction_from_its_chip_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    answer_here(cx, &world, &here, "吾輩は猫");
+    click_here(cx, &here, ("ai-react-add", 1usize));
+    click_here(cx, &here, "ai-react-pick-👍");
+    assert!(found_here(cx, &here, ("ai-reactions", 1usize)), "{spot:?}");
+    click_here(cx, &here, ("ai-reaction", 100usize));
+    assert!(!found_here(cx, &here, ("ai-reactions", 1usize)), "{spot:?}");
+}
+every_place!(
+    every_place_removes_a_reaction_from_its_chip,
+    removes_a_reaction_from_its_chip_here
+);
+
 type Painted = (
     Bounds<gpui_kit::Pixels>,
     gpui_kit::Background,
@@ -5571,9 +5632,9 @@ fn keeps_the_rows_when_a_terminal_changes_here(cx: &mut TestAppContext, spot: Sp
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let cx = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("どこで生れたか");
     say_here(cx, &here, "名前は");
-    wait_here(cx, &here, "はい");
+    wait_here(cx, &here, "どこで生れたか");
     let window = here.window;
     bring_forward(cx, window);
     for _ in 0..30 {
@@ -5595,9 +5656,9 @@ fn keeps_the_rows_while_typing_and_on_unrelated_writes_here(cx: &mut TestAppCont
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let cx = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("どこで生れたか");
     say_here(cx, &here, "名前は");
-    wait_here(cx, &here, "はい");
+    wait_here(cx, &here, "どこで生れたか");
     let window = here.window;
     bring_forward(cx, window);
     let pane = here.chat.clone();
@@ -6091,7 +6152,7 @@ fn assert_paced(cx: &mut TestAppContext, window: AnyWindowHandle, spot: Spot) {
     );
 }
 
-fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
+fn picture_face_here(cx: &mut TestAppContext, spot: Spot) -> (World, Here) {
     let world = start(cx);
     let mut picture = Vec::new();
     image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 80, 120, 255]))
@@ -6112,10 +6173,50 @@ fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spo
         },
     );
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let cx = &mut here.cx(cx);
+    let on = &mut here.cx(cx);
     world.say_back("はい");
-    say_here(cx, &here, "はい");
-    wait_here(cx, &here, "生れたかと");
+    say_here(on, &here, "はい");
+    wait_here(on, &here, "生れたかと");
+    (world, here)
+}
+
+fn keeps_a_bobbing_picture_inside_the_round_corners_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    choice: malakt_mahoz::theme::Choice,
+) {
+    let (_world, here) = picture_face_here(cx, spot);
+    let cx = &mut here.cx(cx);
+    let window = here.window;
+    bring_forward(cx, window);
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.busy = true;
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, cx| {
+        malakt_mahoz::theme::set(choice, window, cx).unwrap()
+    });
+    for _ in 0..30 {
+        frame_at(cx, window);
+    }
+    let moving = cx
+        .update_window(window, |_, window, _| window.image_motions().len())
+        .unwrap();
+    assert!(moving > 0, "{spot:?} {choice:?}");
+    round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+}
+
+every_place_for_each!(every_place_keeps_a_bobbing_picture_inside_the_round_corners, keeps_a_bobbing_picture_inside_the_round_corners_here, {
+    light => malakt_mahoz::theme::Choice::Light,
+    dark => malakt_mahoz::theme::Choice::Dark,
+});
+
+fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
+    let (_world, here) = picture_face_here(cx, spot);
+    let cx = &mut here.cx(cx);
     let window = here.window;
     bring_forward(cx, window);
     let frame = |cx: &mut TestAppContext| frame_at(cx, window);
@@ -12694,6 +12795,29 @@ every_place!(
     the_service_button_names_the_kind_only_where_it_fits,
     the_service_button_names_the_kind_only_where_it_fits_here
 );
+
+fn keeps_the_narrow_buttons_inside_the_round_corners_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    choice: malakt_mahoz::theme::Choice,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let on = &mut here.cx(cx);
+    ui(on, here.window, |window, cx| {
+        malakt_mahoz::theme::set(choice, window, cx).unwrap()
+    });
+    gpui_kit::VisualTestContext::from_window(here.window, on)
+        .simulate_resize(gpui_kit::size(px(240.), px(800.)));
+    cx.run_until_parked();
+    on.run_until_parked();
+    assert!(found_here(cx, &here, "ai-pills"), "{spot:?} {choice:?}");
+    round_corners_show_what_is_around(on, here.window, &format!("{spot:?} {choice:?}"));
+}
+every_place_for_each!(every_place_keeps_the_narrow_buttons_inside_the_round_corners, keeps_the_narrow_buttons_inside_the_round_corners_here, {
+    light => malakt_mahoz::theme::Choice::Light,
+    dark => malakt_mahoz::theme::Choice::Dark,
+});
 
 const OPEN_LISTS: [(&str, &str); 2] = [
     ("ai-model-open", "ai-model"),

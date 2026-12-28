@@ -738,6 +738,7 @@ pub struct MainView {
     pub error: Option<SharedString>,
     pub faults: Vec<SharedString>,
     pub faults_open: bool,
+    pub undo_over_artifacts: bool,
     fault_seen: Option<(usize, usize)>,
     unrecorded_faults: Vec<SharedString>,
     pub sidebar_open: bool,
@@ -1497,6 +1498,7 @@ impl MainView {
                 .or_else(|| crate::theme::take_failure(cx).map(Into::into)),
             faults: Vec::new(),
             faults_open: false,
+            undo_over_artifacts: false,
             fault_seen: None,
             unrecorded_faults: Vec::new(),
             sidebar_open: false,
@@ -1761,6 +1763,7 @@ impl MainView {
             return;
         }
         self.forgotten = true;
+        self.faults_open = false;
         self.workspaces = Vec::new();
         self.bots = Vec::new();
         self.tree = Vec::new();
@@ -6761,6 +6764,15 @@ impl MainView {
         self.close_top_dialog(window, cx);
     }
 
+    pub(crate) fn close_modal(&mut self, cx: &App) {
+        if matches!(self.modal, Modal::ConfirmUndo(..)) && self.undo_over_artifacts {
+            self.modal = Modal::Artifacts;
+            self.load_artifacts(cx);
+        } else {
+            self.modal = Modal::None;
+        }
+    }
+
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
@@ -6793,7 +6805,7 @@ impl MainView {
         } else if self.modal == Modal::ArtifactEdit {
             self.close_artifact_edit(cx);
         } else if self.modal != Modal::None {
-            self.modal = Modal::None;
+            self.close_modal(cx);
             self.issued_ticket = None;
             self.drop_dialog_pick();
             self.issued_access_key = None;
@@ -6837,7 +6849,7 @@ impl MainView {
             || self.close_access_entry()
         {
         } else if self.modal != Modal::None {
-            self.modal = Modal::None;
+            self.close_modal(cx);
             self.issued_ticket = None;
             self.drop_dialog_pick();
             self.issued_access_key = None;

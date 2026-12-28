@@ -1774,8 +1774,9 @@ impl AiPane {
             cx.notify();
             return;
         }
-        if let Some(from) = changed {
-            self.rows.borrow_mut().redraw_from(from, cx);
+        match changed {
+            Some(from) => self.rows.borrow_mut().redraw_from(from, cx),
+            None => self.rows.borrow_mut().redraw(),
         }
         crate::part::quiet_redraw(&self.pulse, cx);
     }
@@ -3750,7 +3751,8 @@ impl AiPane {
             (malakt_core::markdown::with_paths(&out, paths), refs)
         };
         let out: SharedString = out.into();
-        cache.insert(ix, (text.clone(), out.clone(), refs));
+        let reads_db = refs || out.contains("malakt-mahoz://");
+        cache.insert(ix, (text.clone(), out.clone(), reads_db));
         out
     }
 

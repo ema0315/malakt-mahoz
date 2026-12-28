@@ -242,8 +242,9 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         .map(|(label, on)| item(label).checked(r.hook == on).act(put.act("hook", on)))
         .to_vec();
     let url = if r.hook {
-        let port = malakt_core::mcp_config::config(ctx.s)?.port;
-        let url = format!("http://127.0.0.1:{port}/webhook/{}?key=", r.id);
+        let config = malakt_core::mcp_config::config(ctx.s)?;
+        let path = format!("/webhook/{}?key=", r.id);
+        let url = malakt_core::mcp_config::reach_url(&config.host, config.port, &path);
         states.push(line());
         states.push(item(say!("URL をコピー")).go(json!({
             "go":"copy","text":url,"notice":say!("URL をコピーしました。")

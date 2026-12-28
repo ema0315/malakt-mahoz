@@ -1,0 +1,43 @@
+diff --git a/src/scene.rs b/src/scene.rs
+index 6c37a959..ec0af866 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -220,6 +220,9 @@ impl Scene {
+         mut animation: SpriteAnimation,
+     ) {
+         animation.base_color = sprite.color;
++        if Primitive::from(sprite).clipped_bounds().is_empty() {
++            return;
++        }
+         for sprite in self.sprite_pieces(sprite) {
+             let sprite = MonochromeSprite {
+                 animation: SpriteAnimationId(self.animations.len() as u32),
+@@ -240,6 +243,9 @@ impl Scene {
+         mut animation: SpriteAnimation,
+     ) {
+         animation.image = Some(sprite.bounds);
++        if Primitive::from(sprite).clipped_bounds().is_empty() {
++            return;
++        }
+         let pieces = match self.round_masks(&Primitive::PolychromeSprite(sprite), true) {
+             Some(masks) => masks
+                 .into_iter()
+@@ -466,6 +472,9 @@ impl Scene {
+ 
+     fn insert_piece(&mut self, primitive: Primitive) -> bool {
+         let clipped_bounds = primitive.clipped_bounds();
++        if clipped_bounds.is_empty() {
++            return false;
++        }
+         self.insert_reaching(primitive, clipped_bounds)
+     }
+ 
+@@ -476,7 +485,7 @@ impl Scene {
+         primitive: Primitive,
+         clipped_bounds: Bounds<ScaledPixels>,
+     ) -> bool {
+-        if primitive.clipped_bounds().is_empty() || clipped_bounds.is_empty() {
++        if clipped_bounds.is_empty() {
+             return false;
+         }
+ 
