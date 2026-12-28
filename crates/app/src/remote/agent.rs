@@ -6,6 +6,7 @@ use gpui_kit::*;
 use malakt_ai::cursor::{self, Control};
 use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
+use malakt_ai::side;
 use malakt_ai::wire::{self, Talked};
 use malakt_ai::{acp, keys, Effort, Provider};
 use malakt_link::host::Line;
@@ -171,11 +172,15 @@ impl Remote {
             self.finish(&key, Err(tell(NO_SUCH).into()));
             return;
         };
+        let chosen = Some(text("shell"))
+            .filter(|shell| !shell.is_empty())
+            .or_else(|| ai::shared(cx).read(cx).agent_profile.clone());
         let target = agents::Target {
             provider,
-            shell: Some(text("shell"))
-                .filter(|shell| !shell.is_empty())
-                .or_else(|| ai::shared(cx).read(cx).agent_profile.clone()),
+            shell: match ask["prompt"].is_string() {
+                true => chosen,
+                false => last_ran(chosen, cx),
+            },
             model: text("model"),
         };
         if wanted != Provider::Cursor.as_str() {
@@ -244,6 +249,7 @@ impl Remote {
         let shell = shell
             .map(str::to_owned)
             .or_else(|| ai::shared(cx).read(cx).agent_profile.clone());
+        let shell = last_ran(shell, cx);
         let label = crate::term::agent_shell_label(shell.as_deref(), cx);
         let email = ask["email"].as_str().map(str::to_owned);
         let usage = crate::usage::shared(cx);
@@ -272,38 +278,93 @@ impl Remote {
         cx: &mut Context<Self>,
     ) {
         let shell = crate::term::agent_shell(target.shell.as_deref(), cx);
-        let launch = start(compat, &shell, cursor_key);
-        let done = launch.and_then(|launch| match ask["prompt"].as_str() {
-            Some(prompt) => {
-                let prompt = carried(prompt, &ask["files"])?;
-                let effort = Effort::read(ask["effort"].as_str().unwrap_or_default());
-                let seat = kept::Seat {
-                    spec: launch.spec.clone(),
-                    model: target.model.clone(),
-                    effort,
-                    settings: settings(&ask["settings"]),
-                };
-                let held = self
-                    .agents_kept
-                    .iter()
-                    .position(|agent| agent.seat == seat && agent.talked.follow(&prompt).is_some());
-                let held = held.map(|at| self.agents_kept.remove(at));
-                let request = Request {
-                    target,
-                    compat,
-                    launch,
-                    seat,
-                    prompt,
-                };
-                self.replies(key, request, held, cx)
+        let Some(prompt) = ask["prompt"].as_str() else {
+            let fresh = ask["fresh"] == true;
+            match start(compat, &shell, cursor_key) {
+                Ok(launch) => self.lists(key.clone(), target, compat, launch, fresh, cx),
+                Err(why) => self.finish(key, Err(why)),
             }
-            None => {
-                let fresh = ask["fresh"] == true;
-                self.lists(key.clone(), target, compat, launch, fresh, cx);
-                Ok(())
-            }
+            return;
+        };
+        let prompt = match carried(prompt, &ask["files"]) {
+            Ok(prompt) => prompt,
+            Err(why) => return self.finish(key, Err(why)),
+        };
+        let asked = Asked {
+            target,
+            compat,
+            cursor_key,
+            prompt,
+            effort: Effort::read(ask["effort"].as_str().unwrap_or_default()),
+            settings: settings(&ask["settings"]),
+        };
+        let work: Option<side::Work> = serde_json::from_value(ask["work"].clone()).ok();
+        let chat = ask["chat"].as_str().unwrap_or_default().to_owned();
+        let around = ai::around_of(shell.clone(), work.as_ref(), cx);
+        let origin = Origin {
+            chat,
+            work,
+            around,
+            usual: shell.clone(),
+        };
+        if matches!(shell, shell::Shell::Unix { .. }) {
+            return self.seats(key, asked, origin, (shell, None), false, cx);
+        }
+        let held = ai::shared(cx).read(cx).held_side(&origin.chat, cx);
+        let need = match asked.cursor_key {
+            Some(_) => side::Need::cursor(true),
+            None => side::Need::agent(compat.id, compat.base),
+        };
+        let (work, around) = (origin.work.clone(), origin.around.clone());
+        let seating = cx.background_executor().spawn(async move {
+            side::seated(held.as_ref(), work.as_ref(), &around, |shell| {
+                side::ready(shell, &need)
+            })
         });
-        if let Err(why) = done {
+        let at = key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let (seat, again) = seating.await;
+            let _ = this.update(cx, |this, cx| {
+                this.seats(&at, asked, origin, (seat.shell, seat.other), again, cx);
+            });
+        });
+        self.waits_for(key, task);
+    }
+
+    fn seats(
+        &mut self,
+        key: &Key,
+        asked: Asked,
+        origin: Origin,
+        (shell, other): (shell::Shell, Option<shell::Shell>),
+        switched: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let launch = match start(asked.compat, &shell, asked.cursor_key.clone()) {
+            Ok(launch) => launch,
+            Err(why) => return self.finish(key, Err(why)),
+        };
+        let seat = kept::Seat {
+            spec: launch.spec.clone(),
+            model: asked.target.model.clone(),
+            effort: asked.effort,
+            settings: asked.settings.clone(),
+        };
+        let held = self
+            .agents_kept
+            .iter()
+            .position(|agent| agent.seat == seat && agent.talked.follow(&asked.prompt).is_some());
+        let held = held.map(|at| self.agents_kept.remove(at));
+        let request = Request {
+            launch,
+            seat,
+            asked,
+            origin,
+            shell,
+            other,
+            switched,
+        };
+        if let Err(why) = self.replies(key, request, held, cx) {
             self.finish(key, Err(why));
         }
     }
@@ -348,22 +409,26 @@ impl Remote {
         held: Option<kept::Agent>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let compat = request.compat;
+        let compat = request.asked.compat;
         let missing = request.launch.missing.clone();
         let failed = |e| acp::start_failure(compat.name, &missing, &e);
         let more = held
             .as_ref()
-            .and_then(|agent| agent.talked.follow(&request.prompt))
+            .and_then(|agent| agent.talked.follow(&request.asked.prompt))
             .map(str::to_owned);
         let reused = held.is_some() && more.is_some();
         let (mut agent, again) = match (held, more) {
             (Some(agent), Some(more)) => (agent, Some(more)),
             _ => {
+                let mut sent = request.asked.prompt.clone();
+                if let Some(other) = &request.other {
+                    sent.insert_str(0, &side::note(&request.shell, other));
+                }
                 let turn = acp::Turn::reply(
                     compat.name,
                     &request.launch.dir,
-                    request.prompt.clone(),
-                    &request.target.model,
+                    sent,
+                    &request.asked.target.model,
                     request.seat.effort.wire(),
                     request.seat.settings.clone(),
                 );
@@ -434,12 +499,15 @@ impl Remote {
             (done, listed, agent)
         });
         let at = key.clone();
+        let may_ask = request.other.is_some();
         cx.spawn(async move |this, cx| {
             while let Ok(mut text) = says.recv().await {
                 while let Ok(later) = says.try_recv() {
                     text = later;
                 }
-                let _ = this.update(cx, |this, _| this.tells(&at, &text));
+                if !(may_ask && side::may_ask_other(&text)) {
+                    let _ = this.update(cx, |this, _| this.tells(&at, &text));
+                }
                 cx.background_executor().timer(EVERY).await;
             }
             let (done, listed, agent) = following.await;
@@ -456,17 +524,26 @@ impl Remote {
                     return;
                 }
                 if !listed.is_empty() {
-                    agents::learn(&request.target, listed, cx);
+                    agents::learn(&request.target(), listed, cx);
                 }
+                let asked = &request.asked.target;
                 if let crate::usage::Billing::Plan(plan) =
-                    crate::usage::billing(request.target.provider, &request.target.model)
+                    crate::usage::billing(asked.provider, &asked.model)
                 {
                     crate::usage::used(plan, cx);
+                }
+                let asks = done.as_deref().is_ok_and(side::asks_other);
+                if let Some(other) = request.other.clone().filter(|_| asks) {
+                    drop(agent);
+                    return this.seats(&at, request.asked, request.origin, (other, None), true, cx);
+                }
+                if done.is_ok() {
+                    request.keeps(cx);
                 }
                 let done = done.and_then(|text| {
                     if wire::calls_tools(&text) {
                         let mut agent = agent;
-                        agent.talked = Talked::new(request.prompt.clone(), text.clone());
+                        agent.talked = Talked::new(request.asked.prompt.clone(), text.clone());
                         this.keeps(agent, cx);
                     } else {
                         agent.handle.kill().map_err(|e| {
@@ -495,12 +572,65 @@ impl Remote {
     }
 }
 
-struct Request {
+struct Asked {
     target: agents::Target,
     compat: &'static Compat,
+    cursor_key: Option<String>,
+    prompt: String,
+    effort: Effort,
+    settings: Vec<(String, String)>,
+}
+
+struct Origin {
+    chat: String,
+    work: Option<side::Work>,
+    around: side::Around,
+    usual: shell::Shell,
+}
+
+struct Request {
     launch: acp::Launch,
     seat: kept::Seat,
-    prompt: String,
+    asked: Asked,
+    origin: Origin,
+    shell: shell::Shell,
+    other: Option<shell::Shell>,
+    switched: bool,
+}
+
+impl Request {
+    fn target(&self) -> agents::Target {
+        let mut target = self.asked.target.clone();
+        if self.shell != self.origin.usual {
+            target.shell = Some(self.shell.profile_id());
+        }
+        target
+    }
+
+    fn keeps(&self, cx: &mut App) {
+        let chosen = (self.asked.target.shell.as_deref(), &self.origin.usual);
+        let work = self.origin.work.as_ref();
+        let Some(held) = side::held(
+            &self.shell,
+            &self.origin.around,
+            work,
+            self.switched,
+            chosen,
+        ) else {
+            return;
+        };
+        ai::shared(cx).update(cx, |s, cx| {
+            if !self.origin.chat.is_empty() {
+                s.keep_side(&self.origin.chat, held.clone(), cx);
+            }
+            s.keep_side("", held, cx);
+        });
+    }
+}
+
+fn last_ran(chosen: Option<String>, cx: &App) -> Option<String> {
+    let held = ai::shared(cx).read(cx).held_side("", cx);
+    side::launched(held.as_ref(), chosen.as_deref()).or(chosen)
 }
 
 #[cfg(test)]

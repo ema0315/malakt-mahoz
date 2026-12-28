@@ -242,7 +242,9 @@ pub(super) fn reply(
         prompt = prompt.replace(file["path"].as_str().unwrap_or_default(), &path);
     }
     let more = json!({"prompt": prompt, "effort": asked.effort.wire(), "files": files,
-        "settings": place.settings(v, asked.model)?});
+        "settings": place.settings(v, asked.model)?,
+        "chat": turn.map(|turn| turn.chat.as_str()),
+        "work": malakt_ai::side::of_work(asked.turns)});
     let talking = turn.map(work::Talking::begin);
     let says = |text: &str| {
         shown(text);

@@ -70,6 +70,7 @@ pub struct Usage {
 pub struct AgentShell {
     pub label: String,
     pub profile: Option<String>,
+    pub runs: Option<String>,
 }
 
 pub type RunFn = dyn Fn(&str, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
@@ -840,10 +841,9 @@ fn follow_agent(usage: &Entity<Usage>, billing: Billing, agent: Option<&AgentShe
     let (Billing::Plan(plan), Some(agent)) = (billing, agent) else {
         return;
     };
-    let moved =
-        plan.runs_agent() && usage.read(cx).agent_profiles.get(&plan) != Some(&agent.profile);
+    let moved = plan.runs_agent() && usage.read(cx).agent_profiles.get(&plan) != Some(&agent.runs);
     if moved {
-        let (usage, profile) = (usage.clone(), agent.profile.clone());
+        let (usage, profile) = (usage.clone(), agent.runs.clone());
         cx.defer(move |cx| usage.update(cx, |u, cx| u.use_profile(plan, profile, cx)));
     }
 }
@@ -860,7 +860,7 @@ pub struct Watched {
 
 impl Watched {
     pub fn of(session: &crate::ai::Session, cx: &App) -> Self {
-        let profile = session.agent_profile.clone();
+        let (profile, runs) = (session.agent_profile.clone(), session.agent_place());
         Self {
             provider: session.provider,
             model: session.model().to_owned(),
@@ -868,8 +868,9 @@ impl Watched {
             context: session.context_meter(),
             conversation: session.conversation.clone(),
             agent: session.provider.is_agent().then(|| AgentShell {
-                label: crate::term::agent_shell_label(profile.as_deref(), cx),
+                label: crate::term::agent_shell_label(runs.as_deref(), cx),
                 profile,
+                runs,
             }),
         }
     }
