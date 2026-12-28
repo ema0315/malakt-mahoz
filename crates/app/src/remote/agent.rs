@@ -304,7 +304,8 @@ impl Remote {
         };
         let work: Option<side::Work> = serde_json::from_value(ask["work"].clone()).ok();
         let chat = ask["chat"].as_str().unwrap_or_default().to_owned();
-        let around = ai::around_of(shell.clone(), work.as_ref(), cx);
+        let fixed = asked.target.shell.is_some();
+        let around = ai::around_of(shell.clone(), work.as_ref(), fixed, cx);
         let origin = Origin {
             chat,
             work,
