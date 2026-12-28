@@ -83,6 +83,25 @@ struct Held {
 }
 
 impl Held {
+    fn queue(&mut self, id: &str, was: Option<String>, chat: String, listed: Listed) {
+        let unwritten = self
+            .writes
+            .iter_mut()
+            .rev()
+            .take_while(|write| matches!(write, Write::Save(..)))
+            .find(|write| matches!(write, Write::Save(of, ..) if of == id));
+        match unwritten {
+            Some(Write::Save(_, _, held, held_listed)) if was.as_ref() == Some(held) => {
+                *held = chat;
+                **held_listed = listed;
+            }
+            _ => {
+                let write = Write::Save(id.to_owned(), was, chat, Box::new(listed));
+                self.writes.push_back(write);
+            }
+        }
+    }
+
     fn write(&mut self, store: &mut Store) -> Result<(), String> {
         while let Some(write) = self.writes.front() {
             let done = match write {
@@ -151,9 +170,7 @@ impl Keep for ScreenStore {
             held.threads.push(thread.clone());
         }
         held.chats.insert(id.to_owned(), Some(chat.clone()));
-        let was = was.map(str::to_owned);
-        let write = Write::Save(id.to_owned(), was, chat.clone(), Box::new(listed));
-        held.writes.push_back(write);
+        held.queue(id, was.map(str::to_owned), chat.clone(), listed);
         Ok(chat)
     }
 
@@ -231,6 +248,25 @@ mod tests {
         assert_eq!(saved(&store, CHAT), Some(text));
         assert_eq!(chats::index(&store).unwrap().chats[0].id, CHAT);
         assert_eq!(chats::threads(&store).unwrap(), [thread()]);
+    }
+
+    #[test]
+    fn saves_of_a_chat_the_screen_has_not_written_yet_wait_as_one() {
+        let mut store = Store::open_in_memory().unwrap();
+        let keep = ScreenStore::default();
+        let mut was = None;
+        for round in 0..3 {
+            let chat = json!({"id": CHAT, "sq": round});
+            was = Some(keep.save(CHAT, was.as_deref(), &chat, row()).unwrap());
+            let thread = Listed::Thread(thread());
+            keep.save(THREAD, None, &json!({"id": THREAD}), thread)
+                .unwrap();
+        }
+        let waiting = || open(&keep.0).writes.len();
+        assert_eq!(waiting(), 4);
+        keep.write(&mut store).unwrap();
+        assert_eq!(waiting(), 0);
+        assert_eq!(saved(&store, CHAT), was);
     }
 
     #[test]
