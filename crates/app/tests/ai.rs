@@ -17211,9 +17211,7 @@ fn the_bots_and_shell_windows_left_open_come_back_at_startup(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
-    cx: &mut TestAppContext,
-) {
+fn the_bots_window_splits_and_opens_settings_and_bots_by_key(cx: &mut TestAppContext) {
     use malakt_mahoz::state::Modal;
     use malakt_mahoz::PaneMode;
     start(cx);
@@ -17239,15 +17237,6 @@ fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
 
     click(cx, window, "pane-split");
     assert_eq!(cx.update(|cx| panes.read(cx).layout.panes().len()), 2);
-
-    cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.notice = Some("吾輩は猫である".into());
-            cx.notify();
-        })
-    });
-    click(cx, window, "notice");
-    assert_eq!(cx.update(|cx| view.read(cx).notice.clone()), None);
 
     ui(cx, window, |window, cx| {
         let focus = view.read(cx).focus.clone();

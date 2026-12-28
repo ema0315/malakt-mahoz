@@ -132,10 +132,8 @@ impl MainView {
         refresh(cx);
         let over = over(get(cx), id, &fetched)?;
         if over.as_ref() == Some(&fetched.origin.hash) {
-            let name = fetched.manifest.name.clone();
             self.keep(fetched, over, cx)?;
             self.sub_modal = None;
-            self.show_notice(say!("プラグイン「{name}」は最新です", name).into());
             return Ok(());
         }
         self.plugin_net.fetched = Some(fetched);

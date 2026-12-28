@@ -190,11 +190,6 @@ pub struct Terms {
     pub(crate) launch: u64,
     pub place: Option<(usize, usize)>,
     pub error: Option<SharedString>,
-    pub notice: Option<SharedString>,
-    notice_hovered: bool,
-    notice_expired: bool,
-    pub notice_closing: bool,
-    notice_task: Option<Task<()>>,
     idle_watch: Option<Task<()>>,
     pub cursor_home: Option<PathBuf>,
     pub focus_wanted: bool,
@@ -372,11 +367,6 @@ impl Terms {
             launch: launch_stamp(cx),
             place: None,
             error: None,
-            notice: None,
-            notice_hovered: false,
-            notice_expired: false,
-            notice_closing: false,
-            notice_task: None,
             idle_watch: None,
             cursor_home: None,
             focus_wanted: false,
@@ -1236,71 +1226,10 @@ impl Terms {
         cx.notify();
     }
 
-    fn show_notice(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        self.notice = Some(text);
-        self.arm_line(cx);
-    }
-
     fn show_error(&mut self, text: SharedString, cx: &mut Context<Self>) {
         crate::db::record_faults(&self.db, std::slice::from_ref(&text), cx);
         self.error = Some(text);
         cx.notify();
-    }
-
-    fn arm_line(&mut self, cx: &mut Context<Self>) {
-        self.notice_hovered = false;
-        self.notice_expired = false;
-        self.notice_closing = false;
-        self.notice_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::state::NOTICE_LIFE)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.notice_expired = true;
-                this.close_notice_if_idle(cx);
-            });
-        }));
-        cx.notify();
-    }
-
-    fn close_notice_if_idle(&mut self, cx: &mut Context<Self>) {
-        if self.notice.is_none()
-            || !self.notice_expired
-            || self.notice_hovered
-            || self.notice_closing
-        {
-            return;
-        }
-        self.notice_closing = true;
-        self.notice_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(crate::state::NOTICE_FADE)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.notice_closing {
-                    this.notice = None;
-                    this.notice_closing = false;
-                    cx.notify();
-                }
-            });
-        }));
-        cx.notify();
-    }
-
-    pub fn hover_notice(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || mirror::Cmd::HoverNotice { hovered }) {
-            return;
-        }
-        self.notice_hovered = hovered;
-        if hovered {
-            if self.notice_closing {
-                self.notice_closing = false;
-                self.notice_task = None;
-                cx.notify();
-            }
-        } else {
-            self.close_notice_if_idle(cx);
-        }
     }
 
     pub fn add_to_cursor(&mut self, cx: &mut Context<Self>) {
@@ -1313,7 +1242,6 @@ impl Terms {
         let (profile, env) = (tab.profile.clone(), tab.env.clone());
         let home = self.cursor_home.clone();
         self.error = None;
-        self.notice = None;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -1325,8 +1253,7 @@ impl Terms {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Some(true)) => {}
-                    Ok(Some(false)) => this.show_notice(say!("Cursor に登録済みです。").into(), cx),
+                    Ok(Some(_)) => {}
                     Ok(None) => this.show_error(
                         say!("Cursor のフォルダー（~/.cursor）が見つかりません。").into(),
                         cx,
@@ -1428,14 +1355,13 @@ impl Terms {
     }
 
     pub fn clear_line(&mut self, cx: &mut Context<Self>) {
-        if self.error.is_none() && self.notice.is_none() {
+        if self.error.is_none() {
             return;
         }
         if self.ask_owner(cx, || mirror::Cmd::ClearLine) {
             return;
         }
         self.error = None;
-        self.notice = None;
         cx.notify();
     }
 

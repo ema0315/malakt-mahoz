@@ -5,7 +5,6 @@ AI のタブ	AI 标签页
 AI のタブのシェルを保存できませんでした: {e}	无法保存 AI 标签页的 Shell：{e}
 Ctrl+クリック	Ctrl+点击
 Cursor に登録できませんでした: {reason}	无法注册到 Cursor：{reason}
-Cursor に登録済みです。	已注册到 Cursor。
 Cursor のフォルダー（~/.cursor）が見つかりません。	找不到 Cursor 文件夹（~/.cursor）。
 PR の時刻を読み直す	重新读取 PR 时间
 URL の欄	URL 栏

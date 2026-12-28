@@ -13236,21 +13236,6 @@ impl MainView {
         })
     }
 
-    fn notice_fade(&self, notice: impl IntoElement) -> AnyElement {
-        let clock = &self.notice_clock;
-        let notice = div().relative().child(notice);
-        if !clock.closing {
-            return notice.into_any_element();
-        }
-        notice
-            .with_animation(
-                ("notice-out", clock.closes as usize),
-                Animation::new(crate::state::NOTICE_FADE).with_easing(ease_in_out),
-                |d, t| d.opacity(1. - t).top(px(8. * t)),
-            )
-            .into_any_element()
-    }
-
     fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let latest = self.faults.last()?.clone();
         let theme = cx.theme().clone();
@@ -13356,7 +13341,7 @@ impl MainView {
                 .child(pane.clone())
                 .into_any_element();
         }
-        self.arm_notice(cx);
+        self.hold_fault(cx);
         self.drops.begin(crate::drops::PANE);
         let theme = cx.theme().clone();
         let bounds = self.pane_bounds.unwrap_or_default();
@@ -13429,40 +13414,6 @@ impl MainView {
             .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .children(self.fault_card(px(8.), cx))
-            .when_some(self.notice.clone(), |d, text| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom_4()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            self.notice_fade(
-                                div()
-                                    .id("pane-notice")
-                                    .px_3()
-                                    .py_2()
-                                    .rounded(feel::md())
-                                    .elevate(Elevation::High, cx)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .bg(theme.primary)
-                                    .text_color(theme.primary_foreground)
-                                    .child(text)
-                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                        this.hover_notice(*hovered, cx)
-                                    }))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.notice = None;
-                                        cx.notify();
-                                    }))
-                                    .test_support(),
-                            ),
-                        ),
-                )
-            })
             .into_any_element()
     }
 }
@@ -13474,7 +13425,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.arm_notice(cx);
+        self.hold_fault(cx);
         self.return_from_keys(window, cx);
         let reuse = self.parts.begin(window, cx);
         let theme = cx.theme().clone();
@@ -13545,38 +13496,6 @@ impl MainView {
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))
             .children(self.fault_card(HEADER_HEIGHT + px(8.), cx))
-            .when_some(self.notice.clone(), |d, text| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom_4()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            self.notice_fade(
-                                div()
-                                    .id("notice")
-                                    .occlude()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded(feel::md())
-                                    .elevate(Elevation::High, cx)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .bg(theme.primary)
-                                    .text_color(theme.primary_foreground)
-                                    .child(text)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.notice = None;
-                                        cx.notify();
-                                    }))
-                                    .test_support(),
-                            ),
-                        ),
-                )
-            })
             .child(crate::browser::frame_end_kept(covered, reuse, window, cx))
             .into_any_element()
     }
@@ -13763,7 +13682,7 @@ impl Render for MainView {
         }
         let (bot, pane) = crate::bot_focus::of_main(self, cx);
         crate::bot_focus::report(bot, pane, window, cx);
-        self.arm_notice(cx);
+        self.hold_fault(cx);
         self.return_from_keys(window, cx);
         if std::mem::take(&mut self.dialog_focus) {
             self.focus.focus(window, cx);
@@ -14037,42 +13956,6 @@ impl Render for MainView {
             .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .children(self.fault_card(HEADER_HEIGHT + px(8.), cx))
-            .when_some(self.notice.clone(), |d, text| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom_4()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            self.notice_fade(
-                                row()
-                                    .id("notice")
-                                    .occlude()
-                                    .gap_3()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded(feel::md())
-                                    .elevate(Elevation::High, cx)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .bg(theme.primary)
-                                    .text_color(theme.primary_foreground)
-                                    .child(text)
-                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                        this.hover_notice(*hovered, cx)
-                                    }))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.notice = None;
-                                        cx.notify();
-                                    }))
-                                    .test_support(),
-                            ),
-                        ),
-                )
-            })
             .child(crate::browser::frame_end_kept(
                 !matches!(self.modal, Modal::None)
                     || self.sub_modal.is_some()

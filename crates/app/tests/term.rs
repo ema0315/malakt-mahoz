@@ -654,22 +654,14 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved["mcpServers"]["malakt-mahoz"]["args"][0], "mcp");
     pick_cursor(cx);
-    wait(cx, "生れたかとんと見", |t| t.notice.is_some());
-    assert_eq!(
-        terms(cx, |t| t.notice.clone()).unwrap().to_string(),
-        "Cursor に登録済みです。"
-    );
-    cx.executor().advance_clock(malakt_mahoz::NOTICE_LIFE);
     cx.run_until_parked();
-    assert!(terms(cx, |t| t.notice_closing && t.notice.is_some()));
-    cx.executor().advance_clock(malakt_mahoz::NOTICE_FADE);
-    cx.run_until_parked();
-    assert!(terms(cx, |t| t.notice.is_none()));
+    assert!(terms(cx, |t| t.error.is_none()));
 
     std::fs::remove_dir_all(home.path().join(".cursor")).unwrap();
     pick_cursor(cx);
     wait(cx, "Cursor した感じがあ", |t| t.error.is_some());
-    cx.executor().advance_clock(malakt_mahoz::NOTICE_LIFE * 2);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(60) * 2);
     cx.run_until_parked();
     assert!(terms(cx, |t| t.error.is_some()));
     click(cx, window, "term-error-close");

@@ -476,9 +476,6 @@ impl MainView {
                         if let Some(text) = &outcome.copy {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                         }
-                        if let Some(notice) = outcome.notice.clone() {
-                            this.show_notice(notice.into());
-                        }
                     }
                     Err(error) if !from_ai => {
                         this.error = Some(
