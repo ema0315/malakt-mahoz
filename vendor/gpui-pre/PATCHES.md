@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 22 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 23 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -59,6 +59,13 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 22 か所だけ�
 - テスト用に `BackgroundExecutor::wait_outside` を足しました。渡した関数が真の間、`run_until_parked` は届いた仕事を動かしながら待ちます。2 秒で待つのをやめます。
 - アプリの `ai::follow::works` を、`crates/app/tests/common/mod.rs` の `wait_for_rooms` が渡します。
 
+画像を、描き直さずに動かせるようにしました（`image-motion.patch`）。
+
+- 元の gpui は、`TimedTransformation` で動かせるのが SVG だけでした。画像を動かすには毎コマ view を作り直す必要がありました。
+- `Window::with_image_motion` の中で描いた画像は、ウィンドウが画面に出す直前に `TimedTransformation` の平行移動の分だけ動かします。view は作り直しません。
+- テスト用に、動かしている画像の場所を返す `Window::image_motions` と、描いた回数を返す `Window::draws` を足しました。
+- アプリの `crates/app/src/bot_look.rs` が使い、`crates/app/tests/bot_state.rs` の `every_place_bobs_a_picture_face_without_redrawing` が確かめます。
+
 テストのウィンドウで、ウィンドウを動かす頼みと最大化を確かめられるようにしました（`test-window-moves.patch`）。
 
 - 元のテストのウィンドウは、`Window::start_window_move` と `Window::zoom_window` で止まっていました（`unimplemented!`）。
@@ -95,7 +102,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 22 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 

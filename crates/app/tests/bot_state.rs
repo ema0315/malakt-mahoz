@@ -6003,6 +6003,65 @@ every_place!(
     streams_without_drawing_the_other_panes_here
 );
 
+fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let mut picture = Vec::new();
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 80, 120, 255]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut picture),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    let icon = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| db.store.add_custom_icon(&picture).unwrap())
+    });
+    write_bot(
+        cx,
+        &world.first.id,
+        BotPatch {
+            icon: Some(Some(icon)),
+            ..Default::default()
+        },
+    );
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let cx = &mut here.cx(cx);
+    world.say_back("はい");
+    say_here(cx, &here, "はい");
+    wait_here(cx, &here, "生れたかと");
+    let window = here.window;
+    bring_forward(cx, window);
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let moved = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.image_motions().len())
+            .unwrap()
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    assert_eq!(moved(cx), 0, "{spot:?}");
+    cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.busy = true;
+            cx.notify();
+        })
+    });
+    for _ in 0..30 {
+        frame(cx);
+    }
+    assert!(moved(cx) > 0, "{spot:?}");
+    let counts = malakt_mahoz::part::redraw_counts();
+    for _ in 0..30 {
+        frame(cx);
+    }
+    assert_eq!(malakt_mahoz::part::redraw_counts(), counts, "{spot:?}");
+}
+
+every_place!(
+    every_place_bobs_a_picture_face_without_redrawing,
+    bobs_a_picture_face_without_redrawing_here
+);
+
 fn lights_the_working_words_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

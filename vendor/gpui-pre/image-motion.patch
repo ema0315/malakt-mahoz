@@ -1,0 +1,260 @@
+diff --git a/src/elements/svg.rs b/src/elements/svg.rs
+index 8183abe4..9b3ac99e 100644
+--- a/src/elements/svg.rs
++++ b/src/elements/svg.rs
+@@ -322,6 +322,10 @@ impl Transformation {
+         self
+     }
+ 
++    pub(crate) fn translation(&self) -> Point<Pixels> {
++        self.translate
++    }
++
+     pub(crate) fn into_matrix(
+         self,
+         center: Point<Pixels>,
+diff --git a/src/scene.rs b/src/scene.rs
+index c996cfc1..16639ef9 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -225,6 +225,39 @@ impl Scene {
+         }
+     }
+ 
++    pub(crate) fn insert_animated_image(
++        &mut self,
++        sprite: PolychromeSprite,
++        mut animation: SpriteAnimation,
++    ) {
++        animation.image = Some(sprite.bounds);
++        let pieces = match self.round_masks(&Primitive::PolychromeSprite(sprite), true) {
++            Some(masks) => masks
++                .into_iter()
++                .map(|bounds| ContentMask { bounds })
++                .collect(),
++            None => SmallVec::<[ContentMask<ScaledPixels>; 1]>::from_iter([sprite.content_mask]),
++        };
++        for content_mask in pieces {
++            let sprite = PolychromeSprite {
++                animation: SpriteAnimationId(self.animations.len() as u32),
++                content_mask,
++                ..sprite
++            };
++            if self.insert_reaching(sprite.into(), content_mask.bounds) {
++                self.animations.push(animation);
++            }
++        }
++    }
++
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn image_motions(&self) -> Vec<Bounds<ScaledPixels>> {
++        self.animations
++            .iter()
++            .filter_map(|animation| animation.image)
++            .collect()
++    }
++
+     fn sprite_pieces(&self, sprite: MonochromeSprite) -> SmallVec<[MonochromeSprite; 1]> {
+         match self.round_masks(&Primitive::MonochromeSprite(sprite), true) {
+             Some(masks) => masks
+@@ -280,6 +313,7 @@ impl Scene {
+                     base_color,
+                     sprite_index: usize::MAX,
+                     shimmer: Some((shimmer, at)),
++                    image: None,
+                 });
+             }
+         }
+@@ -289,6 +323,16 @@ impl Scene {
+     /// synced animation clock, without the scene being rebuilt.
+     pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
+         for animation in &self.animations {
++            if let Some(base) = animation.image {
++                if let Some(sprite) = self.polychrome_sprites.get_mut(animation.sprite_index) {
++                    let pose = animation.transformation.at(elapsed);
++                    sprite.bounds = Bounds {
++                        origin: base.origin + pose.translation().scale(animation.scale_factor),
++                        size: base.size,
++                    };
++                }
++                continue;
++            }
+             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
+                 continue;
+             };
+@@ -489,7 +533,16 @@ impl Scene {
+             match operation {
+                 PaintOperation::Primitive(primitive) => {
+                     // Animation ids index the scene they were inserted into.
+-                    if let Primitive::MonochromeSprite(sprite) = primitive
++                    if let Primitive::PolychromeSprite(sprite) = primitive
++                        && let Some(animation) =
++                            prev_scene.animations.get(sprite.animation.0 as usize)
++                        && let Some(bounds) = animation.image
++                    {
++                        self.insert_animated_image(
++                            PolychromeSprite { bounds, ..*sprite },
++                            *animation,
++                        );
++                    } else if let Primitive::MonochromeSprite(sprite) = primitive
+                         && let Some(animation) =
+                             prev_scene.animations.get(sprite.animation.0 as usize)
+                     {
+@@ -552,6 +605,11 @@ impl Scene {
+                     animation.sprite_index = index;
+                 }
+             }
++            for (index, sprite) in self.polychrome_sprites.iter().enumerate() {
++                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
++                    animation.sprite_index = index;
++                }
++            }
+         }
+     }
+ 
+@@ -1532,6 +1590,7 @@ pub(crate) struct SpriteAnimation {
+     base_color: Hsla,
+     sprite_index: usize,
+     shimmer: Option<(TextShimmer, Pixels)>,
++    image: Option<Bounds<ScaledPixels>>,
+ }
+ 
+ /// A band of light that keeps passing over the text painted inside
+@@ -1586,6 +1645,7 @@ impl SpriteAnimation {
+             base_color: Hsla::default(),
+             sprite_index: usize::MAX,
+             shimmer: None,
++            image: None,
+         }
+     }
+ }
+@@ -1620,7 +1680,7 @@ impl From<SubpixelSprite> for Primitive {
+ #[expect(missing_docs)]
+ pub struct PolychromeSprite {
+     pub order: DrawOrder,
+-    pub pad: u32,
++    pub animation: SpriteAnimationId,
+     pub tile: AtlasTile,
+     pub grayscale: PaddedBool32,
+     pub opacity: f32,
+diff --git a/src/window.rs b/src/window.rs
+index 75390402..7481ca11 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -20,7 +20,7 @@ use crate::{
+     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+-    TextShimmer,
++    TextShimmer, TimedTransformation,
+     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
+     TextHalo, TextInk, TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+     TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+@@ -1290,6 +1290,9 @@ pub struct Window {
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
+     text_shimmer: Option<TextShimmer>,
++    image_motion: Option<TimedTransformation>,
++    #[cfg(any(test, feature = "test-support"))]
++    draws: u64,
+     text_halo: Option<TextHalo>,
+     text_ink: Option<TextInk>,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+@@ -2510,6 +2513,9 @@ impl Window {
+             rounded_clip_stack: Vec::new(),
+             element_opacity: 1.0,
+             text_shimmer: None,
++            image_motion: None,
++            #[cfg(any(test, feature = "test-support"))]
++            draws: 0,
+             text_halo: None,
+             text_ink: None,
+             requested_autoscroll: None,
+@@ -3393,6 +3399,12 @@ impl Window {
+         self.rendered_frame.drawn_views.clone()
+     }
+ 
++    /// How many frames of this window were drawn.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn draws(&self) -> u64 {
++        self.draws
++    }
++
+     /// Returns `view` and the views around it, from `view` out to the window's root, in the
+     /// most recently rendered frame.
+     #[cfg(any(test, feature = "test-support"))]
+@@ -3418,6 +3430,25 @@ impl Window {
+         result
+     }
+ 
++    /// Paints the images inside `f` moving by the translation of `motion`,
++    /// without them being drawn again.
++    pub fn with_image_motion<R>(
++        &mut self,
++        motion: Option<TimedTransformation>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        let outer = std::mem::replace(&mut self.image_motion, motion);
++        let result = f(self);
++        self.image_motion = outer;
++        result
++    }
++
++    /// Where each image that moves on its own was painted in the last frame.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn image_motions(&self) -> Vec<Bounds<ScaledPixels>> {
++        self.rendered_frame.scene.image_motions()
++    }
++
+     /// Paints the text and the still icons inside `f` over a halo of `halo`, so they can be
+     /// read over any background. `None` paints them without one.
+     pub fn with_text_halo<R>(&mut self, halo: Option<TextHalo>, f: impl FnOnce(&mut Self) -> R) -> R {
+@@ -4046,6 +4077,10 @@ impl Window {
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        #[cfg(any(test, feature = "test-support"))]
++        {
++            self.draws += 1;
++        }
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -5848,7 +5883,7 @@ impl Window {
+ 
+             self.next_frame.scene.insert_primitive(PolychromeSprite {
+                 order: 0,
+-                pad: 0,
++                animation: SpriteAnimationId::NONE,
+                 grayscale: false.into(),
+                 bounds,
+                 corner_radii: Default::default(),
+@@ -6088,16 +6123,25 @@ impl Window {
+             .scale(self.scale_factor());
+         let opacity = self.element_opacity();
+ 
+-        self.next_frame.scene.insert_primitive(PolychromeSprite {
++        let sprite = PolychromeSprite {
+             order: 0,
+-            pad: 0,
++            animation: SpriteAnimationId::NONE,
+             grayscale: grayscale.into(),
+             bounds: visible_bounds_snapped,
+             content_mask,
+             corner_radii,
+             tile: sub_tile,
+             opacity,
+-        });
++        };
++        match self.image_motion {
++            Some(motion) => {
++                let animation = SpriteAnimation::new(motion, Point::default(), self.scale_factor());
++                self.next_frame
++                    .scene
++                    .insert_animated_image(sprite, animation);
++            }
++            None => self.next_frame.scene.insert_primitive(sprite),
++        }
+         Ok(())
+     }
+ 
