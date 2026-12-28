@@ -230,6 +230,9 @@ private struct SettingsBody: View {
         let rail = all.rows("pages").map { ["id": $0.selfID, "name": $0.text("name"), "icon": $0.text("icon")] as Record }
         let arrange = arranged(all)
         let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find, "arrange": arrange] as Record)
+        #if NAVIGATION_TEST
+        let _ = Drawn.marked("settings", mark)
+        #endif
         SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, arrange: arrange, about: about, close: close, find: $find, targeted: !aimed.isEmpty, aimed: aimed).equatable()
             .animation(quint(0.2), value: m.stance(seat))
     }

@@ -75,6 +75,19 @@ private func dealt(_ names: [String], among parts: Int) -> [[Int]] {
     static var calls = 0
 
     static func count(_ name: String) { counts[name, default: 0] += 1 }
+
+    private static var marks: [String: [Character]] = [:]
+
+    static func marked(_ name: String, _ mark: String) {
+        let now = Array(mark)
+        defer { marks[name] = now }
+        guard let was = marks[name], was != now else { return }
+        let same = zip(was, now).prefix { $0 == $1 }.count
+        let from = max(0, same - 80)
+        let cut = { (all: [Character]) in String(all[from..<min(all.count, same + 80)]) }
+        print("\(name) changed at \(same): \(cut(was)) -> \(cut(now))")
+        fflush(stdout)
+    }
 }
 
 private let first = "吾輩は猫である。"
