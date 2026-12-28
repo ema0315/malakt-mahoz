@@ -739,6 +739,7 @@ pub struct AiPane {
     row_shown: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>>,
     row_bot: std::cell::RefCell<SharedString>,
     row_colors: std::cell::RefCell<Option<(BubbleColors, BubbleColors)>>,
+    row_setting: std::cell::RefCell<Option<(malakt_core::localpath::Kinds, String)>>,
     chat_seen: ChatSeen,
     seen_outside: Option<(Option<String>, Option<String>, bool)>,
     notices_chat: Option<String>,
@@ -1019,11 +1020,12 @@ impl AiPane {
             }),
             cx.observe(&db, |this, db, cx| {
                 if db.read(cx).unlocked {
-                    this.md_cache.borrow_mut().retain(|_, (_, _, refs)| !*refs);
+                    this.redraw_rows_reading_the_db(cx);
                 } else {
                     this.md_cache.take();
+                    this.rows.borrow_mut().redraw();
                 }
-                cx.notify()
+                crate::part::quiet_redraw(&this.pulse, cx)
             }),
             cx.subscribe_in(
                 &input,
@@ -1038,7 +1040,7 @@ impl AiPane {
                         this.calls_closed = None;
                         this.calls_scroll.scroll_to_item(0);
                         this.absorb_task_links(window, cx);
-                        cx.notify();
+                        crate::part::quiet_redraw(&this.pulse, cx);
                     }
                     _ => {}
                 },
@@ -1050,22 +1052,22 @@ impl AiPane {
                     InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
                         this.commit_edit(window, cx)
                     }
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => this.redraw_row(this.editing, cx),
                     _ => {}
                 },
             ),
             cx.observe(&settings, |this, _, cx| {
                 crate::part::quiet_redraw(&this.pulse, cx)
             }),
-            cx.subscribe(&chats_search, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(&chats_search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    cx.notify();
+                    crate::part::quiet_redraw(&this.pulse, cx);
                 }
             }),
             cx.subscribe(
                 &react_query,
                 |this, _, event: &InputEvent, cx| match event {
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => this.redraw_row(this.reacting, cx),
                     InputEvent::PressEnter { .. } => this.react_with_first_found(cx),
                     _ => {}
                 },
@@ -1263,7 +1265,11 @@ impl AiPane {
             },
             stream_text,
             stream_seen: ((false, false), (None, None)),
-            rows: Default::default(),
+            rows: {
+                let mut rows = crate::part::Rows::default();
+                rows.keep_through_full_redraws();
+                rows.into()
+            },
             chat_seen: ChatSeen::default(),
             seen_outside: None,
             notices_chat: None,
@@ -1271,6 +1277,7 @@ impl AiPane {
             row_shown: Default::default(),
             row_bot: Default::default(),
             row_colors: Default::default(),
+            row_setting: Default::default(),
             thread_watch: Vec::new(),
             thread_scroll: ScrollHandle::new(),
             chat_scroll,
@@ -1715,6 +1722,32 @@ impl AiPane {
             self.session.update(cx, |s, cx| s.set_resizing(false, cx));
             cx.notify();
         }
+    }
+
+    fn redraw_row(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        self.rows.borrow().redraw_keys(|key| Some(key) == at, cx);
+        crate::part::quiet_redraw(&self.pulse, cx);
+    }
+
+    fn redraw_rows_reading_the_db(&mut self, cx: &mut Context<Self>) {
+        let mut reading: std::collections::HashSet<usize> = self
+            .session
+            .read(cx)
+            .shown_items()
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| matches!(item, Item::Refs(_) | Item::Agents(_)))
+            .map(|(ix, _)| ix)
+            .collect();
+        self.md_cache.borrow_mut().retain(|ix, (_, _, refs)| {
+            if *refs {
+                reading.insert(*ix);
+            }
+            !*refs
+        });
+        self.rows
+            .borrow()
+            .redraw_keys(|key| reading.contains(&key), cx);
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
@@ -5799,11 +5832,21 @@ impl AiPane {
             return None;
         }
         let bot = self.session.read(cx).current_bot(cx).ok();
-        *self.row_colors.borrow_mut() = Some((
+        let colors = Some((
             crate::bubbles::colors(bot.as_ref(), Speaker::Bot, cx),
             crate::bubbles::colors(bot.as_ref(), Speaker::Me, cx),
         ));
-        *self.row_bot.borrow_mut() = bot.map_or("AI bot".into(), |b| b.name.into());
+        let name: SharedString = bot.map_or("AI bot".into(), |b| b.name.into());
+        let setting = Some((crate::path_chip::kinds(cx), malakt_core::view::today()));
+        if *self.row_colors.borrow() != colors
+            || *self.row_bot.borrow() != name
+            || *self.row_setting.borrow() != setting
+        {
+            *self.row_colors.borrow_mut() = colors;
+            *self.row_bot.borrow_mut() = name;
+            *self.row_setting.borrow_mut() = setting;
+            self.rows.borrow_mut().redraw();
+        }
         let plan: Vec<(usize, Option<i64>)> = {
             let session = self.session.read(cx);
             let items = session.shown_items();
