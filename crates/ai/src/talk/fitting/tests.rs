@@ -249,7 +249,8 @@ fn an_agent_is_sent_the_tools_of_done_requests_again() {
         args: json!({}),
     };
     let asked = |turns: &[Turn], wire: Wire| {
-        let tools = crate::toolbox::offered(crate::tools::definitions());
+        let offered = crate::toolbox::offered(crate::tools::definitions());
+        let tools = crate::toolbox::talking(&offered, crate::tools::definitions()).unwrap();
         let line = Mock {
             agent: wire == Wire::Cursor,
             ..Mock::new(vec![match wire {
