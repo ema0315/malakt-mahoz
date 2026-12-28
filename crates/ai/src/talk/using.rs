@@ -21,6 +21,7 @@ const SILENT: &str =
     mark!("bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした");
 const DENIED: &str = "ユーザーが拒否しました";
 const STOPPED: &str = "ユーザーが中止しました";
+const ALREADY_WORKING: &str = "You are already the worker: do the job with the tools.";
 const STOPPED_SHOWN: &str = mark!("中止しました");
 const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
 const CHOICES_SHOWN: &str =
@@ -110,14 +111,20 @@ impl Talk {
             toolbox::detailed(alone, &tools.all());
         }
         self.lean |= alone.is_some();
+        let agent = runs_an_agent(line);
+        self.shared = roomy && !agent && ask.tools.iter().any(|t| t.name == toolbox::DELEGATE);
         let light = match alone {
             Some(_) => None,
+            None if self.shared => Some(toolbox::shared(ask.tools, tools.all(), ask.system)),
             None if roomy => toolbox::talking_in_detail(ask.tools, tools.all()),
             None => toolbox::talking(ask.tools, tools.all()),
         };
         let system = light.as_ref().map(|light| {
             let given: Vec<&str> = light.iter().map(|tool| tool.name.as_ref()).collect();
-            tools::talk_lines(ask.system, &given)
+            match self.shared {
+                true => with_guides(ask.system, &given),
+                false => tools::talk_lines(ask.system, &given),
+            }
         });
         let offered = alone.or(light);
         let talking = Ask {
@@ -125,8 +132,11 @@ impl Talk {
             tools: offered.as_deref().unwrap_or(ask.tools),
             ..*ask
         };
+        let handing = match self.shared {
+            true => &talking,
+            false => ask,
+        };
         let mut choices = Choices::default();
-        let agent = runs_an_agent(line);
         let mut urged = false;
         loop {
             let replied_before = replied.replace(false);
@@ -171,7 +181,7 @@ impl Talk {
             }
             let read = self.turns.len() - 1;
             line.checkpoint(&self.turns[..read], self.squeezed);
-            let used = self.use_tools(&calls, ask, line, tools, &tell, &show, &mut choices)?;
+            let used = self.use_tools(&calls, handing, line, tools, &tell, &show, &mut choices)?;
             line.checkpoint(&self.turns, self.squeezed);
             let ends = match used {
                 Used::Asked => true,
@@ -293,9 +303,11 @@ impl Talk {
                         choices.later = (!shown).then_some(options);
                         output
                     })
+                } else if call.name == toolbox::DELEGATE && self.fork.is_some() {
+                    Err(Fault::Failed(ALREADY_WORKING.into()))
                 } else if call.name == toolbox::DELEGATE {
                     tell(Step::Title(job_title(&call.args)));
-                    let worked = self.delegate(&call.args, ask, line, tools, tell);
+                    let worked = self.delegate(call, ask, line, tools, tell);
                     tell(Step::Title(None));
                     heard.extend(worked.heard);
                     worked.output.map_err(Fault::Failed)
@@ -375,6 +387,19 @@ impl Talk {
             is_error,
         });
     }
+}
+
+#[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
+fn with_guides(system: &str, given: &[&str]) -> String {
+    let mut system = system.to_owned();
+    #[cfg(feature = "desktop")]
+    for (_, guide) in tools::guides_for(given) {
+        system.push_str("\n\n");
+        system.push_str(&guide);
+    }
+    #[cfg(not(feature = "desktop"))]
+    let _ = given;
+    system
 }
 
 fn runs_an_agent(line: &dyn Line) -> bool {

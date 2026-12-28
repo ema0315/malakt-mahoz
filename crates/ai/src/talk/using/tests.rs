@@ -602,6 +602,29 @@ fn a_service_the_app_calls_itself_still_hands_work_over_when_nobody_watches() {
 }
 
 #[test]
+fn a_worker_goes_on_from_the_bytes_the_talker_already_sent() {
+    let hand = [(toolbox::DELEGATE, json!({"context": "q7xk2mvp"}))];
+    let calls = [("list_tasks", json!({"gives": "m9z4q"}))];
+    let answers = vec![
+        reply("", &hand),
+        reply("", &calls),
+        reply("h2v6b", &[]),
+        reply(TEXT, &[]),
+    ];
+    let (bodies, turns) = unwatched(Wire::Chat, &Mock::default(), answers);
+    let messages = |ix: usize| bodies[ix]["messages"].as_array().unwrap().clone();
+    for ix in 1..bodies.len() {
+        assert_eq!(bodies[ix]["tools"], bodies[0]["tools"], "{ix}");
+        assert!(messages(ix).starts_with(&messages(0)), "{ix}");
+    }
+    assert!(messages(2).starts_with(&messages(1)));
+    let handed = messages(1).last().unwrap()["content"].to_string();
+    assert!(handed.contains("context: q7xk2mvp"), "{handed}");
+    assert!(!bodies[3].to_string().contains("m9z4q"));
+    assert_eq!(results(&turns).len(), 1);
+}
+
+#[test]
 fn a_long_chat_is_cut_down_before_it_is_sent_on_every_wire() {
     let long = |times: usize| "吾輩は猫である。名前はまだ無い。".repeat(times);
     let mut old = Vec::new();
