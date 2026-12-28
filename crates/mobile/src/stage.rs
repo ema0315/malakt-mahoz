@@ -725,6 +725,7 @@ impl Room {
         match what {
             "live" => return Ok(self.live()),
             "ties" => return Ok(json!({"states": {}})),
+            "cookies" => return Ok(json!({"cookies": [], "run": 0})),
             "mcp" => {
                 match ask["command"].as_str() {
                     Some("start") => self.listening = true,
