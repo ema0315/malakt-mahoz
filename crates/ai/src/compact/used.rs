@@ -1,11 +1,12 @@
 use std::borrow::Cow;
+use std::ops::Range;
 
 use serde_json::Value;
 
-use super::{skills_of, starts_message, table, turn_tokens, POOL_TOOL, WORK_MARK};
-use crate::toolbox::{DELEGATE, READ_TOOLS};
+use super::{memo, skills_of, starts_message, table, turn_tokens, POOL_TOOL, WORK_MARK};
+use crate::toolbox::{self, DELEGATE, READ_TOOLS};
 use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
-use crate::wire::{from_app, strip_thinking, Turn};
+use crate::wire::{from_app, strip_thinking, ToolCall, Turn};
 
 const KEPT_CHARS: usize = 200;
 
@@ -16,6 +17,18 @@ const WHOLE_TOKENS: u64 = 16_000;
 const READ_TOKENS: u64 = 2_000;
 
 const TEXT_CHARS: usize = 120;
+
+pub(super) const DID_MARK: &str = "\n⟦did⟧\n";
+
+const DID_HEAD: &str = "\n\n(From the app: what was done for the request before this message)\n";
+
+const PLACE_CHARS: usize = 200;
+
+const ARG_CHARS: usize = 60;
+
+const REPORT_CHARS: usize = 600;
+
+const WHOLE_ARGS: [&str; 5] = ["command", "dir", "path", "url", "repository"];
 
 fn answered(turns: &[Turn], ix: usize) -> bool {
     turns[..ix]
@@ -181,8 +194,8 @@ pub fn without_read_text(turns: &[Turn]) -> Cow<'_, [Turn]> {
 
 const KEPT_CALLS: [&str; 2] = ["react_to_message", "ask_choice"];
 
-pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
-    let mut out: Vec<Turn> = Vec::with_capacity(turns.len());
+fn done_requests(turns: &[Turn]) -> Vec<Range<usize>> {
+    let mut done = Vec::new();
     let mut from = 0;
     let current = request_start(turns);
     for ix in 1..=current {
@@ -193,13 +206,169 @@ pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
         if ix < current && (goes_on || !(starts_message(turns, ix) && answered(turns, ix))) {
             continue;
         }
-        out.extend(said_only(&turns[from..ix]));
+        done.push(from..ix);
         from = ix;
+    }
+    done
+}
+
+pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
+    let mut out: Vec<Turn> = Vec::with_capacity(turns.len());
+    let mut from = 0;
+    for request in done_requests(turns) {
+        from = request.end;
+        out.extend(said_only(&turns[request]));
     }
     out.extend_from_slice(&turns[from..]);
     #[cfg(feature = "desktop")]
     without_guides(&mut out);
     out
+}
+
+fn replied(request: &[Turn]) -> bool {
+    matches!(
+        request.last(),
+        Some(Turn::Assistant { text, calls, .. }) if calls.is_empty() && !text.trim().is_empty()
+    )
+}
+
+fn stays(request: &[Turn], call: &ToolCall) -> bool {
+    KEPT_CALLS.contains(&call.name.as_str())
+        || request.iter().any(|result| {
+            matches!(result, Turn::Tool { id, .. } if *id == call.id)
+                && !skills_of(result).is_empty()
+        })
+}
+
+fn short(text: &str, max: usize) -> String {
+    let line = text.trim().replace('\n', "; ");
+    match line.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
+fn done_line(call: &ToolCall, error: Option<&str>) -> String {
+    let call = toolbox::unwrap(call);
+    let state = if error.is_some() { "failed" } else { "ok" };
+    let mut line = format!("- {state} {}", call.name);
+    for (key, value) in call.args.as_object().into_iter().flatten() {
+        let max = match WHOLE_ARGS.contains(&key.as_str()) {
+            true => PLACE_CHARS,
+            false => ARG_CHARS,
+        };
+        let value = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
+        line.push_str(&format!(" {key}={}", short(&value, max)));
+    }
+    if let Some(error) = error {
+        let first = error.lines().next().unwrap_or_default();
+        line.push_str(&format!(" -> {}", short(first, ARG_CHARS)));
+    }
+    line
+}
+
+fn done_lines(request: &[Turn]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for turn in request {
+        let Turn::Assistant { calls, .. } = turn else {
+            continue;
+        };
+        for call in calls {
+            let name = call.name.as_str();
+            if name == READ_TOOLS || name == POOL_TOOL || stays(request, call) {
+                continue;
+            }
+            let result = request.iter().find_map(|turn| match turn {
+                Turn::Tool {
+                    id,
+                    output,
+                    is_error,
+                    ..
+                } if *id == call.id => Some((output.as_str(), *is_error)),
+                _ => None,
+            });
+            let (output, is_error) = result.unwrap_or_default();
+            if name != DELEGATE {
+                lines.push(done_line(call, is_error.then_some(output)));
+                continue;
+            }
+            let (report, log) = output.split_once(WORK_MARK).unwrap_or((output, ""));
+            let worked = log.rsplit_once(DID_MARK).map_or("", |(_, did)| did);
+            let worked = worked.lines().take_while(|line| line.starts_with("- "));
+            lines.extend(worked.map(str::to_owned));
+            lines.push(format!("- report: {}", short(report, REPORT_CHARS)));
+        }
+    }
+    lines.dedup();
+    lines
+}
+
+pub(super) fn done_log(worked: &[Turn]) -> String {
+    match done_lines(worked) {
+        lines if lines.is_empty() => String::new(),
+        lines => format!("{DID_MARK}{}", lines.join("\n")),
+    }
+}
+
+pub(super) fn quiet(turns: &[Turn]) -> Vec<Turn> {
+    let mut out = turns.to_vec();
+    for range in done_requests(turns) {
+        let request = &turns[range.clone()];
+        if !replied(request) {
+            continue;
+        }
+        let mut gone = Vec::new();
+        for ix in range.clone() {
+            match &mut out[ix] {
+                Turn::Assistant { calls, raw, .. } => {
+                    let before = calls.len();
+                    calls.retain(|call| {
+                        let kept = stays(request, call);
+                        if !kept {
+                            gone.push(call.id.clone());
+                        }
+                        kept
+                    });
+                    if calls.len() != before {
+                        *raw = None;
+                    }
+                }
+                Turn::Tool { id, .. } if gone.contains(id) => out[ix] = blank(),
+                Turn::User(_) | Turn::Files(_) | Turn::Tool { .. } => {}
+            }
+        }
+        let lines = done_lines(request);
+        if lines.is_empty() {
+            continue;
+        }
+        let asked = out[range.end..].iter_mut().find_map(|turn| match turn {
+            Turn::User(text) if !from_app(text) => Some(text),
+            _ => None,
+        });
+        if let Some(text) = asked {
+            text.push_str(DID_HEAD);
+            text.push_str(&lines.join("\n"));
+        }
+    }
+    out
+}
+
+fn blank() -> Turn {
+    Turn::Assistant {
+        text: String::new(),
+        calls: Vec::new(),
+        raw: None,
+    }
+}
+
+pub(super) fn is_blank(turn: &Turn) -> bool {
+    matches!(
+        turn,
+        Turn::Assistant { text, calls, raw: None }
+            if calls.is_empty() && memo::without(text).trim().is_empty() && !text.contains(memo::OPEN)
+    )
 }
 
 #[cfg(feature = "desktop")]
@@ -233,11 +402,7 @@ fn without_guides(turns: &mut [Turn]) {
 }
 
 fn said_only(request: &[Turn]) -> Vec<Turn> {
-    let replied = matches!(
-        request.last(),
-        Some(Turn::Assistant { text, calls, .. }) if calls.is_empty() && !text.trim().is_empty()
-    );
-    if !replied {
+    if !replied(request) {
         return request.to_vec();
     }
     let mut dropped = Vec::new();
@@ -245,13 +410,8 @@ fn said_only(request: &[Turn]) -> Vec<Turn> {
     for turn in request {
         match turn {
             Turn::Assistant { text, calls, .. } => {
-                let (kept, gone): (Vec<_>, Vec<_>) = calls.iter().cloned().partition(|call| {
-                    KEPT_CALLS.contains(&call.name.as_str())
-                        || request.iter().any(|result| {
-                            matches!(result, Turn::Tool { id, .. } if *id == call.id)
-                                && !skills_of(result).is_empty()
-                        })
-                });
+                let (kept, gone): (Vec<_>, Vec<_>) =
+                    calls.iter().cloned().partition(|call| stays(request, call));
                 dropped.extend(gone.into_iter().map(|call| call.id));
                 match out.last_mut() {
                     Some(Turn::Assistant {
@@ -298,6 +458,22 @@ fn blocks(note: &str) -> Vec<String> {
 }
 
 pub(super) fn without_repeated_notes(turns: &mut [Turn]) {
+    let did: Vec<Option<String>> = turns.iter_mut().map(detach).collect();
+    repeated_notes(turns);
+    for (turn, did) in turns.iter_mut().zip(did) {
+        if let (Turn::User(text), Some(did)) = (turn, did) {
+            text.push_str(&did);
+        }
+    }
+}
+
+fn detach(turn: &mut Turn) -> Option<String> {
+    let Turn::User(text) = turn else { return None };
+    let at = text.find(DID_HEAD)?;
+    Some(text.split_off(at))
+}
+
+fn repeated_notes(turns: &mut [Turn]) {
     let mut before: Vec<String> = Vec::new();
     for turn in &mut *turns {
         let Turn::User(text) = turn else { continue };
@@ -572,5 +748,88 @@ mod tests {
             });
         }
         assert_eq!(without_old_results(&turns), turns.as_slice());
+    }
+
+    fn asked(text: &str) -> Turn {
+        Turn::User(text.into())
+    }
+
+    fn replied_with(text: &str) -> Turn {
+        Turn::Assistant {
+            text: text.into(),
+            calls: Vec::new(),
+            raw: None,
+        }
+    }
+
+    fn ran(command: &str) -> [Turn; 3] {
+        [
+            Turn::Assistant {
+                text: String::new(),
+                calls: vec![ToolCall {
+                    id: "q7xk".into(),
+                    name: crate::tools::TERMINAL.into(),
+                    args: json!({"command": command}),
+                }],
+                raw: None,
+            },
+            Turn::Tool {
+                id: "q7xk".into(),
+                name: crate::tools::TERMINAL.into(),
+                output: "名前はまだ無い。".repeat(400),
+                is_error: false,
+            },
+            replied_with("zr4n8wdc"),
+        ]
+    }
+
+    #[test]
+    fn a_short_word_about_the_last_request_arrives_with_the_talk_and_what_was_done() {
+        let mut turns = vec![asked("吾輩は猫である。")];
+        turns.extend(ran("mv8d3h --zk"));
+        turns.push(asked("だめでしょ"));
+        let sent = crate::compact::fit_talk(&turns, crate::compact::AIM_TOKENS, 0);
+        let did = format!("{DID_HEAD}- ok terminal command=mv8d3h --zk");
+        assert_eq!(
+            sent,
+            [
+                asked("吾輩は猫である。"),
+                replied_with("zr4n8wdc"),
+                asked(&format!("だめでしょ{did}")),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_was_sent_before_is_sent_again_unchanged() {
+        let mut turns = vec![asked("吾輩は猫である。")];
+        turns.extend(ran("mv8d3h"));
+        turns.push(asked("だめでしょ"));
+        let before = crate::compact::fit_talk(&turns, crate::compact::AIM_TOKENS, 0);
+        turns.push(replied_with("p2w9hc"));
+        turns.push(asked("なんで？"));
+        let after = crate::compact::fit_talk(&turns, crate::compact::AIM_TOKENS, 0);
+        assert_eq!(after[..before.len()], before[..]);
+    }
+
+    #[test]
+    fn past_the_room_the_older_talk_is_cut_in_one_block_and_then_stays() {
+        let mut turns = Vec::new();
+        let mut heads = Vec::new();
+        for n in 0..60 {
+            turns.push(asked(&format!("x{n} {}", "猫".repeat(200))));
+            turns.push(replied_with(&"名".repeat(500)));
+            turns.push(asked("だめでしょ"));
+            let sent = crate::compact::fit_talk(&turns, 20_000, 0);
+            turns.pop();
+            heads.push(sent[0].clone());
+        }
+        heads.dedup();
+        assert!((2..=5).contains(&heads.len()), "{}", heads.len());
+        let Turn::User(head) = heads.last().unwrap() else {
+            panic!("no head");
+        };
+        assert!(head.contains(&"猫".repeat(200)));
+        assert!(!head.contains(&"名".repeat(121)));
     }
 }

@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
-use super::{digest_of, elide, join_users, memo, tokens_of, topics, turns_tokens};
+use super::{aged, digest_of, join_users, memo, tokens_of, topics, turns_tokens};
 use crate::tools::NOTE_HEAD;
 use crate::wire::{strip_thinking, Turn};
 
@@ -246,7 +246,7 @@ fn recalled(turns: &[Turn], old: &[Segment], words: &str, room: u64) -> Vec<usiz
     let mut left = RECALL_TOKENS.min(room);
     let mut taken: Vec<usize> = Vec::new();
     for (_, ix) in related {
-        let elided: Vec<Turn> = turns[old[ix].range.clone()].iter().map(elide).collect();
+        let elided: Vec<Turn> = turns[old[ix].range.clone()].iter().map(aged).collect();
         let size = turns_tokens(&elided);
         if size <= left {
             left -= size;
@@ -306,7 +306,7 @@ pub(super) fn view(turns: &[Turn], squeezed: usize, room: u64) -> Option<Vec<Tur
     let before = &turns[..start];
     let kept: Vec<Turn> = taken
         .iter()
-        .flat_map(|&ix| turns[old[ix].range.clone()].iter().map(elide))
+        .flat_map(|&ix| turns[old[ix].range.clone()].iter().map(aged))
         .collect();
     let dropped: Vec<_> = topics(before)
         .into_iter()
@@ -356,7 +356,7 @@ mod tests {
     }
 
     fn sent(turns: &[Turn]) -> Vec<Turn> {
-        fit_from(turns, u64::MAX, 0).unwrap_or_else(|| turns.to_vec())
+        super::view(turns, 0, u64::MAX).unwrap_or_else(|| turns.to_vec())
     }
 
     fn holds(turns: &[Turn], word: &str) -> bool {
@@ -401,6 +401,12 @@ mod tests {
             turns.push(asked(words, "10:00"));
             assert_eq!(sent(&turns), turns, "{words}");
         }
+    }
+
+    #[test]
+    fn under_the_room_every_topic_is_sent() {
+        let turns = two_topics();
+        assert_eq!(fit_from(&turns, u64::MAX, 0), None);
     }
 
     #[test]

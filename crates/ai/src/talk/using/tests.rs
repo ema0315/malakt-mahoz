@@ -482,7 +482,10 @@ fn a_handed_over_job_runs_its_tools_and_keeps_only_the_report() {
     let (done, turns, steps) = answer(&tools, answers);
     assert_eq!(done, Ok(()));
     assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks"]);
-    let kept = format!("h2v6b{}[list_tasks] m9z4q", compact::WORK_MARK);
+    let kept = format!(
+        "h2v6b{}[list_tasks] m9z4q\n⟦did⟧\n- ok list_tasks gives=m9z4q",
+        compact::WORK_MARK
+    );
     assert_eq!(results(&turns), [(kept.as_str(), false)]);
     assert_eq!(
         states(&steps),
@@ -654,6 +657,6 @@ fn a_long_chat_is_cut_down_before_it_is_sent_on_every_wire() {
         let tools = Mock::default();
         assert_eq!(talk.answer(&ask, &line, &tools, &|_| {}), Ok(()));
         let sent = line.bodies.borrow()[0].to_string().chars().count();
-        assert!(sent < 30_000, "{wire:?} {sent}");
+        assert!(sent < 100_000, "{wire:?} {sent}");
     }
 }

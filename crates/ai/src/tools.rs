@@ -5522,10 +5522,6 @@ mod tests {
         assert!(voice.contains("返事はユーザーの言葉"));
     }
 
-    const SYSTEM_TOKENS: u64 = 2_200;
-
-    const TOOL_TOKENS: u64 = 3_400;
-
     fn told() -> String {
         let used = [RUN_SHELL, ASK_BOT, "create_artifact"];
         let guides = guides_for(&used).into_iter().map(|(_, guide)| guide);
@@ -5568,12 +5564,11 @@ mod tests {
     #[test]
     fn the_fixed_instructions_stay_within_their_size() {
         let size = crate::compact::tokens_of(&system_prompt(""));
-        assert!(size <= SYSTEM_TOKENS, "{size}");
         let mut all = definitions();
         all.extend(crate::api::definitions(crate::api::Group::App));
         let offered = crate::toolbox::offered(all);
-        let size = crate::compact::fixed_tokens("", &offered);
-        assert!(size <= TOOL_TOKENS, "{size}");
+        let size = size + crate::compact::fixed_tokens("", &offered);
+        assert!(size <= crate::compact::FIXED_TOKENS, "{size}");
     }
 
     #[test]

@@ -20,11 +20,15 @@ mod used;
 pub use memo::{without as without_memo, CLOSE as MEMO_CLOSE, OPEN as MEMO_OPEN};
 pub use topic::MARK as TOPIC_MARK;
 
-pub use places::{recent_talk, remind, used_before, used_log, used_paths};
+pub use places::{remind, said_talk, used_before, used_paths};
 pub use terminal::clip_terminal_output;
 #[cfg(feature = "desktop")]
 pub use used::without_told_guides;
 pub use used::{without_done_tools, without_read_text};
+
+pub fn work_log(worked: &[Turn]) -> String {
+    used::done_log(worked) + &places::used_log(worked)
+}
 
 pub const FALLBACK_WINDOW: u64 = 200_000;
 
@@ -37,7 +41,7 @@ pub const TOO_LONG: &str =
 
 pub const WORK_MARK: &str = "\n\n⟦作業の記録⟧\n";
 
-const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）";
+const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。この後ろにある会話は原文なので、そこで分かることは検索せずに答えてください。ユーザーがここより前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）";
 
 const SKILLS_KEPT: &str = "この会話で読んだスキルです。続けて従ってください。";
 
@@ -49,7 +53,19 @@ const SINGLE_TOPICS: usize = 10;
 
 const ROOM_PERCENT: u64 = 80;
 
-const AIM_TOKENS: u64 = 10_000;
+pub const AIM_TOKENS: u64 = 100_000;
+
+const PAST_TOKENS: u64 = 10_000;
+
+const RECENT_TOKENS: u64 = 20_000;
+
+pub const TALK_TOKENS: u64 = PAST_TOKENS + RECENT_TOKENS;
+
+pub const FIXED_TOKENS: u64 = 20_000;
+
+const PAST_REPLY_CHARS: usize = 120;
+
+const ROOM_STEP: u64 = 4_096;
 
 const AIM_STEP: u64 = 1_024;
 
@@ -184,6 +200,20 @@ pub fn elide(turn: &Turn) -> Turn {
                 is_error: *is_error,
             }
         }
+    }
+}
+
+fn aged(turn: &Turn) -> Turn {
+    match turn {
+        Turn::User(_) => turn.clone(),
+        Turn::Assistant { text, .. } => {
+            let mut old = elide(turn);
+            if let Turn::Assistant { text: said, .. } = &mut old {
+                *said = memo::without(text).into_owned();
+            }
+            old
+        }
+        Turn::Files(_) | Turn::Tool { .. } => elide(turn),
     }
 }
 
@@ -467,7 +497,7 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
         true => keep.min(current),
         false => keep,
     };
-    let elided: Vec<Turn> = turns[..keep].iter().map(elide).collect();
+    let elided: Vec<Turn> = turns[..keep].iter().map(aged).collect();
     let mut elided_cum = vec![0u64];
     for turn in &elided {
         elided_cum.push(elided_cum.last().copied().unwrap_or(0) + turn_tokens(turn));
@@ -537,13 +567,124 @@ pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
     })
 }
 
+pub fn fit_talk(turns: &[Turn], room: u64, squeezed: usize) -> Vec<Turn> {
+    let quiet = used::quiet(turns);
+    let mut sent = fitted(&quiet, room, squeezed, true).unwrap_or(quiet);
+    sent.retain(|turn| !used::is_blank(turn));
+    sent
+}
+
+fn share(tokens: u64, room: u64) -> u64 {
+    tokens.min(room * tokens / AIM_TOKENS)
+}
+
+fn chunk_point(turns: &[Turn], room: u64) -> usize {
+    let mut cum = vec![0u64];
+    for turn in turns {
+        cum.push(cum.last().copied().unwrap_or(0) + turn_tokens(turn));
+    }
+    let bounds: Vec<usize> = (1..turns.len())
+        .filter(|&ix| {
+            matches!(turns[ix], Turn::User(_) | Turn::Files(_)) && starts_message(turns, ix)
+        })
+        .collect();
+    let (past, recent) = (share(PAST_TOKENS, room), share(RECENT_TOKENS, room));
+    let mut from = 0;
+    for &ix in &bounds {
+        let held = if from > 0 { past } else { 0 };
+        if held + cum[ix] - cum[from] > room {
+            from = bounds
+                .iter()
+                .copied()
+                .find(|&at| cum[ix] - cum[at] <= recent)
+                .unwrap_or(ix);
+        }
+    }
+    from
+}
+
+fn past_talk(turns: &[Turn], room: u64) -> String {
+    let mut lines: Vec<(bool, u64, String)> = Vec::new();
+    for (ix, turn) in turns.iter().enumerate() {
+        let (user, text) = match turn {
+            Turn::User(text) => (
+                true,
+                text.split_once(crate::tools::NOTE_HEAD)
+                    .map_or(text.as_str(), |(words, _)| words)
+                    .to_owned(),
+            ),
+            Turn::Assistant { text, .. } => (
+                false,
+                clip(
+                    &memo::without(text).replace(TOPIC_MARK, ""),
+                    PAST_REPLY_CHARS,
+                ),
+            ),
+            Turn::Files(parts) => (true, format!("添えたファイル: {}", names(parts))),
+            Turn::Tool { .. } => continue,
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let who = if matches!(turn, Turn::Assistant { .. }) {
+            "bot"
+        } else {
+            "user"
+        };
+        let line = format!("n{ix} {who}: {}", text.trim());
+        lines.push((user, tokens_of(&line), line));
+    }
+    let mut over = lines.iter().map(|l| l.1).sum::<u64>().saturating_sub(room);
+    for keeps_user in [false, true] {
+        lines.retain(|(user, size, _)| {
+            let drop = over > 0 && *user == keeps_user;
+            if drop {
+                over = over.saturating_sub(*size);
+            }
+            !drop
+        });
+    }
+    let lines: Vec<String> = lines.into_iter().map(|l| l.2).collect();
+    lines.join("\n")
+}
+
+fn chunked(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
+    let from = chunk_point(turns, room - room % ROOM_STEP);
+    if from <= squeezed {
+        return shortened(turns, room, squeezed);
+    }
+    let mut head = format!(
+        "{SUMMARY_HEAD}\n{}",
+        past_talk(&turns[..from], share(PAST_TOKENS, room))
+    );
+    head.push_str(&kept_skills(&turns[..from], share(PAST_TOKENS, room)));
+    let mut tail = Cow::Borrowed(&turns[from..]);
+    terminal::shorten(&mut tail);
+    let mut sent = vec![Turn::User(head)];
+    sent.extend(tail.into_owned());
+    let mut sent = join_users(sent);
+    strip_thinking(&mut sent);
+    match turns_tokens(&sent) > room {
+        true => shortened(turns, room, from),
+        false => Some(sent),
+    }
+}
+
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
+    fitted(turns, room, squeezed, false)
+}
+
+fn fitted(turns: &[Turn], room: u64, squeezed: usize, talking: bool) -> Option<Vec<Turn>> {
     let reports = used::without_work_logs(turns);
     let packed = table::packed_results(&reports);
     let old = used::without_old_results(&packed);
     #[cfg(feature = "desktop")]
     let room = room.saturating_sub(guide_tokens(turns));
-    let mut sent = match shortened(&old, room, squeezed) {
+    let short = match talking {
+        true => chunked(&old, room, squeezed),
+        false => shortened(&old, room, squeezed),
+    };
+    let mut sent = match short {
         Some(sent) => sent,
         None => old.to_vec(),
     };
@@ -629,13 +770,20 @@ fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
 
 fn shortened(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let squeezed = squeezed.min(turns.len());
-    if let Some(view) = topic::view(turns, squeezed, room) {
-        let mut view = Cow::Owned(view);
-        terminal::shorten(&mut view);
-        if turns_tokens(&view) <= room {
-            return Some(view.into_owned());
+    let sent = newest(turns, room, squeezed)?;
+    if turns_tokens(&sent) > room {
+        if let Some(view) = topic::view(turns, squeezed, room) {
+            let mut view = Cow::Owned(view);
+            terminal::shorten(&mut view);
+            if turns_tokens(&view) <= room {
+                return Some(view.into_owned());
+            }
         }
     }
+    Some(sent)
+}
+
+fn newest(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let head =
         (squeezed > 0).then(|| digest(&turns[..squeezed], (room / 10).max(1), room / 4, false));
     let mut tail = Cow::Borrowed(&turns[squeezed..]);
