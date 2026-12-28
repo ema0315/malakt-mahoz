@@ -21762,6 +21762,55 @@ fn the_language_is_picked_in_settings_and_the_hints_follow(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_languages_stand_in_one_column_and_an_added_one_brings_a_search_box(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    start(cx);
+    let (window, view) = open(cx, win(1600., 900.));
+    let show = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_appearance(window, cx))
+        });
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.show_appearance_section(
+                    malakt_mahoz::state::CustomizeSection::Language,
+                    window,
+                    cx,
+                )
+            })
+        });
+    };
+    show(cx);
+    ui(cx, window, |window, _| {
+        let rows: Vec<_> = (0..6usize)
+            .map(|ix| window.find(("language", ix)).bounds())
+            .collect();
+        for pair in rows.windows(2) {
+            assert_eq!(pair[0].origin.x, pair[1].origin.x);
+            assert_eq!(pair[0].size.width, pair[1].size.width);
+            assert!(pair[1].origin.y >= pair[0].bottom());
+        }
+        assert!(window.try_find("language-search").is_none());
+    });
+
+    malakt_words::offer(vec![
+        malakt_words::Tongue::read("qx", "Q7xk2mvp", "").unwrap()
+    ]);
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    show(cx);
+    ui(cx, window, |window, cx| {
+        tap(window, "language-search", cx);
+        type_text(window, "q7xk", cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("language", 6usize)).is_some());
+        assert!(window.try_find(("language", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn a_morning_in_a_new_workspace_adds_tasks_subtasks_and_completes_one(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
