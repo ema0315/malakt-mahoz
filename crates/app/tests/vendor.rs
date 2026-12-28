@@ -261,7 +261,8 @@ impl gpui_kit::Render for Corner {
         if self.clipped {
             div().size_full().child(card.children(content).child(drawn))
         } else {
-            div().size_full().child(card).child(
+            let inside = div().mt(px(60.)).ml(px(60.)).size(px(4.)).bg(rgb(0x8e4ec6));
+            div().size_full().child(card.child(inside)).child(
                 div()
                     .absolute()
                     .top(px(8.3))
