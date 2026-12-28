@@ -195,6 +195,7 @@ pub struct Terms {
     pub focus_wanted: bool,
     pub register_mcp: bool,
     registered: std::collections::HashSet<String>,
+    for_bot: Option<String>,
     pub focus_bar: bool,
     pub show_downloads: bool,
     pub(crate) page_events: async_channel::Sender<(u64, crate::browser::Event)>,
@@ -372,6 +373,7 @@ impl Terms {
             focus_wanted: false,
             register_mcp: false,
             registered: std::collections::HashSet::new(),
+            for_bot: None,
             focus_bar: false,
             show_downloads: false,
             page_events,
@@ -903,6 +905,12 @@ impl Terms {
                 wslenv.push(name.to_owned());
                 options.env.push((name.to_owned(), value));
             }
+        }
+        if let Some(bot) = &self.for_bot {
+            wslenv.push(crate::mcp::ENV_BOT.to_owned());
+            options
+                .env
+                .push((crate::mcp::ENV_BOT.to_owned(), bot.clone()));
         }
         if found.kind != malakt_term::profile::Kind::Wsl {
             let exe = std::env::current_exe().ok();

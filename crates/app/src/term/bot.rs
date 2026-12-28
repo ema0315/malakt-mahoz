@@ -112,7 +112,10 @@ impl Terms {
         gate: Gate,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let id = self.open_behind(shell, dir, gate, cx)?;
+        self.for_bot = Some(bot.id.clone());
+        let opened = self.open_behind(shell, dir, gate, cx);
+        self.for_bot = None;
+        let id = opened?;
         let given = name.map(str::trim).filter(|name| !name.is_empty());
         let taken = self
             .tabs

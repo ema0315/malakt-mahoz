@@ -55,6 +55,9 @@ ID は list_workspaces、list_people、list_tasks で調べてから使ってく
 ユーザーが決めたスキルは list_ai_skills で一覧できます。enabled が true のスキルが description に合う作業では、ids を渡して中身を読み、従ってください。\
 ワークスペースのスキルは、そのワークスペースとサブワークスペースのタスクを扱うときに従ってください。";
 
+pub const FOR_MIND: &str =
+    "malakt-mahoz の bot の返事を書いているときは、MCP のツールはありません。指示にあるツールを使ってください。";
+
 fn instructions() -> String {
     format!("{INSTRUCTIONS_HEAD}{}", tools::COMMENT_RULE)
 }
@@ -434,6 +437,7 @@ pub struct Server<F> {
     now: fn() -> i64,
     actor: malakt_core::Actor,
     bot: Option<String>,
+    mind: bool,
 }
 
 impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
@@ -445,7 +449,13 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
             now: unix_now,
             actor: malakt_core::Actor::agent(""),
             bot: None,
+            mind: false,
         }
+    }
+
+    pub fn with_mind(mut self, mind: bool) -> Self {
+        self.mind = mind;
+        self
     }
 
     pub fn with_bot(mut self, bot: Option<String>) -> Self {
@@ -478,6 +488,9 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
     }
 
     fn call(&mut self, params: &Value) -> Result<String, String> {
+        if self.mind {
+            return Err(FOR_MIND.to_owned());
+        }
         let name = params
             .get("name")
             .and_then(Value::as_str)
@@ -527,10 +540,11 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
                     "protocolVersion": version,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": NAME, "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": instructions(),
+                    "instructions": if self.mind { FOR_MIND.to_owned() } else { instructions() },
                 }))
             }
             "ping" => Ok(json!({})),
+            "tools/list" if self.mind => Ok(json!({"tools": []})),
             "tools/list" => {
                 let mut list = tool_list();
                 if let Ok(store) = self.store() {
@@ -1200,6 +1214,28 @@ mod tests {
         );
         let mut s = keyed(&path, "mmak_nope");
         assert_eq!(failure(&mut s, "list_tasks", json!({})), BAD_KEY);
+    }
+
+    #[test]
+    fn the_server_of_the_agent_that_writes_a_bot_s_reply_has_no_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mm.db");
+        let mut server = server(&path).with_mind(true);
+        let asked = |server: &mut Server<_>, method: &str, params: Value| -> Value {
+            let line = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            serde_json::from_str(&server.handle(&line.to_string()).unwrap()).unwrap()
+        };
+        let listed = asked(&mut server, "tools/list", json!({}));
+        assert_eq!(listed["result"]["tools"], json!([]));
+        let started = asked(&mut server, "initialize", json!({}));
+        assert_eq!(started["result"]["instructions"], FOR_MIND);
+        let called = asked(
+            &mut server,
+            "tools/call",
+            json!({"name": "create_task", "arguments": {"title": "q7xk2mvp"}}),
+        );
+        assert_eq!(called["result"]["isError"], true);
+        assert!(!path.exists());
     }
 
     #[test]

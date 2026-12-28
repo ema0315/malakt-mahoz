@@ -55,6 +55,7 @@ ureq = { version = "3", features = ["platform-verifier"] }
 p12-keystore = "0.4.2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 qrcodegen = "1.8.0"
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 
 [features]
 hangs = ["gpui-kit/profiler"]
