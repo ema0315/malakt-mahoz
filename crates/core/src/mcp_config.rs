@@ -12,6 +12,16 @@ pub fn local_host(host: &str) -> bool {
     host.eq_ignore_ascii_case(USUAL_HOST) || host == "127.0.0.1"
 }
 
+pub fn reach_url(host: &str, port: u16, path: &str) -> String {
+    let reached = match host.parse::<std::net::IpAddr>() {
+        _ if local_host(host) => "127.0.0.1".to_owned(),
+        Ok(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
+        Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+        _ => host.to_owned(),
+    };
+    format!("http://{reached}:{port}{path}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortMode {
     Auto,
@@ -82,4 +92,26 @@ pub fn save(store: &mut Store, config: &Config) -> crate::Result<()> {
         PORT_KEY,
         (config.port != DEFAULT_PORT).then_some(port.as_str()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_url_points_at_the_address_the_listener_waits_on() {
+        for (host, reached) in [
+            ("localhost", "127.0.0.1"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("0.0.0.0", "127.0.0.1"),
+            ("192.0.2.7", "192.0.2.7"),
+            ("2001:db8::7", "[2001:db8::7]"),
+            ("q7xk2mvp.example", "q7xk2mvp.example"),
+        ] {
+            assert_eq!(
+                reach_url(host, 4321, "/webhook/q7"),
+                format!("http://{reached}:4321/webhook/q7")
+            );
+        }
+    }
 }

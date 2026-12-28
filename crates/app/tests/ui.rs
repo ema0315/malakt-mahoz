@@ -24644,3 +24644,26 @@ fn a_person_deleted_elsewhere_leaves_the_assignee_filter(cx: &mut TestAppContext
         assert_eq!(v.visible.len(), 1);
     });
 }
+
+#[gpui_kit::test]
+fn asking_to_undo_over_the_artifact_list_comes_back_to_the_list(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    store(cx, |s| {
+        s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
+            .unwrap()
+    });
+    for answer in ["modal-cancel", "confirm-undo"] {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_artifacts(window, cx))
+        });
+        ui(cx, window, |window, cx| {
+            window.dispatch_action(Box::new(malakt_mahoz::shortcuts::AskUndo), cx)
+        });
+        cx.run_until_parked();
+        click(cx, window, answer);
+        cx.update(|cx| {
+            assert!(view.read(cx).modal == Modal::Artifacts);
+        });
+    }
+}

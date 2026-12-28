@@ -5,7 +5,7 @@ use malakt_words::{mark, say, tell};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -46,8 +46,17 @@ fn open_one(streams: mpsc::Receiver<TcpStream>, keys: &Keys, host: &Key) -> Resu
     Err(last)
 }
 
-fn look_around(near: &[IpAddr], port: u16, keys: &Keys, host: &Key) -> Result<Shaken> {
+fn look_around(
+    near: &[IpAddr],
+    port: u16,
+    keys: &Keys,
+    host: &Key,
+    stopped: &AtomicBool,
+) -> Result<Shaken> {
     for some in near.chunks(AT_ONCE) {
+        if stopped.load(Ordering::SeqCst) {
+            break;
+        }
         match open_one(reach(some, port, GLANCE), keys, host) {
             Ok(shaken) => return Ok(shaken),
             Err(e) if e.to_string() == UNKNOWN => return Err(e),
@@ -66,14 +75,19 @@ fn look_around_until(
 ) -> Result<Shaken> {
     let (tx, rx) = mpsc::channel();
     let (near, keys, host) = (near.to_vec(), keys.clone(), *host);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let heeded = stopped.clone();
     thread::spawn(move || {
-        let _ = tx.send(look_around(&near, port, &keys, &host));
+        let _ = tx.send(look_around(&near, port, &keys, &host, &heeded));
     });
     loop {
         match rx.recv_timeout(HEED) {
             Ok(found) => return found,
             Err(RecvTimeoutError::Timeout) if !gives_up() => {}
-            Err(_) => bail!(tell(UNREACHED)),
+            Err(_) => {
+                stopped.store(true, Ordering::SeqCst);
+                bail!(tell(UNREACHED));
+            }
         }
     }
 }

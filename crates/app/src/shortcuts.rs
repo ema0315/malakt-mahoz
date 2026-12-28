@@ -659,7 +659,12 @@ impl MainView {
         let asked = self.db.update(cx, |db, _| db.store.ask_undo(redo));
         match asked {
             Ok(None) => return false,
-            Ok(Some(ask)) => self.modal = Modal::ConfirmUndo(redo, ask),
+            Ok(Some(ask)) => {
+                if !matches!(self.modal, Modal::ConfirmUndo(..)) {
+                    self.undo_over_artifacts = self.modal == Modal::Artifacts;
+                }
+                self.modal = Modal::ConfirmUndo(redo, ask);
+            }
             Err(error) => {
                 let what = if redo {
                     say!("やり直せませんでした")
@@ -684,7 +689,7 @@ impl MainView {
                 cx.notify();
             }
             _ => {
-                self.modal = Modal::None;
+                self.close_modal(cx);
                 self.undo(redo, cx);
                 cx.notify();
             }
