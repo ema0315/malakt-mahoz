@@ -1761,6 +1761,7 @@ impl MainView {
             return;
         }
         self.forgotten = true;
+        self.faults_open = false;
         self.workspaces = Vec::new();
         self.bots = Vec::new();
         self.tree = Vec::new();

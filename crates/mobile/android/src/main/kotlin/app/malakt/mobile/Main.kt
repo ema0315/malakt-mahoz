@@ -57,7 +57,7 @@ class Main : ComponentActivity() {
         val manager = getSystemService(KeyguardManager::class.java)
         val request = manager.createConfirmDeviceCredentialIntent("Malakt Mahoz", what)
         if (request == null || !manager.isDeviceSecure) {
-            client.fail(tr("端末に画面ロックが設定されていません"))
+            client.fail(tr("端末に画面ロックが設定されていません"), aloud = true)
             return false
         }
         verify.launch(request)

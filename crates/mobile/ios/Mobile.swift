@@ -238,9 +238,9 @@ private let earlierKeys: [String: String] = [
 
     private var unsaid: [String: [String]] = [:]
 
-    func fail(_ text: String) {
+    func fail(_ text: String, aloud: Bool = false) {
         guard !text.isEmpty else { return }
-        layers.say(text)
+        if aloud || !locked { layers.say(text) }
         unsaid[profile, default: []].append(text)
         record()
     }
@@ -610,7 +610,7 @@ private let earlierKeys: [String: String] = [
         verifying = true
         let target = profile
         Task {
-            let passed = await owner { fail($0) }
+            let passed = await owner { fail($0, aloud: true) }
             verifying = false
             if passed && target == profile { verified(enable) }
             greet()
@@ -636,10 +636,11 @@ private let earlierKeys: [String: String] = [
         }
         let closed = locked
         locked = false
-        record()
         asks = false
         opened = true
         layers.unveil()
+        for text in unsaid { layers.say(text) }
+        record()
         awake = true
         resetTimer()
         if closed { open() }

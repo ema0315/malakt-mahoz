@@ -4796,14 +4796,14 @@ impl Window {
                 state.prepaint_range = state.prepaint_range.start.moved(&range, &new_start)
                     ..state.prepaint_range.end.moved(&range, &new_start);
                 let lines = &mut state.layout_kept.line_layouts;
-                *lines = lines.start.moved(
-                    &range.start.line_layout_index,
-                    &new_start.line_layout_index,
-                )
-                    ..lines.end.moved(
-                        &range.start.line_layout_index,
-                        &new_start.line_layout_index,
-                    );
+                let (from, to) = (&range.start.line_layout_index, &new_start.line_layout_index);
+                *lines = if lines.start.within(&range.start.line_layout_index, &range.end.line_layout_index)
+                    && lines.end.within(&range.start.line_layout_index, &range.end.line_layout_index)
+                {
+                    lines.start.moved(from, to)..lines.end.moved(from, to)
+                } else {
+                    Default::default()
+                };
             },
         );
         self.next_frame.hitboxes.extend(

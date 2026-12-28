@@ -260,9 +260,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private val unsaid = mutableMapOf<String, List<String>>()
 
-    fun fail(text: String) {
+    fun fail(text: String, aloud: Boolean = false) {
         if (text.isEmpty()) return
-        layers.say(text)
+        if (aloud || !locked) layers.say(text)
         unsaid[profile] = unsaid[profile].orEmpty() + text
         record()
     }
@@ -642,7 +642,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!ok || request.first != profile) return
         request.second?.let {
             if (!prefs.edit().putBoolean("lock.$profile", it).commit()) {
-                fail(tr("ロックの変更を保存できませんでした"))
+                fail(tr("ロックの変更を保存できませんでした"), aloud = true)
                 return
             }
             lockEnabled = it
@@ -658,6 +658,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         asks = false
         opened = true
         layers.unveil()
+        unsaid.forEach(layers::say)
         record()
         awake = true
         resetTimer()
