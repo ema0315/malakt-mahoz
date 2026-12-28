@@ -47,6 +47,7 @@ pub struct Routine {
     pub branch: String,
     #[serde(default)]
     pub hook: bool,
+    #[serde(default)]
     pub watch: String,
     #[serde(default)]
     pub task: Option<TaskEventKind>,
@@ -795,6 +796,26 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let ws = s.create_workspace(None, "仕事").unwrap();
         (s, ws.id)
+    }
+
+    #[test]
+    fn a_routine_exported_without_triggers_reads_with_none() {
+        let old = serde_json::json!({
+            "id": "q7xk2mvp", "workspace_id": null, "bot_id": "w4n9zt",
+            "name": "k3vn8rtc", "rule": Rule::weekly("2026-03-02"), "enabled": true,
+            "next_at": "2026-03-02", "position": 0, "created_at": 0, "updated_at": 0,
+        });
+        let routine: Routine = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            (
+                routine.repo,
+                routine.branch,
+                routine.hook,
+                routine.watch,
+                routine.task
+            ),
+            (String::new(), String::new(), false, String::new(), None)
+        );
     }
 
     fn weekly_at(from: &str, time: &str) -> Rule {
