@@ -194,7 +194,7 @@ impl Talk {
     fn urge(&mut self, agent: bool) {
         if matches!(
             self.turns.last(),
-            Some(Turn::Assistant { calls, .. }) if calls.is_empty()
+            Some(Turn::Assistant { text, calls, .. }) if calls.is_empty() && text.trim().is_empty()
         ) {
             self.turns.pop();
         }

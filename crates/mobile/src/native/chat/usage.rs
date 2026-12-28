@@ -203,11 +203,17 @@ fn bill(s: &Store, chat: &str, service: &'static str, how: How, gauge: &mut Gaug
             return;
         }
     };
+    let session = (!chat.is_empty()).then(|| meter::recorded_in(s, chat));
+    let priced: Vec<_> = rows
+        .iter()
+        .chain(session.iter().flat_map(|rows| rows.iter().flatten()))
+        .cloned()
+        .collect();
     let file = at.0.with_file_name(gauge::PRICES_FILE);
     let wanted = held(&PRICES)
         .entry(file.clone())
         .or_default()
-        .wants(&rows, how);
+        .wants(&priced, how);
     let read = match how {
         _ if !wanted => None,
         How::Now => gauge::fresh_prices(&file).map(Ok),
@@ -219,11 +225,10 @@ fn bill(s: &Store, chat: &str, service: &'static str, how: How, gauge: &mut Gaug
     if let Some(read) = read {
         prices.took(read);
     }
-    if !chat.is_empty() {
-        match meter::recorded_in(s, chat) {
-            Ok(rows) => gauge.session = Some(prices.session(&rows)),
-            Err(why) => gauge.fault = Some(why),
-        }
+    match session {
+        Some(Ok(rows)) => gauge.session = prices.session(&rows),
+        Some(Err(why)) => gauge.fault = Some(why),
+        None => {}
     }
     match prices.bill(&rows, &gauge::today()) {
         Ok(bill) => gauge.bill = bill,

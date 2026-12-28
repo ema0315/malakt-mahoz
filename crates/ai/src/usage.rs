@@ -373,6 +373,12 @@ pub fn recorded(store: &Store, service: &str) -> Result<Vec<UsageRow>, String> {
         .map_err(|e| say!("API 料金の記録を読めませんでした: {e}", e))
 }
 
+pub fn ever_recorded(store: &Store, service: &str) -> Result<Vec<UsageRow>, String> {
+    store
+        .ai_usage_since(service, "")
+        .map_err(|e| say!("API 料金の記録を読めませんでした: {e}", e))
+}
+
 pub fn recorded_in(store: &Store, chat: &str) -> Result<Vec<UsageRow>, String> {
     store
         .chat_ai_usage(chat)

@@ -43,7 +43,8 @@ fn shortened(kind: Kind, target: &str) -> Option<String> {
         }
         Kind::Fetch => {
             let rest = target.split_once("://").map_or(target, |(_, rest)| rest);
-            rest.split(['/', '?', '#']).next().unwrap_or_default()
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            authority.rsplit('@').next().unwrap_or_default()
         }
         Kind::Search => target,
         Kind::Execute | Kind::Think | Kind::Other => "",
@@ -163,6 +164,13 @@ mod tests {
         );
         assert_eq!(
             label(Kind::Fetch, Some("https://q7xk2mvp.example/h3nd8wzr")),
+            "Web を読み込み中: q7xk2mvp.example"
+        );
+        assert_eq!(
+            label(
+                Kind::Fetch,
+                Some("https://h3nd8wzr:zr4n@8wdc@q7xk2mvp.example/k3?at=a@b")
+            ),
             "Web を読み込み中: q7xk2mvp.example"
         );
         assert_eq!(label(Kind::Execute, Some("zr4n8wdc")), "コマンドを実行中");

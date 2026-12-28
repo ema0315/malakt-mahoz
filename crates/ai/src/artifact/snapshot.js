@@ -3,12 +3,13 @@
   const wants = [];
   const wanted = new Map();
   const cache = new Map();
+  const mark = "malakt-embed-" + Math.random().toString(36).slice(2) + "-";
   const token = (url) => {
     if (!wanted.has(url)) {
       wanted.set(url, wants.length);
       wants.push(url);
     }
-    return "malakt-embed-" + wanted.get(url) + ";";
+    return mark + wanted.get(url) + ";";
   };
   const resolve = (ref, base) => {
     try { return new URL(ref, base); } catch (_) { return null; }
@@ -202,7 +203,7 @@
     return (doc.doctype ? "<!doctype " + doc.doctype.name + ">\n" : "") + root.outerHTML + "\n";
   };
   page(document).then(
-    (html) => { window.__malaktShot = { html, wants }; },
+    (html) => { window.__malaktShot = { html, wants, mark }; },
     (e) => { window.__malaktShot = { error: String((e && e.message) || e) }; }
   );
 })();

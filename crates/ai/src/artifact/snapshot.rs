@@ -29,6 +29,7 @@ pub struct Got {
 pub struct Shot {
     pub html: String,
     pub wants: Vec<String>,
+    pub mark: String,
 }
 
 type Fetch<'a> = dyn FnMut(&Url) -> Result<Got, String> + 'a;
@@ -39,7 +40,7 @@ impl Shot {
         for (at, want) in self.wants.iter().enumerate() {
             let url = Url::parse(want).map_err(|e| unread(want, &e))?;
             let data = embedded(&url, fetch, 0)?;
-            html = html.replace(&format!("malakt-embed-{at};"), &data);
+            html = html.replace(&format!("{}{at};", self.mark), &data);
         }
         Ok(html)
     }
@@ -56,7 +57,8 @@ pub fn shot(answer: Value) -> Option<Result<Shot, String>> {
         .iter()
         .filter_map(|want| want.as_str().map(str::to_owned))
         .collect();
-    Some(Ok(Shot { html, wants }))
+    let mark = answer.get("mark")?.as_str()?.to_owned();
+    Some(Ok(Shot { html, wants, mark }))
 }
 
 pub fn polled(raw: &str) -> Option<Result<Shot, String>> {
@@ -179,8 +181,9 @@ mod tests {
     #[test]
     fn library_styles_go_inside_the_page_with_what_they_point_at() {
         let shot = Shot {
-            html: "<style>@import url(\"malakt-embed-0;\");</style>".into(),
+            html: "<style>@import url(\"malakt-embed-h3-0;\");</style>".into(),
             wants: vec!["https://cdn.jsdelivr.net/q7xk2mvp/a.css".into()],
+            mark: "malakt-embed-h3-".into(),
         };
         let mut read = Vec::new();
         let filled = shot.filled(&mut |url| {
@@ -210,19 +213,20 @@ mod tests {
     #[test]
     fn addresses_outside_the_libraries_stay_as_written() {
         let shot = Shot {
-            html: "<img src=\"malakt-embed-0;\">".into(),
+            html: "<img alt=\"malakt-embed-0;\" src=\"malakt-embed-h3-0;\">".into(),
             wants: vec!["https://q7xk2mvp.example/a.png".into()],
+            mark: "malakt-embed-h3-".into(),
         };
         let filled = shot.filled(&mut |_| Err("q7".into()));
         assert_eq!(
             filled.unwrap(),
-            "<img src=\"https://q7xk2mvp.example/a.png\">"
+            "<img alt=\"malakt-embed-0;\" src=\"https://q7xk2mvp.example/a.png\">"
         );
     }
 
     #[test]
     fn an_answer_is_read_both_plain_and_quoted_by_the_web_view() {
-        let plain = r#"{"html":"q7","wants":[]}"#;
+        let plain = r#"{"html":"q7","wants":[],"mark":"h3"}"#;
         let quoted = serde_json::to_string(plain).unwrap();
         for raw in [plain, quoted.as_str()] {
             assert_eq!(polled(raw).unwrap().unwrap().html, "q7");
@@ -234,10 +238,11 @@ mod tests {
     fn the_page_answers_nothing_until_it_is_read() {
         assert_eq!(shot(Value::Null), None);
         assert_eq!(
-            shot(serde_json::json!({"html": "<p></p>", "wants": []})),
+            shot(serde_json::json!({"html": "<p></p>", "wants": [], "mark": "h3"})),
             Some(Ok(Shot {
                 html: "<p></p>".into(),
-                wants: Vec::new()
+                wants: Vec::new(),
+                mark: "h3".into(),
             }))
         );
         assert_eq!(
