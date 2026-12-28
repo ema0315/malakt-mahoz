@@ -594,26 +594,41 @@ private struct Conversation<Top: View>: View {
         return Halo(color: hue(row.text("color"), C.background).opacity(row.num("alpha")), width: CGFloat(row.num("width")), blur: CGFloat(row.num("blur")))
     }
 
+    @ViewBuilder private var framed: some View {
+        let history = History(m: m, talk: talk, bot: bot)
+        if talk.thread == nil {
+            history.bar(.top) { head }.afloat { foot }
+        } else {
+            VStack(spacing: 0) {
+                head
+                history.clipped()
+                foot
+            }
+        }
+    }
+
+    private var head: some View {
+        VStack(spacing: 0) {
+            top()
+            if !talk.fault.isEmpty { Failed(text: talk.fault) { talk.fault = "" } }
+        }
+        .ink(nil)
+        .environment(\.halo, nil)
+    }
+
+    private var foot: some View {
+        VStack(spacing: 0) {
+            if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
+            if talk.gone { BotGone(m: m, talk: talk) }
+            if m.writes || talk.running { Talkbox(m: m, talk: talk, bot: bot) }
+        }
+    }
+
     var body: some View {
         let _ = look
         let scene = talk.form?.maybe("look")
         let ink = scene?.text("ink") ?? ""
-        History(m: m, talk: talk, bot: bot)
-            .bar(.top) {
-                VStack(spacing: 0) {
-                    top()
-                    if !talk.fault.isEmpty { Failed(text: talk.fault) { talk.fault = "" } }
-                }
-                .ink(nil)
-                .environment(\.halo, nil)
-            }
-            .afloat {
-                VStack(spacing: 0) {
-                    if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
-                    if talk.gone { BotGone(m: m, talk: talk) }
-                    if m.writes || talk.running { Talkbox(m: m, talk: talk, bot: bot) }
-                }
-            }
+        framed
         .ink(ink.isEmpty ? nil : hex(ink))
         .environment(\.halo, halo)
         .environment(\.floor, scene == nil ? 0 : Ground.busy)
