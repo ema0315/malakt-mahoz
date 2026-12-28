@@ -672,13 +672,7 @@ impl Seats {
         if (&now.model, now.effort) == (&choice.model, choice.effort) {
             return Ok(());
         }
-        if self.last.provider == choice.provider {
-            let all = self.every_bot(store)?;
-            if all != self.bots {
-                put(store, BOTS, Some(&text(&all)))?;
-                self.bots = all;
-            }
-        }
+        self.pin_bots_following(store, &choice.provider)?;
         let reopened = Self::load(store).seats;
         if [now.model.as_str(), reopened.model_of(provider)] != [choice.model.as_str(); 2] {
             put(store, &model_key(provider), Some(&choice.model))?;
@@ -686,6 +680,31 @@ impl Seats {
                 .insert(choice.provider.clone(), choice.model.clone());
         }
         self.save_effort(store, provider, &choice.model, choice.effort)?;
+        Ok(())
+    }
+
+    fn pin_bots_following(&mut self, store: &mut Store, service: &str) -> Result<(), String> {
+        if self.last.provider != service {
+            return Ok(());
+        }
+        let all = self.every_bot(store)?;
+        if all != self.bots {
+            put(store, BOTS, Some(&text(&all)))?;
+            self.bots = all;
+        }
+        Ok(())
+    }
+
+    pub fn keep_picked_model(
+        &mut self,
+        store: &mut Store,
+        provider: Provider,
+        model: &str,
+    ) -> Result<(), String> {
+        self.pin_bots_following(store, provider.as_str())?;
+        put(store, &model_key(provider), Some(model))?;
+        self.starts
+            .insert(provider.as_str().to_owned(), model.to_owned());
         Ok(())
     }
 
@@ -1039,6 +1058,23 @@ mod tests {
             seats.save_model(&mut store, service, "m4rt8zkc").unwrap();
             assert_eq!(seats.choice_of(service, None).model, "m4rt8zkc");
         }
+    }
+
+    #[test]
+    fn a_model_picked_beside_the_talk_becomes_the_start_of_its_service() {
+        let mut store = Store::open_in_memory().unwrap();
+        let bot = store.create_ai_bot("q7xk2mvp", "").unwrap().id;
+        let mut seats = reopened(&store);
+        let before = seats.bot(&bot);
+        let service = Provider::parse("acp-codex").unwrap();
+        seats.keep_model(service, "y9fz3wqd");
+        seats
+            .keep_picked_model(&mut store, service, "y9fz3wqd")
+            .unwrap();
+        assert_eq!(seats.choice_of(service, None).model, "y9fz3wqd");
+        let again = reopened(&store);
+        assert_eq!(again.choice_of(service, None).model, "y9fz3wqd");
+        assert_eq!(again.bot(&bot), before);
     }
 
     #[test]
