@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.offset
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 val LocalLeading = compositionLocalOf { 1.618f }
@@ -325,6 +327,8 @@ private fun resting(fill: Fill): Coat {
     return Coat(back, line, faint, back, faint)
 }
 
+private const val TICKED = 1200L
+
 @Composable
 fun Btn(
     label: String = "",
@@ -345,10 +349,19 @@ fun Btn(
     start: Boolean = false,
     wraps: Boolean = false,
     hold: ((Rect) -> Unit)? = null,
+    ticks: Boolean = false,
     run: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
+    var presses by remember { mutableIntStateOf(0) }
+    var ticked by remember { mutableStateOf(false) }
+    LaunchedEffect(presses) {
+        if (ticked) {
+            delay(TICKED)
+            ticked = false
+        }
+    }
     val off = !enabled && !busy
     val coat = if (off) resting(fill) else coat(fill)
     val layers = LocalLayers.current
@@ -362,8 +375,15 @@ fun Btn(
     Box(
         modifier.alpha(if (busy) .8f else 1f)
             .then(if (on) Modifier.semantics { selected = true } else Modifier)
+            .then(if (ticked) Modifier.semantics { stateDescription = tr("完了") } else Modifier)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
-            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }, if (hold == null) "" else tr("メニュー")) { place?.invoke(bounds); run() }
+            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }, if (hold == null) "" else tr("メニュー")) {
+                if (ticks) {
+                    ticked = true
+                    presses++
+                }
+                place?.invoke(bounds); run()
+            }
             .cell(square)
             .then(if (raised && Look.scene.isEmpty()) Modifier.rise(Rise.Low, corner) else Modifier)
             .heightIn(min = high)
@@ -376,7 +396,7 @@ fun Btn(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(rem(size.gap)), verticalAlignment = Alignment.CenterVertically) {
             if (busy) Spinner(grip(rem(size.icon)), color)
-            else if (icon.isNotEmpty()) Icon(icon, size = grip(rem(size.icon)), tint = color)
+            else if (icon.isNotEmpty()) Icon(if (ticked) "check" else icon, size = grip(rem(size.icon)), tint = color)
             if (label.isNotEmpty()) {
                 Txt(label, if (start || more || wraps) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
             }

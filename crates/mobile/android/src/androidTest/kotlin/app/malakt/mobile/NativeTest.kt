@@ -2319,8 +2319,7 @@ open class NativeTest : Screens() {
         openServices()
         type("pick-search", "Gemini")
         tap("service:gemini")
-        await("settings")
-        until { m.fitting == "gemini" && shown("key") }
+        until { m.fitting == "gemini" && shown("dialog-close") && shown("key") }
         assertEquals(kept, Seat(m).served().id to m.talk(bot).seat.served().id)
         capture("service-unset")
         on { layers.clear() }
