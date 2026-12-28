@@ -73,7 +73,7 @@ private func dealt(_ names: [String], among parts: Int) -> [[Int]] {
 @MainActor enum Drawn {
     static var counts: [String: Int] = [:]
     static var calls = 0
-    static var tracing = false
+    nonisolated(unsafe) static var tracing = false
 
     static func count(_ name: String) { counts[name, default: 0] += 1 }
 }
