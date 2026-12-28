@@ -539,7 +539,7 @@ final class FingerTest: XCTestCase {
         row?.press(forDuration: 1.2)
         say("menu after holding \(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menu:'")).allElementsBoundByIndex.map(\.identifier))")
         touch("menu:スレッド")
-        wait("thread") { slidIn(thing("thread-close")) }
+        wait("thread") { thing("thread-close").exists && thing("thread-close").frame.minX < 30 }
         pullRight()
         wait("thread closed by the finger") { !thing("thread-close").exists }
     }

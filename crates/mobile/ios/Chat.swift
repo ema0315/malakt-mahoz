@@ -147,7 +147,6 @@ private struct BotRoom: View {
                     .bar(.top) { SideBar(title: tr("AI の実行履歴")) { talk.page = "" } }
             default:
                 Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { window.listing.toggle() } }
-                    .overlay(Threaded(m: m, window: window, talk: talk, bot: bot))
                     .overlay(Listing(m: m, window: window).padding(.top, ORB + 15).environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
             }
         }
@@ -209,6 +208,17 @@ private struct Listing: View {
     private func close() { window.listing = false }
 }
 
+struct ThreadCover: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+
+    var body: some View {
+        if window.place.kind == "bot", window.task.isEmpty, let bot = m.bot(window.place.id) {
+            Threaded(m: m, window: window, talk: m.talk(bot.selfID, window, chat: window.place.chat), bot: bot)
+        }
+    }
+}
+
 private struct Threaded: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -218,24 +228,26 @@ private struct Threaded: View {
 
     var body: some View {
         let _ = look
-        GeometryReader { room in
-            ZStack(alignment: .topTrailing) {
-                if let of = talk.branch {
-                    C.overlay.allowsHitTesting(false).tap("thread-shade", label: tr("閉じる")) { talk.branch = nil }.ignoresSafeArea().transition(.opacity)
-                    ThreadPanel(m: m, thread: m.thread(talk, of, window), bot: bot) { talk.branch = nil }
-                        .frame(width: room.size.width * 0.86, height: room.size.height - s(4), alignment: .top)
-                        .background(Touch { _ in dismissKeyboard() })
-                        .pane(Round.sheet, thick: .sheet, inset: false)
-                        .clipShape(RoundedRectangle(cornerRadius: Round.sheet, style: .circular))
-                        .padding(s(2))
-                        .modifier(Swept(m: m, window: window, way: .right) { talk.branch = nil })
-                        .transition(Look.still ? .opacity : .move(edge: .trailing))
-                }
+        let open = talk.page.isEmpty ? talk.branch : nil
+        ZStack {
+            if let of = open {
+                ThreadPanel(m: m, thread: m.thread(talk, of, window), bot: bot) { talk.branch = nil }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(Touch { _ in dismissKeyboard() })
+                    .background {
+                        ZStack {
+                            C.background
+                            Backdrop()
+                        }
+                        .ignoresSafeArea()
+                    }
+                    .modifier(Swept(m: m, window: window, way: .right) { talk.branch = nil })
+                    .transition(Look.still ? .opacity : .move(edge: .trailing))
             }
-            .frame(width: room.size.width, height: room.size.height, alignment: .topTrailing)
-            .animation(quint(0.2), value: talk.branch)
         }
-        .allowsHitTesting(talk.branch != nil)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(quint(0.2), value: open)
+        .allowsHitTesting(open != nil)
     }
 }
 
@@ -246,32 +258,23 @@ private struct ThreadPanel: View {
     let close: () -> Void
     @Environment(\.look) private var look
 
-    private var root: String {
-        let root = thread.form?.text("root") ?? ""
-        return thread.history.first { $0.text("kind") == "me" }?.text("text") == root ? "" : root
-    }
-
     var body: some View {
         let _ = look
         Conversation(m: m, talk: thread, bot: bot) {
-            VStack(spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                Orb("arrow-left", tr("チャットに戻る"), tag: "thread-close", run: close)
                 HStack(spacing: s(2)) {
                     Icon("messages-square", size: rem(1))
-                    Txt(tr("スレッド"), lines: 1).wide()
-                    Orb("x", tr("閉じる"), tag: "thread-close", run: close)
+                    Txt(tr("スレッド"), lines: 1)
                 }
-                .frame(height: ORB + 15)
-                .snug()
-                if !root.isEmpty {
-                    Txt(root, lines: 4)
-                        .wide()
-                        .padding(.horizontal, s(3)).padding(.vertical, s(2))
-                        .pane(Round.lg, line: C.border, inset: false)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("thread-root")
-                }
+                .padding(.horizontal, s(4))
+                .frame(height: ORB)
+                .pane(ORB / 2, thick: .menu, inset: false)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, s(3)).padding(.bottom, s(2))
+            .padding(.horizontal, 10)
+            .frame(height: ORB + 15)
+            .snug()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("thread")
@@ -856,12 +859,36 @@ private struct History: View {
     private var answered: Bool { talk.working && (talk.sent.isEmpty || !talk.writing.isEmpty) }
     private var fits: Bool { spot.unmoved && spot.within(answered ? s(16) : s(6)) && (answered ? edge.status : edge.tail) <= edge.floor + s(2) }
 
+    private var root: String {
+        guard talk.thread != nil else { return "" }
+        let root = talk.form?.text("root") ?? ""
+        return talk.history.first { $0.text("kind") == "me" }?.text("text") == root ? "" : root
+    }
+
+    @ViewBuilder private var opening: some View {
+        if !root.isEmpty {
+            Txt(root)
+                .wide()
+                .padding(.horizontal, s(3)).padding(.vertical, s(2))
+                .pane(Round.lg, line: C.border, long: true, inset: false)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("thread-root")
+        }
+    }
+
     var body: some View {
         let _ = look
         let rows = talk.history
         ZStack(alignment: .top) {
             Color.clear.allowsHitTesting(false)
-            if talk.form != nil && rows.isEmpty && extra == 0 { Scroll(fill: true, free: true) { Blank(m: m, plan: m.plan, talk: talk, bot: bot) } } else { list(rows) }
+            if talk.form != nil && rows.isEmpty && extra == 0 {
+                Scroll(fill: true, free: true) {
+                    VStack(spacing: 0) {
+                        opening.padding([.horizontal, .top], s(3))
+                        Blank(m: m, plan: m.plan, talk: talk, bot: bot)
+                    }
+                }
+            } else { list(rows) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
@@ -888,6 +915,7 @@ private struct History: View {
         return ScrollViewReader { reader in
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
+                    opening
                     ForEach(Placed.all(rows + talk.unsaved(bot))) { one in row(one.row, one.at, mine, theirs).background(PerchRow(spot: spot, at: one.at)) }
                     if now.isEmpty {
                         if !talk.steps.isEmpty { Steps(steps: talk.steps) }

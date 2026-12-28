@@ -1,7 +1,7 @@
 use super::{Result, Values};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::{self, Effort, Endpoint, Provider, Wire};
-use malakt_ai::{local, reach, reply};
+use malakt_ai::{local, reach, reply, speed};
 use malakt_screens::native::{
     pcs::{self, Pc},
     services::{endpoint, options, CLAUDE, PC},
@@ -290,6 +290,12 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
             }
         }
     }
+    if p == Some(Provider::ChatGpt) {
+        for choice in &mut choices {
+            let knobs = choice["id"].as_str().map(speed::knobs);
+            choice["controls"] = json!(knobs.unwrap_or_default());
+        }
+    }
     ensure!(
         choices.iter().any(|v| v["listed"] == true),
         say!("接続先に表示できるモデルがありません")
@@ -319,6 +325,7 @@ pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<End
             fallbacks: false,
             prefix_ttl: None,
             plan: false,
+            speed: Default::default(),
         });
     }
     let p = Provider::parse(id);
@@ -391,6 +398,7 @@ pub(super) fn destination(v: &Values, model: &str, effort: Effort) -> Result<End
         fallbacks: false,
         prefix_ttl: None,
         plan: false,
+        speed: Default::default(),
     })
 }
 
@@ -420,6 +428,7 @@ fn given(url: &str, key: &str) -> Result<Endpoint> {
         fallbacks: false,
         prefix_ttl: None,
         plan,
+        speed: Default::default(),
     })
 }
 

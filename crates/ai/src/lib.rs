@@ -71,6 +71,7 @@ pub mod shell;
 pub mod side;
 #[cfg(feature = "desktop")]
 pub mod slack;
+pub mod speed;
 #[cfg(feature = "desktop")]
 pub mod stage;
 #[cfg(feature = "files")]

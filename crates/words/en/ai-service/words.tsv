@@ -342,3 +342,4 @@ bot が返事を書かずに終わりました。続きを頼んでも返事が�
 再試行中: モデルのサーバーのエラー	Retrying: model server error
 再試行中: 接続の失敗	Retrying: connection failed
 再試行中	Retrying
+ChatGPT が {name} を受け付けなかったので、指定を外して送りました。	ChatGPT did not accept {name}, so the message was sent without it.

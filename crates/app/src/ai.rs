@@ -20,6 +20,7 @@ use malakt_ai::shelf::{self, Needs, Signs};
 use malakt_ai::shell::{self, Follow as _, Shell, Spec};
 use malakt_ai::side;
 use malakt_ai::slack;
+use malakt_ai::speed::{self, Speed};
 use malakt_ai::talk::WaitingAct;
 use malakt_ai::upkeep::{self, find_links, links_of, Linked};
 use malakt_ai::watch;
@@ -8562,6 +8563,9 @@ impl Session {
     }
 
     pub fn usual_values(&self) -> Option<Vec<malakt_ai::cursor::Param>> {
+        if self.provider == Provider::ChatGpt {
+            return Some(speed::values(&Default::default(), self.model()));
+        }
         let usual = || agents::values(self.agent_models(), self.model(), &Default::default());
         self.provider.is_agent().then(usual)
     }
@@ -8702,6 +8706,9 @@ impl Session {
         if self.provider.is_agent() {
             return agents::controls(self.agent_models(), self.model());
         }
+        if self.provider == Provider::ChatGpt {
+            return speed::controls(self.model());
+        }
         if self.provider != Provider::Cursor {
             return Vec::new();
         }
@@ -8713,6 +8720,9 @@ impl Session {
     pub fn model_values(&self, model: &str) -> Vec<malakt_ai::cursor::Param> {
         if self.provider.is_agent() {
             return agents::values(self.agent_models(), model, &self.agent_chosen(model));
+        }
+        if self.provider == Provider::ChatGpt {
+            return speed::values(&self.seats.params, model);
         }
         let stored = self.seats.params.get(model).map(String::as_str);
         match self.cursor_entry(model) {
@@ -8743,7 +8753,8 @@ impl Session {
             return;
         }
         let model = self.model().to_owned();
-        let (at, chosen) = if self.provider.is_agent() {
+        let kept_by_service = self.provider.is_agent() || self.provider == Provider::ChatGpt;
+        let (at, chosen) = if kept_by_service {
             let mut chosen = self.agent_chosen(&model);
             chosen.insert(id, value);
             let chosen = serde_json::to_string(&chosen);
@@ -11841,6 +11852,7 @@ impl Session {
         let wire = endpoint.wire;
         let body_of = |request: &wire::Request<'_>| {
             let mut body = wire::body(wire, request);
+            endpoint.speed.put(&mut body);
             if wire == Wire::Chat {
                 body["stream"] = true.into();
                 if crate::usage::asks_usage(provider) {
@@ -11849,8 +11861,8 @@ impl Session {
             }
             body
         };
-        let body = body_of(&request);
-        let sent = Self::post(
+        let mut body = body_of(&request);
+        let mut sent = Self::post(
             config,
             endpoint.url.clone(),
             endpoint.headers.clone(),
@@ -11858,6 +11870,20 @@ impl Session {
             cx,
         )
         .await;
+        if let Err(error) = &sent {
+            if let Some((speed, _)) = endpoint.speed.without_refused(error) {
+                body = wire::body(wire, &request);
+                speed.put(&mut body);
+                sent = Self::post(
+                    config,
+                    endpoint.url.clone(),
+                    endpoint.headers.clone(),
+                    body,
+                    cx,
+                )
+                .await;
+            }
+        }
         let response = match sent {
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
                 let body = wire::body(wire, &request);
@@ -12393,7 +12419,13 @@ impl Session {
                     .background_executor()
                     .spawn(async move { chatgpt::access_token(&*config.keys, &*config.form) })
                     .await?;
-                chatgpt::endpoint(&token)
+                let speed = this
+                    .read_with(cx, |s, _| Speed::of(&s.seats.params, model))
+                    .map_err(gone)?;
+                Endpoint {
+                    speed,
+                    ..chatgpt::endpoint(&token)
+                }
             }
             None => provider::endpoint(provider, model, key)?,
         })

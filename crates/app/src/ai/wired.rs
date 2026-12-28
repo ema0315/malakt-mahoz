@@ -679,6 +679,7 @@ impl Line for Wired {
                 fallbacks: false,
                 prefix_ttl: None,
                 plan: false,
+                speed: Default::default(),
             });
         }
         let model = self.model.clone();

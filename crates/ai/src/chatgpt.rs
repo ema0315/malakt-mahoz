@@ -36,6 +36,7 @@ pub fn endpoint(access_token: &str) -> Endpoint {
         fallbacks: false,
         prefix_ttl: None,
         plan: true,
+        speed: Default::default(),
     }
 }
 

@@ -2965,6 +2965,7 @@ private let turnLimit = 120
         await capture("thread-new")
         thread.send(second)
         await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
+        check(!shows("chat-menu"), "thread over the whole chat")
         await capture("thread")
         await tap("thread-close")
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
