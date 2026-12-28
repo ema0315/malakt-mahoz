@@ -732,7 +732,9 @@ impl PomodoroView {
                         |this, _, _, cx| this.pomodoro.update(cx, |p, cx| p.act(Op::Skip, cx)),
                     )),
                 ));
-        let media = malakt_media::supported().then(|| self.render_music(cx));
+        let media = malakt_media::supported()
+            .then(|| self.render_music(cx))
+            .flatten();
         col()
             .key_context("PomodoroTimer")
             .track_focus(&self.focus)
@@ -751,13 +753,17 @@ impl PomodoroView {
             .into_any_element()
     }
 
-    fn render_music(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_music(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let music = crate::now_playing::shared(cx);
         let (track, error) = {
             let m = music.read(cx);
             (m.track.clone(), m.error.clone())
         };
+        let reads_tracks = cx.global::<crate::now_playing::TrackReading>().0;
+        if track.is_none() && error.is_none() && reads_tracks {
+            return None;
+        }
         let send = |command: Command| {
             cx.listener(move |this: &mut Self, _, _, cx| {
                 this.pomodoro.update(cx, |p, cx| p.send_media(command, cx))
@@ -792,7 +798,7 @@ impl PomodoroView {
                 tool("media-next", "skip-forward", say!("次の曲")).on_click(send(Command::Next)),
             );
         let Some(track) = track else {
-            return col()
+            let column = col()
                 .items_center()
                 .gap_1()
                 .child(buttons)
@@ -805,8 +811,8 @@ impl PomodoroView {
                         .text_xs()
                         .text_color(theme.danger)
                         .child(text)
-                }))
-                .into_any_element();
+                }));
+            return Some(column.into_any_element());
         };
         let art = px(40.);
         let artwork = match track.artwork.clone() {
@@ -832,7 +838,7 @@ impl PomodoroView {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("　");
-        row()
+        let song = row()
             .id("now-playing")
             .test_support()
             .w_full()
@@ -865,8 +871,8 @@ impl PomodoroView {
                         )
                     }),
             )
-            .child(buttons)
-            .into_any_element()
+            .child(buttons);
+        Some(song.into_any_element())
     }
 
     fn render_tasks(&self, cx: &mut Context<Self>) -> AnyElement {

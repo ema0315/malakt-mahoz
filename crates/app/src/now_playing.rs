@@ -14,6 +14,11 @@ pub struct NowPlayingReader(pub Arc<dyn Fn() -> Result<Option<NowPlaying>, Failu
 
 impl Global for NowPlayingReader {}
 
+#[derive(Clone, Copy)]
+pub struct TrackReading(pub bool);
+
+impl Global for TrackReading {}
+
 #[derive(Clone, PartialEq)]
 pub struct Track {
     pub title: SharedString,
@@ -41,6 +46,9 @@ pub fn init(cx: &mut App) {
     cx.set_global(Shared(entity));
     if !cx.has_global::<NowPlayingReader>() {
         cx.set_global(NowPlayingReader(Arc::new(malakt_media::now_playing)));
+    }
+    if !cx.has_global::<TrackReading>() {
+        cx.set_global(TrackReading(!cfg!(target_os = "macos")));
     }
 }
 
