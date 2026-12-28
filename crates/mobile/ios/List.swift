@@ -399,7 +399,7 @@ struct Select: View {
             HStack(spacing: s(2)) {
                 if let dot { Circle().fill(dot).frame(width: s(2.5), height: s(2.5)) }
                 if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText) }
-                Txt(value, lines: 1, leading: 1.25)
+                Txt(value, lines: 1, leading: 1.25).layoutPriority(1)
                 if !note.isEmpty { Quiet(note, lines: 1) }
             }
             if wide { Spacer(minLength: 0) }

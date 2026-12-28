@@ -345,6 +345,7 @@ struct CalendarSetting: View {
                     dot: place.map { Color(cgColor: $0.cgColor) }, note: place?.source.title ?? "",
                     open: { _ in pick(.calendar, pair.calendar) }
                 )
+                .layoutPriority(1)
                 Spacer(minLength: 0)
                 Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("連携を外す"), tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, shown) }
             }
@@ -356,10 +357,18 @@ struct CalendarSetting: View {
     }
 
     private func line(_ label: String, _ value: String, _ icon: String, _ tag: String, open: @escaping () -> Void) -> some View {
-        HStack(spacing: s(2)) {
-            Quiet(label, size: Size.SM)
-            Spacer(minLength: 0)
-            Select(value, tag: tag, tip: label, icon: icon, small: true, enabled: !plan.busy, open: { _ in open() })
+        let name = Quiet(label, size: Size.SM)
+        let select = Select(value, tag: tag, tip: label, icon: icon, small: true, enabled: !plan.busy, open: { _ in open() })
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: s(2)) {
+                name
+                Spacer(minLength: 0)
+                select
+            }
+            VStack(alignment: .leading, spacing: s(1)) {
+                name
+                select.frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
     }
 
