@@ -1320,6 +1320,7 @@ pub struct Session {
     github_known: u64,
     pub listed: Vec<SharedString>,
     pub listed_fresh: bool,
+    models_wanted: bool,
     catalog_fresh: bool,
     models_fetching: Option<Provider>,
     pub agents_news: agents::News,
@@ -2276,6 +2277,7 @@ impl Session {
             github_known: 0,
             listed: Vec::new(),
             listed_fresh: false,
+            models_wanted: false,
             catalog_fresh: false,
             models_fetching: None,
             agents_news: agents::News::default(),
@@ -8957,6 +8959,9 @@ impl Session {
                     this.read_github(cx);
                 }
                 this.load_catalog(cx);
+                if this.models_wanted {
+                    this.want_models(cx);
+                }
                 cx.notify();
             });
         })
@@ -9149,6 +9154,7 @@ impl Session {
         if self.provider.is_agent() {
             return self.look_up_agent(false, cx);
         }
+        self.models_wanted = matches!(self.key, KeyState::Unknown);
         if !self.listed_fresh && matches!(self.key, KeyState::Present { .. }) {
             self.fetch_models(cx);
         }

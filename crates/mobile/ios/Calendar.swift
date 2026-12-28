@@ -44,9 +44,36 @@ private extension EKCalendarItem {
     }
 }
 
+private let everywhere = "all"
+private let unfiled = "unfiled"
+
 struct CalendarPair: Codable, Equatable {
     var calendar: String
-    var space: String
+    var spaces: [String]
+    var into: String
+
+    private enum Field: String, CodingKey { case calendar, spaces, into, space }
+
+    init(calendar: String, spaces: [String], into: String) {
+        self.calendar = calendar
+        self.spaces = spaces
+        self.into = into
+    }
+
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: Field.self)
+        let one = try saved.decodeIfPresent(String.self, forKey: .space) ?? ""
+        calendar = try saved.decode(String.self, forKey: .calendar)
+        spaces = try saved.decodeIfPresent([String].self, forKey: .spaces) ?? (one.isEmpty ? [] : [one])
+        into = try saved.decodeIfPresent(String.self, forKey: .into) ?? (one.isEmpty ? unfiled : one)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var saved = encoder.container(keyedBy: Field.self)
+        try saved.encode(calendar, forKey: .calendar)
+        try saved.encode(spaces, forKey: .spaces)
+        try saved.encode(into, forKey: .into)
+    }
 }
 
 @MainActor private final class CalendarPlan: ObservableObject {
@@ -69,10 +96,19 @@ struct CalendarPair: Codable, Equatable {
 
     private var reminders: Bool { kind == .reminder }
     var free: [EKCalendar] { calendars.filter { place in !pairs.contains { $0.calendar == place.calendarIdentifier } } }
-    var ready: Bool { pairs.contains { calendar($0) != nil && !space($0).isEmpty } }
+    var ready: Bool { pairs.contains { calendar($0) != nil && !$0.spaces.isEmpty } }
 
     func calendar(_ pair: CalendarPair) -> EKCalendar? { calendars.first { $0.calendarIdentifier == pair.calendar } }
-    func space(_ pair: CalendarPair) -> String { places.first { $0.selfID == pair.space }?.text("name") ?? "" }
+    func checked(_ pair: CalendarPair, _ place: Record) -> Bool {
+        pair.spaces.contains { $0 == everywhere || $0 == place.selfID || (place["within"] as? [String] ?? []).contains($0) }
+    }
+    func spaces(_ pair: CalendarPair) -> String {
+        if pair.spaces.contains(everywhere) { return tr("すべて") }
+        let chosen = places.filter { checked(pair, $0) }
+        if chosen.count > 1 { return tr("{n} 件", ["n": chosen.count]) }
+        return chosen.first?.text("name") ?? tr("ワークスペース")
+    }
+    func into(_ pair: CalendarPair) -> String { (places.first { $0.selfID == pair.into } ?? places.first { $0.selfID == unfiled })?.text("name") ?? "" }
 
     private func shelf(_ kind: EKEntityType) -> String { "agenda.\(profile).\(kind == .reminder ? "reminders" : "calendar")" }
     private func kept(_ kind: EKEntityType) -> [CalendarPair] {
@@ -113,15 +149,24 @@ struct CalendarPair: Codable, Equatable {
             try await look()
             if calendars.isEmpty { throw Failure(reminders ? tr("リマインダーのリストがありません") : tr("カレンダーがありません")) }
             guard let next = free.first(where: \.allowsContentModifications) ?? free.first else { return }
-            keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, space: "")])
+            keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, spaces: [everywhere], into: unfiled)])
         }
     }
 
-    func put(_ pair: CalendarPair, calendar: String? = nil, space: String? = nil) {
-        guard !busy, let at = pairs.firstIndex(of: pair) else { return }
+    func put(_ pair: CalendarPair, calendar: String? = nil, spaces: [String]? = nil, into: String? = nil) {
+        guard let at = pairs.firstIndex(of: pair) else { return }
         var next = pairs
-        next[at] = CalendarPair(calendar: calendar ?? pair.calendar, space: space ?? pair.space)
+        next[at] = CalendarPair(calendar: calendar ?? pair.calendar, spaces: spaces ?? pair.spaces, into: into ?? pair.into)
         keep(next)
+    }
+
+    func toggle(_ pair: CalendarPair, _ place: String) {
+        run { [self] in
+            let asked = profile
+            let made = try await m.send(native("agenda_toggle", ["chosen": pair.spaces, "place": place]), asked)
+            guard asked == profile else { return }
+            put(pair, spaces: made["chosen"] as? [String] ?? [])
+        }
     }
 
     func remove(_ pair: CalendarPair) {
@@ -182,7 +227,7 @@ struct CalendarPair: Codable, Equatable {
             store.refreshSourcesIfNecessary()
             defer { m.run { try await self.m.load() } }
             for pair in pairs {
-                guard let calendar = calendar(pair), !space(pair).isEmpty else { continue }
+                guard let calendar = calendar(pair), !pair.spaces.isEmpty else { continue }
                 guard profile == m.profile, !m.locked else { return }
                 _ = try await sync(pair, calendar)
             }
@@ -192,12 +237,13 @@ struct CalendarPair: Codable, Equatable {
     private func sync(_ pair: CalendarPair, _ calendar: EKCalendar) async throws -> (added: Int, updated: Int) {
         let asked = profile
         var links = links(pair.calendar)
+        let claims = pairs.filter { $0.calendar != pair.calendar && self.calendar($0)?.allowsContentModifications == true }.map(\.spaces)
         let others = (kept(.event) + kept(.reminder)).map(\.calendar).filter { $0 != pair.calendar }
         let elsewhere = others.flatMap { self.links($0).filter { alive($0.key) }.map(\.value) }
         let found = await items(calendar, links)
         guard asked == m.profile, !m.locked else { throw CancellationError() }
         let made = try await m.send(native("agenda", [
-            "kind": reminders ? "reminder" : "event", "workspace": pair.space, "writable": calendar.allowsContentModifications,
+            "kind": reminders ? "reminder" : "event", "workspaces": pair.spaces, "into": pair.into, "others": claims, "writable": calendar.allowsContentModifications,
             "items": found.values.map(\.entry).sorted { $0.text("start") < $1.text("start") }, "links": links, "elsewhere": elsewhere,
         ]), asked)
         links.merge(made.obj("links").compactMapValues { $0 as? String }) { _, new in new }
@@ -274,7 +320,7 @@ struct CalendarSetting: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
-            ForEach(plan.pairs, id: \.calendar) { pair in row(pair) }
+            ForEach(plan.pairs, id: \.calendar) { pair in card(pair) }
             Wrap {
                 if !plan.pairs.isEmpty {
                     Btn(tr("同期する"), "refresh-cw", size: .s, tag: "\(tag)-sync", enabled: plan.ready, busy: plan.busy) { plan.sync() }
@@ -289,26 +335,43 @@ struct CalendarSetting: View {
         .accessibilityIdentifier(tag)
     }
 
-    private func row(_ pair: CalendarPair) -> some View {
-        let shown = plan.calendar(pair)?.title ?? tr("未選択")
-        let space = plan.space(pair)
-        return VStack(alignment: .leading, spacing: s(1.5)) {
+    private func card(_ pair: CalendarPair) -> some View {
+        let place = plan.calendar(pair)
+        let shown = place?.title ?? tr("未選択")
+        return VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Select(shown, tag: "\(tag)-list:\(pair.calendar)", tip: name, icon: icon, small: true, enabled: !plan.busy, open: { rect in
-                    m.layers.menu(rect, plan.calendars.map { one in
-                        let mine = one.calendarIdentifier == pair.calendar
-                        return Choice(one.title, "", mine, off: !mine && !plan.free.contains(one)) { plan.put(pair, calendar: one.calendarIdentifier) }
-                    })
-                })
+                Select(
+                    shown, tag: "\(tag)-list:\(pair.calendar)", tip: name, small: true, enabled: !plan.busy,
+                    dot: place.map { Color(cgColor: $0.cgColor) }, note: place?.source.title ?? "",
+                    open: { _ in pick(.calendar, pair.calendar) }
+                )
                 Spacer(minLength: 0)
                 Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("連携を外す"), tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, shown) }
             }
-            HStack(spacing: s(2)) {
-                Icon("arrow-up-down", size: rem(0.875), tint: C.mutedText)
-                Select(space.isEmpty ? tr("ワークスペース") : space, tag: "\(tag)-space:\(pair.calendar)", tip: tr("ワークスペース"), icon: "folder", small: true, enabled: !plan.busy, open: { rect in
-                    m.layers.menu(rect, plan.places.map { one in Choice(one.text("name"), "", one.selfID == pair.space) { plan.put(pair, space: one.selfID) } })
-                })
-            }
+            line(tr("ワークスペース"), plan.spaces(pair), "layers", "\(tag)-space:\(pair.calendar)") { pick(.spaces, pair.calendar) }
+            line(tr("追加先"), plan.into(pair), "inbox", "\(tag)-into:\(pair.calendar)") { pick(.into, pair.calendar) }
+        }
+        .padding(s(3))
+        .pane(Round.lg)
+    }
+
+    private func line(_ label: String, _ value: String, _ icon: String, _ tag: String, open: @escaping () -> Void) -> some View {
+        HStack(spacing: s(2)) {
+            Quiet(label, size: Size.SM)
+            Spacer(minLength: 0)
+            Select(value, tag: tag, tip: label, icon: icon, small: true, enabled: !plan.busy, open: { _ in open() })
+        }
+    }
+
+    private func pick(_ what: CalendarPick.What, _ calendar: String) {
+        let title = switch what {
+        case .calendar: name
+        case .spaces: tr("ワークスペース")
+        case .into: tr("追加先")
+        }
+        guard let at = plan.pairs.firstIndex(where: { $0.calendar == calendar }) else { return }
+        m.layers.sheet(fit: true) { layer in
+            CalendarPick(plan: plan, what: what, title: title, at: at, close: { m.layers.close(layer) })
         }
     }
 
@@ -328,5 +391,116 @@ struct CalendarSetting: View {
                 }
             }
         }
+    }
+}
+
+private struct CalendarPick: View {
+    enum What { case calendar, spaces, into }
+
+    @ObservedObject var plan: CalendarPlan
+    let what: What
+    let title: String
+    let at: Int
+    let close: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                Txt(title, size: Size.LG, lines: 1).wide().accessibilityAddTraits(.isHeader)
+                Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "dialog-close") { close() }
+            }
+            .padding(.horizontal, s(4))
+            Scroll {
+                VStack(alignment: .leading, spacing: s(2)) {
+                    if plan.pairs.indices.contains(at) { rows(plan.pairs[at]) }
+                }
+                .padding(.horizontal, s(4))
+                .padding(.bottom, s(6))
+            }
+        }
+    }
+
+    private var sources: [EKSource] {
+        var seen = Set<String>()
+        return plan.calendars.compactMap(\.source).filter { seen.insert($0.sourceIdentifier).inserted }
+    }
+
+    @ViewBuilder private func rows(_ pair: CalendarPair) -> some View {
+        switch what {
+        case .calendar:
+            ForEach(sources, id: \.sourceIdentifier) { source in
+                Quiet(source.title).padding(.horizontal, s(3))
+                block {
+                    ForEach(plan.calendars.filter { $0.source?.sourceIdentifier == source.sourceIdentifier }, id: \.calendarIdentifier) { one in
+                        let id = one.calendarIdentifier
+                        let mine = id == pair.calendar
+                        let free = mine || plan.free.contains(one)
+                        row("pick:\(id)", one.title, mine, enabled: free) {
+                            Circle().fill(Color(cgColor: one.cgColor)).frame(width: s(2.5), height: s(2.5))
+                        } tail: {
+                            if mine { Icon("check", size: rem(1), tint: C.primary) }
+                            else if !one.allowsContentModifications { Icon("lock", size: rem(0.875), tint: C.mutedText) }
+                        } run: {
+                            plan.put(pair, calendar: id)
+                            close()
+                        }
+                    }
+                }
+            }
+        case .spaces:
+            let every = pair.spaces.contains(everywhere)
+            block { check("pick:\(everywhere)", tr("すべて"), "layers", every) { plan.toggle(pair, everywhere) } }
+            block {
+                ForEach(plan.places, id: \.selfID) { place in
+                    check("pick:\(place.selfID)", place.text("name"), mark(place), plan.checked(pair, place)) { plan.toggle(pair, place.selfID) }
+                }
+            }
+        case .into:
+            block {
+                ForEach(plan.places, id: \.selfID) { place in
+                    let on = place.selfID == pair.into
+                    row("pick:\(place.selfID)", place.text("name"), on, enabled: true) {
+                        Icon(mark(place), size: rem(1), tint: C.mutedText)
+                    } tail: {
+                        if on { Icon("check", size: rem(1), tint: C.primary) }
+                    } run: {
+                        plan.put(pair, into: place.selfID)
+                        close()
+                    }
+                }
+            }
+        }
+    }
+
+    private func mark(_ place: Record) -> String { place.selfID == unfiled ? "inbox" : "folder" }
+
+    private func block<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        VStack(spacing: 0) { content() }.wide().padding(.vertical, s(1)).pane(Round.lg)
+    }
+
+    private func check(_ tag: String, _ label: String, _ icon: String, _ on: Bool, run: @escaping () -> Void) -> some View {
+        row(tag, label, on, enabled: !plan.busy) {
+            Icon(icon, size: rem(1), tint: C.mutedText)
+        } tail: {
+            Icon(on ? "square-check" : "square", size: rem(1.25), tint: on ? C.primary : C.mutedText)
+        } run: {
+            run()
+        }
+    }
+
+    private func row<Lead: View, Tail: View>(
+        _ tag: String, _ label: String, _ on: Bool, enabled: Bool,
+        @ViewBuilder lead: () -> Lead, @ViewBuilder tail: () -> Tail, run: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: s(2.5)) {
+            lead()
+            Txt(label, color: enabled ? nil : C.mutedText, lines: 1).wide()
+            tail()
+        }
+        .padding(.horizontal, s(3))
+        .frame(minHeight: TOUCH)
+        .press(tag, label: label, enabled: enabled, active: C.pressed, on: on, run: run)
     }
 }

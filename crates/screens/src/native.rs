@@ -90,6 +90,10 @@ pub enum Action {
         outside: malakt_core::agenda::Outside,
     },
     AgendaPlaces,
+    AgendaToggle {
+        chosen: Vec<String>,
+        place: String,
+    },
     Earlier {
         drafts: Vec<earlier::Draft>,
     },
@@ -415,9 +419,10 @@ impl Action {
                 serde_json::to_value(made)?
             }
             Self::AgendaPlaces => {
-                let places = s.agenda_places()?;
-                let shown: Vec<_> = places.iter().map(|(id, name)| option(id, name)).collect();
-                json!({ "places": shown })
+                json!({ "places": s.agenda_places()? })
+            }
+            Self::AgendaToggle { chosen, place } => {
+                json!({ "chosen": s.agenda_toggle(&chosen, &place)? })
             }
             Self::Earlier { drafts } => {
                 let shown: Vec<Value> = drafts.iter().map(earlier::Draft::shown).collect();
