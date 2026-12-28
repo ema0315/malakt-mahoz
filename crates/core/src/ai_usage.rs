@@ -1,4 +1,5 @@
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
 use crate::Result;
@@ -12,7 +13,7 @@ pub struct Spent {
     pub reported: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct UsageRow {
     pub day: String,
     pub service: String,
@@ -29,15 +30,25 @@ fn signed(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
+fn paid_key(chat: &str) -> String {
+    format!("ai.paid.{chat}")
+}
+
 impl Store {
     pub fn add_ai_usage(&self, day: &str, service: &str, model: &str, spent: &Spent) -> Result<()> {
-        let unpriced = |n: u64| {
-            if spent.reported.is_some() {
-                0
-            } else {
-                signed(n)
-            }
-        };
+        self.add_ai_usage_in(None, day, service, model, spent)
+    }
+
+    pub fn add_ai_usage_in(
+        &self,
+        chat: Option<&str>,
+        day: &str,
+        service: &str,
+        model: &str,
+        spent: &Spent,
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let unpriced = |n: u64| if spent.reported.is_some() { 0 } else { n };
         self.conn
             .prepare_cached(
                 "INSERT INTO ai_usage(day, service, model, requests, input, output, cache_read, cache_write, reported) \
@@ -50,13 +61,48 @@ impl Store {
                 day,
                 service,
                 model,
-                unpriced(spent.input),
-                unpriced(spent.output),
-                unpriced(spent.cache_read),
-                unpriced(spent.cache_write),
+                signed(unpriced(spent.input)),
+                signed(unpriced(spent.output)),
+                signed(unpriced(spent.cache_read)),
+                signed(unpriced(spent.cache_write)),
                 spent.reported.unwrap_or(0.),
             ])?;
+        if let Some(chat) = chat {
+            let mut rows = self.chat_ai_usage(chat)?;
+            let found = rows
+                .iter()
+                .position(|row| row.service == service && row.model == model);
+            let ix = found.unwrap_or_else(|| {
+                rows.push(UsageRow {
+                    service: service.to_owned(),
+                    model: model.to_owned(),
+                    ..UsageRow::default()
+                });
+                rows.len() - 1
+            });
+            let row = &mut rows[ix];
+            row.requests += 1;
+            row.input += unpriced(spent.input);
+            row.output += unpriced(spent.output);
+            row.cache_read += unpriced(spent.cache_read);
+            row.cache_write += unpriced(spent.cache_write);
+            row.reported += spent.reported.unwrap_or(0.);
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO settings(key, value) VALUES (?1, ?2) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                )?
+                .execute(params![paid_key(chat), serde_json::to_string(&rows)?])?;
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    pub fn chat_ai_usage(&self, chat: &str) -> Result<Vec<UsageRow>> {
+        match self.setting(&paid_key(chat))? {
+            Some(saved) => Ok(serde_json::from_str(&saved)?),
+            None => Ok(Vec::new()),
+        }
     }
 
     pub fn ai_usage_since(&self, service: &str, day: &str) -> Result<Vec<UsageRow>> {
@@ -160,5 +206,23 @@ mod tests {
             .ai_usage_since("groq", "2026-12-01")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn usage_of_a_chat_adds_up_apart_from_the_other_chats() {
+        let store = Store::open_in_memory().unwrap();
+        let used = Spent {
+            input: 7,
+            ..Spent::default()
+        };
+        for chat in [Some("q7xk2mvp"), Some("q7xk2mvp"), Some("r4tn"), None] {
+            store
+                .add_ai_usage_in(chat, "2026-12-09", "anthropic", "h3nd", &used)
+                .unwrap();
+        }
+        let kept = store.chat_ai_usage("q7xk2mvp").unwrap();
+        assert_eq!((kept.len(), kept[0].requests, kept[0].input), (1, 2, 14));
+        let all = store.ai_usage_since("anthropic", "2026-12-09").unwrap();
+        assert_eq!(all[0].requests, 4);
     }
 }

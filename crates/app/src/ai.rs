@@ -1365,7 +1365,7 @@ pub struct Session {
     pub to_type: Option<String>,
     pub shell_place: ShellPlace,
     pub shell_of: Option<String>,
-    conversation: String,
+    pub(crate) conversation: String,
     task: Option<Task<()>>,
     pub error: Option<SharedString>,
     pub watch: Watch,
@@ -11702,7 +11702,7 @@ impl Session {
         let mut reply = wire::parse(wire, &response)?;
         reply.used = malakt_ai::usage::tokens(wire, &response)
             .map(|t| t.input + t.output + t.cache_read + t.cache_write);
-        cx.update(|cx| count_use(provider, model, wire, &response, cx));
+        cx.update(|cx| count_use(None, provider, model, wire, &response, cx));
         Ok((wire, reply))
     }
 
@@ -13172,12 +13172,19 @@ fn lack_notice(label: &str, lack: Lack) -> String {
     }
 }
 
-fn count_use(provider: Provider, model: &str, wire: Wire, response: &Value, cx: &mut App) {
+fn count_use(
+    chat: Option<&str>,
+    provider: Provider,
+    model: &str,
+    wire: Wire,
+    response: &Value,
+    cx: &mut App,
+) {
     use crate::usage::{self, Billing};
     match usage::billing(provider, model) {
         Billing::Api(service) => {
             if let Some(tokens) = malakt_ai::usage::tokens(wire, response) {
-                usage::record(service, model, tokens, cx);
+                usage::record(chat, service, model, tokens, cx);
             }
         }
         Billing::Plan(plan) => usage::used(plan, cx),

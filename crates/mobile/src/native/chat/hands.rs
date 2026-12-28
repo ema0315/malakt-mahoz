@@ -302,6 +302,12 @@ impl<'a, 's> Hands<'a, 's> {
         Ok(made)
     }
 
+    fn paying(&self) -> Values {
+        let mut values = held(&self.values).clone();
+        values.insert(usage::PAYING.into(), self.turn.chat.clone());
+        values
+    }
+
     fn github(&self, args: &Value) -> Result<Value> {
         let mut values = held(&self.values).clone();
         values.insert("id".into(), self.turn.chat.clone());
@@ -544,12 +550,12 @@ impl<'a> Log<'a> {
             }
             Step::Used(tokens) => {
                 if let Some(before) = self.paid.replace(Some(tokens)) {
-                    reach.spent(&held(&hands.values), self.model, Some(before));
+                    reach.spent(&hands.paying(), self.model, Some(before));
                 }
             }
             Step::Context { used, parts } => {
                 usage::sized(used, parts);
-                reach.spent(&held(&hands.values), self.model, self.paid.take());
+                reach.spent(&hands.paying(), self.model, self.paid.take());
             }
             Step::Choices(options) => {
                 self.apart.set(true);

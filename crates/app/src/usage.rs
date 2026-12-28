@@ -228,12 +228,19 @@ pub fn set_talk(talk: Arc<TalkFn>, cx: &mut App) {
     shared(cx).update(cx, |usage, _| usage.talk = talk);
 }
 
-pub fn record(service: &'static str, model: &str, tokens: Tokens, cx: &mut App) {
+pub fn record(
+    chat: Option<&str>,
+    service: &'static str,
+    model: &str,
+    tokens: Tokens,
+    cx: &mut App,
+) {
     let Some(usage) = present(cx) else {
         return;
     };
-    let written = meter::record(
+    let written = meter::record_in(
         &crate::db::shared(cx).read(cx).store,
+        chat,
         service,
         model,
         &tokens,
@@ -306,6 +313,11 @@ impl Usage {
             Some(Err(e)) => Err(e.clone()),
             Some(Ok(rows)) => self.prices.bill(rows, &today()).map_err(Into::into),
         }
+    }
+
+    pub fn session(&self, conversation: &str, cx: &App) -> Result<f64, SharedString> {
+        let rows = meter::recorded_in(&crate::db::shared(cx).read(cx).store, conversation)?;
+        Ok(self.prices.session(&rows))
     }
 
     fn wants(&self, plan: Plan, how: How) -> bool {
@@ -843,6 +855,7 @@ pub struct Watched {
     pub key: KeyState,
     pub context: Option<ContextSize>,
     pub agent: Option<AgentShell>,
+    pub conversation: String,
 }
 
 impl Watched {
@@ -853,6 +866,7 @@ impl Watched {
             model: session.model().to_owned(),
             key: session.key.clone(),
             context: session.context_meter(),
+            conversation: session.conversation.clone(),
             agent: session.provider.is_agent().then(|| AgentShell {
                 label: crate::term::agent_shell_label(profile.as_deref(), cx),
                 profile,
@@ -903,6 +917,10 @@ impl Watched {
                 fetch.reading.show(&mut gauge, Instant::now());
             }
             Billing::Api(service) => {
+                match usage.session(&self.conversation, cx) {
+                    Ok(session) => gauge.session = Some(session),
+                    Err(why) => gauge.fault = Some(why.to_string()),
+                }
                 match usage.bill(service) {
                     Ok(bill) => gauge.bill = bill,
                     Err(why) => gauge.fault = Some(why.to_string()),
@@ -923,6 +941,7 @@ pub fn pill(
     context: Option<ContextSize>,
     agent: Option<AgentShell>,
     talk: WeakEntity<Session>,
+    conversation: String,
     words: bool,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -979,14 +998,16 @@ pub fn pill(
     };
     let opened = usage.downgrade();
     let shown_context = context.clone();
+    let shown_conversation = conversation.clone();
     Some(
         div()
             .id("ai-usage-hover")
             .flex_none()
             .tooltip(move |window, cx| {
                 let context = shown_context.clone();
+                let conversation = shown_conversation.clone();
                 gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-                    tip(billing, context.clone(), cx)
+                    tip(billing, &conversation, context.clone(), cx)
                 })
                 .build(window, cx)
             })
@@ -1019,6 +1040,7 @@ pub fn pill(
                         panel(
                             provider,
                             billing,
+                            &conversation,
                             context.clone(),
                             agent.as_ref(),
                             &talk,
@@ -1030,7 +1052,12 @@ pub fn pill(
     )
 }
 
-fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
+fn tip_lines(
+    billing: Billing,
+    conversation: &str,
+    usage: &Usage,
+    cx: &App,
+) -> Vec<(String, Option<String>)> {
     match billing {
         Billing::Plan(plan) => match usage.meter(plan) {
             Some(meter) => {
@@ -1061,6 +1088,16 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
         Billing::Api(service) => match usage.bill(service) {
             Ok(Some(bill)) => vec![
                 (
+                    match usage.session(conversation, cx) {
+                        Ok(session) => say!(
+                            "セッション {amount}",
+                            amount = money(session, bill.estimated)
+                        ),
+                        Err(e) => e.to_string(),
+                    },
+                    None,
+                ),
+                (
                     say!("今日 {amount}", amount = money(bill.today, bill.estimated)),
                     None,
                 ),
@@ -1080,9 +1117,9 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
     }
 }
 
-fn tip(billing: Billing, context: Option<ContextSize>, cx: &App) -> AnyElement {
+fn tip(billing: Billing, conversation: &str, context: Option<ContextSize>, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let mut lines = tip_lines(billing, shared(cx).read(cx));
+    let mut lines = tip_lines(billing, conversation, shared(cx).read(cx), cx);
     if let Some(context) = context {
         lines.push((
             format!("{} {}", malakt_words::tell(CONTEXT_LABEL), context.text()),
@@ -1227,12 +1264,13 @@ fn head(
 fn panel(
     provider: Provider,
     billing: Billing,
+    conversation: &str,
     context: Option<ContextSize>,
     shell: Option<&AgentShell>,
     talk: &WeakEntity<Session>,
     cx: &App,
 ) -> AnyElement {
-    let usage = usage_panel(provider, billing, cx);
+    let usage = usage_panel(provider, billing, conversation, cx);
     if context.is_none() && shell.is_none() {
         return usage;
     }
@@ -1255,7 +1293,7 @@ fn panel(
         .into_any_element()
 }
 
-fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
+fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
     let usage = shared(cx).read(cx);
     let body = div()
@@ -1389,7 +1427,19 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                     .into_any_element(),
                 Ok(Some(bill)) => {
                     let month = month_text(chrono::Local::now().date_naive());
-                    let mut body = body
+                    let mut body = match usage.session(conversation, cx) {
+                        Ok(session) => body.child(
+                            priced(
+                                "ai-usage-session",
+                                say!("セッション"),
+                                money(session, bill.estimated),
+                                cx,
+                            )
+                            .test_support(),
+                        ),
+                        Err(e) => body.child(error_line(e, None, false)),
+                    };
+                    body = body
                         .child(
                             priced(
                                 "ai-usage-today",

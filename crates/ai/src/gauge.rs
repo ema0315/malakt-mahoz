@@ -313,6 +313,10 @@ impl PriceList {
         }
     }
 
+    pub fn session(&self, rows: &[UsageRow]) -> f64 {
+        bill(rows, self.kept.as_deref(), "").map_or(0., |bill| bill.month)
+    }
+
     pub fn bill(&self, rows: &[UsageRow], today: &str) -> Result<Option<Bill>, String> {
         match (bill(rows, self.kept.as_deref(), today), &self.fault) {
             (None, Some(why)) => Err(why.clone()),
@@ -391,6 +395,7 @@ pub struct Gauge {
     pub again: Option<u64>,
     pub context: Option<ContextSize>,
     pub shell: Option<String>,
+    pub session: Option<f64>,
 }
 
 impl Gauge {
@@ -407,6 +412,7 @@ impl Gauge {
             again: None,
             context: None,
             shell: None,
+            session: None,
         }
     }
 
@@ -491,6 +497,9 @@ impl Gauge {
         if let Some(bill) = &self.bill {
             let month = month_name(chrono::Local::now().date_naive());
             let cost = |amount: f64| money(amount, bill.estimated);
+            if let Some(session) = self.session {
+                rows.push(line("line", say!("セッション").into(), cost(session)));
+            }
             rows.push(line("line", say!("今日").into(), cost(bill.today)));
             rows.push(line("line", say!("{month} 月", month), cost(bill.month)));
             rows.extend(bill.models.iter().map(|(model, sum)| {

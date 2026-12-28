@@ -763,7 +763,9 @@ impl Host for Phone {
         let bot = saved_chat(&s, chat).unwrap_or_default();
         let bot = bot["bot"].as_str().unwrap_or_default();
         if let Ok(model) = seat::model(&s, bot, &seat.values) {
-            usage::spent(seat.place.as_ref(), &seat.values, &model, Some(tokens));
+            let mut values = seat.values.clone();
+            values.insert(usage::PAYING.into(), chat.to_owned());
+            usage::spent(seat.place.as_ref(), &values, &model, Some(tokens));
             usage::record(&s);
         }
     }
