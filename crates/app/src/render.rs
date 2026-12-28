@@ -66,6 +66,10 @@ fn task_height(table: bool, density: crate::theme::Rows) -> Pixels {
     }
 }
 
+fn due_height(narrow: bool, density: crate::theme::Rows) -> Pixels {
+    task_height(true, density) * if narrow { 1. } else { 0.72 }
+}
+
 pub(crate) fn row_sizes(
     rows: &[ListRow],
     table: bool,
@@ -3102,74 +3106,17 @@ impl MainView {
             .overflow_y_scrollbar()
             .p_6()
             .gap_3()
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap_x_3()
-                    .gap_y_2()
-                    .child(heading(say!("期限が近いタスク")))
-                    .child(div().flex_1())
-                    .child(
-                        Checkbox::new("due-mine")
-                            .py(px(4.))
-                            .my(px(-4.))
-                            .label(say!("自分の担当だけ"))
-                            .checked(self.due_mine)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.due_mine = *checked;
-                                this.reload(cx);
-                            })),
-                    ),
-            )
-            .child(if count == 0 {
-                div()
-                    .p_4()
-                    .rounded(feel::lg())
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(if self.due_mine {
-                        say!("自分が担当の、期限が近いタスクはありません。")
-                    } else {
-                        say!("期限が近いタスクはありません。")
-                    })
-            } else {
-                col()
-                    .h(task_height(true, crate::theme::rows(cx)) * count.min(8) as f32 + px(2.))
-                    .flex_none()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(feel::lg())
-                    .bg(glass(theme.popover, cx))
-                    .overflow_hidden()
-                    .relative()
-                    .child(crate::scroll::area(
-                        "due-list",
-                        &self.due_scroll,
-                        uniform_list(
-                            "due-list",
-                            count,
-                            cx.processor(move |this, range: Range<usize>, _, cx| {
-                                range
-                                    .map(|ix| this.render_due_row(ix, &due[ix], roomy, narrow, cx))
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .track_scroll(&self.due_scroll)
-                        .size_full(),
-                    ))
-                    .vertical_scrollbar(&self.due_scroll)
-            })
-            .child(div().mt_6().child(heading(say!("ワークスペース"; "page"))))
-            .child(row().flex_wrap().items_start().gap_3().children(
+            .child(heading(say!("ワークスペース"; "page")))
+            .child(row().flex_wrap().items_stretch().gap_3().children(
                 roots.into_iter().enumerate().map(|(ix, ws)| {
                     let id = ws.id.clone();
+                    let open = self.open_counts.get(&ws.id).copied().unwrap_or(0);
                     row()
                         .id(("home-ws", ix))
                         .elevate(Elevation::Low, cx)
-                        .w(px(248.))
+                        .flex_1()
+                        .min_w(px(180.))
+                        .max_w(px(320.))
                         .p_2()
                         .pr_3()
                         .gap_2p5()
@@ -3217,9 +3164,13 @@ impl MainView {
                                 }),
                         )
                         .child(
-                            app_icon("chevron-right")
-                                .small()
-                                .text_color(theme.muted_foreground),
+                            div()
+                                .id(("home-ws-count", ix))
+                                .flex_none()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(open.to_string())
+                                .test_support(),
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.go(Nav::Workspace(id.clone()), cx)
@@ -3227,6 +3178,67 @@ impl MainView {
                         .test_support()
                 }),
             ))
+            .child(
+                row()
+                    .mt_6()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_2()
+                    .child(heading(say!("期限が近いタスク")))
+                    .child(div().flex_1())
+                    .child(
+                        Checkbox::new("due-mine")
+                            .py(px(4.))
+                            .my(px(-4.))
+                            .label(say!("自分の担当だけ"))
+                            .checked(self.due_mine)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.due_mine = *checked;
+                                this.reload(cx);
+                            })),
+                    ),
+            )
+            .child(if count == 0 {
+                div()
+                    .p_4()
+                    .rounded(feel::lg())
+                    .border_1()
+                    .border_dashed()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(if self.due_mine {
+                        say!("自分が担当の、期限が近いタスクはありません。")
+                    } else {
+                        say!("期限が近いタスクはありません。")
+                    })
+            } else {
+                col()
+                    .h(due_height(narrow, crate::theme::rows(cx)) * count.min(10) as f32 + px(2.))
+                    .flex_none()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(feel::lg())
+                    .bg(glass(theme.popover, cx))
+                    .overflow_hidden()
+                    .relative()
+                    .child(crate::scroll::area(
+                        "due-list",
+                        &self.due_scroll,
+                        uniform_list(
+                            "due-list",
+                            count,
+                            cx.processor(move |this, range: Range<usize>, _, cx| {
+                                range
+                                    .map(|ix| this.render_due_row(ix, &due[ix], roomy, narrow, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.due_scroll)
+                        .size_full(),
+                    ))
+                    .vertical_scrollbar(&self.due_scroll)
+            })
     }
 
     fn read_only_mark(
@@ -3301,7 +3313,7 @@ impl MainView {
         row()
             .id(("due", ix))
             .w_full()
-            .h(task_height(true, crate::theme::rows(cx)))
+            .h(due_height(narrow, crate::theme::rows(cx)))
             .px_3()
             .gap_3()
             .when(ix + 1 < self.due.len(), |d| {
