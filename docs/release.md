@@ -31,6 +31,8 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 
 失敗、キャンセル、Mac が割り当てられなかった実行は、通過として扱いません。
 
+公開のあとに、ドキュメントサイトのデプロイを起動します。シークレット `SITE_TOKEN` は、サイトのリポジトリの Actions への書き込み権限を持つトークンです。
+
 `release.yml` の `AUTO_RELEASE` が `'on'` のときだけ公開します。`'off'` のときは、公開するはずの番号をログに出します。
 
 ## 配布物

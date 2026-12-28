@@ -196,6 +196,17 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS)
           gh release create "v$VERSION" dist/* \
             --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+      - name: サイトを更新する
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SITE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::SITE_TOKEN がないので、サイトは予約の実行で更新されます。"
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY_OWNER/malakt-mahoz.ema0315.link/actions/workflows/deploy.yml/dispatches" -f ref=main
 
   next:
     name: 割り当てられなかったジョブを確かめる
