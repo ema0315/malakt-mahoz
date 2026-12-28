@@ -38,7 +38,7 @@ pub fn light(bounds: Bounds<Pixels>) -> TextShimmer {
         span: bounds.size.width,
         band: BAND,
         rest: REST,
-        max_fps: None,
+        max_fps: Some(crate::bot_look::FPS),
     }
 }
 
