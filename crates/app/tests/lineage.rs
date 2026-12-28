@@ -27,7 +27,7 @@ fn a_command_run_below_a_bot_shell_that_dropped_the_variable_is_by_the_bot() {
         .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
     let made = Store::open(&path)
         .unwrap()
-        .task(&made["id"].as_str().unwrap().to_owned())
+        .task(made["id"].as_str().unwrap())
         .unwrap();
     assert_eq!(made.created_by, Actor::Command.by_bot(&bot.id, "f3ug6wma"));
 }
