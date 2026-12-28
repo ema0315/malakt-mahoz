@@ -95,6 +95,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
             }
             Hand(m, window, task)
             Made(m, task)
+            Description(m, window, steady(task.part("id", "description", "prose", "mentions", "readonly")))
             Card(gap = s(3), pad = s(4)) { for (prop in task.rows("props")) key(prop.text("name")) { Prop(m, window, crew, steady(prop)) } }
             Actions(m, task)
             val pinned = task.rows("pinned")
@@ -103,12 +104,11 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 for (comment in pinned) key(comment.text("id")) { Bubble(m, window, crew, steady(comment), true) }
             }
             Reports(m, window, task, crew)
-            Description(m, window, steady(task.part("id", "description", "prose", "mentions", "readonly")))
             if (step == 0) return@Column
+            Comments(m, window, task, crew, if (step == WHOLE) timeline else timeline.take(step - 1), step == WHOLE)
             for (plugin in task.rows("plugins")) PluginCard(m, task, plugin)
             Subtasks(m, window, task)
             Attachments(m, task)
-            Comments(m, window, task, crew, if (step == WHOLE) timeline else timeline.take(step - 1), step == WHOLE)
             if (step != WHOLE) return@Column
             Card {
                 Section(tr("削除"))
@@ -505,7 +505,6 @@ private fun Actions(m: Mobile, task: JSONObject) = Stack {
     val id = task.text("id")
     Wrap {
         for (action in task.rows("actions")) StateBtn(action.text("name"), action.obj("look")) { m.act(action.obj("act")) { m.arrange(id, true) } }
-        Btn(icon = "message-square-plus", tip = tr("コメントを付けて状態を変更")) { m.changeStatus(id) }
     }
     if (!task.isNull("note")) Quiet(task.text("note"))
 }

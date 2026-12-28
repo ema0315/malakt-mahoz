@@ -452,6 +452,19 @@ open class NativeTest : Screens() {
         capture("search")
     }
 
+    @Test fun theDescriptionComesBeforeThePropertiesAndTheCommentBoxFollowsTheButtons() {
+        val task = write(CAT)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        await("compose")
+        ready()
+        val tops = listOf("description", "p-status", "compose", "subtask-input").map { ui.onNodeWithTag(it, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y }
+        assertEquals(tops.sorted(), tops)
+        ui.onNodeWithContentDescription("コメントを付けて状態を変更").assertDoesNotExist()
+    }
+
     @Test fun aPartOfTheDescriptionGetsAComment() {
         val task = write(CAT)
         change("description", "id" to task, "text" to NAMELESS)

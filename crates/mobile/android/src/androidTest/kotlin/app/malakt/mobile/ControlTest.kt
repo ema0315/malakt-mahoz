@@ -38,7 +38,7 @@ private val INSIDE = mapOf(
     "timer" to FACES + ("表示テーマ > menu:終了音" to 8),
     "pomodoro" to FACES + mapOf("表示テーマ > menu:作業終了音" to 8, "表示テーマ > menu:休憩終了音" to 8),
     "list" to TABLE,
-    "task" to mapOf("p-repeat" to 3, "p-estimate" to 4, "コメントを付けて状態を変更" to 3),
+    "task" to mapOf("p-repeat" to 3, "p-estimate" to 4),
     "chat" to mapOf("model" to 3, "model > sheet-service" to 9, "chat-menu" to 2, "bot-face" to 17, "bot-face > bot-icon" to 42, "bot-face > bot-service" to 9),
     "artifact" to mapOf("edit-artifact" to 3),
 )

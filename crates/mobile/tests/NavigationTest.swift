@@ -1158,13 +1158,14 @@ private let turnLimit = 120
 
     private func detailEnd() async throws {
         await openTask(task)
-        await scroll(1)
+        await seek("comment-send")
         await capture("comments")
     }
 
     private func detailStatus() async throws {
         await openTask(task)
-        await tap("コメントを付けて状態を変更")
+        await tap("p-status")
+        await tap("コメントを付けて変更…")
         await capture("status")
     }
 
