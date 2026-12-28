@@ -455,7 +455,7 @@ fn delegate() -> ToolDef {
         schema: json!({
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "On-screen job label in the user's language, as ongoing work."},
+                "title": {"type": "string", "description": "On-screen job label in the user's language: only the goal, as ongoing work, at most 15 characters, without commands, paths or tool names."},
                 "context": {"type": "string", "description": "1-3 short English lines those lack: what it refers to, repositories, ids, decisions. Pass the job on without adding checks the user did not ask for. Keep Japanese names verbatim."},
                 "tools": {"type": "array", "items": {"type": "string"}, "description": "Names of the tools the job needs."}
             },

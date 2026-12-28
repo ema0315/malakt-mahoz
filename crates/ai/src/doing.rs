@@ -56,21 +56,15 @@ fn shortened(kind: Kind, target: &str) -> Option<String> {
     (!head.is_empty()).then_some(head)
 }
 
-pub fn line(
-    cli: Option<&str>,
-    shell: bool,
-    tool: Option<&str>,
-    agents: bool,
-    writing: bool,
-) -> String {
+pub fn line(cli: Option<&str>, shell: bool, tool: bool, agents: bool, writing: bool) -> String {
     if let Some(cli) = cli {
         return cli.to_owned();
     }
     if shell {
         return label(Kind::Execute, None);
     }
-    if let Some(tool) = tool {
-        return tool.to_owned();
+    if tool {
+        return label(Kind::Other, None);
     }
     if agents {
         return label(Kind::Execute, None);
@@ -82,11 +76,7 @@ pub fn line(
 }
 
 pub fn titled(title: Option<&str>, doing: String) -> String {
-    match title {
-        None => doing,
-        Some(title) if doing == label(Kind::Think, None) => title.to_owned(),
-        Some(title) => format!("{title} · {doing}"),
-    }
+    title.map_or(doing, str::to_owned)
 }
 
 pub fn of_items(items: &[Value], writing: bool) -> String {
@@ -97,7 +87,7 @@ pub fn of_items(items: &[Value], writing: bool) -> String {
     line(
         None,
         running.is_some_and(|item| item["shell"] == true),
-        running.and_then(|item| item["t"].as_str()),
+        running.is_some(),
         false,
         writing,
     )
@@ -200,17 +190,20 @@ mod tests {
     }
 
     #[test]
-    fn a_job_title_stands_alone_while_thinking_and_leads_the_step() {
+    fn a_job_title_stands_alone_whatever_the_step() {
         let title = Some("q7xk2mvp");
         assert_eq!(titled(title, "考え中".into()), "q7xk2mvp");
-        assert_eq!(titled(title, "検索中".into()), "q7xk2mvp · 検索中");
+        assert_eq!(titled(title, "検索中".into()), "q7xk2mvp");
         assert_eq!(titled(None, "検索中".into()), "検索中");
     }
 
     #[test]
-    fn a_running_tool_is_told_before_the_text_already_written() {
+    fn a_running_tool_is_told_without_its_arguments() {
         let items = [serde_json::json!({"k": "tool", "s": "running", "t": "q7xk2mvp"})];
-        assert_eq!(of_items(&items, true), "q7xk2mvp");
+        assert_eq!(of_items(&items, true), "ツールを実行中");
+        let shell =
+            [serde_json::json!({"k": "tool", "s": "running", "shell": true, "t": "q7xk2mvp"})];
+        assert_eq!(of_items(&shell, true), "コマンドを実行中");
         assert_eq!(of_items(&[], true), "書いています");
         assert_eq!(of_items(&[], false), "考え中");
     }
