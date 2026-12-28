@@ -513,9 +513,18 @@ struct Mind {
     seats: Mutex<HashMap<String, (Provider, String)>>,
     told: Mutex<HashSet<String>>,
     out: Sender<Msg>,
+    #[cfg(test)]
+    after_read: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl Mind {
+    fn read_done(&self) {
+        #[cfg(test)]
+        if let Some(then) = open(&self.after_read).as_mut() {
+            then();
+        }
+    }
+
     fn store(&self) -> Result<Store, String> {
         Store::open(&self.db).map_err(|e| e.to_string())
     }
@@ -696,6 +705,8 @@ impl Minds {
             seats: Mutex::default(),
             told: Mutex::default(),
             out,
+            #[cfg(test)]
+            after_read: Mutex::default(),
         });
         let shelf = Shelf::new(db.with_file_name("ai-files"));
         Ok(Self {
@@ -835,8 +846,11 @@ impl Minds {
         let running = self.running(id);
         let kept = open(&self.mind.rooms).setting(&chats::key(id));
         let kept = kept.map_err(|e| e.to_string())?;
+        self.mind.read_done();
         let items = running.then(|| self.rooms.items(id)).transpose()?;
+        self.mind.read_done();
         let state = self.rooms.state(id)?;
+        self.mind.read_done();
         let new = kept.filter(|kept| chat.heard.as_ref() != Some(kept));
         let mut done = Ok(false);
         if let Some(kept) = new {
@@ -1005,6 +1019,92 @@ pub(crate) mod tests {
             done.unwrap();
         }
         bot
+    }
+
+    fn held_service() -> (String, std::sync::mpsc::Sender<()>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", door.local_addr().unwrap());
+        let (release, held) = channel();
+        std::thread::spawn(move || {
+            for (at, answer) in ["m9z4q", "k5"].into_iter().enumerate() {
+                let (stream, _) = door.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut size = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim().to_lowercase();
+                    if let Some(length) = line.strip_prefix("content-length:") {
+                        size = length.trim().parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                reader.read_exact(&mut vec![0; size]).unwrap();
+                if at == 0 {
+                    held.recv().unwrap();
+                }
+                let body = json!({"choices": [{"message": {"content": answer}}]}).to_string();
+                let head = format!(
+                    "HTTP/1.1 200 q7\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let mut stream = reader.into_inner();
+                stream.write_all((head + &body).as_bytes()).unwrap();
+            }
+        });
+        (url, release)
+    }
+
+    fn replies(items: &[Value]) -> Vec<&str> {
+        let said = items.iter().filter(|item| item["k"] == "assistant");
+        said.filter_map(|item| item["t"].as_str()).collect()
+    }
+
+    #[test]
+    fn a_reply_that_ends_between_any_two_reads_of_the_screen_stays_on_it_and_saved() {
+        for read in 0..3 {
+            let mut desk = Desk::new();
+            let db = desk.db();
+            let (url, release) = held_service();
+            let bot = seat(&mut desk, &url);
+            let (out, inbox) = channel();
+            let minds = Minds::new(&db, Vec::new(), out).unwrap();
+            let mut chat = Chat::new("c4", &bot.id);
+            minds.say("c4", &mut chat, "k3").unwrap();
+            let (rooms, mut reads) = (minds.rooms.clone(), 0);
+            *open(&minds.mind.after_read) = Some(Box::new(move || {
+                if reads == read {
+                    release.send(()).unwrap();
+                    while rooms.running().iter().any(|id| id == "c4") {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+                reads += 1;
+            }));
+            let mut hear = |chat: &mut Chat| {
+                let save = |chat: &mut Chat| chat.save(&mut desk.store, &db);
+                minds.hear("c4", chat, save).unwrap();
+            };
+            hear(&mut chat);
+            for next in ["w5t2", ""] {
+                while chat.busy() {
+                    inbox
+                        .recv_timeout(std::time::Duration::from_secs(2))
+                        .unwrap();
+                    hear(&mut chat);
+                }
+                if !next.is_empty() {
+                    minds.say("c4", &mut chat, next).unwrap();
+                }
+            }
+            assert_eq!(replies(chat.items()), ["m9z4q", "k5"]);
+            let saved = chats::load(&desk.store, "c4").unwrap().unwrap();
+            assert_eq!(replies(saved["items"].as_array().unwrap()), ["m9z4q", "k5"]);
+        }
     }
 
     #[test]
