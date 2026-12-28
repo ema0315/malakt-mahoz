@@ -658,7 +658,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         asks = false
         opened = true
         layers.unveil()
-        unsaid.forEach(layers::say)
+        unsaid[profile]?.forEach(layers::say)
         record()
         awake = true
         resetTimer()

@@ -639,7 +639,7 @@ private let earlierKeys: [String: String] = [
         asks = false
         opened = true
         layers.unveil()
-        for text in unsaid { layers.say(text) }
+        for text in unsaid[profile] ?? [] { layers.say(text) }
         record()
         awake = true
         resetTimer()
