@@ -215,6 +215,16 @@ pub fn price_for<'a>(prices: &'a Prices, service: &str, model: &str) -> Option<&
         .or_else(|| bare.rsplit_once('/').and_then(|(_, tail)| models.get(tail)))
 }
 
+pub fn sent_price(service: &str, price: Price) -> Price {
+    match service {
+        "anthropic" => Price {
+            cache_write: Some(price.input * 2.),
+            ..price
+        },
+        _ => price,
+    }
+}
+
 pub fn cost(tokens: &Tokens, price: &Price) -> f64 {
     let per = |n: u64, rate: f64| n as f64 * rate;
     (per(tokens.input, price.input)
