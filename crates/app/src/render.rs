@@ -7640,6 +7640,35 @@ impl MainView {
                         }
                     })),
             ));
+        let description_card = card(cx)
+            .child(section_title(say!("説明")))
+            .children(description_here);
+        let comments_card =
+            card(cx)
+                .child(row().gap_2().child(section_title(say!("コメント"))).when(
+                    unresolved > 0,
+                    |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(say!("（未解決のレビュー {n} 件）", n = unresolved)),
+                        )
+                    },
+                ))
+                .child(comments)
+                .children(composer_here);
+        let narrow = width.unwrap_or(self.viewport_width) < NARROW;
+        let (description_above, description_below) = if narrow {
+            (Some(description_card), None)
+        } else {
+            (None, Some(description_card))
+        };
+        let (comments_above, comments_below) = if narrow {
+            (Some(comments_card), None)
+        } else {
+            (None, Some(comments_card))
+        };
         let content =
             col()
                 .p_4()
@@ -7688,6 +7717,7 @@ impl MainView {
                         })
                         .child(self.render_authorship(task, now, cx)),
                 )
+                .children(description_above)
                 .child(
                     card(cx)
                         .gap_3()
@@ -7815,7 +7845,8 @@ impl MainView {
                         )
                     },
                 )
-                .child(card(cx).child(section_title(say!("説明"))).children(description_here))
+                .children(description_below)
+                .children(comments_above)
                 .children(self.plugin_fields(cx).into_iter().enumerate().map(
                     |(ix, (title, body))| {
                         let shown = match body {
@@ -7865,22 +7896,7 @@ impl MainView {
                         ),
                 )
                 .child(card(cx).child(self.render_attachments(detail, cx)))
-                .child(
-                    card(cx)
-                        .child(row().gap_2().child(section_title(say!("コメント"))).when(
-                            unresolved > 0,
-                            |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(say!("（未解決のレビュー {n} 件）", n = unresolved)),
-                                )
-                            },
-                        ))
-                        .child(comments)
-                        .children(composer_here),
-                )
+                .children(comments_below)
                 .child(
                     card(cx).child(section_title(say!("削除"))).child(
                         row().child(feel::gloss(
