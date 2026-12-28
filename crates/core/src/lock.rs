@@ -1,18 +1,14 @@
 use crate::{Result, Store};
-use malakt_words::{mark, say};
+use malakt_words::say;
+
+mod greetings;
+pub use greetings::GREETINGS;
 
 const KEY: &str = "lock.enabled";
 const OLD_KEY: &str = "lock.passphrase_hash";
 
 const OPEN_KEY: &str = "lock.open_at";
 pub const OPEN_FOR: i64 = 150;
-
-pub const GREETINGS: [&str; 4] = [
-    mark!("おかえりなさい！"),
-    mark!("待っていましたよ！"),
-    mark!("また会えましたね！"),
-    mark!("さあ、始めましょう！"),
-];
 
 pub fn greeting(turn: u64) -> &'static str {
     GREETINGS[(turn % GREETINGS.len() as u64) as usize]
@@ -290,8 +286,8 @@ mod tests {
     fn each_turn_greets_with_the_next_message_and_wraps_around() {
         use super::{greeting, GREETINGS};
         assert_eq!(greeting(0), GREETINGS[0]);
-        assert_eq!(greeting(3), GREETINGS[3]);
-        assert_eq!(greeting(4), GREETINGS[0]);
+        assert_eq!(greeting(199), GREETINGS[199]);
+        assert_eq!(greeting(200), GREETINGS[0]);
     }
 
     use super::*;

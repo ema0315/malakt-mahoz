@@ -272,6 +272,7 @@ impl Speak {
         let mut said = words_of(shown);
         said["languages"] = json!(languages());
         said["grown"] = json!(malakt_words::grown());
+        said["greetings"] = json!(malakt_core::lock::GREETINGS.as_slice());
         said
     }
 }
@@ -486,6 +487,19 @@ mod tests {
         let japanese = words_of(Shown::BuiltIn(Lang::Ja));
         assert_eq!(japanese["lang"], "ja");
         assert_eq!(japanese["words"], json!({}));
+    }
+
+    #[test]
+    fn a_phone_gets_the_greetings_of_the_computer() {
+        let asked = Speak {
+            speak: "ja".into(),
+            chosen: None,
+            profile: None,
+        };
+        assert_eq!(
+            asked.run()["greetings"],
+            json!(malakt_core::lock::GREETINGS.as_slice())
+        );
     }
 
     #[test]
