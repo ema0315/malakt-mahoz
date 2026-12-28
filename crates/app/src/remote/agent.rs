@@ -51,8 +51,13 @@ fn start(
     compat: &Compat,
     shell: &shell::Shell,
     cursor_key: Option<String>,
+    own_tools: bool,
 ) -> Result<acp::Launch, String> {
-    let mut launch = acp::launch(compat.name, compat.base, &ai::acp_dir()?, shell)?;
+    let dir = match own_tools {
+        true => acp::own_dir()?,
+        false => ai::acp_dir()?,
+    };
+    let mut launch = acp::launch(compat.name, compat.base, &dir, shell)?;
     let name = Provider::Cursor.env_var().to_owned();
     launch.spec.env.extend(cursor_key.map(|key| (name, key)));
     Ok(launch)
@@ -280,7 +285,7 @@ impl Remote {
         let shell = crate::term::agent_shell(target.shell.as_deref(), cx);
         let Some(prompt) = ask["prompt"].as_str() else {
             let fresh = ask["fresh"] == true;
-            match start(compat, &shell, cursor_key) {
+            match start(compat, &shell, cursor_key, false) {
                 Ok(launch) => self.lists(key.clone(), target, compat, launch, fresh, cx),
                 Err(why) => self.finish(key, Err(why)),
             }
@@ -308,7 +313,7 @@ impl Remote {
             usual: shell.clone(),
         };
         if matches!(shell, shell::Shell::Unix { .. }) {
-            return self.seats(key, asked, origin, (shell, None), false, cx);
+            return self.seats(key, asked, origin, (shell, false, None), false, cx);
         }
         let held = ai::shared(cx).read(cx).held_side(&origin.chat, cx);
         let need = match asked.cursor_key {
@@ -325,7 +330,8 @@ impl Remote {
         let task = cx.spawn(async move |this, cx| {
             let (seat, again) = seating.await;
             let _ = this.update(cx, |this, cx| {
-                this.seats(&at, asked, origin, (seat.shell, seat.other), again, cx);
+                let seated = (seat.shell, seat.own_tools, seat.other);
+                this.seats(&at, asked, origin, seated, again, cx);
             });
         });
         self.waits_for(key, task);
@@ -336,11 +342,12 @@ impl Remote {
         key: &Key,
         asked: Asked,
         origin: Origin,
-        (shell, other): (shell::Shell, Option<shell::Shell>),
+        (shell, own_tools, other): (shell::Shell, bool, Option<shell::Shell>),
         switched: bool,
         cx: &mut Context<Self>,
     ) {
-        let launch = match start(asked.compat, &shell, asked.cursor_key.clone()) {
+        let key_of_cursor = asked.cursor_key.clone();
+        let launch = match start(asked.compat, &shell, key_of_cursor, own_tools) {
             Ok(launch) => launch,
             Err(why) => return self.finish(key, Err(why)),
         };
@@ -536,7 +543,8 @@ impl Remote {
                 let asks = done.as_deref().is_ok_and(side::asks_other);
                 if let Some(other) = request.other.clone().filter(|_| asks) {
                     drop(agent);
-                    return this.seats(&at, request.asked, request.origin, (other, None), true, cx);
+                    let seated = (other, true, None);
+                    return this.seats(&at, request.asked, request.origin, seated, true, cx);
                 }
                 if done.is_ok() {
                     request.keeps(cx);
@@ -642,12 +650,21 @@ mod tests {
     fn the_cursor_command_starts_with_the_key_kept_on_the_pc() {
         let compat = Provider::parse(CURSOR).and_then(Provider::compat).unwrap();
         let shell = shell::Shell::standard();
-        let launch = start(compat, &shell, Some("h3nd8wzr".into())).unwrap();
+        let launch = start(compat, &shell, Some("h3nd8wzr".into()), false).unwrap();
         assert_eq!(launch.spec.program, "cursor-agent");
         assert_eq!(launch.spec.args, ["acp"]);
         let kept = ("CURSOR_API_KEY".to_owned(), "h3nd8wzr".to_owned());
-        let without = start(compat, &shell, None).unwrap().spec.env;
+        let without = start(compat, &shell, None, false).unwrap().spec.env;
         assert!(without.iter().all(|(name, _)| name != &kept.0));
         assert_eq!(launch.spec.env, [without, vec![kept]].concat());
+    }
+
+    #[test]
+    fn an_agent_given_its_own_tools_starts_outside_the_fenced_folder() {
+        let compat = Provider::parse(CURSOR).and_then(Provider::compat).unwrap();
+        let shell = shell::Shell::standard();
+        let at = |own| start(compat, &shell, None, own).unwrap().spec.cwd;
+        assert_eq!(at(true), malakt_ai::acp::own_dir().ok());
+        assert_eq!(at(false), malakt_ai::acp::work_dir().ok());
     }
 }

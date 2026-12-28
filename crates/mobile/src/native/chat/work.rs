@@ -685,10 +685,12 @@ fn terminal_told(args: &Value, name: Option<&str>) -> String {
         Some("send") => {
             let keys = args["keys"].as_array().into_iter().flatten();
             let keys = keys.filter_map(Value::as_str).map(|key| format!("[{key}]"));
-            let typed: Vec<String> = text("text")
-                .map(str::to_owned)
+            let enter = malakt_ai::tools::terminal_bare_enter(args).then(|| "[enter]".to_owned());
+            let typed: Vec<String> = malakt_ai::tools::terminal_text(args)
+                .map(|typed| typed.trim().to_owned())
                 .into_iter()
                 .chain(keys)
+                .chain(enter)
                 .collect();
             say!("ターミナル {id} に入力: {text}", id, text = typed.join(" "))
         }

@@ -1428,6 +1428,7 @@ pub struct Session {
     unwatched: bool,
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
+    model_picked: Option<(Provider, String)>,
     custom_added: bool,
     fitting: Option<Fitting>,
     read_only: bool,
@@ -2396,6 +2397,7 @@ impl Session {
             unwatched: false,
             dismissed: Vec::new(),
             cursor_picked: Default::default(),
+            model_picked: None,
             custom_added: false,
             fitting: None,
             read_only: false,
@@ -3586,10 +3588,14 @@ impl Session {
             });
             let whose = session.read(cx).fitting.as_ref().map(|f| f.whose.clone());
             let opened = session.update(cx, |g, _| g.reopen_fitting());
+            let model = session.update(cx, |g, _| g.model_picked.take());
             if let Some((whose, opened)) = whose.zip(opened) {
                 self.keep_fitted(&opened, &choice, &whose, cx);
             } else {
                 self.keep_effort(&choice, cx);
+                if let Some((provider, model)) = model {
+                    self.keep_picked_model(provider, &model, cx);
+                }
                 if let Ok(bot) = session.read(cx).current_bot(cx) {
                     self.set_bot_choice(&bot.id, choice, cx);
                 }
@@ -3670,6 +3676,19 @@ impl Session {
             seats.save_effort(store, provider, &choice.model, choice.effort)
         });
         self.changed(kept, cx);
+    }
+
+    fn keep_picked_model(&mut self, provider: Provider, model: &str, cx: &mut Context<Self>) {
+        let kept = self.with_seats(cx, |seats, store| {
+            seats.keep_picked_model(store, provider, model)
+        });
+        if self.kept(kept, cx).is_none() {
+            return;
+        }
+        let starts = &self.seats.starts;
+        for guest in self.guests.iter().map(|g| g.session.clone()) {
+            guest.update(cx, |g, _| g.seats.starts = starts.clone());
+        }
     }
 
     fn guest_changed(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
@@ -7910,34 +7929,27 @@ impl Session {
     }
 
     fn read_sides(&self, cx: &App) -> side::Sides {
-        match self.db.read(cx).store.setting(side::SIDES) {
-            Ok(saved) => side::read_sides(saved.as_deref()),
-            Err(error) => {
-                eprintln!("could not read where agents ran: {error}");
-                side::Sides::new()
-            }
-        }
+        side::read_all(&self.db.read(cx).store)
     }
 
     pub(crate) fn held_side(&self, chat: &str, cx: &App) -> Option<side::Held> {
-        self.read_sides(cx).remove(chat)
+        side::read_held(&self.db.read(cx).store, chat)
     }
 
     pub(crate) fn keep_side(&mut self, chat: &str, held: side::Held, cx: &mut Context<Self>) {
-        let mut sides = self.read_sides(cx);
-        if sides.get(chat) == Some(&held) {
-            self.sides = sides;
+        if self.held_side(chat, cx).as_ref() == Some(&held) {
+            self.sides = self.read_sides(cx);
             return;
         }
-        sides.insert(chat.to_owned(), held);
-        match serde_json::to_string(&sides) {
-            Ok(json) => {
-                self.save_setting(side::SIDES, &json, cx);
-                self.sides = sides;
-                self.take_agent_models(cx);
-                cx.notify();
-            }
-            Err(error) => eprintln!("could not save where agents ran: {error}"),
+        let mut sides = None;
+        let saved = self.keep(cx, |store| {
+            sides = Some(side::keep(store, chat, held)?);
+            Ok(())
+        });
+        if let Some(sides) = sides.filter(|_| saved) {
+            self.sides = sides;
+            self.take_agent_models(cx);
+            cx.notify();
         }
     }
 
@@ -8416,6 +8428,7 @@ impl Session {
         }
         if self.worker {
             self.seats.choose_model(provider, model);
+            self.model_picked = Some((provider, model.to_owned()));
         } else {
             let saved =
                 self.with_seats(cx, |seats, store| seats.save_model(store, provider, model));
@@ -11861,11 +11874,15 @@ impl Session {
             })
             .map_err(|_| say!("チャットが閉じられました").to_owned())?;
         let (asked, looked) = (work.clone(), around.clone());
+        let ready: fn(&Shell, &side::Need) -> bool = match cli {
+            Cli::Cursor => side::cursor_ready,
+            Cli::Acp(..) => side::ready,
+        };
         let (mut seat, again) = cx
             .background_executor()
             .spawn(async move {
                 side::seated(held.as_ref(), asked.as_ref(), &looked, |shell| {
-                    side::ready(shell, &need)
+                    ready(shell, &need)
                 })
             })
             .await;

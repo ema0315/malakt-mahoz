@@ -2,11 +2,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use malakt_core::Store;
 use serde::{Deserialize, Serialize};
 
 use super::{Side, Work};
 use crate::agent::Cli;
 use crate::agents_here::signs_script;
+use crate::cursor;
 use crate::shell::{self, Shell, Spec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,12 +224,11 @@ pub fn localize(text: &str, roots: &[String]) -> String {
             let mut out = String::new();
             let mut rest = text.as_str();
             while let Some(at) = rest.find(root) {
-                out.push_str(&rest[..at]);
+                let before = &rest[..at];
+                out.push_str(before);
                 out.push_str(&inside);
                 rest = &rest[at + root.len()..];
-                let end = rest
-                    .find(|c: char| c.is_whitespace() || "\"'`)]>\u{ff09}\u{300d}".contains(c))
-                    .unwrap_or(rest.len());
+                let end = path_end(before, rest);
                 out.push_str(&rest[..end].replace(r"\\", "/").replace('\\', "/"));
                 rest = &rest[end..];
             }
@@ -236,6 +237,25 @@ pub fn localize(text: &str, roots: &[String]) -> String {
         }
     }
     text
+}
+
+fn path_end(before: &str, after: &str) -> usize {
+    let closing = match before.chars().next_back() {
+        Some(quote @ ('"' | '\'' | '`')) => Some(quote),
+        Some('\u{300c}') => Some('\u{300d}'),
+        _ => None,
+    };
+    let quoted = closing.and_then(|closing| {
+        let end = after.find([closing, '\n'])?;
+        after[end..].starts_with(closing).then_some(end)
+    });
+    match quoted {
+        Some(end) if before.ends_with(r#"\""#) && after[..end].ends_with('\\') => end - 1,
+        Some(end) => end,
+        None => after
+            .find(|c: char| c.is_whitespace() || "\"'`)]>\u{ff09}\u{300d}".contains(c))
+            .unwrap_or(after.len()),
+    }
 }
 
 fn quote(word: &str) -> String {
@@ -345,6 +365,43 @@ pub fn ready(shell: &Shell, need: &Need) -> bool {
             }
         }
     })
+}
+
+pub fn cursor_ready(shell: &Shell, need: &Need) -> bool {
+    if shell.is_wsl() {
+        return ready(shell, need);
+    }
+    let windows = cfg!(windows);
+    let versions = cursor::cli_versions_dir(windows, |name| std::env::var(name).ok());
+    cursor::cli_here(
+        shell::installed,
+        versions.as_deref(),
+        cursor::cli_launcher(windows),
+    )
+}
+
+pub fn read_held(store: &Store, chat: &str) -> Option<Held> {
+    read_all(store).remove(chat)
+}
+
+pub fn read_all(store: &Store) -> Sides {
+    match store.setting(SIDES) {
+        Ok(saved) => read_sides(saved.as_deref()),
+        Err(error) => {
+            eprintln!("could not read where agents ran: {error}");
+            Sides::new()
+        }
+    }
+}
+
+pub fn keep(store: &mut Store, chat: &str, held: Held) -> malakt_core::Result<Sides> {
+    let mut sides = read_all(store);
+    if sides.get(chat) != Some(&held) {
+        sides.insert(chat.to_owned(), held);
+        let saved = serde_json::to_string(&sides)?;
+        store.set_setting(SIDES, Some(&saved))?;
+    }
+    Ok(sides)
 }
 
 #[cfg(test)]
@@ -546,6 +603,46 @@ mod tests {
             ),
             r#"/mnt/c/q7xk/files/zr4n/a.png と "/mnt/c/q7xk/files/b.txt" と C:\h5tq"#
         );
+    }
+
+    #[test]
+    fn a_quoted_path_with_spaces_is_told_in_the_form_of_wsl_to_its_end() {
+        let roots = [r"C:\q7xk".to_owned()];
+        let told = |text: &str| localize(text, &roots);
+        assert_eq!(
+            told(r#""C:\q7xk\zr4n w8cn\p5tj.txt" と C:\q7xk\a b\c"#),
+            r#""/mnt/c/q7xk/zr4n w8cn/p5tj.txt" と /mnt/c/q7xk/a b\c"#
+        );
+        assert_eq!(
+            told(r"「C:\q7xk\zr4n w8cn\p5tj.txt」"),
+            "「/mnt/c/q7xk/zr4n w8cn/p5tj.txt」"
+        );
+        assert_eq!(
+            told(r#"\"C:\\q7xk\\zr4n w8cn\\p5tj\""#),
+            r#"\"/mnt/c/q7xk/zr4n w8cn/p5tj\""#
+        );
+    }
+
+    #[test]
+    fn where_a_talk_ran_is_read_back_after_reopening_and_kept_apart_by_talk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk.db");
+        let ran = |shell: &Shell| {
+            held(shell, &around(Shell::Cmd), None, false, (None, &Shell::Cmd)).unwrap()
+        };
+        let mut here = Store::open(&path).unwrap();
+        let mut there = Store::open(&path).unwrap();
+        keep(&mut here, "zr4n", ran(&wsl("q7xk"))).unwrap();
+        keep(&mut there, "w8cn", ran(&Shell::Cmd)).unwrap();
+        let written = here.setting(SIDES).unwrap();
+        keep(&mut here, "zr4n", ran(&wsl("q7xk"))).unwrap();
+        assert_eq!(here.setting(SIDES).unwrap(), written);
+        drop((here, there));
+        let again = Store::open(&path).unwrap();
+        assert_eq!(read_held(&again, "zr4n"), Some(ran(&wsl("q7xk"))));
+        assert_eq!(read_held(&again, "w8cn"), Some(ran(&Shell::Cmd)));
+        assert_eq!(read_held(&again, "p5tj"), None);
+        assert_eq!(again.setting(SIDES).unwrap(), written);
     }
 
     #[test]

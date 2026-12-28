@@ -14883,3 +14883,41 @@ every_place!(
     every_place_asks_for_a_language_in_the_shown_chat,
     asks_for_a_language_in_the_shown_chat_here
 );
+
+#[cfg(unix)]
+fn keeps_the_model_picked_here_as_the_start_of_its_service(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    set_bot(cx, &world.b.id);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    here.cx(cx)
+        .update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    here.cx(cx).run_until_parked();
+    here.cx(cx)
+        .update(|cx| talk.update(cx, |s, cx| s.set_model("y9fz3wqd", cx)));
+    let started = |cx: &mut TestAppContext| read(cx, |s| s.choice_of(agent, None).model);
+    for _ in 0..200 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if started(cx) == "y9fz3wqd" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(started(cx), "y9fz3wqd", "{spot:?}");
+
+    cx.update(ai::flush);
+    let config = world.config.clone();
+    cx.update(|cx| ai::init(config, cx));
+    cx.run_until_parked();
+    assert_eq!(started(cx), "y9fz3wqd", "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_keeps_the_model_picked_here_as_the_start_of_its_service,
+    keeps_the_model_picked_here_as_the_start_of_its_service
+);

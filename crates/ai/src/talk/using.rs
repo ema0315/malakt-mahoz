@@ -325,7 +325,10 @@ impl Talk {
                 let done = done.map_err(|fault| match fault {
                     _ if stopped => STOPPED.to_owned(),
                     Fault::Denied => DENIED.to_owned(),
-                    Fault::Failed(e) => e,
+                    Fault::Failed(e) => match toolbox::mismatch(&call.name, &call.args) {
+                        Some(how) => format!("{e}\n{how}"),
+                        None => e,
+                    },
                 });
                 self.keep_result(call, done);
             }
