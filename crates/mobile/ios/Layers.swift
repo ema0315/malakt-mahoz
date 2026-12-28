@@ -4,6 +4,7 @@ import UIKit
 @MainActor class Layer: ObservableObject, Identifiable {
     nonisolated let id = UUID()
     @Published var shown = false
+    @Published var settled = false
     @Published var leaving = false
     let arrival = Arrival()
     var typed = false
@@ -188,6 +189,7 @@ struct Choice {
             guard let layer, !layer.shown, !layer.leaving, self?.stack.contains(where: { $0 === layer }) == true else { return }
             withAnimation(quint(0.2)) { layer.shown = true }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak layer] in layer?.settled = true }
     }
 
     @discardableResult
@@ -376,7 +378,7 @@ private struct Show: View {
     @ViewBuilder private var inside: some View {
         if let menu = layer as? MenuLayer {
             Hang(at: menu.at, corner: menu.corner, edge: menu.edge, high: menu.high) { menu.content(menu) }
-                .fades(menu.shown)
+                .fades(menu.shown, settled: menu.settled)
                 .offset(y: menu.shown || Look.still ? 0 : -4)
         } else if let dialog = layer as? DialogLayer {
             Sheetlike(layer: dialog, layers: layers)
@@ -426,7 +428,7 @@ private struct Sheetlike: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
             .frame(width: room.size.width, height: room.size.height, alignment: .bottom)
-            .fades(layer.shown)
+            .fades(layer.shown, settled: layer.settled)
             .offset(y: pulled + (layer.shown || Look.still ? 0 : 48))
         }
     }
@@ -440,7 +442,7 @@ private struct Sheetlike: View {
                 .modifier(Shake(times: CGFloat(layer.refused)))
                 .animation(Look.still ? nil : .linear(duration: 0.3), value: layer.refused)
                 .frame(width: room.size.width, height: room.size.height)
-                .fades(layer.shown)
+                .fades(layer.shown, settled: layer.settled)
                 .offset(y: pulled + (layer.shown || Look.still ? 0 : 12))
         }
     }

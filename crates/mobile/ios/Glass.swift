@@ -28,6 +28,17 @@ extension EnvironmentValues {
     }
 }
 
+private struct SettledKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    var settled: Bool {
+        get { self[SettledKey.self] }
+        set { self[SettledKey.self] = newValue }
+    }
+}
+
+func faded(_ shown: Bool, _ settled: Bool) -> Double { !shown ? 0.02 : settled ? 1 : 0.999 }
+
 struct Ground: PreferenceKey {
     static let busy = 0.62
     static let defaultValue: Double = 0
@@ -200,6 +211,7 @@ private struct Paned: ViewModifier {
     let scrolls: Bool
     @Environment(\.glazed) private var inside
     @Environment(\.appeared) private var appeared
+    @Environment(\.settled) private var settled
     @Environment(\.look) private var look
 
     func body(content: Content) -> some View {
@@ -209,7 +221,7 @@ private struct Paned: ViewModifier {
             .environment(\.appeared, true)
             .modifier(Trimmed(corner: corner, scrolls: scrolls))
             .overlay(Rim(corner: corner, line: line, tinted: tint != nil, inside: inside))
-            .opacity(appeared ? 1 : 0.02)
+            .opacity(faded(appeared, settled))
             .background(under)
     }
 
@@ -247,8 +259,8 @@ extension View {
 }
 
 extension View {
-    @ViewBuilder func fades(_ shown: Bool) -> some View {
-        if #available(iOS 26.0, *), !Look.solid { environment(\.appeared, shown) } else { opacity(shown ? 1 : 0.02) }
+    @ViewBuilder func fades(_ shown: Bool, settled: Bool = true) -> some View {
+        if #available(iOS 26.0, *), !Look.solid { environment(\.appeared, shown).environment(\.settled, settled) } else { opacity(faded(shown, settled)) }
     }
 }
 
