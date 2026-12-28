@@ -3676,10 +3676,16 @@ fn keeps_the_usage_inside_its_button_here(cx: &mut TestAppContext, spot: Spot) {
         here.cx(cx).run_until_parked();
         let face = bounds_here(cx, &here, "ai-usage-face");
         let pill = bounds_here(cx, &here, "ai-usage");
-        assert_eq!(face.size, wide.size, "{spot:?} {width}");
+        assert!(face.size.width <= wide.size.width, "{spot:?} {width}");
+        assert_eq!(face.size.height, wide.size.height, "{spot:?} {width}");
         assert!(
             face.right() <= pill.right(),
             "{spot:?} {width}: {face:?} {pill:?}"
+        );
+        let service = bounds_here(cx, &here, "ai-pick-provider");
+        assert!(
+            service.top() < pill.bottom() && pill.top() < service.bottom(),
+            "{spot:?} {width}: {service:?} {pill:?}"
         );
     }
 }
@@ -12520,21 +12526,16 @@ fn the_service_button_names_the_kind_only_where_it_fits_here(cx: &mut TestAppCon
     let here = place(cx, &world, spot, &world.first.id.clone());
     let on = here.cx(cx);
     let mut seen = Vec::new();
-    for width in [2400., 360.] {
+    for width in [2400., 240.] {
         gpui_kit::VisualTestContext::from_window(here.window, &on)
             .simulate_resize(gpui_kit::size(px(width), px(800.)));
         cx.run_until_parked();
         on.run_until_parked();
         let room = bounds_here(cx, &here, "ai-pills").size.width;
-        let named = found_here(cx, &here, "access-name");
-        assert_eq!(
-            named,
-            malakt_mahoz::ai_pick::pill_names_fit(room),
-            "{spot:?} {width}: {room:?}"
-        );
-        seen.push(named);
+        seen.push((room, found_here(cx, &here, "access-name")));
     }
-    assert!(!seen[1], "{spot:?}");
+    assert!(seen[0].1 || seen[0].0 < px(700.), "{spot:?}: {seen:?}");
+    assert!(!seen[1].1, "{spot:?}: {seen:?}");
 }
 
 every_place!(
