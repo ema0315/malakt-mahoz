@@ -19,7 +19,6 @@ use crate::usage::Plan;
 
 const EVERY: Duration = Duration::from_millis(120);
 const CURSOR: &str = "acp-cursor";
-const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
 const NO_SUCH: &str = mark!("このサービスは PC にありません");
 
 pub(super) fn added(cx: &App) -> Vec<Value> {
@@ -357,15 +356,8 @@ impl Remote {
             effort: asked.effort,
             settings: asked.settings.clone(),
         };
-        if !malakt_ai::talk::is_worker_prompt(&asked.prompt) {
-            self.agents_kept
-                .retain(|agent| !(agent.worker && agent.seat == seat));
-        }
-        let held = self
-            .agents_kept
-            .iter()
-            .position(|agent| agent.seat == seat && agent.talked.follow(&asked.prompt).is_some());
-        let held = held.map(|at| self.agents_kept.remove(at));
+        let now = cx.background_executor().now();
+        let held = kept::lock(&kept::shared(cx)).agent(&origin.chat, now, &seat, &asked.prompt);
         let request = Request {
             launch,
             seat,
@@ -555,10 +547,14 @@ impl Remote {
                     request.keeps(cx);
                 }
                 let done = done.and_then(|text| {
-                    if wire::calls_tools(&text) {
+                    if wire::calls_tools(&text) && agent.has_room(&text, compat.base) {
                         let mut agent = agent;
                         agent.talked = Talked::new(request.asked.prompt.clone(), text.clone());
-                        this.keeps(agent, cx);
+                        let keep = kept::Keep {
+                            kept: kept::shared(cx),
+                            chat: request.origin.chat.clone(),
+                        };
+                        keep.hold(agent, cx.background_executor());
                     } else {
                         agent.handle.kill().map_err(|e| {
                             say!("{name} を止められませんでした: {e}", name = compat.name, e)
@@ -571,18 +567,6 @@ impl Remote {
         })
         .detach();
         Ok(())
-    }
-
-    fn keeps(&mut self, agent: kept::Agent, cx: &mut Context<Self>) {
-        let handle = agent.handle.clone();
-        self.agents_kept.push(agent);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(KEPT_FOR).await;
-            let _ = this.update(cx, |this, _| {
-                this.agents_kept.retain(|agent| !agent.handle.same(&handle));
-            });
-        })
-        .detach();
     }
 }
 

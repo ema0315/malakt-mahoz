@@ -12002,16 +12002,8 @@ impl Session {
         };
         let worker = malakt_ai::talk::is_worker_prompt(&prompt);
         let held = keep.as_ref().and_then(|keep| {
-            let mut kept = keep.lock();
-            if !worker {
-                kept.close_workers(&keep.chat);
-            }
-            kept.agents
-                .keep_only(&keep.chat, |agent| agent.seat == seat);
             let now = cx.background_executor().now();
-            kept.agents.take(&keep.chat, now, |agent| {
-                agent.talked.follow(&prompt).is_some()
-            })
+            keep.lock().agent(&keep.chat, now, &seat, &prompt)
         });
         if let Some(mut agent) = held {
             if let Some(more) = agent.talked.follow(&prompt).map(str::to_owned) {
@@ -12035,11 +12027,9 @@ impl Session {
                 match told {
                     Ok(text) => {
                         agent.talked = Talked::new(prompt, text.clone());
-                        let room = !text.trim().is_empty()
-                            && !agent.turn.gave_up()
-                            && !agent.turn.filled(compat.base);
+                        let room = agent.has_room(&text, compat.base);
                         if let Some(keep) = keep.as_ref().filter(|_| room) {
-                            Self::hold_agent(keep, agent, cx);
+                            keep.hold(agent, cx.background_executor());
                         }
                         return Ok(serde_json::json!({ "result": text }));
                     }
@@ -12096,18 +12086,11 @@ impl Session {
         let text = acp_text(compat, &missing, &agent.turn, output)?;
         cx.update(|cx| agents::connected(&target, cx));
         agent.talked = Talked::new(prompt, text.clone());
-        let room =
-            !text.trim().is_empty() && !agent.turn.gave_up() && !agent.turn.filled(compat.base);
+        let room = agent.has_room(&text, compat.base);
         if let Some(keep) = keep.as_ref().filter(|_| room) {
-            Self::hold_agent(keep, agent, cx);
+            keep.hold(agent, cx.background_executor());
         }
         Ok(serde_json::json!({ "result": text }))
-    }
-
-    fn hold_agent(keep: &kept::Keep, agent: kept::Agent, cx: &mut AsyncApp) {
-        let executor = cx.background_executor();
-        keep.lock().agents.put(&keep.chat, executor.now(), agent);
-        keep.sweep_later(executor);
     }
 
     async fn ask_acp_again(

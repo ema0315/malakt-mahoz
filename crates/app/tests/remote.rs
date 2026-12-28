@@ -1287,6 +1287,78 @@ fn a_phone_that_chose_cursor_is_answered_by_the_cursor_of_the_pc(cx: &mut TestAp
     std::env::set_var("PATH", path);
 }
 
+#[cfg(unix)]
+fn acp_agent_that_waits_for_a_tool(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let said = |result: Value| json!({"jsonrpc": "2.0", "id": "ID", "result": result}).to_string();
+    let call = "```malakt-tool\n{\"name\":\"q7xk2mvp\",\"arguments\":{}}\n```";
+    let chunk = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr",
+        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": call}}}});
+    let tell = |result: Value| {
+        let line = said(result).replace("\"ID\"", "'\"$id\"'");
+        format!("printf '%s\\n' '{line}'")
+    };
+    let script = format!(
+        "#!/bin/sh\n\
+         echo $$ >> \"$(dirname \"$0\")/pids\"\n\
+         while IFS= read -r line; do\n\
+           head=${{line%%'\"params\"'*}}\n\
+           id=$(printf '%s' \"$head\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$head\" in\n\
+             *'\"initialize\"'*) {hello} ;;\n\
+             *'\"session/new\"'*) {opened} ;;\n\
+             *'\"session/prompt\"'*) printf '%s\\n' '{chunk}'; {ended} ;;\n\
+           esac\n\
+         done\n",
+        hello = tell(json!({"protocolVersion": 1})),
+        opened = tell(json!({"sessionId": "h3nd8wzr"})),
+        ended = tell(json!({"stopReason": "end_turn"})),
+    );
+    let program = dir.join("z4nq8w-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_agents_waiting_for_the_phone_are_as_many_as_on_the_pc(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = acp_agent_that_waits_for_a_tool(dir.path());
+    let provider = common::add_agent_command(cx, &command);
+    let bot = Bot::joined(cx);
+    for at in 0..=malakt_ai::kept::MOST {
+        let more = json!({"prompt": "吾輩は猫である", "chat": format!("q7xk2mvp{at}")});
+        let ask = agent(&format!("c{at}"), provider, more);
+        during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    }
+    let pids = std::fs::read_to_string(dir.path().join("pids")).unwrap();
+    let running = || -> Vec<bool> {
+        let alive = |pid: &str| {
+            let asked = std::process::Command::new("kill")
+                .args(["-0", pid])
+                .stderr(std::process::Stdio::null())
+                .status();
+            asked.unwrap().success()
+        };
+        pids.lines().map(alive).collect()
+    };
+    let mut kept = vec![true; malakt_ai::kept::MOST + 1];
+    kept[0] = false;
+    for _ in 0..100 {
+        if running() == kept {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(running(), kept);
+}
+
 #[gpui_kit::test]
 fn an_agent_stopped_from_the_phone_ends_on_the_pc(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {

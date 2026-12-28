@@ -241,15 +241,9 @@ pub struct Desk {
 }
 
 impl Desk {
-    pub fn new(bridge: Bridge, session: &Entity<Session>, cx: &App) -> Self {
+    pub fn new(bridge: Bridge, session: &Entity<Session>, cx: &mut App) -> Self {
         let (changes, heard) = async_channel::unbounded();
-        let kept = kept::Shared::default();
-        let left = kept.clone();
-        cx.on_app_quit(move |_| {
-            kept::lock(&left).clear();
-            async {}
-        })
-        .detach();
+        let kept = kept::shared(cx);
         Self {
             kept,
             bridge,
