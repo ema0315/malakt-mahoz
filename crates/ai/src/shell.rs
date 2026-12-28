@@ -2425,7 +2425,7 @@ mod tests {
         .unwrap();
         assert!(rx.recv_timeout(LONG).unwrap() >= 1);
         assert!(rx.recv_timeout(LONG).is_err());
-        handle.0.kill().unwrap();
+        handle.kill().unwrap();
         assert_eq!(fake.ended().len(), 1);
     }
 
