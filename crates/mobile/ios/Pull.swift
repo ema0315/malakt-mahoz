@@ -93,6 +93,7 @@ final class PullView: UIView, UIGestureRecognizerDelegate {
         while let current = view {
             if current is UIControl || current is GripView || current is UITabBar { return false }
             if let writing, current === writing { return false }
+            if (current as? FocusArea)?.offering == true { return false }
             if current is WKWebView, pull.down || !edge { return false }
             if let scroll = current as? UIScrollView {
                 if pull.down {
