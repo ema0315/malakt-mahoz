@@ -7,7 +7,7 @@ use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{px, AnyWindowHandle, AppContext, Entity, Modifiers, MouseButton, TestAppContext};
 use malakt_core::pomodoro::{Media, Op, Phase, Run, Settings};
 use malakt_core::{Store, TaskDraft};
-use malakt_mahoz::now_playing::{self, NowPlayingReader};
+use malakt_mahoz::now_playing::{self, NowPlayingReader, TrackReading};
 use malakt_mahoz::pomodoro::{self, MediaSender};
 use malakt_mahoz::{db, MainView};
 use malakt_media::{Command, Failure, NowPlaying};
@@ -22,6 +22,7 @@ fn start(cx: &mut TestAppContext) -> Arc<Mutex<Vec<Command>>> {
             Ok(())
         })));
         cx.set_global(NowPlayingReader(Arc::new(|| Ok(None))));
+        cx.set_global(TrackReading(false));
         malakt_mahoz::init(store, cx)
     });
     sent
@@ -340,7 +341,8 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(NowPlayingReader(Arc::new(move || {
             read.lock().unwrap().clone()
-        })))
+        })));
+        cx.set_global(TrackReading(true));
     });
     open(cx);
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
@@ -408,12 +410,24 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
         ),
         "{error}"
     );
+    assert!(found(cx, window, "media-toggle"));
 
     *now.lock().unwrap() = Ok(None);
     cx.executor().advance_clock(now_playing::EVERY);
     cx.run_until_parked();
     assert_eq!(label(cx, "now-playing"), None);
     assert_eq!(label(cx, "now-playing-error"), None);
+    for id in ["media-previous", "media-toggle", "media-next"] {
+        assert!(!found(cx, window, id), "{id}");
+    }
+
+    cx.update(|cx| cx.set_global(TrackReading(false)));
+    cx.update_window(window, |_, window, _| window.refresh())
+        .unwrap();
+    cx.run_until_parked();
+    for id in ["media-previous", "media-toggle", "media-next"] {
+        assert!(found(cx, window, id), "{id}");
+    }
 }
 
 #[gpui_kit::test]
