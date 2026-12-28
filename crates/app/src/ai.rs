@@ -8550,6 +8550,20 @@ impl Session {
     }
 
     pub fn settings_label(&self) -> SharedString {
+        let parts = self.settings_parts();
+        if parts.is_empty() {
+            return Effort::Default.label().into();
+        }
+        parts.join("　").into()
+    }
+
+    pub fn settings_suffix(&self) -> SharedString {
+        let mut parts = self.settings_parts();
+        parts.retain(|part| part != Effort::Default.label());
+        parts.join("　").into()
+    }
+
+    fn settings_parts(&self) -> Vec<String> {
         let mut parts = Vec::new();
         if !self.effort_choices().is_empty() {
             parts.push(self.effort_label().to_owned());
@@ -8570,10 +8584,7 @@ impl Session {
             }
         }
         parts.retain(|part| !part.is_empty());
-        if parts.is_empty() {
-            return Effort::Default.label().into();
-        }
-        parts.join("　").into()
+        parts
     }
 
     pub fn default_model_label(&self) -> SharedString {

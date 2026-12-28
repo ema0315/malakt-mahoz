@@ -3923,13 +3923,11 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
         world.keys.set(provider, "q7xk2mvp").unwrap();
     }
     ui(cx, window, |window, _| {
-        for id in ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"] {
-            assert!(window.find(id).visible(), "{id}");
-        }
+        assert!(window.find("ai-pick-model").visible());
     });
     let before = read(cx, |s| (s.effort, s.model().to_owned()));
-    click(cx, window, "ai-pick-effort");
-    press_keys(cx, window, &["down", "down", "enter"]);
+    click(cx, window, "ai-pick-model");
+    press_keys(cx, window, &["right", "escape"]);
     assert_eq!(read(cx, |s| s.effort), malakt_ai::Effort::ALL[1]);
     assert_ne!(read(cx, |s| s.effort), before.0);
 
@@ -3941,7 +3939,7 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     );
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
 
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     input(cx, window, "qwen4");
     press(cx, window, "enter");
     assert_eq!(
@@ -3949,12 +3947,13 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
         (Provider::OpenCodeGo, "qwen4-max".into())
     );
 
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     input(cx, window, "gem");
     press(cx, window, "enter");
+    press(cx, window, "escape");
     assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
 
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     press_keys(cx, window, &["up", "escape"]);
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
     assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
@@ -4050,7 +4049,7 @@ fn searching_services_offers_the_newest_release_of_a_service_used_before(cx: &mu
     };
     assert_eq!(found(cx), [(Provider::Claude, "claude-opus-5-6".into())]);
 
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     cx.run_until_parked();
     assert_eq!(
         found(cx),
@@ -4127,11 +4126,10 @@ fn the_openai_api_lists_its_models_and_recommends_the_newest(cx: &mut TestAppCon
     );
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     input(cx, window, "ChatGPT API");
     press(cx, window, "enter");
     assert_eq!(read(cx, |s| s.provider), Provider::OpenAi);
-    click(cx, window, "ai-pick-model");
     cx.run_until_parked();
     assert_eq!(read(cx, |s| s.error.clone()), None);
     let groups = read(cx, |s| malakt_mahoz::ai_pick::model_groups(s, ""));
@@ -4166,7 +4164,7 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     let world = start(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     input(cx, window, "q7xk2mvp");
     press(cx, window, "enter");
     assert_eq!(
@@ -6233,20 +6231,16 @@ fn the_parallel_chat_window_has_the_ai_settings_of_every_bot_window(cx: &mut Tes
     cx.update(|cx| malakt_mahoz::open_threads(&chat, cx).unwrap());
     let threads = cx.update(|cx| cx.windows()[before]);
     ui(cx, threads, |window, _| {
-        for id in [
-            "ai-pick-provider",
-            "ai-pick-model",
-            "ai-pick-effort",
-            "ai-menu",
-        ] {
+        for id in ["ai-pick-model", "ai-menu"] {
             assert!(window.try_find(id).is_some(), "{id}");
         }
     });
 
     let effort = Effort::High;
     assert_ne!(cx.update(|cx| worker.read(cx).effort), effort);
-    click(cx, threads, "ai-pick-effort");
-    pick_menu_item(cx, threads, effort.label());
+    click(cx, threads, "ai-pick-model");
+    click(cx, threads, "ai-pick-effort-high");
+    press(cx, threads, "escape");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| worker.read(cx).effort), effort);
     assert_eq!(read(cx, |s| s.bot_choice(&bot).effort), effort);
@@ -9281,7 +9275,9 @@ fn a_local_model_without_depths_shows_none_and_sends_none(cx: &mut TestAppContex
     let offered = cx.update(|cx| session.read(cx).efforts_of(&choice, cx));
     assert!(offered.is_empty());
     click(cx, window, "ai-settings-toggle");
-    assert!(!found(cx, window, "ai-pick-effort"));
+    click(cx, window, "ai-pick-model");
+    assert!(!found(cx, window, "ai-pick-effort-default"));
+    press(cx, window, "escape");
     world.reply(ollama_text("泣いていた"));
     say(cx, window, &pane, "恐ろ");
     wait(cx, "わなかった", |s| !s.busy);
@@ -13979,7 +13975,9 @@ fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
     assert_eq!(read(b, shown), before);
     let (window, view) = open(b, wide());
     open_chat(b, window, &view);
-    assert!(found(b, window, "ai-pick-effort"));
+    click(b, window, "ai-pick-model");
+    assert!(found(b, window, "ai-pick-effort-ultra"));
+    press(b, window, "escape");
     assert_eq!(read(b, |s| s.settings_label()), "ultra　Fast");
     wait(b, "取り直しの失敗", |s| s.models_fault().is_some());
     assert_eq!(read(b, shown), before);
@@ -16407,10 +16405,8 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
         )
     );
     click(cx, window, "ai-settings-toggle");
-    ui(cx, window, |window, cx| {
-        window.click("ai-pick-effort", cx);
-    });
-    press_keys(cx, window, &["down", "enter"]);
+    click(cx, window, "ai-pick-model");
+    click(cx, window, "ai-pick-effort-low");
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
@@ -16809,7 +16805,7 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert!(listed.iter().any(|p| p.as_str() == "custom-2"));
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
-    click(cx, window, "ai-pick-provider");
+    open_services(cx, window);
     let mut shown = 0;
     ui(cx, window, |window, _| {
         shown = window.find_all_by_label("q7xk2mvp　API").len();
@@ -20448,4 +20444,9 @@ fn a_repeat_lights_only_the_main_bot_while_another_is_picked(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(lit.into_iter().collect::<Vec<_>>(), vec![main]);
     assert!(!talking);
+}
+
+fn open_services(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    click(cx, window, "ai-pick-model");
+    click(cx, window, "ai-pick-service");
 }

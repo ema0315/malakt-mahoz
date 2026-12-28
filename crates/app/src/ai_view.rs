@@ -979,7 +979,7 @@ impl AiPane {
         let shell_input = cx.new(|cx| InputState::new(window, cx));
         let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
         let react_query = cx.new(|cx| InputState::new(window, cx).placeholder(mark!("検索")));
-        let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx));
+        let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx).whole());
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
 
         let stream_text = cx.new(|cx| {
@@ -5484,11 +5484,10 @@ impl AiPane {
     }
 
     fn render_pills(&self, tight: Tight, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
         let session = self.session.read(cx);
         let provider = session.provider;
         let model = session.model().to_owned();
-        let pane = cx.entity().downgrade();
-        let named = tight < Tight::Icon;
         let cut = tight == Tight::Cut;
         let held = |pill: AnyElement| {
             div()
@@ -5498,28 +5497,63 @@ impl AiPane {
                 .child(pill)
                 .into_any_element()
         };
-        let pill = |id: &'static str, label: SharedString, tip: SharedString| {
-            button(id)
-                .ghost()
-                .small()
-                .h(px(28.))
-                .px_1p5()
-                .label(label)
-                .dropdown_caret(true)
-                .tooltip(tip)
-                .tooltip_placement(Placement::Right)
-                .map_button(|b| b.min_w_0().when(cut, |b| b.flex_shrink(1.)))
-        };
         let mut pills = Vec::new();
         let usage_key = session.key.clone();
         let (agent_profile, agent_runs) = (session.agent_profile.clone(), session.agent_place());
         let open = self.picker.read(cx).open();
         let focus = self.picker.read(cx).focus_handle(cx);
-        let picker = |id: &'static str, kind: Kind, trigger: Unpressed| {
-            let (shown, changed) = (self.picker.clone(), self.picker.downgrade());
-            gpui_kit::component::popover::Popover::new(id)
+        let (shown, id): (SharedString, SharedString) = if !model.is_empty() {
+            let label = session.model_label(&model);
+            (
+                crate::ai_pick::short_model(provider.label(), &label),
+                model.clone().into(),
+            )
+        } else {
+            let unset = if provider.compat().is_some() && !provider.is_agent() {
+                say!("未選択").into()
+            } else {
+                session.default_model_label()
+            };
+            let named = format!("{}　{unset}", provider.label());
+            (named.into(), say!("モデル").into())
+        };
+        let settings = session.settings_suffix();
+        let tip: SharedString = format!("{}　{id}", provider.full_label()).into();
+        let busy = session.models_busy();
+        let trigger = button("ai-pick-model")
+            .ghost()
+            .small()
+            .h(px(28.))
+            .px_1p5()
+            .accessibility_label(provider.full_label())
+            .child(crate::ai_pick::access_badge(provider.access(), false))
+            .child(div().min_w_0().truncate().child(shown))
+            .when(!settings.is_empty(), |b| {
+                b.child(
+                    div()
+                        .flex_none()
+                        .text_color(theme.muted_foreground)
+                        .child(settings),
+                )
+            })
+            .dropdown_caret(!busy)
+            .when(busy, |b| {
+                b.child(
+                    div()
+                        .id("ai-pick-models-busy")
+                        .flex_none()
+                        .child(gpui_kit::component::spinner::Spinner::new().small())
+                        .test_support(),
+                )
+            })
+            .tooltip(tip)
+            .tooltip_placement(Placement::Right)
+            .map_button(|b| b.min_w_0().when(cut, |b| b.flex_shrink(1.)));
+        let (content, changed) = (self.picker.clone(), self.picker.downgrade());
+        pills.push(held(
+            gpui_kit::component::popover::Popover::new("ai-pick-model-menu")
                 .anchor(Anchor::BottomLeft)
-                .open(open == Some(kind))
+                .open(open.is_some())
                 .track_focus(&focus)
                 .p_0()
                 .w(px(280.))
@@ -5527,136 +5561,16 @@ impl AiPane {
                     let open = *open;
                     let _ = changed.update(cx, |picker, cx| {
                         if open {
-                            picker.show(kind, window, cx);
+                            picker.show(Kind::Model, window, cx);
                         } else {
-                            picker.hide(kind, cx);
+                            picker.close(cx);
                         }
                     });
                 })
                 .trigger(trigger.on_click(|_, _, _| {}))
-                .content(move |_, _, _| shown.clone().into_any_element())
-        };
-        pills.push(held(
-            picker(
-                "ai-pick-provider-menu",
-                Kind::Service,
-                button("ai-pick-provider")
-                    .ghost()
-                    .small()
-                    .h(px(28.))
-                    .px_1p5()
-                    .accessibility_label(provider.full_label())
-                    .child(crate::ai_pick::service_name(provider, named))
-                    .dropdown_caret(true)
-                    .when(!named, |b| {
-                        b.tooltip(provider.full_label())
-                            .tooltip_placement(Placement::Right)
-                    })
-                    .map_button(|b| b.min_w_0().when(cut, |b| b.flex_shrink(1.))),
-            )
-            .into_any_element(),
-        ));
-        pills.push({
-            let (shown, tip): (SharedString, SharedString) = if !model.is_empty() {
-                (session.model_label(&model), model.clone().into())
-            } else if provider.compat().is_some() && !provider.is_agent() {
-                (say!("未選択").into(), say!("モデル").into())
-            } else {
-                (session.default_model_label(), say!("モデル").into())
-            };
-            let tip = if cut && model.is_empty() {
-                shown.clone()
-            } else {
-                tip
-            };
-            held(
-                picker(
-                    "ai-pick-model-menu",
-                    Kind::Model,
-                    pill("ai-pick-model", shown, tip).when(session.models_busy(), |b| {
-                        b.dropdown_caret(false).child(
-                            div()
-                                .id("ai-pick-models-busy")
-                                .flex_none()
-                                .child(gpui_kit::component::spinner::Spinner::new().small())
-                                .test_support(),
-                        )
-                    }),
-                )
+                .content(move |_, _, _| content.clone().into_any_element())
                 .into_any_element(),
-            )
-        });
-        let efforts = session.effort_choices();
-        let controls = session.model_controls();
-        if !efforts.is_empty() || !controls.is_empty() {
-            let pane = pane.clone();
-            let values = session.model_values(&model);
-            let shown_effort = session.effort_label();
-            let tip: SharedString = if cut {
-                session.settings_label()
-            } else if controls.is_empty() {
-                say!("考える深さ").into()
-            } else {
-                say!("モデルの設定").into()
-            };
-            pills.push(held(
-                pill("ai-pick-effort", session.settings_label(), tip)
-                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
-                        if !controls.is_empty() && !efforts.is_empty() {
-                            menu = menu.label(say!("考える深さ"));
-                        }
-                        for e in efforts.iter().copied() {
-                            let pane = pane.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(e.label())
-                                    .checked(e.label() == shown_effort)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = pane.update(cx, |this, cx| {
-                                            this.session.update(cx, |s, cx| s.set_effort(e, cx));
-                                        });
-                                    }),
-                            );
-                        }
-                        let set = |id: &str, value: &str| {
-                            let (pane, id, value) = (pane.clone(), id.to_owned(), value.to_owned());
-                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                                let _ = pane.update(cx, |this, cx| {
-                                    this.session
-                                        .update(cx, |s, cx| s.set_model_param(&id, &value, cx));
-                                });
-                            }
-                        };
-                        for control in controls.iter().filter(|c| !c.switch) {
-                            let current = malakt_ai::cursor::param_value(&values, &control.id);
-                            menu = menu.separator().label(control.label.clone());
-                            for choice in &control.choices {
-                                let label = malakt_ai::cursor::value_label(control, &choice.value);
-                                menu = menu.item(
-                                    PopupMenuItem::new(label)
-                                        .checked(Some(choice.value.as_str()) == current)
-                                        .on_click(set(&control.id, &choice.value)),
-                                );
-                            }
-                        }
-                        menu = menu.separator();
-                        for control in controls.iter().filter(|c| c.switch) {
-                            let current = malakt_ai::cursor::param_value(&values, &control.id)
-                                .unwrap_or_default();
-                            let other = control.choices.iter().find(|c| c.value != current);
-                            let Some(other) = other else {
-                                continue;
-                            };
-                            menu = menu.item(
-                                PopupMenuItem::new(control.label.clone())
-                                    .checked(malakt_ai::cursor::is_on(current))
-                                    .on_click(set(&control.id, &other.value)),
-                            );
-                        }
-                        menu
-                    })
-                    .into_any_element(),
-            ));
-        }
+        ));
         let context = session.context_meter();
         let agent = provider.is_agent().then(|| crate::usage::AgentShell {
             label: crate::term::agent_shell_label(agent_runs.as_deref(), cx),

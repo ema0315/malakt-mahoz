@@ -3773,7 +3773,7 @@ fn keeps_the_usage_inside_its_button_here(cx: &mut TestAppContext, spot: Spot) {
             face.right() <= pill.right(),
             "{spot:?} {width}: {face:?} {pill:?}"
         );
-        let service = bounds_here(cx, &here, "ai-pick-provider");
+        let service = bounds_here(cx, &here, "ai-pick-model");
         assert!(
             service.top() < pill.bottom() && pill.top() < service.bottom(),
             "{spot:?} {width}: {service:?} {pill:?}"
@@ -4060,8 +4060,9 @@ fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
         (2, "q7xk2mvp-xhigh".into()),
         "{spot:?}"
     );
-    click_here(cx, &here, "ai-pick-effort");
-    pick_menu_item_here(cx, &here, "fast");
+    click_here(cx, &here, "ai-pick-model");
+    click_here(cx, &here, "ai-pick-switch-fast");
+    press_here(cx, &here, "escape");
     for _ in 0..1500 {
         cx.run_until_parked();
         on.run_until_parked();
@@ -4374,9 +4375,9 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
     until(cx, "モデルの一覧", &|s| {
         s.listed.len() == 2 && !s.models_busy()
     });
-    assert!(!found_here(cx, &here, "ai-pick-effort"), "{spot:?}");
 
     click_here(cx, &here, "ai-pick-model");
+    assert!(!found_here(cx, &here, "ai-pick-effort-high"), "{spot:?}");
     ui(&mut on, here.window, |window, cx| {
         window.input("Y9fz", cx);
         window.press("enter", cx);
@@ -4389,26 +4390,18 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
         efforts.map(|e| e.label()).collect::<Vec<_>>()
     });
     assert_eq!(efforts, ["標準", "high", "ultra"], "{spot:?}");
-    let at = ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"]
-        .map(|id| bounds_here(cx, &here, id));
-    for (ix, pill) in at.iter().enumerate() {
-        assert!(pill.size.width > px(40.), "{spot:?}: {at:?}");
-        assert_eq!(pill.top(), at[0].top(), "{spot:?}: {at:?}");
-        assert!(
-            at[ix + 1..].iter().all(|other| !pill.intersects(other)),
-            "{spot:?}: {at:?}"
-        );
-    }
-    click_here(cx, &here, "ai-pick-effort");
-    pick_menu_item_here(cx, &here, "ultra");
+    let button = bounds_here(cx, &here, "ai-pick-model");
+    assert!(button.size.width > px(40.), "{spot:?}: {button:?}");
+    click_here(cx, &here, "ai-pick-model");
+    click_here(cx, &here, "ai-pick-effort-ultra");
     until(cx, "選んだ深さ", &|s| s.effort.label() == "ultra");
-    click_here(cx, &here, "ai-pick-effort");
-    pick_menu_item_here(cx, &here, "Fast");
+    click_here(cx, &here, "ai-pick-switch-fast");
     let fast = |s: &Session| {
         let values = s.model_values("y9fz3wqd");
         malakt_ai::cursor::param_value(&values, "fast").map(str::to_owned)
     };
     until(cx, "選んだ速さ", &|s| fast(s).as_deref() == Some("on"));
+    press_here(cx, &here, "escape");
     let shown = on.update(|cx| talk.read(cx).settings_label());
     assert_eq!(shown, "ultra　Fast", "{spot:?}");
 
@@ -4681,7 +4674,7 @@ fn offers_the_newest_listed_models_in_the_service_search_here(cx: &mut TestAppCo
             .insert(url.to_owned(), ids.map(str::to_owned).to_vec());
     }
     let here = place(cx, &world, spot, &world.a.id.clone());
-    click_here(cx, &here, "ai-pick-provider");
+    open_services_here(cx, &here);
     let on = here.cx(cx);
     for _ in 0..4 {
         cx.run_until_parked();
@@ -12840,9 +12833,10 @@ fn the_service_button_shows_how_the_service_is_paid_for_here(cx: &mut TestAppCon
         ("Claude Code ACP", "acp-claude", "square-terminal"),
         ("ローカル AI", "local", "monitor"),
     ] {
-        click_here(cx, &here, "ai-pick-provider");
+        open_services_here(cx, &here);
         type_here(cx, &here, query);
         press_here(cx, &here, "enter");
+        press_here(cx, &here, "escape");
         let on = here.cx(cx);
         let chosen = on.update(|cx| here.chat.read(cx).session().read(cx).provider.as_str());
         assert_eq!(chosen, provider, "{spot:?}");
@@ -13737,7 +13731,7 @@ fn keeps_services_without_settings_below_and_opens_their_settings_here(
     config.agents = Arc::new(|_| Some(vec!["acp-codex".into()]));
     cx.update(|cx| malakt_mahoz::ai::init(config, cx));
     let here = place(cx, &world, spot, &world.a.id.clone());
-    click_here(cx, &here, "ai-pick-provider");
+    open_services_here(cx, &here);
     let mut on = here.cx(cx);
     let rows = |on: &mut TestAppContext, query: &str| {
         on.update(|cx| {
@@ -14151,7 +14145,7 @@ fn an_agent_that_was_not_found_is_chosen_from_the_talk_here(cx: &mut TestAppCont
     });
     settle(cx, &|s| !s.is_set(opencode));
 
-    click_here(cx, &here, "ai-pick-provider");
+    open_services_here(cx, &here);
     type_here(cx, &here, "opencode");
     let at = here.cx(cx).update(|cx| {
         use malakt_mahoz::ai_pick::{entries, Entry, Kind};
@@ -14955,3 +14949,8 @@ every_place!(
     every_place_keeps_the_model_picked_here_as_the_start_of_its_service,
     keeps_the_model_picked_here_as_the_start_of_its_service
 );
+
+fn open_services_here(cx: &mut TestAppContext, here: &Here) {
+    click_here(cx, here, "ai-pick-model");
+    click_here(cx, here, "ai-pick-service");
+}
