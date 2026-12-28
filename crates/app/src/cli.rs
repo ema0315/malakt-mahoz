@@ -347,6 +347,7 @@ fn json(value: &impl serde::Serialize) -> Result<String, Failure> {
 #[cfg(test)]
 mod tests {
     use super::{run, run_by, USAGE};
+    use crate::lineage::Launched;
     use malakt_core::{Status, Store, TaskDraft};
 
     fn call(store_path: &std::path::Path, args: &[&str]) -> (i32, String, String) {
