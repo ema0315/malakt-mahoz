@@ -258,6 +258,55 @@ fn a_phone_that_connects_again_replaces_its_old_connection() {
 }
 
 #[test]
+fn a_connection_that_is_answered_late_does_not_replace_a_newer_one() {
+    let pc = pc();
+    let phone = Keys::generate().unwrap();
+    pc.know(&phone, "d1");
+    let slow = std::net::TcpListener::bind((loopback()[0], 0)).unwrap();
+    let port = slow.local_addr().unwrap().port();
+    let host = (loopback()[0], pc.host.port());
+    let (reached, reaching) = mpsc::channel();
+    let (go, going) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let (from, _) = slow.accept().unwrap();
+        let to = std::net::TcpStream::connect(host).unwrap();
+        reached.send(()).unwrap();
+        going.recv().unwrap();
+        for (mut read, mut write) in [
+            (from.try_clone().unwrap(), to.try_clone().unwrap()),
+            (to, from),
+        ] {
+            thread::spawn(move || {
+                let _ = std::io::copy(&mut read, &mut write);
+                let _ = write.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    let (keys, public) = (phone.clone(), pc.keys.public);
+    let (tx, old) = mpsc::channel();
+    let opening = thread::spawn(move || {
+        let heard = move |said| {
+            let _ = tx.send(said);
+        };
+        let guest = Guest::open(&keys, &public, port, &loopback(), &[], || false, heard).unwrap();
+        guest.send(json!({"do": "hello"})).unwrap();
+        guest
+    });
+    reaching.recv_timeout(WAIT).unwrap();
+    let (guest, _heard) = pc.open(&phone).unwrap();
+    until("新しい接続", || {
+        pc.room.open.lock().unwrap().len() == 1
+    });
+    go.send(()).unwrap();
+    let _old = opening.join().unwrap();
+    assert!(matches!(old.recv_timeout(WAIT), Ok(Said::Closed)));
+    assert_eq!(
+        guest.ask(json!({"do": "echo", "text": "a"}), WAIT).unwrap(),
+        "a"
+    );
+}
+
+#[test]
 fn a_long_text_arrives_whole() {
     let pc = pc();
     let phone = Keys::generate().unwrap();
