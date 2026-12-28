@@ -2164,7 +2164,10 @@ fn an_event_of_the_phone_and_a_task_are_synced_with_one_request() {
     let mut m = Client::open(dir.path().join("r5h2kw")).unwrap();
     let ws = space(&mut m, "m5zx82", None);
     let places = send(&mut m, json!({"action":"agenda_places"}));
-    assert_eq!(places["places"][0], json!({"id":ws,"name":"m5zx82"}));
+    assert_eq!(
+        places["places"][0],
+        json!({"id":ws,"name":"m5zx82","within":[]})
+    );
     let day = malakt_core::view::add_days(&malakt_core::view::today(), 4);
     let (start, due) = (format!("{day} 14:00"), format!("{day} 15:00"));
     let item = json!({"id":"p6u4l1","title":"ov2n7j","description":"","start":start,"due":due});

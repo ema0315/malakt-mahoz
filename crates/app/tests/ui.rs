@@ -17575,6 +17575,9 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
         tap(window, "settings-update-now", cx)
     });
     pump(a, b);
+    assert!(installed.lock().unwrap().is_empty());
+    a.executor().advance_clock(malakt_mahoz::update::SHOWN);
+    pump(a, b);
     assert_eq!(
         *installed.lock().unwrap(),
         ["0.2.0"],
@@ -21639,8 +21642,10 @@ fn found_in(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> bool 
 
 fn close_the_top_dialog_here(cx: &mut TestAppContext, here: &TaskHere, by_button: bool) {
     ui(cx, here.window, |window, cx| {
-        let id = ["dialog", "dialog-close"][usize::from(by_button)];
-        let bounds = window.find_all(id).last().unwrap().bounds();
+        let bounds = match by_button {
+            true => window.within("dialog").find("dialog-close").bounds(),
+            false => window.find_all("dialog").last().unwrap().bounds(),
+        };
         let at = match by_button {
             true => bounds.center(),
             false => bounds.origin - gpui_kit::point(px(8.), px(8.)),
