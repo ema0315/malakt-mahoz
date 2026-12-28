@@ -1270,6 +1270,11 @@ private let turnLimit = 120
         await tap("filter:sort")
         await tap("menu:降順")
         await wait("rows upside down") { await visible() != up }
+        await tap("filter:priority")
+        await tap("menu:高")
+        await wait("priority chosen") { shows("clear:優先度") }
+        await tap("clear:優先度")
+        await wait("priority cleared") { !shows("clear:優先度") }
     }
 
     private func pickAll() async throws {
