@@ -3299,8 +3299,12 @@ fn updates_api_cost_after_a_reply_here(cx: &mut TestAppContext, spot: Spot) {
     hover_usage_here(cx, &here, None);
     let month = chrono::Local::now().format("%-m").to_string();
     assert_eq!(
-        usage_tip_here(cx, &here)[..2],
-        ["今日 約 $6.00".to_owned(), format!("{month} 月 約 $6.00")],
+        usage_tip_here(cx, &here)[..3],
+        [
+            "セッション 約 $6.00".to_owned(),
+            "今日 約 $6.00".to_owned(),
+            format!("{month} 月 約 $6.00")
+        ],
         "{spot:?}"
     );
 }
@@ -3619,7 +3623,11 @@ fn shows_api_cost_on_hover_here(cx: &mut TestAppContext, spot: Spot) {
     let month = chrono::Local::now().format("%-m").to_string();
     assert_eq!(
         usage_tip_here(cx, &here),
-        ["今日 $0.00".to_owned(), format!("{month} 月 $0.00")],
+        [
+            "セッション $0.00".to_owned(),
+            "今日 $0.00".to_owned(),
+            format!("{month} 月 $0.00")
+        ],
         "{spot:?}"
     );
 }
@@ -5571,9 +5579,9 @@ fn keeps_the_rows_when_a_terminal_changes_here(cx: &mut TestAppContext, spot: Sp
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let cx = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("どこで生れたか");
     say_here(cx, &here, "名前は");
-    wait_here(cx, &here, "はい");
+    wait_here(cx, &here, "どこで生れたか");
     let window = here.window;
     bring_forward(cx, window);
     for _ in 0..30 {
@@ -5595,9 +5603,9 @@ fn keeps_the_rows_while_typing_and_on_unrelated_writes_here(cx: &mut TestAppCont
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     let cx = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("どこで生れたか");
     say_here(cx, &here, "名前は");
-    wait_here(cx, &here, "はい");
+    wait_here(cx, &here, "どこで生れたか");
     let window = here.window;
     bring_forward(cx, window);
     let pane = here.chat.clone();
