@@ -452,6 +452,7 @@ pub fn endpoint(server: &Server, key: &str) -> Endpoint {
         fallbacks: false,
         prefix_ttl: None,
         plan: false,
+        speed: Default::default(),
     }
 }
 

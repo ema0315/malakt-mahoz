@@ -634,9 +634,15 @@ impl Speech<'_, '_> {
 
 impl Line for Speech<'_, '_> {
     fn endpoint(&self) -> Result<Endpoint, String> {
-        self.reach
+        let mut endpoint = self
+            .reach
             .endpoint(&held(&self.hands.values), self.model, self.effort)
-            .map_err(|why| why.to_string())
+            .map_err(|why| why.to_string())?;
+        if endpoint.plan {
+            let speed = super::agent::speed(&held(self.hands.store), self.model);
+            endpoint.speed = speed.map_err(|why| why.to_string())?;
+        }
+        Ok(endpoint)
     }
 
     fn send(

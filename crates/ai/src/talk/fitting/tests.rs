@@ -46,6 +46,7 @@ impl Line for Mock {
             fallbacks: false,
             prefix_ttl: None,
             plan: self.plan,
+            speed: Default::default(),
         })
     }
 

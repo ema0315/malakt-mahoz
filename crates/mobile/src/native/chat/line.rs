@@ -201,6 +201,7 @@ pub(super) fn practice() -> Endpoint {
         fallbacks: false,
         prefix_ttl: None,
         plan: false,
+        speed: Default::default(),
     }
 }
 
@@ -486,6 +487,7 @@ mod tests {
                 fallbacks: false,
                 prefix_ttl: None,
                 plan: false,
+                speed: Default::default(),
             })
         }
 

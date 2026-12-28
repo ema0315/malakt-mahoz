@@ -1,3 +1,4 @@
+use malakt_words::say;
 use std::borrow::Cow;
 use std::cell::RefCell;
 
@@ -336,11 +337,12 @@ fn send(
 ) -> Result<(Wire, Reply), String> {
     let wire = endpoint.wire;
     let held = RefCell::new(String::new());
-    let send = |effort| {
+    let send = |effort, endpoint: &Endpoint| {
         written.borrow_mut().clear();
         held.borrow_mut().clear();
         tell(Step::Sending);
-        let body = body(ask, effort, turns, endpoint);
+        let mut body = body(ask, effort, turns, endpoint);
+        endpoint.speed.put(&mut body);
         line.send(endpoint, &body, &|text| {
             if ask.show_writing && !text.is_empty() {
                 let mut shown = shown_now(&mut held.borrow_mut(), text);
@@ -354,17 +356,32 @@ fn send(
             }
         })
     };
-    let response = match send(ask.effort) {
+    let response = match send(ask.effort, endpoint) {
         Err(_) if line.stopped() => return Err(String::new()),
         Err(error) if wire == Wire::Messages && wire::learn_output_cap(ask.model, &error) => {
-            send(ask.effort)?
+            send(ask.effort, endpoint)?
+        }
+        Err(error) if endpoint.speed.without_refused(&error).is_some() => {
+            if let Some((speed, name)) = endpoint.speed.without_refused(&error) {
+                tell(Step::Notice(say!(
+                    "ChatGPT が {name} を受け付けなかったので、指定を外して送りました。",
+                    name
+                )));
+                let slower = Endpoint {
+                    speed,
+                    ..endpoint.clone()
+                };
+                send(ask.effort, &slower)?
+            } else {
+                return Err(error);
+            }
         }
         Err(error)
             if wire != Wire::Cursor
                 && ask.effort != Effort::Default
                 && reply::refuses_effort(&error) =>
         {
-            send(Effort::Default)?
+            send(Effort::Default, endpoint)?
         }
         sent => sent?,
     };
@@ -441,6 +458,7 @@ mod tests {
                 fallbacks: false,
                 prefix_ttl: None,
                 plan: false,
+                speed: Default::default(),
             })
         }
 
