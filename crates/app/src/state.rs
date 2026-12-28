@@ -766,6 +766,7 @@ pub struct MainView {
     pub bar_pressed: std::rc::Rc<std::cell::Cell<bool>>,
     pub columns: Vec<TableColumn>,
     pub list_width: f32,
+    pub list_filters_open: bool,
     pub column_resize: Option<(Column, f32, f32)>,
     pub list_scroll: gpui_kit::base::VirtualListScrollHandle,
     pub due_scroll: UniformListScrollHandle,
@@ -1537,6 +1538,7 @@ impl MainView {
             assignee_picker: false,
             columns: Column::ALL.map(TableColumn::new).to_vec(),
             list_width: f32::INFINITY,
+            list_filters_open: false,
             column_resize: None,
             column_menu: None,
             list_scroll: gpui_kit::base::VirtualListScrollHandle::new(),
@@ -6540,6 +6542,14 @@ impl MainView {
         }
     }
 
+    fn close_list_filters(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = std::mem::take(&mut self.list_filters_open);
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.faults_open) {
             cx.notify();
@@ -6563,8 +6573,10 @@ impl MainView {
         let child = self.focused_child();
         if !self.covered(cx) {
             let left = match &child {
-                Some(child) => child.update(cx, |c, cx| c.leave_list_input(window, cx)),
-                None => self.leave_list_input(window, cx),
+                Some(child) => child.update(cx, |c, cx| {
+                    c.leave_list_input(window, cx) || c.close_list_filters(cx)
+                }),
+                None => self.leave_list_input(window, cx) || self.close_list_filters(cx),
             };
             if left {
                 return;
