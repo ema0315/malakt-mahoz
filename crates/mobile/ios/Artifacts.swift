@@ -288,21 +288,23 @@ struct ArtifactPage: View {
     private func leave() { if !window.move(true) { window.go(Place()) } }
 
     private var tools: some View {
-        HStack(spacing: s(0.5)) {
+        HStack(spacing: s(1)) {
             if !(page.values["task"] ?? "").isEmpty {
-                Btn(page.name("task"), "list-todo", fill: .ghost, size: .s, tag: "artifact-task") { m.go(["go": "task", "id": page.values["task"] ?? ""]) }
+                Cluster {
+                    Btn(page.name("task"), "list-todo", fill: .ghost, size: .s, tag: "artifact-task") { m.go(["go": "task", "id": page.values["task"] ?? ""]) }
+                }
             }
             Spacer(minLength: 0)
-            Btn(icon: "pencil", fill: .ghost, size: .s, tip: tr("編集"), tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
-            TrafficButton(m: m, traffic: m.traffic(id))
-            Btn(icon: "history", fill: .ghost, size: .s, tip: tr("バージョン履歴"), enabled: !page.choices("version").isEmpty, place: versions)
-            Btn(icon: "file-down", fill: .ghost, size: .s, tip: tr("ダウンロード", of: "action")) { m.downloadArtifact(id) }
-            Btn(icon: "code-xml", fill: .ghost, size: .s, tip: tr("HTML で保存"), tag: "snapshot-artifact", enabled: page.shown != nil) { snapshot() }
-            Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
+            Cluster {
+                Btn(icon: "pencil", fill: .ghost, size: .s, tip: tr("編集"), tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
+                TrafficButton(m: m, traffic: m.traffic(id))
+                Btn(icon: "history", fill: .ghost, size: .s, tip: tr("バージョン履歴"), enabled: !page.choices("version").isEmpty, place: versions)
+                Btn(icon: "file-down", fill: .ghost, size: .s, tip: tr("ダウンロード", of: "action")) { m.downloadArtifact(id) }
+                Btn(icon: "code-xml", fill: .ghost, size: .s, tip: tr("HTML で保存"), tag: "snapshot-artifact", enabled: page.shown != nil) { snapshot() }
+                Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
+            }
         }
-        .padding(.horizontal, s(1))
-        .frame(minHeight: u(30))
-        .bottomLine()
+        .padding(.horizontal, 6).padding(.vertical, 6)
     }
 
     private func snapshot() {

@@ -12,11 +12,6 @@ private let broad: Set<String> = [
 ]
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
 private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
-private let roomed: Set<String> = [
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
-    "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
-    "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
-]
 
 extension Mobile {
     func settings(_ section: String = "", _ about: String = "", fitting: String = "") {
@@ -592,7 +587,7 @@ private struct SettingRow: View {
                     .frame(minHeight: s(6))
                     control.wide()
                 }
-            } else if broad.contains(kind) || id == "AlertHour" {
+            } else if broad.contains(kind) {
                 VStack(alignment: .leading, spacing: s(3)) {
                     label.wide()
                     control.wide()
@@ -820,8 +815,8 @@ private struct Kept<Content: View>: View {
 
     var body: some View {
         HStack(spacing: s(1)) {
-            content
             Back(m: m, row: row)
+            content
         }
     }
 }
@@ -829,10 +824,9 @@ private struct Kept<Content: View>: View {
 private struct Back: View {
     @ObservedObject var m: Mobile
     let row: Record
-    var high = TOUCH
 
     var body: some View {
-        if let back = m.backOf(row) { Reset(run: back) } else if roomed.contains(row.selfID) { Color.clear.frame(width: TOUCH, height: high) }
+        if let back = m.backOf(row) { Reset(run: back) }
     }
 }
 
@@ -848,7 +842,7 @@ private struct Control: View {
 
     var body: some View {
         switch row.text("look") {
-        case "chips": if folded.contains(id) { choice } else { Picks(m: m, row: row, end: !gathered.contains(id) && id != "AlertHour", kept: !gathered.contains(id)) }
+        case "chips": if folded.contains(id) { choice } else { Picks(m: m, row: row, kept: !gathered.contains(id)) }
         case "switch", "catch_os":
             Kept(m, row) { OnOff(value == "true", tip: row.text("name"), tag: "switch:\(id)") { m.put(row, $0) } }
         case "slider": slider
@@ -874,8 +868,10 @@ private struct Control: View {
     private var choice: some View {
         let choices = row.rows("choices")
         return Kept(m, row) {
-            Central(choices.first { $0.selfID == value }?.text("name") ?? "", tag: "menu:\(id)", tip: row.text("name"), wide: true) { rect in
-                m.layers.menu(rect, choices.map { one in Choice(one.text("name"), "", one.selfID == value) { m.put(row, one.selfID) } })
+            Limit(max: CONTROL) {
+                Central(choices.first { $0.selfID == value }?.text("name") ?? "", tag: "menu:\(id)", tip: row.text("name")) { rect in
+                    m.layers.menu(rect, choices.map { one in Choice(one.text("name"), "", one.selfID == value) { m.put(row, one.selfID) } })
+                }
             }
         }
     }
@@ -902,14 +898,16 @@ private struct Openers<Rest: View>: View {
     private var id: String { row.selfID }
 
     private func opener(_ tag: String, _ run: @escaping () -> Void) -> some View {
-        Kept(m, row) { Opener(row.text("text"), "", tag: tag, run: run).frame(maxWidth: CONTROL) }
+        Kept(m, row) { Limit(max: CONTROL) { Opener(row.text("text"), "", tag: tag, hug: true, run: run) } }
     }
 
     var body: some View {
         switch row.text("look") {
         case "app_icon":
             Kept(m, row) {
-                Opener(row.text("text"), "", tag: "app-icon", run: { m.pickAppIcon(row) }) { AppFace(icon: row.text("value"), color: row.text("tint")) }.frame(maxWidth: CONTROL)
+                Limit(max: CONTROL) {
+                    Opener(row.text("text"), "", tag: "app-icon", hug: true, run: { m.pickAppIcon(row) }) { AppFace(icon: row.text("value"), color: row.text("tint")) }
+                }
             }
         case "font": opener("font:\(id)") { m.pickFont(row) }
         case "scene": opener("scene") { m.pickScene(row) }
@@ -996,7 +994,6 @@ private struct Editors: View {
 private struct Picks: View {
     @ObservedObject var m: Mobile
     let row: Record
-    let end: Bool
     let kept: Bool
 
     var body: some View {
@@ -1004,14 +1001,14 @@ private struct Picks: View {
         let value = row.text("value")
         let many = row.flag("multi")
         let chosen = many ? value.split(separator: ",").map(String.init) : [value]
-        Wrap(gap: s(1), end: end) {
+        Wrap(gap: s(1), end: true) {
+            if kept { Back(m: m, row: row) }
             ForEach(row.rows("choices"), id: \.selfID) { choice in
                 let own = choice.selfID
                 Chip(choice.text("name"), chosen.contains(own), tag: "choice:\(id):\(own)", tip: choice.text("tip"), hint: choice.text("tip")) {
                     m.put(row, many ? turned(chosen, own) : own)
                 }
             }
-            if kept { Back(m: m, row: row, high: 0) }
         }
     }
 

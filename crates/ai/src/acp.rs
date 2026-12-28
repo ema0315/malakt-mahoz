@@ -27,10 +27,11 @@ const AGY_AGENT_FILE: &str = "---\nname: malakt-mahoz\ndescription: Malakt Mahoz
 const OPENCODE: &str = "opencode";
 const CLAUDE_AGENT: &str = "claude";
 const CLAUDE_TOOLS: &[&str] = &["Read", "Grep", "Glob", "WebSearch", "WebFetch"];
-const OPENCODE_NO_TITLE: (&str, &str) = (
+const OPENCODE_SETTINGS: (&str, &str) = (
     "OPENCODE_CONFIG_CONTENT",
-    r#"{"agent":{"title":{"disable":true}}}"#,
+    r#"{"agent":{"title":{"disable":true}},"permission":{"execute":"deny","automation_*":"deny","opencode_*":"deny","generate_*":"deny","classify":"deny"}}"#,
 );
+const OPENCODE_HELD: &str = r#"{"agent":{"title":{"disable":true},"build":{"permission":{"bash":"deny","edit":"deny"}},"general":{"permission":{"bash":"deny","edit":"deny"}}},"permission":{"execute":"deny","automation_*":"deny","opencode_*":"deny","generate_*":"deny","classify":"deny","bash":"deny","edit":"deny"}}"#;
 const GROK_PACKAGE: &str = "@xai-official/grok";
 const GROK_PROGRAMS: [&str; 4] = ["grok", "agent-host", "cursor-agent", "agent"];
 const GROK_NO_EDITOR_LISTS: [&str; 4] = [
@@ -106,6 +107,7 @@ pub struct Turn {
     writes: Vec<String>,
     gave_up: bool,
     thinking: bool,
+    retry: Option<String>,
     unfinished: HashSet<String>,
     voice: Option<Voice>,
     wsl: bool,
@@ -178,6 +180,7 @@ impl Turn {
             writes: Vec::new(),
             gave_up: false,
             thinking: false,
+            retry: None,
             unfinished: HashSet::new(),
             voice: None,
             wsl: false,
@@ -320,6 +323,7 @@ impl Turn {
         self.went_on = false;
         self.outcome = None;
         self.thinking = false;
+        self.retry = None;
         self.unfinished.clear();
         if !self.answer_calls(prompt) {
             self.prompt(prompt);
@@ -682,10 +686,8 @@ impl Turn {
             Step::Prompt if !self.cut.is_empty() => self.step = Step::Done,
             Step::Prompt => {
                 if let Some(error) = error {
-                    let text = self.failed_call(
-                        error,
-                        &say!("{name} から返事を受け取れませんでした。", name = self.name),
-                    );
+                    let headline = crate::acp_trouble::headline(&self.name, error);
+                    let text = self.failed_call(error, &headline);
                     return self.fail(text);
                 }
                 match result["stopReason"].as_str() {
@@ -709,6 +711,12 @@ impl Turn {
     }
 
     fn update(&mut self, update: &Value) -> bool {
+        if matches!(
+            update["sessionUpdate"].as_str(),
+            Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")
+        ) {
+            self.retry = None;
+        }
         match update["sessionUpdate"].as_str() {
             Some("usage_update") => {
                 self.used = update["used"].as_u64().unwrap_or(self.used);
@@ -749,6 +757,12 @@ impl Turn {
                     self.unfinished.remove(id);
                 } else {
                     self.calls.change(id, kind_of(update), target_of(update));
+                }
+                true
+            }
+            Some("session_info_update") => {
+                if let Some(kind) = update["_meta"]["opencode/retry"]["error"]["type"].as_str() {
+                    self.retry = Some(kind.to_owned());
                 }
                 true
             }
@@ -941,7 +955,10 @@ impl Follow for Turn {
     }
 
     fn doing(&self) -> Option<&str> {
-        self.calls.now()
+        match &self.retry {
+            Some(kind) => Some(crate::acp_trouble::retrying(kind)),
+            None => self.calls.now(),
+        }
     }
 
     fn take_writes(&mut self) -> Vec<String> {
@@ -971,6 +988,12 @@ impl Follow for Turn {
             let text = format!("{}\n\n{note}", self.reply_text().trim_end());
             self.step = Step::Done;
             self.outcome = Some(Ok(text));
+        } else if let Some(why) = self
+            .retry
+            .as_deref()
+            .and_then(|kind| crate::acp_trouble::known(&self.name, kind))
+        {
+            self.fail(why);
         } else {
             let text = say!(
                 "{name} から {minutes} 分たっても返事が届きません。もう一度送ってください",
@@ -1059,10 +1082,18 @@ fn env_of(command: &str) -> Vec<(String, String)> {
     }
     let (name, value) = match program_name(command).as_deref() {
         Some(MUSE) => MUSE_ACP,
-        Some(OPENCODE) => OPENCODE_NO_TITLE,
+        Some(OPENCODE) => OPENCODE_SETTINGS,
         _ => return Vec::new(),
     };
     vec![(name.to_owned(), value.to_owned())]
+}
+
+pub fn hold_to_the_app(spec: &mut Spec) {
+    for (name, value) in &mut spec.env {
+        if name == OPENCODE_SETTINGS.0 {
+            OPENCODE_HELD.clone_into(value);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1375,6 +1406,63 @@ mod tests {
             1,
             json!({"sessionId": "h3nd8wzr", "configOptions": options()}),
         ));
+    }
+
+    #[test]
+    fn a_failed_prompt_names_why_the_reply_did_not_come() {
+        for (error, told) in [
+            (
+                json!({"code": -32603, "data": {"errorName": "provider.go-limit"}}),
+                "k3vn8rtc の Go の利用上限に達しました。枠が戻るまで待つか、モデルを選び直してください",
+            ),
+            (
+                json!({"code": -32003}),
+                "k3vn8rtc の利用枠を使い切りました。枠が戻るまで待つか、モデルを選び直してください",
+            ),
+            (
+                json!({"code": -32603, "data": {"errorName": "empty-response"}}),
+                "k3vn8rtc のモデルが空の返事を返しました。もう一度送ってください",
+            ),
+            (
+                json!({"code": -32603, "data": {"errorName": "APIError"}}),
+                "k3vn8rtc から返事を受け取れませんでした（APIError）。",
+            ),
+            (
+                json!({"code": -32603, "data": {"errorName": "provider.invalid-request", "status": 400}}),
+                "k3vn8rtc のモデルが依頼を受け付けませんでした（400）。会話を新しくするか、モデルを選び直してください",
+            ),
+        ] {
+            let mut turn = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
+            started(&mut turn);
+            turn.line(&json!({"jsonrpc": "2.0", "id": 2, "error": error}).to_string());
+            let failed = turn.outcome().unwrap().clone().unwrap_err();
+            assert_eq!(crate::brief(&failed), told);
+        }
+    }
+
+    #[test]
+    fn a_retry_is_shown_until_text_arrives_and_explains_giving_up() {
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
+        started(&mut turn);
+        let retry = json!({
+            "sessionUpdate": "session_info_update",
+            "_meta": {"opencode/retry": {"error": {"type": "provider.rate-limit"}}}
+        });
+        turn.line(&update(retry.clone()));
+        turn.line(&update(
+            json!({"sessionUpdate": "session_info_update", "_meta": {"opencode/retry": null}}),
+        ));
+        assert_eq!(turn.doing(), Some("再試行中: 送る回数の制限"));
+        turn.line(&chunk("h3nd8wzr"));
+        assert_ne!(turn.doing(), Some("再試行中: 送る回数の制限"));
+        let mut silent = Turn::reply("k3vn8rtc", &cwd(), "q7xk2mvp".into(), "", None, Vec::new());
+        started(&mut silent);
+        silent.line(&update(retry));
+        silent.give_up();
+        assert_eq!(
+            silent.outcome().unwrap().clone().unwrap_err(),
+            "k3vn8rtc の送る回数の制限に当たりました。少し待ってもう一度送ってください"
+        );
     }
 
     #[test]
@@ -2165,6 +2253,29 @@ mod tests {
     }
 
     #[test]
+    fn opencode_outside_auto_run_loses_its_own_commands_and_file_writes() {
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let mut spec = agent_spec("opencode acp", &here, |_| false);
+        hold_to_the_app(&mut spec);
+        let config: Value = serde_json::from_str(&spec.env[0].1).unwrap();
+        for rules in [
+            &config["permission"],
+            &config["agent"]["build"]["permission"],
+            &config["agent"]["general"]["permission"],
+        ] {
+            assert_eq!(rules["bash"], "deny");
+            assert_eq!(rules["edit"], "deny");
+        }
+        assert_eq!(config["agent"]["title"]["disable"], true);
+        assert_eq!(config["permission"]["execute"], "deny");
+        let mut other = agent_spec("qwen --acp", &here, |_| false);
+        hold_to_the_app(&mut other);
+        assert!(other.env.is_empty());
+    }
+
+    #[test]
     fn opencode_starts_without_the_title_request_that_resends_the_whole_message() {
         let here = Shell::Unix {
             program: "sh".into(),
@@ -2174,6 +2285,8 @@ mod tests {
         assert_eq!(env[0].0, "OPENCODE_CONFIG_CONTENT");
         let config: Value = serde_json::from_str(&env[0].1).unwrap();
         assert_eq!(config["agent"]["title"]["disable"], true);
+        assert_eq!(config["permission"]["execute"], "deny");
+        assert!(config["permission"].get("bash").is_none());
         assert!(agent_spec("qwen --acp", &here, |_| false).env.is_empty());
     }
 

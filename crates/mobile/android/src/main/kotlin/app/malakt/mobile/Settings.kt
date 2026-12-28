@@ -64,11 +64,6 @@ private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins", "language", "bots")
 private val pictured = setOf("themes", "layouts")
-private val roomed = setOf(
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
-    "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
-    "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
-)
 private val broad = setOf(
     "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "caldav", "area", "pattern", "autonomy",
@@ -390,7 +385,7 @@ private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, c
                 }
                 control()
             }
-            look in broad || id == "AlertHour" -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3))) {
+            look in broad -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3))) {
                 label()
                 control()
             }
@@ -496,8 +491,8 @@ internal fun AppFace(icon: String, color: String, size: Dp = u(22)) {
 
 @Composable
 private fun Kept(reset: @Composable () -> Unit, control: @Composable RowScope.() -> Unit) = Line(gap = s(1)) {
-    control()
     reset()
+    control()
 }
 
 @Composable
@@ -506,15 +501,15 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
     val value = row.text("value")
     val reset: @Composable () -> Unit = {
         val back = m.backOf(row)
-        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(TOUCH, if (row.text("look") == "chips" && id !in folded) 0.dp else TOUCH))
+        if (back != null) Reset { back() }
     }
     when (row.text("look")) {
         "chips" -> if (id in folded) Kept(reset) {
             val choices = row.rows("choices")
-            Central(choices.firstOrNull { it.text("id") == value }?.text("name").orEmpty(), Modifier.weight(1f, false).widthIn(max = CONTROL).fillMaxWidth(), "menu:$id", row.text("name")) { at ->
+            Central(choices.firstOrNull { it.text("id") == value }?.text("name").orEmpty(), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name")) { at ->
                 m.layers.menu(at, choices.map { choice -> Choice(choice.text("name"), checked = choice.text("id") == value) { m.put(row, choice.text("id")) } })
             }
-        } else Picks(m, row, id !in gathered && id != "AlertHour", if (id in gathered) null else reset)
+        } else Picks(m, row, if (id in gathered) null else reset)
         "switch", "catch_os" -> if (id == "AiCatchOs") CatchOs(m, row) else Kept(reset) { OnOff(value == "true", row.text("name"), "switch:$id") { m.put(row, it) } }
         "slider" -> Kept(reset) {
             val range = if (id == "Clear") 0..70 else 0..100
@@ -527,19 +522,19 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "autonomy" -> AutonomySetting(m, row)
         "shell" -> Kept(reset) { ShellSetting(m, row, Modifier.weight(1f, false).widthIn(max = CONTROL)) }
         "app_icon" -> Kept(reset) {
-            Opener(row.text("text"), "", "app-icon", Modifier.weight(1f, false).widthIn(max = CONTROL), { AppFace(value, row.text("tint")) }) { m.pickAppIcon(row) }
+            Opener(row.text("text"), "", "app-icon", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true, face = { AppFace(value, row.text("tint")) }) { m.pickAppIcon(row) }
         }
-        "font" -> Kept(reset) { Opener(row.text("text"), "", "font:$id", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickFont(row) } }
-        "scene" -> Kept(reset) { Opener(row.text("text"), "", "scene", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickScene(row) } }
+        "font" -> Kept(reset) { Opener(row.text("text"), "", "font:$id", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickFont(row) } }
+        "scene" -> Kept(reset) { Opener(row.text("text"), "", "scene", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickScene(row) } }
         "language" -> Tongues(m, row)
         "themes" -> Themes(m, row)
         "layouts" -> Layouts(m, row)
         "menu" -> Kept(reset) {
             Select(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true) { m.setMenu(it, row.rows("menu")) {} }
         }
-        "place" -> Kept(reset) { Opener(row.text("text"), "", "place", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickPlace(row) } }
-        "workspace" -> Kept(reset) { Opener(row.text("text"), "", "workspace", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickSpace(row.text("name")) } }
-        "except" -> Kept(reset) { Opener(row.text("text"), "", "except:$id", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickExcept(id) } }
+        "place" -> Kept(reset) { Opener(row.text("text"), "", "place", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickPlace(row) } }
+        "workspace" -> Kept(reset) { Opener(row.text("text"), "", "workspace", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickSpace(row.text("name")) } }
+        "except" -> Kept(reset) { Opener(row.text("text"), "", "except:$id", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickExcept(id) } }
         "open" -> Plain(tr("開く"), when (id) { "NewWindow" -> "app-window"; "Pomodoro" -> "timer"; else -> "alarm-clock" }, tag = "open:$id") {
             close()
             when (id) {
@@ -576,19 +571,19 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
 }
 
 @Composable
-private fun Picks(m: Mobile, row: JSONObject, end: Boolean, reset: (@Composable () -> Unit)?) {
+private fun Picks(m: Mobile, row: JSONObject, reset: (@Composable () -> Unit)?) {
     val id = row.text("id")
     val value = row.text("value")
     val many = row.optBoolean("multi")
     val chosen = if (many) value.split(',').filter { it.isNotEmpty() } else listOf(value)
-    Wrap(gap = s(1), end = end) {
+    Wrap(gap = s(1), end = true) {
+        reset?.invoke()
         for (choice in row.rows("choices")) {
             val own = choice.text("id")
             Chip(choice.text("name"), own in chosen, tag = "choice:$id:$own", tip = choice.text("tip")) {
                 m.put(row, if (!many) own else row.rows("choices").map { it.text("id") }.filter { if (it == own) it !in chosen else it in chosen }.joinToString(","))
             }
         }
-        reset?.invoke()
     }
 }
 

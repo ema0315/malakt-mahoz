@@ -406,15 +406,15 @@ fun Mobile.bulkLabels(ids: List<String>) = layers.dialog(tr("ラベルをまと�
 }
 
 @Composable
-fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modifier = Modifier, face: (@Composable () -> Unit)? = null, run: () -> Unit) = Row(
-    modifier.fillMaxWidth().heightIn(min = s(8)).press(tag, active = if (icon.isEmpty()) C.pressed else C.muted, corner = Round.md, run = run)
+fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modifier = Modifier, hug: Boolean = false, face: (@Composable () -> Unit)? = null, run: () -> Unit) = Row(
+    modifier.then(if (hug) Modifier else Modifier.fillMaxWidth()).heightIn(min = s(8)).press(tag, active = if (icon.isEmpty()) C.pressed else C.muted, corner = Round.md, run = run)
         .edge(1.dp, C.input, RoundedCornerShape(Round.md))
         .padding(horizontal = if (face == null) s(3) else s(2)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     face?.invoke()
     if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = C.mutedText)
-    Txt(value, Modifier.weight(1f), lines = 1)
+    Txt(value, Modifier.weight(1f, !hug), lines = 1)
     Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
 }
 

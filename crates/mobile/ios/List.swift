@@ -188,14 +188,14 @@ private struct Head: View {
                 }
             }
             Push()
-            HStack(spacing: s(2)) {
+            Cluster {
                 if let space = list.maybe("space") {
-                    Btn(icon: "sliders-horizontal", tip: tr("タスク追加時の初期値")) { m.spaceSettings(space.selfID) }
-                    Btn(icon: "download", tip: tr("エクスポート")) { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
-                    Btn(icon: "upload", tip: tr("インポート")) { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
-                    Btn(icon: "trash", tip: tr("削除")) { m.deleteWorkspace(space.selfID) }
+                    Btn(icon: "sliders-horizontal", fill: .ghost, size: .s, tip: tr("タスク追加時の初期値")) { m.spaceSettings(space.selfID) }
+                    Btn(icon: "download", fill: .ghost, size: .s, tip: tr("エクスポート")) { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
+                    Btn(icon: "upload", fill: .ghost, size: .s, tip: tr("インポート")) { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteWorkspace(space.selfID) }
                 }
-                Btn(icon: "chart-column", tip: tr("統計")) { m.stats(scope) }
+                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: tr("統計")) { m.stats(scope) }
             }
             if m.edits { Btn(tr("新しいタスク"), "plus", fill: .primary, run: add) }
         }

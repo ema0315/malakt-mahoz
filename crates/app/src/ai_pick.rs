@@ -161,9 +161,8 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
             }
             if !query.is_empty() {
                 for p in providers {
-                    let known = session.recommended_models_of(p);
                     let mut models: Vec<SharedString> = Vec::new();
-                    for m in known.into_iter().chain(session.listed_models_of(p)) {
+                    for m in known_models(session, p) {
                         let found = m.to_lowercase().contains(&query)
                             || session.model_label(&m).to_lowercase().contains(&query);
                         if found && !models.contains(&m) {
@@ -188,6 +187,87 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
     out
 }
 
+const NARROWEST: Pixels = px(280.);
+const HINT_WIDEST: Pixels = px(120.);
+
+fn known_models(session: &Session, provider: Provider) -> impl Iterator<Item = SharedString> {
+    let recommended = session.recommended_models_of(provider);
+    recommended
+        .into_iter()
+        .chain(session.listed_models_of(provider))
+}
+
+fn service_hint(provider: Provider) -> Option<SharedString> {
+    let service = provider.compat().filter(|c| c.is_custom())?;
+    let host = if service.is_agent() {
+        SharedString::from(
+            malakt_ai::acp::command_words(service.base)
+                .into_iter()
+                .next()
+                .unwrap_or_default(),
+        )
+    } else {
+        let rest = service
+            .base
+            .split_once("://")
+            .map_or(service.base, |(_, rest)| rest);
+        SharedString::from(rest.split('/').next().unwrap_or_default().to_owned())
+    };
+    Some(host).filter(|h| !h.is_empty())
+}
+
+fn text_width(text: &str, size: f32, window: &mut Window) -> Pixels {
+    if text.is_empty() {
+        return Pixels::ZERO;
+    }
+    let text = SharedString::from(text.replace('\n', " "));
+    let run = window.text_style().to_run(text.len());
+    let size = rems(size).to_pixels(window.rem_size());
+    window
+        .text_system()
+        .shape_line(text, size, &[run], None)
+        .width
+}
+
+fn badge_width(access: Access, window: &mut Window) -> Pixels {
+    rems(1.5).to_pixels(window.rem_size()) + text_width(&access.badge(), 0.75, window)
+}
+
+fn row_width(entry: &Entry, session: &Session, window: &mut Window) -> Pixels {
+    let rem = window.rem_size();
+    let row = |label: &str, window: &mut Window| {
+        rems(3.).to_pixels(rem) + text_width(label, 0.875, window)
+    };
+    match entry {
+        Entry::Head(title) => rems(1.5).to_pixels(rem) + text_width(title, 0.75, window),
+        Entry::ModelsOf(p) => {
+            rems(1.875).to_pixels(rem)
+                + text_width(&p.label(), 0.75, window)
+                + badge_width(p.access(), window)
+        }
+        Entry::Model { provider, id } => {
+            let abilities = if *provider == session.provider {
+                session.model_abilities(id).len()
+            } else {
+                0
+            };
+            let label = session.model_label(id);
+            let label = short_model(provider.label(), &label);
+            row(&label, window) + rems(1.375).to_pixels(rem) * abilities as f32
+        }
+        Entry::Service(p) => {
+            let hint = service_hint(*p).map_or(Pixels::ZERO, |hint| {
+                rems(0.5).to_pixels(rem) + text_width(&hint, 0.75, window).min(HINT_WIDEST)
+            });
+            row(&p.label(), window)
+                + hint
+                + rems(0.5).to_pixels(rem)
+                + badge_width(p.access(), window)
+        }
+        Entry::Typed(_) | Entry::Add => row(&say!("サービスを追加"), window),
+    }
+}
+
 pub struct AiPicker {
     session: Entity<Session>,
     input: Entity<InputState>,
@@ -197,6 +277,8 @@ pub struct AiPicker {
     scroll: UniformListScrollHandle,
     name: &'static str,
     whole: bool,
+    widest: Pixels,
+    unmeasured: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -234,6 +316,8 @@ impl AiPicker {
             scroll: UniformListScrollHandle::new(),
             name,
             whole: false,
+            widest: Pixels::ZERO,
+            unmeasured: true,
             _subscriptions: subscriptions,
         }
     }
@@ -241,6 +325,36 @@ impl AiPicker {
     pub fn whole(mut self) -> Self {
         self.whole = true;
         self
+    }
+
+    fn width(&mut self, window: &mut Window, cx: &App) -> Pixels {
+        if let Some(kind) = self.open.filter(|_| self.unmeasured) {
+            let session = self.session.read(cx);
+            let mut all = entries(kind, "", session);
+            if kind == Kind::Service {
+                for provider in session.providers() {
+                    all.push(Entry::ModelsOf(provider));
+                    all.extend(
+                        known_models(session, provider).map(|id| Entry::Model { provider, id }),
+                    );
+                }
+            }
+            let frame = rems(0.75).to_pixels(window.rem_size());
+            if kind == Kind::Model {
+                let provider = session.provider;
+                let line = rems(3.875).to_pixels(window.rem_size())
+                    + text_width(&say!("サービス"), 0.875, window)
+                    + text_width(&provider.label(), 0.875, window)
+                    + badge_width(provider.access(), window);
+                self.widest = self.widest.max(line);
+            }
+            for entry in &all {
+                self.widest = self.widest.max(row_width(entry, session, window) + frame);
+            }
+            self.unmeasured = false;
+        }
+        let room = window.viewport_size().width - rems(1.).to_pixels(window.rem_size());
+        self.widest.max(NARROWEST).min(room)
     }
 
     pub fn open(&self) -> Option<Kind> {
@@ -256,6 +370,7 @@ impl AiPicker {
             .push(cx.observe(&session, |this, _, cx| this.follow(cx)));
         self.session = session;
         self.open = None;
+        self.widest = Pixels::ZERO;
         self.cursor = 0;
         self.aimed = None;
         cx.notify();
@@ -279,6 +394,7 @@ impl AiPicker {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.unmeasured = true;
         if let Some(aimed) = &self.aimed {
             let moved = self.rows(cx).iter().position(|row| row == aimed);
             self.cursor = moved.unwrap_or(self.cursor);
@@ -305,6 +421,7 @@ impl AiPicker {
 
     pub fn show(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         self.open = Some(kind);
+        self.unmeasured = true;
         self.input.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -329,6 +446,7 @@ impl AiPicker {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.widest = Pixels::ZERO;
         if self.open.take().is_some() {
             cx.notify();
         }
@@ -445,29 +563,15 @@ impl AiPicker {
                     .child(title)
                     .into_any_element();
             }
-            Entry::Service(p) => {
-                let host = p.compat().filter(|c| c.is_custom()).map(|c| {
-                    if c.is_agent() {
-                        return SharedString::from(
-                            malakt_ai::acp::command_words(c.base)
-                                .into_iter()
-                                .next()
-                                .unwrap_or_default(),
-                        );
-                    }
-                    let rest = c.base.split_once("://").map_or(c.base, |(_, rest)| rest);
-                    SharedString::from(rest.split('/').next().unwrap_or_default().to_owned())
-                });
-                (
-                    *p == session.provider,
-                    None,
-                    p.label().into(),
-                    host.filter(|h| !h.is_empty()),
-                    p.compat()
-                        .map(|c| c.base.into())
-                        .filter(|b: &SharedString| !b.is_empty()),
-                )
-            }
+            Entry::Service(p) => (
+                *p == session.provider,
+                None,
+                p.label().into(),
+                service_hint(*p),
+                p.compat()
+                    .map(|c| c.base.into())
+                    .filter(|b: &SharedString| !b.is_empty()),
+            ),
             Entry::Model { provider, id } => (
                 *provider == session.provider && id.as_ref() == session.model(),
                 None,
@@ -555,7 +659,7 @@ impl AiPicker {
                 d.child(
                     div()
                         .flex_none()
-                        .max_w(px(120.))
+                        .max_w(HINT_WIDEST)
                         .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
@@ -803,7 +907,8 @@ impl AiPicker {
 }
 
 impl Render for AiPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.whole.then(|| self.width(window, cx));
         let theme = cx.theme().clone();
         let rows = std::rc::Rc::new(self.rows(cx));
         let session = self.session.read(cx);
@@ -834,9 +939,12 @@ impl Render for AiPicker {
         .track_scroll(&self.scroll)
         .p_1();
         div()
+            .id((self.name, 10_001usize))
             .flex()
             .flex_col()
             .w_full()
+            .when_some(width, |d, width| d.w(width))
+            .test_support()
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let down = match e.keystroke.key.as_str() {
                     "down" => true,
