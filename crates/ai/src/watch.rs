@@ -22,6 +22,7 @@ pub fn commands(link: &Link) -> Vec<Spec> {
     questions(link).into_iter().map(spec).collect()
 }
 
+#[cfg(feature = "desktop")]
 pub fn head_command(repo: &str, branch: &str) -> Spec {
     let mut spec = Spec::direct("gh", malakt_core::routine::head_args(repo, branch));
     spec.env = crate::github::quiet_env();
