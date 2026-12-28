@@ -9,7 +9,7 @@ use malakt_core::bots::AiBot;
 const PERIOD: u64 = 1400;
 const FPS: f32 = 30.;
 
-fn bob(size: Pixels) -> TimedTransformation {
+pub(crate) fn bob(size: Pixels) -> TimedTransformation {
     let reach = size * 0.12;
     let at = |y: Pixels| Transformation::translate(point(px(0.), y));
     TimedTransformation::new(Duration::from_millis(PERIOD))
