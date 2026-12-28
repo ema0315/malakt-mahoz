@@ -2870,3 +2870,26 @@ fn the_lock_screen_gets_the_main_bot_while_locked_unless_it_is_turned_off() {
     malakt_core::lock::set_shows_bot(&mut s, false).unwrap();
     assert_eq!(ask(), json!({"shows":false}));
 }
+
+#[test]
+fn a_pc_profile_takes_the_bot_setting_of_the_lock_screen_from_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("pc-q7xk2mvp");
+    let mut home = malakt_core::Store::open(dir.path().join("data.sqlite3")).unwrap();
+    malakt_core::Store::open(&copy)
+        .unwrap()
+        .create_ai_bot("m4z8rt2q", "")
+        .unwrap();
+    std::fs::write(dir.path().join("pc-q7xk2mvp.pc"), "{}").unwrap();
+    let path = copy.to_str().unwrap();
+    let ask = || -> Value {
+        serde_json::from_str(&malakt_mobile::request(
+            path,
+            &json!({"greeter":path}).to_string(),
+        ))
+        .unwrap()
+    };
+    assert_eq!(ask()["shows"], true);
+    malakt_core::lock::set_shows_bot(&mut home, false).unwrap();
+    assert_eq!(ask(), json!({"shows":false}));
+}

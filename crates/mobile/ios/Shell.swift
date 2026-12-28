@@ -114,7 +114,7 @@ struct LockScreen: View {
 
     var body: some View {
         VStack(spacing: s(3)) {
-            AppMark(size: Size.LG)
+            AppMark(size: Size.LG, bare: locked && m.lockEnabled)
             if !locked { PcNeedsLock() } else if m.lockEnabled {
                 if greeter?.flag("shows") ?? true {
                     LockBot(face: greeter?.obj("face"))
@@ -134,6 +134,7 @@ struct LockScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .task(id: m.profile) { greeter = await m.greeter() }
     }
 }
@@ -169,12 +170,13 @@ private struct LockBot: View {
 
 private struct AppMark: View {
     let size: CGFloat
+    var bare = false
     @Environment(\.look) private var look
     @Environment(\.mark) private var mark
 
     var body: some View {
         let _ = (look, mark)
-        let icon = Look.mark.text("appIcon")
+        let icon = bare ? "" : Look.mark.text("appIcon")
         let name = Look.data.flag("appNamed") ? Look.data.text("appName") : ""
         if !icon.isEmpty || !name.isEmpty {
             HStack(spacing: s(2)) {
