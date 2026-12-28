@@ -42,18 +42,20 @@ impl Talk {
                 false => Cow::Borrowed(self.turns.as_slice()),
             };
             let talking = self.shared || toolbox::is_talking(ask.tools);
+            let agent = endpoint.wire == Wire::Cursor;
             #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
-            let mut fitted = match (&self.fork, talking) {
-                (Some(fork), _) => Some(compact::continued(&fork.head, &self.turns, fork.from)),
-                (None, true) => Some(compact::fit_talk(&held, room, self.squeezed)),
-                (None, false) => compact::fit_from(&held, room, self.squeezed),
+            let mut fitted = match (&self.fork, agent, talking) {
+                (Some(fork), _, _) => Some(compact::continued(&fork.head, &self.turns, fork.from)),
+                (None, true, _) => compact::fit_agent(&held, room, self.squeezed, talking),
+                (None, false, true) => Some(compact::fit_talk(&held, room, self.squeezed)),
+                (None, false, false) => compact::fit_from(&held, room, self.squeezed),
             };
             #[cfg(feature = "desktop")]
             if let Some(fitted) = &mut fitted {
                 compact::without_told_guides(fitted, ask.system);
             }
             let turns = fitted.as_deref().unwrap_or(&held);
-            let said = (talking && self.fork.is_none()).then(|| {
+            let said = (talking && !agent && self.fork.is_none()).then(|| {
                 let mut said = compact::without_done_tools(turns);
                 compact::remind(&self.turns, &mut said);
                 said
