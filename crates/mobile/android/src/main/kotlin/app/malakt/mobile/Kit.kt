@@ -715,6 +715,10 @@ fun Line(modifier: Modifier = Modifier, gap: Dp = s(2), content: @Composable Row
     Row(modifier, Arrangement.spacedBy(gap), Alignment.CenterVertically, content)
 
 @Composable
+fun Cluster(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) =
+    Row(modifier.framedBox(glass(C.popover), 99.dp).padding(horizontal = s(1)), verticalAlignment = Alignment.CenterVertically, content = content)
+
+@Composable
 fun Ends(gap: Dp, lead: @Composable (Modifier) -> Unit, tail: @Composable () -> Unit) {
     if (grows()) Stack(Modifier.fillMaxWidth(), 0.dp) {
         lead(Modifier)

@@ -779,11 +779,11 @@ private fun ticker(m: Mobile, focus: Boolean): Ticker {
 @Composable
 private fun ClockBar(title: String = "", back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit = {}) =
     Snug {
-        Line(Modifier.fillMaxWidth().height(TOUCH).bottomLine().padding(horizontal = s(1)), s(.5f)) {
-            if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = tr("戻る"), run = back)
+        if (back != null) Line(Modifier.fillMaxWidth().height(TOUCH).bottomLine().padding(horizontal = s(1)), s(.5f)) {
+            Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = tr("戻る"), run = back)
             Txt(title, Modifier.weight(1f).padding(horizontal = s(1)), Size.SM, lines = 1)
             tools()
-        }
+        } else Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.CenterEnd) { Cluster(content = tools) }
     }
 
 @Composable
@@ -803,7 +803,7 @@ private fun Faces(m: Mobile, clock: Ticker, key: String) {
         if (field.isEmpty()) m.run { clock.dress(edit("clock_style", "owner" to clock.owner, "set" to next.obj("set"))) }
         else file.launch(arrayOf(if (field == "background") "image/*" else "audio/*"))
     }
-    Btn(icon = "palette", fill = Fill.Ghost, size = Big.XS, tip = tr("表示テーマ"), place = { clock.faces(it, key, set) }) {}
+    Btn(icon = "palette", fill = Fill.Ghost, size = Big.S, tip = tr("表示テーマ"), place = { clock.faces(it, key, set) }) {}
 }
 
 @Composable
@@ -828,8 +828,8 @@ fun TimerPage(m: Mobile) {
     }
     Column(Modifier.fillMaxSize().testTag("timer-page")) {
         ClockBar {
-            Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.XS, tip = tr("カウントダウン"), tag = "countdown", on = countdown) { send("countdown") }
-            Btn(icon = "timer", fill = Fill.Ghost, size = Big.XS, tip = tr("ストップウォッチ"), tag = "stopwatch", on = !countdown) { send("stopwatch") }
+            Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.S, tip = tr("カウントダウン"), tag = "countdown", on = countdown) { send("countdown") }
+            Btn(icon = "timer", fill = Fill.Ghost, size = Big.S, tip = tr("ストップウォッチ"), tag = "stopwatch", on = !countdown) { send("stopwatch") }
             Faces(m, clock, "face")
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -895,7 +895,7 @@ fun PomodoroPage(m: Mobile) {
             else -> {
                 ClockBar {
                     Faces(m, clock, "focusFace")
-                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.XS, tip = tr("設定"), tag = "pomodoro-settings") { page = "settings" }
+                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定"), tag = "pomodoro-settings") { page = "settings" }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     ClockBack(m, dress.ground(state.text("focusFace")), "pomodoro", state.optDouble("focusProgress", 0.0).toFloat(), color)

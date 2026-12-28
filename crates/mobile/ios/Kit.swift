@@ -10,6 +10,20 @@ enum Capped {
 
     static func words(_ height: CGFloat) -> CGFloat { height * 0.41 }
 }
+
+struct Cluster<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .padding(.horizontal, Capped.cells)
+            .frame(height: BAR)
+            .pane(BAR / 2, thick: .menu, inset: false)
+    }
+}
+
 var ROW: CGFloat { u(60) * Look.rows }
 let Star: Color = hex("#f5a623")
 
