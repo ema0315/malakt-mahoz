@@ -7647,7 +7647,18 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
     assert_eq!(meter(cx, Plan::CursorAgent), ("Cursor".into(), None, 55.));
     assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr", "h3nd8wzr"]);
     click(cx, window, "ai-usage");
-    assert!(found(cx, window, "ai-context-shell"));
+    let shell_row = |cx: &mut TestAppContext| {
+        let mut shown = String::new();
+        look(cx, window, |window, _| {
+            let row = window.find("ai-context-shell");
+            shown = row.label().unwrap_or_default().to_string();
+        });
+        shown
+    };
+    assert_eq!(shell_row(cx), "シェル h3nd8wzr");
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_agent_profile(None, cx)));
+    cx.run_until_parked();
+    assert!(shell_row(cx).starts_with("シェル 標準（"));
 }
 
 #[gpui_kit::test]
