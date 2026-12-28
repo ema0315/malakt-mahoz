@@ -5556,7 +5556,6 @@ impl AiPane {
                 .open(open.is_some())
                 .track_focus(&focus)
                 .p_0()
-                .w(px(280.))
                 .on_open_change(move |open, window, cx| {
                     let open = *open;
                     let _ = changed.update(cx, |picker, cx| {
