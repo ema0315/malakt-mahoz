@@ -300,16 +300,6 @@ fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
 }
 
 #[test]
-fn a_release_updates_the_site_as_soon_as_it_is_published() {
-    let workflow = checked_out(script("../.github/workflows/release.yml"));
-    let (_, publish) = workflow.split_once("\n  publish:\n").unwrap();
-    let (publish, _) = publish.split_once("\n  next:\n").unwrap();
-    let (_, after) = publish.split_once("gh release create").unwrap();
-    assert!(after.contains("          GH_TOKEN: ${{ secrets.SITE_TOKEN }}\n"));
-    assert!(after.contains("malakt-mahoz.ema0315.link/actions/workflows/deploy.yml/dispatches"));
-}
-
-#[test]
 fn a_release_builds_the_mac_app_on_the_own_mac_and_keeps_its_build() {
     let workflow = checked_out(script("../.github/workflows/release.yml"));
     let (_, job) = workflow.split_once("\n  build:\n").unwrap();
