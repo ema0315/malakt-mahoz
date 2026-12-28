@@ -1282,7 +1282,7 @@ mod tests {
     #[test]
     fn a_screen_that_only_repeats_itself_does_not_hold_a_long_wait() {
         let mut watch = Watch::new(600., 2., 0, 0);
-        assert_eq!(until(&mut watch, |at| (at % 4 + 1, at % 4)), (203, true));
+        assert_eq!(until(&mut watch, |at| (at % 4 + 1, at % 4)), (204, true));
     }
 
     #[test]

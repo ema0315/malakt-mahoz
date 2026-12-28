@@ -5666,8 +5666,8 @@ mod tests {
 
     #[test]
     fn a_small_window_keeps_the_short_definitions() {
-        assert!(!crate::toolbox::roomy("q7xk2mvp", Some(127_999)));
-        assert!(crate::toolbox::roomy("q7xk2mvp", Some(128_000)));
+        assert!(!crate::toolbox::roomy("h5tq8wcn3rya", Some(127_999)));
+        assert!(crate::toolbox::roomy("h5tq8wcn3rya", Some(128_000)));
     }
 
     #[test]

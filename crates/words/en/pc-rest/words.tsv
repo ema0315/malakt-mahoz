@@ -93,6 +93,7 @@ MALAKT_HANGS のファイルを作れませんでした: {e}	Couldn't create the
 ほかのウィンドウから、受け取り手のない知らせが届きました: {topic}	Received a notice from another window that nothing handles: {topic}
 親のプロセスから、思わないメッセージが届きました: {other}	Unexpected message from the parent process: {other}
 別のウィンドウへの操作（{key}）を送れる形にできませんでした: {error}	Couldn't encode the action ({key}) for another window: {error}
+一覧「{name}」を別のウィンドウに送れる形にできませんでした: {error}	Couldn't encode the list “{name}” for another window: {error}
 別のウィンドウの項目「{name}」を読めませんでした: {error}	Couldn't read the item "{name}" from another window: {error}
 メッセージが長すぎます	The message is too long
 メッセージの長さ（{len} バイト）が上限を超えています	The message length ({len} bytes) is over the limit
