@@ -3343,6 +3343,37 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_preview_stays_with_the_appearance_page(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    use malakt_mahoz::state::SettingsPage as Page;
+    start(cx);
+    let (window, _) = open(cx, wide());
+    click(cx, window, "open-settings");
+    let card = |cx: &mut TestAppContext, section: Section| {
+        cx.update_window(window, |_, window, _| {
+            window
+                .find(("settings-card", section.index()))
+                .bounds()
+                .size
+                .width
+        })
+        .unwrap()
+    };
+
+    click(cx, window, page_nav(Page::Appearance));
+    assert!(visible(cx, window, "appearance-preview"));
+    let beside = card(cx, Section::Theme);
+
+    click(cx, window, page_nav(Page::Tasks));
+    assert!(!found(cx, window, "appearance-preview"));
+    assert!(card(cx, Section::NewTask) > beside);
+
+    click(cx, window, page_nav(Page::Appearance));
+    assert!(visible(cx, window, "appearance-preview"));
+    assert_eq!(card(cx, Section::Theme), beside);
+}
+
+#[gpui_kit::test]
 fn settings_search_spans_pages(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SettingsPage as Page;
     start(cx);
