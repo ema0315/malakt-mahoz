@@ -13237,7 +13237,7 @@ impl MainView {
     }
 
     fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let latest = self.faults.last()?.clone();
+        let latest = self.faults.last().filter(|_| self.unlocked(cx))?.clone();
         let theme = cx.theme().clone();
         let close = feel::gloss(
             button("fault-close")

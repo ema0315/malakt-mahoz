@@ -137,6 +137,7 @@ class Layers(private val scope: CoroutineScope) {
         private set
     private var hint: Job? = null
     var blur: () -> Unit = {}
+    private var held = emptyList<String>()
     private var veiled by mutableStateOf(emptySet<Layer>())
     val open get() = stack.any { it !in veiled }
 
@@ -144,6 +145,7 @@ class Layers(private val scope: CoroutineScope) {
 
     fun veil() {
         closeMenus()
+        held += notice?.texts.orEmpty()
         hush()
         blur()
         veiled = stack.filterNot { it.leaving }.toSet()
@@ -151,6 +153,8 @@ class Layers(private val scope: CoroutineScope) {
 
     fun unveil() {
         veiled = emptySet()
+        held.forEach(::say)
+        held = emptyList()
     }
 
     private fun open(layer: Layer, time: Int) {
