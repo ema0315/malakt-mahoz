@@ -2398,9 +2398,10 @@ every_place!(
 fn wraps_a_long_working_line_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
-    let work = |cx: &mut TestAppContext, summary: &str| {
-        cx.update(|cx| {
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let mut work = |summary: &str| {
+        on.update(|cx| {
             talk.update(cx, |s, cx| {
                 s.busy = true;
                 s.items = vec![Item::Tool {
@@ -2411,11 +2412,11 @@ fn wraps_a_long_working_line_here(cx: &mut TestAppContext, spot: Spot) {
                 cx.notify();
             })
         });
-        cx.run_until_parked();
+        on.run_until_parked();
     };
-    work(cx, "吾輩は猫である。");
+    work("吾輩は猫である。");
     let short = bounds_here(cx, &here, "ai-working-text");
-    work(cx, &"吾輩は猫である。名前はまだ無い。".repeat(12));
+    work(&"吾輩は猫である。名前はまだ無い。".repeat(12));
     let row = bounds_here(cx, &here, "ai-working");
     let long = bounds_here(cx, &here, "ai-working-text");
     assert!(long.right() <= row.right(), "{spot:?}");
