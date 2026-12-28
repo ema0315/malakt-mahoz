@@ -241,7 +241,7 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
     press_keys(
         cx,
         window,
-        &["down", "down", "down", "right", "down", "down", "enter"],
+        &["down", "down", "down", "left", "down", "enter"],
     );
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
     assert_eq!(terms(cx, |t| t.tabs[1].shell.to_string()), "other");

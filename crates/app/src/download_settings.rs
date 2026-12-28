@@ -234,11 +234,14 @@ impl DownloadSettings {
                     .gap_2()
                     .child(
                         row()
+                            .max_w_full()
+                            .min_w_0()
                             .gap_3()
                             .child(
                                 div()
                                     .id("download-pattern")
                                     .w(px(220.))
+                                    .min_w_0()
                                     .child(
                                         Input::new(&self.pattern)
                                             .small()

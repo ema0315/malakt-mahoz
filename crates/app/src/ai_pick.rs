@@ -230,7 +230,7 @@ fn text_width(text: &str, size: f32, window: &mut Window) -> Pixels {
 }
 
 fn badge_width(access: Access, window: &mut Window) -> Pixels {
-    rems(1.5).to_pixels(window.rem_size()) + text_width(&access.badge(), 0.75, window)
+    rems(1.5).to_pixels(window.rem_size()) + text_width(access.badge(), 0.75, window)
 }
 
 fn row_width(entry: &Entry, session: &Session, window: &mut Window) -> Pixels {
@@ -242,7 +242,7 @@ fn row_width(entry: &Entry, session: &Session, window: &mut Window) -> Pixels {
         Entry::Head(title) => rems(1.5).to_pixels(rem) + text_width(title, 0.75, window),
         Entry::ModelsOf(p) => {
             rems(1.875).to_pixels(rem)
-                + text_width(&p.label(), 0.75, window)
+                + text_width(p.label(), 0.75, window)
                 + badge_width(p.access(), window)
         }
         Entry::Model { provider, id } => {
@@ -259,12 +259,12 @@ fn row_width(entry: &Entry, session: &Session, window: &mut Window) -> Pixels {
             let hint = service_hint(*p).map_or(Pixels::ZERO, |hint| {
                 rems(0.5).to_pixels(rem) + text_width(&hint, 0.75, window).min(HINT_WIDEST)
             });
-            row(&p.label(), window)
+            row(p.label(), window)
                 + hint
                 + rems(0.5).to_pixels(rem)
                 + badge_width(p.access(), window)
         }
-        Entry::Typed(_) | Entry::Add => row(&say!("サービスを追加"), window),
+        Entry::Typed(_) | Entry::Add => row(say!("サービスを追加"), window),
     }
 }
 
@@ -345,8 +345,8 @@ impl AiPicker {
             if kind == Kind::Model {
                 let provider = session.provider;
                 let line = rems(3.875).to_pixels(window.rem_size())
-                    + text_width(&say!("サービス"), 0.875, window)
-                    + text_width(&provider.label(), 0.875, window)
+                    + text_width(say!("サービス"), 0.875, window)
+                    + text_width(provider.label(), 0.875, window)
                     + badge_width(provider.access(), window);
                 self.widest = self.widest.max(line);
             }

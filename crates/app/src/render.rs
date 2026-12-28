@@ -922,7 +922,7 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
 fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
     let view = cx.entity();
     let ready = crate::update::ready_version(cx).is_some();
-    let trigger = Button::new("settings-version")
+    let trigger = button("settings-version")
         .icon(app_icon(if ready { "refresh-cw" } else { "info" }))
         .tooltip(say!("バージョン"))
         .small();
@@ -934,7 +934,7 @@ fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
     gpui_kit::component::popover::Popover::new("settings-version-menu")
         .anchor(Anchor::BottomLeft)
         .w(px(220.))
-        .trigger(trigger)
+        .trigger(trigger.on_click(|_, _, _| {}))
         .content(move |_, _, cx| settings_version(view.clone(), cx))
         .into_any_element()
 }
