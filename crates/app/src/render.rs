@@ -13126,12 +13126,30 @@ impl MainView {
             .gap_3()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(div().text_xl().child(say!("おかえりなさい！")))
+            .child(lock_bot(theme.primary, cx.reduce_motion()))
+            .child(
+                div()
+                    .mt_1()
+                    .w(px(77.))
+                    .h(px(11.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(theme.foreground.opacity(0.1)),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .text_center()
+                    .text_size(rems(2.75))
+                    .font_weight(FontWeight::BOLD)
+                    .child(crate::db::greeting(cx)),
+            )
             .child(feel::gloss_when(
                 !(self.verifying(cx)),
                 button("unlock")
                     .icon(app_icon("fingerprint-pattern"))
-                    .label(say!("ロックを解除する"))
+                    .label(say!("ロックを解除して続ける"))
+                    .large()
                     .primary()
                     .loading(self.verifying(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.request_unlock(window, cx))),
@@ -13139,6 +13157,21 @@ impl MainView {
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().text_sm().text_color(theme.danger).child(error))
             })
+    }
+}
+
+fn lock_bot(color: Hsla, still: bool) -> AnyElement {
+    let size = px(128.);
+    let bot = svg()
+        .path(crate::state::icon_path("lock-bot"))
+        .size(size)
+        .flex_none()
+        .text_color(color);
+    if still {
+        bot.into_any_element()
+    } else {
+        bot.with_timed_transformation(crate::bot_look::bob(size))
+            .into_any_element()
     }
 }
 

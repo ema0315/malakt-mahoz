@@ -3,7 +3,12 @@ package app.malakt.mobile
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,6 +18,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -116,13 +123,33 @@ fun LockScreen(m: Mobile, locked: Boolean) {
         AppMark(Size.LG)
         if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
-            Txt(tr("おかえりなさい！"), size = Size.XL)
-            Btn(tr("ロックを解除する"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
+            LockBot()
+            Box(Modifier.size(s(20), s(3)).background(C.foreground.copy(alpha = .1f), CircleShape))
+            Txt(greeting(m.greeting), Modifier.padding(horizontal = s(4)), size = 2f, bold = true, align = TextAlign.Center)
+            Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {
             m.layers.menu(it, names.map { key -> Choice(m.profiles.text(key), checked = key == m.profile) { m.selectProfile(key) } })
         }) {}
+    }
+}
+
+private fun greeting(turn: Int): String {
+    val all = listOf(tr("おかえりなさい！"), tr("待っていましたよ！"), tr("また会えましたね！"), tr("さあ、始めましょう！"))
+    return all[turn % all.size]
+}
+
+@Composable
+private fun LockBot() {
+    val at = if (Look.still) null else rememberInfiniteTransition(label = "").animateFloat(
+        1f, -1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "",
+    )
+    Box(
+        Modifier.size(s(32)).graphicsLayer { translationY = (at?.value ?: 0f) * s(2).toPx() }.background(C.primary.copy(alpha = .16f), CircleShape),
+        Alignment.Center,
+    ) {
+        Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = s(18), tint = C.primary)
     }
 }
 

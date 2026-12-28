@@ -207,7 +207,6 @@ bot と記憶・装飾	Bots, memory and appearance
 ターミナルを開く	Open terminal
 トークン	Token
 パスキー	Passkey
-ロックを解除する	Unlock
 パスワード	Password
 ファイル	File
 ファイルを添付	Attach file
@@ -480,3 +479,7 @@ Web を読み込み中	Loading web page
 リポジトリ	Repository
 ブランチ	Branch
 ホスト	Host
+ロックを解除して続ける	Unlock and continue
+待っていましたよ！	There you are!
+また会えましたね！	Good to see you!
+さあ、始めましょう！	Let's get started!

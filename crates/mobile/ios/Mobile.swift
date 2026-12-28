@@ -45,6 +45,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
     @Published private(set) var awake: Bool
     private var verifying = false
+    private(set) var greeting = Int.random(in: 0..<4)
     private var asks = false
     private var wearing = false
     private var adding = false
@@ -673,6 +674,7 @@ private let earlierKeys: [String: String] = [
         following?.cancel()
         layers.veil()
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
+        if !locked { greeting += 1 }
         locked = true
         opened = false
         asks = !shown

@@ -6,6 +6,7 @@ pub struct Db {
     pub store: Store,
     pub unlocked: bool,
     pub verifying: bool,
+    greeting: u64,
     pub opened_dir: std::path::PathBuf,
     data_version: i64,
     pub outside: u64,
@@ -46,6 +47,7 @@ impl crate::ipc::Shared for Db {
         let mut fields = serde_json::Map::new();
         fields.insert("unlocked".into(), self.unlocked.into());
         fields.insert("verifying".into(), self.verifying.into());
+        fields.insert("greeting".into(), self.greeting.into());
         fields
     }
 
@@ -56,6 +58,12 @@ impl crate::ipc::Shared for Db {
                 if !unlocked {
                     self.forget_held();
                 }
+                cx.notify();
+            }
+        }
+        if let Some(greeting) = crate::ipc::field::<u64>(&fields, "greeting") {
+            if self.greeting != greeting {
+                self.greeting = greeting;
                 cx.notify();
             }
         }
@@ -73,6 +81,7 @@ impl crate::ipc::Shared for Db {
             Cmd::Lock => {
                 if self.unlocked && lock::is_enabled(&self.store).unwrap_or(false) {
                     self.unlocked = false;
+                    self.greeting = self.greeting.wrapping_add(1);
                     self.sync_open_mark(now);
                     self.forget_held();
                     cx.notify();
@@ -148,6 +157,7 @@ impl Db {
             store,
             unlocked,
             verifying: false,
+            greeting: unix_now() as u64,
             opened_dir,
             data_version,
             outside: 0,
@@ -506,9 +516,14 @@ pub fn lock_enabled(cx: &App) -> bool {
     lock::is_enabled(&shared(cx).read(cx).store).unwrap_or(false)
 }
 
+pub fn greeting(cx: &App) -> &'static str {
+    malakt_words::tell(lock::greeting(shared(cx).read(cx).greeting))
+}
+
 pub fn lock_now(cx: &mut App) {
     let remote = shared(cx).update(cx, |db, cx| {
         if lock::is_enabled(&db.store).unwrap_or(false) {
+            db.greeting = db.greeting.wrapping_add(u64::from(db.unlocked));
             db.unlocked = false;
             db.sync_open_mark(unix_now());
             db.forget_held();
