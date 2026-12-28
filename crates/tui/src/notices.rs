@@ -144,8 +144,12 @@ mod tests {
             .unwrap();
         press(&mut app, KeyCode::Char('/'));
         press(&mut app, KeyCode::Char('z'));
+        press(&mut app, KeyCode::Enter);
+        app.store
+            .add_bot_comment_notice("v8r", "n3w", "", "q7xk2m", &task.id)
+            .unwrap();
         app.go(Go::Notices);
-        app.go(Go::Task(task.id.clone()));
+        press(&mut app, KeyCode::Enter);
         match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) => {
                 let open = list.open.as_ref().map(|(t, _)| t.id.clone());
