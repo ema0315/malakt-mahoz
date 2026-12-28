@@ -1014,7 +1014,9 @@ impl AiPane {
                     cx.notify();
                 },
             ),
-            cx.observe(&term::shared(cx), |_, _, cx| cx.notify()),
+            cx.observe(&term::shared(cx), |this, _, cx| {
+                crate::part::quiet_redraw(&this.pulse, cx)
+            }),
             cx.observe(&db, |this, db, cx| {
                 if db.read(cx).unlocked {
                     this.md_cache.borrow_mut().retain(|_, (_, _, refs)| !*refs);
@@ -1144,7 +1146,9 @@ impl AiPane {
             subscriptions.push(cx.observe(&shared, |_, _, cx| cx.notify()));
         }
         if let Some(usage) = crate::usage::present(cx) {
-            subscriptions.push(cx.observe(&usage, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&usage, |this, _, cx| {
+                crate::part::quiet_redraw(&this.pulse, cx)
+            }));
         }
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.follow_shell_owner(cx)));
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.sync_branch_marks(cx)));

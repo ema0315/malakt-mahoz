@@ -5567,6 +5567,30 @@ every_place!(
     keeps_the_usage_shell_inside_the_round_corners_here
 );
 
+fn keeps_the_rows_when_a_terminal_changes_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let cx = &mut here.cx(cx);
+    world.say_back("はい");
+    say_here(cx, &here, "名前は");
+    wait_here(cx, &here, "はい");
+    let window = here.window;
+    bring_forward(cx, window);
+    for _ in 0..30 {
+        frame_at(cx, window);
+    }
+    let (rows, _) = malakt_mahoz::part::redraw_counts();
+    cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+    frame_at(cx, window);
+    assert_eq!(malakt_mahoz::part::redraw_counts().0, rows, "{spot:?}");
+}
+
+every_place!(
+    every_place_keeps_the_rows_when_a_terminal_changes,
+    keeps_the_rows_when_a_terminal_changes_here
+);
+
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

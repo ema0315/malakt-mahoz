@@ -1256,3 +1256,74 @@ fn a_drawn_or_resized_window_redraws_everything(cx: &mut gpui_kit::TestAppContex
     assert!(counted.full - before.full >= 4);
     assert!(counted.partial - before.partial >= 1);
 }
+
+struct Crowd;
+
+impl gpui_kit::Render for Crowd {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{canvas, div, point, px, size, Bounds, ParentElement, Styled};
+        use gpui_kit::{Corners, RenderImage, TimedTransformation, Transformation};
+        let face = |x: f32, y: f32| {
+            let image = std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 80, 120, 255])),
+            )]));
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let at = |y: f32| Transformation::translate(point(px(0.), px(y)));
+                    let motion = TimedTransformation::new(std::time::Duration::from_millis(1400))
+                        .from(at(4.))
+                        .to(at(-4.))
+                        .alternate();
+                    let bounds = Bounds::new(point(px(x), px(y)), size(px(16.), px(16.)));
+                    window.with_image_motion(Some(motion), |window| {
+                        window
+                            .paint_image(bounds, bounds, Corners::default(), image, 0, false)
+                            .unwrap()
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+        };
+        div().size_full().children((0..6).flat_map(|n| {
+            [
+                face(20. + 40. * n as f32, 20.),
+                face(20. + 40. * n as f32, 400.),
+            ]
+        }))
+    }
+}
+
+#[gpui_kit::test]
+fn many_moving_icons_apart_redraw_a_small_part_of_the_window(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{AppContext, Redraw, Shown, VisualTestContext};
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Crowd)).unwrap()
+    });
+    cx.run_until_parked();
+    cx.simulate_window_frame(window);
+    let mut shown = Shown::default();
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.update(|window, _| window.redraw_over(&mut shown).0);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    let redraw = v.update(|window, cx| {
+        window.advance_animations(cx);
+        window.redraw_over(&mut shown).0
+    });
+    let Redraw::Parts(parts) = redraw else {
+        panic!("{redraw:?}");
+    };
+    assert!(parts.len() <= 8, "{parts:?}");
+    let scale = v.update(|window, _| window.scale_factor());
+    let drawn: i32 = parts
+        .iter()
+        .map(|part| part.size.width.0 * part.size.height.0)
+        .sum();
+    assert!((drawn as f32) < 240. * 60. * scale * scale, "{parts:?}");
+}
