@@ -1149,6 +1149,15 @@ private let earlierKeys: [String: String] = [
         }
     }
 
+    func importRules(_ urls: [URL], _ workspace: String?) {
+        run { [self] in
+            for url in urls {
+                _ = try await staged(url) { try await self.send(edit("import_rule", ["workspace": workspace, "path": $0.path])) }
+                try await load()
+            }
+        }
+    }
+
     func importTasks(_ url: URL, _ scope: String) {
         run { [self] in
             _ = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }

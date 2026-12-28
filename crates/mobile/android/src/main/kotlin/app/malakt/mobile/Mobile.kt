@@ -1143,6 +1143,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun importRules(uris: List<Uri>, workspace: String?) = run {
+        for (uri in uris) {
+            staged(uri) { send(edit("import_rule", "workspace" to workspace, "path" to it.absolutePath)) }
+            load()
+        }
+    }
+
     fun importTasks(uri: Uri, scope: String) = run {
         staged(uri) { file -> send(edit("import", "scope" to scope, "path" to file.absolutePath)) }
         load()

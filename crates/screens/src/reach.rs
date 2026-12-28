@@ -27,7 +27,7 @@ pub fn carry(ask: &Value) -> Option<Carry> {
     }
     match (ask["action"].as_str(), ask["act"].as_str()) {
         (Some("attach" | "add_asset" | "chat_attach"), _)
-        | (_, Some("import" | "add_icon" | "clock_file")) => Some(Carry::In),
+        | (_, Some("import" | "import_rule" | "add_icon" | "clock_file")) => Some(Carry::In),
         (
             Some("copy_file" | "chat_file" | "clock_sound" | "bundle" | "page_body" | "export"),
             _,

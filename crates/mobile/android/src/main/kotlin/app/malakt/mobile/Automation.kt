@@ -242,6 +242,7 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
     val chosen = shown.obj("scope")
     val rows = shown.rows("rows")
     val lost = shown.rows("lost")
+    val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) m.importRules(it, place) }
     Stack(Modifier.fillMaxWidth()) {
         Line(Modifier.fillMaxWidth(), s(1)) {
             Box(Modifier.weight(1f)) {
@@ -252,6 +253,10 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
                         scope = it.text("scope")
                     }
                 }
+            }
+            if (shown.text("import").isNotEmpty()) Btn(label = shown.text("import"), icon = "upload", fill = Fill.Ghost, size = Big.S, tag = "$kind-import") {
+                blur.clearFocus()
+                files.launch(arrayOf("*/*"))
             }
             Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = shown.text("add"), tag = "$kind-add") {
                 blur.clearFocus()

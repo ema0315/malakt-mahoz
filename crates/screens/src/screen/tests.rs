@@ -680,6 +680,22 @@ fn a_new_bot_can_be_named_colored_and_made_the_main_one() {
 }
 
 #[test]
+fn a_skill_is_made_from_a_chosen_file_and_the_file_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("SKILL.md");
+    std::fs::write(&path, "吾輩は猫である。").unwrap();
+    let mut s = store();
+    act(
+        &mut s,
+        json!({"act":"import_rule","workspace":null,"path":path}),
+    );
+    let made = s.ai_skills(None).unwrap();
+    let made = made.iter().find(|one| one.name == "SKILL").unwrap();
+    assert_eq!(made.body, "吾輩は猫である。");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "吾輩は猫である。");
+}
+
+#[test]
 fn a_skill_is_turned_on_or_off() {
     let mut s = store();
     let id = act(&mut s, json!({"act":"make","kind":"rule","workspace":null}))["id"].clone();
