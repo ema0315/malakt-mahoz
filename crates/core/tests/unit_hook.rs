@@ -111,6 +111,18 @@ fn a_test_slowed_only_by_its_neighbours_passes() {
 }
 
 #[test]
+fn a_test_slowed_only_by_its_neighbours_is_not_named_beside_a_broken_one() {
+    let target = Target::new(&format!(
+        "case \"$*\" in *'--exact zr8w3n'*) exit 0 ;; esac; echo 'test k4v9qx ... FAILED <0.001s>'; {SLOW}"
+    ));
+    let ran = target.output(&["--run-always".into()], &[("GITHUB_ACTIONS", "true")]);
+    assert!(!ran.status.success());
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(said.contains("::error title=落ちたテスト::q7xk2mvp k4v9qx\n"));
+    assert!(!said.contains("q7xk2mvp zr8w3n\n"));
+}
+
+#[test]
 fn a_test_stuck_when_it_is_alone_is_stopped() {
     let target = Target::new(&format!(
         "case \"$*\" in *'--exact zr8w3n'*) exec sleep 60 ;; esac; {SLOW}"
