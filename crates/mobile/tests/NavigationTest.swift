@@ -73,6 +73,7 @@ private func dealt(_ names: [String], among parts: Int) -> [[Int]] {
 @MainActor enum Drawn {
     static var counts: [String: Int] = [:]
     static var calls = 0
+    static var tracing = false
 
     static func count(_ name: String) { counts[name, default: 0] += 1 }
 }
@@ -4934,10 +4935,12 @@ private let turnLimit = 120
         await pause(0.5)
         let stamp = m.stamp
         Drawn.counts = [:]
+        Drawn.tracing = true
         for text in [first, first + second, first + second + third] {
             talk.writing = text
             await wait("answer being written") { Drawn.counts[text] != nil || Drawn.counts["prose:" + text] != nil }
         }
+        Drawn.tracing = false
         let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
         check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
         talk.writing = ""

@@ -1168,6 +1168,8 @@ private struct Said: View {
         let _ = look
         #if NAVIGATION_TEST
         let _ = Drawn.count(mark)
+        let _ = Drawn.tracing ? Self._printChanges() : ()
+        let _ = Drawn.tracing ? print("Said \(mark) wide \(wide) coat \(coat)") : ()
         #endif
         VStack(alignment: mine ? .trailing : .leading, spacing: s(1)) {
             if !row.text("from").isEmpty { Quiet(row.text("from")).padding(.horizontal, s(1)) }
