@@ -826,7 +826,9 @@ case "$*" in
     name=${call#*git/ref/heads/}
     git rev-parse "origin/${name%% *}" ;;
   *"pulls?state=open&base="*) echo "$OPEN_PULLS" ;;
-  *"-X PATCH"*pulls*) git ls-remote origin refs/heads/main >> "$GH_LOG" ;;
+  *"-X PATCH"*pulls*)
+    read -r tip < ../origin/refs/heads/main
+    printf '%s\trefs/heads/main\n' "$tip" >> "$GH_LOG" ;;
   */check-runs*)
     call=$*
     sha=${call#*commits/}
@@ -837,19 +839,26 @@ case "$*" in
 esac"#,
         );
         std::fs::write(stack.settings(), SETTINGS).unwrap();
-        stack.git(".", &["init", "-q", "--template=", "-b", "main", "work"]);
-        let config = stack.root.path().join("work/.git/config");
-        let config = std::fs::OpenOptions::new().append(true).open(config);
-        config.unwrap().write_all(REMOTE.as_bytes()).unwrap();
-        let origin = stack.root.path().join("origin");
-        std::fs::create_dir_all(origin.join("objects/info")).unwrap();
-        std::fs::create_dir_all(origin.join("refs/heads")).unwrap();
-        for (file, text) in [
-            ("HEAD", "ref: refs/heads/main\n"),
-            ("config", "[core]\n\tbare = true\n"),
-            ("objects/info/alternates", "../../work/.git/objects\n"),
+        for dir in [
+            "work/.git/objects",
+            "work/.git/refs/heads",
+            "origin/objects/info",
+            "origin/refs/heads",
         ] {
-            std::fs::write(origin.join(file), text).unwrap();
+            std::fs::create_dir_all(stack.root.path().join(dir)).unwrap();
+        }
+        let work = format!("[core]\n\tbare = false\n\tfilemode = false\n{REMOTE}");
+        for (file, text) in [
+            ("work/.git/HEAD", "ref: refs/heads/main\n"),
+            ("work/.git/config", work.as_str()),
+            ("origin/HEAD", "ref: refs/heads/main\n"),
+            ("origin/config", "[core]\n\tbare = true\n"),
+            (
+                "origin/objects/info/alternates",
+                "../../work/.git/objects\n",
+            ),
+        ] {
+            std::fs::write(stack.root.path().join(file), text).unwrap();
         }
         stack.commit("Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\n");
         stack.publish("main");
