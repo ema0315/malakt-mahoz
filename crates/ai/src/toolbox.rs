@@ -135,6 +135,21 @@ pub fn talking(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
     Some(talking)
 }
 
+pub fn alone(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
+    let light = talking(sent, all)?;
+    let mut alone: Vec<ToolDef> = sent
+        .iter()
+        .filter(|t| t.name != DELEGATE)
+        .cloned()
+        .collect();
+    let more: Vec<ToolDef> = light
+        .into_iter()
+        .filter(|t| t.name != DELEGATE && !sent.iter().any(|s| s.name == t.name))
+        .collect();
+    alone.extend(more);
+    Some(alone)
+}
+
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
     let named: &[&str] = if wanted.is_empty() { &CORE } else { wanted };
     let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
@@ -347,6 +362,25 @@ mod tests {
             )
         );
         assert!(!sent[2].description.contains("list_tasks"));
+    }
+
+    #[test]
+    fn a_run_nobody_watches_gets_the_tools_of_the_talker_and_the_worker_in_one() {
+        let mut all = all();
+        all.push(tool("remember_for_bot", "名前はまだ無い。"));
+        let sent = offered(all.clone());
+        let alone = alone(&sent, all).unwrap();
+        let names: Vec<&str> = alone.iter().map(|t| t.name.as_ref()).collect();
+        assert_eq!(
+            names,
+            [
+                "list_tasks",
+                "react_to_message",
+                READ_TOOLS,
+                USE_TOOL,
+                "remember_for_bot"
+            ]
+        );
     }
 
     #[test]

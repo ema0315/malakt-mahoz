@@ -361,6 +361,7 @@ impl Session {
             mark: None,
             row: None,
             errand: self.errand.take(),
+            unwatched: std::mem::take(&mut self.unwatched),
         })
     }
 
@@ -903,6 +904,7 @@ impl Session {
             text,
             place,
             errand: Some(errand),
+            unwatched: std::mem::take(&mut self.unwatched),
             ..Message::default()
         };
         talks.rooms.say(&chat, &bot, message, None)?;
