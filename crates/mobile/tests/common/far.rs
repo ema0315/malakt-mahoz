@@ -4,9 +4,10 @@ use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_link::{key_text, Key, Keys};
 use serde_json::{json, Value};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const DEVICE: &str = "h3n07f";
@@ -187,6 +188,45 @@ pub(crate) struct Far {
     keys: Keys,
     port: u16,
     host: Option<Host>,
+    off: Option<Off>,
+}
+
+struct Off {
+    stop: Arc<AtomicBool>,
+    at: SocketAddr,
+    turning: Option<JoinHandle<()>>,
+}
+
+impl Off {
+    fn on(port: u16) -> Self {
+        let at = SocketAddr::new(here()[0], port);
+        let listener = TcpListener::bind(at).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let turning = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                drop(stream);
+                if stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+        });
+        Self {
+            stop,
+            at,
+            turning: Some(turning),
+        }
+    }
+}
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(self.at);
+        if let Some(turning) = self.turning.take() {
+            let _ = turning.join();
+        }
+    }
 }
 
 fn here() -> Vec<IpAddr> {
@@ -203,12 +243,14 @@ impl Far {
             keys,
             port: free_port(port_for(&format!("{name}{}", std::process::id())), here).unwrap(),
             host: None,
+            off: None,
         };
         far.opens();
         far
     }
 
     pub fn opens(&mut self) {
+        self.off = None;
         let config = Config {
             keys: self.keys.clone(),
             name: self.name.clone(),
@@ -219,6 +261,11 @@ impl Far {
 
     pub fn closes(&mut self) {
         self.host = None;
+    }
+
+    pub fn turns_away(&mut self) {
+        self.closes();
+        self.off = Some(Off::on(self.port));
     }
 
     pub fn cuts(&self) {
