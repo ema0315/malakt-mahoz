@@ -537,3 +537,67 @@ fn a_service_the_app_calls_itself_still_hands_work_over_when_nobody_watches() {
     let (bodies, _) = unwatched(Wire::Chat, &Mock::default(), vec![reply(TEXT, &[])]);
     assert!(bodies[0]["tools"].to_string().contains(toolbox::DELEGATE));
 }
+
+#[test]
+fn a_long_chat_is_cut_down_before_it_is_sent_on_every_wire() {
+    let long = |times: usize| "吾輩は猫である。名前はまだ無い。".repeat(times);
+    let mut old = Vec::new();
+    for ix in 0..44 {
+        old.push(Turn::User(format!("q7xk2mvp{ix} {}", long(90))));
+        old.push(Turn::Assistant {
+            text: String::new(),
+            calls: vec![ToolCall {
+                id: format!("c{ix}"),
+                name: "list_tasks".into(),
+                args: json!({}),
+            }],
+            raw: None,
+        });
+        old.push(Turn::Tool {
+            id: format!("c{ix}"),
+            name: "list_tasks".into(),
+            output: long(190),
+            is_error: false,
+        });
+        old.push(Turn::Assistant {
+            text: long(90),
+            calls: Vec::new(),
+            raw: None,
+        });
+    }
+    old.push(Turn::User("k3vn8rtc".into()));
+    let replies = [
+        (Wire::Cursor, json!({ "result": TEXT })),
+        (
+            Wire::Chat,
+            json!({"choices": [{"message": {"content": TEXT}}]}),
+        ),
+        (
+            Wire::Messages,
+            json!({"content": [{"type": "text", "text": TEXT}]}),
+        ),
+    ];
+    for (wire, reply) in replies {
+        let line = Kept {
+            wire,
+            answers: RefCell::new([reply].into()),
+            bodies: RefCell::default(),
+        };
+        let ask = Ask {
+            model: "q7xk2mvp",
+            effort: Effort::Default,
+            system: "h3nd8wzr",
+            tools: &[],
+            plugins: &[],
+            window: None,
+            media: Media::None,
+            chat_stream: ChatStream::Off,
+            show_writing: false,
+        };
+        let mut talk = Talk::new(old.clone());
+        let tools = Mock::default();
+        assert_eq!(talk.answer(&ask, &line, &tools, &|_| {}), Ok(()));
+        let sent = line.bodies.borrow()[0].to_string().chars().count();
+        assert!(sent < 30_000, "{wire:?} {sent}");
+    }
+}
