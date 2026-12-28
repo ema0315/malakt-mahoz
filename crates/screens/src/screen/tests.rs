@@ -714,11 +714,11 @@ fn one_chosen_file_that_cannot_be_read_takes_in_none() {
         picked("w4nd8rzt.md", "", &[0xff]),
     ];
     let asked = json!({"act":"import_rules","workspace":null,"files":files});
-    let error = serde_json::from_value::<Act>(asked)
+    let refused = serde_json::from_value::<Act>(asked)
         .unwrap()
         .run(&mut s)
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+    let error = crate::told(&refused);
     assert!(error.starts_with("w4nd8rzt.md "), "{error}");
     assert_eq!(s.ai_skills(None).unwrap().len(), before);
 }
