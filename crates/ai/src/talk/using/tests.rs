@@ -171,6 +171,9 @@ fn choice() -> (&'static str, Value) {
 #[test]
 fn tools_run_in_order_until_the_bot_answers_in_words() {
     let tools = Mock::default();
+    let failed = format!(
+        "{TEXT}\nid がありません、fails という引数はありません\nget_task の引数: id: string"
+    );
     let calls = [
         ("list_tasks", json!({"gives": "m9z4q"})),
         ("get_task", json!({"fails": TEXT})),
@@ -178,7 +181,7 @@ fn tools_run_in_order_until_the_bot_answers_in_words() {
     let (done, turns, steps) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
     assert_eq!(done, Ok(()));
     assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks", "get_task"]);
-    assert_eq!(results(&turns), [("m9z4q", false), (TEXT, true)]);
+    assert_eq!(results(&turns), [("m9z4q", false), (failed.as_str(), true)]);
     assert_eq!(
         states(&steps),
         [
@@ -289,9 +292,10 @@ fn the_same_failure_again_is_noted_and_the_answer_goes_on() {
     let answers = vec![call("a"), call("b"), call("a"), call("a"), reply(TEXT, &[])];
     let (done, turns, _) = answer(&tools, answers);
     assert_eq!(done, Ok(()));
-    let noted = format!("m9z4q{}", wire::repeated_failure_note("get_task"));
+    let failed = "m9z4q\nfails という引数はありません\nget_task の引数: id: string";
+    let noted = format!("{failed}{}", wire::repeated_failure_note("get_task"));
     let outputs: Vec<&str> = results(&turns).iter().map(|r| r.0).collect();
-    assert_eq!(outputs, ["m9z4q", "m9z4q", &noted, &noted]);
+    assert_eq!(outputs, [failed, failed, &noted, &noted]);
 }
 
 #[test]
