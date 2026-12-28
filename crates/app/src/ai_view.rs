@@ -7363,66 +7363,81 @@ impl AiPane {
                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                 ))
             })
-            .when(on_ai, |d| {
-                d.child(feel::gloss(
-                    icon_button(
-                        "ai-shell-copy",
-                        if self.copied { "check" } else { "copy" },
-                        say!("すべてコピー"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_shell(cx))),
-                ))
-                .child(feel::gloss(
-                    icon_button("ai-shell-clear", "eraser", say!("クリア（Ctrl+L）")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.clear_shell(cx));
-                        }),
+            .when(on_ai || !in_pane, |d| {
+                let view = pane.downgrade();
+                let (copied, wide) = (self.copied, self.shell_wide);
+                let (sizable, hideable) =
+                    (!detached && !in_pane && !in_bot_pane, !detached && !in_pane);
+                d.child(
+                    icon_button("ai-shell-more", "ellipsis", say!("メニュー")).pop_menu_at(
+                        Anchor::TopRight,
+                        move |mut menu, _, _| {
+                            let item = |label: &'static str,
+                                        icon: &'static str,
+                                        run: fn(&mut AiPane, &mut Window, &mut Context<AiPane>)| {
+                                let view = view.clone();
+                                PopupMenuItem::new(label).icon(app_icon(icon)).on_click(
+                                    move |_, window, cx| {
+                                        let _ = view.update(cx, |this, cx| run(this, window, cx));
+                                    },
+                                )
+                            };
+                            if on_ai {
+                                menu = menu
+                                    .item(item(
+                                        say!("すべてコピー"),
+                                        if copied { "check" } else { "copy" },
+                                        |this, _, cx| this.copy_shell(cx),
+                                    ))
+                                    .item(item(
+                                        say!("クリア（Ctrl+L）"),
+                                        "eraser",
+                                        |this, _, cx| {
+                                            this.session.update(cx, |s, cx| s.clear_shell(cx));
+                                        },
+                                    ));
+                            }
+                            if sizable {
+                                menu = menu
+                                    .item(item(
+                                        if wide {
+                                            say!("元の大きさに戻す")
+                                        } else {
+                                            say!("チャットの場所まで広げる")
+                                        },
+                                        if wide { "minimize-2" } else { "maximize-2" },
+                                        |this, _, cx| {
+                                            this.shell_wide = !this.shell_wide;
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .item(item(
+                                        say!("別ウィンドウで開く"),
+                                        "picture-in-picture-2",
+                                        |this, _, cx| this.detach(PaneMode::ShellWindow, cx),
+                                    ));
+                            }
+                            if hideable {
+                                menu = menu.separator().item(item(
+                                    say!("パネルを隠す"),
+                                    "chevron-down",
+                                    |this, _, cx| this.close_shell(cx),
+                                ));
+                            }
+                            if detached {
+                                menu = menu.item(item(
+                                    say!("チャットの横に戻す"),
+                                    "panel-right",
+                                    |this, window, _| {
+                                        this.dock_back = true;
+                                        window.remove_window();
+                                    },
+                                ));
+                            }
+                            menu
+                        },
                     ),
-                ))
-            })
-            .when(!detached && !in_pane && !in_bot_pane, |d| {
-                d.child(feel::gloss(
-                    icon_button(
-                        "ai-shell-wide",
-                        if self.shell_wide {
-                            "minimize-2"
-                        } else {
-                            "maximize-2"
-                        },
-                        if self.shell_wide {
-                            say!("元の大きさに戻す")
-                        } else {
-                            say!("チャットの場所まで広げる")
-                        },
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shell_wide = !this.shell_wide;
-                        cx.notify();
-                    })),
-                ))
-                .child(feel::gloss(
-                    icon_button(
-                        "ai-shell-detach",
-                        "picture-in-picture-2",
-                        say!("別ウィンドウで開く"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.detach(PaneMode::ShellWindow, cx))),
-                ))
-            })
-            .when(!detached && !in_pane, |d| {
-                d.child(feel::gloss(
-                    icon_button("ai-shell-close", "x", say!("閉じる"))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_shell(cx))),
-                ))
-            })
-            .when(detached, |d| {
-                d.child(feel::gloss(
-                    icon_button("ai-shell-attach", "panel-right", say!("チャットの横に戻す"))
-                        .on_click(cx.listener(|this, _, window, _| {
-                            this.dock_back = true;
-                            window.remove_window();
-                        })),
-                ))
+                )
             });
 
         let lines = uniform_list(
@@ -8134,10 +8149,7 @@ impl AiPane {
             }
         }
         background.sort_by_key(|(owner, _)| owner.is_some());
-        let new_tip: SharedString = match terms.default_profile() {
-            Some(profile) => say!("新しいターミナル（{name}）", name = profile.name).into(),
-            None => say!("新しいターミナル").into(),
-        };
+        let shared_for_add = shared.clone();
         if !favicons_wanted.is_empty() {
             let shared = shared.clone();
             cx.defer(move |cx| {
@@ -8196,42 +8208,12 @@ impl AiPane {
                     .child(crate::scroll::bar_x("term-tabs", &self.tab_scroll))
                     .test_support(),
             )
-            .child(feel::gloss(
-                button("term-new")
-                    .icon(app_icon("plus"))
-                    .tooltip(new_tip)
-                    .ghost()
-                    .small()
-                    .on_click({
-                        let shared = shared.clone();
-                        move |_, _, cx| {
-                            shared.update(cx, |terms, cx| {
-                                terms.open(None, None, cx);
-                            })
-                        }
-                    }),
-            ))
-            .child(feel::gloss(
-                button("browser-new")
-                    .icon(app_icon("globe"))
-                    .tooltip(say!("新しいブラウザのタブ"))
-                    .ghost()
-                    .small()
-                    .on_click({
-                        let shared = shared.clone();
-                        move |_, _, cx| {
-                            shared.update(cx, |terms, cx| {
-                                terms.open_page(crate::browser::BLANK, cx);
-                            })
-                        }
-                    }),
-            ))
             .child(
-                icon_button("term-shells", "chevron-down", say!("シェルを選ぶ")).pop_menu_at(
+                icon_button("term-new", "plus", say!("新しいタブ")).pop_menu_at(
                     Anchor::TopRight,
-                    move |mut menu, _, _| {
+                    move |mut menu, window, cx| {
                         if !ai_visible {
-                            let shared = shared.clone();
+                            let shared = shared_for_add.clone();
                             menu = menu
                                 .item(
                                     PopupMenuItem::new(ai_label.clone())
@@ -8242,23 +8224,54 @@ impl AiPane {
                                 )
                                 .separator();
                         }
-                        for (id, name) in &profiles {
-                            let (shared, id) = (shared.clone(), id.clone());
-                            menu = menu.item(
-                                PopupMenuItem::new(name.clone())
-                                    .icon(app_icon(if chosen.as_ref() == Some(&id) {
-                                        "check"
-                                    } else {
-                                        "terminal"
-                                    }))
+                        let (terminal, page) = (shared_for_add.clone(), shared_for_add.clone());
+                        let (shared, profiles, chosen) =
+                            (shared_for_add.clone(), profiles.clone(), chosen.clone());
+                        let menu = menu
+                            .item(
+                                PopupMenuItem::new(say!("ターミナル"))
+                                    .icon(app_icon("square-terminal"))
                                     .on_click(move |_, _, cx| {
-                                        shared.update(cx, |terms, cx| {
-                                            terms.open(Some(&id), None, cx);
+                                        terminal.update(cx, |terms, cx| {
+                                            terms.open(None, None, cx);
                                         })
                                     }),
-                            );
-                        }
-                        menu
+                            )
+                            .item(
+                                PopupMenuItem::new(say!("ブラウザ"))
+                                    .icon(app_icon("globe"))
+                                    .on_click(move |_, _, cx| {
+                                        page.update(cx, |terms, cx| {
+                                            terms.open_page(crate::browser::BLANK, cx);
+                                        })
+                                    }),
+                            )
+                            .separator();
+                        menu.submenu_with_icon(
+                            Some(app_icon("terminal")),
+                            say!("シェルを選ぶ"),
+                            window,
+                            cx,
+                            move |mut menu, _, _| {
+                                for (id, name) in &profiles {
+                                    let (shared, id) = (shared.clone(), id.clone());
+                                    menu = menu.item(
+                                        PopupMenuItem::new(name.clone())
+                                            .icon(app_icon(if chosen.as_ref() == Some(&id) {
+                                                "check"
+                                            } else {
+                                                "terminal"
+                                            }))
+                                            .on_click(move |_, _, cx| {
+                                                shared.update(cx, |terms, cx| {
+                                                    terms.open(Some(&id), None, cx);
+                                                })
+                                            }),
+                                    );
+                                }
+                                menu
+                            },
+                        )
                     },
                 ),
             )

@@ -223,8 +223,6 @@ OpenCode のモデルの一覧を読めませんでした。	无法读取 OpenCo
 クリア（Ctrl+L）	清除（Ctrl+L）
 チャットの場所まで広げる	扩展到聊天区域
 チャットの横に戻す	返回聊天旁
-新しいターミナル（{name}）	新终端（{name}）
-新しいブラウザのタブ	新浏览器标签页
 シェルを選ぶ	选择 Shell
 MCP に登録	注册到 MCP
 表示@terminal	显示
@@ -284,3 +282,4 @@ Slack が断りました	Slack 拒绝了请求
 「{title}」: {e}	“{title}”：{e}
 {why}（{wrote}）	{why}（{wrote}）
 bot が削除されました	bot 已删除
+パネルを隠す	隐藏面板

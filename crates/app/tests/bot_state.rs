@@ -11328,7 +11328,7 @@ fn shows_the_terminal_pane_of_another_window(cx: &mut TestAppContext, spot: Spot
             "{spot:?}: {what}"
         );
         assert!(!found_here(cx, &here, "term-screen"), "{spot:?}: {what}");
-        assert!(!found_here(cx, &here, "ai-shell-clear"), "{spot:?}: {what}");
+        assert!(!found_here(cx, &here, "ai-shell-more"), "{spot:?}: {what}");
         if what == "メニュー" {
             return;
         }

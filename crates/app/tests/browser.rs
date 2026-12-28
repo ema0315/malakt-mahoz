@@ -1,6 +1,7 @@
 mod common;
 use common::{
-    drop_on, drop_text_on, key, pump, round_corners_show_what_is_around, store, wait_for_rooms,
+    add_tab, click_menu_item, drop_on, drop_text_on, key, pump, round_corners_show_what_is_around,
+    shell_menu, store, wait_for_rooms,
 };
 
 use std::cell::{Cell, RefCell};
@@ -783,7 +784,7 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
     open_shell(cx, window);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     let fake = world.fake(tab);
@@ -847,7 +848,7 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
             "AI であるしかしその"
         );
     });
-    click(cx, window, "term-shells");
+    click(cx, window, "term-new");
     press_keys(cx, window, &["down", "enter"]);
     assert_eq!(terms(cx, |t| (t.ai_shown, t.active)), (true, None));
     ui(cx, window, |window, _| {
@@ -900,7 +901,7 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     });
     ui(cx, window, |_, _| {});
     assert!(fake.visible.get());
-    click(cx, window, "ai-shell-close");
+    shell_menu(cx, window, "パネルを隠す");
     assert!(!fake.visible.get());
     cx.update_window(window, |_, window, cx| {
         browser::open("https://ij8nrifm.example/", window, cx)
@@ -920,7 +921,7 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
-    click(cx, window, "term-shells");
+    click(cx, window, "term-new");
     assert!(cx.update(|cx| browser::menus_open(cx)));
     assert_eq!(fake.shots.get(), 1);
     assert!(!fake.visible.get());
@@ -928,7 +929,7 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     press(cx, window, "escape");
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get());
-    click(cx, window, "term-shells");
+    click(cx, window, "term-new");
     assert_eq!(fake.shots.get(), 1);
     assert!(!fake.visible.get());
     press(cx, window, "escape");
@@ -949,7 +950,7 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_none())));
-    click(cx, window, "term-shells");
+    click(cx, window, "term-new");
     assert_eq!(fake.shots.get(), 3);
     assert!(!fake.visible.get());
     world.send(
@@ -3760,7 +3761,7 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> ShellHere {
         }
         ShellSpot::Window => {
             open_shell(cx, window);
-            click(cx, window, "ai-shell-detach");
+            shell_menu(cx, window, "別ウィンドウで開く");
             match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
                 ShellPlace::Window(handle) => cx
                     .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
@@ -3822,7 +3823,7 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     let fake = world.fake(tab);
@@ -3847,7 +3848,7 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
         calls.ends_with(&["back".to_owned(), "reload".to_owned()]),
         "{calls:?}"
     );
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
@@ -3857,7 +3858,7 @@ fn a_page_tool_answers_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
     pump(cx, &mut on);
@@ -3896,7 +3897,7 @@ fn a_tab_shows_the_icon_of_its_page_here(cx: &mut TestAppContext, spot: ShellSpo
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
     move_page(
@@ -4003,7 +4004,7 @@ fn a_composed_page_follows_its_frame_and_parts_here(cx: &mut TestAppContext, spo
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
     pump(cx, &mut on);
@@ -4040,7 +4041,7 @@ fn a_page_rewrites_what_is_wired_into_it_here(cx: &mut TestAppContext, spot: She
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
     let url = malakt_mahoz::artifact::page_url(&made);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
     pump(cx, &mut on);
@@ -4136,7 +4137,7 @@ fn a_page_is_rewritten_where_it_is_shown_here(cx: &mut TestAppContext, spot: She
     let world = here.world.as_ref().unwrap_or(&world);
     let url = malakt_mahoz::artifact::page_url(&made);
     let edit = format!("{url}.edit/");
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
     pump(cx, &mut on);
@@ -4262,7 +4263,7 @@ fn what_is_being_written_on_a_page_stays_with_its_tab_here(
     let url = malakt_mahoz::artifact::page_url(&made);
     let edit = format!("{url}.edit/");
     let open = |cx: &mut TestAppContext, on: &mut TestAppContext| {
-        click(on, window, "browser-new");
+        add_tab(on, window, "ブラウザ");
         let tab = terms(on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
         input_and_press(on, window, &malakt_core::artifact::url(&made), "enter");
         pump(cx, on);
@@ -4407,7 +4408,7 @@ fn a_browser_opens_what_is_dropped_here(cx: &mut TestAppContext, spot: ShellSpot
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     drop_text_on(cx, window, "browser-url", "ij8nrifm.example/a");
     assert!(world
@@ -4462,7 +4463,7 @@ fn a_link_menu_in_a_page_opens_the_link_here(cx: &mut TestAppContext, spot: Shel
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     ui(cx, window, |window, cx| {
         window.input("ij8nrifm.example/a", cx);
@@ -4526,7 +4527,7 @@ fn an_attachment_link_shows_the_file_in_a_tab_here(cx: &mut TestAppContext, spot
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
     let url = malakt_mahoz::attachment_page::page_url(&pdf.id, &pdf.name);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(
         cx,
@@ -4547,7 +4548,7 @@ fn an_attachment_link_shows_the_file_in_a_tab_here(cx: &mut TestAppContext, spot
     );
     assert!(found(cx, window, "browser-attachment-app"), "{spot:?}");
     assert!(!found(cx, window, "browser-artifact-download"), "{spot:?}");
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     assert_ne!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(tab));
     assert!(!found(cx, window, "browser-attachment-app"), "{spot:?}");
@@ -4635,7 +4636,7 @@ const CREATED: &[u8] =
     b"HTTP/1.1 201 Created\r\ncontent-length: 8\r\nx-w8dz: r4ty\r\nconnection: close\r\n\r\nq7xk2mvp";
 
 fn open_artifact(cx: &mut TestAppContext, window: AnyWindowHandle, id: &str) -> (u64, String) {
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(cx, window, &malakt_core::artifact::url(id), "enter");
     let page = malakt_mahoz::artifact::page_url(id);
@@ -4908,7 +4909,7 @@ fn a_downloaded_file_drags_out_to_other_apps_here(cx: &mut TestAppContext, spot:
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w8kq3zrx.zip");
@@ -4971,7 +4972,7 @@ fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spo
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let builds = world.made.borrow().len();
     let opened = world.opened_by(tab, "https://k2vd8qmz.example/sign", false);
@@ -5013,7 +5014,7 @@ fn a_small_window_a_page_opens_keeps_the_page_that_opened_it(
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let before = cx.update(|cx| cx.windows());
     let opened = world.opened_by(tab, "https://k2vd8qmz.example/gsi", true);
@@ -5057,7 +5058,7 @@ fn a_small_window_a_page_opens_docks_into_a_tab(cx: &mut TestAppContext, spot: S
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let before = cx.update(|cx| cx.windows());
     let opened = world.opened_by(tab, "https://k2vd8qmz.example/dock", true);
@@ -5095,7 +5096,7 @@ fn a_page_hides_in_the_frame_that_leaves_it(cx: &mut TestAppContext, spot: Shell
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx)));
     click(cx, window, ("browser-tab", tab as usize));
@@ -5118,7 +5119,7 @@ fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: S
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("名前はまだ無い。");
     ui(cx, window, |_, _| {});
     let fake = world.fake(tab);
@@ -5188,7 +5189,7 @@ fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: Shell
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     let fake = world.fake(tab);
@@ -5874,7 +5875,10 @@ fn page_in_child(
         window.press("down", cx);
         window.press("enter", cx);
     });
-    ui_in(a, b, window, |window, cx| window.click("browser-new", cx));
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    ui_in(a, b, window, |window, cx| {
+        click_menu_item(window, "ブラウザ", cx)
+    });
     let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("持ち主にタブが開く");
     assert_eq!(terms(b, |t| t.active_page().map(|p| p.id)), Some(tab));
     ui_in(a, b, window, |window, cx| {
@@ -7575,7 +7579,7 @@ fn an_extension_from_a_browser_is_added_opened_and_removed_here(
     extension_in(root.path(), "Default", "8.12.44");
     let newest = extension_in(root.path(), "Profile 4", "8.12.48");
     let host = use_extensions(cx, root.path());
-    click(cx, window, "browser-new");
+    add_tab(cx, window, "ブラウザ");
     click(cx, window, "browser-extensions");
     pick(cx, window, "q7xk2mvp を Chrome から追加");
     cx.run_until_parked();
@@ -7977,7 +7981,7 @@ fn the_history_of_a_page_shows_an_old_version_and_restores_it_here(
     let world = here.world.as_ref().unwrap_or(&world);
     let url = malakt_mahoz::artifact::page_url(&made);
     let old = malakt_mahoz::artifact::version_url(&made, &made, 1);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
     pump(cx, &mut on);
@@ -8104,7 +8108,7 @@ fn an_artifact_read_again_after_an_edit_keeps_the_reload_button_here(
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
-    click(&mut on, window, "browser-new");
+    add_tab(&mut on, window, "ブラウザ");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
     pump(cx, &mut on);
@@ -8201,7 +8205,7 @@ fn a_downloaded_file_is_attached_to_a_task_and_opened_again_from_the_attachment(
     let url = malakt_mahoz::attachment_page::page_url(&id, &attached[0].name);
 
     for _ in 0..2 {
-        click(cx, window, "browser-new");
+        add_tab(cx, window, "ブラウザ");
         let opened = terms(cx, |t| t.active_page().map(|p| p.id)).expect("吾輩は猫である");
         input_and_press(cx, window, &malakt_core::attachmentlink::url(&id), "enter");
         assert!(
