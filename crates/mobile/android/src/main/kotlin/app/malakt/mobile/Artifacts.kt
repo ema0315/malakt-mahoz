@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -278,28 +279,32 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         m.run { page.draw() }
     }
     Column(Modifier.fillMaxSize().foot().testTag("artifact-page")) {
-        Line(Modifier.fillMaxWidth().heightIn(min = u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
+        Line(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), s(1)) {
             val task = page.values["task"].orEmpty()
             Box(Modifier.weight(1f)) {
-                if (task.isNotEmpty()) Btn(page.name("task"), "list-todo", fill = Fill.Ghost, size = Big.S, tag = "artifact-task") { m.go(json("go" to "task", "id" to task)) }
-            }
-            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = tr("編集"), tag = "edit-artifact", on = page.editing, enabled = m.writes) {
-                if (!HEARS) m.editArtifact(id)
-                else if (page.values["version"].orEmpty().isEmpty()) page.toggle++
-                else {
-                    page.direct = true
-                    choose("")
+                if (task.isNotEmpty()) Cluster {
+                    Btn(page.name("task"), "list-todo", fill = Fill.Ghost, size = Big.S, tag = "artifact-task") { m.go(json("go" to "task", "id" to task)) }
                 }
             }
-            TrafficButton(m, page.traffic)
-            Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = tr("バージョン履歴"), place = { at ->
-                m.layers.menu(at, page.choices("version").map { row ->
-                    Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: tr("今のバージョン"), checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
-                })
-            }) {}
-            Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロード", "action")) { download(id) }
-            Btn(icon = "code-xml", fill = Fill.Ghost, size = Big.S, tip = tr("HTML で保存"), tag = "snapshot-artifact", enabled = page.shown != null) { snapshot(page) }
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("削除")) { m.deleteArtifact(id, page.values["title"].orEmpty()) { leave() } }
+            Cluster {
+                Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = tr("編集"), tag = "edit-artifact", on = page.editing, enabled = m.writes) {
+                    if (!HEARS) m.editArtifact(id)
+                    else if (page.values["version"].orEmpty().isEmpty()) page.toggle++
+                    else {
+                        page.direct = true
+                        choose("")
+                    }
+                }
+                TrafficButton(m, page.traffic)
+                Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = tr("バージョン履歴"), place = { at ->
+                    m.layers.menu(at, page.choices("version").map { row ->
+                        Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: tr("今のバージョン"), checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
+                    })
+                }) {}
+                Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = tr("ダウンロード", "action")) { download(id) }
+                Btn(icon = "code-xml", fill = Fill.Ghost, size = Big.S, tip = tr("HTML で保存"), tag = "snapshot-artifact", enabled = page.shown != null) { snapshot(page) }
+                Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("削除")) { m.deleteArtifact(id, page.values["title"].orEmpty()) { leave() } }
+            }
         }
         if (page.values["version"].orEmpty().isNotEmpty()) Line(Modifier.fillMaxWidth().bottomLine().padding(s(2), s(1)), s(1)) {
             Quiet(page.name("version"), Modifier.weight(1f), lines = 1)

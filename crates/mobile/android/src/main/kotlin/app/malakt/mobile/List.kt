@@ -184,15 +184,15 @@ private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject, add
             Txt(list.text("date"), lines = 1)
         }
         Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+        Cluster {
             if (space != null) {
                 val id = space.text("id")
-                Btn(icon = "sliders-horizontal", tip = tr("タスク追加時の初期値")) { m.spaceSettings(id) }
-                Btn(icon = "download", tip = tr("エクスポート")) { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
-                Btn(icon = "upload", tip = tr("インポート")) { import.launch(arrayOf("*/*")) }
-                Btn(icon = "trash", tip = tr("削除")) { m.deleteWorkspace(id) }
+                Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.S, tip = tr("タスク追加時の初期値")) { m.spaceSettings(id) }
+                Btn(icon = "download", fill = Fill.Ghost, size = Big.S, tip = tr("エクスポート")) { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
+                Btn(icon = "upload", fill = Fill.Ghost, size = Big.S, tip = tr("インポート")) { import.launch(arrayOf("*/*")) }
+                Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("削除")) { m.deleteWorkspace(id) }
             }
-            Btn(icon = "chart-column", tip = tr("統計")) { m.stats(scope) }
+            Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("統計")) { m.stats(scope) }
         }
         if (m.edits) Btn(tr("新しいタスク"), "plus", fill = Fill.Primary, run = add)
     }
