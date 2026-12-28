@@ -8978,6 +8978,27 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_failure_is_hidden_while_locked_and_comes_back_after_unlock(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.error = Some("吾輩は猫である。".into());
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    assert!(!found(cx, window, "fault-card"));
+    passkey(cx, Ok(()));
+    click(cx, window, "unlock");
+    cx.run_until_parked();
+    assert!(found(cx, window, "fault-card"));
+}
+
+#[gpui_kit::test]
 fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
     use malakt_mahoz::PaneMode;
     start(cx);
