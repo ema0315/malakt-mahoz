@@ -5305,7 +5305,10 @@ private let turnLimit = 120
         let idle = try await m.send(native("mcp", ["command": "status"]))
         let server = try await m.send(native("mcp", ["command": "start", "port": 39217, "epoch": idle["epoch"]])).text("url")
         m.verified(true)
+        let greeting = m.greeting
         m.lock()
+        m.lock()
+        check(m.greeting == greeting + 1, "one greeting for each lock")
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
         check(m.shell.isEmpty && m.base["mainBot"] == nil && m.base.obj("jobs")["waiting"] == nil && !m.base.rows("services").isEmpty && m.minds.isEmpty, "names forgotten behind the lock")

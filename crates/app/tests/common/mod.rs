@@ -607,6 +607,25 @@ pub fn fake_acp_agent(dir: &std::path::Path) -> String {
 }
 
 #[cfg(unix)]
+pub fn fake_opencode_acp_agent(dir: &std::path::Path) -> String {
+    let usual = fake_acp_agent(dir);
+    let reading = "while IFS= read -r line; do\n";
+    let script = std::fs::read_to_string(&usual)
+        .unwrap()
+        .replace("sleep 1; ", "")
+        .replace(
+            reading,
+            &format!(
+                "{reading}case \"$line\" in *'\"session/prompt\"'*) printf '%s\\n' \"$OPENCODE_CONFIG_CONTENT\" >> \"$(dirname \"$0\")/config.jsonl\" ;; esac\n"
+            ),
+        );
+    std::fs::write(&usual, script).unwrap();
+    let program = dir.join("opencode");
+    std::fs::rename(usual, &program).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
 pub fn acp_agent_that_looks_things_up(dir: &std::path::Path) -> String {
     use std::os::unix::fs::PermissionsExt;
     let update = |update: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr", "update": update}});
