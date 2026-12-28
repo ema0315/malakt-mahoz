@@ -526,6 +526,7 @@ pub(crate) enum SettingKey {
     LockOn,
     AutoLock,
     LockedNotices,
+    LockBot,
     Reminders,
     Autostart,
     Version,
@@ -646,6 +647,7 @@ impl SettingKey {
                 | SettingKey::AutoLock
                 | SettingKey::LockNow
                 | SettingKey::LockedNotices
+                | SettingKey::LockBot
                 | SettingKey::DoneWhen
                 | SettingKey::DoneRoles
                 | SettingKey::DonePeople
@@ -9877,6 +9879,13 @@ impl MainView {
                 None,
                 list(&[mark!("ロック"), mark!("通知")]),
             ));
+            all.push(Setting::new(
+                Section::Lock,
+                SettingKey::LockBot,
+                say!("ロック画面の bot"),
+                None,
+                list(&[mark!("ロック"), mark!("表示")]),
+            ));
         }
         if crate::autostart::available(cx) {
             all.push(Setting::new(
@@ -10921,6 +10930,18 @@ impl MainView {
                             menu
                         })
                         .into_any_element()
+                }
+                SettingKey::LockBot => {
+                    let on = self.lock_screen_bot(cx);
+                    on_off(
+                        on,
+                        Switch::new("lock-bot-switch")
+                            .checked(on)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.set_lock_screen_bot(*on, cx);
+                            })),
+                        cx,
+                    )
                 }
                 SettingKey::LockedNotices => {
                     let view = cx.entity().downgrade();
@@ -13391,6 +13412,23 @@ impl MainView {
             .into_any_element()
     }
 
+    fn lock_face(&self, cx: &App) -> AnyElement {
+        match self.db.read(cx).store.main_ai_bot() {
+            Ok(bot) => div()
+                .id("lock-face")
+                .child(crate::bot_look::face(
+                    "lock-face-look",
+                    &bot,
+                    LOCK_FACE,
+                    true,
+                    cx,
+                ))
+                .test_support()
+                .into_any_element(),
+            Err(_) => lock_bot(cx.theme().primary, cx.reduce_motion()),
+        }
+    }
+
     fn render_lock_screen(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         col()
@@ -13400,21 +13438,21 @@ impl MainView {
             .gap_3()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(lock_bot(theme.primary, cx.reduce_motion()))
-            .child(
-                div()
-                    .mt_1()
-                    .w(px(77.))
-                    .h(px(11.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(theme.foreground.opacity(0.1)),
-            )
+            .when(self.lock_screen_bot(cx), |d| {
+                d.child(self.lock_face(cx)).child(
+                    svg()
+                        .path(crate::state::icon_path("lock-shadow"))
+                        .w(px(48.))
+                        .h(px(5.))
+                        .flex_none()
+                        .text_color(theme.foreground.opacity(0.1)),
+                )
+            })
             .child(
                 div()
                     .px_4()
                     .text_center()
-                    .text_size(rems(2.75))
+                    .text_size(rems(1.25))
                     .font_weight(FontWeight::BOLD)
                     .child(crate::db::greeting(cx)),
             )
@@ -13423,7 +13461,6 @@ impl MainView {
                 button("unlock")
                     .icon(app_icon("fingerprint-pattern"))
                     .label(say!("ロックを解除して続ける"))
-                    .large()
                     .primary()
                     .loading(self.verifying(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.request_unlock(window, cx))),
@@ -13434,8 +13471,10 @@ impl MainView {
     }
 }
 
+const LOCK_FACE: Pixels = px(84.);
+
 fn lock_bot(color: Hsla, still: bool) -> AnyElement {
-    let size = px(128.);
+    let size = LOCK_FACE;
     let bot = svg()
         .path(crate::state::icon_path("lock-bot"))
         .size(size)

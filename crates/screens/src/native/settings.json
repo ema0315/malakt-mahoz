@@ -178,7 +178,8 @@
       {"id": "LockOn", "name": "ロック", "look": "lock", "words": "パスキー Windows Hello Touch ID"},
       {"id": "AutoLock", "name": "自動でロック", "look": "chips", "words": "時間", "note": "操作がないままこの時間がたつとロックする", "nested": true},
       {"id": "LockNow", "name": "今すぐロック", "look": "lock_now", "words": "ロック", "nested": true},
-      {"id": "LockedNotices", "name": "ロック中の通知", "look": "chips", "words": "ロック 通知", "nested": true}
+      {"id": "LockedNotices", "name": "ロック中の通知", "look": "chips", "words": "ロック 通知", "nested": true},
+      {"id": "LockBot", "name": "ロック画面の bot", "look": "switch", "words": "ロック bot メイン 表示", "nested": true}
     ]},
     {"id": "AccessKeys", "name": "アクセスキー", "icon": "key-round", "rows": [
       {"id": "McpKeys", "name": "アクセスキー", "look": "keys", "words": "MCP キー トークン エージェント Claude Code Cursor Codex 期限 時間帯 セキュリティ"}
