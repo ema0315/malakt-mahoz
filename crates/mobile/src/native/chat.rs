@@ -1265,7 +1265,10 @@ mod tests {
                 let tools = body["tools"].to_string();
                 match calls {
                     1 => {
-                        assert!(!tools.contains("task-markdown__checklist"), "{tools}");
+                        assert!(
+                            !tools.contains("\"name\":\"task-markdown__checklist\""),
+                            "{tools}"
+                        );
                         Ok(json!({"tool":"delegate","args":{"tools":["task-markdown__checklist"]}})
                         .to_string())
                     }

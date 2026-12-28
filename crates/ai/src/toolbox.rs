@@ -46,6 +46,43 @@ const LIGHT: [&str; 12] = [
     "compact_context",
 ];
 
+pub const ROOMY_WINDOW: u64 = 128_000;
+
+const TALK_MORE: [&str; 5] = [
+    "list_ai_skills",
+    "set_assignee",
+    "set_assignee_done",
+    "move_task",
+    "navigate",
+];
+
+const USUAL: [&str; 22] = [
+    "set_assignee",
+    "set_assignee_done",
+    "create_ai_skill",
+    "update_ai_skill",
+    "get_artifact",
+    "update_artifact",
+    "create_artifact",
+    "terminal",
+    "run_shell",
+    "github_fetch",
+    "slack_fetch",
+    "repo_fetch",
+    "browser",
+    "read_browser",
+    "navigate",
+    "move_task",
+    "link_task",
+    "delete_task",
+    "run_agent",
+    "create_schedule",
+    "create_routine",
+    "run_agents",
+];
+
+const TALK_INDEX_HEAD: &str = "Names the worker has, for `tools`:";
+
 const LINE_CHARS: usize = 60;
 
 pub fn gist(description: &str) -> String {
@@ -150,6 +187,130 @@ pub fn alone(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
     Some(alone)
 }
 
+pub fn roomy(model: &str, window: Option<u64>) -> bool {
+    let window = crate::compact::learned_window(model)
+        .or(window)
+        .or_else(|| crate::compact::known_window(model, false))
+        .unwrap_or(crate::compact::FALLBACK_WINDOW);
+    window >= ROOMY_WINDOW
+}
+
+pub fn detailed(tools: &mut [ToolDef], all: &[ToolDef]) {
+    let paired = tools.iter().any(|t| t.name == "create_task");
+    for tool in tools.iter_mut() {
+        if let Some(whole) = all.iter().find(|t| t.name == tool.name) {
+            *tool = whole.clone();
+        }
+        if paired && tool.name == "update_task" {
+            undescribe(&mut tool.schema);
+            tool.description = format!("{}{SAME_FIELDS_FULL}", tool.description).into();
+        }
+    }
+}
+
+pub fn talking_in_detail(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
+    if !sent.iter().any(|t| t.name == DELEGATE) {
+        return None;
+    }
+    let light = |name: &str| LIGHT.contains(&name) || TALK_MORE.contains(&name);
+    let (mut mine, rest): (Vec<ToolDef>, Vec<ToolDef>) =
+        all.into_iter().partition(|t| light(&t.name));
+    let only_sent: Vec<ToolDef> = sent
+        .iter()
+        .filter(|t| t.name != DELEGATE && light(&t.name))
+        .filter(|t| !mine.iter().any(|m| m.name == t.name))
+        .cloned()
+        .collect();
+    mine.extend(only_sent);
+    detailed(&mut mine, &[]);
+    let rest: Vec<ToolDef> = rest
+        .into_iter()
+        .filter(|t| !TALK_ONLY.contains(&t.name.as_ref()))
+        .collect();
+    let mut hand_over = delegate();
+    if !rest.is_empty() {
+        hand_over.description = format!(
+            "{}\n{TALK_INDEX_HEAD}\n{}",
+            hand_over.description,
+            index(&rest)
+        )
+        .into();
+    }
+    mine.push(hand_over);
+    Some(mine)
+}
+
+pub fn worker_in_detail(all: Vec<ToolDef>, wanted: &[&str], room: u64) -> Vec<ToolDef> {
+    let all: Vec<ToolDef> = all
+        .into_iter()
+        .filter(|t| !TALK_ONLY.contains(&t.name.as_ref()))
+        .collect();
+    let mut whole = all.clone();
+    detailed(&mut whole, &[]);
+    let mut left = room;
+    let mut picked: Vec<&str> = Vec::new();
+    for name in CORE.iter().chain(USUAL.iter()) {
+        pick(&whole, name, &mut picked, &mut left);
+    }
+    let usual = picked.len();
+    for name in wanted {
+        pick(&whole, name, &mut picked, &mut left);
+    }
+    let (base, extra) = picked.split_at(usual);
+    let mut sent: Vec<ToolDef> = whole
+        .iter()
+        .filter(|t| base.contains(&t.name.as_ref()))
+        .cloned()
+        .collect();
+    let rest: Vec<ToolDef> = all
+        .iter()
+        .filter(|t| !base.contains(&t.name.as_ref()))
+        .cloned()
+        .collect();
+    if !rest.is_empty() {
+        sent = with_the_rest(sent, &rest);
+    }
+    sent.extend(
+        extra
+            .iter()
+            .filter_map(|name| whole.iter().find(|t| t.name == *name))
+            .cloned(),
+    );
+    sent
+}
+
+fn pick<'a>(whole: &'a [ToolDef], name: &str, picked: &mut Vec<&'a str>, left: &mut u64) {
+    let Some(tool) = whole.iter().find(|t| t.name == name) else {
+        return;
+    };
+    if picked.contains(&tool.name.as_ref()) {
+        return;
+    }
+    let before = guide_tokens(picked);
+    picked.push(tool.name.as_ref());
+    let cost = crate::compact::fixed_tokens("", std::slice::from_ref(tool))
+        + guide_tokens(picked).saturating_sub(before);
+    match left.checked_sub(cost) {
+        Some(after) => *left = after,
+        None => {
+            picked.pop();
+        }
+    }
+}
+
+fn guide_tokens(names: &[&str]) -> u64 {
+    #[cfg(feature = "desktop")]
+    return crate::tools::guides_for(names)
+        .iter()
+        .map(|(_, guide)| crate::compact::tokens_of(guide))
+        .sum();
+    #[cfg(not(feature = "desktop"))]
+    {
+        let _ = names;
+        0
+    }
+}
+
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
     let named: &[&str] = if wanted.is_empty() { &CORE } else { wanted };
     let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
@@ -202,6 +363,8 @@ fn with_the_rest(mut sent: Vec<ToolDef>, rest: &[ToolDef]) -> Vec<ToolDef> {
 const BRIEFS: &str = include_str!("core_tools.json");
 
 const SAME_FIELDS: &str = "Field meanings are the same as create_task.";
+
+const SAME_FIELDS_FULL: &str = "項目の意味は create_task と同じ。";
 
 fn brief(sent: &mut [ToolDef]) {
     let briefs: Value = serde_json::from_str(BRIEFS).expect("core_tools.json を読めません");
