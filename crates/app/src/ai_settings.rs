@@ -2168,6 +2168,8 @@ impl AiSettings {
     }
 
     fn usage_shell_choice(&self, cx: &mut Context<Self>) -> Div {
+        let watched = crate::usage::Watched::of(self.pick.read(cx), cx);
+        watched.look("see", cx);
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.usage_profile.clone();
         let follow = say!("AI のタブと同じ（{name}）", name = terms.ai_shell().name());
