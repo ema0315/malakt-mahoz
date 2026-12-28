@@ -1311,6 +1311,7 @@ pub struct Session {
     seats: Seats,
     pub effort: Effort,
     pub agent_profile: Option<String>,
+    sides: side::Sides,
     pub key: KeyState,
     pub chatgpt: ChatGptSignIn,
     pub chatgpt_error: Option<SharedString>,
@@ -2265,6 +2266,7 @@ impl Session {
             provider,
             effort,
             agent_profile: None,
+            sides: side::Sides::new(),
             key: KeyState::Unknown,
             chatgpt: ChatGptSignIn::Idle,
             chatgpt_error: None,
@@ -7900,10 +7902,48 @@ impl Session {
         .detach();
     }
 
-    fn read_ready(&self, cx: &mut Context<Self>) {
+    fn read_ready(&mut self, cx: &mut Context<Self>) {
         self.read_keyed(cx);
         agents::load(self, cx);
+        self.sides = self.read_sides(cx);
         self.look_in(self.agent_profile.clone(), cx);
+    }
+
+    fn read_sides(&self, cx: &App) -> side::Sides {
+        match self.db.read(cx).store.setting(side::SIDES) {
+            Ok(saved) => side::read_sides(saved.as_deref()),
+            Err(error) => {
+                eprintln!("could not read where agents ran: {error}");
+                side::Sides::new()
+            }
+        }
+    }
+
+    pub(crate) fn held_side(&self, chat: &str, cx: &App) -> Option<side::Held> {
+        self.read_sides(cx).remove(chat)
+    }
+
+    pub(crate) fn keep_side(&mut self, chat: &str, held: side::Held, cx: &mut Context<Self>) {
+        let mut sides = self.read_sides(cx);
+        if sides.get(chat) == Some(&held) {
+            self.sides = sides;
+            return;
+        }
+        sides.insert(chat.to_owned(), held);
+        match serde_json::to_string(&sides) {
+            Ok(json) => {
+                self.save_setting(side::SIDES, &json, cx);
+                self.sides = sides;
+                self.take_agent_models(cx);
+                cx.notify();
+            }
+            Err(error) => eprintln!("could not save where agents ran: {error}"),
+        }
+    }
+
+    pub fn agent_place(&self) -> Option<String> {
+        let held = self.sides.get(&self.conversation);
+        side::launched(held, self.agent_profile.as_deref()).or_else(|| self.agent_profile.clone())
     }
 
     fn look_in(&self, place: Option<String>, cx: &mut Context<Self>) {
@@ -8135,7 +8175,7 @@ impl Session {
     fn agent_target(&self) -> Option<agents::Target> {
         self.provider.is_agent().then(|| agents::Target {
             provider: self.provider,
-            shell: self.agent_profile.clone(),
+            shell: self.agent_place(),
             model: self.model().to_owned(),
         })
     }
@@ -8186,6 +8226,7 @@ impl Session {
     }
 
     pub fn standard_shell_moved(&mut self, cx: &mut Context<Self>) {
+        self.sides.retain(|_, held| held.profile.is_some());
         if self.agent_profile.is_none() {
             self.look_up_agent(false, cx);
         }
@@ -10554,12 +10595,33 @@ impl Session {
         around_of(setting, work, cx)
     }
 
+    fn talk_before(&self, args: &Value) -> Option<AgentRun> {
+        let text = |key: &str| args[key].as_str().map(str::trim).filter(|t| !t.is_empty());
+        if text("dir").is_some() {
+            return None;
+        }
+        let id = text("session_id")?;
+        self.agent_runs().into_iter().rev().find(|run| run.id == id)
+    }
+
     async fn prime_sides(this: &Live, jobs: &[&Value], cx: &mut AsyncApp) {
         use malakt_ai::agent::Cli;
         for args in jobs {
             let Some(cli) = args["agent"].as_str().and_then(Cli::from_key) else {
                 continue;
             };
+            let Ok(before) = this.read_with(cx, |s, cx| {
+                let run = s.talk_before(args)?;
+                Some(crate::term::profile_shell(Some(&run.shell), cx))
+            }) else {
+                return;
+            };
+            if let Some(ran) = before.filter(Shell::is_wsl) {
+                let need = side::Need::cli(cli);
+                cx.background_executor()
+                    .spawn(async move { side::ready(&ran, &need) })
+                    .await;
+            }
             let Some(work) = args["dir"].as_str().and_then(side::of_path) else {
                 continue;
             };
@@ -10605,7 +10667,20 @@ impl Session {
             Some(id) => return Err(say!("session_id が会話の ID の形ではありません: {id}", id)),
             None => (cli.names_session().then(agent::new_session), false),
         };
-        let (cwd, mut shell) = (self.cwd.clone(), self.turn_shell.clone());
+        let (mut cwd, mut shell) = (self.cwd.clone(), self.turn_shell.clone());
+        let mut before_inner = None;
+        if let Some(run) = self.talk_before(args) {
+            let ran = crate::term::profile_shell(Some(&run.shell), cx);
+            let need = side::Need::cli(cli);
+            if let Some(ran) = side::resumed(&shell, ran, |shell| side::ready(shell, &need)) {
+                shell = ran;
+                before_inner = run.inner;
+                let dir = std::path::PathBuf::from(run.dir);
+                if dir.is_dir() {
+                    cwd = dir;
+                }
+            }
+        }
         if let Some(work) = text("dir").and_then(side::of_path) {
             let around = around_of(shell, Some(&work), cx);
             let need = side::Need::cli(cli);
@@ -10617,7 +10692,7 @@ impl Session {
                 Ok(path) if path.is_dir() => (path, None),
                 _ => return Err(say!("フォルダーが見つかりません: {dir}", dir)),
             },
-            None => (cwd, None),
+            None => (cwd, before_inner),
         };
         let (brief, reads) = self.agent_brief(cli, &shell, cx)?;
         let brief = if resume { String::new() } else { brief };
@@ -11697,6 +11772,7 @@ impl Session {
                 writing: None,
                 keep: None,
                 work: side::of_work(request.turns),
+                remembers: true,
             };
             let value = Self::ask_cli(this, config, cli, ask, cx).await?;
             return Ok((Wire::Cursor, wire::parse(Wire::Cursor, &value)?));
@@ -11772,21 +11848,27 @@ impl Session {
             mut writing,
             keep,
             work,
+            remembers,
         } = ask;
         let (agent, need) = match cli {
             Cli::Acp(_, compat) => (true, side::Need::agent(compat.id, compat.base)),
             Cli::Cursor => (false, side::Need::cursor(!key.is_empty())),
         };
-        let around = this
-            .update(cx, |s, cx| s.around(agent, work.as_ref(), cx))
+        let (around, held) = this
+            .update(cx, |s, cx| {
+                let around = s.around(agent, work.as_ref(), cx);
+                (around, s.held_side(&s.conversation, cx))
+            })
             .map_err(|_| say!("チャットが閉じられました").to_owned())?;
-        let asked = work.clone();
-        let mut seat =
-            cx.background_executor()
-                .spawn(async move {
-                    side::seat(asked.as_ref(), &around, |shell| side::ready(shell, &need))
+        let (asked, looked) = (work.clone(), around.clone());
+        let (mut seat, again) = cx
+            .background_executor()
+            .spawn(async move {
+                side::seated(held.as_ref(), asked.as_ref(), &looked, |shell| {
+                    side::ready(shell, &need)
                 })
-                .await;
+            })
+            .await;
         let roots = [files_dir(), config.staged.clone()].map(|dir| dir.display().to_string());
         let mut retried = false;
         let (provider, value) = loop {
@@ -11805,6 +11887,7 @@ impl Session {
                 writing: writing.as_deref_mut(),
                 keep: keep.clone(),
                 work: work.clone(),
+                remembers,
             };
             let (provider, value) = match cli {
                 Cli::Acp(provider, compat) => (
@@ -11830,6 +11913,19 @@ impl Session {
             }
         };
         wire::parse(Wire::Cursor, &value)?;
+        if remembers {
+            this.update(cx, |s, cx| {
+                let usual = s.agent_shell(cx);
+                let chosen = (s.agent_profile.as_deref(), &usual);
+                let switched = retried || again;
+                let held = side::held(&seat.shell, &around, work.as_ref(), switched, chosen);
+                if let Some(held) = held {
+                    let chat = s.conversation.clone();
+                    s.keep_side(&chat, held, cx);
+                }
+            })
+            .map_err(gone)?;
+        }
         if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider, model) {
             cx.update(|cx| crate::usage::used(plan, cx));
         }
@@ -11860,7 +11956,10 @@ impl Session {
                     crate::term::agent_shell_label(s.agent_profile.as_deref(), cx),
                     agents::Target {
                         provider,
-                        shell: s.agent_profile.clone(),
+                        shell: match s.agent_shell(cx) == place.shell {
+                            true => s.agent_profile.clone(),
+                            false => Some(place.shell.profile_id()),
+                        },
                         model: model.to_owned(),
                     },
                     s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
@@ -11868,8 +11967,10 @@ impl Session {
                 )
             })
             .map_err(gone)?;
-        let here = usual == shell;
-        let shown = if here { shown } else { shell.name() };
+        let shown = match usual == shell {
+            true => shown,
+            false => shell.name(),
+        };
         let dir = match place.own_tools {
             true => malakt_ai::acp::own_dir()?,
             false => acp_dir()?,
@@ -11952,13 +12053,11 @@ impl Session {
             talked: Talked::new(String::new(), String::new()),
         };
         let output = output?;
-        if here && !listed.is_empty() {
+        if !listed.is_empty() {
             cx.update(|cx| agents::learn(&target, listed, cx));
         }
         let text = acp_text(compat, &missing, &agent.turn, output)?;
-        if here {
-            cx.update(|cx| agents::connected(&target, cx));
-        }
+        cx.update(|cx| agents::connected(&target, cx));
         agent.talked = Talked::new(prompt, text.clone());
         let room = !text.trim().is_empty() && !agent.turn.filled(compat.base);
         if let Some(keep) = keep.as_ref().filter(|_| room) {
@@ -13253,6 +13352,7 @@ struct CliAsk<'a> {
     writing: Option<&'a mut Writing>,
     keep: Option<kept::Keep>,
     work: Option<side::Work>,
+    remembers: bool,
 }
 
 type Following<'a> = Option<(
@@ -13591,7 +13691,7 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     provider::parse_catalog(&value)
 }
 
-fn around_of(setting: Shell, work: Option<&side::Work>, cx: &App) -> side::Around {
+pub(crate) fn around_of(setting: Shell, work: Option<&side::Work>, cx: &App) -> side::Around {
     let windows = match setting.is_wsl() {
         true => Shell::standard(),
         false => setting.clone(),

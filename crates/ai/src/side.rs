@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use crate::agent::Cli;
 use crate::agents_here::signs_script;
@@ -8,13 +10,13 @@ use crate::compact::used_paths;
 use crate::shell::{self, Shell, Spec};
 use crate::wire::Turn;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     Windows,
     Wsl,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Work {
     pub side: Side,
     pub distro: Option<String>,
@@ -35,6 +37,31 @@ pub struct Seat {
 }
 
 pub const OTHER_SIDE: &str = "malakt-mahoz:other-side";
+
+pub const SIDES: &str = "ai.agent_sides";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    pub at: Work,
+    pub ran: String,
+    pub setting: String,
+    pub work: Option<Work>,
+    pub switched: bool,
+    pub profile: Option<String>,
+    pub usual: String,
+}
+
+pub type Sides = BTreeMap<String, Held>;
+
+pub fn read_sides(saved: Option<&str>) -> Sides {
+    let Some(saved) = saved else {
+        return Sides::new();
+    };
+    serde_json::from_str(saved).unwrap_or_else(|error| {
+        eprintln!("could not read where agents ran: {error}");
+        Sides::new()
+    })
+}
 
 pub const READY_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -111,7 +138,7 @@ pub fn shell_for(work: Option<&Work>, around: &Around, ready: impl Fn(&Shell) ->
         Side::Wsl => around.windows.clone(),
         Side::Windows => setting.clone(),
     };
-    match wanted == setting && !setting.is_wsl() || ready(&wanted) {
+    match usable(&wanted, &setting, &ready) {
         true => wanted.clone(),
         false => fallback(),
     }
@@ -132,15 +159,86 @@ pub fn seat(work: Option<&Work>, around: &Around, ready: impl Fn(&Shell) -> bool
         Side::Wsl => known != Some(Side::Windows),
         Side::Windows => known == Some(Side::Windows),
     };
-    let other = match side {
-        Side::Wsl => Some(around.windows.clone()),
-        Side::Windows => around.on(Side::Wsl, None),
-    };
     Seat {
-        other: other.filter(|other| *other != shell && ready(other)),
+        other: opposite(&shell, around, ready),
         shell,
         own_tools,
     }
+}
+
+fn opposite(shell: &Shell, around: &Around, ready: impl Fn(&Shell) -> bool) -> Option<Shell> {
+    let other = match of_shell(shell) {
+        Side::Wsl => Some(around.windows.clone()),
+        Side::Windows => around.on(Side::Wsl, None),
+    };
+    other.filter(|other| other != shell && ready(other))
+}
+
+fn usable(shell: &Shell, setting: &Shell, ready: impl Fn(&Shell) -> bool) -> bool {
+    shell == setting && !setting.is_wsl() || ready(shell)
+}
+
+pub fn seated(
+    held: Option<&Held>,
+    work: Option<&Work>,
+    around: &Around,
+    ready: impl Fn(&Shell) -> bool,
+) -> (Seat, bool) {
+    let again = held
+        .filter(|_| !matches!(around.setting, Shell::Unix { .. }))
+        .filter(|held| held.switched && held.work.as_ref() == work)
+        .filter(|held| held.setting == around.setting.profile_id())
+        .and_then(|held| around.on(held.at.side, held.at.distro.as_deref()))
+        .filter(|shell| usable(shell, &around.setting, &ready));
+    match again {
+        Some(shell) => {
+            let seat = Seat {
+                other: opposite(&shell, around, &ready),
+                shell,
+                own_tools: true,
+            };
+            (seat, true)
+        }
+        None => (seat(work, around, ready), false),
+    }
+}
+
+pub fn held(
+    shell: &Shell,
+    around: &Around,
+    work: Option<&Work>,
+    switched: bool,
+    (profile, usual): (Option<&str>, &Shell),
+) -> Option<Held> {
+    if matches!(shell, Shell::Unix { .. }) {
+        return None;
+    }
+    let distro = match shell {
+        Shell::Wsl { distro } => Some(distro.clone()),
+        _ => None,
+    };
+    Some(Held {
+        at: Work {
+            side: of_shell(shell),
+            distro,
+        },
+        ran: shell.profile_id(),
+        setting: around.setting.profile_id(),
+        work: work.cloned(),
+        switched,
+        profile: profile.map(str::to_owned),
+        usual: usual.profile_id(),
+    })
+}
+
+pub fn launched(held: Option<&Held>, profile: Option<&str>) -> Option<String> {
+    held.filter(|held| held.profile.as_deref() == profile && held.ran != held.usual)
+        .map(|held| held.ran.clone())
+}
+
+pub fn resumed(turn: &Shell, ran: Shell, ready: impl Fn(&Shell) -> bool) -> Option<Shell> {
+    let unix = |shell: &Shell| matches!(shell, Shell::Unix { .. });
+    (!unix(turn) && !unix(&ran) && usable(&ran, turn, ready)).then_some(ran)
 }
 
 fn name_of(side: Side) -> &'static str {
@@ -396,6 +494,116 @@ mod tests {
             (seat.shell, seat.own_tools, seat.other),
             (unix, false, None)
         );
+    }
+
+    fn after_switching(work: Option<&Work>, setting: Shell, shell: &Shell) -> Held {
+        held(
+            shell,
+            &around(setting.clone()),
+            work,
+            true,
+            (None, &setting),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_talk_that_switched_sides_starts_there_again() {
+        let all = |_: &Shell| true;
+        let windows = work(r"C:\q7xk");
+        let kept = after_switching(windows.as_ref(), Shell::Cmd, &wsl("q7xk"));
+        let (again, held_to) = seated(Some(&kept), windows.as_ref(), &around(Shell::Cmd), all);
+        assert_eq!(
+            (again.shell, again.own_tools, again.other, held_to),
+            (wsl("q7xk"), true, Some(Shell::Cmd), true)
+        );
+        let linux = after_switching(None, wsl("q7xk"), &Shell::Cmd);
+        let (again, _) = seated(Some(&linux), None, &around(wsl("q7xk")), all);
+        assert_eq!(again.shell, Shell::Cmd);
+    }
+
+    #[test]
+    fn what_was_held_gives_way_to_a_new_folder_setting_or_a_lost_place() {
+        let all = |_: &Shell| true;
+        let windows = work(r"C:\q7xk");
+        let kept = after_switching(windows.as_ref(), Shell::Cmd, &wsl("q7xk"));
+        let shell_of = |held: Option<&Held>, work: Option<&Work>, setting: Shell| {
+            let (seat, held_to) = seated(held, work, &around(setting), all);
+            (seat.shell, held_to)
+        };
+        let moved = work("/home/q7xk/a");
+        assert_eq!(
+            shell_of(Some(&kept), moved.as_ref(), Shell::Cmd),
+            (wsl("q7xk"), false)
+        );
+        assert_eq!(
+            shell_of(Some(&kept), windows.as_ref(), wsl("zr4n")),
+            (Shell::Cmd, false)
+        );
+        assert_eq!(
+            shell_of(None, windows.as_ref(), Shell::Cmd),
+            (Shell::Cmd, false)
+        );
+        let (lost, held_to) = seated(
+            Some(&kept),
+            windows.as_ref(),
+            &around(Shell::Cmd),
+            |shell| !shell.is_wsl(),
+        );
+        assert_eq!((lost.shell, held_to), (Shell::Cmd, false));
+        let stayed = Held {
+            switched: false,
+            ..kept
+        };
+        assert_eq!(
+            shell_of(Some(&stayed), windows.as_ref(), Shell::Cmd),
+            (Shell::Cmd, false)
+        );
+    }
+
+    #[test]
+    fn lists_follow_the_side_it_ran_on_until_another_shell_is_chosen() {
+        let kept = held(
+            &wsl("q7xk"),
+            &around(Shell::Cmd),
+            None,
+            false,
+            (None, &Shell::Cmd),
+        )
+        .unwrap();
+        assert_eq!(launched(Some(&kept), None), Some("wsl:q7xk".into()));
+        assert_eq!(launched(Some(&kept), Some("zr4n")), None);
+        assert_eq!(launched(None, None), None);
+        let same = held(
+            &Shell::Cmd,
+            &around(Shell::Cmd),
+            None,
+            false,
+            (None, &Shell::Cmd),
+        );
+        assert_eq!(launched(same.as_ref(), None), None);
+        let unix = Shell::Unix {
+            program: "zsh".into(),
+        };
+        assert_eq!(
+            held(&unix, &around(unix.clone()), None, false, (None, &unix)),
+            None
+        );
+        let saved = serde_json::to_string(&Sides::from([("q7xk".into(), kept)])).unwrap();
+        assert_eq!(read_sides(Some(&saved)).len(), 1);
+        assert!(read_sides(None).is_empty());
+    }
+
+    #[test]
+    fn an_agent_talk_goes_on_where_it_ran_unless_that_place_is_gone() {
+        let all = |_: &Shell| true;
+        assert_eq!(resumed(&Shell::Cmd, wsl("q7xk"), all), Some(wsl("q7xk")));
+        assert_eq!(resumed(&wsl("q7xk"), Shell::Cmd, all), Some(Shell::Cmd));
+        assert_eq!(resumed(&Shell::Cmd, wsl("q7xk"), |_| false), None);
+        let unix = Shell::Unix {
+            program: "zsh".into(),
+        };
+        assert_eq!(resumed(&unix, unix.clone(), all), None);
     }
 
     #[test]

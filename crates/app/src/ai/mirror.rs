@@ -407,6 +407,7 @@ macro_rules! plain_fields {
             provider,
             effort,
             agent_profile,
+            sides,
             seats,
             key,
             chatgpt_error,

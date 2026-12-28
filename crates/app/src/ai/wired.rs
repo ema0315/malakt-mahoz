@@ -417,6 +417,7 @@ impl Host for Desk {
             context: Mutex::default(),
             kept: kept::Keep::default(),
             work,
+            remembers: true,
         });
         let local = provider == Provider::Local;
         Ok(Setup {
@@ -465,6 +466,7 @@ impl Host for Desk {
             context: Mutex::default(),
             kept: kept::Keep::default(),
             work: None,
+            remembers: false,
         });
         Ok(Coordinator { model, line })
     }
@@ -617,6 +619,7 @@ struct Wired {
     context: Mutex<Option<u32>>,
     kept: kept::Keep,
     work: Option<malakt_ai::side::Work>,
+    remembers: bool,
 }
 
 impl Wired {
@@ -635,7 +638,7 @@ impl Wired {
         let (live, config) = (self.live.clone(), self.desk.config.clone());
         let (key, model, effort) = (self.key.clone(), self.model.clone(), self.effort);
         let keep = self.kept.clone();
-        let work = self.work.clone();
+        let (work, remembers) = (self.work.clone(), self.remembers);
         self.desk
             .bridge
             .follow(&self.ticket, on_text, async move |tell, cx| {
@@ -651,6 +654,7 @@ impl Wired {
                     writing: Some(&mut writing),
                     keep: Some(keep),
                     work,
+                    remembers,
                 };
                 Session::ask_cli(&live, &config, cli, ask, cx).await
             })

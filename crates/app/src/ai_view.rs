@@ -5512,7 +5512,7 @@ impl AiPane {
         };
         let mut pills = Vec::new();
         let usage_key = session.key.clone();
-        let agent_profile = session.agent_profile.clone();
+        let (agent_profile, agent_runs) = (session.agent_profile.clone(), session.agent_place());
         let open = self.picker.read(cx).open();
         let focus = self.picker.read(cx).focus_handle(cx);
         let picker = |id: &'static str, kind: Kind, trigger: Unpressed| {
@@ -5659,8 +5659,9 @@ impl AiPane {
         }
         let context = session.context_meter();
         let agent = provider.is_agent().then(|| crate::usage::AgentShell {
-            label: crate::term::agent_shell_label(agent_profile.as_deref(), cx),
+            label: crate::term::agent_shell_label(agent_runs.as_deref(), cx),
             profile: agent_profile.clone(),
+            runs: agent_runs.clone(),
         });
         let talk = self.session.downgrade();
         let words = tight == Tight::Full;
