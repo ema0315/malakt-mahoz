@@ -6486,6 +6486,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sysinfo",
  "tempfile",
  "ureq",
  "url",

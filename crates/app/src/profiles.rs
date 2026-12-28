@@ -353,6 +353,7 @@ pub fn launch(base: &Path, id: &str) -> Result<(), String> {
         .env_remove(crate::mcp::ENV_DB)
         .env_remove(crate::mcp::ENV_KEY)
         .env_remove(crate::mcp::ENV_BOT)
+        .env_remove(malakt_ai::acp::ENV_MIND)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

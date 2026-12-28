@@ -3,6 +3,8 @@ use std::io::{BufRead, Write};
 
 use malakt_core::Store;
 
+use crate::lineage::Launched;
+
 pub const USAGE: &str = mark!(
     "\
 使い方:
@@ -45,20 +47,20 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let bot = std::env::var(crate::mcp::ENV_BOT).ok();
-    run_by(args, key, bot, open, input, out, err)
+    let launched = crate::lineage::launched();
+    run_by(args, key, launched, open, input, out, err)
 }
 
 pub fn run_by(
     args: &[String],
     key: Option<String>,
-    bot: Option<String>,
+    launched: Launched,
     open: impl FnOnce() -> malakt_core::Result<Store>,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    match execute(args, key, bot, open, input, out) {
+    match execute(args, key, launched, open, input, out) {
         Ok(()) => 0,
         Err(Failure::Usage(message)) => {
             let _ = writeln!(err, "{message}\n\n{}", tell(USAGE));
@@ -96,7 +98,7 @@ impl From<std::io::Error> for Failure {
 fn execute(
     args: &[String],
     key: Option<String>,
-    bot: Option<String>,
+    launched: Launched,
     open: impl FnOnce() -> malakt_core::Result<Store>,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
@@ -117,7 +119,8 @@ fn execute(
         "mcp" => match rest {
             [] => Ok(crate::mcp::Server::new(open)
                 .with_key(key)
-                .with_bot(bot)
+                .with_bot(launched.bot)
+                .with_mind(launched.mind)
                 .serve(input, out)?),
             [sub] if sub == "config" => {
                 let exe = std::env::current_exe()?;
@@ -161,7 +164,8 @@ fn execute(
         "workspaces" | "people" | "tasks" | "task" | "call" => {
             let (tool, tool_args) = tool_call(command, rest)?;
             let mut store = open()?;
-            let actor = crate::mcp::by_bot(&store, malakt_core::Actor::Command, bot.as_deref());
+            let actor =
+                crate::mcp::by_bot(&store, malakt_core::Actor::Command, launched.bot.as_deref());
             store.set_actor(actor);
             let text = crate::mcp::call_tool_checked(
                 &mut store,
@@ -388,7 +392,10 @@ mod tests {
             let code = run_by(
                 &args,
                 None,
-                bot.map(str::to_owned),
+                Launched {
+                    bot: bot.map(str::to_owned),
+                    mind: false,
+                },
                 || Store::open(&path),
                 &mut std::io::empty(),
                 &mut out,

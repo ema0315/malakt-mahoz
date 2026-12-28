@@ -11746,7 +11746,7 @@ impl Session {
             keep,
             ..
         } = ask;
-        let (shell, shown, target, chosen) = this
+        let (shell, shown, target, chosen, bot) = this
             .update(cx, |s, cx| {
                 (
                     s.agent_shell(cx),
@@ -11757,10 +11757,12 @@ impl Session {
                         model: model.to_owned(),
                     },
                     s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
+                    s.bot_env(cx),
                 )
             })
             .map_err(gone)?;
-        let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        let mut launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        launch.spec.env.extend(bot);
         let seat = kept::Seat {
             spec: launch.spec.clone(),
             model: model.to_owned(),
@@ -11976,6 +11978,8 @@ impl Session {
     ) -> Result<Value, (String, bool)> {
         let mut stream = malakt_ai::cursor::CliStream::default();
         let mut spec = cursor_spec(program, model, key, prompt).map_err(|why| (why, true))?;
+        spec.env
+            .extend(this.read_with(cx, |s, cx| s.bot_env(cx)).ok().flatten());
         if let Some(id) = resume {
             spec.args.extend(["--resume".to_owned(), id.to_owned()]);
         }
@@ -13454,7 +13458,10 @@ pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Res
     let mut spec = Spec::direct(program, args);
     spec.display = display;
     spec.stdin = Some(prompt);
-    spec.env = vec![("CURSOR_API_KEY".into(), key.to_owned())];
+    spec.env = vec![
+        ("CURSOR_API_KEY".into(), key.to_owned()),
+        (malakt_ai::acp::ENV_MIND.into(), "1".into()),
+    ];
     spec.cwd = Some(dir);
     Ok(spec)
 }
@@ -13596,6 +13603,9 @@ mod tests {
         assert!(spec
             .env
             .contains(&("CURSOR_API_KEY".into(), "secret-key".into())));
+        assert!(spec
+            .env
+            .contains(&(malakt_ai::acp::ENV_MIND.into(), "1".into())));
         assert!(spec.cwd.unwrap().ends_with("malakt-mahoz-cursor"));
         let spec = cursor_spec("agent", "", "k", "p".into()).unwrap();
         assert!(!spec.args.contains(&"--model".to_owned()));
