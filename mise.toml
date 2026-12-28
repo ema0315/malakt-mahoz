@@ -47,7 +47,7 @@ run = "cargo test --locked -p malakt-ai --test cache_live -- --ignored --nocaptu
 description = "書式と clippy を確かめる"
 run = [
   "cargo fmt --all -- --check",
-  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+  "cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings",
 ]
 
 [tasks.api]
