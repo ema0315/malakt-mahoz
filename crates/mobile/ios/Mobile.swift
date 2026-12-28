@@ -45,7 +45,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
     @Published private(set) var awake: Bool
     private var verifying = false
-    private(set) var greeting = Int.random(in: 0..<4)
+    private(set) var greeting = Int.random(in: 0..<10_000)
     private var asks = false
     private var wearing = false
     private var adding = false
