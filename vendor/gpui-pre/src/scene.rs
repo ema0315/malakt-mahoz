@@ -1922,13 +1922,8 @@ impl Shown {
                     }
                 }
             }
-            if parts.len() > MOST_PARTS {
-                let all = parts
-                    .iter()
-                    .copied()
-                    .reduce(|a, b| a.union(&b))
-                    .unwrap_or_default();
-                parts = vec![all];
+            while parts.len() > MOST_PARTS {
+                join_closest(&mut parts);
             }
             Redraw::Parts(parts)
         } else {
@@ -1965,6 +1960,22 @@ fn add_part(parts: &mut Vec<Bounds<DevicePixels>>, mut area: Bounds<DevicePixels
         area = area.union(&parts.swap_remove(index));
     }
     parts.push(area);
+}
+
+/// Joins the two parts whose union adds the fewest pixels.
+fn join_closest(parts: &mut Vec<Bounds<DevicePixels>>) {
+    let pixels =
+        |area: &Bounds<DevicePixels>| area.size.width.0 as i64 * area.size.height.0 as i64;
+    let closest = (0..parts.len())
+        .flat_map(|a| (a + 1..parts.len()).map(move |b| (a, b)))
+        .min_by_key(|&(a, b)| {
+            pixels(&parts[a].union(&parts[b])) - pixels(&parts[a]) - pixels(&parts[b])
+        });
+    if let Some((a, b)) = closest {
+        let second = parts.swap_remove(b);
+        let joined = parts.swap_remove(a).union(&second);
+        add_part(parts, joined);
+    }
 }
 
 /// The pixels of a window of `size` that `shown` can reach, with a pixel to spare for
