@@ -9782,7 +9782,7 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
 fn a_routine_of_a_workspace_asks_for_the_missing_key_in_place(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let workspace = store.create_workspace(None, "q7xk2mvp").unwrap().id;
-    let world = start_keyed(cx, store, "sk-ant-1");
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
