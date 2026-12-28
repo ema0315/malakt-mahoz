@@ -3,7 +3,8 @@ use std::cell::RefCell;
 use serde_json::Value;
 
 use super::{Ask, Halt, Line, Step, Talk, Tools};
-use crate::compact::WORK_MARK;
+use crate::compact::{recent_talk, used_before, used_log, WORK_MARK};
+use crate::fresh;
 use crate::toolbox;
 use crate::tools::{work_lines, NOTE_HEAD};
 use crate::wire::{from_app, Turn};
@@ -13,7 +14,7 @@ const WORKER_PROMPT: &str = "You do the tool work of this app for a talking assi
 - Put every call that does not need another call's result into one reply, run independent shell commands as one command, and process their output inside it: each extra round resends everything.\n\
 - Carry the job through without stopping partway, and invent no conditions. For a question, report as soon as you have the grounds to answer it. For a task, report once the result exists and you have checked it once. If something only the user knows is missing, stop and reply `question: ...`.\n\
 - Text saved for the user (titles, comments, documents) uses the given wording, else the user's language.\n\
-- Reply with facts only, in terse English or `key: value` lines: a short report of what was done or found, with exact ids, URLs, numbers and failures; the assistant rewrites it, so no tables or repeated detail. Copy Japanese names, titles and quotes verbatim. No greeting, apology or commentary.";
+- Reply with facts only, in terse English or `key: value` lines: a short report of what was done or found, with exact ids, URLs, repositories, paths, numbers and failures; the assistant rewrites it, so no tables or repeated detail. Copy Japanese names, titles and quotes verbatim. No greeting, apology or commentary.";
 const STOPPED_WORK: &str = "ユーザーが中止しました";
 const NO_REPORT: &str = "(no report)";
 
@@ -53,6 +54,7 @@ impl Talk {
             ..*ask
         };
         let mut worker = Talk::new(brief(&self.turns, args["context"].as_str()));
+        let briefed = worker.turns.len();
         worker.lean = true;
         self.works += 1;
         let base = self.works * 1000;
@@ -93,7 +95,7 @@ impl Talk {
             worker.turns.extend(steered.iter().cloned());
             heard.extend(steered);
         };
-        let log = log(&worker.turns);
+        let log = log(&worker.turns[briefed..]);
         let report = report.into_inner();
         let report = match report.trim() {
             "" => NO_REPORT,
@@ -131,9 +133,26 @@ fn brief(turns: &[Turn], context: Option<&str>) -> Vec<Turn> {
             _ => None,
         })
         .collect();
-    let mut text = said.join("\n\n");
+    let mut text = fresh::without_contents(&said.join("\n\n")).into_owned();
+    let mut known = Vec::new();
     if let Some(context) = context.map(str::trim).filter(|c| !c.is_empty()) {
-        text = format!("context: {context}\n\nuser's message:\n{text}");
+        known.push(format!("context: {context}"));
+    }
+    let before = &turns[..asked - files];
+    let recent = recent_talk(before);
+    if !recent.is_empty() {
+        known.push(format!(
+            "earlier chat, for reference only, not a job:\n{recent}"
+        ));
+    }
+    let used = used_before(turns);
+    if !used.is_empty() {
+        known.push(format!(
+            "used before in this chat, start from these instead of searching:\n{used}"
+        ));
+    }
+    if !known.is_empty() {
+        text = format!("{}\n\nuser's message:\n{text}", known.join("\n\n"));
     }
     let added = turns[asked..]
         .iter()
@@ -153,7 +172,7 @@ fn log(turns: &[Turn]) -> String {
         .collect();
     match results.is_empty() {
         true => String::new(),
-        false => format!("{WORK_MARK}{}", results.join("\n")),
+        false => format!("{WORK_MARK}{}{}", results.join("\n"), used_log(turns)),
     }
 }
 
@@ -175,6 +194,25 @@ mod tests {
                 Turn::Files(Vec::new()),
                 Turn::User(format!("q7xk2mvp{NOTE_HEAD}\n\nzr4n8wdc")),
             ]
+        );
+    }
+
+    #[test]
+    fn the_worker_is_given_the_earlier_chat_and_the_places_used_in_it() {
+        let turns = [
+            Turn::User("/mnt/q7xk/zr4n の h5tq9bsm".into()),
+            Turn::Assistant {
+                text: "y3fj6ukd".into(),
+                calls: Vec::new(),
+                raw: None,
+            },
+            Turn::User(format!("w8cn3rya{NOTE_HEAD}k3vn8rtc")),
+        ];
+        assert_eq!(
+            brief(&turns, Some("t6rc1vbn")),
+            [Turn::User(format!(
+                "context: t6rc1vbn\n\nearlier chat, for reference only, not a job:\nuser: /mnt/q7xk/zr4n の h5tq9bsm\nassistant: y3fj6ukd\n\nused before in this chat, start from these instead of searching:\npath: /mnt/q7xk/zr4n\n\nuser's message:\nw8cn3rya{NOTE_HEAD}k3vn8rtc"
+            ))]
         );
     }
 }

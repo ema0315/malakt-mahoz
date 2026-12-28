@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use malakt_core::artifact::Kind;
@@ -180,6 +181,31 @@ fn written(args: &Value) -> Option<&str> {
         .filter(|content| !content.is_empty() && lone)
 }
 
+pub fn without_contents(text: &str) -> Cow<'_, str> {
+    let Some(at) = text.find(HEAD) else {
+        return Cow::Borrowed(text);
+    };
+    let Some(open) = text[at..].find("\n[").map(|open| at + open + 1) else {
+        return Cow::Borrowed(text);
+    };
+    let mut read = serde_json::Deserializer::from_str(&text[open..]).into_iter::<Value>();
+    let Some(Ok(Value::Array(mut entries))) = read.next() else {
+        return Cow::Borrowed(text);
+    };
+    let end = open + read.byte_offset();
+    for entry in &mut entries {
+        if let Some(entry) = entry.as_object_mut() {
+            entry.remove("content");
+        }
+    }
+    Cow::Owned(format!(
+        "{}{}{}",
+        &text[..open],
+        Value::Array(entries),
+        &text[end..]
+    ))
+}
+
 pub fn note(store: &Store, turns: &[Turn]) -> Option<String> {
     let mut known = Known::default();
     known.read(turns);
@@ -220,6 +246,16 @@ pub fn note(store: &Store, turns: &[Turn]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_text_of_a_rewritten_artifact_is_left_out_and_its_id_is_kept() {
+        let told =
+            format!("q7xk2mvp{HEAD}{GUIDE}\n[{{\"content\":\"zr4n8wdc\",\"id\":\"h5tq9bsm\"}}]\n");
+        assert_eq!(
+            without_contents(&told),
+            format!("q7xk2mvp{HEAD}{GUIDE}\n[{{\"id\":\"h5tq9bsm\"}}]\n")
+        );
+    }
+
     use super::*;
     use malakt_core::artifact::Patch;
 

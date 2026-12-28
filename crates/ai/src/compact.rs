@@ -11,6 +11,7 @@ use crate::toolbox::DELEGATE;
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 
 mod memo;
+mod places;
 mod table;
 mod terminal;
 mod topic;
@@ -19,6 +20,7 @@ mod used;
 pub use memo::{without as without_memo, CLOSE as MEMO_CLOSE, OPEN as MEMO_OPEN};
 pub use topic::MARK as TOPIC_MARK;
 
+pub use places::{recent_talk, remind, used_before, used_log};
 pub use terminal::clip_terminal_output;
 #[cfg(feature = "desktop")]
 pub use used::without_told_guides;

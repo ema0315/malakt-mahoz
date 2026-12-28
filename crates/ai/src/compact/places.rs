@@ -1,0 +1,344 @@
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use super::{memo, used, TOPIC_MARK, WORK_MARK};
+use crate::toolbox::{self, DELEGATE};
+use crate::tools::{NOTE_HEAD, RUN_SHELL, TERMINAL};
+use crate::wire::{from_app, Turn};
+
+const PLACES_MARK: &str = "\n⟦used⟧\n";
+
+const PATH: &str = "path: ";
+
+const COMMAND: &str = "command: ";
+
+const MAX_PATHS: usize = 12;
+
+const MAX_COMMANDS: usize = 5;
+
+const ITEM_CHARS: usize = 200;
+
+const SAID: usize = 4;
+
+const SAID_CHARS: usize = 500;
+
+const PLACE_ARGS: [&str; 4] = ["dir", "path", "url", "repository"];
+
+const REMINDER: &str =
+    "\n\n(From the app: paths and commands used for earlier requests in this chat)\n";
+
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+fn is_place(word: &str) -> bool {
+    let drive = matches!(word.as_bytes(), [letter, b':', b'\\' | b'/', _, ..] if letter.is_ascii_alphabetic());
+    let rooted = word.starts_with('/') && word[1..].contains('/') && !word.starts_with("//");
+    let file = word.split_once('/').is_some_and(|_| {
+        let last = word.rsplit('/').next().unwrap_or_default();
+        last.rsplit_once('.').is_some_and(|(name, kind)| {
+            !name.is_empty()
+                && (1..=5).contains(&kind.len())
+                && kind.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+    });
+    let linked = ["http://", "https://", "git@", "~/", "~\\"]
+        .iter()
+        .any(|head| word.len() > head.len() && word.starts_with(head));
+    drive || rooted || file || linked
+}
+
+fn without_particle(word: &str) -> &str {
+    let mut before = ' ';
+    for (at, c) in word.char_indices() {
+        if "をにでのはがへともや".contains(c)
+            && before.is_ascii_graphic()
+            && !"/\\".contains(before)
+        {
+            return &word[..at];
+        }
+        before = c;
+    }
+    word
+}
+
+fn places_in(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || "\"'`<>()[]{},;|=*、。「」『』（）：・".contains(c))
+        .map(|word| without_particle(word).trim_end_matches(['.', ':']))
+        .filter(|word| is_place(word))
+}
+
+#[derive(Default)]
+struct Found {
+    paths: Vec<String>,
+    commands: Vec<String>,
+}
+
+fn keep(list: &mut Vec<String>, item: &str, max: usize) {
+    let item = clip(&item.trim().replace('\n', "; "), ITEM_CHARS);
+    if !item.is_empty() && list.len() < max && !list.contains(&item) {
+        list.push(item);
+    }
+}
+
+impl Found {
+    fn path(&mut self, path: &str) {
+        if path.chars().count() <= ITEM_CHARS {
+            keep(&mut self.paths, path, MAX_PATHS);
+        }
+    }
+
+    fn said(&mut self, text: &str) {
+        places_in(text).for_each(|path| self.path(path));
+    }
+
+    fn lines(&self) -> String {
+        let paths = self.paths.iter().map(|path| format!("{PATH}{path}"));
+        let commands = self.commands.iter().map(|c| format!("{COMMAND}{c}"));
+        paths.chain(commands).collect::<Vec<_>>().join("\n")
+    }
+}
+
+fn found(turns: &[Turn]) -> Found {
+    let failed: HashSet<&str> = turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::Tool {
+                id, is_error: true, ..
+            } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut found = Found::default();
+    for turn in turns.iter().rev() {
+        match turn {
+            Turn::User(text) if !from_app(text) => {
+                found.said(text.split_once(NOTE_HEAD).map_or(text, |(words, _)| words));
+            }
+            Turn::Assistant { text, calls, .. } => {
+                found.said(&memo::without(text));
+                let done = calls.iter().filter(|c| !failed.contains(c.id.as_str()));
+                for call in done.rev().map(toolbox::unwrap) {
+                    if call.name == RUN_SHELL || call.name == TERMINAL {
+                        let command = call.args["command"].as_str().unwrap_or_default();
+                        keep(&mut found.commands, command, MAX_COMMANDS);
+                    }
+                    for key in PLACE_ARGS {
+                        let Some(value) = call.args.get(key).and_then(Value::as_str) else {
+                            continue;
+                        };
+                        if key == "repository" || is_place(value) {
+                            found.path(value);
+                        }
+                    }
+                }
+            }
+            Turn::Tool { name, output, .. } if name == DELEGATE => {
+                let (report, log) = output.split_once(WORK_MARK).unwrap_or((output, ""));
+                found.said(report);
+                let used = log.rsplit_once(PLACES_MARK).map_or("", |(_, used)| used);
+                for line in used.lines() {
+                    if let Some(path) = line.strip_prefix(PATH) {
+                        found.path(path);
+                    } else if let Some(command) = line.strip_prefix(COMMAND) {
+                        keep(&mut found.commands, command, MAX_COMMANDS);
+                    }
+                }
+            }
+            Turn::User(_) | Turn::Files(_) | Turn::Tool { .. } => {}
+        }
+    }
+    found
+}
+
+pub fn used_log(worked: &[Turn]) -> String {
+    match found(worked).lines() {
+        lines if lines.is_empty() => lines,
+        lines => format!("{PLACES_MARK}{lines}"),
+    }
+}
+
+pub fn used_before(turns: &[Turn]) -> String {
+    found(turns).lines()
+}
+
+pub fn recent_talk(turns: &[Turn]) -> String {
+    let mut said: Vec<String> = turns
+        .iter()
+        .rev()
+        .filter_map(|turn| {
+            let (who, text) = match turn {
+                Turn::User(text) if !from_app(text) => (
+                    "user",
+                    text.split_once(NOTE_HEAD)
+                        .map_or(text.as_str(), |(words, _)| words)
+                        .to_owned(),
+                ),
+                Turn::Assistant { text, .. } => {
+                    ("assistant", memo::without(text).replace(TOPIC_MARK, ""))
+                }
+                _ => return None,
+            };
+            let text = text.trim();
+            (!text.is_empty()).then(|| format!("{who}: {}", clip(text, SAID_CHARS)))
+        })
+        .take(SAID)
+        .collect();
+    said.reverse();
+    said.join("\n")
+}
+
+fn shows(turn: &Turn, item: &str) -> bool {
+    match turn {
+        Turn::User(text) => text.contains(item),
+        Turn::Assistant { text, calls, .. } => {
+            text.contains(item) || calls.iter().any(|c| c.args.to_string().contains(item))
+        }
+        Turn::Tool { output, .. } => output.contains(item),
+        Turn::Files(_) => false,
+    }
+}
+
+pub fn remind(turns: &[Turn], sent: &mut [Turn]) {
+    let mut found = found(&turns[..used::request_start(turns)]);
+    let gone = |item: &String| !sent.iter().any(|turn| shows(turn, item));
+    found.paths.retain(gone);
+    found.commands.retain(gone);
+    let lines = found.lines();
+    if lines.is_empty() {
+        return;
+    }
+    let asked = sent.iter_mut().rev().find_map(|turn| match turn {
+        Turn::User(text) if !from_app(text) => Some(text),
+        _ => None,
+    });
+    if let Some(text) = asked {
+        text.push_str(REMINDER);
+        text.push_str(&lines);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::compact::without_done_tools;
+    use crate::wire::ToolCall;
+
+    fn ran(id: &str, command: &str) -> Turn {
+        Turn::Assistant {
+            text: String::new(),
+            calls: vec![ToolCall {
+                id: id.into(),
+                name: RUN_SHELL.into(),
+                args: json!({"command": command}),
+            }],
+            raw: None,
+        }
+    }
+
+    fn got(id: &str, is_error: bool) -> Turn {
+        Turn::Tool {
+            id: id.into(),
+            name: RUN_SHELL.into(),
+            output: "w4n9zt".into(),
+            is_error,
+        }
+    }
+
+    fn said(text: &str) -> Turn {
+        Turn::Assistant {
+            text: text.into(),
+            calls: Vec::new(),
+            raw: None,
+        }
+    }
+
+    #[test]
+    fn paths_and_links_are_read_out_of_what_was_said() {
+        let text = "G:\\q7xk\\zr4nをみて、/mnt/h5tq/y3fj と crates/w8cn/a.rs、`https://q7xk2mvp.example/x`。and/or /help 1/2";
+        assert_eq!(
+            places_in(text).collect::<Vec<_>>(),
+            [
+                "G:\\q7xk\\zr4n",
+                "/mnt/h5tq/y3fj",
+                "crates/w8cn/a.rs",
+                "https://q7xk2mvp.example/x",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_commands_that_worked_are_kept_newest_first_up_to_the_limit() {
+        let mut turns = vec![ran("f", "y9fz3wqd"), got("f", true)];
+        for n in 0..=MAX_COMMANDS {
+            turns.push(ran(&n.to_string(), &format!("k3vn{n}")));
+            turns.push(got(&n.to_string(), false));
+        }
+        assert_eq!(
+            used_before(&turns),
+            "command: k3vn5\ncommand: k3vn4\ncommand: k3vn3\ncommand: k3vn2\ncommand: k3vn1"
+        );
+    }
+
+    #[test]
+    fn what_a_worker_used_is_found_again_in_its_log() {
+        let worked = [ran("c1", "cd /mnt/q7xk/zr4n"), got("c1", false)];
+        let report = Turn::Tool {
+            id: "d1".into(),
+            name: DELEGATE.into(),
+            output: format!("path /mnt/h5tq/y3fj{WORK_MARK}w4n9zt{}", used_log(&worked)),
+            is_error: false,
+        };
+        assert_eq!(
+            used_before(&[report]),
+            "path: /mnt/h5tq/y3fj\ncommand: cd /mnt/q7xk/zr4n"
+        );
+    }
+
+    #[test]
+    fn an_answered_request_still_tells_its_paths_and_commands() {
+        let turns = [
+            Turn::User("q7xk2mvp".into()),
+            ran("c1", "git -C /mnt/q7xk/zr4n status"),
+            got("c1", false),
+            said("h5tq9bsm"),
+            Turn::User("y3fj6ukd".into()),
+        ];
+        let mut sent = without_done_tools(&turns);
+        remind(&turns, &mut sent);
+        assert_eq!(
+            sent.last(),
+            Some(&Turn::User(format!(
+                "y3fj6ukd{REMINDER}command: git -C /mnt/q7xk/zr4n status"
+            )))
+        );
+        let mut whole = turns.to_vec();
+        remind(&turns, &mut whole);
+        assert_eq!(whole, turns);
+    }
+
+    #[test]
+    fn the_latest_messages_are_told_without_the_app_note_and_cut_when_long() {
+        let turns = [
+            Turn::User("k3vn8rtc".into()),
+            said("zr4n8wdc"),
+            Turn::User(format!("h5tq9bsm{NOTE_HEAD}w4n9zt")),
+            said(&"猫".repeat(SAID_CHARS + 1)),
+            Turn::User("y3fj6ukd".into()),
+            said("w8cn3rya"),
+        ];
+        assert_eq!(
+            recent_talk(&turns),
+            format!(
+                "user: h5tq9bsm\nassistant: {}…\nuser: y3fj6ukd\nassistant: w8cn3rya",
+                "猫".repeat(SAID_CHARS)
+            )
+        );
+    }
+}
