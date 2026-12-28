@@ -1,6 +1,7 @@
 use malakt_words::say;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use gpui_kit::base::TestSupportExt;
@@ -29,6 +30,25 @@ pub const RETRIES: u32 = 3;
 pub const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub const REGISTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub use malakt_ai::tools::{expand_dir, workspace_dir_key};
+
+type Events = (
+    Box<dyn Fn(malakt_term::Event) + Send + Sync>,
+    async_channel::Receiver<malakt_term::Event>,
+    Arc<AtomicBool>,
+);
+
+fn events() -> Events {
+    let (tx, rx) = async_channel::unbounded();
+    let pending = Arc::new(AtomicBool::new(false));
+    let waiting = pending.clone();
+    let send = move |event| {
+        if event == malakt_term::Event::Wakeup && waiting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _ = tx.send_blocking(event);
+    };
+    (Box::new(send), rx, pending)
+}
 
 fn wsl_env(before: &str, names: &[String]) -> String {
     before
@@ -1003,10 +1023,8 @@ impl Terms {
         options: &Options,
         cx: &mut Context<Self>,
     ) -> std::io::Result<Arc<Terminal>> {
-        let (tx, rx) = async_channel::unbounded();
-        let terminal = Arc::new(Terminal::spawn(options, move |event| {
-            let _ = tx.send_blocking(event);
-        })?);
+        let (tx, rx, pending) = events();
+        let terminal = Arc::new(Terminal::spawn(options, tx)?);
         cx.spawn(async move |this, cx| {
             while let Ok(first) = rx.recv().await {
                 let mut events = vec![first];
@@ -1015,6 +1033,9 @@ impl Terms {
                 }
                 let alive = this.update(cx, |this, cx| {
                     for event in events {
+                        if event == malakt_term::Event::Wakeup {
+                            pending.store(false, Ordering::Release);
+                        }
                         this.on_event(id, run, event, cx);
                     }
                     cx.notify();
@@ -2529,6 +2550,26 @@ impl Render for TermPane {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn output_nobody_has_looked_at_yet_waits_as_one_wakeup() {
+        use malakt_term::Event;
+        use std::sync::atomic::Ordering;
+        let (send, waiting, pending) = super::events();
+        let title = Event::Title(Some("q7xk2mvp".into()));
+        for _ in 0..1000 {
+            send(Event::Wakeup);
+        }
+        send(title.clone());
+        send(title.clone());
+        let came: Vec<Event> = std::iter::from_fn(|| waiting.try_recv().ok()).collect();
+        assert_eq!(came, vec![Event::Wakeup, title.clone(), title]);
+        send(Event::Wakeup);
+        assert!(waiting.is_empty());
+        pending.store(false, Ordering::Release);
+        send(Event::Wakeup);
+        assert_eq!(waiting.try_recv(), Ok(Event::Wakeup));
+    }
+
     use super::{
         backgrounds, expand_dir, fit, opens_links, passes_to_app, pieces, segments, shell_of_id,
         PAD,
