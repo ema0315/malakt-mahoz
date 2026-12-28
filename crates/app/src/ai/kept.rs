@@ -1,6 +1,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use gpui_kit::BackgroundExecutor;
 
 use malakt_ai::acp::Turn;
+use malakt_ai::kept::{Pool, IDLE};
 use malakt_ai::shell::{self, Follow as _, Spec};
 use malakt_ai::wire::Talked;
 use malakt_ai::Effort;
@@ -72,12 +76,51 @@ pub(crate) struct Cursor {
 
 #[derive(Default)]
 pub(crate) struct Kept {
-    pub agent: Option<Agent>,
-    pub cursor: Option<Cursor>,
+    pub agents: Pool<Agent>,
+    pub cursors: Pool<Cursor>,
 }
 
-pub(crate) type Keep = Arc<Mutex<Kept>>;
+impl Kept {
+    pub fn close(&mut self, chat: &str) {
+        self.agents.close(chat);
+        self.cursors.close(chat);
+    }
 
-pub(crate) fn lock(keep: &Keep) -> MutexGuard<'_, Kept> {
-    keep.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn clear(&mut self) {
+        self.agents.clear();
+        self.cursors.clear();
+    }
+
+    pub fn sweep(&mut self, now: Instant) {
+        self.agents.sweep(now);
+        self.cursors.sweep(now);
+    }
+}
+
+pub(crate) type Shared = Arc<Mutex<Kept>>;
+
+#[derive(Clone)]
+pub(crate) struct Keep {
+    pub kept: Shared,
+    pub chat: String,
+}
+
+impl Keep {
+    pub fn lock(&self) -> MutexGuard<'_, Kept> {
+        lock(&self.kept)
+    }
+
+    pub fn sweep_later(&self, executor: &BackgroundExecutor) {
+        let (kept, clock) = (self.kept.clone(), executor.clone());
+        executor
+            .spawn(async move {
+                clock.timer(IDLE).await;
+                lock(&kept).sweep(clock.now());
+            })
+            .detach();
+    }
+}
+
+pub(crate) fn lock(kept: &Shared) -> MutexGuard<'_, Kept> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
 }
