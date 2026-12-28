@@ -1170,8 +1170,6 @@ private struct Said: View {
         let _ = look
         #if NAVIGATION_TEST
         let _ = Drawn.count(mark)
-        let _ = Drawn.tracing ? Self._printChanges() : ()
-        let _ = Drawn.tracing ? print("Said \(mark) wide \(wide) coat \(coat)") : ()
         #endif
         VStack(alignment: mine ? .trailing : .leading, spacing: s(1)) {
             if !row.text("from").isEmpty { Quiet(row.text("from")).padding(.horizontal, s(1)) }
@@ -1298,13 +1296,7 @@ private struct ReactionPick: View {
 }
 
 extension Said: Equatable {
-    nonisolated static func == (a: Said, b: Said) -> Bool {
-        let same = a.mark == b.mark && a.mine == b.mine && a.wide == b.wide && a.coat == b.coat
-        #if NAVIGATION_TEST
-        if Drawn.tracing { print("Said \(a.mark) == \(b.mark): \(same)") }
-        #endif
-        return same
-    }
+    nonisolated static func == (a: Said, b: Said) -> Bool { a.mark == b.mark && a.mine == b.mine && a.wide == b.wide && a.coat == b.coat }
 }
 
 private struct Writing: View {
