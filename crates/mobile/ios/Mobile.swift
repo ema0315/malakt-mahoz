@@ -1151,10 +1151,9 @@ private let earlierKeys: [String: String] = [
 
     func importRules(_ urls: [URL], _ workspace: String?) {
         run { [self] in
-            for url in urls {
-                _ = try await staged(url) { try await self.send(edit("import_rule", ["workspace": workspace, "path": $0.path])) }
-                try await load()
-            }
+            let files = try await Task.detached { try urls.map(picked) }.value
+            _ = try await send(edit("import_rules", ["workspace": workspace, "files": files]))
+            try await load()
         }
     }
 
@@ -1227,4 +1226,14 @@ private let earlierKeys: [String: String] = [
 func safeName(_ name: String) -> String {
     let last = name.split(separator: "/").last.map(String.init) ?? ""
     return ["", ".", ".."].contains(last) ? "file" : last
+}
+
+private func picked(_ url: URL) throws -> [String: String] {
+    let open = url.startAccessingSecurityScopedResource()
+    defer { if open { url.stopAccessingSecurityScopedResource() } }
+    var refused: NSError?
+    var read: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown))
+    NSFileCoordinator().coordinate(readingItemAt: url, error: &refused) { at in read = Result { try Data(contentsOf: at) } }
+    if let refused { throw refused }
+    return ["name": url.lastPathComponent, "folder": url.deletingLastPathComponent().lastPathComponent, "data": try read.get().base64EncodedString()]
 }

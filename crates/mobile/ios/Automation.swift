@@ -301,7 +301,7 @@ struct Automation: View {
                 Btn(shown.text("import"), "upload", fill: .ghost, size: .s, tag: "\(kind)-import") {
                     dismissKeyboard()
                     let place = self.place
-                    Picker.files(m, many: true) { m.importRules($0, place) }
+                    Picker.files(m, many: true, original: true) { m.importRules($0, place) }
                 }
             }
             Btn(icon: "plus", fill: .ghost, size: .s, tip: shown.text("add"), tag: "\(kind)-add", run: add)

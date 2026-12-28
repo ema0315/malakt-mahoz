@@ -3,6 +3,7 @@ pub mod commands;
 pub mod data_tools;
 pub mod native;
 pub mod own;
+pub mod picked;
 pub mod plugins;
 pub mod reach;
 pub mod screen;

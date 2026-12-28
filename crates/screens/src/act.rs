@@ -18,6 +18,7 @@ use malakt_core::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::picked;
 use crate::screen::{scope_target, SavedSpace};
 
 const CUSTOM_ICON_PX: u32 = 96;
@@ -133,9 +134,9 @@ pub enum Act {
     RestoreRule {
         key: String,
     },
-    ImportRule {
+    ImportRules {
         workspace: Option<Id>,
-        path: String,
+        files: Vec<picked::Picked>,
     },
     Forget {
         id: Id,
@@ -409,8 +410,8 @@ impl Act {
                 let made = s.restore_default_ai_skill(&key)?;
                 Ok(json!({"id":made.id}))
             }
-            Act::ImportRule { workspace, path } => {
-                s.import_ai_skill_files(workspace.as_deref(), &[path.into()], false)?;
+            Act::ImportRules { workspace, files } => {
+                picked::import(s, workspace.as_deref(), &files)?;
                 done()
             }
             Act::Forget { id, fact } => {
