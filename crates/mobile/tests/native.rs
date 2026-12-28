@@ -908,7 +908,7 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
         &mut client,
         "settings",
         "",
-        json!({"AiArrange":"true","AiTrack":"true","TextZoom":"125","TaskRemember":"false","WorkspaceAiIcon":"false","DoneOn":"true","AutoLock":"5","LockedNotices":"hidden"}),
+        json!({"AiArrange":"true","AiTrack":"true","TextZoom":"125","TaskRemember":"false","WorkspaceAiIcon":"false","DoneOn":"true","AutoLock":"5","LockedNotices":"hidden","LockBot":"false"}),
     );
     let old = view(&mut client, request.clone());
     drop(client);
@@ -917,6 +917,7 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     assert_eq!(pc.setting("text.zoom").unwrap().as_deref(), Some("125"));
     assert!(!pc.task_prefs().unwrap().remember_quick);
     assert!(pc.done_notices().unwrap().enabled);
+    assert!(!malakt_core::lock::shows_bot(&pc).unwrap());
     let mut reopened = Client::open(&path).unwrap();
     assert_eq!(view(&mut reopened, request), old);
     let talk = view(&mut reopened, json!({"view":"talk","bot":bot}));
@@ -932,7 +933,9 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     put(&mut reopened, "bot", &bot, json!({"checkIn":null}));
     assert_eq!(check_in(&pc), None);
     pc.set_setting("color.accent", Some("#356781")).unwrap();
+    malakt_core::lock::set_shows_bot(&mut pc, true).unwrap();
     put(&mut reopened, "settings", "", json!({"TextZoom":"110"}));
+    assert!(malakt_core::lock::shows_bot(&pc).unwrap());
     assert_eq!(
         pc.setting("color.accent").unwrap().as_deref(),
         Some("#356781")

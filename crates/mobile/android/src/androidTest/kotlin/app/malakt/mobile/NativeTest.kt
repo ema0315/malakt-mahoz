@@ -4729,8 +4729,6 @@ open class NativeTest : Screens() {
     }
 
     @Test fun aCalendarIsPairedWithAWorkspace() = withCalendar { calendar ->
-        val resolver = app.contentResolver
-        val name = resolver.query(Calendars.CONTENT_URI, arrayOf(Calendars.CALENDAR_DISPLAY_NAME), "_id=?", arrayOf(calendar), null)!!.use { it.moveToFirst(); it.getString(0) }
         val space = aSpace()
         anEvent(calendar)
         open("Sync", "calendar")
@@ -4739,10 +4737,14 @@ open class NativeTest : Screens() {
         val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
         if (first != "calendar-list:$calendar") {
             tap(first)
-            tap("menu:$name")
+            tap("pick:$calendar")
         }
         tap("calendar-space:$calendar")
-        tap("menu:m5zx82")
+        tap("pick:all")
+        tap("pick:$space")
+        tap("dialog-close")
+        tap("calendar-into:$calendar")
+        tap("pick:$space")
         capture("calendar")
         tap("calendar-sync")
         until { calendarTasks().any { it.text("title") == CAT } }
