@@ -223,8 +223,6 @@ OpenCode のモデルの一覧を読めませんでした。	Couldn't read the O
 クリア（Ctrl+L）	Clear (Ctrl+L)
 チャットの場所まで広げる	Expand over chat
 チャットの横に戻す	Return beside chat
-新しいターミナル（{name}）	New terminal ({name})
-新しいブラウザのタブ	New browser tab
 シェルを選ぶ	Select shell
 MCP に登録	Register with MCP
 表示@terminal	Show
@@ -284,3 +282,4 @@ Slack が断りました	Slack refused
 「{title}」: {e}	"{title}": {e}
 {why}（{wrote}）	{why} ({wrote})
 bot が削除されました	Bot deleted
+パネルを隠す	Hide panel
