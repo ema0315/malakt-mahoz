@@ -6489,6 +6489,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "url",
+ "wat",
  "webkit2gtk",
  "webview2-com",
  "windows 0.62.2",

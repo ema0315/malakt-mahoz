@@ -1,9 +1,9 @@
 use malakt_words::say;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
-use crate::model::{now_ms, Id, Status, CREATED_FIELD};
+use crate::model::{Id, Status, CREATED_FIELD};
 use crate::{Result, Store};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -55,7 +55,32 @@ fn starts_plugins(actor: &Actor) -> bool {
     starts_bots(actor) && !matches!(actor, Actor::Plugin(_))
 }
 
+pub(crate) fn feed(
+    conn: &Connection,
+    task_id: &str,
+    field: &str,
+    new: &str,
+    at: i64,
+    actor: &Actor,
+) -> rusqlite::Result<()> {
+    let kind = match field {
+        CREATED_FIELD => TaskEventKind::Added,
+        "status" if new == Status::Completed.as_str() => TaskEventKind::Completed,
+        _ => return Ok(()),
+    };
+    conn.prepare_cached("INSERT INTO task_feed(task_id, kind, actor, at) VALUES (?1, ?2, ?3, ?4)")?
+        .execute(params![task_id, kind.as_str(), actor, at])?;
+    Ok(())
+}
+
 impl Store {
+    fn last_task_event(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM task_feed")?
+            .query_row([], |r| r.get(0))?)
+    }
+
     pub fn task_events(
         &self,
         kind: TaskEventKind,
@@ -73,22 +98,18 @@ impl Store {
         upto: i64,
         counts: fn(&Actor) -> bool,
     ) -> Result<Vec<TaskEvent>> {
-        let (field, value) = match kind {
-            TaskEventKind::Added => (CREATED_FIELD, None),
-            TaskEventKind::Completed => ("status", Some(Status::Completed.as_str())),
-        };
         let mut stmt = self.conn.prepare_cached(
             "WITH RECURSIVE inside(id) AS ( \
                  SELECT id FROM workspaces WHERE id = ?4 \
                  UNION \
                  SELECT w.id FROM workspaces w JOIN inside ON w.parent_id = inside.id) \
-             SELECT t.id, t.title, c.created_at, c.actor \
-             FROM changes c JOIN tasks t ON t.id = c.task_id \
-             WHERE c.created_at > ?1 AND c.created_at <= ?5 AND c.field = ?2 AND (?3 IS NULL OR c.new_value = ?3) \
+             SELECT t.id, t.title, f.at, f.actor \
+             FROM task_feed f JOIN tasks t ON t.id = f.task_id \
+             WHERE f.seq > ?1 AND f.seq <= ?3 AND f.kind = ?2 \
              AND (?4 IS NULL OR t.workspace_id IN (SELECT id FROM inside)) \
-             ORDER BY c.created_at, t.position, t.id",
+             ORDER BY f.seq",
         )?;
-        let mut rows = stmt.query(params![after, field, value, workspace, upto])?;
+        let mut rows = stmt.query(params![after, kind.as_str(), upto, workspace])?;
         let mut events: Vec<TaskEvent> = Vec::new();
         while let Some(row) = rows.next()? {
             let actor: Actor = row.get(3)?;
@@ -107,8 +128,18 @@ impl Store {
 
     pub fn start_plugin_events(&mut self, plugin: &str) -> Result<()> {
         for kind in TaskEventKind::ALL {
-            self.plugin_events_seen(plugin, kind, now_ms() - 1)?;
+            self.start_plugin_event(plugin, kind)?;
         }
+        Ok(())
+    }
+
+    fn start_plugin_event(&mut self, plugin: &str, kind: TaskEventKind) -> Result<()> {
+        let from = self.last_task_event()?;
+        self.conn.execute(
+            "INSERT INTO plugin_task(plugin, kind, seen) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(plugin, kind) DO UPDATE SET seen = excluded.seen",
+            params![plugin, kind.as_str(), from],
+        )?;
         Ok(())
     }
 
@@ -125,8 +156,7 @@ impl Store {
         upto: i64,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO plugin_task(plugin, kind, seen) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(plugin, kind) DO UPDATE SET seen = excluded.seen",
+            "UPDATE plugin_task SET seen = MAX(seen, ?3) WHERE plugin = ?1 AND kind = ?2",
             params![plugin, kind.as_str(), upto],
         )?;
         Ok(())
@@ -137,18 +167,14 @@ impl Store {
         plugin: &str,
         kind: TaskEventKind,
     ) -> Result<Option<(Vec<TaskEvent>, i64)>> {
-        let latest: i64 = self.conn.query_row(
-            "SELECT COALESCE(MAX(created_at), 0) FROM changes",
-            [],
-            |r| r.get(0),
-        )?;
+        let latest = self.last_task_event()?;
         let seen: Option<i64> = self
             .conn
             .prepare_cached("SELECT seen FROM plugin_task WHERE plugin = ?1 AND kind = ?2")?
             .query_row(params![plugin, kind.as_str()], |r| r.get(0))
             .optional()?;
         let Some(seen) = seen else {
-            self.plugin_events_seen(plugin, kind, now_ms() - 1)?;
+            self.start_plugin_event(plugin, kind)?;
             return Ok(None);
         };
         if latest <= seen {
@@ -170,7 +196,7 @@ impl Store {
         self.conn.execute(
             "INSERT INTO routine_task(routine_id, seen) \
              SELECT id, ?2 FROM bot_routines WHERE id = ?1 AND on_task != ''",
-            params![id, now_ms() - 1],
+            params![id, self.last_task_event()?],
         )?;
         Ok(())
     }
@@ -180,11 +206,7 @@ impl Store {
         if watching.is_empty() {
             return Ok(());
         }
-        let latest: i64 = self.conn.query_row(
-            "SELECT COALESCE(MAX(created_at), 0) FROM changes",
-            [],
-            |r| r.get(0),
-        )?;
+        let latest = self.last_task_event()?;
         for routine in watching {
             let Some(kind) = routine.task else {
                 continue;
@@ -201,7 +223,8 @@ impl Store {
             if latest <= seen {
                 continue;
             }
-            let mut events = self.task_events(kind, routine.workspace_id.as_deref(), seen)?;
+            let workspace = routine.workspace_id.as_deref();
+            let mut events = self.task_events_by(kind, workspace, seen, latest, starts_bots)?;
             let found = !events.is_empty() && !routine.prompt.is_empty();
             if found {
                 self.run_routine_now(&routine.id)?;
@@ -272,7 +295,7 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
             .unwrap();
-        let at = s.task_events(TaskEventKind::Added, None, 0).unwrap()[0].at;
+        let at = s.last_task_event().unwrap();
         assert_eq!(
             s.task_events(TaskEventKind::Added, None, at - 1)
                 .unwrap()
@@ -317,13 +340,11 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let kind = TaskEventKind::Added;
         s.start_plugin_events("q7xk2mvp").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
         s.acting(Actor::plugin("h3nd8wzr"), |s| {
             s.create_task(None, &TaskDraft::titled("名前はまだ無い"))
         })
         .unwrap();
         assert_eq!(s.plugin_events("q7xk2mvp", kind).unwrap(), None);
-        std::thread::sleep(std::time::Duration::from_millis(2));
         s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
             .unwrap();
         let (events, upto) = s.plugin_events("q7xk2mvp", kind).unwrap().unwrap();
@@ -332,6 +353,42 @@ mod tests {
         assert!(s.plugin_events("q7xk2mvp", kind).unwrap().is_some());
         s.plugin_events_seen("q7xk2mvp", kind, upto).unwrap();
         assert_eq!(s.plugin_events("q7xk2mvp", kind).unwrap(), None);
+    }
+
+    fn handed(s: &mut Store) -> Option<(Vec<String>, i64)> {
+        let found = s.plugin_events("q7xk2mvp", TaskEventKind::Added).unwrap();
+        found.map(|(events, upto)| (events.into_iter().map(|e| e.title).collect(), upto))
+    }
+
+    #[test]
+    fn a_task_stamped_no_later_than_a_delivered_one_is_still_handed_over() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.start_plugin_events("q7xk2mvp").unwrap();
+        s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
+            .unwrap();
+        let (_, upto) = handed(&mut s).unwrap();
+        s.create_task(None, &TaskDraft::titled("名前はまだ無い"))
+            .unwrap();
+        s.conn.execute("UPDATE task_feed SET at = 0", []).unwrap();
+        s.plugin_events_seen("q7xk2mvp", TaskEventKind::Added, upto)
+            .unwrap();
+        assert_eq!(handed(&mut s).unwrap().0, ["名前はまだ無い"]);
+    }
+
+    #[test]
+    fn an_answer_from_before_the_plugin_was_turned_on_again_does_not_go_back() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.start_plugin_events("q7xk2mvp").unwrap();
+        s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
+            .unwrap();
+        let (_, upto) = handed(&mut s).unwrap();
+        s.forget_plugin_events("q7xk2mvp").unwrap();
+        s.create_task(None, &TaskDraft::titled("名前はまだ無い"))
+            .unwrap();
+        s.start_plugin_events("q7xk2mvp").unwrap();
+        s.plugin_events_seen("q7xk2mvp", TaskEventKind::Added, upto)
+            .unwrap();
+        assert_eq!(handed(&mut s), None);
     }
 
     #[test]

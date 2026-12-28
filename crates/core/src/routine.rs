@@ -604,7 +604,7 @@ impl Store {
                  OR EXISTS(SELECT 1 FROM bot_routines r \
                  LEFT JOIN routine_task s ON s.routine_id = r.id \
                  WHERE r.enabled = 1 AND r.on_task != '' AND (s.seen IS NULL \
-                 OR EXISTS(SELECT 1 FROM changes WHERE created_at > s.seen)))",
+                 OR EXISTS(SELECT 1 FROM task_feed WHERE seq > s.seen)))",
             )?
             .query_row(params![now], |r| r.get(0))?)
     }
