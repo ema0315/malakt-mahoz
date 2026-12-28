@@ -390,6 +390,7 @@ fn answer(
     };
     let talk = talk.insert(Talk::new(turns));
     talk.squeezed = squeezed;
+    talk.alone = message.unwatched;
     talk.answer(&ask(&setup), &seat, &seat, &|step| seat.tell(step))
 }
 

@@ -1423,6 +1423,7 @@ pub struct Session {
     apart: Option<follow::Apart>,
     alone: bool,
     errand: Option<malakt_ai::talk::Errand>,
+    unwatched: bool,
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
@@ -2389,6 +2390,7 @@ impl Session {
             apart: None,
             alone: false,
             errand: None,
+            unwatched: false,
             dismissed: Vec::new(),
             cursor_picked: Default::default(),
             custom_added: false,
@@ -2919,8 +2921,10 @@ impl Session {
         self.attached_comments.clone_from(&queued.attached_comments);
         self.files.clone_from(&queued.files);
         self.errand = Some(after.errand(title));
+        self.unwatched = matches!(after, After::CheckIn(_) | After::Routine { .. });
         let sent = self.send_queued(queued, cx);
         self.errand = None;
+        self.unwatched = false;
         sent
     }
 
@@ -6980,6 +6984,7 @@ impl Session {
     ) -> Result<(), String> {
         let message = job.message(true);
         this.update(cx, |s, cx| {
+            s.unwatched = true;
             s.items.push(Item::Notice(
                 say!(
                     "繰り返しのタスク「{title}」の回を作りました。AI が指示を実行します。",

@@ -3,6 +3,7 @@ use super::hands::{Letter, Reach};
 use super::line::Web;
 use super::{
     alone, answer, complete, effort, open, peers, usage, work, Result, Store, Values, HOOKED,
+    UNWATCHED,
 };
 use crate::gh;
 use crate::native::runs;
@@ -273,6 +274,7 @@ fn check_in(s: &mut Store, bot: &str, v: &mut Values, reach: &dyn Reach) -> Resu
     draft["shown"] = json!(tell(CHECK_IN_TITLE));
     v.insert("pc".into(), String::new());
     v.insert(answer::READS.into(), "true".into());
+    v.insert(UNWATCHED.into(), "true".into());
     answer::alone(s, draft, v, check_in_message(), None, reach)
 }
 
@@ -552,6 +554,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                     let draft = open(s, &r.bot_id, None, None, Some(&r.id))?;
                     let message = draft["values"]["message"].as_str().unwrap_or_default();
                     let message = message.to_owned();
+                    v.insert(UNWATCHED.into(), "true".into());
                     (draft, message)
                 }
             };
@@ -564,7 +567,8 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             )
         }
         "repeat" => runs::repeat(s, |s, said| {
-            let v = placed(&v, REPEAT_PLACE);
+            let mut v = placed(&v, REPEAT_PLACE);
+            v.insert(UNWATCHED.into(), "true".into());
             by_the_main_bot(s, &v, said)
         }),
         "catch" => {
