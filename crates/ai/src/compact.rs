@@ -7,6 +7,7 @@ use serde_json::Value;
 
 pub use crate::context::{known_window, meter_text, short_count, tokens_of, ContextSize, Part};
 use crate::files::{FilePart, Kind};
+use crate::toolbox::DELEGATE;
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
 
 mod memo;
@@ -833,11 +834,28 @@ fn plain(turn: &Turn) -> String {
     }
 }
 
+fn in_range(turn: &Turn, ix: usize, alone: bool) -> String {
+    match turn {
+        Turn::Tool { name, .. } if !alone && name == POOL_TOOL => {
+            "（前に読んだ中身の写しなので省きました）".to_owned()
+        }
+        Turn::Tool { name, output, .. } if !alone && name == DELEGATE => {
+            match output.split_once(WORK_MARK) {
+                Some((report, _)) => format!(
+                    "ツール {name} の結果\n{report}\n（作業の記録は from と to を {ix} にすると読めます）"
+                ),
+                None => plain(turn),
+            }
+        }
+        _ => plain(turn),
+    }
+}
+
 fn latest(turns: &[Turn]) -> (usize, usize) {
     let last = turns.len().saturating_sub(1);
     let mut left = POOL_READ_CHARS;
-    let fits = turns.iter().rev().take_while(|turn| {
-        let count = plain(turn).chars().count();
+    let fits = turns.iter().enumerate().rev().take_while(|(ix, turn)| {
+        let count = in_range(turn, *ix, false).chars().count();
         let fits = count <= left;
         left = left.saturating_sub(count);
         fits
@@ -882,7 +900,7 @@ pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, St
         let mut skipped = number("offset").unwrap_or(0);
         let mut next = None;
         for (ix, turn) in turns.iter().enumerate().take(to + 1).skip(from) {
-            let text = plain(turn);
+            let text = in_range(turn, ix, from == to);
             let rest: String = text.chars().skip(skipped).collect();
             let count = rest.chars().count();
             if left == 0 {
@@ -912,6 +930,9 @@ pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, St
         hits.push(serde_json::json!({"rules_offset": offset}));
     }
     for (ix, turn) in turns.iter().enumerate() {
+        if matches!(turn, Turn::Tool { name, .. } if name == POOL_TOOL) {
+            continue;
+        }
         let text = plain(turn);
         let lower = text.to_lowercase();
         let Some(at) = lower.find(&needle) else {
@@ -1270,6 +1291,28 @@ mod tests {
             .unwrap()
             .contains("吾輩は猫である。"));
         assert_eq!(read["turns"][1]["text"], "名前はまだ無い。0");
+    }
+
+    #[test]
+    fn a_range_of_the_pool_leaves_work_logs_and_earlier_reads_to_a_read_by_number() {
+        let result = |name: &str, output: String| Turn::Tool {
+            id: "c1".into(),
+            name: name.into(),
+            output,
+            is_error: false,
+        };
+        let turns = [
+            result(DELEGATE, format!("q7xk2mvp{WORK_MARK}t4hz9w")),
+            result(POOL_TOOL, "w4n9zt".into()),
+        ];
+        let read = |args: Value| read_pool(&turns, "", &args).unwrap();
+        let range = read(json!({"from": 0, "to": 1}));
+        assert!(range.contains("q7xk2mvp"), "{range}");
+        assert!(!range.contains("t4hz9w"), "{range}");
+        assert!(!range.contains("w4n9zt"), "{range}");
+        assert!(read(json!({"from": 0})).contains("t4hz9w"));
+        assert!(read(json!({"from": 1})).contains("w4n9zt"));
+        assert!(read(json!({"query": "w4n9zt"})).contains("\"hits\":[]"));
     }
 
     #[test]
