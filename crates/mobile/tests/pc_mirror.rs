@@ -58,7 +58,7 @@ fn a_sync_with_a_pc_that_is_off_ends_after_one_try_and_copies_nothing() {
     let _one = alone();
     let mut far = Far::start("n5c8vr");
     let mirror = Mirror::of(&far);
-    far.closes();
+    far.turns_away();
     let began = Instant::now();
     let sync = json!({"far": "sync", "secret": Keys::generate().unwrap().text()});
     mirror.ask(sync);
@@ -101,7 +101,7 @@ fn a_sync_after_the_pc_returns_reaches_it_without_waiting_for_the_next_try() {
     s.add_task_in(None, "吾輩は猫である。").unwrap();
     *far.front.copy.lock().unwrap() = s.snapshot(&mut snapshot::Sent::default()).unwrap();
     let mirror = Mirror::of(&far);
-    far.closes();
+    far.turns_away();
     let sync = json!({"far": "sync", "secret": Keys::generate().unwrap().text()});
     mirror.ask(sync.clone());
     std::thread::sleep(Duration::from_millis(1700));

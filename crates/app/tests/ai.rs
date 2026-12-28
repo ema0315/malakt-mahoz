@@ -14720,6 +14720,10 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
 }
 
 fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
+    enable_example_plugin_with(cx, "")
+}
+
+fn enable_example_plugin_with(cx: &mut TestAppContext, top: &str) -> tempfile::TempDir {
     use malakt_mahoz::plugins;
     let root = tempfile::tempdir().unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -14729,6 +14733,9 @@ fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
     for file in ["plugin.toml", "plugin.wasm"] {
         std::fs::copy(example.join(file), dir.join(file)).unwrap();
     }
+    let manifest = dir.join("plugin.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{top}{text}")).unwrap();
     let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -14754,6 +14761,20 @@ fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
         plugins::refresh(cx);
     });
     root
+}
+
+#[gpui_kit::test]
+fn a_tool_of_a_plugin_with_hosts_is_not_a_reading_tool(cx: &mut TestAppContext) {
+    let store = Store::open_in_memory().unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
+    let reads = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::plugins::plugin_tool("task-markdown__checklist", cx))
+            .map(|(_, _, reads)| reads)
+    };
+    let _plain = enable_example_plugin(cx);
+    assert_eq!(reads(cx), Some(true));
+    let _hosted = enable_example_plugin_with(cx, "hosts = [\"q7xk2mvp.example\"]\n");
+    assert_eq!(reads(cx), Some(false));
 }
 
 #[gpui_kit::test]

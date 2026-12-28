@@ -1201,7 +1201,7 @@ pub fn tool_defs(cx: &App) -> Vec<malakt_ai::wire::ToolDef> {
 pub fn plugin_tool(name: &str, cx: &App) -> Option<(String, String, bool)> {
     let (found, tool) = get(cx).tool(name)?;
     let m = &found.manifest;
-    Some((m.id.clone(), tool, !m.allows(Permission::Write)))
+    Some((m.id.clone(), tool, !m.changes_things()))
 }
 
 pub fn tool_summary(name: &str, cx: &App) -> Option<String> {

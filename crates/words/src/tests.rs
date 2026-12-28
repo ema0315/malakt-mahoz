@@ -216,6 +216,7 @@ fn confirmations_and_their_buttons_stay_in_the_built_in_language() {
         "拒否",
         "{pc} で実行",
         "仕事一式",
+        "{host} に接続する",
     ] {
         assert!(is_fixed(key) && english().contains_key(key), "{key}");
     }
