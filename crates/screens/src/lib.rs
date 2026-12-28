@@ -106,6 +106,7 @@ pub fn told(error: &anyhow::Error) -> String {
     let mut line = malakt_ai::brief(&whole);
     let starts_here = |(at, _): (usize, &str)| written_here(&line[..at]);
     if !written_here(line) && !line.match_indices(": ").any(starts_here) {
+        eprintln!("画面に出せないエラー: {error:#}");
         return tell(UNKNOWN).to_owned();
     }
     while let Some((said, raw)) = line.rsplit_once(": ") {
