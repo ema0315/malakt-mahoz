@@ -2776,13 +2776,15 @@ mod tests {
             Column::Updated,
         ];
         let mut store = malakt_core::Store::open_in_memory().unwrap();
+        let person = store.create_person("q7xk2mvp", false).unwrap();
         let draft = malakt_core::TaskDraft {
             priority: 1,
             due: Some("2001-02-03".into()),
-            assignee_ids: vec!["q7xk2mvpq7xk2mvp".into()],
+            assignee_ids: vec![person.id.clone()],
             ..malakt_core::TaskDraft::titled("t4hz9w")
         };
         let task = store.create_task(None, &draft).unwrap();
+        app.people = vec![person];
         let mut list = TaskList::of(crate::app::Place::All);
         list.rows = vec![Entry::Task {
             task: task.clone().into(),
@@ -2793,7 +2795,6 @@ mod tests {
                 let squeezed = |text: &str| text.replace(' ', "");
                 let ago = view::format_relative(task.updated_at, task.updated_at);
                 let due = view::due_look(&task, &view::now(), app.due_format).0;
-                let who = view::person_name(&[], "q7xk2mvp");
                 for (width, whole) in [(66, true), (40, false)] {
                     let backend = ratatui::backend::TestBackend::new(width, 6);
                     let mut screen = ratatui::Terminal::new(backend).unwrap();
@@ -2805,7 +2806,7 @@ mod tests {
                     let text = squeezed(&text);
                     assert!(text.contains(&squeezed(&due)), "{text}");
                     assert_eq!(text.contains(&squeezed(&ago)), whole, "{text}");
-                    assert_eq!(text.contains(&squeezed(who)), whole, "{text}");
+                    assert_eq!(text.contains("q7xk2mvp"), whole, "{text}");
                 }
             });
         }
