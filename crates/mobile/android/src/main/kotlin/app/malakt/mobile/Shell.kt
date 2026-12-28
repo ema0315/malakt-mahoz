@@ -117,9 +117,10 @@ fun LockScreen(m: Mobile, locked: Boolean) {
         onPauseOrDispose {}
     }
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
-        AppMark(Size.LG)
+        AppMark(Size.LG, bare = locked && m.lockEnabled)
         if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
             var greeter by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
@@ -159,8 +160,8 @@ private fun LockBot(face: JSONObject?) {
 }
 
 @Composable
-private fun AppMark(size: Float) {
-    val icon = Look.mark.text("appIcon")
+private fun AppMark(size: Float, bare: Boolean = false) {
+    val icon = if (bare) "" else Look.mark.text("appIcon")
     val name = Look.data.text("appName").takeIf { Look.data.optBoolean("appNamed") }.orEmpty()
     if (icon.isEmpty() && name.isEmpty()) return
     Line(Modifier.testTag("app-mark")) {

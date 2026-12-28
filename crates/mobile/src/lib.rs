@@ -319,6 +319,10 @@ struct Greeter {
 }
 
 fn greeter(path: &str) -> Result<Value> {
+    let settings = Client::open(pc::far::settings_of(Path::new(path)))?;
+    if !lock::shows_bot(&settings.store)? {
+        return Ok(json!({"shows":false}));
+    }
     screen::look::greeter(&Client::open(path)?.store)
 }
 

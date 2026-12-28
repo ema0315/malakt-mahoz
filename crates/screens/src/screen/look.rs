@@ -80,9 +80,6 @@ fn color(s: &Store, key: &str) -> Result<Option<palette::Color>> {
 }
 
 pub fn greeter(s: &Store) -> Result<Value> {
-    if !malakt_core::lock::shows_bot(s)? {
-        return Ok(json!({"shows":false}));
-    }
     let Ok(bot) = s.main_ai_bot() else {
         return Ok(json!({"shows":true,"face":{}}));
     };
