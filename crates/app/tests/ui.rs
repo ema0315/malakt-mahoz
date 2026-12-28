@@ -18912,6 +18912,12 @@ fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppConte
     click(cx, window, "due-mine");
     assert_eq!(due(cx).len(), 2);
 
+    ui(cx, window, |window, _| {
+        let workspace = window.find(("home-ws", 0usize)).bounds();
+        assert!(workspace.bottom() < window.find("due-mine").bounds().top());
+    });
+    assert!(visible(cx, window, ("home-ws-count", 0usize)));
+
     click(cx, window, ("home-ws", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
 }
