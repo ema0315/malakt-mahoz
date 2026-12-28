@@ -2967,7 +2967,7 @@ private let turnLimit = 120
         await enter("message", second)
         await wait("keyboard over the empty chat") { field("message")?.isFirstResponder == true }
         await pause(0.6)
-        await still("first message", room: { overflow(of: "said-me") }) {
+        await still("first message") {
             await tap("送信")
             await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
             await pause(0.5)
@@ -3854,14 +3854,7 @@ private let turnLimit = 120
         check(try await values(whole).text("body").contains(part), "whole after its part came back")
     }
 
-    private func overflow(of tag: String) -> CGFloat {
-        var parent = button(tag)?.superview
-        while let next = parent, !(next is UIScrollView) { parent = next.superview }
-        guard let page = parent as? UIScrollView else { return 0 }
-        return max(0, page.contentSize.height + page.adjustedContentInset.top + page.adjustedContentInset.bottom - page.bounds.height)
-    }
-
-    private func still(_ label: String, _ tag: String = "said-me", room: () -> CGFloat = { 0 }, _ work: () async -> Void) async {
+    private func still(_ label: String, _ tag: String = "said-me", _ work: () async -> Void) async {
         let film = Film { [self] in
             views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == tag }.map { $0.convert($0.bounds, to: window).minY }
         }
@@ -3873,9 +3866,7 @@ private let turnLimit = 120
         check(shown.count > 10, "frames of the \(label)")
         let odd = shown.enumerated().filter { $0.element.count != 1 }.map { "\($0.offset): \($0.element.count)" }
         check(odd.isEmpty, "\(label) shown once in every frame, not in \(odd.prefix(8)) of \(shown.count)")
-        let (over, moved) = (room(), (tops.first ?? 0) - (tops.last ?? 0))
-        let rose = zip(tops, tops.dropFirst()).allSatisfy { $1 <= $0 + 1 }
-        check(rose && abs(moved - over) <= 1 && (tops.max() ?? 0) - (tops.min() ?? 0) <= over + 1, "\(label) stays where it appeared, moved \(moved) of \(over)")
+        check((tops.max() ?? 0) - (tops.min() ?? 0) <= 1, "\(label) stays where it appeared")
     }
 
     private func single() async {
@@ -4145,6 +4136,8 @@ private let turnLimit = 120
         await tap("usage")
         await seek("usage-page")
         await capture("usage-plan")
+        await tap("usage-close")
+        await wait("usage closed") { button("usage-page") == nil }
     }
 
     private func mirrorModel() async throws {
