@@ -3405,6 +3405,31 @@ impl Window {
         self.draws
     }
 
+    /// Moves the animated sprites of the most recently rendered frame to where they are
+    /// now, as a present does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_animations(&mut self, cx: &App) {
+        self.advance_scene_animations(cx);
+    }
+
+    /// Where each animated sprite of the most recently rendered frame is now.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn animated_bounds(&self) -> Vec<Bounds<ScaledPixels>> {
+        self.rendered_frame.scene.animated_bounds()
+    }
+
+    /// What presenting the most recently rendered frame over `shown` draws and costs.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn redraw_over(&self, shown: &mut crate::Shown) -> (crate::Redraw, crate::FrameCost) {
+        let size = self
+            .viewport_size
+            .map(|side| crate::DevicePixels((side.0 * self.scale_factor).round() as i32));
+        let scene = &self.rendered_frame.scene;
+        let redraw = shown.redraw(scene, size);
+        let cost = scene.cost(&redraw, size);
+        (redraw, cost)
+    }
+
     /// How long the most recently rendered frame waits between presents while nothing
     /// but timed transformations asks for them. `None` when nothing moves by itself.
     #[cfg(any(test, feature = "test-support"))]

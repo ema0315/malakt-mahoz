@@ -1091,3 +1091,164 @@ fn an_ink_paints_the_gray_icons_around_a_reused_view_and_keeps_colored_and_cover
         }
     }
 }
+
+struct Faces {
+    turn: usize,
+    menu: bool,
+}
+
+impl gpui_kit::Render for Faces {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{canvas, div, point, px, rgb, size, Bounds, ParentElement, Styled};
+        use gpui_kit::{Corners, Easing, RenderImage, TimedTransformation, Transformation};
+        let face = |x: f32, y: f32| {
+            let image = std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 80, 120, 255])),
+            )]));
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let at = |y: f32| Transformation::translate(point(px(0.), px(y)));
+                    let motion = TimedTransformation::new(std::time::Duration::from_millis(1400))
+                        .from(at(4.))
+                        .to(at(-4.))
+                        .with_easing(Easing::Linear)
+                        .alternate();
+                    let bounds = Bounds::new(point(px(x), px(y)), size(px(32.), px(32.)));
+                    window.with_image_motion(Some(motion), |window| {
+                        window
+                            .paint_image(bounds, bounds, Corners::default(), image, 0, false)
+                            .unwrap()
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+        };
+        div()
+            .size_full()
+            .child(self.turn.to_string())
+            .child(face(40., 60.))
+            .child(face(400., 300.))
+            .children(self.menu.then(|| {
+                div()
+                    .absolute()
+                    .left(px(30.))
+                    .top(px(50.))
+                    .size(px(120.))
+                    .bg(rgb(0x3e63dd))
+            }))
+    }
+}
+
+fn holds(part: gpui_kit::Bounds<gpui_kit::DevicePixels>, sprite: [f32; 4]) -> bool {
+    part.left().0 as f32 <= sprite[0]
+        && part.top().0 as f32 <= sprite[1]
+        && part.right().0 as f32 >= sprite[2]
+        && part.bottom().0 as f32 >= sprite[3]
+}
+
+fn edges(bounds: gpui_kit::Bounds<gpui_kit::ScaledPixels>) -> [f32; 4] {
+    [
+        bounds.left().as_f32(),
+        bounds.top().as_f32(),
+        bounds.right().as_f32(),
+        bounds.bottom().as_f32(),
+    ]
+}
+
+#[gpui_kit::test]
+fn moving_icons_redraw_where_they_were_and_are_at_every_scale(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{AppContext, Redraw, Shown, VisualTestContext};
+    let (window, faces) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            cx.new(|_| Faces {
+                turn: 0,
+                menu: false,
+            })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let mut shown = Shown::default();
+    for (scale, menu) in [(1., false), (1.25, false), (1.5, true), (2., true)] {
+        cx.simulate_window_scale(window, scale);
+        cx.update(|cx| {
+            faces.update(cx, |faces, cx| {
+                faces.menu = menu;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+        let mut v = VisualTestContext::from_window(window, cx);
+        let first = v.update(|window, _| window.redraw_over(&mut shown).0);
+        assert_eq!(first, Redraw::All, "{scale}");
+        let still = v.update(|window, _| window.redraw_over(&mut shown).0);
+        assert_eq!(still, Redraw::Parts(Vec::new()), "{scale}");
+        for step in 0..20 {
+            let before = v.update(|window, _| window.animated_bounds());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(130));
+            let (after, redraw) = v.update(|window, cx| {
+                window.advance_animations(cx);
+                (window.animated_bounds(), window.redraw_over(&mut shown).0)
+            });
+            let Redraw::Parts(parts) = redraw else {
+                panic!("{scale} {step}: {redraw:?}");
+            };
+            assert_eq!(parts.len(), 2, "{scale} {step}: {parts:?}");
+            for sprite in before.iter().chain(&after) {
+                let sprite = edges(*sprite);
+                assert!(
+                    parts.iter().any(|part| holds(*part, sprite)),
+                    "{scale} {step}: {sprite:?} {parts:?}"
+                );
+            }
+            for part in &parts {
+                let side = (48. * scale) as i32;
+                assert!(
+                    part.size.width.0 <= side && part.size.height.0 <= side,
+                    "{scale} {step}: {part:?}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_drawn_or_resized_window_redraws_everything(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{px, size, AppContext, Redraw, Shown, VisualTestContext};
+    let (window, faces) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            cx.new(|_| Faces {
+                turn: 0,
+                menu: false,
+            })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let mut v = VisualTestContext::from_window(window, cx);
+    let mut shown = Shown::default();
+    let mut redraw = |v: &mut VisualTestContext| v.update(|w, _| w.redraw_over(&mut shown).0);
+    assert_eq!(redraw(&mut v), Redraw::All);
+    cx.update(|cx| {
+        faces.update(cx, |faces, cx| {
+            faces.turn += 1;
+            cx.notify();
+        })
+    });
+    cx.simulate_window_frame(window);
+    assert_eq!(redraw(&mut v), Redraw::All);
+    v.simulate_resize(size(px(700.), px(500.)));
+    cx.simulate_window_frame(window);
+    assert_eq!(redraw(&mut v), Redraw::All);
+    assert_eq!(redraw(&mut v), Redraw::Parts(Vec::new()));
+    shown.forget();
+    assert_eq!(v.update(|w, _| w.redraw_over(&mut shown).0), Redraw::All);
+}

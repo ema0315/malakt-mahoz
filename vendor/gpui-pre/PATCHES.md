@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 23 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 24 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -173,3 +173,9 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 23 か所だけ�
 - 入力先から位置を読んだら、入力先をウィンドウに戻してから `update_ime_position` を呼びます。
 - テスト用に、IME の変換中の文字を入力先に送る `TestAppContext::simulate_ime_composition` と、IME に伝えた位置と、そのとき入力先がウィンドウにあったかを返す `TestAppContext::window_ime_positions` を足しました。
 - `crates/app/tests/bot_state.rs` の `every_place_keeps_the_input_open_to_the_ime_while_it_tells_the_caret` が確かめます。
+
+アイコンなどの面だけが動くコマで、変わった範囲を求められるようにしました（`partial-redraw.patch`）。
+
+- `Scene::finish` ごとに番号を付け、`Shown::redraw` が前に出した場面と比べます。同じ場面を出し直すときは、動いた面の前と今の範囲だけ（重なる範囲はまとめ、9 個以上なら 1 つ）、描き直した場面・大きさの変更は全部を返します。
+- `vendor/gpui-pre-windows` の描画がこれを使います。テスト用の `Window::redraw_over` で、描画の呼び出し・GPU へ送るバイト・描く画素の数を読めます。
+- `crates/app/tests/vendor.rs` の `moving_icons_redraw_where_they_were_and_are_at_every_scale` と `a_drawn_or_resized_window_redraws_everything` が確かめます。
