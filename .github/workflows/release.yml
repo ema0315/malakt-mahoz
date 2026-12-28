@@ -59,10 +59,12 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, name: linux-x86_64 }
-          - { os: macos-latest, name: macos-aarch64 }
+          - { os: [self-hosted, macOS], name: macos-aarch64, own: true }
           - { os: windows-latest, name: windows-x86_64 }
     steps:
       - uses: actions/checkout@v7
+        with:
+          clean: ${{ !matrix.own }}
       - uses: ./.github/actions/setup
       - shell: bash
         env:
@@ -88,12 +90,14 @@ jobs:
     name: ビルド（ios-arm64）
     needs: check
     if: needs.check.outputs.release == 'true'
-    runs-on: ${{ needs.check.outputs.phone && 'ubuntu-latest' || 'xcode-27' }}
+    runs-on: ${{ fromJSON(needs.check.outputs.phone && '"ubuntu-latest"' || '["self-hosted","macOS"]') }}
     timeout-minutes: 40
     env:
       MALAKT_VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          clean: ${{ !!needs.check.outputs.phone }}
       - if: needs.check.outputs.phone
         uses: actions/download-artifact@v7
         with:
@@ -105,14 +109,14 @@ jobs:
         run: unzip -q target/phone/Malakt-device.zip -d target/aarch64-apple-ios
       - if: ${{ !needs.check.outputs.phone }}
         uses: ./.github/actions/setup
+        with:
+          phone: device
       - if: ${{ !needs.check.outputs.phone }}
         uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
           cache: false
       - if: ${{ !needs.check.outputs.phone }}
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
         run: |
           rustup target add aarch64-apple-ios
           sh scripts/version.sh write "$MALAKT_VERSION"

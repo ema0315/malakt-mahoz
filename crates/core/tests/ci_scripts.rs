@@ -285,8 +285,11 @@ fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
     let (job, publish) = job.split_once("\n  publish:\n").unwrap();
     assert!(job.contains("      MALAKT_VERSION: ${{ needs.check.outputs.version }}\n"));
     assert!(job.contains(
-        "    runs-on: ${{ needs.check.outputs.phone && 'ubuntu-latest' || 'xcode-27' }}\n"
+        "    runs-on: ${{ fromJSON(needs.check.outputs.phone && '\"ubuntu-latest\"' || '[\"self-hosted\",\"macOS\"]') }}\n"
     ));
+    assert!(job.contains("          clean: ${{ !!needs.check.outputs.phone }}\n"));
+    assert!(job.contains("          phone: device\n"));
+    assert!(!job.contains("DEVELOPER_DIR"));
     assert!(job.contains("          run-id: ${{ needs.check.outputs.phone }}\n"));
     assert!(job.contains("scripts/ipa.sh"));
     assert!(publish.contains(
@@ -294,6 +297,17 @@ fn a_release_waits_for_the_phone_app_and_goes_out_without_it_when_it_fails() {
     ));
     assert!(publish
         .contains("      - if: needs.iphone.result != 'success'\n        run: echo \"::error::"));
+}
+
+#[test]
+fn a_release_builds_the_mac_app_on_the_own_mac_and_keeps_its_build() {
+    let workflow = checked_out(script("../.github/workflows/release.yml"));
+    let (_, job) = workflow.split_once("\n  build:\n").unwrap();
+    let (job, _) = job.split_once("\n  iphone:\n").unwrap();
+    assert!(
+        job.contains("          - { os: [self-hosted, macOS], name: macos-aarch64, own: true }\n")
+    );
+    assert!(job.contains("          clean: ${{ !matrix.own }}\n"));
 }
 
 #[test]
@@ -1391,11 +1405,15 @@ fn only_main_and_manual_runs_reach_the_own_mac() {
             .take_while(|line| line.is_empty() || line.starts_with(' '))
             .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
             .collect();
-        assert_eq!(triggers, ["  push:", "  workflow_dispatch:"]);
-        assert!(rest.starts_with("  push:\n    branches: [main]\n"));
+        if own.last().unwrap() == "release.yml" {
+            assert_eq!(triggers, ["  workflow_dispatch:"]);
+        } else {
+            assert_eq!(triggers, ["  push:", "  workflow_dispatch:"]);
+            assert!(rest.starts_with("  push:\n    branches: [main]\n"));
+        }
     }
     own.sort();
-    assert_eq!(own, ["ci.yml", "ios.yml"]);
+    assert_eq!(own, ["ci.yml", "ios.yml", "release.yml"]);
 }
 
 #[test]
