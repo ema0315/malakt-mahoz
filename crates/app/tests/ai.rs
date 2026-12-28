@@ -13904,7 +13904,7 @@ fn a_bot_chooses_from_the_models_of_an_agent(cx: &mut TestAppContext) {
     open_settings(cx, window, &pane);
     reveal(cx, window, "ai-chat", ("ai-bot-fold", 1usize));
     click(cx, window, ("ai-bot-fold", 1usize));
-    reveal(cx, window, "ai-chat", "ai-bot-service");
+    reveal_whole(cx, window, "ai-chat", "ai-bot-service");
     choose_a_model_of_the_agent(
         cx,
         window,
@@ -16444,7 +16444,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
     );
     click(cx, window, "ai-settings-toggle");
     click(cx, window, "ai-pick-model");
-    click(cx, window, "ai-pick-effort-low");
+    click(cx, window, ("ai-pick-param", 0usize));
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
