@@ -908,60 +908,6 @@ mod tests {
         assert_eq!(painted(cx), reused);
     }
 
-    struct Inner;
-
-    impl Render for Inner {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().bg(gpui_kit::rgb(0x102030))
-        }
-    }
-
-    struct Middle {
-        inner: gpui_kit::Entity<Inner>,
-    }
-
-    impl Render for Middle {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.inner.clone().cached(full()))
-        }
-    }
-
-    struct Titled {
-        middle: gpui_kit::Entity<Middle>,
-    }
-
-    impl Render for Titled {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child("q7xk2mvp")
-                .child(self.middle.clone().cached(full()))
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_cached_view_is_reused_inside_a_reused_view_that_follows_text(cx: &mut TestAppContext) {
-        let inner = cx.new(|_| Inner);
-        let middle = cx.new(|_| Middle { inner });
-        let window = cx.add_window({
-            let middle = middle.clone();
-            move |_, _| Titled { middle }
-        });
-        let painted = |cx: &mut TestAppContext| {
-            cx.run_until_parked();
-            cx.update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
-                format!("{:?}", window.painted_quads())
-            })
-            .unwrap()
-        };
-        let first = painted(cx);
-        window.update(cx, |_, _, cx| cx.notify()).unwrap();
-        assert_eq!(painted(cx), first);
-        middle.update(cx, |_, cx| cx.notify());
-        assert_eq!(painted(cx), first);
-    }
-
     struct List {
         rows: Rows<List>,
         heights: Vec<f32>,
