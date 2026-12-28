@@ -605,6 +605,11 @@ open class NativeTest : Screens() {
         capture("sort-menu")
         tap("menu:降順")
         until { titles() == listOf("c5drx9", "b8nq3v") }
+        tap("filter:priority")
+        tap("menu:高")
+        await("clear:優先度")
+        tap("clear:優先度")
+        until { !shown("clear:優先度") }
         val first = ask(screen("list", "scope" to "all")).strings("visible").first()
         on { window.picked.add(first) }
         tap("pick-all")

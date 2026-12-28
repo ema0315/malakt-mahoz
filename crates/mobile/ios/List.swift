@@ -317,42 +317,47 @@ private struct Filters: View {
         let _ = look
         let query = window.query(scope).text("q")
         let filters = list.rows("filters")
-        Flex([u(180)] + filters.map { $0.selfID == "sort" ? u(180) : u(110) }) {
-            VStack(alignment: .leading, spacing: s(1)) {
-                FieldLabel(tr("検索"))
-                HStack(spacing: s(1)) {
-                    Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", action: .search) { window.ask(scope, ["q": $0]) }
-                    Clear(name: tr("検索"), on: !query.isEmpty) { window.ask(scope, ["q": ""]) }
-                }
-            }
-            ForEach(filters, id: \.selfID) { filter in
-                VStack(alignment: .leading, spacing: s(1)) {
-                    FieldLabel(filter.text("name"))
-                    HStack(spacing: s(1)) {
-                        Select(filter.text("value"), tag: "filter:\(filter.selfID)", tip: filter.text("name"), wide: true, raised: true) { rect in
-                            m.setMenu(rect, filter.rows("menu")) { window.ask(scope, $0) }
-                        }
-                        if filter.flag("clearable") {
-                            Clear(name: filter.text("name"), on: filter.flag("active")) { window.ask(scope, filter.obj("clear")) }
-                        }
+        VStack(alignment: .leading, spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", clear: true, action: .search) { window.ask(scope, ["q": $0]) }
+                if let sort = filters.first(where: { $0.selfID == "sort" }) {
+                    Btn(icon: "arrow-up-down", fill: .ghost, tip: "\(sort.text("name")) \(sort.text("value"))", tag: "filter:sort") { rect in
+                        m.setMenu(rect, sort.rows("menu")) { window.ask(scope, $0) }
                     }
                 }
             }
+            .padding(.horizontal, s(3))
+            Side {
+                HStack(spacing: s(2)) {
+                    ForEach(filters.filter { $0.selfID != "sort" }, id: \.selfID) { filter in
+                        HStack(spacing: 0) {
+                            Select(filter.flag("active") ? "\(filter.text("name")) \(filter.text("value"))" : filter.text("name"), tag: "filter:\(filter.selfID)", raised: true) { rect in
+                                m.setMenu(rect, filter.rows("menu")) { window.ask(scope, $0) }
+                            }
+                            if filter.flag("clearable") && filter.flag("active") {
+                                Clear(name: filter.text("name")) { window.ask(scope, filter.obj("clear")) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, s(3))
+                .frame(minHeight: TOUCH)
+            }
+            .wide()
         }
-        .padding(s(3)).wide().bottomLine()
+        .padding(.top, s(3)).padding(.bottom, s(1)).wide().bottomLine()
     }
 }
 
 private struct Clear: View {
     let name: String
-    let on: Bool
     let run: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        Icon("x", size: grip(s(3.5)), tint: C.mutedText.opacity(on ? 1 : 0.6)).frame(width: TOUCH, height: TOUCH)
-            .press("clear:\(name)", label: tr("{name} を消す", ["name": name]), enabled: on, corner: 99, run: run)
+        Icon("x", size: grip(s(3.5)), tint: C.mutedText).frame(width: TOUCH, height: TOUCH)
+            .press("clear:\(name)", label: tr("{name} を消す", ["name": name]), corner: 99, run: run)
     }
 }
 
