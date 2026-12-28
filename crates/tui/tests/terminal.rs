@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -112,7 +113,12 @@ fn press_and_wait(terminal: &Terminal, keys: &[&str], what: &str, ready: impl Fn
 }
 
 fn place(terminal: &Terminal, text: &str) -> (usize, usize) {
-    find(terminal, text).unwrap_or_else(|| panic!("{text}\n{}", screen(terminal)))
+    let at = Cell::new(None);
+    wait(terminal, text, |_| {
+        at.set(find(terminal, text));
+        at.get().is_some()
+    });
+    at.get().unwrap()
 }
 
 fn find(terminal: &Terminal, text: &str) -> Option<(usize, usize)> {
