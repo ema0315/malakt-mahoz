@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use gpui_kit::BackgroundExecutor;
+use gpui_kit::{App, BackgroundExecutor, Global};
 
 use malakt_ai::acp::Turn;
 use malakt_ai::kept::{Pool, IDLE};
@@ -58,6 +58,12 @@ impl Agent {
     }
 }
 
+impl Agent {
+    pub fn has_room(&self, answered: &str, program: &str) -> bool {
+        !answered.trim().is_empty() && !self.turn.gave_up() && !self.turn.filled(program)
+    }
+}
+
 impl Drop for Agent {
     fn drop(&mut self) {
         if let Err(e) = self.handle.kill() {
@@ -86,6 +92,15 @@ impl Kept {
     pub fn close(&mut self, chat: &str) {
         self.agents.close(chat);
         self.cursors.close(chat);
+    }
+
+    pub fn agent(&mut self, chat: &str, now: Instant, seat: &Seat, prompt: &str) -> Option<Agent> {
+        if !malakt_ai::talk::is_worker_prompt(prompt) {
+            self.close_workers(chat);
+        }
+        self.agents.keep_only(chat, |agent| agent.seat == *seat);
+        self.agents
+            .take(chat, now, |agent| agent.talked.follow(prompt).is_some())
     }
 
     pub fn close_workers(&mut self, chat: &str) {
@@ -117,6 +132,11 @@ impl Keep {
         lock(&self.kept)
     }
 
+    pub fn hold(&self, agent: Agent, executor: &BackgroundExecutor) {
+        self.lock().agents.put(&self.chat, executor.now(), agent);
+        self.sweep_later(executor);
+    }
+
     pub fn sweep_later(&self, executor: &BackgroundExecutor) {
         let (kept, clock) = (self.kept.clone(), executor.clone());
         executor
@@ -130,4 +150,34 @@ impl Keep {
 
 pub(crate) fn lock(kept: &Shared) -> MutexGuard<'_, Kept> {
     kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Everyone(Shared);
+
+impl Global for Everyone {}
+
+pub(crate) fn shared(cx: &mut App) -> Shared {
+    if let Some(everyone) = cx.try_global::<Everyone>() {
+        return everyone.0.clone();
+    }
+    let kept = Shared::default();
+    let left = kept.clone();
+    cx.on_app_quit(move |_| {
+        lock(&left).clear();
+        async {}
+    })
+    .detach();
+    cx.set_global(Everyone(kept.clone()));
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn the_pc_and_the_phone_hold_agents_in_one_place(cx: &mut gpui_kit::TestAppContext) {
+        let (first, second) = cx.update(|cx| (shared(cx), shared(cx)));
+        assert!(Arc::ptr_eq(&first, &second));
+    }
 }
