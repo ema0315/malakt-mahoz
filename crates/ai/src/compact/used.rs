@@ -110,7 +110,10 @@ pub(super) fn without_work_logs(turns: &[Turn]) -> Cow<'_, [Turn]> {
 pub(super) fn without_old_results(turns: &[Turn]) -> Cow<'_, [Turn]> {
     let start = request_start(turns);
     let mut out = Cow::Borrowed(turns);
-    for ix in (0..start).chain(passed(turns, start, WHOLE_TOKENS)) {
+    let passed = passed(turns, start, WHOLE_TOKENS)
+        .into_iter()
+        .filter(|&ix| !matches!(&turns[ix], Turn::Tool { name, .. } if name == POOL_TOOL));
+    for ix in (0..start).chain(passed) {
         if let Some(shorter) = brief(ix, &turns[ix]) {
             out.to_mut()[ix] = shorter;
         }
@@ -550,5 +553,24 @@ mod tests {
             again[2],
             Turn::User(format!("q7xk2mvp{NOTE_HEAD}今は j2f6pn9s です。\ne5z8ga4t"))
         );
+    }
+
+    #[test]
+    fn what_was_read_from_the_pool_for_this_request_is_not_left_out_to_be_read_again() {
+        let mut turns = vec![Turn::User("q7xk2mvp".into())];
+        for at in 0..4 {
+            turns.push(Turn::Assistant {
+                text: String::new(),
+                calls: Vec::new(),
+                raw: None,
+            });
+            turns.push(Turn::Tool {
+                id: format!("c{at}"),
+                name: POOL_TOOL.into(),
+                output: "吾輩は猫である。".repeat(2_000),
+                is_error: false,
+            });
+        }
+        assert_eq!(without_old_results(&turns), turns.as_slice());
     }
 }
