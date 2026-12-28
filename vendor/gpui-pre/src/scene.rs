@@ -587,6 +587,7 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
+        PAINTED_OPS.fetch_add(self.paint_operations.len() as u64, Ordering::Relaxed);
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
         static REVISION: AtomicU64 = AtomicU64::new(1);
         self.revision = REVISION.fetch_add(1, Ordering::Relaxed);
@@ -1865,6 +1866,7 @@ pub enum Redraw {
 static FULL_REDRAWS: AtomicU64 = AtomicU64::new(0);
 static PARTIAL_REDRAWS: AtomicU64 = AtomicU64::new(0);
 static PARTIAL_PIXELS: AtomicU64 = AtomicU64::new(0);
+static PAINTED_OPS: AtomicU64 = AtomicU64::new(0);
 
 /// What [`Shown::redraw`] has asked for in this process since it started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1875,6 +1877,8 @@ pub struct RedrawCounts {
     pub partial: u64,
     /// Pixels in those parts.
     pub partial_pixels: u64,
+    /// Paint operations in the frames that were painted.
+    pub ops: u64,
 }
 
 /// Returns [`RedrawCounts`] as they are now.
@@ -1883,6 +1887,7 @@ pub fn redraw_counts() -> RedrawCounts {
         full: FULL_REDRAWS.load(Ordering::Relaxed),
         partial: PARTIAL_REDRAWS.load(Ordering::Relaxed),
         partial_pixels: PARTIAL_PIXELS.load(Ordering::Relaxed),
+        ops: PAINTED_OPS.load(Ordering::Relaxed),
     }
 }
 

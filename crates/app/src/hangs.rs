@@ -38,6 +38,7 @@ pub fn start(cx: &mut App) {
                 "full": now.full - seen.full,
                 "partial": now.partial - seen.partial,
                 "partial_pixels": now.partial_pixels - seen.partial_pixels,
+                "ops": now.ops - seen.ops,
             });
             seen = now;
             if writeln!(file, "{summary}")
