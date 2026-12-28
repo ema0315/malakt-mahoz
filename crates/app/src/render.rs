@@ -441,7 +441,6 @@ const PREVIEW_WIDTH: Pixels = px(300.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
 pub(crate) const NARROW: Pixels = px(448.);
-const UPDATE_LABEL: Pixels = px(720.);
 const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::Light, "sun"),
     (crate::theme::Choice::Dark, "moon"),
@@ -2961,7 +2960,6 @@ impl MainView {
         };
         let is_main = crate::session::main_window(cx) == Some(window.window_handle());
         let unread = self.unread_notices;
-        let update_ready = crate::update::ready_version(cx);
         let controls = window_controls(HEADER_HEIGHT, floating, window, cx);
         bar.child(
             row()
@@ -3012,18 +3010,6 @@ impl MainView {
                 .gap_1()
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
-                .children(update_ready.map(|version| {
-                    let labelled = window.viewport_size().width >= UPDATE_LABEL;
-                    feel::gloss(
-                        button("update-now")
-                            .icon(app_icon("refresh-cw"))
-                            .when(labelled, |b| b.label(say!("再起動して更新")))
-                            .ghost()
-                            .small()
-                            .tooltip(say!("v{version} に更新して再起動", version))
-                            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
-                    )
-                }))
                 .child(if window.viewport_size().width < NARROW {
                     self.theme_menu(cx)
                 } else {
@@ -8479,14 +8465,19 @@ impl MainView {
                     .gap_2()
                     .items_start()
                     .children(crate::update::ready_version(cx).map(|version| {
+                        let label: SharedString =
+                            say!("更新して再起動（{version}）", version).into();
                         feel::gloss(
                             button("settings-update-now")
                                 .icon(app_icon("refresh-cw"))
-                                .label(say!("再起動して更新"))
+                                .accessibility_label(label.clone())
                                 .outline()
                                 .small()
-                                .tooltip(say!("v{version} に更新して再起動", version))
-                                .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
+                                .w_full()
+                                .h_auto()
+                                .py_1()
+                                .child(div().min_w_0().whitespace_normal().child(label)),
                         )
                     }))
                     .child(
