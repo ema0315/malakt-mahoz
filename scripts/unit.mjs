@@ -85,23 +85,18 @@ async function passes(program, shown) {
   if (!passed) {
     const failed = text.split("\n").filter((line) => /^test .+ \.\.\. FAILED/.test(line));
     const names = failed.map((line) => /^test (.+?) \.\.\. FAILED/.exec(line)[1]);
-    const slow = failed.map((line) => TOO_SLOW.exec(line)?.[1]);
-    if (failed.length === 0 || !slow.every(Boolean)) {
-      if (!shown) console.error(text);
-      annotate(program, names);
-      return false;
-    }
+    const slow = failed.map((line) => TOO_SLOW.exec(line)?.[1]).filter(Boolean);
+    const broken = names.filter((name) => !slow.includes(name));
     const still = [];
     for (const name of slow) {
       const alone = await test(program, false, STUCK, "--exact", name);
       if (!alone.passed) still.push({ name, text: alone.text });
     }
-    if (still.length > 0) {
-      console.error(still.map((one) => one.text).join("\n"));
-      annotate(
-        program,
-        still.map((one) => one.name),
-      );
+    if (failed.length === 0 || broken.length > 0 || still.length > 0) {
+      const whole = !shown && (failed.length === 0 || broken.length > 0) ? [text] : [];
+      const said = [...whole, ...still.map((one) => one.text)].join("\n");
+      if (said) console.error(said);
+      annotate(program, [...broken, ...still.map((one) => one.name)]);
       return false;
     }
   }
