@@ -4,7 +4,7 @@ import WebKit
 
 var CONTROL: CGFloat { u(220) }
 private var PAGES: CGFloat { u(760) }
-private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins"]
+private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins", "language"]
 private let broad: Set<String> = [
     "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern", "autonomy",
@@ -12,7 +12,7 @@ private let broad: Set<String> = [
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
 private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
 private let roomed: Set<String> = [
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 ]
@@ -86,7 +86,7 @@ extension Mobile {
         }
         guard row.text("look") == "language" else { return row }
         let system: Record = ["id": "", "name": tr("システムに合わせる")]
-        return row.with(["look": "chips", "value": Words.chosen, "choices": [system] + Words.languages])
+        return row.with(["value": Words.chosen, "choices": [system] + Words.languages])
     }
 
     fileprivate func backOf(_ row: Record) -> (() -> Void)? {
@@ -459,7 +459,7 @@ private struct SlotView: View {
         let name = slot.row.text("name")
         switch slot.kind {
         case .page:
-            Txt(name, size: Size.XL).accessibilityAddTraits(.isHeader)
+            Txt(name, size: Size.LG).accessibilityAddTraits(.isHeader)
                 .padding(EdgeInsets(top: 0, leading: s(1), bottom: s(4), trailing: s(1)))
         case .section:
             HStack(spacing: s(2)) {
@@ -854,6 +854,7 @@ private struct Control: View {
         case "area": AreaSetting(m: m, row: row)
         case "autonomy": AutonomySetting(m: m, row: row)
         case "shell": ShellSetting(m: m, row: row)
+        case "language": Tongues(m: m, row: row)
         case "themes": Themes(m: m, row: row)
         case "layouts": Layouts(m: m, row: row)
         case "menu":
@@ -1012,6 +1013,38 @@ private struct Picks: View {
 
     private func turned(_ chosen: [String], _ own: String) -> String {
         row.rows("choices").map(\.selfID).filter { $0 == own ? !chosen.contains($0) : chosen.contains($0) }.joined(separator: ",")
+    }
+}
+
+private struct Tongues: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+    @State private var find = ""
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let query = Words.grown ? find.trimmingCharacters(in: .whitespaces) : ""
+        let found = row.rows("choices").filter { query.isEmpty || $0.text("name").localizedCaseInsensitiveContains(query) }
+        VStack(alignment: .leading, spacing: 0) {
+            if Words.grown {
+                Entry(find, hint: tr("検索"), tag: "language-search", icon: "search", clear: true) { find = $0 }
+                    .padding(.bottom, s(2))
+            }
+            ForEach(Array(found.enumerated()), id: \.element.selfID) { at, choice in
+                let own = choice.selfID
+                let on = row.text("value") == own
+                if at > 0 { Rule(color: C.border.opacity(0.6)) }
+                HStack(spacing: s(2)) {
+                    Txt(choice.text("name"), color: on ? C.accentText : C.foreground)
+                    Spacer(minLength: 0)
+                    if on { Icon("check", size: rem(1), tint: C.accentText) }
+                }
+                .padding(.horizontal, s(2.5))
+                .frame(minHeight: TOUCH)
+                .press("choice:Language:\(own)", label: choice.text("name"), base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on) { m.put(row, own) }
+            }
+        }
     }
 }
 

@@ -130,6 +130,10 @@ pub fn languages() -> Vec<Language> {
         .collect()
 }
 
+pub fn grown() -> bool {
+    languages().len() > 2 + shipped::open().count()
+}
+
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 static FOLLOWS_THE_OS: AtomicBool = AtomicBool::new(false);
 

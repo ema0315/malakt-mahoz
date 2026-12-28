@@ -62,9 +62,9 @@ import org.json.JSONObject
 val CONTROL get() = u(220)
 private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
-private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins")
+private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins", "language")
 private val roomed = setOf(
-    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "Language", "AppNameShown", "AppName", "AppIcon",
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "ButtonSize", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 )
@@ -268,7 +268,7 @@ private fun spoken(row: JSONObject): JSONObject {
     )
     if (row.text("look") != "language") return row
     val system = json("id" to "", "name" to tr("システムに合わせる"))
-    return row.with("look" to "chips", "value" to Words.chosen, "choices" to listOf(system) + Words.languages)
+    return row.with("value" to Words.chosen, "choices" to listOf(system) + Words.languages)
 }
 
 private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List<Page> {
@@ -292,7 +292,7 @@ private fun slots(
 ): List<Slot> = buildList {
     pages.forEachIndexed { index, page ->
         if (titled) add(Slot("page:${page.id}", index) {
-            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)).heads(), Size.XL)
+            Txt(page.name, Modifier.padding(start = s(1), end = s(1), bottom = s(4)).heads(), Size.LG)
         })
         for ((id, name, icon, rows) in page.groups) {
             if (page.groups.size > 1 || name != page.name) add(Slot("section:$id", index) {
@@ -529,6 +529,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         }
         "font" -> Kept(reset) { Opener(row.text("text"), "", "font:$id", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickFont(row) } }
         "scene" -> Kept(reset) { Opener(row.text("text"), "", "scene", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickScene(row) } }
+        "language" -> Tongues(m, row)
         "themes" -> Themes(m, row)
         "layouts" -> Layouts(m, row)
         "menu" -> Kept(reset) {
@@ -586,6 +587,31 @@ private fun Picks(m: Mobile, row: JSONObject, end: Boolean, reset: (@Composable 
             }
         }
         reset?.invoke()
+    }
+}
+
+@Composable
+private fun Tongues(m: Mobile, row: JSONObject) {
+    var find by remember { mutableStateOf("") }
+    val query = if (Words.grown) find.trim() else ""
+    val found = row.rows("choices").filter { it.text("name").contains(query, ignoreCase = true) }
+    Column(Modifier.fillMaxWidth()) {
+        if (Words.grown) Entry(find, { find = it }, Modifier.fillMaxWidth().padding(bottom = s(2)), tr("検索"), tag = "language-search", icon = "search", clear = true)
+        found.forEachIndexed { at, choice ->
+            val own = choice.text("id")
+            val on = row.text("value") == own
+            if (at > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(C.border.copy(alpha = C.border.alpha * .6f)))
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = TOUCH)
+                    .press("choice:Language:$own", choice.text("name"), true, if (on) C.accent else Color.Transparent, C.pressed, Round.md) { m.put(row, own) }
+                    .semantics { selected = on }
+                    .padding(horizontal = s(2.5f)),
+                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+            ) {
+                Txt(choice.text("name"), Modifier.weight(1f), color = if (on) C.accentText else C.foreground)
+                if (on) Icon("check", size = rem(1f), tint = C.accentText)
+            }
+        }
     }
 }
 

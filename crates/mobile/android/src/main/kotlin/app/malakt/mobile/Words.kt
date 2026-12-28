@@ -15,6 +15,8 @@ object Words {
     private var english by mutableStateOf(emptyMap<String, String>())
     var languages by mutableStateOf(emptyList<JSONObject>())
         private set
+    var grown by mutableStateOf(false)
+        private set
     var chosen by mutableStateOf("")
         private set
     private var lang by mutableStateOf("ja")
@@ -27,7 +29,7 @@ object Words {
 
     private fun kept(context: Context) = context.getSharedPreferences("profiles", 0)
 
-    class Heard(val lang: String, val chosen: String, val languages: List<JSONObject>, val english: Map<String, String>)
+    class Heard(val lang: String, val chosen: String, val languages: List<JSONObject>, val grown: Boolean, val english: Map<String, String>)
 
     fun load(context: Context? = null) = take(ask(context, context?.let(::kept)?.getString("current", "data").orEmpty()))
 
@@ -40,13 +42,14 @@ object Words {
         if (context != null) asked.put("profile", File(context.filesDir, "$profile.sqlite3").absolutePath)
         val said = JSONObject(Main.call("", asked.toString()))
         val words = said.optJSONObject("words") ?: JSONObject()
-        return Heard(said.optString("lang", "ja"), chosen, said.rows("languages"), words.keys().asSequence().associateWith { words.getString(it) })
+        return Heard(said.optString("lang", "ja"), chosen, said.rows("languages"), said.optBoolean("grown"), words.keys().asSequence().associateWith { words.getString(it) })
     }
 
     fun take(heard: Heard) {
         lang = heard.lang
         chosen = heard.chosen
         languages = heard.languages
+        grown = heard.grown
         english = heard.english
     }
 

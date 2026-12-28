@@ -2823,6 +2823,11 @@ private let turnLimit = 120
             m.layers.clear()
             check(Words.chosen == code, "language \(code) after the settings, not \(Words.chosen)")
         }
+        m.settings("Language")
+        await tap("choice:Language:ja")
+        await wait("language picked from the list") { Words.chosen == "ja" }
+        check(!Words.grown && field("language-search") == nil, "a search box with no added language")
+        m.layers.clear()
         Words.choose(before)
     }
 
