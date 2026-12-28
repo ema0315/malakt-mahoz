@@ -2173,7 +2173,7 @@ fn an_event_of_the_phone_and_a_task_are_synced_with_one_request() {
     let item = json!({"id":"p6u4l1","title":"ov2n7j","description":"","start":start,"due":due});
     let made = send(
         &mut m,
-        json!({"action":"agenda","kind":"event","workspace":ws,"writable":true,"items":[item]}),
+        json!({"action":"agenda","kind":"event","workspaces":[ws],"into":ws,"writable":true,"items":[item]}),
     );
     assert_eq!((&made["added"], &made["writes"]), (&json!(1), &json!([])));
     let rows = listed(&mut m, &ws);
@@ -2185,7 +2185,7 @@ fn an_event_of_the_phone_and_a_task_are_synced_with_one_request() {
     assert_eq!(form["values"]["start"], start);
     let again = send(
         &mut m,
-        json!({"action":"agenda","kind":"event","workspace":ws,"writable":true,"items":[item],"links":made["links"]}),
+        json!({"action":"agenda","kind":"event","workspaces":[ws],"into":ws,"writable":true,"items":[item],"links":made["links"]}),
     );
     assert_eq!((&again["added"], &again["updated"]), (&json!(0), &json!(0)));
 }

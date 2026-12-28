@@ -4238,7 +4238,7 @@ fn holds_opencode_to_the_app_outside_auto_run_here(cx: &mut TestAppContext, spot
     let command = common::fake_opencode_acp_agent(dir.path());
     let agent = common::add_agent_command(cx, &command);
     let here = place(cx, &world, spot, &world.a.id.clone());
-    let mut on = here.cx(cx);
+    let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
     on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
     let owner = session(cx);
