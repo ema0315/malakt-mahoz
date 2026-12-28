@@ -133,7 +133,7 @@ pub fn profile_of(host: &Key) -> String {
 }
 
 pub(crate) fn settings_of(path: &Path) -> PathBuf {
-    match beside(path, ".pc").exists() {
+    match malakt_screens::reach::is_far(path) {
         true => path.with_file_name(HOME),
         false => path.to_owned(),
     }
