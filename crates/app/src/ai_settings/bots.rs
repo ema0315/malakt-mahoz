@@ -354,6 +354,43 @@ impl AiSettings {
             .into_any_element()
     }
 
+    pub fn bot_editor(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let store = &crate::db::shared(cx).read(cx).store;
+        let loaded = store.ai_bots().and_then(|bots| {
+            let main = store.main_ai_bot()?.id;
+            Ok((bots, main))
+        });
+        let (bots, main) = match loaded {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                return div()
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(say!("AI bot を読めませんでした: {error}", error))
+                    .into_any_element();
+            }
+        };
+        let single = bots.len() <= 1;
+        let mut list = col()
+            .id("ai-bots")
+            .rounded(feel::md())
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden();
+        for (ix, bot) in bots.iter().enumerate() {
+            if self.bot_open.as_deref() == Some(bot.id.as_str()) {
+                list = list.child(self.bot_row(ix, bot, single, bot.id == main, cx));
+            }
+        }
+        col()
+            .w_full()
+            .gap_2()
+            .child(list.test_support())
+            .when(!self.bot_icons_open, |d| d.children(self.bots_error(cx)))
+            .into_any_element()
+    }
+
     pub fn bots_error(&self, cx: &App) -> Option<AnyElement> {
         let error = self.bots_error.clone()?;
         Some(
