@@ -1059,7 +1059,7 @@ fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
     assert!(
         workflow.contains("\non:\n  push:\n    branches: ['stack-*']\n  workflow_dispatch:\n\n")
     );
-    assert!(workflow.contains("  group: stack-ci\n  cancel-in-progress: false\n"));
+    assert!(!workflow.contains("\nconcurrency:\n"));
     assert_eq!(workflow.matches("runs-on: ").count(), 2);
     assert_eq!(workflow.matches("    runs-on: ubuntu-latest\n").count(), 2);
     let runs: Vec<_> = workflow
@@ -1109,6 +1109,7 @@ fn the_stack_lands_when_its_ci_passed() {
     let workflow = checked_out(script("../.github/workflows/stack-ci.yml"));
     let (test, land) = workflow.split_once("\n  land:\n").unwrap();
     assert!(test.contains("    name: ビルドと単体テスト\n"));
+    assert!(test.contains("      group: stack-ci\n      cancel-in-progress: true\n"));
     assert!(land.contains("    needs: test\n"));
     assert!(!land.contains("    if:"));
     assert!(land.contains("      group: stack\n      cancel-in-progress: false\n"));
