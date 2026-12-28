@@ -319,6 +319,7 @@ pub struct Rows<V: 'static> {
     waking: Option<EntityId>,
     margin: f32,
     reads: bool,
+    own: bool,
     end: Rc<Cell<Option<Option<Pixels>>>>,
 }
 
@@ -342,6 +343,7 @@ impl<V: 'static> Default for Rows<V> {
             waking: None,
             margin: 1.,
             reads: false,
+            own: false,
             end: Default::default(),
         }
     }
@@ -368,7 +370,7 @@ impl<V: 'static> Rows<V> {
         self.offset = offset;
         let full = FULL.with(Cell::get);
         let full = std::mem::replace(&mut self.seen_full, full) != full;
-        if std::mem::take(&mut self.all) || full {
+        if std::mem::take(&mut self.all) || (full && !self.own) {
             self.epoch += 1;
         }
         self.shown = 0;
@@ -389,6 +391,10 @@ impl<V: 'static> Rows<V> {
     pub fn redraw_every_row(&mut self) {
         self.all = true;
         self.fresh = true;
+    }
+
+    pub fn keep_through_full_redraws(&mut self) {
+        self.own = true;
     }
 
     pub fn redraw_on_reads(&mut self) {
