@@ -274,7 +274,7 @@ private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) 
         ) {
             for (filter in filters.filter { it.text("id") != "sort" }) Row(verticalAlignment = Alignment.CenterVertically) {
                 val active = filter.optBoolean("active")
-                Select(if (active) "${filter.text("name")} ${filter.text("value")}" else filter.text("name"), tag = "filter:${filter.text("id")}", raised = true) { at ->
+                Select(if (active) "${filter.text("name")} ${filter.text("value")}" else filter.text("name"), Modifier.width(IntrinsicSize.Max), tag = "filter:${filter.text("id")}", raised = true) { at ->
                     m.setMenu(at, filter.rows("menu")) { window.ask(scope, it) }
                 }
                 if (filter.optBoolean("clearable") && active) Clear(filter.text("name")) { window.ask(scope, filter.obj("clear")) }
