@@ -353,6 +353,7 @@ final class DockHoldView: UIView, UIGestureRecognizerDelegate {
     var lift: Lift?
     var shown = true
     private(set) var press: UILongPressGestureRecognizer?
+    private var waiting: DispatchWorkItem?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -365,6 +366,8 @@ final class DockHoldView: UIView, UIGestureRecognizerDelegate {
 
     override func willMove(toWindow next: UIWindow?) {
         super.willMove(toWindow: next)
+        waiting?.cancel()
+        waiting = nil
         if let press { press.view?.removeGestureRecognizer(press) }
         press = nil
         guard let next else { return }
@@ -379,13 +382,29 @@ final class DockHoldView: UIView, UIGestureRecognizerDelegate {
         let point = press.location(in: nil)
         switch press.state {
         case .began:
-            if !m.sorting { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-            lift.lift(m, point, bar)
-            withAnimation(quint(0.2)) { m.sorting = true }
-        case .changed: lift.drag(m, point, bar)
-        case .ended, .cancelled, .failed: lift.drop(m)
+            guard !m.sorting else { return lift.lift(m, point, bar) }
+            let held = DispatchWorkItem { [weak self, weak press] in
+                guard let self, let press else { return }
+                self.hold(press.location(in: nil))
+            }
+            waiting = held
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: held)
+        case .changed where waiting == nil: lift.drag(m, point, bar)
+        case .ended, .cancelled, .failed:
+            guard let held = waiting else { return lift.drop(m) }
+            held.cancel()
+            waiting = nil
+            if press.state == .ended, let index = lift.slot(m, point.x, bar) { m.stop(m.stops[index].stop, m.window) }
         default: break
         }
+    }
+
+    private func hold(_ point: CGPoint) {
+        waiting = nil
+        guard let m, let lift else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        lift.lift(m, point, bar)
+        withAnimation(quint(0.2)) { m.sorting = true }
     }
 
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
