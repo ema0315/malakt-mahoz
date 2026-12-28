@@ -3313,6 +3313,55 @@ every_place!(
     updates_api_cost_after_a_reply_here
 );
 
+fn silent_reply() -> Value {
+    json!({"stop_reason": "end_turn", "content": []})
+}
+
+fn last_item_here(cx: &mut TestAppContext, here: &Here) -> Option<Item> {
+    let cx = &mut here.cx(cx);
+    cx.update(|cx| here.chat.read(cx).session().read(cx).items.last().cloned())
+}
+
+fn asks_again_for_a_silent_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(silent_reply());
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    assert_eq!(world.sent_count(), 2, "{spot:?}");
+    assert_eq!(
+        last_item_here(cx, &here),
+        Some(Item::Assistant("名前はまだ無い。".into())),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_asks_again_for_a_silent_reply_here,
+    asks_again_for_a_silent_reply_here
+);
+
+fn tells_why_when_a_bot_stays_silent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(silent_reply());
+    world.reply(silent_reply());
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    assert_eq!(world.sent_count(), 2, "{spot:?}");
+    assert_eq!(
+        last_item_here(cx, &here),
+        Some(Item::Error(
+            "bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした".into()
+        )),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_tells_why_when_a_bot_stays_silent_here,
+    tells_why_when_a_bot_stays_silent_here
+);
+
 fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
