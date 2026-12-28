@@ -12066,7 +12066,7 @@ impl Session {
         let (handle, events, _) = Self::start_following(this, &spec, None, true, hearing, cx)
             .await
             .map_err(failed)?;
-        let following: Following = Some((&mut turn, writing.as_deref_mut()));
+        let following: Following = Some((&mut turn, writing));
         let output = Self::read_following(this, &handle, &events, following, true, cx)
             .await
             .map_err(failed);
@@ -12210,7 +12210,7 @@ impl Session {
             None => {
                 let seat = (program.as_str(), model.as_str(), key);
                 let ask = (prompt.clone(), None);
-                Self::run_cursor(this, place, seat, ask, writing.as_deref_mut(), cx)
+                Self::run_cursor(this, place, seat, ask, writing, cx)
                     .await
                     .map_err(|(why, _)| why)?
             }

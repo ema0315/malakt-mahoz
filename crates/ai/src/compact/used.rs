@@ -295,14 +295,53 @@ fn done_lines(request: &[Turn]) -> Vec<String> {
                 continue;
             }
             let (report, log) = output.split_once(WORK_MARK).unwrap_or((output, ""));
-            let worked = log.rsplit_once(DID_MARK).map_or("", |(_, did)| did);
-            let worked = worked.lines().take_while(|line| line.starts_with("- "));
-            lines.extend(worked.map(str::to_owned));
+            lines.extend(worked_lines(log));
             lines.push(format!("- report: {}", short(report, REPORT_CHARS)));
         }
     }
     lines.dedup();
     lines
+}
+
+pub(super) fn noted(turns: &[Turn]) -> Vec<Turn> {
+    let mut out = turns.to_vec();
+    for range in done_requests(turns) {
+        let request = &turns[range.clone()];
+        if !replied(request) {
+            continue;
+        }
+        let mut lines: Vec<String> = request
+            .iter()
+            .filter_map(|turn| match turn {
+                Turn::Tool { output, .. } => output.split_once(WORK_MARK),
+                _ => None,
+            })
+            .flat_map(|(_, log)| worked_lines(log))
+            .collect();
+        lines.dedup();
+        tell_done(&mut out[range.end..], &lines);
+    }
+    out
+}
+
+fn worked_lines(log: &str) -> impl Iterator<Item = String> + '_ {
+    let worked = log.rsplit_once(DID_MARK).map_or("", |(_, did)| did);
+    let worked = worked.lines().take_while(|line| line.starts_with("- "));
+    worked.map(str::to_owned)
+}
+
+fn tell_done(later: &mut [Turn], lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    let asked = later.iter_mut().find_map(|turn| match turn {
+        Turn::User(text) if !from_app(text) => Some(text),
+        _ => None,
+    });
+    if let Some(text) = asked {
+        text.push_str(DID_HEAD);
+        text.push_str(&lines.join("\n"));
+    }
 }
 
 pub(super) fn done_log(worked: &[Turn]) -> String {
@@ -339,18 +378,7 @@ pub(super) fn quiet(turns: &[Turn]) -> Vec<Turn> {
                 Turn::User(_) | Turn::Files(_) | Turn::Tool { .. } => {}
             }
         }
-        let lines = done_lines(request);
-        if lines.is_empty() {
-            continue;
-        }
-        let asked = out[range.end..].iter_mut().find_map(|turn| match turn {
-            Turn::User(text) if !from_app(text) => Some(text),
-            _ => None,
-        });
-        if let Some(text) = asked {
-            text.push_str(DID_HEAD);
-            text.push_str(&lines.join("\n"));
-        }
+        tell_done(&mut out[range.end..], &done_lines(request));
     }
     out
 }
@@ -754,6 +782,34 @@ mod tests {
             },
             replied_with("zr4n8wdc"),
         ]
+    }
+
+    #[test]
+    fn an_agent_keeps_the_calls_of_done_requests_and_is_told_the_delegated_work() {
+        let did = "- ok terminal command=mv8d3h --zk";
+        let mut turns = vec![asked("吾輩は猫である。")];
+        turns.extend([
+            Turn::Assistant {
+                text: String::new(),
+                calls: vec![ToolCall {
+                    id: "q7xk".into(),
+                    name: DELEGATE.into(),
+                    args: json!({}),
+                }],
+                raw: None,
+            },
+            Turn::Tool {
+                id: "q7xk".into(),
+                name: DELEGATE.into(),
+                output: format!("k3vn8rtc{WORK_MARK}{DID_MARK}{did}"),
+                is_error: false,
+            },
+            replied_with("zr4n8wdc"),
+        ]);
+        turns.push(asked("だめでしょ"));
+        let mut told = turns.clone();
+        told[4] = asked(&format!("だめでしょ{DID_HEAD}{did}"));
+        assert_eq!(noted(&turns), told);
     }
 
     #[test]

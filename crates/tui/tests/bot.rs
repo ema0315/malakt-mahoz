@@ -421,7 +421,9 @@ fn a_task_the_bot_adds_waits_for_the_user_and_the_kept_chat_goes_on_when_loaded_
     until_answered(&mut desk, &minds, &inbox, &mut chat, true);
 
     let asked = served.join().unwrap();
-    assert!(!asked[2].to_string().contains("m3vd8wpa"));
+    let resent = asked[2].to_string();
+    assert!(resent.contains("- ok create_task title=m3vd8wpa"));
+    assert_eq!(resent.matches("m3vd8wpa").count(), 1);
     assert!(asked[2].to_string().contains("k3"));
     assert!(asked[2].to_string().contains("k5"));
     let said: Vec<_> = chat

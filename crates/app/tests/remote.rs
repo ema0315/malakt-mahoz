@@ -1346,7 +1346,8 @@ fn the_agents_waiting_for_the_phone_are_as_many_as_on_the_pc(cx: &mut TestAppCon
                 .status();
             asked.unwrap().success()
         };
-        pids.lines().map(alive).collect()
+        let asked = pids.lines().count() - (malakt_ai::kept::MOST + 1);
+        pids.lines().skip(asked).map(alive).collect()
     };
     let mut kept = vec![true; malakt_ai::kept::MOST + 1];
     kept[0] = false;
@@ -3603,7 +3604,11 @@ fn a_message_sent_from_the_phone_while_the_bot_thinks_joins_the_running_answer(
             said["event"] == "chat" && said["running"] == false
         });
         let prompts = std::fs::read_to_string(&asked).unwrap();
-        assert!(prompts.lines().last().unwrap().contains("どこで生れたか"));
+        let mut later = prompts.lines().skip(1);
+        assert!(
+            later.any(|line| line.contains("どこで生れたか")),
+            "{prompts}"
+        );
         std::fs::remove_file(&asked).unwrap();
         std::fs::remove_file(&gate).unwrap();
         let said = said_in(cx, &chat);
