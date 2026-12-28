@@ -104,6 +104,11 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけ�
 - 前のコマで外側の view が前の絵を使ったときは、中の view の覚えた範囲が古いので、作り直します（`Window::kept_inside`）。
 - アプリの `crates/app/src/part.rs` の `Parts::pane` と `Parts::place_keyed` が使い、`crates/app/tests/vendor.rs` の `a_kept_view_keeps_its_frame_when_the_view_around_it_draws_again` が確かめます。
 
+`ViewElement::keep_through_faint_fades` を付けた view は、置く不透明度の差が 1/1024 未満なら前の絵を使います。
+
+- アプリはウィンドウ全体を作り直す回ごとに不透明度を 1/4096 切り替えて、中の `cached` の view を作り直します。bot の会話の行はこの切り替えでは作り直しません。
+- アプリの `crates/app/src/part.rs` の `Rows::place` が、`keep_through_full_redraws` の行に使い、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_rows_while_typing_and_on_unrelated_writes` が確かめます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。

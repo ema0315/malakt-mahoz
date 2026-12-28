@@ -273,6 +273,8 @@ pub struct ViewElement<V: View> {
     reads: bool,
     /// Set by [`ViewElement::keep_when_outer_redraws`].
     keep_inside: bool,
+    /// Set by [`ViewElement::keep_through_faint_fades`].
+    faint: bool,
     #[cfg(any(test, feature = "test-support"))]
     drawn_name: &'static str,
     #[cfg(feature = "profiler")]
@@ -303,6 +305,7 @@ impl<V: View> ViewElement<V> {
             fit: None,
             reads: false,
             keep_inside: false,
+            faint: false,
             #[cfg(any(test, feature = "test-support"))]
             drawn_name: view_type_name,
             #[cfg(feature = "profiler")]
@@ -355,6 +358,14 @@ impl<V: View> ViewElement<V> {
     /// shows changes without a notification.
     pub fn keep_when_outer_redraws(mut self) -> Self {
         self.keep_inside = true;
+        self
+    }
+
+    /// Keep the last frame of a cached view while the opacity around it moves by less than a
+    /// visible step. Whoever places the view must notify it or change its epoch when what it
+    /// shows changes without a notification.
+    pub fn keep_through_faint_fades(mut self) -> Self {
+        self.faint = true;
         self
     }
 }
@@ -497,6 +508,7 @@ impl<V: View> Element for ViewElement<V> {
                 entity_id,
                 self.cached_style.is_some().then_some(self.fit).flatten(),
                 self.keep_inside,
+                self.faint,
                 global_id,
                 bounds,
                 element,
@@ -539,6 +551,7 @@ impl<V: View> Element for ViewElement<V> {
                 entity_id,
                 self.cached_style.is_some(),
                 self.fit.is_none() || self.reads,
+                self.faint,
                 global_id,
                 element,
                 window,
@@ -648,11 +661,20 @@ fn fit_keeps(entity_id: EntityId, window: &Window) -> bool {
     !window.dirty_views.contains(&entity_id) && !window.refreshed
 }
 
+const FAINT_FADE: f32 = 1. / 1024.;
+
+/// Opacity is compared by bits so that a NaN opacity still matches itself and the view keeps
+/// using its cache.
+fn same_opacity(kept: f32, now: f32, faint: bool) -> bool {
+    kept.to_bits() == now.to_bits() || (faint && (kept - now).abs() < FAINT_FADE)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prepaint_view(
     entity_id: EntityId,
     fit: Option<u64>,
     keep_inside: bool,
+    faint: bool,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     element: &mut Option<AnyElement>,
@@ -726,13 +748,11 @@ fn prepaint_view(
                     .as_ref()
                     .map(|state: &ViewElementState| state.cache_key.bounds.size);
 
-                // Opacity is compared by bits so that a NaN opacity still matches itself
-                // and the view keeps using its cache.
                 if let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
-                    && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                    && same_opacity(element_state.cache_key.opacity, opacity, faint)
                     && element_state.cache_key.halo == halo
                     && element_state.cache_key.ink == ink
                     && !window.dirty_views.contains(&entity_id)
@@ -816,6 +836,7 @@ fn paint_view(
     // Redraw the cached view when an entity it read changes. A fitted view is redrawn when
     // its owner changes the epoch, or when it is notified.
     redraw_on_reads: bool,
+    faint: bool,
     global_id: Option<&GlobalElementId>,
     element: &mut Option<AnyElement>,
     window: &mut Window,
@@ -850,7 +871,7 @@ fn paint_view(
                         element_state.cache_key.ink = ink;
                     } else {
                         window.reuse_paint(element_state.paint_range.clone());
-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
+                        if !same_opacity(element_state.cache_key.opacity, opacity, faint)
                             || element_state.cache_key.halo != halo
                             || element_state.cache_key.ink != ink
                         {
