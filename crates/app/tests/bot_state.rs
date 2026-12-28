@@ -5715,16 +5715,17 @@ fn keeps_the_rows_while_typing_and_on_unrelated_writes_here(cx: &mut TestAppCont
         pane.update(cx, |pane, cx| pane.focus_input(window, cx))
     })
     .unwrap();
+    cx.simulate_keystrokes(window, "f19");
     for _ in 0..30 {
         frame_at(cx, window);
     }
     let drawn = || malakt_mahoz::part::redraw_counts().0;
     let rows = drawn();
     for _ in 0..5 {
-        cx.update_window(window, |_, window, cx| window.input("q", cx))
-            .unwrap();
+        cx.simulate_input(window, "q");
         frame_at(cx, window);
     }
+    assert_eq!(typed_here(cx, &here), "qqqqq", "{spot:?}");
     assert_eq!(drawn(), rows, "{spot:?}");
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
