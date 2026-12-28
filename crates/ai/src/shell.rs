@@ -157,7 +157,7 @@ impl Shell {
             args: [
                 "-d",
                 distro,
-                "--",
+                "--exec",
                 "sh",
                 "-c",
                 &format!("echo {WSL_STARTED}; exec \"${{SHELL:-bash}}\" -lic \"${ENV_COMMAND}\""),
@@ -1951,7 +1951,7 @@ mod tests {
             [
                 "-d",
                 "Ubuntu",
-                "--",
+                "--exec",
                 "sh",
                 "-c",
                 "echo malakt-mahoz:wsl-started; exec \"${SHELL:-bash}\" -lic \"$MALAKT_MAHOZ_COMMAND\""
