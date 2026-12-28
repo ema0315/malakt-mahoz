@@ -16090,20 +16090,12 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
     pick_menu_item(cx, window, &Provider::OpenAi.full_label());
     cx.run_until_parked();
     assert_eq!(choice(cx), None);
-    assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::Appearance));
+    let editor = malakt_mahoz::Modal::AiEditor(malakt_mahoz::state::AiEditor::Routines);
+    assert!(cx.update(|cx| view.read(cx).modal == editor));
     assert!(found(cx, window, "ai-key-input"));
     press(cx, window, "escape");
-    assert!(cx.update(|cx| view.read(cx).modal == malakt_mahoz::Modal::Appearance));
+    assert!(cx.update(|cx| view.read(cx).modal == editor));
     assert!(!found(cx, window, "ai-key-input"));
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.show_appearance_section(
-                malakt_mahoz::state::CustomizeSection::AiRoutines,
-                window,
-                cx,
-            )
-        })
-    });
     assert!(routine_shown_open(cx, window));
     click(cx, window, "routine-service");
     pick_menu_item(cx, window, &Provider::Claude.full_label());
@@ -16141,8 +16133,9 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, id);
 
-    click(cx, window, "routines-scope");
-    pick(cx, window, "n8ds4qtm");
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_workspace_routines(&other, window, cx))
+    });
     assert!(!found(cx, window, ("routine", 0usize)));
     click(cx, window, "routine-add");
     cx.run_until_parked();
@@ -16832,7 +16825,7 @@ fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppConte
     pick(cx, window, "ワークスペースの設定（なし）");
     assert_eq!(made(cx).task.linked_workspace_ids, None);
 
-    reveal(cx, window, "appearance-scroll", "schedule-subtask-input");
+    reveal(cx, window, "dialog", "schedule-subtask-input");
     click(cx, window, "schedule-subtask-input");
     for title in ["吾輩は猫である", "名前はまだ無い"] {
         input(cx, window, title);
@@ -16853,13 +16846,21 @@ fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppConte
     click(cx, window, ("schedule-sub-remove", 0usize));
     assert_eq!(made(cx).task.subtasks, vec!["名前はまだ無い".to_owned()]);
 
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "dialog",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(4000.))),
+            cx,
+        )
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
     click(cx, window, "schedule-add");
     cx.run_until_parked();
     assert_eq!(schedules_in(cx, Some(&workspace)).len(), 2);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("schedule", 0usize)).visible());
-        assert!(window.find(("schedule", 1usize)).visible());
-    });
+    reveal(cx, window, "dialog", ("schedule", 0usize));
+    reveal(cx, window, "dialog", ("schedule", 1usize));
 }
 
 #[gpui_kit::test]

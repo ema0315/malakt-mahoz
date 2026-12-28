@@ -9901,7 +9901,7 @@ impl MainView {
             .id("ai-editor-body")
             .max_h(px(520.))
             .overflow_y_scrollbar()
-            .child(inner.flex_none());
+            .child(inner.flex_none().pr_3());
         self.dialog_as("dialog", px(560.), title, col().child(body), cx)
     }
 
