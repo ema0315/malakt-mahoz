@@ -2954,11 +2954,7 @@ private let turnLimit = 120
         await capture("thread-new")
         thread.send(second)
         await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
-        let under = button("thread-close").map { $0.convert($0.bounds, to: window).maxY } ?? .infinity
-        let tops = views(window).compactMap { $0 as? UIScrollView }
-            .filter { list in list.bounds.width < window.bounds.width * 0.9 && views(list).contains { $0.accessibilityIdentifier == "said-bot" } }
-            .map { $0.convert($0.bounds, to: window).minY }
-        check(!tops.isEmpty && tops.allSatisfy { $0 >= under }, "messages of the thread under its title, \(tops) above \(under)")
+        check(!shows("chat-menu"), "thread over the whole chat")
         await capture("thread")
         await tap("thread-close")
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }

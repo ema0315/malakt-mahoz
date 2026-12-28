@@ -140,7 +140,6 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
                 ChatBar(m, window, talk, bot) { listing = !listing }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     Conversation(m, window, talk, bot, Modifier.fillMaxSize())
-                    Threaded(m, window, talk, bot)
                     Listing(listing, { listing = false }) { Chats(m, window) { listing = false } }
                 }
             }
@@ -188,36 +187,37 @@ private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composa
 }
 
 @Composable
+fun BoxScope.ThreadCover(m: Mobile) {
+    val window = m.window
+    val place = window.place
+    if (place.kind != "bot" || window.task.isNotEmpty()) return
+    val bot = m.bot(place.id) ?: return
+    key(window.key) { Threaded(m, window, m.talk(bot.text("id"), window, place.chat), bot) }
+}
+
+@Composable
 private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONObject) {
     val time = Look.span(200)
-    val open = talk.branch != null
+    val open = talk.branch != null && talk.page.isEmpty()
     var of by remember(talk) { mutableStateOf(talk.branch) }
     talk.branch?.let { of = it }
     val close = { talk.branch = null }
     BackHandler(open, close)
     Swept(open, 1f, close) { moved ->
-        AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = tr("閉じる"), run = close))
-        }
         AnimatedVisibility(
             open, Modifier.matchParentSize(),
             slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
         ) {
             val thread = m.thread(talk, of ?: return@AnimatedVisibility, window)
             LaunchedEffect(thread, m.stamp) { thread.load() }
-            Box(moved.fillMaxSize(), Alignment.CenterEnd) {
-                Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
+            Box(moved.fillMaxSize().background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
+                Backdrop()
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
                     Snug {
-                        Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
+                        Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(2)), s(2)) {
+                            Orb("arrow-left", tr("チャットに戻る"), tag = "thread-close", run = close)
                             Icon("messages-square", size = rem(1))
                             Txt(tr("スレッド"), Modifier.weight(1f), lines = 1)
-                            Orb("x", tr("閉じる"), tag = "thread-close", run = close)
-                        }
-                    }
-                    val root = thread.form?.text("root").orEmpty()
-                    if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
-                        Box(Modifier.fillMaxWidth().bottomLine().padding(horizontal = s(3), vertical = s(2))) {
-                            Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root, lines = 4) }
                         }
                     }
                     Conversation(m, window, thread, bot, Modifier.weight(1f))
@@ -546,10 +546,15 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
     val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sentFiles.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.working) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asker != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
+    val root = if (talk.thread == null) "" else talk.form?.text("root").orEmpty().takeIf { root -> rows.firstOrNull { it.text("kind") == "me" }?.text("text") != root }.orEmpty()
+    val head = if (root.isEmpty()) 0 else 1
+    val opening = @Composable {
+        Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root) }
+    }
     val scroll = rememberLazyListState()
     val spot = remember { Perch(m, scroll) }
     val key = listOf(talk.id, talk.working, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
-    if (rows.size + extra > 0) SideEffect { spot.stand(talk.id, talk.running, rows.size + extra) }
+    if (rows.size + extra > 0) SideEffect { spot.stand(talk.id, talk.running, head + rows.size + extra) }
     LaunchedEffect(key) { if (rows.size + extra > 0) spot.follow(talk.id, talk.running, talk.working, talk.later.size) else spot.leave() }
     LaunchedEffect(spot) { spot.watch() }
     LaunchedEffect(spot) { spot.pin() }
@@ -557,14 +562,18 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         delay(400)
         val of = talk.editing ?: return@LaunchedEffect
         val at = rows.indexOfFirst { it.text("kind") == "me" && of.same(talk.of(it)) }
-        if (at >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == at && it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }) scroll.scrollToItem(at)
+        if (at >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == head + at && it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }) scroll.scrollToItem(head + at)
     }
-    if (talk.form != null && rows.isEmpty() && extra == 0) return Blank(m, talk, bot, modifier)
+    if (talk.form != null && rows.isEmpty() && extra == 0) return Column(modifier.fillMaxWidth()) {
+        if (head > 0) Box(Modifier.padding(start = s(3), top = s(3), end = s(3))) { opening() }
+        Blank(m, talk, bot, Modifier.weight(1f))
+    }
     val sides = talk.form?.optJSONObject("bubbles")?.obj(if (Look.dark) "dark" else "light")
     val mine = bubble(sides?.optJSONObject("me"), C.primary, C.primaryText)
     val theirs = bubble(sides?.optJSONObject("bot"), glass(C.secondary), C.foreground)
     Box(modifier.fillMaxWidth()) {
     LazyColumn(Modifier.fillMaxSize().fadingBar(scroll).testTag("history"), scroll, PaddingValues(start = s(3), top = s(3), end = s(3), bottom = s(1)), verticalArrangement = Arrangement.spacedBy(s(2))) {
+        if (head > 0) item(key = "root") { opening() }
         itemsIndexed(rows, key = { index, _ -> index }) { _, row ->
             when (row.text("kind")) {
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)

@@ -93,6 +93,7 @@ private struct Shown: View {
                 }
                 .environment(\.floor, ground)
             }
+            .overlay { ThreadCover(m: m, window: m.window).id(m.window.key) }
             .overlay { LiftedStop(m.lift) }
     }
 }
