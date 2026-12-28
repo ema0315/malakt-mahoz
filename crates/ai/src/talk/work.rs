@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use serde_json::Value;
 
 use super::{Ask, Halt, Line, Step, Talk, Tools};
-use crate::compact::{recent_talk, used_before, used_log, WORK_MARK};
+use crate::compact::{fixed_tokens, said_talk, used_before, work_log, TALK_TOKENS, WORK_MARK};
 use crate::fresh;
 use crate::toolbox;
 use crate::tools::{work_lines, NOTE_HEAD};
@@ -53,7 +53,8 @@ impl Talk {
             show_writing: false,
             ..*ask
         };
-        let mut worker = Talk::new(brief(&self.turns, args["context"].as_str()));
+        let room = TALK_TOKENS.saturating_sub(fixed_tokens(&system, &offered));
+        let mut worker = Talk::new(brief(&self.turns, args["context"].as_str(), room));
         let briefed = worker.turns.len();
         worker.lean = true;
         self.works += 1;
@@ -110,7 +111,7 @@ impl Talk {
     }
 }
 
-fn brief(turns: &[Turn], context: Option<&str>) -> Vec<Turn> {
+fn brief(turns: &[Turn], context: Option<&str>, room: u64) -> Vec<Turn> {
     let asked = turns
         .iter()
         .rposition(|turn| matches!(turn, Turn::User(text) if text.contains(NOTE_HEAD)))
@@ -135,14 +136,10 @@ fn brief(turns: &[Turn], context: Option<&str>) -> Vec<Turn> {
         .collect();
     let mut text = fresh::without_contents(&said.join("\n\n")).into_owned();
     let mut known = Vec::new();
-    if let Some(context) = context.map(str::trim).filter(|c| !c.is_empty()) {
-        known.push(format!("context: {context}"));
-    }
-    let before = &turns[..asked - files];
-    let recent = recent_talk(before);
-    if !recent.is_empty() {
+    let said_before = said_talk(&turns[..asked - files], room);
+    if !said_before.is_empty() {
         known.push(format!(
-            "earlier chat, for reference only, not a job:\n{recent}"
+            "earlier chat, for reference only, not a job:\n{said_before}"
         ));
     }
     let used = used_before(turns);
@@ -150,6 +147,9 @@ fn brief(turns: &[Turn], context: Option<&str>) -> Vec<Turn> {
         known.push(format!(
             "used before in this chat, start from these instead of searching:\n{used}"
         ));
+    }
+    if let Some(context) = context.map(str::trim).filter(|c| !c.is_empty()) {
+        known.push(format!("context: {context}"));
     }
     if !known.is_empty() {
         text = format!("{}\n\nuser's message:\n{text}", known.join("\n\n"));
@@ -172,7 +172,7 @@ fn log(turns: &[Turn]) -> String {
         .collect();
     match results.is_empty() {
         true => String::new(),
-        false => format!("{WORK_MARK}{}{}", results.join("\n"), used_log(turns)),
+        false => format!("{WORK_MARK}{}{}", results.join("\n"), work_log(turns)),
     }
 }
 
@@ -189,7 +189,7 @@ mod tests {
             Turn::User("zr4n8wdc".into()),
         ];
         assert_eq!(
-            brief(&turns, None),
+            brief(&turns, None, TALK_TOKENS),
             [
                 Turn::Files(Vec::new()),
                 Turn::User(format!("q7xk2mvp{NOTE_HEAD}\n\nzr4n8wdc")),
@@ -209,9 +209,9 @@ mod tests {
             Turn::User(format!("w8cn3rya{NOTE_HEAD}k3vn8rtc")),
         ];
         assert_eq!(
-            brief(&turns, Some("t6rc1vbn")),
+            brief(&turns, Some("t6rc1vbn"), TALK_TOKENS),
             [Turn::User(format!(
-                "context: t6rc1vbn\n\nearlier chat, for reference only, not a job:\nuser: /mnt/q7xk/zr4n の h5tq9bsm\nassistant: y3fj6ukd\n\nused before in this chat, start from these instead of searching:\npath: /mnt/q7xk/zr4n\n\nuser's message:\nw8cn3rya{NOTE_HEAD}k3vn8rtc"
+                "earlier chat, for reference only, not a job:\nuser: /mnt/q7xk/zr4n の h5tq9bsm\nassistant: y3fj6ukd\n\nused before in this chat, start from these instead of searching:\npath: /mnt/q7xk/zr4n\n\ncontext: t6rc1vbn\n\nuser's message:\nw8cn3rya{NOTE_HEAD}k3vn8rtc"
             ))]
         );
     }

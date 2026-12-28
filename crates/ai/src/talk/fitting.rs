@@ -41,14 +41,18 @@ impl Talk {
                 true => compact::without_read_text(&self.turns),
                 false => Cow::Borrowed(self.turns.as_slice()),
             };
+            let talking = toolbox::is_talking(ask.tools);
             #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
-            let mut fitted = compact::fit_from(&held, room, self.squeezed);
+            let mut fitted = match talking {
+                true => Some(compact::fit_talk(&held, room, self.squeezed)),
+                false => compact::fit_from(&held, room, self.squeezed),
+            };
             #[cfg(feature = "desktop")]
             if let Some(fitted) = &mut fitted {
                 compact::without_told_guides(fitted, ask.system);
             }
             let turns = fitted.as_deref().unwrap_or(&held);
-            let said = toolbox::is_talking(ask.tools).then(|| {
+            let said = talking.then(|| {
                 let mut said = compact::without_done_tools(turns);
                 compact::remind(&self.turns, &mut said);
                 said

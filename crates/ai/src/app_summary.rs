@@ -58,7 +58,11 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "react_to_message" => say!("リアクション: {emoji}", emoji = arg("emoji")),
         "ask_choice" => say!("選択肢を出す").into(),
         "compact_context" => say!("会話を詰める").into(),
-        "read_context_pool" => match args.get("query").and_then(Value::as_str) {
+        "read_context_pool" => match args
+            .get("query")
+            .and_then(Value::as_str)
+            .filter(|query| !query.trim().is_empty())
+        {
             Some(query) => say!("コンテキストプールを検索: {query}", query),
             None => say!("コンテキストプールを読む").into(),
         },

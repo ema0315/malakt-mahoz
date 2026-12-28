@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::{memo, used, TOPIC_MARK, WORK_MARK};
+use super::{memo, tokens_of, used, TOPIC_MARK, WORK_MARK};
 use crate::toolbox::{self, DELEGATE};
 use crate::tools::{NOTE_HEAD, RUN_SHELL, TERMINAL};
 use crate::wire::{from_app, Turn};
@@ -19,9 +19,7 @@ const MAX_COMMANDS: usize = 5;
 
 const ITEM_CHARS: usize = 200;
 
-const SAID: usize = 4;
-
-const SAID_CHARS: usize = 500;
+const SAID_STEPS: u64 = 8;
 
 const PLACE_ARGS: [&str; 4] = ["dir", "path", "url", "repository"];
 
@@ -171,10 +169,9 @@ pub fn used_before(turns: &[Turn]) -> String {
     found(turns).lines()
 }
 
-pub fn recent_talk(turns: &[Turn]) -> String {
-    let mut said: Vec<String> = turns
+pub fn said_talk(turns: &[Turn], room: u64) -> String {
+    let said: Vec<String> = turns
         .iter()
-        .rev()
         .filter_map(|turn| {
             let (who, text) = match turn {
                 Turn::User(text) if !from_app(text) => (
@@ -189,12 +186,24 @@ pub fn recent_talk(turns: &[Turn]) -> String {
                 _ => return None,
             };
             let text = text.trim();
-            (!text.is_empty()).then(|| format!("{who}: {}", clip(text, SAID_CHARS)))
+            (!text.is_empty()).then(|| format!("{who}: {text}"))
         })
-        .take(SAID)
         .collect();
-    said.reverse();
-    said.join("\n")
+    let sizes: Vec<u64> = said.iter().map(|line| tokens_of(line)).collect();
+    let step = (room / SAID_STEPS).max(1);
+    let over = sizes.iter().sum::<u64>().saturating_sub(room);
+    let cut = over.div_ceil(step) * step;
+    let mut passed = 0;
+    let skipped = sizes
+        .iter()
+        .take(sizes.len().saturating_sub(1))
+        .take_while(|&&size| {
+            let old = passed < cut;
+            passed += size;
+            old
+        })
+        .count();
+    said[skipped..].join("\n")
 }
 
 fn shows(turn: &Turn, item: &str) -> bool {
@@ -329,21 +338,23 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_messages_are_told_without_the_app_note_and_cut_when_long() {
+    fn the_talk_is_told_whole_without_the_app_note_and_its_old_end_goes_first() {
         let turns = [
             Turn::User("k3vn8rtc".into()),
             said("zr4n8wdc"),
             Turn::User(format!("h5tq9bsm{NOTE_HEAD}w4n9zt")),
-            said(&"猫".repeat(SAID_CHARS + 1)),
-            Turn::User("y3fj6ukd".into()),
-            said("w8cn3rya"),
+            said(&"猫".repeat(600)),
         ];
         assert_eq!(
-            recent_talk(&turns),
+            said_talk(&turns, 1_000),
             format!(
-                "user: h5tq9bsm\nassistant: {}…\nuser: y3fj6ukd\nassistant: w8cn3rya",
-                "猫".repeat(SAID_CHARS)
+                "user: k3vn8rtc\nassistant: zr4n8wdc\nuser: h5tq9bsm\nassistant: {}",
+                "猫".repeat(600)
             )
+        );
+        assert_eq!(
+            said_talk(&turns, 610),
+            format!("assistant: {}", "猫".repeat(600))
         );
     }
 }

@@ -64,7 +64,7 @@
   "fields": {}
  },
  "read_context_pool": {
-  "description": "Read the context pool: the full original text of this chat and the skill list. In long chats the app sends earlier exchanges only as topic headings with a number n. The current request always arrives whole, so do not use this for requests that do not refer back, such as adding a task. When the user refers back, search with query or read from-to, then answer; if it has next, pass those to read on, never the same again. With none, reads the latest exchange. rules true reads omitted skills from offset.",
+  "description": "Read the context pool: the full original text of this chat and the skill list. In long chats the app sends earlier exchanges only as topic headings with a number n. The current request always arrives whole, so do not use this for requests that do not refer back, such as adding a task. When the user refers back, search with query or read from-to, then answer; if it has next, pass those to read on, never the same again. Never search for what this chat already shows, such as the work just done. With none, reads the latest exchange. rules true reads omitted skills from offset.",
   "fields": {}
  },
  "compact_context": {
