@@ -13472,8 +13472,8 @@ impl MainView {
                 d.child(self.lock_face(cx)).child(
                     svg()
                         .path(crate::state::icon_path("lock-shadow"))
-                        .w(px(48.))
-                        .h(px(5.))
+                        .w(px(58.))
+                        .h(px(6.))
                         .flex_none()
                         .text_color(theme.foreground.opacity(0.1)),
                 )
@@ -13482,7 +13482,7 @@ impl MainView {
                 div()
                     .px_4()
                     .text_center()
-                    .text_size(rems(1.25))
+                    .text_size(rems(1.6))
                     .font_weight(FontWeight::BOLD)
                     .child(crate::db::greeting(cx)),
             )
@@ -13501,7 +13501,7 @@ impl MainView {
     }
 }
 
-const LOCK_FACE: Pixels = px(84.);
+const LOCK_FACE: Pixels = px(102.);
 
 fn lock_bot(color: Hsla, still: bool) -> AnyElement {
     let size = LOCK_FACE;
