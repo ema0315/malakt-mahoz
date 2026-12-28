@@ -4,7 +4,7 @@ import WebKit
 
 var CONTROL: CGFloat { u(220) }
 private var PAGES: CGFloat { u(760) }
-private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins", "language"]
+private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins", "language", "bots"]
 private let pictured: Set<String> = ["themes", "layouts"]
 private let broad: Set<String> = [
     "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
@@ -666,11 +666,13 @@ private struct Parted: Layout {
 
     private func plan(_ wide: CGFloat, _ items: Subviews) -> Plan {
         let gap = s(4)
-        let right = items[1].sizeThatFits(ProposedViewSize(width: wide, height: nil))
+        let filled = items[1].sizeThatFits(ProposedViewSize(width: wide, height: nil))
         let natural = items[0].sizeThatFits(.unspecified).width
+        let whole = wraps ? items[1].sizeThatFits(.unspecified).width : filled.width
+        let fits = natural + gap + whole <= wide
+        let right = fits && wraps ? items[1].sizeThatFits(ProposedViewSize(width: whole, height: nil)) : filled
         let roomy = wide >= PAGES / 2 && wide - gap - right.width >= u(160)
-        let whole = wraps ? items[1].sizeThatFits(.unspecified).width : right.width
-        let beside = natural + gap + whole <= wide || roomy
+        let beside = fits || roomy
         let left = items[0].sizeThatFits(ProposedViewSize(width: beside ? wide - gap - right.width : wide, height: nil))
         return Plan(left: left, right: right, beside: beside, below: below)
     }

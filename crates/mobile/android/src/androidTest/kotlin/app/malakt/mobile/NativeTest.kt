@@ -541,7 +541,7 @@ open class NativeTest : Screens() {
         val id = last().text("id")
         ui.onNodeWithTag("run:$id").performClick()
         await("run-lines")
-        assertEquals(2, ui.onAllNodesWithText("GitHub に接続していません").fetchSemanticsNodes().size)
+        assertEquals(1, ui.onAllNodesWithText("GitHub に接続していません").fetchSemanticsNodes().size)
         capture("run-failed")
         val task = write(CAT)
         on { run { send(native("run_failed", "kind" to "arrange", "tasks" to listOf(task), "why" to "名前はまだ無い。")); load() } }

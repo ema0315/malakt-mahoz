@@ -602,7 +602,7 @@ struct Dock: View {
         let drawing = rolls || m.sorting || lift.held != nil
         if #available(iOS 26.0, *) {
             ZStack {
-                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, now: { m.stop(of: window) }) { next in
+                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, ink: C.foreground, deep: C.deep, now: { m.stop(of: window) }) { next in
                     if !m.sorting { m.stop(next, window) }
                 }
                 .opacity(drawing ? 0 : 1).allowsHitTesting(!drawing)
@@ -780,6 +780,8 @@ private struct SystemStops: UIViewRepresentable {
     let on: Stop
     let hidden: Bool
     let tint: Color
+    let ink: Color
+    let deep: Bool
     let now: () -> Stop
     let run: (Stop) -> Void
 
@@ -820,6 +822,11 @@ private struct SystemStops: UIViewRepresentable {
         keeper.now = now
         slot.accessibilityElementsHidden = hidden
         slot.bar.tintColor = UIColor(tint)
+        slot.bar.overrideUserInterfaceStyle = deep ? .dark : .light
+        let inked = UITabBarAppearance()
+        inked.stackedLayoutAppearance.normal.iconColor = UIColor(ink)
+        inked.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(ink)]
+        slot.bar.standardAppearance = inked
         if keeper.stops != stops {
             keeper.stops = stops
             slot.bar.items = stops.enumerated().map { index, look in

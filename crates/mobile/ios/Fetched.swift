@@ -81,7 +81,7 @@ private struct FetchedList: View {
         let _ = look
         let shown = fetched.shown(m.profile)
         let rows = shown.rows("rows")
-        Popover(width: u(320)) {
+        Popover(width: min(u(320), UIScreen.main.bounds.width - 16)) {
             HStack(spacing: s(1)) {
                 Txt(tr("ダウンロード"), color: C.popoverText, lines: 1).wide()
                 if shown.flag("clear") {

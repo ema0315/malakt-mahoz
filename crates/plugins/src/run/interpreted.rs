@@ -237,6 +237,10 @@ fn link(linker: &mut Linker<Host>) -> Done<()> {
     Ok(())
 }
 
+fn crashed(_: wasmi::Error) -> String {
+    malakt_words::tell(super::CRASHED).into()
+}
+
 fn finish<T: WasmResults>(
     vm: &mut Store<Host>,
     mut call: TypedResumableCall<T>,
@@ -252,7 +256,7 @@ fn finish<T: WasmResults>(
             TypedResumableCall::OutOfFuel(rest) => {
                 let fuel = rest.required_fuel().max(STEP);
                 vm.set_fuel(fuel).map_err(|e| e.to_string())?;
-                rest.resume(&mut *vm).map_err(|e| e.to_string())?
+                rest.resume(&mut *vm).map_err(crashed)?
             }
         };
     }
@@ -310,11 +314,11 @@ pub fn call(
         .find(|name| instance.get_func(&vm, name).is_some());
     if let Some(ready) = ready.and_then(|name| instance.get_typed_func::<(), ()>(&vm, name).ok()) {
         let begun = ready.call_resumable(&mut vm, ());
-        finish(&mut vm, begun.map_err(|e| e.to_string())?, budget)?;
+        finish(&mut vm, begun.map_err(crashed)?, budget)?;
     }
     let asked = instance.get_typed_func::<(), i32>(&vm, export);
     let begun = asked.and_then(|asked| asked.call_resumable(&mut vm, ()));
-    let code = finish(&mut vm, begun.map_err(|e| e.to_string())?, budget)?;
+    let code = finish(&mut vm, begun.map_err(crashed)?, budget)?;
     let host = vm.into_data();
     if let Some(error) = host.error {
         return Err(error);
@@ -356,6 +360,18 @@ mod tests {
         assert!(refused.contains("get_task"), "{refused}");
         let absent = run(wasm, "q7xk2mvp", &input, none()).unwrap_err();
         assert_eq!(absent, missing("q7xk2mvp"));
+    }
+
+    #[test]
+    fn a_plugin_that_traps_tells_so_without_the_words_of_the_runtime() {
+        let wasm = wat::parse_str(r#"(module (func (export "command") (result i32) unreachable))"#);
+        let budget = Arc::new(Budget::new(Duration::from_secs(1)));
+        let web = crate::web::to(Vec::new());
+        let failed = call(wasm.unwrap(), "command", "{}", none(), web, &budget);
+        assert_eq!(
+            failed.unwrap_err(),
+            "プラグインの実行中にエラーが起きました"
+        );
     }
 
     #[test]
