@@ -969,6 +969,8 @@ pub struct CliStream {
     view: String,
     doing: Calls,
     used_own_tools: bool,
+    open: Vec<(String, String)>,
+    session: Option<String>,
     result: Option<Value>,
 }
 
@@ -978,6 +980,9 @@ impl CliStream {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             return true;
         };
+        if let Some(session) = event.get("session_id").and_then(Value::as_str) {
+            self.session = Some(session.to_owned());
+        }
         match event.get("type").and_then(Value::as_str) {
             Some("result") if event.get("result").is_some_and(Value::is_string) => {
                 let mut event = event;
@@ -991,10 +996,14 @@ impl CliStream {
                 let id = event["call_id"].as_str().unwrap_or_default();
                 if event.get("subtype").and_then(Value::as_str) == Some("completed") {
                     self.doing.end(id);
+                    self.open.retain(|(open, _)| open != id);
                 }
                 if event.get("subtype").and_then(Value::as_str) == Some("started") {
                     let (kind, target) = own_call(&event["tool_call"]);
                     self.doing.start(id, kind, target);
+                    self.open.retain(|(open, _)| open != id);
+                    self.open
+                        .push((id.to_owned(), own_name(&event["tool_call"])));
                     self.used_own_tools = true;
                     self.calls.push_str(&fenced_calls(&self.text));
                     self.before = self.joined(&prose(&self.text));
@@ -1043,6 +1052,39 @@ impl CliStream {
     pub fn result(&self) -> Option<&Value> {
         self.result.as_ref()
     }
+
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    pub fn used_own_tools(&self) -> bool {
+        self.used_own_tools
+    }
+
+    pub fn carry_on(&self) -> Self {
+        Self {
+            calls: format!("{}{}", self.calls, fenced_calls(&self.text)),
+            before: self.view.clone(),
+            view: self.view.clone(),
+            used_own_tools: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn cut_off(&self) -> String {
+        match self.open.last() {
+            Some((_, tool)) if !tool.is_empty() => say!(
+                "Cursor の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。",
+                tool
+            ),
+            _ if !self.view.is_empty() => {
+                say!("Cursor の CLI が返事の途中で終わりました。もう一度送ってください。")
+                    .to_owned()
+            }
+            _ => say!("Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。")
+                .to_owned(),
+        }
+    }
 }
 
 impl crate::shell::Follow for CliStream {
@@ -1061,6 +1103,17 @@ impl crate::shell::Follow for CliStream {
     fn doing(&self) -> Option<&str> {
         self.doing.now()
     }
+}
+
+fn own_name(call: &Value) -> String {
+    let Some((kind, body)) = call.as_object().and_then(|call| call.iter().next()) else {
+        return String::new();
+    };
+    ["toolName", "name"]
+        .iter()
+        .find_map(|key| body["args"][*key].as_str())
+        .unwrap_or_else(|| kind.trim_end_matches("ToolCall"))
+        .to_owned()
 }
 
 fn own_call(call: &Value) -> (Kind, Option<&str>) {
@@ -1483,6 +1536,52 @@ mod tests {
         let result = json!({"type": "result", "subtype": "success", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
         assert!(stream.line(&result.to_string()));
         assert_eq!(stream.result(), Some(&result));
+    }
+
+    #[test]
+    fn a_cursor_cli_that_ends_without_an_answer_says_where_it_ended() {
+        let mut stream = CliStream::default();
+        assert_eq!(
+            stream.cut_off(),
+            "Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。"
+        );
+        stream.line(
+            &json!({"type": "assistant", "timestamp_ms": 1, "session_id": "q7xk2mvp",
+                "message": {"content": [{"text": "吾輩は猫である。"}]}})
+            .to_string(),
+        );
+        assert_eq!(
+            stream.cut_off(),
+            "Cursor の CLI が返事の途中で終わりました。もう一度送ってください。"
+        );
+        stream.line(
+            &json!({"type": "tool_call", "subtype": "started", "call_id": "k3vn8rtc",
+                "tool_call": {"mcpToolCall": {"args": {"toolName": "h3nd8wzr"}}}})
+            .to_string(),
+        );
+        assert_eq!(
+            stream.cut_off(),
+            "Cursor の CLI が「h3nd8wzr」の実行中に終わりました。もう一度送ってください。"
+        );
+        assert_eq!(stream.session(), Some("q7xk2mvp"));
+    }
+
+    #[test]
+    fn a_resumed_cursor_cli_keeps_what_was_already_shown() {
+        let mut stream = CliStream::default();
+        stream.line(
+            &json!({"type": "assistant", "timestamp_ms": 1,
+                "message": {"content": [{"text": "吾輩は猫である。"}]}})
+            .to_string(),
+        );
+        let mut resumed = stream.carry_on();
+        assert_eq!(resumed.shown(), "吾輩は猫である。");
+        resumed.line(
+            &json!({"type": "assistant", "timestamp_ms": 2,
+                "message": {"content": [{"text": "名前はまだ無い。"}]}})
+            .to_string(),
+        );
+        assert_eq!(resumed.shown(), "吾輩は猫である。\n\n名前はまだ無い。");
     }
 
     #[test]
