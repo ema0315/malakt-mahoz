@@ -4754,6 +4754,59 @@ every_place!(
     opens_a_task_chip_in_the_main_window
 );
 
+fn redraws_a_task_chip_after_the_task_is_renamed_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db
+                .store
+                .create_task(None, &TaskDraft::titled("吾輩は"))
+                .unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back(&format!("[猫である](malakt-mahoz://task/{task})"));
+    say_here(cx, &here, "名前は");
+    wait_here(cx, &here, "まだ無い");
+    let before = bounds_here(cx, &here, ("task-chip", 0usize)).size.width;
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_task(
+                    &task,
+                    &TaskDraft::titled("吾輩は猫である。名前はまだ無い。"),
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    let after = bounds_here(cx, &here, ("task-chip", 0usize)).size.width;
+    assert!(after > before, "{spot:?}: {before:?} {after:?}");
+}
+every_place!(
+    every_place_redraws_a_task_chip_after_the_task_is_renamed,
+    redraws_a_task_chip_after_the_task_is_renamed_here
+);
+
+fn removes_a_reaction_from_its_chip_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    answer_here(cx, &world, &here, "吾輩は猫");
+    click_here(cx, &here, ("ai-react-add", 1usize));
+    click_here(cx, &here, "ai-react-pick-👍");
+    assert!(found_here(cx, &here, ("ai-reactions", 1usize)), "{spot:?}");
+    click_here(cx, &here, ("ai-reaction", 100usize));
+    assert!(!found_here(cx, &here, ("ai-reactions", 1usize)), "{spot:?}");
+}
+every_place!(
+    every_place_removes_a_reaction_from_its_chip,
+    removes_a_reaction_from_its_chip_here
+);
+
 type Painted = (
     Bounds<gpui_kit::Pixels>,
     gpui_kit::Background,
