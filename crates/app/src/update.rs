@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::*;
 pub use malakt_update::{Error, Source, Staged};
 
-use crate::db;
+use crate::{db, update_window};
 
 pub type Check = Arc<dyn Fn(Option<String>) -> Result<Option<Staged>, Error> + Send + Sync>;
 pub type Install = Arc<dyn Fn(&Staged) -> Result<(), String> + Send + Sync>;
@@ -23,6 +23,8 @@ pub struct Progress {
     ready: Option<Staged>,
     pub running: bool,
     remote: bool,
+    restarting: bool,
+    closing: bool,
     version: Option<SharedString>,
 }
 
@@ -118,6 +120,7 @@ const SETTING: &str = "update.auto";
 const FAILURE: &str = "update.failure";
 const SKIPPED: &str = "update.skipped";
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+pub const SHOWN: Duration = Duration::from_millis(800);
 
 pub fn init(cx: &mut App) {
     cx.set_global(Updater {
@@ -130,6 +133,8 @@ pub fn init(cx: &mut App) {
         ready: None,
         running: false,
         remote,
+        restarting: false,
+        closing: false,
         version: None,
     });
     cx.set_global(Shared(progress.clone()));
@@ -332,21 +337,73 @@ pub fn install_on_quit(cx: &mut App) {
     }
 }
 
+fn pending(cx: &App) -> Option<String> {
+    if is_remote(cx) || !enabled(cx) {
+        return None;
+    }
+    let ready = shared(cx).read(cx).ready.as_ref();
+    ready.map(|staged| staged.version.clone())
+}
+
+fn after_shown(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SHOWN).await;
+        cx.update(then);
+    })
+    .detach();
+}
+
+pub fn quit_after_install(cx: &mut App) {
+    let progress = shared(cx);
+    if progress.read(cx).closing {
+        return;
+    }
+    let Some(version) = pending(cx) else {
+        cx.quit();
+        return;
+    };
+    progress.update(cx, |progress, _| progress.closing = true);
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    update_window::open(&version, cx);
+    after_shown(cx, |cx| {
+        install_on_quit(cx);
+        cx.quit();
+    });
+}
+
 pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
     if is_remote(cx) {
         return ask_parent(Cmd::Install, cx);
     }
-    match install(cx) {
-        Some(Err(text)) => Err(text),
-        Some(Ok(())) => {
-            cx.defer(|cx| {
+    let progress = shared(cx);
+    if progress.read(cx).restarting {
+        return Ok(());
+    }
+    let Some(version) = pending(cx) else {
+        return Ok(());
+    };
+    progress.update(cx, |progress, _| progress.restarting = true);
+    let window = update_window::open(&version, cx);
+    after_shown(cx, move |cx| {
+        progress.update(cx, |progress, _| progress.restarting = false);
+        if crate::session::is_quitting(cx) {
+            return;
+        }
+        match install(cx) {
+            Some(Ok(())) => {
                 crate::session::quitting(cx);
                 cx.restart();
-            });
-            Ok(())
+            }
+            Some(Err(text)) => {
+                update_window::close(window, cx);
+                progress.update(cx, |progress, cx| progress.failed(text.into(), cx));
+            }
+            None => update_window::close(window, cx),
         }
-        None => Ok(()),
-    }
+    });
+    Ok(())
 }
 
 pub fn take_failure(cx: &mut App) -> Option<SharedString> {
@@ -450,6 +507,10 @@ mod tests {
         cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), Some("0.2.0")));
         let mut restart = cx.expect_restart();
         cx.update(install_and_restart).unwrap();
+        cx.update(install_and_restart).unwrap();
+        assert!(installed.lock().unwrap().is_empty());
+        cx.executor().advance_clock(super::SHOWN);
+        cx.run_until_parked();
         assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
         assert!(restart.try_recv().unwrap().is_some());
         cx.update(|cx| {

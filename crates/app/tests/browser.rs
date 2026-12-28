@@ -7857,6 +7857,8 @@ fn a_group_name_typed_before_the_app_ends_is_saved(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| window.input("w2rj6cyn", cx));
         end(cx, window, &view);
         cx.run_until_parked();
+        cx.executor().advance_clock(malakt_mahoz::update::SHOWN);
+        cx.run_until_parked();
         assert!(cx.update(malakt_mahoz::session::is_quitting));
         let saved = setting(cx, "browser.tab_groups").unwrap();
         assert!(saved.contains("w2rj6cyn"), "{n}: {saved}");

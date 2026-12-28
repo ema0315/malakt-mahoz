@@ -7128,6 +7128,7 @@ fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppCont
         );
     });
     click(cx, window, "settings-update-now");
+    wait_for_update_window(cx);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
     assert!(restart.try_recv().unwrap().is_some());
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
@@ -7169,9 +7170,106 @@ fn narrow_settings_still_reach_the_version_and_the_update_card(cx: &mut TestAppC
     }
     let mut restart = cx.expect_restart();
     click(cx, window, "settings-update-now");
+    wait_for_update_window(cx);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
     assert!(restart.try_recv().unwrap().is_some());
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
+
+fn wait_for_update_window(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(malakt_mahoz::update::SHOWN);
+    cx.run_until_parked();
+}
+
+fn update_window(cx: &mut TestAppContext) -> Option<AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .find(|window| has(cx, *window, "update-window"))
+}
+
+fn shown_in_update_window(cx: &mut TestAppContext) -> (AnyWindowHandle, [String; 2]) {
+    let window = update_window(cx).expect("update window");
+    let texts = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            ["update-window-title", "update-window-versions"]
+                .map(|id| window.find(id).label().unwrap().to_string())
+        })
+        .unwrap();
+    (window, texts)
+}
+
+fn expected_update_texts() -> [String; 2] {
+    [
+        "Malakt Mahoz を更新しています".to_owned(),
+        format!("v{} → v0.2.0", env!("CARGO_PKG_VERSION")),
+    ]
+}
+
+#[gpui_kit::test]
+fn a_window_is_shown_before_the_update_restarts_the_app(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (main, _) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    assert!(update_window(cx).is_none());
+    cx.update(malakt_mahoz::update::install_and_restart)
+        .unwrap();
+    let (window, texts) = shown_in_update_window(cx);
+    assert_eq!(texts, expected_update_texts());
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, main, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("update-window {choice:?}"));
+    }
+    assert!(installed.lock().unwrap().is_empty());
+    let mut restart = cx.expect_restart();
+    wait_for_update_window(cx);
+    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+    assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui_kit::test]
+fn a_failed_update_closes_its_window_and_shows_the_error(cx: &mut TestAppContext) {
+    start(cx);
+    let (_, view) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    updater(
+        cx,
+        Ok(Some(staged_update(root.path()))),
+        Err("名前はまだ無い。"),
+    );
+    cx.update(malakt_mahoz::update::install_and_restart)
+        .unwrap();
+    assert!(update_window(cx).is_some());
+    wait_for_update_window(cx);
+    assert!(update_window(cx).is_none());
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert!(view
+            .faults
+            .iter()
+            .chain(&view.error)
+            .any(|fault| fault.as_ref() == "名前はまだ無い。"));
+    });
+}
+
+#[gpui_kit::test]
+fn closing_the_app_leaves_only_the_update_window_until_it_is_installed(cx: &mut TestAppContext) {
+    start(cx);
+    let (main, _) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    cx.update(malakt_mahoz::quit_app);
+    let (window, texts) = shown_in_update_window(cx);
+    assert_eq!(texts, expected_update_texts());
+    assert_ne!(window, main);
+    assert_eq!(cx.windows(), [window]);
+    assert!(installed.lock().unwrap().is_empty());
+    wait_for_update_window(cx);
+    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
 }
 
 #[gpui_kit::test]
