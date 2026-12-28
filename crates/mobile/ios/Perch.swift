@@ -213,6 +213,10 @@ enum Glide {
         link = nil
     }
 
+    private func blankBelow(_ page: UIScrollView) -> Bool {
+        page.contentOffset.y <= 1 - page.adjustedContentInset.top && left(page) <= s(5) + 1
+    }
+
     private func end(_ page: UIScrollView) -> CGFloat {
         max(-page.adjustedContentInset.top, page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height)
     }
@@ -250,7 +254,7 @@ enum Glide {
             guard left(page) <= s(6) else { return halt() }
         }
         let now = page.contentOffset.y
-        let next = Look.still ? end(page) : Glide.next(from: now, to: end(page), after: passed)
+        let next = blankBelow(page) ? now : Look.still ? end(page) : Glide.next(from: now, to: end(page), after: passed)
         if next != now || page.isDecelerating {
             calm = 0
             put(page, next)
