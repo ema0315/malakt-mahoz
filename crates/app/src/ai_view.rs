@@ -6331,7 +6331,9 @@ impl AiPane {
                     .child(
                         div()
                             .id("ai-working-text")
-                            .child(crate::shimmer::shimmer(session.status_line(), cx)),
+                            .min_w_0()
+                            .child(crate::shimmer::shimmer(session.status_line(), cx))
+                            .test_support(),
                     )
                     .when_some(
                         session.busy_since.and_then(|since| {
@@ -6341,6 +6343,7 @@ impl AiPane {
                             d.child(
                                 div()
                                     .id("ai-working-time")
+                                    .flex_none()
                                     .mono_font(cx)
                                     .child(elapsed)
                                     .test_support(),
