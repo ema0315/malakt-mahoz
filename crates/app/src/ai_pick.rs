@@ -739,21 +739,41 @@ impl AiPicker {
             };
             let (id, value) = (control.id.clone(), other.value.clone());
             let session = self.session.clone();
+            let pressed = session.clone();
+            let (label_id, label_value) = (id.clone(), value.clone());
             let row = SharedString::from(format!("ai-pick-switch-{id}"));
             settings = settings.child(
-                div().flex().flex_row().child(
-                    div()
-                        .id(row)
-                        .child(
-                            Switch::new(("ai-pick-knob", ix))
-                                .label(control.label.clone())
-                                .checked(malakt_ai::cursor::is_on(current))
-                                .on_click(move |_, _, cx| {
-                                    session.update(cx, |s, cx| s.set_model_param(&id, &value, cx));
-                                }),
-                        )
-                        .test_support(),
-                ),
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .pt_1()
+                    .text_sm()
+                    .child(
+                        div()
+                            .id(("ai-pick-switch-label", ix))
+                            .flex_1()
+                            .cursor_pointer()
+                            .child(control.label.clone())
+                            .on_click(move |_, _, cx| {
+                                pressed.update(cx, |s, cx| {
+                                    s.set_model_param(&label_id, &label_value, cx)
+                                });
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(row)
+                            .child(
+                                Switch::new(("ai-pick-knob", ix))
+                                    .checked(malakt_ai::cursor::is_on(current))
+                                    .on_click(move |_, _, cx| {
+                                        session
+                                            .update(cx, |s, cx| s.set_model_param(&id, &value, cx));
+                                    }),
+                            )
+                            .test_support(),
+                    ),
             );
         }
         Some(settings.into_any_element())
