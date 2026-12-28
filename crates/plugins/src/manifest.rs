@@ -1,3 +1,4 @@
+use malakt_core::task_events::TaskEventKind;
 use malakt_words::say;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -228,6 +229,8 @@ pub struct Manifest {
     pub tools: Vec<Tool>,
     #[serde(default)]
     pub watches: Vec<Watch>,
+    #[serde(default)]
+    pub events: Vec<TaskEventKind>,
 }
 
 fn default_wasm() -> String {
@@ -326,6 +329,8 @@ impl Manifest {
         manifest.permissions.dedup();
         manifest.hosts.sort_unstable();
         manifest.hosts.dedup();
+        manifest.events.sort_unstable();
+        manifest.events.dedup();
         let mut problems = Vec::new();
         if !is_id(&manifest.id) {
             problems.push(say!(
@@ -406,6 +411,7 @@ impl Manifest {
                 || !manifest.columns.is_empty()
                 || !manifest.tools.is_empty()
                 || !manifest.watches.is_empty()
+                || !manifest.events.is_empty()
                 || !manifest.permissions.is_empty()
                 || !manifest.hosts.is_empty()
                 || !manifest.settings.is_empty()
@@ -594,6 +600,13 @@ impl Manifest {
         self.allows(Permission::Write) || !self.hosts.is_empty()
     }
 
+    pub fn event_lines(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.events.iter().map(|kind| match kind {
+            TaskEventKind::Added => say!("タスクの追加で実行する"),
+            TaskEventKind::Completed => say!("タスクの完了で実行する"),
+        })
+    }
+
     pub fn host_lines<'a>(
         &'a self,
         before: Option<&'a Manifest>,
@@ -633,6 +646,16 @@ on = "task"
         let good = Manifest::parse(&text("k3vn8rtc")).unwrap();
         assert_eq!(good.watches[0].id, "k3vn8rtc");
         assert!(Manifest::parse(&text("K3")).is_err());
+    }
+
+    #[test]
+    fn events_are_the_kinds_of_task_changes() {
+        let text = |events: &str| {
+            format!("id = \"a1\"\nname = \"b2\"\nversion = \"1\"\napi = 1\nevents = [{events}]\n")
+        };
+        let good = Manifest::parse(&text("\"completed\", \"added\", \"added\"")).unwrap();
+        assert_eq!(good.events, TaskEventKind::ALL);
+        assert!(Manifest::parse(&text("\"q7xk2mvp\"")).is_err());
     }
 
     #[test]

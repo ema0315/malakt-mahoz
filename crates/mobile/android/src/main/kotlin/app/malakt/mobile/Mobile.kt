@@ -1144,7 +1144,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun importTasks(uri: Uri, scope: String) = run {
-        staged(uri) { file -> send(edit("import", "scope" to scope, "path" to file.absolutePath)) }
+        staged(uri) { file -> layers.inform(send(edit("import", "scope" to scope, "path" to file.absolutePath)).text("notice")) }
         load()
     }
 
@@ -1156,6 +1156,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun export(uri: Uri, request: JSONObject) = run {
         copied(request) { file, done ->
             offMain { file.inputStream().use { from -> checkNotNull(resolver.openOutputStream(uri, "wt")).use { from.copyTo(it) } } }
+            layers.inform(done.text("notice"))
         }
     }
 

@@ -1,14 +1,16 @@
 use crate::manifest::{self, Manifest, Permission, FILE};
 use crate::native::ties;
 use anyhow::{bail, ensure, Context, Error, Result};
+use malakt_core::lock;
 use malakt_core::{Scope, Store, TaskFilter};
 use malakt_plugins::discover::Assets;
+use malakt_plugins::events;
 use malakt_plugins::run::outcome;
 use malakt_plugins::shelf::{self, values, values_key, CHANGED, REWRITTEN};
 use malakt_plugins::{
     column_values, fetch, field_markdown, permit, tool_result, watch_state, Fetched, Found,
-    OfferedTool, Plugins, Reply, ShelfChange, State, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
-    EXPORT_WATCH,
+    OfferedTool, Plugins, Reply, ShelfChange, State, EXPORT_COLUMN, EXPORT_EVENT, EXPORT_FIELD,
+    EXPORT_TOOL, EXPORT_WATCH,
 };
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
@@ -133,6 +135,21 @@ pub fn watched(s: &mut Store, key: &str) -> Result<Option<String>> {
     Ok(told["state"].as_str().map(str::to_owned))
 }
 
+pub fn hand_task_events(s: &mut Store) -> Result<()> {
+    let now = plugins(s)?;
+    let due = lock::write_while_unlocked(s, |s| events::due(s, &now))?;
+    for delivery in due {
+        let ran = now
+            .by_hash(&delivery.hash)
+            .map_err(Error::msg)
+            .and_then(|plugin| run(s, plugin, EXPORT_EVENT, delivery.input.clone()))
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        lock::write_while_unlocked(s, |s| events::done(s, &delivery, &ran))?;
+    }
+    Ok(())
+}
+
 fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Value> {
     let text = match ties() {
         Some(ties) => ties.run_plugin(s, &plugin.hash, export, &input),
@@ -145,6 +162,7 @@ fn run(s: &mut Store, plugin: &Found, export: &str, input: Value) -> Result<Valu
         }
         EXPORT_COLUMN => column_values(&text).map(|values| json!({"values": values})),
         EXPORT_WATCH => watch_state(&text).map(|state| json!({"state": state})),
+        EXPORT_EVENT => Ok(Value::Null),
         EXPORT_TOOL => tool_result(&text)
             .map(|text| serde_json::from_str(&text).unwrap_or(Value::String(text))),
         _ => outcome(&text).map(|done| {
@@ -399,10 +417,14 @@ fn about(m: &Manifest) -> Value {
         .watches
         .iter()
         .map(|w| json!({"icon":"repeat","name":say!("ルーティンの定期実行「{title}」", title = w.title)}));
+    let events = m
+        .event_lines()
+        .map(|text| json!({"icon":"repeat","name":text}));
     let extras: Vec<Value> = materials
         .into_iter()
         .chain(languages)
         .chain(watches)
+        .chain(events)
         .collect();
     json!({"name":m.name,"version":m.version,"description":m.description,"extras":extras,"commands":commands,
     "permissions":m.permissions.iter().map(|p|json!({"id":p.code(),"name":p.label()})).chain(hosts(m,None)).collect::<Vec<_>>()})

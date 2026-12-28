@@ -1151,7 +1151,8 @@ private let earlierKeys: [String: String] = [
 
     func importTasks(_ url: URL, _ scope: String) {
         run { [self] in
-            _ = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
+            let done = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
+            layers.inform(done.text("notice"))
             try await load()
         }
     }
@@ -1168,12 +1169,15 @@ private let earlierKeys: [String: String] = [
             let folder = try Folder.fresh()
             let file = folder.appendingPathComponent(safeName(name))
             do {
-                _ = try await send(request.with(["path": file.path]))
+                let done = try await send(request.with(["path": file.path]))
                 guard !locked else {
                     Folder.remove(folder)
                     return
                 }
-                Share.open(self, file) { _ in Folder.remove(folder) }
+                Share.open(self, file) { [weak self] kept in
+                    Folder.remove(folder)
+                    if kept { self?.layers.inform(done.text("notice")) }
+                }
             } catch {
                 Folder.remove(folder)
                 throw error

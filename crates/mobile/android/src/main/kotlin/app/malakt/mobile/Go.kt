@@ -128,6 +128,7 @@ suspend fun Mobile.runPlugin(plugin: String, command: String, target: String) {
     val values = json("id" to plugin, "command" to command, "export" to "command", "target" to target)
     val reply = send(native("plugin", "command" to "run", "values" to values))
     if (reply.text("copy").isNotEmpty()) copy(reply.text("copy"))
+    layers.inform(reply.text("notice"))
     load()
 }
 
