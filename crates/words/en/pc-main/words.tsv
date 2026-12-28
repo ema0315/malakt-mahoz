@@ -16,7 +16,8 @@ AI bot に添える	Attach to AI bot
 配色の選択を保存できませんでした。{error}	Couldn't save the color choice. {error}
 メインのウィンドウ	Main window
 右に分割（Ctrl+B → v）	Split right (Ctrl+B → v)
-更新して再起動（{version}）	Update and restart ({version})
+更新して再起動	Update and restart
+新しいバージョン	New version
 自分の担当だけ	Mine only
 自分が担当の、期限が近いタスクはありません。	No tasks assigned to you are due soon.
 期限が近いタスクはありません。	No tasks due soon.

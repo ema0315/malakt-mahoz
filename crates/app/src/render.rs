@@ -8464,28 +8464,49 @@ impl MainView {
                     .pt_2()
                     .gap_2()
                     .items_start()
-                    .children(crate::update::ready_version(cx).map(|version| {
-                        let label: SharedString =
-                            say!("更新して再起動（{version}）", version).into();
-                        feel::gloss(
-                            button("settings-update-now")
-                                .icon(app_icon("refresh-cw"))
-                                .accessibility_label(label.clone())
-                                .outline()
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
-                                .w_full()
-                                .h_auto()
-                                .py_1()
-                                .child(div().min_w_0().whitespace_normal().child(label)),
-                        )
-                    }))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                    ),
+                    )
+                    .children(crate::update::ready_version(cx).map(|version| {
+                        col()
+                            .id("settings-update-card")
+                            .w_full()
+                            .gap_2()
+                            .p_3()
+                            .rounded(px(12.))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.secondary)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(say!("新しいバージョン")),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-update-version")
+                                    .aria_label(version.clone())
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(version)
+                                    .test_support(),
+                            )
+                            .child(feel::gloss(
+                                button("settings-update-now")
+                                    .icon(app_icon("refresh-cw"))
+                                    .label(say!("更新して再起動"))
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
+                                    .w_full(),
+                            ))
+                            .test_support()
+                    })),
             )
             .into_any_element()
     }

@@ -7024,14 +7024,35 @@ fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppCont
     let mut restart = cx.expect_restart();
     ui(cx, window, |window, _| {
         assert_eq!(
+            window.find("settings-update-version").label(),
+            Some("0.2.0")
+        );
+        assert_eq!(
             window.find("settings-update-now").label(),
-            Some("更新して再起動（0.2.0）")
+            Some("更新して再起動")
         );
     });
     click(cx, window, "settings-update-now");
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
     assert!(restart.try_recv().unwrap().is_some());
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_update_card_keeps_its_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, _) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    click(cx, window, "open-settings");
+    assert!(has(cx, window, "settings-update-card"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("update-card {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]
