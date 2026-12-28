@@ -25,10 +25,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -366,9 +369,30 @@ private fun Tie(m: Mobile, plan: CalendarPlan, pair: CalendarPair) {
 
 @Composable
 private fun Choose(label: String, value: String, icon: String, tag: String, enabled: Boolean, open: () -> Unit) =
-    Line(Modifier.fillMaxWidth()) {
-        Quiet(label, Modifier.weight(1f), Size.SM)
+    Apart(s(2), { Quiet(label, size = Size.SM) }) {
         Select(value, tag = tag, tip = label, icon = icon, small = true, enabled = enabled) { open() }
+    }
+
+@Composable
+private fun Apart(gap: Dp, lead: @Composable () -> Unit, tail: @Composable () -> Unit) =
+    Layout({ Box { lead() }; Box { tail() } }, Modifier.fillMaxWidth()) { items, limits ->
+        val wide = limits.maxWidth
+        val inside = Constraints(maxWidth = wide)
+        val beside = items[0].maxIntrinsicWidth(limits.maxHeight) + gap.roundToPx() + items[1].maxIntrinsicWidth(limits.maxHeight) <= wide
+        val (first, second) = items.map { it.measure(inside) }
+        if (beside) {
+            val high = maxOf(first.height, second.height)
+            layout(wide, high) {
+                first.place(0, (high - first.height) / 2)
+                second.place(wide - second.width, (high - second.height) / 2)
+            }
+        } else {
+            val below = first.height + gap.roundToPx() / 2
+            layout(wide, below + second.height) {
+                first.place(0, 0)
+                second.place(wide - second.width, below)
+            }
+        }
     }
 
 private enum class Picking { Calendar, Spaces, Into }

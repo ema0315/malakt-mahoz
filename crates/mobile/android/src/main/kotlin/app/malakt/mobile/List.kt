@@ -303,8 +303,8 @@ fun Select(
         Line(Modifier.weight(1f, fill = false)) {
             if (dot != null) Box(Modifier.size(s(2.5f)).clip(RoundedCornerShape(50)).background(dot))
             if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = C.mutedText)
-            Txt(value, Modifier.weight(1f, fill = false), lines = 1, leading = 1.25f)
-            if (note.isNotEmpty()) Quiet(note, lines = 1)
+            Txt(value, lines = 1, leading = 1.25f)
+            if (note.isNotEmpty()) Quiet(note, Modifier.weight(1f, fill = false), lines = 1)
         }
         if (raised) Icon("chevron-down", Modifier.padding(start = s(1)), rem(.75f), ink())
         else Icon("chevron-down", Modifier.padding(start = s(2)), rem(.875f), C.mutedText)
