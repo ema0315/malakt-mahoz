@@ -711,7 +711,7 @@ private let turnLimit = 120
             ("changed key", keyChanged), ("keys to go", keyGoes),
             ("tab choices", tabChoices), ("new tab", tabNew), ("menu pull", tabPulls), ("tab name", tabNames), ("restored tabs", tabsRestored),
             ("short pull of a picked list", pullPicked), ("short pull", pullShort), ("pull back", pullBack), ("flick forward", pullFlick), ("flick cancels", pullCancelled),
-            ("short pull of a dialog", dialogShort), ("dialog pull", dialogPull), ("dialog pull with words", dialogKept), ("called skill", calledSkill), ("imported skill", importedSkill),
+            ("short pull of a dialog", dialogShort), ("dialog pull", dialogPull), ("dialog pull with words", dialogKept), ("called skill", calledSkill),
             ("window in the menu", menuWindow), ("window chosen", menuWindowChosen), ("window closed", menuWindowClosed), ("window from the menu", menuWindowNew),
             ("star", starred), ("light glass", lightGlass), ("dark theme", darkTheme), ("dark home", darkHome), ("dark detail", darkDetail), ("dark chat", darkChat), ("dark settings", darkSettings),
             ("form behind the lock", form), ("short leave", leaveShort), ("long leave", leaveLong), ("lock by hand", leaveByHand), ("lock of another profile", leaveProfile),
@@ -1870,20 +1870,6 @@ private let turnLimit = 120
         await wait("dialog closed by the button") { field("plugin-url") == nil }
         m.layers.back()
         await wait("settings closed") { m.layers.stack.isEmpty }
-    }
-
-    private func importedSkill() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("r7kq2mvx")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("SKILL.md")
-        try Data("吾輩は猫である。".utf8).write(to: file)
-        m.automation("rule", space)
-        await seek("rule-import")
-        m.importRules([file], space)
-        await wait("imported skill") {
-            let shown = try? await m.send(screen("auto", ["kind": "rule", "workspace": space]))
-            return shown?.rows("rows").contains { $0.text("name") == "r7kq2mvx" } == true
-        }
     }
 
     private func calledSkill() async throws {

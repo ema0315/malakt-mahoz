@@ -258,24 +258,25 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (failure is Away) nudge() else fail(failure.message ?: otherwise)
     }
 
-    private val unsaid = mutableMapOf<String, List<String>>()
+    private val unsaid = mutableListOf<String>()
 
     fun fail(text: String, aloud: Boolean = false) {
         if (text.isEmpty()) return
         if (aloud || !locked) layers.say(text)
-        unsaid[profile] = unsaid[profile].orEmpty() + text
+        unsaid.add(text)
         record()
     }
 
     fun record() {
-        if (locked) return
+        if (locked || unsaid.isEmpty()) return
         val target = profile
-        val texts = unsaid.remove(target) ?: return
+        val texts = unsaid.toList()
+        unsaid.clear()
         scope.launch {
             try {
                 if (texts.count { call(native("fault", "text" to it), target).optBoolean("made") } > 0) load()
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { unsaid[target] = unsaid[target].orEmpty() + texts }
+            catch (_: Exception) { unsaid.addAll(texts) }
         }
     }
 

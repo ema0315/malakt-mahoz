@@ -236,24 +236,26 @@ private let earlierKeys: [String: String] = [
 
     func fail(_ error: Error) { if error is Away { nudge() } else { fail(error.localizedDescription) } }
 
-    private var unsaid: [String: [String]] = [:]
+    private var unsaid: [String] = []
 
     func fail(_ text: String, aloud: Bool = false) {
         guard !text.isEmpty else { return }
         if aloud || !locked { layers.say(text) }
-        unsaid[profile, default: []].append(text)
+        unsaid.append(text)
         record()
     }
 
     func record() {
+        guard !locked, !unsaid.isEmpty else { return }
         let target = profile
-        guard !locked, let texts = unsaid.removeValue(forKey: target) else { return }
+        let texts = unsaid
+        unsaid = []
         Task {
             do {
                 var made = false
                 for text in texts { made = try await call(native("fault", ["text": text]), target).flag("made") || made }
                 if made { try await load() }
-            } catch { unsaid[target, default: []] += texts }
+            } catch { unsaid += texts }
         }
     }
 
