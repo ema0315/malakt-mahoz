@@ -876,6 +876,22 @@ pub(crate) fn setting_card(cx: &App) -> Div {
         .border_color(theme.border.opacity(0.6))
 }
 
+fn note_mark(
+    name: &'static str,
+    note: &'static str,
+    theme: &gpui_kit::component::Theme,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("setting-note-{name}")))
+        .flex_none()
+        .child(app_icon("info").small().text_color(theme.muted_foreground))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(note).build(window, cx)
+        })
+        .test_support()
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn setting_line(
     name: &'static str,
@@ -896,19 +912,10 @@ pub(crate) fn setting_line(
                 row()
                     .gap_1()
                     .child(div().min_w_0().text_sm().child(name))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("setting-note-{name}")))
-                            .flex_none()
-                            .child(app_icon("info").small().text_color(theme.muted_foreground))
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(note).build(window, cx)
-                            })
-                            .test_support(),
-                    ),
+                    .child(note_mark(name, note, theme)),
             ),
             _ => d
-                .child(div().text_sm().child(name))
+                .when(!name.is_empty(), |d| d.child(div().text_sm().child(name)))
                 .when_some(note, |d, note| {
                     d.child(
                         div()
@@ -927,6 +934,7 @@ pub(crate) fn setting_line(
     } else {
         control
     };
+    let label = (!name.is_empty() || note.is_some()).then_some(label);
     let line = if wide {
         col()
             .map(|d| {
@@ -936,7 +944,7 @@ pub(crate) fn setting_line(
                     d.py_4().gap_3()
                 }
             })
-            .child(label)
+            .children(label)
             .child(control)
     } else {
         row()
@@ -951,7 +959,7 @@ pub(crate) fn setting_line(
             })
             .gap_x_4()
             .gap_y_2()
-            .child(label)
+            .children(label)
             .child(control)
     };
     line.when(!first, |d| {
@@ -8634,9 +8642,39 @@ impl MainView {
             .filter(|item| item.section == section)
             .partition(|item| folding && item.key.folds());
         let listing = laid.arrange == Arrange::Rows && laid.query.is_empty();
+        let single = laid
+            .shown
+            .iter()
+            .filter(|s| s.page() == section.page())
+            .count()
+            == 1;
+        let named_row = listing && {
+            let mut own = laid.items.iter().filter(|item| item.section == section);
+            own.next()
+                .is_some_and(|item| item.key.listed() && item.key.list_title() == section.label())
+                && own.next().is_none()
+        };
+        let label = !(named_row || single && section.label() == section.page().label());
+        let tight = laid.arrange == Arrange::Columns;
+        let repeated = {
+            let mut own = laid.items.iter().filter(|item| item.section == section);
+            own.next()
+                .filter(|item| label && item.name == section.label())
+                .filter(|_| own.next().is_none())
+        };
+        let noted = repeated.and_then(|item| item.note).filter(|_| tight);
+        let repeated = repeated.map(|item| item.key);
         let line = |this: &Self, item: &Setting, first: bool, cx: &mut Context<Self>| {
             let line = if listing && item.key.listed() {
                 this.list_line(item.key, first, cx)
+            } else if repeated == Some(item.key) {
+                let unnamed = Setting {
+                    name: "",
+                    note: item.note.filter(|_| !tight),
+                    words: String::new(),
+                    ..*item
+                };
+                this.setting_row(&unnamed, first, cx)
             } else {
                 this.setting_row(item, first, cx)
             };
@@ -8698,19 +8736,6 @@ impl MainView {
                 }
             }
         }
-        let single = laid
-            .shown
-            .iter()
-            .filter(|s| s.page() == section.page())
-            .count()
-            == 1;
-        let named_row = listing && {
-            let mut own = laid.items.iter().filter(|item| item.section == section);
-            own.next()
-                .is_some_and(|item| item.key.listed() && item.key.list_title() == section.label())
-                && own.next().is_none()
-        };
-        let label = !(named_row || single && section.label() == section.page().label());
         let heading = label.then(|| {
             row()
                 .px_1()
@@ -8718,6 +8743,7 @@ impl MainView {
                 .text_color(theme.muted_foreground)
                 .child(app_icon(section.icon()).small())
                 .child(div().min_w_0().child(section.label()))
+                .children(noted.map(|note| note_mark(section.label(), note, &theme)))
         });
         if laid.arrange == Arrange::Columns && !laid.compact {
             return block
@@ -9992,14 +10018,7 @@ impl MainView {
                     .download_settings
                     .update(cx, |settings, cx| settings.control(row_kind, cx));
                 return setting_line(
-                    item.name,
-                    item.note,
-                    control,
-                    row_kind.wide(),
-                    first,
-                    narrow,
-                    tight,
-                    &theme,
+                    item.name, item.note, control, false, first, narrow, tight, &theme,
                 );
             }
             SettingKey::Ai(row_kind) => {

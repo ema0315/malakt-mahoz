@@ -114,17 +114,25 @@ pub(crate) fn bar_chart(id: &'static str, title: &'static str, bars: &[Bar], cx:
                 .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
                 .test_support(),
         );
-        labels = labels.child(div().flex_1().min_w_0().flex().justify_center().when(
-            labelled(ix),
-            |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(bar.label.clone()),
-                )
-            },
-        ));
+        labels = labels.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .map(|d| match ix {
+                    _ if ix + 1 == bars.len() => d.justify_end(),
+                    0 => d.justify_start(),
+                    _ => d.justify_center(),
+                })
+                .when(labelled(ix), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(bar.label.clone()),
+                    )
+                }),
+        );
     }
     let top = bars.iter().map(Bar::total).max().unwrap_or(0);
     col()

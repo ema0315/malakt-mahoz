@@ -20,12 +20,6 @@ pub enum DownloadRow {
     Subfolder,
 }
 
-impl DownloadRow {
-    pub fn wide(self) -> bool {
-        self == DownloadRow::Subfolder
-    }
-}
-
 pub struct DownloadSettings {
     pattern: Entity<InputState>,
     pattern_loaded: String,
@@ -236,10 +230,23 @@ impl DownloadSettings {
                     }
                 });
                 col()
+                    .items_end()
                     .gap_2()
                     .child(
                         row()
                             .gap_3()
+                            .child(
+                                div()
+                                    .id("download-pattern")
+                                    .w(px(220.))
+                                    .child(
+                                        Input::new(&self.pattern)
+                                            .small()
+                                            .disabled(!on)
+                                            .aria_label(say!("日付のフォルダの形式")),
+                                    )
+                                    .test_support(),
+                            )
                             .child(crate::render::on_off(
                                 on,
                                 Switch::new("download-subfolder").checked(on).on_click(
@@ -263,19 +270,7 @@ impl DownloadSettings {
                                     }),
                                 ),
                                 cx,
-                            ))
-                            .child(
-                                div()
-                                    .id("download-pattern")
-                                    .w(px(220.))
-                                    .child(
-                                        Input::new(&self.pattern)
-                                            .small()
-                                            .disabled(!on)
-                                            .aria_label(say!("日付のフォルダの形式")),
-                                    )
-                                    .test_support(),
-                            ),
+                            )),
                     )
                     .when_some(preview.filter(|_| error.is_none()), |d, preview| {
                         d.child(
