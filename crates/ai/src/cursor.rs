@@ -918,6 +918,11 @@ pub fn cli_program(
         .to_owned()
 }
 
+pub fn cli_here(installed: impl Fn(&str) -> bool, versions: Option<&Path>, launcher: &str) -> bool {
+    versions.and_then(|dir| newest_cli(dir, launcher)).is_some()
+        || CLI_PROGRAMS.into_iter().any(installed)
+}
+
 pub fn cli_result(stdout: &str) -> Option<Value> {
     stdout.lines().rev().find_map(|line| {
         let line = line.trim().trim_start_matches('\u{feff}');
@@ -1332,6 +1337,20 @@ mod tests {
             "cursor-agent"
         );
         assert_eq!(cli_program(|_| false, None, "cursor-agent"), "cursor-agent");
+    }
+
+    #[test]
+    fn a_cursor_in_its_versions_folder_or_on_the_path_counts_as_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let version = dir.path().join("2026.12.10-8b2e4d1");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(version.join("cursor-agent"), "").unwrap();
+        let here = |installed: &str, versions: Option<&Path>| {
+            cli_here(|p| p == installed, versions, "cursor-agent")
+        };
+        assert!(here("", Some(dir.path())));
+        assert!(here("agent", None));
+        assert!(!here("", None));
     }
 
     #[test]
