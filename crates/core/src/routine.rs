@@ -47,6 +47,7 @@ pub struct Routine {
     pub branch: String,
     #[serde(default)]
     pub hook: bool,
+    #[serde(default)]
     pub watch: String,
     #[serde(default)]
     pub task: Option<TaskEventKind>,
@@ -604,7 +605,7 @@ impl Store {
                  OR EXISTS(SELECT 1 FROM bot_routines r \
                  LEFT JOIN routine_task s ON s.routine_id = r.id \
                  WHERE r.enabled = 1 AND r.on_task != '' AND (s.seen IS NULL \
-                 OR EXISTS(SELECT 1 FROM changes WHERE created_at > s.seen)))",
+                 OR EXISTS(SELECT 1 FROM task_feed WHERE seq > s.seen)))",
             )?
             .query_row(params![now], |r| r.get(0))?)
     }
@@ -660,9 +661,21 @@ impl Store {
         Ok(taken? > 0)
     }
 
+    pub fn webhook_run(&self, r: &Routine) -> Result<bool> {
+        Ok(r.hook && self.hooked_body(r)?.is_some())
+    }
+
     pub fn claim_routine(&mut self, now: &str) -> Result<Option<Routine>> {
+        self.claim_routine_unless(now, |_, _| false)
+    }
+
+    pub fn claim_routine_unless(
+        &mut self,
+        now: &str,
+        held: impl Fn(&Store, &Routine) -> bool,
+    ) -> Result<Option<Routine>> {
         loop {
-            match self.next_routine(now)? {
+            match self.next_routine_of(now, |s, r| !held(s, r))? {
                 None => return Ok(None),
                 Some(Next::Asked(routine)) => {
                     self.take_asked_routine(&routine.id)?;
@@ -783,6 +796,26 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let ws = s.create_workspace(None, "仕事").unwrap();
         (s, ws.id)
+    }
+
+    #[test]
+    fn a_routine_exported_without_triggers_reads_with_none() {
+        let old = serde_json::json!({
+            "id": "q7xk2mvp", "workspace_id": null, "bot_id": "w4n9zt",
+            "name": "k3vn8rtc", "rule": Rule::weekly("2026-03-02"), "enabled": true,
+            "next_at": "2026-03-02", "position": 0, "created_at": 0, "updated_at": 0,
+        });
+        let routine: Routine = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            (
+                routine.repo,
+                routine.branch,
+                routine.hook,
+                routine.watch,
+                routine.task
+            ),
+            (String::new(), String::new(), false, String::new(), None)
+        );
     }
 
     fn weekly_at(from: &str, time: &str) -> Rule {
@@ -906,6 +939,32 @@ mod tests {
         assert_eq!(moved.watch, "");
         assert!(!s.see_head(&r, "m2kx9pqa").unwrap());
         assert!(clean_watch("q7xk2mvp").is_err());
+    }
+
+    #[test]
+    fn a_held_webhook_stays_queued_and_keeps_every_body_apart_from_its_instruction() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 08:00";
+        let r = s
+            .create_routine(Some(&ws), None, "h3nd8wzr", None, now)
+            .unwrap();
+        let patch = RoutinePatch {
+            hook: Some(true),
+            ..prompt("吾輩は猫である。")
+        };
+        let r = s.update_routine(&r.id, &patch, now).unwrap();
+        assert!(!s.webhook_run(&r).unwrap());
+        s.receive_hook(&r.id, "w4n9zt").unwrap();
+        assert_eq!(s.claim_routine_unless(now, |_, _| true).unwrap(), None);
+        s.receive_hook(&r.id, "h8mk45").unwrap();
+        assert_eq!(s.claim_routine(now).unwrap(), Some(r.clone()));
+        assert!(s.webhook_run(&r).unwrap());
+        let message = r.hooked_message(&s).unwrap();
+        assert!(message.contains("吾輩は猫である。"));
+        assert!(message.ends_with("w4n9zt\nh8mk45"));
+        assert!(!r.hooked_place(&s).unwrap().contains("w4n9zt"));
+        s.run_routine_now(&r.id).unwrap();
+        assert!(!s.webhook_run(&r).unwrap());
     }
 
     #[test]

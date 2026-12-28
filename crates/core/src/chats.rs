@@ -115,6 +115,15 @@ pub fn index(store: &Store) -> Result<Index> {
     Ok(index.unwrap_or_default())
 }
 
+pub fn usual(store: &Store, bot: &str) -> Result<Option<String>> {
+    let main = store.main_ai_bot()?.id;
+    let rows = index(store)?.chats.into_iter();
+    let mut own = rows.filter(|row| row.comment.is_none());
+    Ok(own
+        .find(|row| row.bot.as_ref().unwrap_or(&main) == bot)
+        .map(|row| row.id))
+}
+
 pub fn save_index(store: &mut Store, index: &Index) -> Result<()> {
     store.set_setting(INDEX, Some(&serde_json::to_string(index)?))
 }

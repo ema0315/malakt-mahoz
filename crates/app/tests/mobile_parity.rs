@@ -27,8 +27,9 @@ const NOT_SHOWN_ON_THE_DESKTOP: &[&str] = &["listed_open_counts", "usage"];
 
 const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("ai_skill", "ai_skills"),
+    ("all_routines", "next_routine"),
     ("catch_rule", "catch_rules"),
-    ("claim_routine", "finish_due_routine"),
+    ("claim_routine_unless", "finish_due_routine"),
     ("comments_changed_since", "add_comment"),
     ("comments_imported", "add_comment"),
     ("comments_written_since", "add_comment"),

@@ -2300,6 +2300,7 @@ pub(crate) fn insert_change(
     now: i64,
     actor: &Actor,
 ) -> rusqlite::Result<usize> {
+    crate::task_events::feed(conn, task_id, field, new, now, actor)?;
     conn.prepare_cached(
         "INSERT INTO changes(id, task_id, field, old_value, new_value, created_at, actor) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

@@ -10014,6 +10014,89 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert_eq!(notices(cx).len(), 3);
 }
 
+fn hooked_routine(store: &mut Store, bot: Option<&str>) -> malakt_core::routine::Routine {
+    let now = "2099-01-05 08:00";
+    let made = store
+        .create_routine(None, bot, "h3nd8wzr", None, now)
+        .unwrap();
+    let patch = malakt_core::routine::RoutinePatch {
+        hook: Some(true),
+        prompt: Some("吾輩は猫である。".into()),
+        ..Default::default()
+    };
+    store.update_routine(&made.id, &patch, now).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_run(
+    cx: &mut TestAppContext,
+) {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = hooked_routine(&mut store, None);
+    let world = start_keyed(cx, store, "sk-ant-1");
+    session(cx).update(cx, |s, cx| s.set_auto_run(true, cx));
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    let receive = |cx: &mut TestAppContext, body: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| db.store.receive_hook(&made.id, body).unwrap())
+        })
+    };
+    let run = |cx: &mut TestAppContext| {
+        session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx))
+    };
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    assert!(receive(cx, "w4n9zt"));
+    assert_eq!(run(cx), 1);
+    wait(cx, "確認カード", |s| s.pending.is_some());
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    assert!(read(cx, |s| {
+        s.items
+            .iter()
+            .any(|i| matches!(i, Item::User(text) if text.contains("w4n9zt")))
+    }));
+
+    assert!(receive(cx, "h8mk45"));
+    assert_eq!(run(cx), 0);
+    world.reply(text_reply("名前はまだ無い。"));
+    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Deny, cx));
+    wait(cx, "返事", |s| !s.busy);
+
+    world.reply(text_reply("どこで生れたか"));
+    assert_eq!(run(cx), 1);
+    wait(cx, "次の返事", |s| {
+        !s.busy
+            && s.items
+                .iter()
+                .any(|i| matches!(i, Item::User(text) if text.contains("h8mk45")))
+    });
+}
+
+#[gpui_kit::test]
+fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("t6wy8k", "").unwrap();
+    let made = hooked_routine(&mut store, Some(&helper.id));
+    let world = start_keyed(cx, store, "sk-ant-1");
+    let front = read(cx, |s| s.chat_id().to_owned());
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.receive_hook(&made.id, "w4n9zt").unwrap()
+        })
+    });
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 1);
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), front);
+    let notices = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
+    let chat = notices[0].chat_id.clone().unwrap();
+    session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
+    wait(cx, "確認カード", |s| s.pending.is_some());
+    world.reply(text_reply("名前はまだ無い。"));
+    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Allow, cx));
+    wait(cx, "返事", |s| !s.busy);
+}
+
 #[gpui_kit::test]
 fn a_branch_routine_runs_when_the_branch_moves(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -14637,6 +14720,10 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
 }
 
 fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
+    enable_example_plugin_with(cx, "")
+}
+
+fn enable_example_plugin_with(cx: &mut TestAppContext, top: &str) -> tempfile::TempDir {
     use malakt_mahoz::plugins;
     let root = tempfile::tempdir().unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -14646,6 +14733,9 @@ fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
     for file in ["plugin.toml", "plugin.wasm"] {
         std::fs::copy(example.join(file), dir.join(file)).unwrap();
     }
+    let manifest = dir.join("plugin.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{top}{text}")).unwrap();
     let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -14671,6 +14761,20 @@ fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
         plugins::refresh(cx);
     });
     root
+}
+
+#[gpui_kit::test]
+fn a_tool_of_a_plugin_with_hosts_is_not_a_reading_tool(cx: &mut TestAppContext) {
+    let store = Store::open_in_memory().unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
+    let reads = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::plugins::plugin_tool("task-markdown__checklist", cx))
+            .map(|(_, _, reads)| reads)
+    };
+    let _plain = enable_example_plugin(cx);
+    assert_eq!(reads(cx), Some(true));
+    let _hosted = enable_example_plugin_with(cx, "hosts = [\"q7xk2mvp.example\"]\n");
+    assert_eq!(reads(cx), Some(false));
 }
 
 #[gpui_kit::test]
@@ -20054,4 +20158,103 @@ fn a_bot_renamed_while_it_replies_keeps_the_chat_and_is_named_anew_in_the_next_r
     assert!(system.contains("獰悪"), "{system}");
     assert!(!system.contains("書生"), "{system}");
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+}
+
+#[gpui_kit::test]
+fn an_enabled_plugin_runs_once_for_an_added_task_and_once_for_its_completion(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::plugins;
+    use malakt_plugins::{shelf, Approval};
+
+    start(cx);
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("q7xk2mvp");
+    std::fs::create_dir(&folder).unwrap();
+    let request = json!({"name": "create_task", "args": {"title": "名前はまだ無い"}}).to_string();
+    let stores: String = request
+        .bytes()
+        .enumerate()
+        .map(|(i, b)| {
+            format!("(call $store (i64.add (local.get $p) (i64.const {i})) (i32.const {b}))")
+        })
+        .collect();
+    let wasm = format!(
+        r#"(module
+            (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+            (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+            (import "extism:host/user" "call_tool" (func $call (param i64) (result i64)))
+            (func (export "event") (result i32) (local $p i64)
+              (local.set $p (call $alloc (i64.const {})))
+              {stores}
+              (drop (call $call (local.get $p)))
+              (i32.const 0)))"#,
+        request.len()
+    );
+    std::fs::write(folder.join("plugin.wasm"), wat::parse_str(wasm).unwrap()).unwrap();
+    let about = "id = \"q7xk2mvp\"\nname = \"h3nd8wzr\"\nversion = \"1\"\napi = 1\n\
+                 permissions = [\"write\"]\nevents = [\"added\", \"completed\"]\n";
+    std::fs::write(folder.join("plugin.toml"), about).unwrap();
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            s.set_setting(plugins::SETTING_DEFAULT, Some("off"))
+                .unwrap();
+            s.set_setting(plugins::SETTING_DIRS, Some(&folders))
+                .unwrap();
+        });
+        plugins::refresh(cx);
+        let approved = plugins::get(cx)
+            .found
+            .plugins
+            .iter()
+            .map(|p| (p.manifest.id.clone(), Approval::of(p)))
+            .collect();
+        db::shared(cx).update(cx, |db, _| {
+            shelf::save_approved(&mut db.store, &approved).unwrap();
+        });
+        plugins::refresh(cx);
+    });
+    let made = |cx: &mut TestAppContext| {
+        all_tasks(cx)
+            .iter()
+            .filter(|t| t.title == "名前はまだ無い")
+            .count()
+    };
+    let hand = |cx: &mut TestAppContext, expected: usize| {
+        session(cx).update(cx, |s, cx| s.hand_task_events(cx));
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if made(cx) == expected {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(Duration::from_millis(100));
+        }
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        assert_eq!(made(cx), expected);
+    };
+    hand(cx, 0);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_task(None, &TaskDraft::titled("吾輩は猫である"))
+                .unwrap()
+        })
+    });
+    hand(cx, 1);
+    hand(cx, 1);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_task_status(&task.id, Status::Completed)
+                .unwrap();
+        })
+    });
+    hand(cx, 2);
+    hand(cx, 2);
 }

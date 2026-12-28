@@ -147,6 +147,7 @@ pub fn watch_state(text: &str) -> Result<Option<String>, String> {
     }
     match object.get("state") {
         None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.is_empty() => Ok(None),
         Some(Value::String(s)) if s.chars().count() > MAX_OUTCOME_CHARS => Err(say!(
             "結果の state が長すぎます（{MAX_OUTCOME_CHARS} 文字まで）",
             MAX_OUTCOME_CHARS
@@ -666,6 +667,7 @@ mod tests {
         assert_eq!(tool_result(" ").unwrap(), "{}");
         assert_eq!(watch_state("").unwrap(), None);
         assert_eq!(watch_state(r#"{"state": null}"#).unwrap(), None);
+        assert_eq!(watch_state(r#"{"state": ""}"#).unwrap(), None);
         assert_eq!(
             watch_state(r#"{"state": "w4n9zt"}"#).unwrap().as_deref(),
             Some("w4n9zt")

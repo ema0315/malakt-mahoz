@@ -119,6 +119,7 @@ enum Command {
 
 const COOKIES: &str = ".cookies";
 static WRITING: Mutex<()> = Mutex::new(());
+static FILE: Mutex<()> = Mutex::new(());
 static COPYING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 pub fn profile_of(host: &Key) -> String {
@@ -130,7 +131,11 @@ pub fn profile_of(host: &Key) -> String {
 }
 
 fn saved(path: &Path) -> Result<Option<Far>> {
-    match fs::read(beside(path, ".pc")) {
+    let read = {
+        let _one = held(&FILE);
+        fs::read(beside(path, ".pc"))
+    };
+    match read {
         Ok(text) => Ok(Some(
             serde_json::from_slice(&text).context(say!("PC のプロファイルの情報を読めません"))?,
         )),
@@ -142,7 +147,9 @@ fn saved(path: &Path) -> Result<Option<Far>> {
 fn save(path: &Path, far: &Far) -> Result<()> {
     let at = beside(path, ".pc");
     let next = beside(path, ".pc.new");
-    fs::write(&next, serde_json::to_vec(far)?)?;
+    let text = serde_json::to_vec(far)?;
+    let _one = held(&FILE);
+    fs::write(&next, text)?;
     fs::rename(&next, &at)?;
     Ok(())
 }
