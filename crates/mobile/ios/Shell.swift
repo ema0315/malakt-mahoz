@@ -136,8 +136,8 @@ struct LockScreen: View {
 
 extension LockScreen {
     var greeting: String {
-        let all = [tr("おかえりなさい！"), tr("待っていましたよ！"), tr("また会えましたね！"), tr("さあ、始めましょう！")]
-        return all[m.greeting % all.count]
+        let all = Words.greetings
+        return all.isEmpty ? tr("おかえりなさい！") : tr(all[m.greeting % all.count])
     }
 }
 

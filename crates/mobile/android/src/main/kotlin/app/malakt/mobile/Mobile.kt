@@ -87,7 +87,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             shut.value = on
             Main.holdHttp(on)
         }
-    var greeting = (0..3).random()
+    var greeting = (0 until 10_000).random()
         private set
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null

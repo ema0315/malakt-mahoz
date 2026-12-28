@@ -135,8 +135,8 @@ fun LockScreen(m: Mobile, locked: Boolean) {
 }
 
 private fun greeting(turn: Int): String {
-    val all = listOf(tr("おかえりなさい！"), tr("待っていましたよ！"), tr("また会えましたね！"), tr("さあ、始めましょう！"))
-    return all[turn % all.size]
+    val all = Words.greetings
+    return if (all.isEmpty()) tr("おかえりなさい！") else tr(all[turn % all.size])
 }
 
 @Composable

@@ -15,6 +15,7 @@ macro_rules! shipped {
                 "android-bot", "android-settings", "phone", "screens", "screens-settings",
                 "core-emoji", "core-tasks", "core-store", "core-rest", "ai-tools", "ai-service",
                 "ai-watch", "outside", "terminal", "languages",
+                "greetings",
             ),
         )),+];
     };
