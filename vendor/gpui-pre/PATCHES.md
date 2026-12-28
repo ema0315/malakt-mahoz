@@ -64,6 +64,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけ�
 - 元の gpui は、`TimedTransformation` で動かせるのが SVG だけでした。画像を動かすには毎コマ view を作り直す必要がありました。
 - `Window::with_image_motion` の中で描いた画像は、ウィンドウが画面に出す直前に `TimedTransformation` の平行移動の分だけ動かします。view は作り直しません。
 - テスト用に、動かしている画像の場所を返す `Window::image_motions` と、描いた回数を返す `Window::draws` を足しました。
+- 角丸の切り抜きで分けた片は、始めの位置にかからないものも残します。画像が動いて入る片が欠けるためです（`image-motion-reach.patch`）。
 - アプリの `crates/app/src/bot_look.rs` が使い、`crates/app/tests/bot_state.rs` の `every_place_bobs_a_picture_face_without_redrawing` が確かめます。
 
 動きだけで画面に出し直す間隔を、テストで読めるようにしました（`animation-interval.patch`）。
@@ -106,7 +107,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch`、`animation-interval.patch`、`fit-stale-ranges.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch`、`animation-interval.patch`、`fit-stale-ranges.patch`、`image-motion-reach.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
@@ -184,6 +185,6 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけ�
 外側の前の絵を使った回のあとで、中の前の絵を使う view が、別の場所の絵を写さないようにしました（`fit-stale-ranges.patch`）。
 
 - `cached` の view は、描いた結果が前のコマのどこにあるかを範囲（`ViewElementState` の `prepaint_range`・`paint_range`・`layout_kept`）で覚えます。外側の view が前の絵を使う回は中の view を通らないので、範囲が古いままでした。そのあと外側を作り直すと、`fit` の行と `keep_when_outer_redraws` の view は古い範囲を写し、ほかの行や自分の写しが混ざって、描くたびに 1 コマの中身が数倍に増えました（bot のウィンドウが 1〜10 秒固まった）。
-- `reuse_prepaint` と `reuse_paint` が、写す範囲の中の view の範囲を、写した先へずらします。写す範囲の外を指す文字の形の範囲（文字を並べていない view の初期値を含む）は空に戻します。
+- `reuse_prepaint` と `reuse_paint` が、写す範囲の中の view の範囲を、写した先へずらします。
 - `redraw_counts` の `ops` が、描いたコマの描画命令の数を返し、`--features hangs` の記録の `redraws` に出ます。
-- `crates/app/src/part.rs` の `kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused` と `a_cached_view_is_reused_inside_a_reused_view_that_follows_text` が確かめます。
+- `crates/app/src/part.rs` の `kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused` が確かめます。

@@ -3313,6 +3313,55 @@ every_place!(
     updates_api_cost_after_a_reply_here
 );
 
+fn silent_reply() -> Value {
+    json!({"stop_reason": "end_turn", "content": []})
+}
+
+fn last_item_here(cx: &mut TestAppContext, here: &Here) -> Option<Item> {
+    let cx = &mut here.cx(cx);
+    cx.update(|cx| here.chat.read(cx).session().read(cx).items.last().cloned())
+}
+
+fn asks_again_for_a_silent_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(silent_reply());
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    assert_eq!(world.sent_count(), 2, "{spot:?}");
+    assert_eq!(
+        last_item_here(cx, &here),
+        Some(Item::Assistant("名前はまだ無い。".into())),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_asks_again_for_a_silent_reply_here,
+    asks_again_for_a_silent_reply_here
+);
+
+fn tells_why_when_a_bot_stays_silent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(silent_reply());
+    world.reply(silent_reply());
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    assert_eq!(world.sent_count(), 2, "{spot:?}");
+    assert_eq!(
+        last_item_here(cx, &here),
+        Some(Item::Error(
+            "bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした".into()
+        )),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_tells_why_when_a_bot_stays_silent_here,
+    tells_why_when_a_bot_stays_silent_here
+);
+
 fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
@@ -6152,7 +6201,7 @@ fn assert_paced(cx: &mut TestAppContext, window: AnyWindowHandle, spot: Spot) {
     );
 }
 
-fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
+fn picture_face_here(cx: &mut TestAppContext, spot: Spot) -> (World, Here) {
     let world = start(cx);
     let mut picture = Vec::new();
     image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 80, 120, 255]))
@@ -6173,10 +6222,50 @@ fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spo
         },
     );
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let cx = &mut here.cx(cx);
+    let on = &mut here.cx(cx);
     world.say_back("はい");
-    say_here(cx, &here, "はい");
-    wait_here(cx, &here, "生れたかと");
+    say_here(on, &here, "はい");
+    wait_here(on, &here, "生れたかと");
+    (world, here)
+}
+
+fn keeps_a_bobbing_picture_inside_the_round_corners_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    choice: malakt_mahoz::theme::Choice,
+) {
+    let (_world, here) = picture_face_here(cx, spot);
+    let cx = &mut here.cx(cx);
+    let window = here.window;
+    bring_forward(cx, window);
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.busy = true;
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, cx| {
+        malakt_mahoz::theme::set(choice, window, cx).unwrap()
+    });
+    for _ in 0..30 {
+        frame_at(cx, window);
+    }
+    let moving = cx
+        .update_window(window, |_, window, _| window.image_motions().len())
+        .unwrap();
+    assert!(moving > 0, "{spot:?} {choice:?}");
+    round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+}
+
+every_place_for_each!(every_place_keeps_a_bobbing_picture_inside_the_round_corners, keeps_a_bobbing_picture_inside_the_round_corners_here, {
+    light => malakt_mahoz::theme::Choice::Light,
+    dark => malakt_mahoz::theme::Choice::Dark,
+});
+
+fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
+    let (_world, here) = picture_face_here(cx, spot);
+    let cx = &mut here.cx(cx);
     let window = here.window;
     bring_forward(cx, window);
     let frame = |cx: &mut TestAppContext| frame_at(cx, window);
@@ -12755,6 +12844,29 @@ every_place!(
     the_service_button_names_the_kind_only_where_it_fits,
     the_service_button_names_the_kind_only_where_it_fits_here
 );
+
+fn keeps_the_narrow_buttons_inside_the_round_corners_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    choice: malakt_mahoz::theme::Choice,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let on = &mut here.cx(cx);
+    ui(on, here.window, |window, cx| {
+        malakt_mahoz::theme::set(choice, window, cx).unwrap()
+    });
+    gpui_kit::VisualTestContext::from_window(here.window, on)
+        .simulate_resize(gpui_kit::size(px(240.), px(800.)));
+    cx.run_until_parked();
+    on.run_until_parked();
+    assert!(found_here(cx, &here, "ai-pills"), "{spot:?} {choice:?}");
+    round_corners_show_what_is_around(on, here.window, &format!("{spot:?} {choice:?}"));
+}
+every_place_for_each!(every_place_keeps_the_narrow_buttons_inside_the_round_corners, keeps_the_narrow_buttons_inside_the_round_corners_here, {
+    light => malakt_mahoz::theme::Choice::Light,
+    dark => malakt_mahoz::theme::Choice::Dark,
+});
 
 const OPEN_LISTS: [(&str, &str); 2] = [
     ("ai-model-open", "ai-model"),

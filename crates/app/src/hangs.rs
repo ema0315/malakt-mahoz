@@ -34,12 +34,14 @@ pub fn start(cx: &mut App) {
             let drained = collector.collect_unseen();
             let mut summary = summarize(&drained.entries, origin, drained.lost, &mut file);
             let now = gpui_kit::redraw_counts();
-            summary["redraws"] = serde_json::json!({
-                "full": now.full - seen.full,
-                "partial": now.partial - seen.partial,
-                "partial_pixels": now.partial_pixels - seen.partial_pixels,
-                "ops": now.ops - seen.ops,
-            });
+            if cfg!(target_os = "windows") {
+                summary["redraws"] = serde_json::json!({
+                    "full": now.full - seen.full,
+                    "partial": now.partial - seen.partial,
+                    "partial_pixels": now.partial_pixels - seen.partial_pixels,
+                    "ops": now.ops - seen.ops,
+                });
+            }
             seen = now;
             if writeln!(file, "{summary}")
                 .and_then(|()| file.flush())

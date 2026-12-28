@@ -313,8 +313,8 @@ impl PriceList {
         }
     }
 
-    pub fn session(&self, rows: &[UsageRow]) -> f64 {
-        bill(rows, self.kept.as_deref(), "").map_or(0., |bill| bill.month)
+    pub fn session(&self, rows: &[UsageRow]) -> Option<f64> {
+        bill(rows, self.kept.as_deref(), "").map(|bill| bill.month)
     }
 
     pub fn bill(&self, rows: &[UsageRow], today: &str) -> Result<Option<Bill>, String> {
@@ -696,6 +696,8 @@ mod tests {
         assert!(!list.wants(&rows, How::See));
         assert_eq!(list.bill(&rows, "2026-12-09"), Err("h3nd8wzr".into()));
         assert!(list.bill(&reported, "2026-12-09").unwrap().is_some());
+        assert_eq!(list.session(&rows), None);
+        assert_eq!(list.session(&reported), Some(0.25));
         assert!(list.wants(&rows, How::Open));
         let price = crate::usage::Price {
             input: 2.,

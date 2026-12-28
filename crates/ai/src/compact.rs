@@ -899,18 +899,26 @@ pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, St
         let mut left = POOL_READ_CHARS;
         let mut skipped = number("offset").unwrap_or(0);
         let mut next = None;
+        let alone = from == to && args.get("brief").and_then(Value::as_bool) != Some(true);
+        let after = |ix: usize, offset: usize| {
+            let mut after = serde_json::json!({"from": ix, "to": to, "offset": offset});
+            if ix == to && !alone {
+                after["brief"] = true.into();
+            }
+            after
+        };
         for (ix, turn) in turns.iter().enumerate().take(to + 1).skip(from) {
-            let text = in_range(turn, ix, from == to);
+            let text = in_range(turn, ix, alone);
             let rest: String = text.chars().skip(skipped).collect();
             let count = rest.chars().count();
             if left == 0 {
-                next = Some(serde_json::json!({"from": ix, "to": to, "offset": 0}));
+                next = Some(after(ix, 0));
                 break;
             }
             let shown: String = rest.chars().take(left).collect();
             items.push(serde_json::json!({"n": ix, "role": role(turn), "text": shown}));
             if count > left {
-                next = Some(serde_json::json!({"from": ix, "to": to, "offset": skipped + left}));
+                next = Some(after(ix, skipped + left));
                 break;
             }
             left -= count;
@@ -1313,6 +1321,30 @@ mod tests {
         assert!(read(json!({"from": 0})).contains("t4hz9w"));
         assert!(read(json!({"from": 1})).contains("w4n9zt"));
         assert!(read(json!({"query": "w4n9zt"})).contains("\"hits\":[]"));
+    }
+
+    #[test]
+    fn a_read_of_a_range_stays_brief_when_it_goes_on_into_the_last_turn() {
+        let turns = vec![
+            Turn::User("q".repeat(POOL_READ_CHARS)),
+            Turn::Tool {
+                id: "h3".into(),
+                name: DELEGATE.into(),
+                output: format!("q7xk2mvp{WORK_MARK}t4hz9w"),
+                is_error: false,
+            },
+        ];
+        let read = |args: Value| -> Value {
+            serde_json::from_str(&read_pool(&turns, "", &args).unwrap()).unwrap()
+        };
+        let first = read(json!({"from": 0, "to": 1}));
+        assert_eq!(
+            first["next"],
+            json!({"from": 1, "to": 1, "offset": 0, "brief": true})
+        );
+        let rest = read(first["next"].clone())["turns"][0]["text"].to_string();
+        assert!(rest.contains("q7xk2mvp"), "{rest}");
+        assert!(!rest.contains("t4hz9w"), "{rest}");
     }
 
     #[test]
