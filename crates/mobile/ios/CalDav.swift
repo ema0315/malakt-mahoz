@@ -531,6 +531,7 @@ private struct AccountForm: View {
                     }
                 }
                 m.layers.close(layer)
+                m.layers.inform(reply.text("message"))
                 try await m.load()
             } catch { fault = error.localizedDescription }
         }

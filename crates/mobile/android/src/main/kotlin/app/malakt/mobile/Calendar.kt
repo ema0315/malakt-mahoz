@@ -224,13 +224,18 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
 
     fun sync() = run {
         look()
+        var added = 0
+        var updated = 0
         try {
             for (pair in pairs) {
                 val calendar = calendar(pair) ?: continue
                 if (space(pair).isEmpty()) continue
-                sync(pair, calendar)
+                val made = sync(pair, calendar)
+                added += made.optInt("added")
+                updated += made.optInt("updated")
             }
         } finally { m.run { m.load() } }
+        m.layers.inform(listOfNotNull(tr("追加 {n} 件", "n" to added).takeIf { added > 0 }, tr("更新 {n} 件", "n" to updated).takeIf { updated > 0 }).joinToString("　").ifEmpty { tr("変更なし") })
     }
 
     private suspend fun sync(pair: CalendarPair, calendar: Shelf): JSONObject = offMain {

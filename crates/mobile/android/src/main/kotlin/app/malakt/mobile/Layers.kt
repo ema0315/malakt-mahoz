@@ -216,6 +216,20 @@ class Layers(private val scope: CoroutineScope) {
         notice = Notice(notice?.texts.orEmpty() - text + text)
     }
 
+    var info by mutableStateOf<String?>(null)
+        private set
+    private var fading: Job? = null
+
+    fun inform(text: String) {
+        if (text.isEmpty()) return
+        fading?.cancel()
+        info = text
+        fading = scope.launch {
+            delay(3_000)
+            info = null
+        }
+    }
+
     fun unfold() {
         val texts = notice?.texts ?: return
         hush()
@@ -281,6 +295,7 @@ fun Host(layers: Layers, content: @Composable () -> Unit) = CompositionLocalProv
         layers.stack.forEachIndexed { index, layer -> key(layer) { Show(layer, layers, index < top) } }
         layers.tip?.let { Bubble(it) }
         layers.notice?.let { Toast(it, layers) }
+        layers.info?.let { Info(it) }
     }
 }
 
@@ -454,6 +469,24 @@ fun Modifier.keep(change: (Rect) -> Unit): Modifier = onGloballyPositioned { cha
 private fun Bubble(tip: Tip) = Anchored(tip.at, corner = Corner.Free) {
     Box(Modifier.rise(Rise.Low, Round.md).panel(C.popover, C.border, Round.md).padding(horizontal = s(2), vertical = s(1))) {
         Txt(tip.text, size = Size.XS, color = C.popoverText, lines = 1)
+    }
+}
+
+@Composable
+private fun BoxScope.Info(text: String) {
+    val shade = remember(text) { Animatable(1f) }
+    LaunchedEffect(text) {
+        delay(2_700)
+        shade.animateTo(0f, tween(300))
+    }
+    Box(
+        Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start = s(4), end = s(4), top = reach(s(7)) * 2 + s(6))
+            .graphicsLayer { alpha = shade.value }
+            .rise(Rise.Mid, Round.md).panel(C.popover.copy(alpha = .8f), C.border, Round.md)
+            .semantics(mergeDescendants = false) { liveRegion = LiveRegionMode.Polite }
+            .testTag("info").padding(horizontal = s(3), vertical = s(2)),
+    ) {
+        Txt(text, color = C.popoverText)
     }
 }
 
