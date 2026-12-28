@@ -42,7 +42,7 @@ crates/app/src/term/bot.rs	ターミナル {id} のシェルは終わってい�
 crates/app/src/term/bot.rs	ターミナル {id} はありません。list で開いているターミナルを調べてください
 crates/app/src/term/bot.rs	ターミナル {tab} で開いている（名前は {name}）
 crates/app/src/term/bot.rs	ターミナル {} では、エージェントの CLI を起動していません
-crates/app/src/term/bot.rs	会話 {session} が、このチャットにありません。メッセージの補足にある会話の ID を渡してください
+crates/app/src/term/bot.rs	会話 {session} は、このチャットで起動していないので resume で開けません。open の command に CLI の再開のコマンド（agy なら agy --conversation {session}）を書いて開いてください
 crates/app/src/term/bot.rs	会話 {session} は、ターミナル {tab} で開いています。同じ会話は 2 か所で開けません。ターミナル {tab} に send で頼んでください
 crates/app/src/term/bot.rs	閉じている
 crates/app/src/term/groups.rs	action が必要です
