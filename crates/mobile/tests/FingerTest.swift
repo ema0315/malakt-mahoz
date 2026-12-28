@@ -598,6 +598,21 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheUsageOfAPcPutsTheKeyboardAway() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_PICKER"] = "1"
+        app.launch()
+        guard wait("bot of the PC", 120, { thing("model").exists && thing("model").label.contains("n3v8qd") }) else { return }
+        touch("message")
+        guard wait("keyboard before the usage", 12, { keyboard.exists }) else { return }
+        touch("usage")
+        wait("keyboard put away by the usage") { !keyboard.exists }
+        touch("usage-close")
+        wait("usage closed") { !thing("usage-close").exists }
+    }
+
+    @MainActor
     func testTheRowOfBotsRolls() {
         continueAfterFailure = true
         launch()

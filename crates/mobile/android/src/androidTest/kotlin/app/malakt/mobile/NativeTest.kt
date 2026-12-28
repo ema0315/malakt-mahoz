@@ -4765,7 +4765,7 @@ open class NativeTest : Screens() {
         tap("calendar-into:$calendar")
         tap("pick:$space")
         capture("calendar")
-        val (workspace, into) = listOf("ワークスペース", "追加先").map { ui.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().size.height }
+        val (workspace, into) = listOf("ワークスペース", "追加先").map { ui.onNodeWithText(tr(it), useUnmergedTree = true).fetchSemanticsNode().size.height }
         assertEquals(into, workspace)
         tap("calendar-sync")
         until { calendarTasks().any { it.text("title") == CAT } }
