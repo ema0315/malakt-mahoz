@@ -441,6 +441,7 @@ const PREVIEW_WIDTH: Pixels = px(300.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
 pub(crate) const NARROW: Pixels = px(448.);
+const UPDATE_LABEL: Pixels = px(720.);
 const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::Light, "sun"),
     (crate::theme::Choice::Dark, "moon"),
@@ -3011,6 +3012,18 @@ impl MainView {
                 .gap_1()
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
+                .children(update_ready.map(|version| {
+                    let labelled = window.viewport_size().width >= UPDATE_LABEL;
+                    feel::gloss(
+                        button("update-now")
+                            .icon(app_icon("refresh-cw"))
+                            .when(labelled, |b| b.label(say!("再起動して更新")))
+                            .ghost()
+                            .small()
+                            .tooltip(say!("v{version} に更新して再起動", version))
+                            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
+                    )
+                }))
                 .child(if window.viewport_size().width < NARROW {
                     self.theme_menu(cx)
                 } else {
@@ -3034,16 +3047,6 @@ impl MainView {
                         .tooltip("bots")
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_ai(window, cx))),
                 ))
-                .children(update_ready.map(|version| {
-                    feel::gloss(
-                        button("update-now")
-                            .icon(app_icon("refresh-cw"))
-                            .ghost()
-                            .small()
-                            .tooltip(say!("v{version} に更新して再起動", version))
-                            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
-                    )
-                }))
                 .child(
                     div()
                         .relative()
@@ -8470,12 +8473,28 @@ impl MainView {
                     .overflow_y_scrollbar(),
             )
             .child(
-                div()
+                col()
                     .px_3()
                     .pt_2()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    .gap_2()
+                    .items_start()
+                    .children(crate::update::ready_version(cx).map(|version| {
+                        feel::gloss(
+                            button("settings-update-now")
+                                .icon(app_icon("refresh-cw"))
+                                .label(say!("再起動して更新"))
+                                .outline()
+                                .small()
+                                .tooltip(say!("v{version} に更新して再起動", version))
+                                .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
+                        )
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    ),
             )
             .into_any_element()
     }
