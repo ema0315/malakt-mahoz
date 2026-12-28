@@ -3352,17 +3352,6 @@ impl MainView {
         }
     }
 
-    fn select<T: Clone + 'static>(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        options: Vec<(SharedString, bool, T)>,
-        apply: fn(&mut MainView, T),
-        cx: &mut Context<Self>,
-    ) -> Div {
-        self.select_with(id, label, options, apply, false, cx)
-    }
-
     fn filter_select<T: Clone + 'static>(
         &self,
         id: &'static str,
@@ -3371,52 +3360,8 @@ impl MainView {
         apply: fn(&mut MainView, T),
         cx: &mut Context<Self>,
     ) -> Div {
-        self.select_with(id, label, options, apply, true, cx)
-    }
-
-    fn select_with<T: Clone + 'static>(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        options: Vec<(SharedString, bool, T)>,
-        apply: fn(&mut MainView, T),
-        clearable: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let reset = clearable
-            .then(|| options.first().map(|o| (!o.1, o.2.clone())))
-            .flatten();
-        let current = options
-            .iter()
-            .find(|o| o.1)
-            .map(|o| o.0.clone())
-            .unwrap_or_default();
-        let view = cx.entity().downgrade();
-        let button = button(id)
-            .framed(cx)
-            .w_full()
-            .child(
-                row()
-                    .w_full()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().truncate().child(current))
-                    .child(app_icon("chevron-down").xsmall().flex_none()),
-            )
-            .pop_menu(move |mut menu, _, _| {
-                for (label, checked, value) in options.iter().cloned() {
-                    let view = view.clone();
-                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                apply(this, value.clone());
-                                this.refilter();
-                                cx.notify();
-                            });
-                        },
-                    ));
-                }
-                menu
-            });
+        let reset = options.first().map(|o| (!o.1, o.2.clone()));
+        let button = self.option_menu(id, options, apply, cx);
         let control = row()
             .w_full()
             .gap_1()
@@ -3440,8 +3385,136 @@ impl MainView {
             })
     }
 
-    fn render_filters(&self, cx: &mut Context<Self>) -> Div {
+    fn option_menu<T: Clone + 'static>(
+        &self,
+        id: &'static str,
+        options: Vec<(SharedString, bool, T)>,
+        apply: fn(&mut MainView, T),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current = options
+            .iter()
+            .find(|o| o.1)
+            .map(|o| o.0.clone())
+            .unwrap_or_default();
+        let view = cx.entity().downgrade();
+        button(id)
+            .framed(cx)
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().truncate().child(current))
+                    .child(app_icon("chevron-down").xsmall().flex_none()),
+            )
+            .pop_menu(move |mut menu, _, _| {
+                for (label, checked, value) in options.iter().cloned() {
+                    let view = view.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                apply(this, value.clone());
+                                this.refilter();
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    fn render_list_controls(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
+        let q = &self.query;
+        let sort = Sort::ALL
+            .into_iter()
+            .map(|s| (SharedString::from(s.label()), q.sort == s, s))
+            .collect();
+        let narrowed = q.active_count() - usize::from(!q.q.trim().is_empty());
+        let label: SharedString = if narrowed == 0 {
+            say!("絞り込み").into()
+        } else {
+            say!("絞り込み {n}", n = narrowed).into()
+        };
+        let open = self.list_filters_open;
+        col()
+            .flex_none()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_3()
+                    .p_3()
+                    .child(
+                        col().flex_1().min_w(px(180.)).gap_1().child(
+                            row()
+                                .w_full()
+                                .gap_1()
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new(&self.inputs.search)
+                                            .id("task-search")
+                                            .aria_label(say!("検索"))
+                                            .prefix(app_icon("search").small()),
+                                    ),
+                                )
+                                .child(clear_filter(
+                                    "task-search-clear",
+                                    !q.q.trim().is_empty(),
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.query.q.clear();
+                                        this.inputs
+                                            .search
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        this.load_inner_texts(cx);
+                                        this.refilter();
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                    )
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap_3()
+                            .child(feel::gloss(
+                                button("filters-toggle")
+                                    .framed(cx)
+                                    .map_button(|b| {
+                                        use gpui_kit::component::Selectable as _;
+                                        b.selected(open || narrowed > 0)
+                                    })
+                                    .child(
+                                        row().gap_1().child(label).child(
+                                            app_icon(if open {
+                                                "chevron-up"
+                                            } else {
+                                                "chevron-down"
+                                            })
+                                            .xsmall(),
+                                        ),
+                                    )
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.list_filters_open = !this.list_filters_open;
+                                        cx.notify();
+                                    })),
+                            ))
+                            .child(div().w(px(170.)).child(self.option_menu(
+                                "f-sort",
+                                sort,
+                                |this, v| this.query.sort = v,
+                                cx,
+                            ))),
+                    ),
+            )
+            .when(open, |d| d.child(self.render_filters(cx)))
+    }
+
+    fn render_filters(&self, cx: &mut Context<Self>) -> Div {
         let q = &self.query;
         let mut status = vec![(say!("すべて").into(), q.status.is_none(), None)];
         for s in Status::ALL {
@@ -3504,51 +3577,13 @@ impl MainView {
         for f in view::TimeFilter::ALL {
             time.push((f.label().into(), q.time == Some(f), Some(f)));
         }
-        let sort = Sort::ALL
-            .into_iter()
-            .map(|s| (SharedString::from(s.label()), q.sort == s, s))
-            .collect();
         row()
-            .flex_none()
+            .w_full()
             .flex_wrap()
             .items_end()
             .gap_3()
-            .p_3()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                col()
-                    .flex_1()
-                    .min_w(px(180.))
-                    .gap_1()
-                    .child(field_label(say!("検索"), cx))
-                    .child(
-                        row()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.inputs.search)
-                                        .id("task-search")
-                                        .aria_label(say!("検索"))
-                                        .prefix(app_icon("search").small()),
-                                ),
-                            )
-                            .child(clear_filter(
-                                "task-search-clear",
-                                !q.q.trim().is_empty(),
-                                cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.query.q.clear();
-                                    this.inputs
-                                        .search
-                                        .update(cx, |s, cx| s.set_value("", window, cx));
-                                    this.load_inner_texts(cx);
-                                    this.refilter();
-                                    cx.notify();
-                                }),
-                            )),
-                    ),
-            )
+            .px_3()
+            .pb_3()
             .child(self.filter_select(
                 "f-status",
                 say!("状態"),
@@ -3589,13 +3624,6 @@ impl MainView {
                 say!("予想工数"),
                 time,
                 |this, v| this.query.time = v,
-                cx,
-            ))
-            .child(self.select(
-                "f-sort",
-                say!("並び順"),
-                sort,
-                |this, v| this.query.sort = v,
                 cx,
             ))
     }
@@ -3919,7 +3947,7 @@ impl MainView {
                         cx,
                     )),
             )
-            .child(self.render_filters(cx))
+            .child(self.render_list_controls(cx))
             .when(!self.selected.is_empty(), |d| {
                 d.child(div().p_2().child(self.render_bulk_bar(cx)))
             })

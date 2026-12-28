@@ -1381,6 +1381,7 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
     assert_eq!(go(cx, Nav::Unfiled), ["買い物"]);
     assert_eq!(go(cx, Nav::All), ["PR", "issue", "感じ", "買い物"]);
 
+    click(cx, window, "filters-toggle");
     assert!(visible(cx, window, "f-category"));
 
     go(cx, Nav::Workspace(a.clone()));
@@ -9189,6 +9190,7 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
         ui(cx, window, |window, _| out = Some(window.find(id).bounds()));
         out.unwrap()
     };
+    click(cx, window, "filters-toggle");
     let before: Vec<_> = ids.iter().map(|id| place(cx, id)).collect();
     for id in ids {
         assert!(disabled(cx, id), "{id} めじめした");
@@ -17683,6 +17685,7 @@ fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext)
     };
     assert_eq!(titles(cx).len(), 2);
 
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-time");
     pick(cx, window, "予想工数あり");
     cx.update(|cx| assert_eq!(view.read(cx).query.time, Some(TimeFilter::Estimated)));
@@ -21952,6 +21955,7 @@ fn a_low_priority_filter_bulk_change_then_undo_and_redo_keep_the_hidden_rows(
         (task.status, task.priority)
     };
 
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-priority");
     pick(cx, window, "低");
     let low = visible(cx);
@@ -22773,6 +22777,7 @@ fn a_hidden_column_sort_and_status_filter_survive_a_completion_and_a_reopen(
     });
     assert_eq!(visible(cx), vec![b.clone(), c.clone(), a.clone()]);
 
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-status");
     pick(cx, window, "進行中");
     cx.update(|cx| assert_eq!(view.read(cx).query.status, Some(Status::InProcess)));
@@ -23077,6 +23082,7 @@ fn a_renamed_assignee_shows_under_the_new_name_in_the_filter_and_the_list(cx: &m
                 .collect::<Vec<_>>()
         })
     };
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-assignee");
     pick(cx, window, "w3nd8tra");
     assert_eq!(listed(cx), vec!["じめじめした所".to_owned()]);
@@ -23526,6 +23532,7 @@ fn a_filtered_bulk_due_and_move_then_a_rename_and_three_undos_go_back_one_by_one
         })
     };
 
+    click(cx, window, "filters-toggle");
     click(cx, window, "f-priority");
     pick(cx, window, "低");
     assert_eq!(visible(cx), 3);
@@ -24756,4 +24763,20 @@ fn asking_to_undo_over_the_artifact_list_comes_back_to_the_list(cx: &mut TestApp
             assert!(view.read(cx).modal == Modal::Artifacts);
         });
     }
+}
+
+#[gpui_kit::test]
+fn the_filters_open_under_one_button_and_close_by_escape(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "nav-all");
+    assert!(!found(cx, window, "f-status"));
+    assert!(visible(cx, window, "f-sort"));
+    click(cx, window, "filters-toggle");
+    assert!(visible(cx, window, "f-status"));
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "f-status"));
+    click(cx, window, "filters-toggle");
+    click(cx, window, "filters-toggle");
+    cx.update(|cx| assert!(!view.read(cx).list_filters_open));
 }
