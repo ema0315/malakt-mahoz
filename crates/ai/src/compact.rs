@@ -681,6 +681,16 @@ fn chunked(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     }
 }
 
+pub fn continued(head: &[Turn], turns: &[Turn], from: usize) -> Vec<Turn> {
+    let read = without_read_text(turns);
+    let reports = used::without_work_logs(&read);
+    let packed = table::packed_results(&reports);
+    let old = used::without_old_results(&packed);
+    let mut tail = Cow::Borrowed(&old[from.min(old.len())..]);
+    terminal::shorten(&mut tail);
+    head.iter().chain(tail.iter()).cloned().collect()
+}
+
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     fitted(turns, room, squeezed, false, false)
 }

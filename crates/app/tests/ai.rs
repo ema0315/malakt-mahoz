@@ -14937,7 +14937,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         index.contains("\ntask-markdown__checklist: プラグイン「Markdown でコピー」のツール。"),
         "{index}"
     );
-    let read = &sent[2].2["messages"][2]["content"][0];
+    let read = &sent[2].2["messages"][4]["content"][0];
     assert_eq!(read["is_error"], false);
     let read: Value = serde_json::from_str(read["content"].as_str().unwrap()).unwrap();
     assert!(read[0]["description"]
@@ -14945,7 +14945,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         .unwrap()
         .starts_with("プラグイン「Markdown でコピー」のツール。"));
     assert_eq!(read[0]["input_schema"]["required"], json!(["task_id"]));
-    let result = &sent[3].2["messages"][4]["content"][0];
+    let result = &sent[3].2["messages"][6]["content"][0];
     assert_eq!(result["is_error"], false);
     let text: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
     assert_eq!(

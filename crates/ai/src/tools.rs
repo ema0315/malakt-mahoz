@@ -5625,6 +5625,26 @@ mod tests {
     }
 
     #[test]
+    fn the_part_a_talker_and_its_worker_share_stays_within_the_fixed_size() {
+        use crate::toolbox;
+        let system = system_prompt("");
+        let offered = toolbox::offered(every_tool());
+        let shared = toolbox::shared(&offered, every_tool(), &system);
+        let given: Vec<&str> = shared.iter().map(|t| t.name.as_ref()).collect();
+        for name in [
+            toolbox::DELEGATE,
+            "read_tools",
+            "use_tool",
+            "remember_for_bot",
+        ] {
+            assert!(given.contains(&name), "{name}: {given:?}");
+        }
+        let guides: String = guides_for(&given).into_iter().map(|(_, g)| g).collect();
+        let size = crate::compact::fixed_tokens(&format!("{system}{guides}"), &shared);
+        assert!(size <= crate::compact::FIXED_TOKENS, "{size}");
+    }
+
+    #[test]
     fn the_fixed_part_is_the_same_bytes_every_time() {
         use crate::toolbox;
         let made = || {
