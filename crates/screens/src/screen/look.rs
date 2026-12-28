@@ -79,6 +79,21 @@ fn color(s: &Store, key: &str) -> Result<Option<palette::Color>> {
     Ok(s.setting(key)?.as_deref().and_then(palette::Color::parse))
 }
 
+pub fn greeter(s: &Store) -> Result<Value> {
+    if !malakt_core::lock::shows_bot(s)? {
+        return Ok(json!({"shows":false}));
+    }
+    let Ok(bot) = s.main_ai_bot() else {
+        return Ok(json!({"shows":true,"face":{}}));
+    };
+    let icon = bot.icon_name().to_owned();
+    Ok(json!({
+        "shows":true,
+        "face":{"icon":icon,"tint":bot.color.as_deref().and_then(palette::tint)},
+        "art":draw(s, &[icon])?
+    }))
+}
+
 pub fn draw(s: &Store, names: &[String]) -> Result<Value> {
     let mut out = Map::new();
     for name in names {

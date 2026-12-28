@@ -122,8 +122,12 @@ fun LockScreen(m: Mobile, locked: Boolean) {
         AppMark(Size.LG)
         if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
-            LockBot()
-            Box(Modifier.size(s(20), s(3)).background(C.foreground.copy(alpha = .1f), CircleShape))
+            var greeter by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
+            LaunchedEffect(m.profile) { greeter = m.greeter() }
+            if (greeter?.optBoolean("shows") != false) {
+                LockBot(greeter?.optJSONObject("face"))
+                Box(Modifier.size(s(20), s(3)).background(C.foreground.copy(alpha = .1f), CircleShape))
+            }
             Txt(greeting(m.greeting), Modifier.padding(horizontal = s(4)), size = 2f, bold = true, align = TextAlign.Center)
             Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
@@ -140,15 +144,17 @@ private fun greeting(turn: Int): String {
 }
 
 @Composable
-private fun LockBot() {
+private fun LockBot(face: JSONObject?) {
     val at = if (Look.still) null else rememberInfiniteTransition(label = "").animateFloat(
         1f, -1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "",
     )
-    Box(
-        Modifier.size(s(32)).graphicsLayer { translationY = (at?.value ?: 0f) * s(2).toPx() }.background(C.primary.copy(alpha = .16f), CircleShape),
-        Alignment.Center,
-    ) {
-        Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = s(18), tint = C.primary)
+    val size = s(32)
+    Box(Modifier.size(size).graphicsLayer { translationY = (at?.value ?: 0f) * s(2).toPx() }, Alignment.Center) {
+        if (face == null) return@Box
+        if (face.text("icon").isNotEmpty()) Face(face, size)
+        else Box(Modifier.size(size).background(C.primary.copy(alpha = .16f), CircleShape), Alignment.Center) {
+            Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = s(18), tint = C.primary)
+        }
     }
 }
 

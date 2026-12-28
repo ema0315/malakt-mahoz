@@ -551,7 +551,7 @@ enum Art {
         }
     }
 
-    private static func keep(_ found: Record, _ began: Int? = nil) {
+    static func keep(_ found: Record, _ began: Int? = nil) {
         let made = found.compactMapValues { ($0 as? Record).map(Drawing.init) }
         lock.withLock {
             guard began == nil || began == era else { return }

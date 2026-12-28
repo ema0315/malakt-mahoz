@@ -4255,7 +4255,7 @@
     {
       "name": "lock",
       "group": "app",
-      "description": "ロック。lock_now は今すぐロック、enable はロックを有効にする、disable はロックを無効にする、set_options はロックの設定を変え、渡した項目だけが変わる。有効と無効は、OS の認証のパスキーが出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数で、0 で自動でロックしない。locked_notices は、ロック中の OS の通知に出すもの。title は通知の 1 行を出し、hidden は「新しい通知があります」だけを出す。今の値は get_screen の lock にある。",
+      "description": "ロック。lock_now は今すぐロック、enable はロックを有効にする、disable はロックを無効にする、set_options はロックの設定を変え、渡した項目だけが変わる。有効と無効は、OS の認証のパスキーが出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数で、0 で自動でロックしない。locked_notices は、ロック中の OS の通知に出すもの。title は通知の 1 行を出し、hidden は「新しい通知があります」だけを出す。lock_screen_bot は、ロック画面にメインの bot を出すか。今の値は get_screen の lock にある。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -4287,6 +4287,9 @@
               "title",
               "hidden"
             ]
+          },
+          "lock_screen_bot": {
+            "type": "boolean"
           }
         },
         "required": [

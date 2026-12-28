@@ -436,7 +436,7 @@ object Art {
         if (began == era.get()) keep(found)
     }
 
-    private fun keep(found: JSONObject) {
+    fun keep(found: JSONObject) {
         for (name in found.keys()) {
             drawings[name] = drawing(found.optJSONObject(name) ?: continue)
             stale.remove(name)

@@ -704,6 +704,18 @@ private let earlierKeys: [String: String] = [
         run { _ = try await Rust.later(held, ["forget": held]) }
     }
 
+    func greeter() async -> Record? {
+        let held = path
+        do {
+            let said = try await Rust.later(held, ["greeter": held])
+            Art.keep(said.obj("art"))
+            return said
+        } catch {
+            fail(error)
+            return nil
+        }
+    }
+
     func keep() {
         saveWindows()
         if !locked { do { try drafts.save() } catch { fail(tr("書きかけの文を残せませんでした")) } }

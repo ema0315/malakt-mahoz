@@ -260,6 +260,16 @@ pub fn set_locked_notices(store: &mut Store, notices: LockedNotices) -> Result<(
     }
 }
 
+const BOT_KEY: &str = "lock.screen_bot";
+
+pub fn shows_bot(store: &Store) -> Result<bool> {
+    Ok(store.setting(BOT_KEY)?.as_deref() != Some("0"))
+}
+
+pub fn set_shows_bot(store: &mut Store, shows: bool) -> Result<()> {
+    store.set_setting(BOT_KEY, (!shows).then_some("0"))
+}
+
 pub fn is_enabled(store: &Store) -> Result<bool> {
     Ok(store.setting(KEY)?.is_some() || store.setting(OLD_KEY)?.is_some())
 }
@@ -285,6 +295,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_bot_is_on_the_lock_screen_until_it_is_turned_off() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert!(shows_bot(&s).unwrap());
+        set_shows_bot(&mut s, false).unwrap();
+        assert!(!shows_bot(&s).unwrap());
+        set_shows_bot(&mut s, true).unwrap();
+        assert!(shows_bot(&s).unwrap());
+    }
 
     #[test]
     fn two_screens_on_one_computer_open_and_lock_together() {
