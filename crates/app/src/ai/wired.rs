@@ -235,6 +235,7 @@ pub struct Desk {
     picked: Arc<Mutex<HashMap<String, Choice>>>,
     apart: Arc<Mutex<HashMap<String, Lent>>>,
     rooms: Arc<OnceLock<WeakRooms>>,
+    kept: kept::Shared,
     changes: async_channel::Sender<(String, u64)>,
     heard: async_channel::Receiver<(String, u64)>,
 }
@@ -242,7 +243,15 @@ pub struct Desk {
 impl Desk {
     pub fn new(bridge: Bridge, session: &Entity<Session>, cx: &App) -> Self {
         let (changes, heard) = async_channel::unbounded();
+        let kept = kept::Shared::default();
+        let left = kept.clone();
+        cx.on_app_quit(move |_| {
+            kept::lock(&left).clear();
+            async {}
+        })
+        .detach();
         Self {
+            kept,
             bridge,
             session: session.downgrade(),
             config: session.read(cx).config.clone(),
@@ -331,6 +340,7 @@ impl Desk {
     }
 
     pub(super) fn give_back(&self, chat: &str) {
+        kept::lock(&self.kept).close(chat);
         open(&self.apart).remove(chat);
         open(&self.agents).remove(chat);
     }
@@ -415,7 +425,10 @@ impl Host for Desk {
             effort,
             key,
             context: Mutex::default(),
-            kept: kept::Keep::default(),
+            kept: Some(kept::Keep {
+                kept: self.kept.clone(),
+                chat: start.chat.to_owned(),
+            }),
             work,
             remembers: true,
         });
@@ -464,7 +477,7 @@ impl Host for Desk {
             effort: Effort::Default,
             key,
             context: Mutex::default(),
-            kept: kept::Keep::default(),
+            kept: None,
             work: None,
             remembers: false,
         });
@@ -575,6 +588,7 @@ impl Host for Desk {
     }
 
     fn halted(&self, chat: &str) {
+        kept::lock(&self.kept).close(chat);
         let (live, agents, own) = (self.live(chat), self.agents.clone(), chat.to_owned());
         self.bridge.halt(chat, move |cx| {
             open(&agents).remove(&own);
@@ -617,7 +631,7 @@ struct Wired {
     effort: Effort,
     key: String,
     context: Mutex<Option<u32>>,
-    kept: kept::Keep,
+    kept: Option<kept::Keep>,
     work: Option<malakt_ai::side::Work>,
     remembers: bool,
 }
@@ -652,7 +666,7 @@ impl Wired {
                     effort,
                     prompt,
                     writing: Some(&mut writing),
-                    keep: Some(keep),
+                    keep,
                     work,
                     remembers,
                 };

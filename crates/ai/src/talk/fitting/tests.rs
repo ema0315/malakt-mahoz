@@ -22,6 +22,7 @@ struct Mock {
     store: Option<Store>,
     plan: bool,
     stops: Cell<bool>,
+    agent: bool,
 }
 
 impl Mock {
@@ -36,7 +37,10 @@ impl Mock {
 impl Line for Mock {
     fn endpoint(&self) -> Result<Endpoint, String> {
         Ok(Endpoint {
-            wire: Wire::Chat,
+            wire: match self.agent {
+                true => Wire::Cursor,
+                false => Wire::Chat,
+            },
             url: "https://q7xk2mvp.example".into(),
             headers: Vec::new(),
             fallbacks: false,
@@ -235,4 +239,53 @@ fn an_artifact_the_user_rewrote_is_told_before_sending() {
     talk.turns.push(Turn::User("k3vn8rtc".into()));
     talk.round(&ask, &mock, &|_| {}).unwrap();
     assert_eq!(talk.turns[5], Turn::User("k3vn8rtc".into()));
+}
+
+#[test]
+fn an_agent_is_sent_the_tools_of_done_requests_again() {
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "list_tasks".into(),
+        args: json!({}),
+    };
+    let asked = |turns: &[Turn], wire: Wire| {
+        let tools = crate::toolbox::offered(crate::tools::definitions());
+        let line = Mock {
+            agent: wire == Wire::Cursor,
+            ..Mock::new(vec![match wire {
+                Wire::Cursor => Ok(json!({ "result": TEXT })),
+                _ => said(),
+            }])
+        };
+        let ask = Ask {
+            tools: &tools,
+            ..ask("q7xk2mvp", None)
+        };
+        Talk::new(turns.to_vec())
+            .round(&ask, &line, &|_| {})
+            .unwrap();
+        line.bodies.take().remove(0)
+    };
+    let turns = [
+        Turn::User("吾輩は猫である".into()),
+        Turn::Assistant {
+            text: String::new(),
+            calls: vec![call],
+            raw: None,
+        },
+        Turn::Tool {
+            id: "c1".into(),
+            name: "list_tasks".into(),
+            output: "zr4n8wdc".into(),
+            is_error: false,
+        },
+        Turn::Assistant {
+            text: TEXT.into(),
+            calls: Vec::new(),
+            raw: None,
+        },
+        Turn::User("名前はまだ無い".into()),
+    ];
+    assert!(asked(&turns, Wire::Cursor).contains("zr4n8wdc"));
+    assert!(!asked(&turns, Wire::Chat).contains("zr4n8wdc"));
 }
