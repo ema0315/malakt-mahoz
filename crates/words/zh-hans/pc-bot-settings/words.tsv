@@ -276,3 +276,6 @@ API 料金	API 费用
 期限なし@access	无期限
 標準（{value}）@basis	默认（{value}）
 ワークスペースの設定（{value}）@basis	工作区设置（{value}）
+{path} を読めませんでした: {error}	无法读取 {path}：{error}
+{path} は空です	{path} 为空
+ファイルを選ぶ画面を開けませんでした。{error}	无法打开文件选择界面。{error}

@@ -110,6 +110,40 @@ impl AiSettings {
         });
     }
 
+    fn choose_skill_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(say!("取り込む").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.skills_error = Some(
+                            say!("ファイルを選ぶ画面を開けませんでした。{error}", error).into(),
+                        );
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| this.import_skill_files(&paths, cx));
+        })
+        .detach();
+    }
+
+    pub fn import_skill_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        if !self.save_open_skill(cx) {
+            return;
+        }
+        let scope = self.skills_scope.clone();
+        self.write_skills(cx, |s| s.import_ai_skill_files(scope.as_deref(), paths));
+    }
+
     pub fn restore_default_skill(&mut self, key: &'static str, cx: &mut Context<Self>) {
         if self.save_open_skill(cx) {
             self.write_skills(cx, |s| s.restore_default_ai_skill(key));
@@ -356,12 +390,21 @@ impl AiSettings {
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| this.add_skill(window, cx))),
         );
+        let import = feel::gloss(
+            button("ai-skill-import")
+                .icon(app_icon("upload"))
+                .label(say!("ファイルから取り込む"))
+                .ghost()
+                .small()
+                .on_click(cx.listener(|this, _, window, cx| this.choose_skill_files(window, cx))),
+        );
         let top = row()
             .gap_1()
             .when(picker, |d| {
                 d.child(div().w(CONTROL_WIDTH).min_w_0().child(scope_menu))
             })
             .child(div().flex_1())
+            .child(import)
             .child(add);
 
         let mut list = col()
@@ -385,8 +428,13 @@ impl AiSettings {
             ));
         }
         col()
+            .id("ai-skills-drop")
             .w_full()
             .gap_2()
+            .drag_over::<ExternalPaths>(crate::render::drop_tint)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.import_skill_files(paths.paths(), cx)
+            }))
             .child(top)
             .when(
                 !(skills.is_empty() && folders.is_empty() && lost.is_empty()),
@@ -402,6 +450,7 @@ impl AiSettings {
                         .test_support(),
                 )
             })
+            .test_support()
             .into_any_element()
     }
 
