@@ -4391,12 +4391,17 @@ private let turnLimit = 120
 
     private func mirrorUnguarded() async throws {
         _ = try await mirroredTasks()
+        try await act("app_icon", ["icon": "squirrel", "color": nil])
+        try await m.load()
         m.verified(false)
         await wait("no lock") { m.locked && shows("lock-turn-on") && button("fab") == nil }
+        await wait("icon of the app without the lock") { !marks("app-mark-icon").isEmpty }
         await wait("copy without the lock") { await titles().isEmpty }
         await capture("mirror-needs-lock")
         m.verified(true)
         await wait("lock again", 30) { !m.locked && m.edits && button("fab") != nil }
+        try await act("app_icon", ["icon": nil, "color": nil])
+        try await m.load()
     }
 
     private func mirrorDropped() async throws {
@@ -5314,11 +5319,15 @@ private let turnLimit = 120
         let idle = try await m.send(native("mcp", ["command": "status"]))
         let server = try await m.send(native("mcp", ["command": "start", "port": 39217, "epoch": idle["epoch"]])).text("url")
         m.verified(true)
+        try await act("app_icon", ["icon": "squirrel", "color": nil])
+        try await m.load()
         let greeting = m.greeting
         m.lock()
         m.lock()
         check(m.greeting == greeting + 1, "one greeting for each lock")
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
+        await wait("lock screen in the middle") { middled() }
+        check(marks("app-mark-icon").isEmpty, "icon of the app on the lock screen")
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
         check(m.shell.isEmpty && m.base["mainBot"] == nil && m.base.obj("jobs")["waiting"] == nil && !m.base.rows("services").isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
         check(!m.talks.values.contains { !$0.held && $0.thread == nil && $0.editing == nil && $0.routine.isEmpty && $0.later.isEmpty && !$0.history.isEmpty }, "still chats forgotten behind the lock")
@@ -5335,10 +5344,20 @@ private let turnLimit = 120
         m.verified(false)
         check(!m.lockEnabled, "lock turned off")
         check(await answers(server, shut), "key after the lock")
+        try await act("app_icon", ["icon": nil, "color": nil])
+        try await m.load()
         Rust.stopHttp()
         for key in [shut, open] { _ = try await m.send(native("access", ["command": "revoke", "id": key.selfID])) }
         await enter("composer", "")
         await tap("detail-close")
+    }
+
+    private func marks(_ tag: String) -> [UIView] { views(window).filter { $0.accessibilityIdentifier == tag } }
+
+    private func middled() -> Bool {
+        guard let mark = marks("app-mark-box").last, let last = button("profile") ?? button("unlock") else { return false }
+        let (top, bottom) = (mark.convert(mark.bounds, to: window).minY, last.convert(last.bounds, to: window).maxY)
+        return abs((top + bottom) / 2 - window.bounds.midY) < 4
     }
 
     private func form() async throws {

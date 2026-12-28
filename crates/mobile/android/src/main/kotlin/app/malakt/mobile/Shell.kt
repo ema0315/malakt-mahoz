@@ -165,7 +165,7 @@ private fun AppMark(size: Float, bare: Boolean = false) {
     val name = Look.data.text("appName").takeIf { Look.data.optBoolean("appNamed") }.orEmpty()
     if (icon.isEmpty() && name.isEmpty()) return
     Line(Modifier.testTag("app-mark")) {
-        if (icon.isNotEmpty()) Icon(icon, size = rem(1.25f), tint = tint(Look.mark.text("appTint"), C.foreground))
+        if (icon.isNotEmpty()) Icon(icon, Modifier.testTag("app-mark-icon"), size = rem(1.25f), tint = tint(Look.mark.text("appTint"), C.foreground))
         if (name.isNotEmpty()) Txt(name, size = size, lines = 1)
     }
 }
