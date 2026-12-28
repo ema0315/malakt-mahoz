@@ -350,6 +350,7 @@ impl After {
             task: call.map(|call| call.task.clone()),
             may_pass: call.is_some_and(|call| !call.named),
             unlisted: false,
+            hooked: false,
         }
     }
 
@@ -7241,6 +7242,7 @@ impl Session {
         }
         let mut started = 0;
         loop {
+            let waiting = self.hooks_that_wait(cx);
             match self.db.read(cx).store.routine_due(now) {
                 Ok(true) => {}
                 Ok(false) => break,
@@ -7251,7 +7253,9 @@ impl Session {
                 }
             }
             let claimed = self.db.update(cx, |db, cx| {
-                let claimed = db.store.claim_routine(now);
+                let claimed = db
+                    .store
+                    .claim_routine_unless(now, |_, r| waiting.contains(&r.id));
                 cx.notify();
                 claimed
             });
@@ -7275,11 +7279,192 @@ impl Session {
         started
     }
 
+    fn hooks_that_wait(&mut self, cx: &mut Context<Self>) -> HashSet<String> {
+        let all = self.db.read(cx).store.all_routines();
+        let hooked: Vec<_> = all
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.hook)
+            .collect();
+        hooked
+            .into_iter()
+            .filter(|r| self.usual_busy(&r.bot_id, cx))
+            .map(|r| r.id)
+            .collect()
+    }
+
+    fn usual_chat(&self, bot: &str, cx: &App) -> Option<String> {
+        let store = &self.db.read(cx).store;
+        let main = store.main_ai_bot().map(|b| b.id).ok();
+        let is = |own: Option<&str>| own.or(main.as_deref()) == Some(bot);
+        if is(self.bot.as_deref()) {
+            let locked = self.locked_chat.as_ref().map(|locked| locked.id.clone());
+            return Some(locked.unwrap_or_else(|| self.conversation.clone()));
+        }
+        let mut open = self.guests.iter().filter(|g| g.views > 0);
+        let pane = open.find_map(|g| {
+            let g = g.session.read(cx);
+            (g.thread.is_none() && is(g.bot.as_deref())).then(|| g.conversation.clone())
+        });
+        pane.or_else(|| chats::usual(store, bot).ok().flatten())
+    }
+
+    fn usual_busy(&mut self, bot: &str, cx: &mut Context<Self>) -> bool {
+        let Some(chat) = self.usual_chat(bot, cx) else {
+            return false;
+        };
+        let locked = self.locked_chat.as_ref();
+        if locked.is_some_and(|locked| locked.id == chat) || self.chat_running(&chat) {
+            return true;
+        }
+        if follow::talks(cx).is_some_and(|talks| !talks.rooms.rests(&chat)) {
+            return true;
+        }
+        if chat == self.conversation {
+            return self.conv_live() || self.auto || self.own_command;
+        }
+        let guests = self.guests.iter().map(|g| &g.session);
+        let parallel = self.parallel.iter().filter(|p| !p.done).map(|p| &p.session);
+        guests
+            .chain(parallel)
+            .map(|s| s.read(cx))
+            .any(|s| s.conversation == chat && s.conv_live())
+    }
+
+    fn post_hooked(
+        &mut self,
+        routine: &malakt_core::routine::Routine,
+        bot: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let store = &self.db.read(cx).store;
+        let text = routine.hooked_message(store).map_err(|e| e.to_string())?;
+        let place = routine.hooked_place(store).map_err(|e| e.to_string())?;
+        let refs = match &routine.workspace_id {
+            Some(id) => {
+                let name = store.workspace(id).map_err(|e| e.to_string())?.name;
+                vec![(id.clone(), SharedString::from(name))]
+            }
+            None => Vec::new(),
+        };
+        let (_, refs) = self.read_attached(&[], &refs, &[], cx)?;
+        let refs = item_json(&Item::Refs(refs))["refs"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let chat = self.usual_chat(bot, cx).unwrap_or_else(malakt_core::new_id);
+        self.guests
+            .retain(|g| g.views > 0 || g.session.read(cx).conversation != chat);
+        self.parallel
+            .retain(|p| !p.done || p.session.read(cx).conversation != chat);
+        let held = self.holder(&chat, cx);
+        if held.is_none() {
+            self.hold_behind(&chat, bot, cx)?;
+        }
+        let holder = held.unwrap_or_else(|| cx.entity());
+        let choice = self.routine_choice(&routine.id);
+        let message = malakt_ai::talk::Message {
+            text,
+            place,
+            refs,
+            workspace: routine.workspace_id.clone(),
+            errand: Some(malakt_ai::talk::Errand {
+                asked: Some(malakt_ai::talk::AskedBy {
+                    name: routine.title(),
+                    ..Default::default()
+                }),
+                title: routine.title(),
+                hooked: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let say =
+            |s: &mut Session, cx: &mut Context<Session>| s.say_hooked(bot, message, choice, cx);
+        let sent = if holder == cx.entity() {
+            let sent = self.in_conv(&chat, false, cx, say);
+            sent.unwrap_or_else(|| Err(say!("会話を始められませんでした").to_owned()))
+        } else {
+            holder.update(cx, say)
+        };
+        if let Err(why) = sent {
+            self.background
+                .retain(|conv| conv.conversation != chat || conv.room.is_some() || conv.busy);
+            return Err(why);
+        }
+        self.follow_room(&chat, cx);
+        let words = routine.prompt.split_whitespace();
+        let excerpt = words.collect::<Vec<_>>().join(" ");
+        let title = pulse::routine_notice(
+            &self
+                .db
+                .read(cx)
+                .store
+                .ai_bot(bot)
+                .map_err(|e| e.to_string())?
+                .name,
+            &routine.name,
+            false,
+        );
+        let dedupe = format!("routine:{}", malakt_core::new_id());
+        self.db
+            .update(cx, |db, cx| {
+                let made = db
+                    .store
+                    .add_bot_check_in_notice(&title, &excerpt, &chat, &dedupe);
+                cx.notify();
+                made
+            })
+            .map(drop)
+            .map_err(|e| say!("「{text}」を通知に出せませんでした: {e}", text = title, e))
+    }
+
+    fn hold_behind(&mut self, chat: &str, bot: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let saved = self.read_talk(chat, cx).map_err(|e| e.to_string())?;
+        let saved: Option<Value> = saved
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let task = self
+            .chats
+            .iter()
+            .find(|c| c.id == chat)
+            .and_then(|c| c.task.clone().map(|task| (task, c.title.clone())));
+        let mut conv = Conv::new(Some(bot.to_owned()), self.turn_shell.clone());
+        conv.conversation = chat.to_owned();
+        conv.chat_task = task;
+        self.swap_conv(&mut conv);
+        if let Some(saved) = &saved {
+            self.load_chat(saved);
+            self.settle();
+            self.saved_chat = self.chat_mark();
+        }
+        self.swap_conv(&mut conv);
+        self.background.push(conv);
+        Ok(())
+    }
+
     fn start_routine(
         &mut self,
         routine: &malakt_core::routine::Routine,
         cx: &mut Context<Self>,
     ) -> bool {
+        match self.db.read(cx).store.webhook_run(routine) {
+            Ok(true) => {
+                return match self.post_hooked(routine, &routine.bot_id, cx) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        self.routine_failed(&routine.name, &why, cx);
+                        false
+                    }
+                };
+            }
+            Ok(false) => {}
+            Err(e) => {
+                self.routine_failed(&routine.name, &e.to_string(), cx);
+                return false;
+            }
+        }
         let read = {
             let store = &self.db.read(cx).store;
             store.ai_bot(&routine.bot_id).and_then(|bot| {
@@ -11278,6 +11463,19 @@ impl Session {
             before,
             after,
         })
+    }
+
+    fn seat_for(&self, picked: Option<&Choice>, cx: &App) -> (Provider, String, Effort) {
+        let picked = picked.and_then(|c| Some((self.provider_named(&c.provider)?, c)));
+        let Some((provider, choice)) = picked else {
+            return self.seat(cx);
+        };
+        let effort = match provider.supports_effort() {
+            true => choice.effort,
+            false => Effort::Default,
+        };
+        let effort = self.sent_effort(provider, &choice.model, effort);
+        (provider, choice.model.clone(), effort)
     }
 
     fn seat(&self, cx: &App) -> (Provider, String, Effort) {

@@ -107,7 +107,7 @@ pub(super) fn carried_in(refs: &[Value]) -> [Vec<(String, SharedString)>; 3] {
     carried
 }
 
-fn talks(cx: &App) -> Option<Talks> {
+pub(super) fn talks(cx: &App) -> Option<Talks> {
     cx.try_global::<Talks>().cloned()
 }
 
@@ -311,6 +311,25 @@ impl Session {
                 None
             }
         }
+    }
+
+    pub(super) fn say_hooked(
+        &mut self,
+        bot: &str,
+        message: Message,
+        choice: Option<Choice>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let choice = choice
+            .or_else(|| self.chat_ai.clone())
+            .or_else(|| (self.front.is_some() || self.worker).then(|| self.bot_choice(bot)));
+        let sent = self.in_room(cx, |_, talks, chat| {
+            talks.desk.ask_with(chat, choice);
+            talks.rooms.say(chat, bot, message, None)
+        });
+        let failed = || self.error.clone().map(|why| why.to_string());
+        sent.map(drop)
+            .ok_or_else(|| failed().unwrap_or_else(|| say!("会話を始められませんでした").into()))
     }
 
     fn message(

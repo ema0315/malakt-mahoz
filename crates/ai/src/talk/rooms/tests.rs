@@ -1318,6 +1318,7 @@ fn errand(may_pass: bool) -> Message {
         task: Some("t4hz9w".into()),
         may_pass,
         unlisted: false,
+        hooked: false,
     };
     Message {
         errand: Some(errand),
@@ -1442,6 +1443,37 @@ fn a_chat_asked_by_a_bot_goes_on_asking_on_the_chat_of_that_bot_while_it_runs() 
     rooms.say(own, BOT, message(SECOND), None).unwrap();
     until_in(&rooms, own, |state| state.ask.is_some());
     assert_eq!(rooms.state(CHAT).unwrap().ask, None);
+}
+
+#[test]
+fn a_hooked_request_asks_its_commands_every_time_and_is_saved_while_it_waits() {
+    let (rooms, mock, store) = rooms();
+    let sent = Message {
+        errand: Some(Errand {
+            asked: Some(AskedBy {
+                name: "b7m2q".into(),
+                ..AskedBy::default()
+            }),
+            title: "r5tz1c".into(),
+            hooked: true,
+            ..Errand::default()
+        }),
+        ..message(FIRST)
+    };
+    let command = json!({"command": "h3nq8w"});
+    mock.answers(FIRST, reply("", &[(tools::RUN_SHELL, command)]));
+    rooms.say(CHAT, BOT, sent, None).unwrap();
+    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    let items = saved(&store, CHAT)["items"].clone();
+    assert_eq!(
+        (&items[0]["t"], &items[0]["from"]),
+        (&json!(FIRST), &json!("b7m2q"))
+    );
+    assert_eq!(chats::index(&open(&store)).unwrap().chats[0].title, FIRST);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
+    ended(&rooms);
+    assert!(mock.with(|world| world.ran.is_empty()));
 }
 
 #[test]
