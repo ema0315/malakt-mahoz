@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use malakt_ai::permit;
+use malakt_ai::tools::{terminal_bare_enter, terminal_text};
 use malakt_core::bots::AiBot;
 use malakt_term::{Key, Terminal};
 use serde_json::{json, Value};
@@ -375,11 +376,14 @@ pub fn uses_tab(args: &Value) -> bool {
 
 fn typed(args: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(text) = text_arg(args, "text") {
+    if let Some(text) = terminal_text(args) {
         parts.push(text.to_owned());
     }
     if let Ok(keys) = keys_arg(args) {
         parts.extend(keys.iter().map(|key| format!("[{key}]")));
+    }
+    if terminal_bare_enter(args) {
+        parts.push("[enter]".into());
     }
     parts.join(" ")
 }
@@ -1030,10 +1034,16 @@ pub async fn run(
         }
         "send" => {
             let id = id_arg(args)?;
-            let keys = keys_arg(args)?;
-            let text = text_arg(args, "text");
+            let mut keys = keys_arg(args)?;
+            let text = terminal_text(args);
+            if terminal_bare_enter(args) {
+                keys.push("enter");
+            }
             if text.is_none() && keys.is_empty() {
-                return Err("text か keys が必要です".into());
+                return Err(
+                    "send には text（入力する文字）か keys（[\"enter\"] のような配列）が必要です"
+                        .into(),
+                );
             }
             let terminal = find(id, gate, cx)?;
             if terminal.exited() {
@@ -1221,6 +1231,27 @@ mod tests {
                 "{action}"
             );
         }
+    }
+
+    #[test]
+    fn an_empty_text_to_send_presses_enter() {
+        let row = |args| summary_of(&args, None);
+        assert_eq!(
+            row(json!({"action": "send", "id": 7, "text": ""})),
+            "ターミナル 7 に入力: [enter]"
+        );
+        assert_eq!(
+            row(json!({"action": "send", "id": 7, "enter": true})),
+            "ターミナル 7 に入力: [enter]"
+        );
+        assert_eq!(
+            row(json!({"action": "send", "id": 7, "text": "", "enter": false})),
+            "ターミナル 7 に入力: "
+        );
+        assert_eq!(
+            row(json!({"action": "send", "id": 7, "command": "q7xk2mvp"})),
+            "ターミナル 7 に入力: q7xk2mvp"
+        );
     }
 
     #[test]

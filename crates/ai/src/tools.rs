@@ -3796,6 +3796,23 @@ fn execute_built_in(
     Ok(value.to_string())
 }
 
+pub fn terminal_text(args: &Value) -> Option<&str> {
+    ["text", "command"]
+        .iter()
+        .find_map(|key| optional(args, key).filter(|text| !text.is_empty()))
+}
+
+pub fn terminal_bare_enter(args: &Value) -> bool {
+    let empty = optional(args, "text") == Some("");
+    let enter = args.get("enter").and_then(Value::as_bool);
+    let keys = match args.get("keys") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(all)) => all.is_empty(),
+        Some(_) => false,
+    };
+    terminal_text(args).is_none() && keys && enter != Some(false) && (empty || enter == Some(true))
+}
+
 pub fn head_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
     let head: String = line.chars().take(60).collect();
