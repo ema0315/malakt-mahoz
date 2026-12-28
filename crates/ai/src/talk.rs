@@ -138,6 +138,7 @@ pub struct Talk {
     thinking_stripped: bool,
     works: usize,
     lean: bool,
+    pub alone: bool,
 }
 
 impl Talk {
@@ -150,6 +151,7 @@ impl Talk {
             thinking_stripped: false,
             works: 0,
             lean: false,
+            alone: false,
         }
     }
 

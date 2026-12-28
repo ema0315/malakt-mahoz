@@ -57,6 +57,7 @@ pub struct Message {
     pub mark: Option<String>,
     pub row: Option<usize>,
     pub errand: Option<Errand>,
+    pub unwatched: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

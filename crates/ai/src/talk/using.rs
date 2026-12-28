@@ -9,6 +9,7 @@ use super::{Ask, Halt, Line, Step, Talk};
 use crate::api::ToolDef;
 use crate::peers::{self, ASK_BOT};
 use crate::permit::{self, Verdict};
+use crate::provider::Wire;
 use crate::tools::{self, MAX_CHOICES, MAX_CHOICE_CHARS, TERMINAL};
 use crate::wire::{self, ToolCall, Turn};
 use crate::{clip_tail, compact, toolbox, MAX_TOOL_OUTPUT_CHARS};
@@ -93,14 +94,22 @@ impl Talk {
             }
             fits
         };
-        let light = toolbox::talking(ask.tools, tools.all());
+        let alone = (self.alone && runs_an_agent(line))
+            .then(|| toolbox::alone(ask.tools, tools.all()))
+            .flatten();
+        self.lean |= alone.is_some();
+        let light = match alone {
+            Some(_) => None,
+            None => toolbox::talking(ask.tools, tools.all()),
+        };
         let system = light.as_ref().map(|light| {
             let given: Vec<&str> = light.iter().map(|tool| tool.name.as_ref()).collect();
             tools::talk_lines(ask.system, &given)
         });
+        let offered = alone.or(light);
         let talking = Ask {
             system: system.as_deref().unwrap_or(ask.system),
-            tools: light.as_deref().unwrap_or(ask.tools),
+            tools: offered.as_deref().unwrap_or(ask.tools),
             ..*ask
         };
         let mut choices = Choices::default();
@@ -312,6 +321,11 @@ impl Talk {
             is_error,
         });
     }
+}
+
+fn runs_an_agent(line: &dyn Line) -> bool {
+    line.endpoint()
+        .is_ok_and(|endpoint| endpoint.wire == Wire::Cursor)
 }
 
 fn job_title(args: &Value) -> Option<String> {
