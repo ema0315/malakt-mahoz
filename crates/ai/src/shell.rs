@@ -707,7 +707,7 @@ impl WslJob {
         if !is_wsl_program(&spec.program) {
             return None;
         }
-        let end = spec.args.iter().position(|a| a == "--")?;
+        let end = spec.args.iter().position(|a| a == "--" || a == "--exec")?;
         let mut args = spec.args[..end].to_vec();
         args.extend(["--".to_owned(), "sh".to_owned()]);
         Some(Self {
