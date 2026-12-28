@@ -207,8 +207,6 @@ MCP の URL をコピーしました。	MCP URL copied.
 ロック中もキーなしの接続を許可する	Allow keyless access while locked
 ロック中もこのアクセスキーを許可する	Allow this access key while locked
 ロック中も使えるアクセスキーをローテートする	Rotate an access key that works while locked
-アクセスキー「{name}」をローテートしました。	Rotated the access key "{name}".
-アクセスキー「{name}」を失効させました。	Revoked the access key "{name}".
 ポート番号は 1〜65535 の数字です: {text}	The port must be a number from 1 to 65535: {text}
 アプリの実行ファイルの場所が分かりません: {error}	Couldn't find the app's executable: {error}
 MCP の設定を作れませんでした: {error}	Couldn't create the MCP configuration: {error}
@@ -238,9 +236,7 @@ Claude Code に登録するコマンドをコピー	Copy the command to add this
 Claude Code に HTTP で登録するコマンドをコピー	Copy the command to add this to Claude Code over HTTP
 MCP の設定（JSON）をコピー	Copy the MCP configuration (JSON)
 アクセスキーをコピーしました。	Access key copied.
-Claude Code に登録するコマンドをコピーしました。	Command to add this to Claude Code copied.
 Claude Code に HTTP で登録するコマンドをコピーしました。	Command to add this to Claude Code over HTTP copied.
-MCP の設定をコピーしました。	MCP configuration copied.
 アクセスを許可する	Allow access
 アクセスを不可能にする	Block access
 {n} 秒待っても終わりませんでした	Not finished after {n} seconds

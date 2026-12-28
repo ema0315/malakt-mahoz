@@ -4940,7 +4940,6 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
         .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();
     assert_eq!(link, malakt_core::commentlink::url(&comment.id));
-    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
     let pane = open_chat(cx, window, &view);
     ui(cx, window, |window, cx| {

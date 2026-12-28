@@ -82,30 +82,17 @@ pub fn write_bytes(title: &str, bytes: &[u8], path: &Path) -> Result<u64, String
     Ok(bytes.len() as u64)
 }
 
-pub fn saved_note(path: &Path) -> String {
-    say!("{path} に保存しました。", path = path.display())
-}
-
 pub fn tell(result: Result<PathBuf, String>, window: &mut Window, cx: &mut App) {
     let main = window
         .root::<gpui_kit::base::Root>()
         .flatten()
         .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok());
     let Some(main) = main else {
-        let note = match result {
-            Ok(path) => Notification::success(saved_note(&path)),
-            Err(error) => Notification::error(error),
-        };
-        return window.push_notification(note, cx);
+        let Err(error) = result else { return };
+        return window.push_notification(Notification::error(error), cx);
     };
     main.update(cx, |this, cx| {
-        match result {
-            Ok(path) => {
-                this.error = None;
-                this.show_notice(saved_note(&path).into());
-            }
-            Err(error) => this.error = Some(error.into()),
-        }
+        this.error = result.err().map(Into::into);
         cx.notify();
     });
 }

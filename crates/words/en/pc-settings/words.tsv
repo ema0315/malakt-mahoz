@@ -110,7 +110,6 @@ Slack リストの URL を入れてください	Enter the Slack list URL
 {other} というツールはありません	There is no tool named {other}
 プラグイン「{name}」を有効にする	Enable plugin "{name}"
 承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。	The plugin's files changed after the approval screen opened. Open it again.
-プラグイン「{name}」を有効にしました。	Enabled plugin "{name}".
 プラグインのフォルダーにする	Use as plugin folder
 フォルダーを選べませんでした: {error}	Couldn't choose the folder: {error}
 フォルダー {path} を作れませんでした: {error}	Couldn't create folder {path}: {error}
@@ -119,7 +118,6 @@ Slack リストの URL を入れてください	Enter the Slack list URL
 プラグイン「{name}」にコマンド {command_id} はありません	Plugin "{name}" has no command {command_id}
 コマンド「{title}」には task_id が要ります	Command "{title}" requires task_id
 コマンド「{title}」には workspace_id が要ります	Command "{title}" requires workspace_id
-「{title}」を実行しました。	Ran "{title}".
 プラグイン「{name}」の「{title}」が失敗しました: {error}	"{title}" from plugin "{name}" failed: {error}
 {key} が必要です	{key} is required
 {key}（true か false）が必要です	{key} (true or false) is required
@@ -128,7 +126,6 @@ path はフォルダーの絶対パスにしてください	path must be the abs
 action {other} はありません（add・remove）	There is no action {other} (add, remove)
 value が必要です	value is required
 \n同じ ID で使っていないもの: {dir}	\nUnused, same ID: {dir}
-プラグインを読み直しました	Plugins reloaded
 フォルダーを開く	Open folder
 背景 {styles} 件・通知音 {sounds} 件	{styles} {styles|background|backgrounds}, {sounds} {sounds|notification sound|notification sounds}
 {place}の右クリックに「{title}」	{place} right-click menu: "{title}"

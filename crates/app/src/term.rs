@@ -1242,8 +1242,9 @@ impl Terms {
     }
 
     fn show_error(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        crate::db::record_faults(&self.db, std::slice::from_ref(&text), cx);
         self.error = Some(text);
-        self.arm_line(cx);
+        cx.notify();
     }
 
     fn arm_line(&mut self, cx: &mut Context<Self>) {
@@ -1263,7 +1264,7 @@ impl Terms {
     }
 
     fn close_notice_if_idle(&mut self, cx: &mut Context<Self>) {
-        if (self.notice.is_none() && self.error.is_none())
+        if self.notice.is_none()
             || !self.notice_expired
             || self.notice_hovered
             || self.notice_closing
@@ -1277,7 +1278,6 @@ impl Terms {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.notice_closing {
-                    this.error = None;
                     this.notice = None;
                     this.notice_closing = false;
                     cx.notify();
@@ -1325,7 +1325,7 @@ impl Terms {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Some(true)) => this.show_notice(say!("Cursor に登録しました。").into(), cx),
+                    Ok(Some(true)) => {}
                     Ok(Some(false)) => this.show_notice(say!("Cursor に登録済みです。").into(), cx),
                     Ok(None) => this.show_error(
                         say!("Cursor のフォルダー（~/.cursor）が見つかりません。").into(),
@@ -1477,13 +1477,6 @@ impl Terms {
             return;
         }
         self.show_error(text.into(), cx);
-    }
-
-    pub(crate) fn tell(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || mirror::Cmd::Tell { text: text.clone() }) {
-            return;
-        }
-        self.show_notice(text.into(), cx);
     }
 }
 

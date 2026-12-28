@@ -457,11 +457,6 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Artifacts);
         assert!(v.error.is_none());
-        assert!(v
-            .notice
-            .as_ref()
-            .unwrap()
-            .contains(&html.display().to_string()));
     });
     let items = saved_items(cx);
     assert_eq!(items.len(), 1);
@@ -568,10 +563,6 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
     let chipped = dir.path().join("x8vb2kfm.html");
     choose_path(cx, Some(chipped.clone()));
     assert_eq!(std::fs::read_to_string(&chipped).unwrap(), page);
-    cx.update(|cx| {
-        let shown = view.read(cx).notice.clone().unwrap();
-        assert!(shown.contains(&chipped.display().to_string()), "{shown}");
-    });
     assert_eq!(saved_items(cx)[0].path, chipped);
     assert_eq!(saved_items(cx).len(), 7);
 }

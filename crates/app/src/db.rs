@@ -338,6 +338,18 @@ pub fn mark_read(
     })
 }
 
+pub fn record_faults(db: &Entity<Db>, texts: &[gpui_kit::SharedString], cx: &mut App) {
+    db.update(cx, |db, cx| {
+        let mut made = false;
+        for text in texts {
+            made |= db.store.add_fault_notice(text).unwrap_or_default();
+        }
+        if made {
+            cx.notify();
+        }
+    });
+}
+
 pub fn init(mut store: Store, cx: &mut App) {
     let _ = store.ensure_self();
     let remote = crate::ipc::is_child(cx);

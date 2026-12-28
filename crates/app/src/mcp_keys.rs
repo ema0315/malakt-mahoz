@@ -215,7 +215,6 @@ impl MainView {
     pub fn copy_mcp_url(&mut self, cx: &mut Context<Self>) {
         let port = mcp_http::port(cx).unwrap_or(self.mcp_http(cx).port);
         cx.write_to_clipboard(ClipboardItem::new_string(mcp_http::url(port)));
-        self.show_notice(say!("MCP の URL をコピーしました。").into());
         cx.notify();
     }
 
@@ -344,24 +343,12 @@ impl MainView {
 
     fn rotate_key(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(issued) = self.write(cx, |s| s.rotate_access_key(id)) {
-            self.show_notice(
-                say!(
-                    "アクセスキー「{name}」をローテートしました。",
-                    name = issued.key.name
-                )
-                .into(),
-            );
             self.issued_access_key = Some(issued);
         }
         cx.notify();
     }
 
     pub fn revoke_access_key(&mut self, id: &str, cx: &mut Context<Self>) {
-        let name = self
-            .access_keys(cx)
-            .into_iter()
-            .find(|k| k.id == id)
-            .map(|k| k.name);
         if self.write(cx, |s| s.revoke_access_key(id)).is_some() {
             if self
                 .issued_access_key
@@ -371,9 +358,6 @@ impl MainView {
                 self.issued_access_key = None;
             }
             self.forget_access_entry(id);
-            if let Some(name) = name {
-                self.show_notice(say!("アクセスキー「{name}」を失効させました。", name).into());
-            }
         }
         cx.notify();
     }
@@ -568,7 +552,6 @@ impl MainView {
             }
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.show_notice(what.done().into());
         cx.notify();
     }
 
@@ -1568,15 +1551,6 @@ impl Copy {
             Copy::Claude => say!("Claude Code に登録するコマンドをコピー"),
             Copy::ClaudeHttp => say!("Claude Code に HTTP で登録するコマンドをコピー"),
             Copy::Config => say!("MCP の設定（JSON）をコピー"),
-        }
-    }
-
-    fn done(self) -> &'static str {
-        match self {
-            Copy::Key => say!("アクセスキーをコピーしました。"),
-            Copy::Claude => say!("Claude Code に登録するコマンドをコピーしました。"),
-            Copy::ClaudeHttp => say!("Claude Code に HTTP で登録するコマンドをコピーしました。"),
-            Copy::Config => say!("MCP の設定をコピーしました。"),
         }
     }
 }

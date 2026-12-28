@@ -30,7 +30,6 @@ p12 を追加	Add p12
 {origin} と通信	Connect to {origin}
 {path} に PDF を保存できませんでした: {e}	Couldn't save the PDF to {path}: {e}
 {path} に PDF を書き込めませんでした: {e}	Couldn't write the PDF to {path}: {e}
-{path} に保存しました。	Saved to {path}.
 {path} を URL にできません: {e}	Couldn't convert {path} to a URL: {e}
 {path} を {to} に移せませんでした: {e}	Couldn't move {path} to {to}: {e}
 {path} をドラッグで渡せませんでした: {error}	Couldn't drag {path}: {error}
@@ -229,10 +228,8 @@ PC のブラウザのタブ {id} で開く: {url}	Open in PC browser tab {id}: {
 許可にする	Allow
 拡張機能	Extensions
 拡張機能「{name}」には開く画面がありません	Extension "{name}" has no page to open
-拡張機能「{name}」を外しました	Extension "{name}" removed
 拡張機能「{name}」を外せませんでした: {e}	Couldn't remove extension "{name}": {e}
 拡張機能「{name}」を読み込めませんでした: {e}	Couldn't load extension "{name}": {e}
-拡張機能「{name}」を追加しました	Extension "{name}" added
 拡張機能「{name}」を開けませんでした: {e}	Couldn't open extension "{name}": {e}
 拡張機能の一覧を保存できませんでした: {e}	Couldn't save the extension list: {e}
 拡張機能の一覧を読めませんでした: {e}	Couldn't load the extension list: {e}

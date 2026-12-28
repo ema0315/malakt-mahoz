@@ -110,7 +110,6 @@ Slack リストの URL を入れてください	請填寫 Slack 清單的 URL
 {other} というツールはありません	沒有名為 {other} 的工具
 プラグイン「{name}」を有効にする	啟用外掛「{name}」
 承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。	批准介面開啟後外掛檔案發生了變化。請重新開啟。
-プラグイン「{name}」を有効にしました。	已啟用外掛「{name}」。
 プラグインのフォルダーにする	設為外掛資料夾
 フォルダーを選べませんでした: {error}	無法選擇資料夾：{error}
 フォルダー {path} を作れませんでした: {error}	無法建立資料夾 {path}：{error}
@@ -119,7 +118,6 @@ Slack リストの URL を入れてください	請填寫 Slack 清單的 URL
 プラグイン「{name}」にコマンド {command_id} はありません	外掛「{name}」沒有命令 {command_id}
 コマンド「{title}」には task_id が要ります	命令「{title}」需要 task_id
 コマンド「{title}」には workspace_id が要ります	命令「{title}」需要 workspace_id
-「{title}」を実行しました。	已執行「{title}」。
 プラグイン「{name}」の「{title}」が失敗しました: {error}	外掛「{name}」的「{title}」執行失敗：{error}
 {key} が必要です	需要 {key}
 {key}（true か false）が必要です	需要 {key}（true 或 false）
@@ -128,7 +126,6 @@ path はフォルダーの絶対パスにしてください	path 必須是資料
 action {other} はありません（add・remove）	沒有 action {other}（add、remove）
 value が必要です	需要 value
 \n同じ ID で使っていないもの: {dir}	\n相同 ID 中未使用的：{dir}
-プラグインを読み直しました	已重新載入外掛
 フォルダーを開く	開啟資料夾
 背景 {styles} 件・通知音 {sounds} 件	背景 {styles} 個、通知音 {sounds} 個
 {place}の右クリックに「{title}」	{place}的右鍵選單中的「{title}」

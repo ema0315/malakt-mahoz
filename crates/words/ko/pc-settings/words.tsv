@@ -110,7 +110,6 @@ Slack リストの URL を入れてください	Slack 목록의 URL을 입력해
 {other} というツールはありません	{other}이라는 도구가 없습니다
 プラグイン「{name}」を有効にする	플러그인 "{name}" 사용
 承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。	승인 화면을 연 뒤에 플러그인 파일이 바뀌었습니다. 다시 열어 주세요.
-プラグイン「{name}」を有効にしました。	플러그인 "{name}"을(를) 사용합니다.
 プラグインのフォルダーにする	플러그인 폴더로 사용
 フォルダーを選べませんでした: {error}	폴더를 선택하지 못했습니다: {error}
 フォルダー {path} を作れませんでした: {error}	폴더 {path}을(를) 만들지 못했습니다: {error}
@@ -119,7 +118,6 @@ Slack リストの URL を入れてください	Slack 목록의 URL을 입력해
 プラグイン「{name}」にコマンド {command_id} はありません	플러그인 "{name}"에 명령 {command_id}이(가) 없습니다
 コマンド「{title}」には task_id が要ります	명령 "{title}"에는 task_id가 필요합니다
 コマンド「{title}」には workspace_id が要ります	명령 "{title}"에는 workspace_id가 필요합니다
-「{title}」を実行しました。	"{title}"을(를) 실행했습니다.
 プラグイン「{name}」の「{title}」が失敗しました: {error}	플러그인 "{name}"의 "{title}"이(가) 실패했습니다: {error}
 {key} が必要です	{key}이(가) 필요합니다
 {key}（true か false）が必要です	{key}(true 또는 false)이(가) 필요합니다
@@ -128,7 +126,6 @@ path はフォルダーの絶対パスにしてください	path는 폴더의 �
 action {other} はありません（add・remove）	작업 {other}은(는) 없습니다(add, remove)
 value が必要です	value가 필요합니다
 \n同じ ID で使っていないもの: {dir}	\n사용 안 함, 같은 ID: {dir}
-プラグインを読み直しました	플러그인을 다시 불러왔습니다
 フォルダーを開く	폴더 열기
 背景 {styles} 件・通知音 {sounds} 件	배경 {styles}개, 알림음 {sounds}개
 {place}の右クリックに「{title}」	{place} 우클릭 메뉴: "{title}"

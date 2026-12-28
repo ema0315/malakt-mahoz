@@ -7629,7 +7629,21 @@ impl AiPane {
                         } else {
                             theme.muted_foreground
                         })
-                        .child(div().flex_1().min_w_0().child(error))
+                        .child(div().flex_1().min_w_0().child(error.clone()))
+                        .when(term_failed, |d| {
+                            d.child(feel::gloss(
+                                button("term-error-copy")
+                                    .icon(app_icon("copy"))
+                                    .tooltip(say!("コピー"))
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            error.to_string(),
+                                        ))
+                                    }),
+                            ))
+                        })
                         .child(feel::gloss(
                             button("term-error-close")
                                 .icon(app_icon("x"))

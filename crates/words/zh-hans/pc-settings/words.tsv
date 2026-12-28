@@ -110,7 +110,6 @@ Slack リストの URL を入れてください	请填写 Slack 列表的 URL
 {other} というツールはありません	没有名为 {other} 的工具
 プラグイン「{name}」を有効にする	启用插件“{name}”
 承認の画面を出したあとで、プラグインのファイルが変わりました。もう一度開いてください。	批准界面打开后插件文件发生了变化。请重新打开。
-プラグイン「{name}」を有効にしました。	已启用插件“{name}”。
 プラグインのフォルダーにする	设为插件文件夹
 フォルダーを選べませんでした: {error}	无法选择文件夹：{error}
 フォルダー {path} を作れませんでした: {error}	无法创建文件夹 {path}：{error}
@@ -119,7 +118,6 @@ Slack リストの URL を入れてください	请填写 Slack 列表的 URL
 プラグイン「{name}」にコマンド {command_id} はありません	插件“{name}”没有命令 {command_id}
 コマンド「{title}」には task_id が要ります	命令“{title}”需要 task_id
 コマンド「{title}」には workspace_id が要ります	命令“{title}”需要 workspace_id
-「{title}」を実行しました。	已执行“{title}”。
 プラグイン「{name}」の「{title}」が失敗しました: {error}	插件“{name}”的“{title}”执行失败：{error}
 {key} が必要です	需要 {key}
 {key}（true か false）が必要です	需要 {key}（true 或 false）
@@ -128,7 +126,6 @@ path はフォルダーの絶対パスにしてください	path 必须是文件
 action {other} はありません（add・remove）	没有 action {other}（add、remove）
 value が必要です	需要 value
 \n同じ ID で使っていないもの: {dir}	\n相同 ID 中未使用的：{dir}
-プラグインを読み直しました	已重新加载插件
 フォルダーを開く	打开文件夹
 背景 {styles} 件・通知音 {sounds} 件	背景 {styles} 个、通知音 {sounds} 个
 {place}の右クリックに「{title}」	{place}的右键菜单中的“{title}”
