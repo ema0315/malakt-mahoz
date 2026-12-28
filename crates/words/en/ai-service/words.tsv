@@ -322,3 +322,4 @@ bot のルーティンを削除する	Delete a routine of a bot
 確認できる人がいない実行では、自動で行う範囲を広げられません	A run nobody can confirm can't widen what runs automatically
 設定で断っている操作です	Your settings refuse this operation
 設定で確認する操作は、確認できる人がいない実行ではできません	Operations set to ask can't be done in a run nobody can confirm
+bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした	The bot finished without writing a reply. Asking it to continue got no reply either

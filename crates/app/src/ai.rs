@@ -11792,7 +11792,7 @@ impl Session {
                 match told {
                     Ok(text) => {
                         agent.talked = Talked::new(prompt, text.clone());
-                        if let Some(keep) = &keep {
+                        if let Some(keep) = keep.as_ref().filter(|_| !text.trim().is_empty()) {
                             kept::lock(keep).agent = Some(agent);
                         }
                         return Ok(serde_json::json!({ "result": text }));
@@ -11844,7 +11844,7 @@ impl Session {
         let text = acp_text(compat, &missing, &agent.turn, output)?;
         cx.update(|cx| agents::connected(&target, cx));
         agent.talked = Talked::new(prompt, text.clone());
-        if let Some(keep) = &keep {
+        if let Some(keep) = keep.as_ref().filter(|_| !text.trim().is_empty()) {
             kept::lock(keep).agent = Some(agent);
         }
         Ok(serde_json::json!({ "result": text }))
