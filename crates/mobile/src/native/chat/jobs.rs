@@ -1,7 +1,9 @@
 use super::agent::Place;
 use super::hands::{Letter, Reach};
 use super::line::Web;
-use super::{alone, answer, complete, effort, open, peers, usage, Result, Store, Values};
+use super::{
+    alone, answer, complete, effort, open, peers, usage, work, Result, Store, Values, HOOKED,
+};
 use crate::gh;
 use crate::native::runs;
 use anyhow::{anyhow, bail, ensure, Context};
@@ -17,7 +19,7 @@ use malakt_ai::{
 };
 use malakt_core::routine::{head_args, parse_head, Looked};
 use malakt_core::{
-    lock, now_ms,
+    chats, lock, now_ms,
     pulse::{check_in_message, check_in_notice, Pulse, CHECK_IN_TITLE, REPEAT_PLACE},
     routine::Next,
     timing::{PrJob, PrTimes},
@@ -533,12 +535,29 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             };
             as_bot(&mut v, &r.bot_id)?;
             validate(&v)?;
-            let draft = open(s, &r.bot_id, None, None, Some(&r.id))?;
+            let (draft, message) = match s.webhook_run(&r)? {
+                true => {
+                    let chat = chats::usual(s, &r.bot_id)?;
+                    if chat.as_deref().is_some_and(work::speaks) {
+                        return Ok(json!({}));
+                    }
+                    let workspace = r.workspace_id.as_deref();
+                    let mut draft = open(s, &r.bot_id, chat, workspace, None)?;
+                    draft["routine"] = json!(r.id);
+                    draft["from"] = json!(r.title());
+                    v.insert(HOOKED.into(), "true".into());
+                    (draft, r.hooked_message(s)?)
+                }
+                false => {
+                    let draft = open(s, &r.bot_id, None, None, Some(&r.id))?;
+                    let message = draft["values"]["message"].as_str().unwrap_or_default();
+                    let message = message.to_owned();
+                    (draft, message)
+                }
+            };
             if asked && !lock::write_while_unlocked(s, |s| s.take_asked_routine(&r.id))? {
                 return Ok(json!({}));
             }
-            let message = draft["values"]["message"].as_str().unwrap_or_default();
-            let message = message.to_owned();
             alone(s, draft, &v, message, &agent)?;
             Ok(
                 json!({"changed":true,"message":say!("「{name}」を実行しました。bot で会話を確認できます", name = r.name)}),

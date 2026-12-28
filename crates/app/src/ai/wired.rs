@@ -232,6 +232,7 @@ pub struct Desk {
     agents: Arc<Mutex<HashMap<String, Arc<Reports>>>>,
     whole: Arc<Mutex<HashSet<String>>>,
     unrouted: Arc<Mutex<HashSet<String>>>,
+    picked: Arc<Mutex<HashMap<String, Choice>>>,
     apart: Arc<Mutex<HashMap<String, Lent>>>,
     rooms: Arc<OnceLock<WeakRooms>>,
     changes: async_channel::Sender<(String, u64)>,
@@ -248,6 +249,7 @@ impl Desk {
             agents: Arc::default(),
             whole: Arc::default(),
             unrouted: Arc::default(),
+            picked: Arc::default(),
             apart: Arc::default(),
             rooms: Arc::default(),
             changes,
@@ -264,6 +266,14 @@ impl Desk {
             self.bridge.asks(&route_of(chat))
         }) || self.bridge.moves()
             || !self.changes.is_empty()
+    }
+
+    pub(super) fn ask_with(&self, chat: &str, choice: Option<Choice>) {
+        let mut picked = open(&self.picked);
+        match choice {
+            Some(choice) => picked.insert(chat.to_owned(), choice),
+            None => picked.remove(chat),
+        };
     }
 
     pub fn keep_whole(&self, chat: &str, alone: bool, cli: bool) {
@@ -342,6 +352,7 @@ impl Host for Desk {
         let (said, row) = (start.message.text.clone(), start.message.row);
         let errand = start.message.errand.as_ref();
         let by_bot = errand.is_some_and(|errand| errand.asked.is_some());
+        let picked = open(&self.picked).remove(start.chat);
         let apart = self.apart(start.chat);
         let (root, chat) = (self.session.clone(), start.chat.to_owned());
         let desk = self.clone();
@@ -354,8 +365,9 @@ impl Host for Desk {
                 }
                 root.update(cx, |root, cx| root.follow_room(&chat, cx))
                     .map_err(gone)?;
-                let (provider, model, effort) =
-                    live.read_with(cx, |s, cx| s.seat(cx)).map_err(gone)?;
+                let (provider, model, effort) = live
+                    .read_with(cx, |s, cx| s.seat_for(picked.as_ref(), cx))
+                    .map_err(gone)?;
                 let key = Session::service_key(&config, provider, cx).await?;
                 let all = cx.update(Session::all_tools);
                 let (room, bot, notes) = live

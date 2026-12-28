@@ -74,6 +74,7 @@ pub struct Errand {
     pub task: Option<String>,
     pub may_pass: bool,
     pub unlisted: bool,
+    pub hooked: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -515,7 +516,7 @@ impl Room {
             return Ok(());
         }
         if let Some(errand) = &self.errand {
-            if errand.unlisted || !self.rests() || self.passed() {
+            if errand.unlisted || (!errand.hooked && (!self.rests() || self.passed())) {
                 return Ok(());
             }
         }
@@ -546,8 +547,8 @@ impl Room {
             rest: rest.collect(),
             id: id.to_owned(),
             title: match &self.errand {
-                Some(errand) => errand.title.clone(),
-                None => chats::title(&self.items),
+                Some(errand) if !errand.hooked => errand.title.clone(),
+                _ => chats::title(&self.items),
             },
             comment: self.errand.as_ref().and_then(|errand| errand.task.clone()),
             bot: Some(self.bot.clone()),

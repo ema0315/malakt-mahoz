@@ -367,8 +367,8 @@ fn answer(
     let squeezed = inner
         .change(chat, serial, |room| {
             let asked = message.errand.as_ref().and_then(|one| one.asked.as_ref());
-            let mut notes: Vec<String> =
-                asked.map(|asked| asked.note.clone()).into_iter().collect();
+            let note = asked.map(|asked| asked.note.clone());
+            let mut notes: Vec<String> = note.filter(|n| !n.is_empty()).into_iter().collect();
             notes.extend(room.hears_later());
             notes.extend(Some(setup.note.clone()).filter(|note| !note.trim().is_empty()));
             let now = malakt_core::view::now_for_ai();
@@ -896,12 +896,14 @@ impl Tools for Seat {
     }
 
     fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>) {
-        let (run, mut asked) = self.uses.permit(call);
+        let (mut run, mut asked) = self.uses.permit(call);
         let rooms = open(&self.inner.rooms);
         let room = rooms.get(&self.chat);
         asked.always |= room.is_some_and(|room| room.allowed.contains(&call.name));
         let screen = self.screen(&rooms).and_then(|chat| rooms.get(&chat));
         asked.always |= screen.is_some_and(|room| room.allowed.contains(&call.name));
+        let hooked = |room: &Room| room.errand.as_ref().is_some_and(|errand| errand.hooked);
+        run.confirms |= room.into_iter().chain(screen).any(hooked);
         (run, asked)
     }
 
@@ -917,13 +919,14 @@ impl Tools for Seat {
                 text = format!("{name}: {text}");
             }
         }
+        let (run, asked) = self.permit(call);
         let question = Question {
             shown_in: screen.as_ref().unwrap_or(&self.chat),
             by: screen.is_some().then_some(&*self.chat),
             tool: &call.name,
             text: &text,
             pc: pc.as_deref(),
-            once: permit::must_ask(&self.permit(call).1),
+            once: permit::must_ask(&run, &asked),
         };
         self.inner.asked(&question, &|rooms| {
             let run = rooms.get(&self.chat).and_then(|room| room.run.as_ref());

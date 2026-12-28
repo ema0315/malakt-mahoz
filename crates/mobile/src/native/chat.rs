@@ -36,6 +36,7 @@ use malakt_screens::native::talk::{
 
 const PLACE: &str = "スマホ";
 const AT: &str = "jobPlace";
+const HOOKED: &str = "hooked";
 
 const NO_TEXT: &str = mark!("bot から返事が届きませんでした。もう一度送ってください");
 
@@ -401,6 +402,7 @@ fn respond_with(
         let memory = tools::bot_memory_note(&actor);
         let now = malakt_core::view::now_for_ai();
         let at = match routine {
+            Some(id) if v.contains_key(HOOKED) => Some(s.routine(id)?.hooked_place(s)?),
             Some(id) => Some(s.routine(id)?.place(s)?),
             None => v.get(AT).or(v.get(upkeep::BEGUN)).cloned(),
         };
@@ -437,10 +439,12 @@ fn respond_with(
     }
     let unattended = v.get("unattended").is_some_and(|v| v == "true");
     let unlisted = v.contains_key(upkeep::BEGUN);
-    let instructed = routine.is_some() || v.contains_key(AT) || v.contains_key(peers::INSTRUCTED);
+    let hooked = v.contains_key(HOOKED);
+    let instructed =
+        !hooked && (routine.is_some() || v.contains_key(AT) || v.contains_key(peers::INSTRUCTED));
     let read_only = v.contains_key(answer::READS);
     let user = v.get(peers::USER).cloned();
-    let user = user.or_else(|| (!hears && !unattended).then(|| v["message"].clone()));
+    let user = user.or_else(|| (!hears && !unattended && !hooked).then(|| v["message"].clone()));
     let mut theirs = v.clone();
     if instructed {
         theirs.insert(peers::INSTRUCTED.into(), "true".into());
@@ -474,6 +478,7 @@ fn respond_with(
             instructed,
             read_only,
             strict: true,
+            confirms: hooked,
             ..Default::default()
         },
         pc,
