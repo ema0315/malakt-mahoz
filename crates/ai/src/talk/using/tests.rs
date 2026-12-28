@@ -377,13 +377,59 @@ fn choices_beside_other_tools_are_shown_under_the_last_words() {
 
 #[test]
 fn choices_without_words_ask_for_the_words_once() {
-    for (last, shown) in [(TEXT, 1), ("", 0)] {
+    let silent = Err(Halt::Failed(SILENT.into()));
+    for (last, shown, ended) in [(TEXT, 1, Ok(())), ("", 0, silent)] {
         let answers = vec![reply("", &[choice()]), reply("", &[]), reply(last, &[])];
         let (done, turns, steps) = answer(&Mock::default(), answers);
-        assert_eq!(done, Ok(()));
+        assert_eq!(done, ended);
         assert_eq!(choices(&steps), shown);
         assert!(turns.contains(&Turn::User(CHOICES_NEED_REPLY.into())));
     }
+}
+
+#[test]
+fn an_answer_without_words_after_tools_is_asked_for_once() {
+    let calls = [("list_tasks", json!({}))];
+    let answers = vec![reply("", &calls), reply("", &[]), reply(TEXT, &[])];
+    let (done, turns, _) = answer(&Mock::default(), answers);
+    assert_eq!(done, Ok(()));
+    let urged = Turn::User(wire::ANSWER_NOW.into());
+    assert_eq!(turns.iter().filter(|turn| **turn == urged).count(), 1);
+    assert!(matches!(turns.last(), Some(Turn::Assistant { text, .. }) if text == TEXT));
+}
+
+#[test]
+fn a_bot_that_stays_silent_ends_with_the_reason() {
+    for calls in [vec![("list_tasks", json!({}))], Vec::new()] {
+        let mut answers = vec![reply("", &[]), reply("", &[])];
+        if !calls.is_empty() {
+            answers.insert(0, reply("", &calls));
+        }
+        let (done, _, _) = answer(&Mock::default(), answers);
+        assert_eq!(done, Err(Halt::Failed(SILENT.into())));
+    }
+}
+
+#[test]
+fn words_written_with_the_last_tools_are_the_reply_of_a_service() {
+    let calls = [("list_tasks", json!({}))];
+    let (done, turns, _) = answer(&Mock::default(), vec![reply(TEXT, &calls), reply("", &[])]);
+    assert_eq!(done, Ok(()));
+    assert!(!turns.contains(&Turn::User(wire::ANSWER_NOW.into())));
+}
+
+#[test]
+fn an_agent_that_stops_after_its_tools_is_asked_for_the_reply() {
+    let calls = "吾輩は猫である。\n```malakt-tool\n{\"name\": \"list_tasks\"}\n```";
+    let answers = vec![
+        json!({ "result": calls }),
+        json!({ "result": "" }),
+        json!({ "result": TEXT }),
+    ];
+    let (bodies, turns) = unwatched(Wire::Cursor, &Mock::default(), answers);
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[2].as_str().unwrap().contains(wire::ANSWER_NOW));
+    assert!(matches!(turns.last(), Some(Turn::Assistant { text, .. }) if text == TEXT));
 }
 
 #[test]
