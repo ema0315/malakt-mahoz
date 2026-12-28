@@ -5591,6 +5591,60 @@ every_place!(
     keeps_the_rows_when_a_terminal_changes_here
 );
 
+fn keeps_the_rows_while_typing_and_on_unrelated_writes_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let cx = &mut here.cx(cx);
+    world.say_back("はい");
+    say_here(cx, &here, "名前は");
+    wait_here(cx, &here, "はい");
+    let window = here.window;
+    bring_forward(cx, window);
+    let pane = here.chat.clone();
+    cx.update_window(window, |_, window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx))
+    })
+    .unwrap();
+    for _ in 0..30 {
+        frame_at(cx, window);
+    }
+    let drawn = || malakt_mahoz::part::redraw_counts().0;
+    let rows = drawn();
+    for _ in 0..5 {
+        cx.update_window(window, |_, window, cx| window.input("q", cx))
+            .unwrap();
+        frame_at(cx, window);
+    }
+    assert_eq!(drawn(), rows, "{spot:?}");
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .create_task(None, &TaskDraft::titled("吾輩は猫である"))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    frame_at(cx, window);
+    assert_eq!(drawn(), rows, "{spot:?}");
+    write_bot(
+        cx,
+        &world.first.id,
+        BotPatch {
+            name: Some("q7xk2mvp".into()),
+            ..Default::default()
+        },
+    );
+    frame_at(cx, window);
+    frame_at(cx, window);
+    assert!(drawn() > rows, "{spot:?}");
+}
+
+every_place!(
+    every_place_keeps_the_rows_while_typing_and_on_unrelated_writes,
+    keeps_the_rows_while_typing_and_on_unrelated_writes_here
+);
+
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
