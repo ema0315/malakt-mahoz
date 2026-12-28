@@ -449,14 +449,6 @@ impl MainView {
                 let path = export_path(args)?;
                 let manifest = archive::export_to_path(&self.db.read(cx).store, &path)
                     .map_err(|e| e.to_string())?;
-                self.show_notice(
-                    say!(
-                        "{n} 件のタスクを {path} に書き出しました。",
-                        n = manifest.counts.tasks,
-                        path = path.display()
-                    )
-                    .into(),
-                );
                 cx.notify();
                 json!({"path": path.display().to_string(), "tasks": manifest.counts.tasks})
             }
@@ -465,13 +457,6 @@ impl MainView {
                 let manifest = self
                     .write(cx, |s| archive::import_from_path(s, &path))
                     .ok_or_else(|| self.take_error(say!("取り込めませんでした")))?;
-                self.show_notice(
-                    say!(
-                        "{n} 件のタスクを取り込みました。",
-                        n = manifest.counts.tasks
-                    )
-                    .into(),
-                );
                 json!({"tasks": manifest.counts.tasks})
             }
             "undo" | "redo" => {

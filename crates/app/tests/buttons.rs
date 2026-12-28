@@ -598,7 +598,7 @@ fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
     cx.update(|cx| {
         let v = world.view.read(cx);
         let state = format!(
-            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {} {} {} {} {} {} {} {:?} {:?} {} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {} {} {} {} {} {} {} {:?} {:?} {} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
             v.layout.encode(),
             v.pane_keys,
             v.pane_overlay,
@@ -610,7 +610,6 @@ fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
             v.editing,
             v.comment_mode,
             v.query,
-            v.notice,
             v.error,
             v.selected,
             v.sidebar_open,

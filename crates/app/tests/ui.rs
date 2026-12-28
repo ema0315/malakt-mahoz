@@ -1289,7 +1289,6 @@ fn export_then_import(cx: &mut TestAppContext) {
     quick_add(cx, window, "この書生という");
     cx.update(|cx| view.update(cx, |v, cx| v.export_to(&path, cx)));
     assert!(path.exists());
-    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
     let id = all_tasks(cx).remove(0).id;
     cx.update(|cx| {
@@ -9009,59 +9008,6 @@ fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
-    use malakt_mahoz::{NOTICE_FADE, NOTICE_LIFE};
-    let second = std::time::Duration::from_secs(1);
-    assert_eq!(NOTICE_LIFE, std::time::Duration::from_secs(60));
-    start(cx);
-    let (window, view) = open(cx, wide());
-    let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
-    let tell = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            view.update(cx, |v, cx| {
-                v.show_notice("q7xk2mvp".into());
-                cx.notify();
-            })
-        });
-        ui(cx, window, |_, _| {});
-    };
-
-    tell(cx);
-    cx.executor().advance_clock(NOTICE_LIFE - second);
-    cx.run_until_parked();
-    assert!(notice(cx).is_some());
-    cx.executor().advance_clock(second);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("notice").is_none());
-    });
-    assert!(notice(cx).is_none());
-
-    tell(cx);
-    ui(cx, window, |window, cx| window.hover("notice", cx));
-    cx.executor().advance_clock(NOTICE_LIFE * 2);
-    cx.run_until_parked();
-    assert!(notice(cx).is_some());
-    ui(cx, window, |window, cx| window.hover("nav-all", cx));
-    assert!(notice(cx).is_none());
-
-    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
-    tell(cx);
-    cx.executor().advance_clock(NOTICE_LIFE);
-    cx.run_until_parked();
-    cx.update(|cx| assert!(view.read(cx).notice_clock.closing));
-    ui(cx, window, |window, cx| window.hover("notice", cx));
-    cx.executor().advance_clock(NOTICE_FADE * 2);
-    cx.run_until_parked();
-    cx.update(|cx| assert!(!view.read(cx).notice_clock.closing));
-    assert!(notice(cx).is_some());
-    ui(cx, window, |window, cx| window.hover("nav-all", cx));
-    cx.update(|cx| assert!(view.read(cx).notice_clock.closing));
-    cx.executor().advance_clock(NOTICE_FADE);
-    cx.run_until_parked();
-    assert!(notice(cx).is_none());
-}
-
-#[gpui_kit::test]
 fn a_failure_stays_in_a_card_until_closed_and_is_listed(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
@@ -9074,7 +9020,8 @@ fn a_failure_stays_in_a_card_until_closed_and_is_listed(cx: &mut TestAppContext)
         });
         ui(cx, window, |_, _| {});
     }
-    cx.executor().advance_clock(malakt_mahoz::NOTICE_LIFE * 3);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(180));
     cx.run_until_parked();
     cx.update(|cx| view.update(cx, |v, _| v.error = None));
     assert!(found(cx, window, "fault-card"));
@@ -10546,7 +10493,6 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     );
     cx.update(|cx| {
         let v = view.read(cx);
-        assert_eq!(v.notice.as_deref(), Some("2 行をコピーしました"));
         assert_eq!(v.error, None);
     });
 
@@ -10878,10 +10824,7 @@ fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &m
     click(cx, window, ("plugin-update", 0usize));
     cx.run_until_parked();
     assert_eq!(sub(cx), None);
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone();
-        assert_eq!(notice.as_deref(), Some("プラグイン「t4hz9w」は最新です"));
-    });
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
 
     *page.lock().unwrap() = None;
     click(cx, window, ("plugin-update", 0usize));
@@ -11228,10 +11171,6 @@ fn importing_another_tools_csv_into_the_workspace(cx: &mut TestAppContext) {
             .unwrap()
     });
     assert_eq!(tasks.len(), 2);
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone().unwrap();
-        assert!(notice.contains("Redmine から 2 件"), "{notice}");
-    });
     cx.update(|cx| view.update(cx, |v, cx| v.import_from(&path, cx)));
     assert_eq!(
         store(cx, |s| s
@@ -11240,10 +11179,7 @@ fn importing_another_tools_csv_into_the_workspace(cx: &mut TestAppContext) {
         .len(),
         2
     );
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone().unwrap();
-        assert!(notice.contains("2 件は取り込み済み"), "{notice}");
-    });
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
 
 #[gpui_kit::test]
@@ -11287,7 +11223,6 @@ fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
         assert!(window.try_find("intake-run").is_none());
         assert!(window.find("caldav-add").visible());
     });
-    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 }
 
 fn open_sync_service(
@@ -16603,10 +16538,6 @@ fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
     cx.simulate_new_path_selection(move |_| Some(chosen));
     cx.run_until_parked();
     assert!(path.exists());
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone().unwrap();
-        assert!(notice.contains("1 件のタスクを"), "{notice}");
-    });
 
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -16624,12 +16555,6 @@ fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, task);
-    cx.update(|cx| {
-        assert_eq!(
-            view.read(cx).notice.as_deref(),
-            Some("1 件のタスクを取り込みました。")
-        )
-    });
 
     click(cx, window, "ws-export");
     cx.simulate_new_path_selection(|_| None);
@@ -19257,10 +19182,6 @@ fn the_data_settings_export_and_import_through_the_file_dialogs(cx: &mut TestApp
     cx.simulate_new_path_selection(move |_| Some(chosen));
     cx.run_until_parked();
     assert!(path.exists());
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone().unwrap();
-        assert!(notice.contains("1 件のタスクを"), "{notice}");
-    });
 
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -19278,10 +19199,6 @@ fn the_data_settings_export_and_import_through_the_file_dialogs(cx: &mut TestApp
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, id);
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone().unwrap();
-        assert_eq!(notice.as_ref(), "1 件のタスクを取り込みました。");
-    });
 }
 
 #[gpui_kit::test]
@@ -19451,23 +19368,6 @@ fn pane_keys_split_and_close_panes_and_open_the_ai(cx: &mut TestAppContext) {
     assert_eq!(open_ai(cx), !before);
     press(cx, window, "secondary-j");
     assert_eq!(open_ai(cx), before);
-}
-
-#[gpui_kit::test]
-fn a_notice_in_a_pane_closes_by_a_click_and_stays_in_that_pane(cx: &mut TestAppContext) {
-    start(cx);
-    let panes = two_task_panes(cx, &["どこで生れたか", "とんと見当がつかぬ"]);
-    for view in [&panes.left, &panes.right] {
-        cx.update(|cx| {
-            view.update(cx, |v, cx| {
-                v.notice = Some("x3mf8wqa".into());
-                cx.notify();
-            })
-        });
-    }
-    ui(cx, panes.window, |_, _| {});
-    panes.click(cx, true, "pane-notice");
-    assert_eq!(panes.both(cx, |v| v.notice.is_some()), (true, false));
 }
 
 #[gpui_kit::test]
@@ -22469,7 +22369,6 @@ fn a_workspace_and_its_tasks_come_back_as_exported_after_a_delete_and_a_change(
     assert_eq!(exported_ids.len(), 2);
     cx.update(|cx| view.update(cx, |v, cx| v.export_to(&path, cx)));
     assert!(path.exists());
-    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
     let row_of = |cx: &mut TestAppContext, title: &str| {
         cx.update(|cx| {

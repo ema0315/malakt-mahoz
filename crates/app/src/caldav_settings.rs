@@ -184,7 +184,7 @@ struct Pending {
 pub enum AddDialog {
     Open,
     Close,
-    Imported(SharedString),
+    Imported,
     AskRemove,
     Refused,
 }
@@ -671,9 +671,9 @@ impl CalDavSettings {
                 }
                 this.connecting = false;
                 match batch.and_then(|batch| this.import_batch(provider, &batch, cx)) {
-                    Ok(done) => {
+                    Ok(()) => {
                         this.close_adding(cx);
-                        cx.emit(AddDialog::Imported(done.into()));
+                        cx.emit(AddDialog::Imported);
                     }
                     Err(e) => {
                         this.add_error = Some(e.into());
@@ -690,7 +690,7 @@ impl CalDavSettings {
         provider: Provider,
         batch: &Batch,
         cx: &mut Context<Self>,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         let target = self.import_to.clone();
         self.db.update(cx, |db, cx| {
             let store = &mut db.store;
@@ -699,10 +699,7 @@ impl CalDavSettings {
             });
             let marked = store.undo_mark();
             cx.notify();
-            let report = result
-                .and_then(|r| marked.map(|()| r))
-                .map_err(|e| e.to_string())?;
-            Ok(report.summary(batch.source))
+            result.and_then(|_| marked).map_err(|e| e.to_string())
         })
     }
 

@@ -92,15 +92,12 @@ fun Plugins(m: Mobile) {
     }
     fun offer(reply: JSONObject) {
         val offer = reply.obj("offer")
-        if (offer.length() == 0) return m.layers.inform(reply.text("notice"))
+        if (offer.length() == 0) return
         val before = offer.text("before")
         val version = if (before.isEmpty()) offer.text("version") else "$before → ${offer.text("version")}"
         m.layers.dialog("${offer.text("name")} $version") { layer ->
             PluginOffer(m, layer, offer) {
-                change("keep", "id" to offer.text("id"))?.let {
-                    m.layers.close(layer)
-                    m.layers.inform(it.text("notice"))
-                }
+                change("keep", "id" to offer.text("id"))?.let { m.layers.close(layer) }
             }
         }
     }

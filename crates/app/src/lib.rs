@@ -131,9 +131,7 @@ pub use malakt_ai::artifact;
 pub use malakt_ai::artifact::direct as artifact_direct;
 pub use malakt_ai::artifact::snapshot as artifact_snapshot;
 pub use malakt_core::home::{database_path, move_database};
-pub use state::{
-    Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav, NOTICE_FADE, NOTICE_LIFE,
-};
+pub use state::{Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav};
 
 actions!(
     malakt,
