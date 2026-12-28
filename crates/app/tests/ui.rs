@@ -24802,6 +24802,49 @@ fn asking_to_undo_over_the_artifact_list_comes_back_to_the_list(cx: &mut TestApp
     }
 }
 
+fn shows_the_main_fields_in_a_row_above_the_description_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("どこで生れたか"))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    gpui_kit::VisualTestContext::from_window(here.window, cx).simulate_resize(win(1600., 900.));
+    cx.run_until_parked();
+    let title = place_here(cx, &here, "detail-title");
+    let chips = place_here(cx, &here, "detail-chips");
+    for id in [
+        "p-status",
+        "p-prio",
+        "due-value",
+        "p-assignees",
+        "chip-workspace",
+    ] {
+        let field = place_here(cx, &here, id);
+        assert!(
+            field.top() >= chips.top() && field.bottom() <= chips.bottom(),
+            "{spot:?} {id} {field:?} {chips:?}"
+        );
+    }
+    assert!(chips.top() > title.bottom(), "{spot:?} {chips:?} {title:?}");
+    for id in ["title-status", "ai-task-chat", "task-terminal"] {
+        let tool = place_here(cx, &here, id);
+        assert!(
+            tool.top() < title.bottom(),
+            "{spot:?} {id} {tool:?} {title:?}"
+        );
+    }
+}
+
+every_task_place!(
+    every_task_place_shows_the_main_fields_in_a_row,
+    shows_the_main_fields_in_a_row_above_the_description_here
+);
+
 #[gpui_kit::test]
 fn the_filters_open_under_one_button_and_close_by_escape(cx: &mut TestAppContext) {
     start(cx);
