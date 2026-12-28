@@ -224,6 +224,12 @@ fn script() -> String {
         .join("\n")
 }
 
+pub fn signs_script(id: &str) -> Option<String> {
+    let trace = TRACES.iter().find(|trace| trace.id == id)?;
+    let signs: Vec<String> = trace.signs.iter().map(Place::test).collect();
+    Some(signs.join(" || "))
+}
+
 fn told(output: &str) -> Vec<String> {
     let found = output.lines().filter_map(|line| {
         let mut words = line.split_whitespace();

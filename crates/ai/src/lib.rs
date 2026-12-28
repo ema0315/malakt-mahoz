@@ -63,6 +63,7 @@ pub mod settings_patch;
 pub mod shelf;
 #[cfg(feature = "desktop")]
 pub mod shell;
+pub mod side;
 #[cfg(feature = "desktop")]
 pub mod slack;
 #[cfg(feature = "desktop")]

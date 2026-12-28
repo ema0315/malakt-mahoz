@@ -973,6 +973,13 @@ pub fn work_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+pub fn own_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("malakt-mahoz-acp-own");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
+    Ok(dir)
+}
+
 pub fn ask_models(
     compat: &Compat,
     shell: &Shell,
