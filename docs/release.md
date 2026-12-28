@@ -45,9 +45,11 @@ CI・Mobile・iPhone のどれかが main で通ると `.github/workflows/releas
 | `minimum-os` | macOS のバージョンと Linux の glibc の下限。`packaging/minimum-os` のコピーです |
 | `SHA256SUMS` | 全部のファイルのハッシュ |
 
-IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/ipa.sh` でリリースの番号を入れて作ります。そのビルドの保存期間が切れていれば、GitHub の `xcode-27` のランナーでビルドします。IPA を作れなかったときは、ログにエラーを出して IPA なしで公開します。
+IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/ipa.sh` でリリースの番号を入れて作ります。そのビルドの保存期間が切れていれば、手元の Mac のランナーでビルドします。IPA を作れなかったときは、ログにエラーを出して IPA なしで公開します。
 
 APK は `crates/mobile/android/build.sh release` でビルドし、`scripts/apk.sh` で署名します。鍵は GitHub Actions のシークレットから読みます。`ANDROID_KEY` は PKCS12 を base64 にした値、`ANDROID_KEY_PASSWORD` はそのパスワードです。鍵が変わると、入れてあるアプリを上書き更新できません。シークレットがないときと APK を作れなかったときは、ログにエラーを出して APK なしで公開します。
+
+macOS 版は手元の Mac のランナーでビルドします。Mac が寝ている間は公開を待ち、24 時間で打ち切られます。打ち切られたコミットは公開されず、次に `release.yml` が走ったときの main を公開します。
 
 Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きます。
 
