@@ -288,12 +288,13 @@ op terminal(
   lines?: int32,
 ): void;
 
-@doc("ロック。lock_now は今すぐロック、enable はロックを有効にする、disable はロックを無効にする、set_options はロックの設定を変え、渡した項目だけが変わる。有効と無効は、OS の認証のパスキーが出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数で、0 で自動でロックしない。locked_notices は、ロック中の OS の通知に出すもの。title は通知の 1 行を出し、hidden は「新しい通知があります」だけを出す。今の値は get_screen の lock にある。")
+@doc("ロック。lock_now は今すぐロック、enable はロックを有効にする、disable はロックを無効にする、set_options はロックの設定を変え、渡した項目だけが変わる。有効と無効は、OS の認証のパスキーが出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数で、0 で自動でロックしない。locked_notices は、ロック中の OS の通知に出すもの。title は通知の 1 行を出し、hidden は「新しい通知があります」だけを出す。lock_screen_bot は、ロック画面にメインの bot を出すか。今の値は get_screen の lock にある。")
 @view
 op lock(
   action: "lock_now" | "enable" | "disable" | "set_options",
   auto_lock_minutes?: 0 | 1 | 5 | 10 | 15 | 30 | 60 | 120,
   locked_notices?: "title" | "hidden",
+  lock_screen_bot?: boolean,
 ): void;
 
 @doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。")

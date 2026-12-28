@@ -110,13 +110,16 @@ extension Mobile {
 struct LockScreen: View {
     @ObservedObject var m: Mobile
     let locked: Bool
+    @State private var greeter: Record?
 
     var body: some View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
             if !locked { PcNeedsLock() } else if m.lockEnabled {
-                LockBot()
-                Ellipse().fill(C.foreground.opacity(0.1)).frame(width: s(20), height: s(3))
+                if greeter?.flag("shows") ?? true {
+                    LockBot(face: greeter?.obj("face"))
+                    Ellipse().fill(C.foreground.opacity(0.1)).frame(width: s(20), height: s(3))
+                }
                 Txt(greeting, size: 2, bold: true).multilineTextAlignment(.center).padding(.horizontal, s(4))
                 Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }
@@ -131,27 +134,36 @@ struct LockScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: m.profile) { greeter = await m.greeter() }
     }
 }
 
 extension LockScreen {
     var greeting: String {
-        let all = [tr("おかえりなさい！"), tr("待っていましたよ！"), tr("また会えましたね！"), tr("さあ、始めましょう！")]
-        return all[m.greeting % all.count]
+        let all = Words.greetings
+        return all.isEmpty ? tr("おかえりなさい！") : tr(all[m.greeting % all.count])
     }
 }
 
 private struct LockBot: View {
+    let face: Record?
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var up = false
 
     var body: some View {
-        Circle().fill(C.primary.opacity(0.16))
-            .overlay { Icon("bot", size: s(18), tint: C.primary).rotationEffect(.degrees(-6)) }
+        look
             .frame(width: s(32), height: s(32))
             .offset(y: still ? 0 : up ? -s(2) : s(2))
             .onAppear { if !still { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { up = true } } }
             .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var look: some View {
+        if let face, !face.text("icon").isEmpty { Face(face, s(32)) }
+        else if face != nil {
+            Circle().fill(C.primary.opacity(0.16))
+                .overlay { Icon("bot", size: s(18), tint: C.primary).rotationEffect(.degrees(-6)) }
+        } else { Color.clear }
     }
 }
 
