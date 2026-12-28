@@ -13118,12 +13118,12 @@ impl MainView {
             .gap_3()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(div().text_xl().child(say!("ロックされています")))
+            .child(div().text_xl().child(say!("おかえりなさい！")))
             .child(feel::gloss_when(
                 !(self.verifying(cx)),
                 button("unlock")
                     .icon(app_icon("fingerprint-pattern"))
-                    .label(say!("パスキーで解除"))
+                    .label(say!("ロックを解除する"))
                     .primary()
                     .loading(self.verifying(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.request_unlock(window, cx))),

@@ -115,8 +115,8 @@ struct LockScreen: View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
             if !locked { PcNeedsLock() } else if m.lockEnabled {
-                Txt(tr("ロックされています"), size: Size.XL)
-                Btn(tr("パスキーで解除"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
+                Txt(tr("おかえりなさい！"), size: Size.XL)
+                Btn(tr("ロックを解除する"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }
             if m.profiles.count > 1 {
                 Limit(max: 260) {

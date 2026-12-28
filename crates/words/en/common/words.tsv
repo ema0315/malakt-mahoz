@@ -207,7 +207,7 @@ bot と記憶・装飾	Bots, memory and appearance
 ターミナルを開く	Open terminal
 トークン	Token
 パスキー	Passkey
-パスキーで解除	Unlock with passkey
+ロックを解除する	Unlock
 パスワード	Password
 ファイル	File
 ファイルを添付	Attach file
@@ -224,7 +224,7 @@ bot と記憶・装飾	Bots, memory and appearance
 ルール	Rule
 レイアウト	Layout
 レビュー	In review
-ロックされています	Locked
+おかえりなさい！	Welcome back!
 ワークスペースはありません。	No workspaces.
 ワークスペースを削除	Delete workspace
 ワークスペースを追加	Add workspace

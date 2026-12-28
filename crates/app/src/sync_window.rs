@@ -336,10 +336,10 @@ impl SyncWindow {
         let verifying = db::shared(cx).read(cx).verifying;
         self.middle(
             "lock",
-            say!("ロックされています"),
+            say!("おかえりなさい！"),
             button("sync-unlock")
                 .icon(app_icon("fingerprint-pattern"))
-                .label(say!("パスキーで解除"))
+                .label(say!("ロックを解除する"))
                 .primary()
                 .loading(verifying)
                 .on_click(cx.listener(|this, _, window, cx| {
