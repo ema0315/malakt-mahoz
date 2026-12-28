@@ -90,14 +90,7 @@ impl Render for ChatsPane {
                 .or(main.as_ref())
         };
         let shared = ai::shared(cx).read(cx);
-        let working: std::collections::HashSet<String> = shared
-            .working_bots(cx)
-            .into_iter()
-            .filter_map(|bot| {
-                bot.filter(|id| bots.iter().any(|b| b.id == *id))
-                    .or_else(|| main_id.clone())
-            })
-            .collect();
+        let working = shared.lit_bots(&bots, main_id.as_deref(), cx);
         let ids = self.shown_chats(cx);
         let query_empty = self.query(cx).is_empty();
 
@@ -210,7 +203,7 @@ impl Render for ChatsPane {
                 continue;
             };
             let running = shared.chat_running(&chat.id)
-                || (shared.chat_id() == chat.id && shared.busy)
+                || (shared.chat_id() == chat.id && shared.talking())
                 || shared.pane_chat_busy(&chat.id, cx);
             let bot = bot_of(chat.bot.as_deref());
             let face = match bot {

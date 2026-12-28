@@ -20258,3 +20258,24 @@ fn an_enabled_plugin_runs_once_for_an_added_task_and_once_for_its_completion(
     hand(cx, 2);
     hand(cx, 2);
 }
+
+#[gpui_kit::test]
+fn a_repeat_lights_only_the_main_bot_while_another_is_picked(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap().id;
+    let _world = start_keyed(cx, store, "k");
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_bot(&helper, cx)));
+    cx.run_until_parked();
+    repeated_copy(cx, "捕えて煮て食うという話で");
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    let (lit, talking, main) = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let bots = store.ai_bots().unwrap();
+        let main = store.main_ai_bot().unwrap().id;
+        let s = session.read(cx);
+        (s.lit_bots(&bots, Some(&main), cx), s.talking(), main)
+    });
+    assert_eq!(lit.into_iter().collect::<Vec<_>>(), vec![main]);
+    assert!(!talking);
+}

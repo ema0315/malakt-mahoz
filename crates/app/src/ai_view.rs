@@ -3315,7 +3315,7 @@ impl AiPane {
             let active = session.chat_id() == chat.id;
             let running = shared.chat_running(&chat.id)
                 || shared.pane_chat_busy(&chat.id, cx)
-                || (active && session.busy);
+                || (active && session.talking());
             list = list.child(
                 row()
                     .gap_2()
@@ -3458,6 +3458,7 @@ impl AiPane {
             ));
         let current = session.current_bot(cx).map(|b| b.id).ok();
         let main_id = main.as_ref().map(|b| b.id.as_str());
+        let lit = ai::shared(cx).read(cx).lit_bots(&bots, main_id, cx);
         let mut grid = row()
             .flex_none()
             .flex_wrap()
@@ -3485,7 +3486,7 @@ impl AiPane {
                             ("ai-side-bot-face", ix),
                             bot,
                             px(40.),
-                            picked && session.busy,
+                            lit.contains(&bot.id),
                             cx,
                         ),
                         px(40.),
@@ -5928,6 +5929,10 @@ impl AiPane {
             )
         };
         let gone = session.bot_gone(cx);
+        let lit = {
+            let main = self.db.read(cx).store.main_ai_bot().map(|b| b.id).ok();
+            ai::shared(cx).read(cx).lit_bots(&bots, main.as_deref(), cx)
+        };
         let choose_again =
             || gone.then(|| self.bot_picker(None, &bots, false, pane_for_picker.clone(), cx));
         let close =
@@ -6134,7 +6139,7 @@ impl AiPane {
                             .child(self.bot_picker(
                                 bot.as_ref(),
                                 &bots,
-                                busy,
+                                bot.as_ref().is_some_and(|b| lit.contains(&b.id)),
                                 pane_for_picker.clone(),
                                 cx,
                             )),
