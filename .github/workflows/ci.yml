@@ -53,7 +53,7 @@ jobs:
           cache-prefix: ${{ matrix.cache || 'v0-rust' }}
       - name: テストをビルドする
         timeout-minutes: 45
-        run: cargo test --workspace --locked --no-run
+        run: cargo build --workspace --locked --tests --examples --keep-going
       - name: スタックの CI で使うビルドもキャッシュに入れる
         if: runner.os == 'Linux' && steps.setup.outputs.cache-hit != 'true'
         timeout-minutes: 15

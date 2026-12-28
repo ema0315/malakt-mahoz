@@ -748,6 +748,7 @@ fn only_main_saves_the_build_cache_that_the_stack_restores() {
     assert!(main.contains("cache-prefix: ${{ matrix.cache || 'v0-rust' }}\n"));
     assert!(main.contains("{ os: ubuntu-latest, name: linux-x86_64 }\n"));
     for run in [
+        "cargo build --workspace --locked --tests --examples --keep-going",
         "cargo build --workspace --locked",
         "cargo check -p malakt-mobile --locked",
     ] {
@@ -1068,7 +1069,7 @@ fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
     assert_eq!(
         runs,
         [
-            "cargo test --workspace --locked --no-run",
+            "cargo build --workspace --locked --tests --examples --keep-going",
             "cargo test --workspace --locked --no-fail-fast --lib --bins",
             "cargo build --workspace --locked",
             "cargo check -p malakt-mobile --locked",
