@@ -568,8 +568,19 @@ pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
 }
 
 pub fn fit_talk(turns: &[Turn], room: u64, squeezed: usize) -> Vec<Turn> {
+    fit_quiet(turns, room, squeezed, false)
+}
+
+pub fn fit_agent(turns: &[Turn], room: u64, squeezed: usize, talking: bool) -> Option<Vec<Turn>> {
+    match talking {
+        true => Some(fit_quiet(turns, room, squeezed, true)),
+        false => fitted(turns, room, squeezed, false, true),
+    }
+}
+
+fn fit_quiet(turns: &[Turn], room: u64, squeezed: usize, whole: bool) -> Vec<Turn> {
     let quiet = used::quiet(turns);
-    let mut sent = fitted(&quiet, room, squeezed, true).unwrap_or(quiet);
+    let mut sent = fitted(&quiet, room, squeezed, true, whole).unwrap_or(quiet);
     sent.retain(|turn| !used::is_blank(turn));
     sent
 }
@@ -670,14 +681,33 @@ fn chunked(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     }
 }
 
-pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
-    fitted(turns, room, squeezed, false)
-}
-
-fn fitted(turns: &[Turn], room: u64, squeezed: usize, talking: bool) -> Option<Vec<Turn>> {
-    let reports = used::without_work_logs(turns);
+pub fn continued(head: &[Turn], turns: &[Turn], from: usize) -> Vec<Turn> {
+    let read = without_read_text(turns);
+    let reports = used::without_work_logs(&read);
     let packed = table::packed_results(&reports);
     let old = used::without_old_results(&packed);
+    let mut tail = Cow::Borrowed(&old[from.min(old.len())..]);
+    terminal::shorten(&mut tail);
+    head.iter().chain(tail.iter()).cloned().collect()
+}
+
+pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
+    fitted(turns, room, squeezed, false, false)
+}
+
+fn fitted(
+    turns: &[Turn],
+    room: u64,
+    squeezed: usize,
+    talking: bool,
+    whole: bool,
+) -> Option<Vec<Turn>> {
+    let reports = used::without_work_logs(turns);
+    let packed = table::packed_results(&reports);
+    let old = match whole {
+        true => Cow::Borrowed(packed.as_ref()),
+        false => used::without_old_results(&packed),
+    };
     #[cfg(feature = "desktop")]
     let room = room.saturating_sub(guide_tokens(turns));
     let short = match talking {

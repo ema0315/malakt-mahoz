@@ -6914,6 +6914,36 @@ fn an_agent_keeps_its_session_while_it_uses_a_tool(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn an_agent_keeps_its_session_for_the_next_message(cx: &mut TestAppContext) {
+    start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_agent_command(cx, &common::acp_agent_that_uses_a_tool(dir.path()));
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "返事", |s| !s.busy);
+    say(cx, window, &pane, "名前はまだ無い");
+    wait(cx, "返事", |s| !s.busy);
+    let said: Vec<Value> = std::fs::read_to_string(dir.path().join("said.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let after: Vec<&Value> = said
+        .iter()
+        .skip_while(|m| m["method"] != "session/prompt")
+        .collect();
+    assert!(after.iter().all(|m| m["method"] != "session/new"));
+    let last = after.last().unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(last.starts_with("## ユーザー\n名前はまだ無い"), "{last}");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn a_waiting_message_to_an_agent_is_put_in_parallel_by_hand(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let dir = tempfile::tempdir().unwrap();
@@ -14907,7 +14937,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         index.contains("\ntask-markdown__checklist: プラグイン「Markdown でコピー」のツール。"),
         "{index}"
     );
-    let read = &sent[2].2["messages"][2]["content"][0];
+    let read = &sent[2].2["messages"][4]["content"][0];
     assert_eq!(read["is_error"], false);
     let read: Value = serde_json::from_str(read["content"].as_str().unwrap()).unwrap();
     assert!(read[0]["description"]
@@ -14915,7 +14945,7 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         .unwrap()
         .starts_with("プラグイン「Markdown でコピー」のツール。"));
     assert_eq!(read[0]["input_schema"]["required"], json!(["task_id"]));
-    let result = &sent[3].2["messages"][4]["content"][0];
+    let result = &sent[3].2["messages"][6]["content"][0];
     assert_eq!(result["is_error"], false);
     let text: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
     assert_eq!(

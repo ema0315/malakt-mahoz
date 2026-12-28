@@ -139,6 +139,14 @@ pub struct Talk {
     works: usize,
     lean: bool,
     pub alone: bool,
+    shared: bool,
+    sent: Vec<Turn>,
+    fork: Option<Fork>,
+}
+
+struct Fork {
+    head: Vec<Turn>,
+    from: usize,
 }
 
 impl Talk {
@@ -152,6 +160,9 @@ impl Talk {
             works: 0,
             lean: false,
             alone: false,
+            shared: false,
+            sent: Vec::new(),
+            fork: None,
         }
     }
 

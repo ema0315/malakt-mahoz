@@ -187,6 +187,39 @@ pub fn alone(sent: &[ToolDef], all: Vec<ToolDef>) -> Option<Vec<ToolDef>> {
     Some(alone)
 }
 
+const SHARED_SPARE_TOKENS: u64 = 1_000;
+
+pub fn shared(sent: &[ToolDef], all: Vec<ToolDef>, system: &str) -> Vec<ToolDef> {
+    let talkers =
+        |name: &str| name != DELEGATE && (TALK_ONLY.contains(&name) || name == "remember_for_bot");
+    let (mut own, rest): (Vec<ToolDef>, Vec<ToolDef>) =
+        all.iter().cloned().partition(|t| talkers(&t.name));
+    let only_sent: Vec<ToolDef> = sent
+        .iter()
+        .filter(|t| ![DELEGATE, READ_TOOLS, USE_TOOL].contains(&t.name.as_ref()))
+        .filter(|t| !all.iter().any(|known| known.name == t.name))
+        .cloned()
+        .collect();
+    own.extend(only_sent);
+    detailed(&mut own, &[]);
+    own.push(continuing());
+    let told = crate::compact::tokens_of(system)
+        + crate::compact::tokens_of(&index(&rest))
+        + crate::compact::fixed_tokens("", &own);
+    let room = crate::compact::FIXED_TOKENS.saturating_sub(told + SHARED_SPARE_TOKENS);
+    let mut tools = worker_in_detail(rest, &[], room);
+    tools.extend(own);
+    tools
+}
+
+fn continuing() -> ToolDef {
+    let mut tool = delegate();
+    tool.description = "For a job that needs tool calls in 3 or more rounds, call this before doing it: you go on in this same chat as your own tool worker, and its tool results are dropped from the chat once it reports. For 1-2 calls, call the tools directly. The worker uses every tool of the app (screen, settings, artifacts, terminal, shell, browser, GitHub, Slack, schedules, skills, other bots). Returns terse facts: answer the user from them. If it replies `question:`, answer it or ask the user, then delegate again.".into();
+    tool.schema["properties"]["context"]["description"] =
+        "Short English note, only for what the chat does not already make clear.".into();
+    tool
+}
+
 pub fn roomy(model: &str, window: Option<u64>) -> bool {
     let window = crate::compact::learned_window(model)
         .or(window)

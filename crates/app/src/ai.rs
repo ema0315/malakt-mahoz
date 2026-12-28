@@ -12000,8 +12000,16 @@ impl Session {
             effort,
             settings: chosen.clone(),
         };
-        let held = keep.as_ref().and_then(|keep| kept::lock(keep).agent.take());
-        if let Some(mut agent) = held.filter(|agent| agent.seat == seat) {
+        let held = keep.as_ref().and_then(|keep| {
+            let mut kept = keep.lock();
+            kept.agents
+                .keep_only(&keep.chat, |agent| agent.seat == seat);
+            let now = cx.background_executor().now();
+            kept.agents.take(&keep.chat, now, |agent| {
+                agent.talked.follow(&prompt).is_some()
+            })
+        });
+        if let Some(mut agent) = held {
             if let Some(more) = agent.talked.follow(&prompt).map(str::to_owned) {
                 let display = say!(
                     "{name} （{shown}、会話 {chars} 文字）",
@@ -12027,7 +12035,7 @@ impl Session {
                             && !agent.turn.gave_up()
                             && !agent.turn.filled(compat.base);
                         if let Some(keep) = keep.as_ref().filter(|_| room) {
-                            kept::lock(keep).agent = Some(agent);
+                            Self::hold_agent(keep, agent, cx);
                         }
                         return Ok(serde_json::json!({ "result": text }));
                     }
@@ -12086,9 +12094,15 @@ impl Session {
         let room =
             !text.trim().is_empty() && !agent.turn.gave_up() && !agent.turn.filled(compat.base);
         if let Some(keep) = keep.as_ref().filter(|_| room) {
-            kept::lock(keep).agent = Some(agent);
+            Self::hold_agent(keep, agent, cx);
         }
         Ok(serde_json::json!({ "result": text }))
+    }
+
+    fn hold_agent(keep: &kept::Keep, agent: kept::Agent, cx: &mut AsyncApp) {
+        let executor = cx.background_executor();
+        keep.lock().agents.put(&keep.chat, executor.now(), agent);
+        keep.sweep_later(executor);
     }
 
     async fn ask_acp_again(
@@ -12175,10 +12189,15 @@ impl Session {
             true => place.shell.profile_id(),
             false => program.clone(),
         };
-        let held = keep
-            .as_ref()
-            .and_then(|keep| kept::lock(keep).cursor.take())
-            .filter(|held| held.program == seated && held.model == model && held.key == key);
+        let held = keep.as_ref().and_then(|keep| {
+            let now = cx.background_executor().now();
+            keep.lock().cursors.take(&keep.chat, now, |held| {
+                held.program == seated
+                    && held.model == model
+                    && held.key == key
+                    && held.talked.follow(&prompt).is_some()
+            })
+        });
         let follow = held.as_ref().and_then(|held| {
             let more = held.talked.follow(&prompt)?;
             Some((held.id.as_str(), more.to_owned()))
@@ -12206,13 +12225,16 @@ impl Session {
         let id = value["session_id"].as_str().map(str::to_owned);
         let answered = value["result"].as_str().map(str::to_owned);
         if let (Some(keep), Some(id), Some(answered)) = (&keep, id, answered) {
-            kept::lock(keep).cursor = Some(kept::Cursor {
+            let executor = cx.background_executor();
+            let cursor = kept::Cursor {
                 program: seated,
                 model: model.to_owned(),
                 key: key.to_owned(),
                 id,
                 talked: Talked::new(prompt, answered),
-            });
+            };
+            keep.lock().cursors.put(&keep.chat, executor.now(), cursor);
+            keep.sweep_later(executor);
         }
         Ok(value)
     }

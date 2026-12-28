@@ -546,6 +546,15 @@ impl Line for Kept {
 }
 
 fn unwatched(wire: Wire, tools: &Mock, answers: Vec<Value>) -> (Vec<Value>, Vec<Turn>) {
+    unwatched_after(Vec::new(), wire, tools, answers)
+}
+
+fn unwatched_after(
+    mut before: Vec<Turn>,
+    wire: Wire,
+    tools: &Mock,
+    answers: Vec<Value>,
+) -> (Vec<Value>, Vec<Turn>) {
     let line = Kept {
         wire,
         answers: RefCell::new(answers.into()),
@@ -571,7 +580,8 @@ fn unwatched(wire: Wire, tools: &Mock, answers: Vec<Value>) -> (Vec<Value>, Vec<
         chat_stream: ChatStream::Off,
         show_writing: false,
     };
-    let mut talk = Talk::new(vec![Turn::User("k3vn8rtc".into())]);
+    before.push(Turn::User("k3vn8rtc".into()));
+    let mut talk = Talk::new(before);
     talk.alone = true;
     assert_eq!(talk.answer(&ask, &line, tools, &|_| {}), Ok(()));
     (line.bodies.into_inner(), talk.turns)
@@ -599,6 +609,50 @@ fn an_agent_nobody_watches_does_its_tool_work_and_reports_in_one_conversation() 
 fn a_service_the_app_calls_itself_still_hands_work_over_when_nobody_watches() {
     let (bodies, _) = unwatched(Wire::Chat, &Mock::default(), vec![reply(TEXT, &[])]);
     assert!(bodies[0]["tools"].to_string().contains(toolbox::DELEGATE));
+}
+
+#[test]
+fn a_worker_goes_on_from_the_bytes_the_talker_already_sent() {
+    let hand = [(toolbox::DELEGATE, json!({"context": "q7xk2mvp"}))];
+    let calls = [("list_tasks", json!({"gives": "m9z4q"}))];
+    let answers = vec![
+        reply("", &hand),
+        reply("", &calls),
+        reply("h2v6b", &[]),
+        reply(TEXT, &[]),
+    ];
+    let (bodies, turns) = unwatched(Wire::Chat, &Mock::default(), answers);
+    let messages = |ix: usize| bodies[ix]["messages"].as_array().unwrap().clone();
+    for ix in 1..bodies.len() {
+        assert_eq!(bodies[ix]["tools"], bodies[0]["tools"], "{ix}");
+        assert!(messages(ix).starts_with(&messages(0)), "{ix}");
+    }
+    assert!(messages(2).starts_with(&messages(1)));
+    let handed = messages(1).last().unwrap()["content"].to_string();
+    assert!(handed.contains("context: q7xk2mvp"), "{handed}");
+    assert!(!bodies[3].to_string().contains("m9z4q"));
+    assert_eq!(results(&turns).len(), 1);
+}
+
+#[test]
+fn a_worker_that_compacts_the_chat_stops_sending_the_old_bytes() {
+    let before = vec![
+        Turn::User("zr4n8wdc".into()),
+        Turn::Assistant {
+            text: "h5tq9bsm".into(),
+            calls: Vec::new(),
+            raw: None,
+        },
+    ];
+    let answers = vec![
+        reply("", &[(toolbox::DELEGATE, json!({}))]),
+        reply("", &[("compact_context", json!({}))]),
+        reply("h2v6b", &[]),
+        reply(TEXT, &[]),
+    ];
+    let (bodies, _) = unwatched_after(before, Wire::Chat, &Mock::default(), answers);
+    assert!(bodies[1].to_string().contains("h5tq9bsm"));
+    assert!(!bodies[2].to_string().contains("h5tq9bsm"));
 }
 
 #[test]

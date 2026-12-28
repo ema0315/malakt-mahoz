@@ -41,18 +41,21 @@ impl Talk {
                 true => compact::without_read_text(&self.turns),
                 false => Cow::Borrowed(self.turns.as_slice()),
             };
-            let talking = toolbox::is_talking(ask.tools);
+            let talking = self.shared || toolbox::is_talking(ask.tools);
+            let agent = endpoint.wire == Wire::Cursor;
             #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
-            let mut fitted = match talking {
-                true => Some(compact::fit_talk(&held, room, self.squeezed)),
-                false => compact::fit_from(&held, room, self.squeezed),
+            let mut fitted = match (&self.fork, agent, talking) {
+                (Some(fork), _, _) => Some(compact::continued(&fork.head, &self.turns, fork.from)),
+                (None, true, _) => compact::fit_agent(&held, room, self.squeezed, talking),
+                (None, false, true) => Some(compact::fit_talk(&held, room, self.squeezed)),
+                (None, false, false) => compact::fit_from(&held, room, self.squeezed),
             };
             #[cfg(feature = "desktop")]
             if let Some(fitted) = &mut fitted {
                 compact::without_told_guides(fitted, ask.system);
             }
             let turns = fitted.as_deref().unwrap_or(&held);
-            let said = talking.then(|| {
+            let said = (talking && !agent && self.fork.is_none()).then(|| {
                 let mut said = compact::without_done_tools(turns);
                 compact::remind(&self.turns, &mut said);
                 said
@@ -66,11 +69,15 @@ impl Talk {
                         return Err(malakt_words::tell(compact::TOO_LONG).into());
                     }
                     compact::learn(ask.model, &error, estimate);
+                    self.fork = None;
                     attempt += 1;
                 }
                 Ok((wire, reply)) => {
                     let used = reply.used.unwrap_or(estimate);
                     self.skills_held = compact::skills_in(turns);
+                    if self.shared && self.fork.is_none() {
+                        self.sent = turns.to_vec();
+                    }
                     tell(Step::Context { used, parts });
                     return Ok((wire, reply));
                 }
@@ -98,6 +105,7 @@ impl Talk {
             return Err(tell(NOTHING_BEFORE).into());
         }
         self.squeezed = point;
+        self.fork = None;
         Ok(format!(
             "ここより前の {point} 件のやり取りを、話題ごとの見出しと番号だけにしました。次の送信から使います。元の全文はコンテキストプールにあります。"
         ))

@@ -42,6 +42,7 @@ pub mod http;
 #[cfg(all(feature = "desktop", any(windows, test)))]
 mod job;
 #[cfg(feature = "desktop")]
+pub mod kept;
 pub mod keys;
 pub mod link;
 pub mod local;
