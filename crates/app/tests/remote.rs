@@ -3663,6 +3663,26 @@ fn a_file_sent_alone_while_the_bot_thinks_waits_in_a_row_of_its_own(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_phone_follows_an_answer_it_did_not_ask_for(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let (_store, _dir, bot, mut here) = start_waiting(cx);
+    let mut other = Here::opened(cx);
+    let chat = malakt_core::new_id();
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    here.ask(cx, say);
+    here.hears(cx, "書きはじめる", |said| {
+        said["text"] == "書生という"
+    });
+    let follow = json!({"do": "follow", "chat": chat});
+    assert_eq!(other.ask(cx, follow)["ok"]["running"], true);
+    other.hears(cx, "途中の返事が届く", |said| {
+        said["text"] == "書生という" && said["running"] == true
+    });
+}
+
+#[gpui_kit::test]
 fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;

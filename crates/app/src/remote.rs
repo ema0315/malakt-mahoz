@@ -1166,6 +1166,10 @@ impl Remote {
             }
             "cookies" if self.edits(&line) => self.cookies(line, ask, cx),
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
+            "follow" => {
+                let answer = self.talk(&line, what, &ask, cx);
+                line.answer(&ask, answer);
+            }
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(tell(VIEW_ONLY).into())),
             "hand" => self.hand(line, ask, cx),
