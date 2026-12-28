@@ -546,6 +546,15 @@ impl Line for Kept {
 }
 
 fn unwatched(wire: Wire, tools: &Mock, answers: Vec<Value>) -> (Vec<Value>, Vec<Turn>) {
+    unwatched_after(Vec::new(), wire, tools, answers)
+}
+
+fn unwatched_after(
+    mut before: Vec<Turn>,
+    wire: Wire,
+    tools: &Mock,
+    answers: Vec<Value>,
+) -> (Vec<Value>, Vec<Turn>) {
     let line = Kept {
         wire,
         answers: RefCell::new(answers.into()),
@@ -571,7 +580,8 @@ fn unwatched(wire: Wire, tools: &Mock, answers: Vec<Value>) -> (Vec<Value>, Vec<
         chat_stream: ChatStream::Off,
         show_writing: false,
     };
-    let mut talk = Talk::new(vec![Turn::User("k3vn8rtc".into())]);
+    before.push(Turn::User("k3vn8rtc".into()));
+    let mut talk = Talk::new(before);
     talk.alone = true;
     assert_eq!(talk.answer(&ask, &line, tools, &|_| {}), Ok(()));
     (line.bodies.into_inner(), talk.turns)
@@ -622,6 +632,27 @@ fn a_worker_goes_on_from_the_bytes_the_talker_already_sent() {
     assert!(handed.contains("context: q7xk2mvp"), "{handed}");
     assert!(!bodies[3].to_string().contains("m9z4q"));
     assert_eq!(results(&turns).len(), 1);
+}
+
+#[test]
+fn a_worker_that_compacts_the_chat_stops_sending_the_old_bytes() {
+    let before = vec![
+        Turn::User("zr4n8wdc".into()),
+        Turn::Assistant {
+            text: "h5tq9bsm".into(),
+            calls: Vec::new(),
+            raw: None,
+        },
+    ];
+    let answers = vec![
+        reply("", &[(toolbox::DELEGATE, json!({}))]),
+        reply("", &[("compact_context", json!({}))]),
+        reply("h2v6b", &[]),
+        reply(TEXT, &[]),
+    ];
+    let (bodies, _) = unwatched_after(before, Wire::Chat, &Mock::default(), answers);
+    assert!(bodies[1].to_string().contains("h5tq9bsm"));
+    assert!(!bodies[2].to_string().contains("h5tq9bsm"));
 }
 
 #[test]
