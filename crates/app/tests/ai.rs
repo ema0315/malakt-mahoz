@@ -1846,7 +1846,7 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-shell").is_none(), "かりは何だかフ");
     });
-    ui(cx, shell_window, |window, cx| {
+    ui(cx, shell_window, |window, _| {
         assert!(window.find("ai-shell").visible());
     });
     shell_menu(cx, shell_window, "チャットの横に戻す");
