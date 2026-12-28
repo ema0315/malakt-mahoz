@@ -1347,7 +1347,7 @@ mod tests {
             output: 30,
             ..Tokens::default()
         };
-        charge(&store, Provider::OpenAi, "q7xk2mvp", &tokens).unwrap();
+        charge(&store, None, Provider::OpenAi, "q7xk2mvp", &tokens).unwrap();
         let rows = recorded(&store, "openai").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].input, rows[0].output), (12, 30));
