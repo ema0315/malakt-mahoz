@@ -512,7 +512,7 @@ private struct Page: View {
         if aside { return .none }
         if way == .right {
             if window.place.kind == "browser" && window.browser.back { return .none }
-            return window.back.isEmpty ? .menu : .back
+            return m.pullsBack(window) ? .back : .menu
         }
         if window.place.kind == "browser" && window.browser.forward { return .none }
         return window.ahead.isEmpty ? .none : .ahead
