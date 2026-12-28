@@ -11,7 +11,7 @@ fn loopback_requires_a_grant_checks_each_write_and_closes_on_lock() {
     let mut s = Store::open(dir.path().join("w4a33q")).unwrap();
     let read = s.issue_access_key("m4k8xa", true, false).unwrap();
     let write = s.issue_access_key("u794p5", false, false).unwrap();
-    let state = manage(&mut s, "start", Some(39217), Some(false), Some(0)).unwrap();
+    let state = manage(&mut s, "start", Some(39217), Some(false), None, Some(0)).unwrap();
     let endpoint = state["url"].as_str().unwrap();
     assert!(endpoint.starts_with("http://127.0.0.1:"));
     let addr = endpoint
@@ -52,10 +52,10 @@ fn loopback_requires_a_grant_checks_each_write_and_closes_on_lock() {
     );
     malakt_stop_http();
     assert!(TcpStream::connect(addr).is_err());
-    assert!(manage(&mut s, "start", Some(39217), Some(false), Some(0)).is_err());
-    let stopped = manage(&mut s, "status", None, None, None).unwrap();
+    assert!(manage(&mut s, "start", Some(39217), Some(false), None, Some(0)).is_err());
+    let stopped = manage(&mut s, "status", None, None, None, None).unwrap();
     assert_eq!(stopped["url"], Value::Null);
     let before = stopped["epoch"].as_u64();
-    let after = manage(&mut s, "stop", None, None, None).unwrap()["epoch"].as_u64();
+    let after = manage(&mut s, "stop", None, None, None, None).unwrap()["epoch"].as_u64();
     assert!(after > before);
 }

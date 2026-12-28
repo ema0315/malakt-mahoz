@@ -174,14 +174,25 @@ extension Mobile {
 
     private func onTasks(_ place: Place) -> Bool { ["home", "list"].contains(place.kind) && pin(place) == nil }
 
-    func stop(of window: Window) -> Stop {
-        if window.menu { return .more }
-        if let own = pin(window.place) { return own }
-        switch window.place.kind {
+    private func home(_ place: Place) -> Stop {
+        if let own = pin(place) { return own }
+        switch place.kind {
         case "home", "list": return .tasks
         case "bot", "chats": return .bots
-        default: return window.task.isEmpty ? .more : .tasks
+        default: return .more
         }
+    }
+
+    func stop(of window: Window) -> Stop {
+        if window.menu { return .more }
+        let own = home(window.place)
+        return own == .more && !window.task.isEmpty ? .tasks : own
+    }
+
+    func pullsBack(_ window: Window) -> Bool {
+        guard let last = window.back.last else { return false }
+        let first = stops.first?.stop
+        return stop(of: window) != first || home(last) == first
     }
 
     func stop(_ next: Stop, _ window: Window) {
