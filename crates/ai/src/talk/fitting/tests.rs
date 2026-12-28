@@ -131,7 +131,7 @@ fn the_window_of_a_known_model_depends_on_the_plan() {
         };
         let mut talk = Talk::new(turns.clone());
         talk.round(&ask("gpt-5.5", None), &mock, &|_| {}).unwrap();
-        assert_eq!(mock.bodies.borrow()[0].contains("文字を省きました"), cut);
+        assert_eq!(mock.bodies.borrow()[0].contains(INDEXED), cut);
     }
 }
 
