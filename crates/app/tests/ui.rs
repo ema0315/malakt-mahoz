@@ -1127,10 +1127,9 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(view.unlocked(cx));
-        assert_eq!(view.modal, Modal::Appearance);
         assert_eq!(
-            view.appearance_section,
-            malakt_mahoz::state::CustomizeSection::Lock
+            view.modal,
+            Modal::Section(malakt_mahoz::state::CustomizeSection::Lock)
         );
     });
     press(cx, window, "escape");
@@ -1272,10 +1271,9 @@ fn lock_key_without_lock_opens_the_setting(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(view.unlocked(cx));
-        assert_eq!(view.modal, Modal::Appearance);
         assert_eq!(
-            view.appearance_section,
-            malakt_mahoz::state::CustomizeSection::Lock
+            view.modal,
+            Modal::Section(malakt_mahoz::state::CustomizeSection::Lock)
         );
     });
 }
@@ -14403,6 +14401,7 @@ fn shows_comments_as_chat_bubbles_here(cx: &mut TestAppContext, spot: TaskSpot) 
 }
 #[gpui_kit::test]
 fn a_narrow_window_puts_the_description_and_comments_higher_in_the_detail(cx: &mut TestAppContext) {
+    start(cx);
     let here = task_place(cx, TaskSpot::Main);
     let cx = &mut here.cx(cx);
     let task = write_in(cx, &here.view, |s| {
@@ -14439,6 +14438,7 @@ fn a_narrow_window_puts_the_description_and_comments_higher_in_the_detail(cx: &m
 fn a_narrow_pane_in_a_wide_window_puts_the_description_above_the_properties(
     cx: &mut TestAppContext,
 ) {
+    start(cx);
     let here = task_place(cx, TaskSpot::Pane);
     let cx = &mut here.cx(cx);
     let task = write_in(cx, &here.view, |s| {
@@ -15514,15 +15514,19 @@ fn opens_a_link_from_its_menu_over_a_selection_here(cx: &mut TestAppContext, spo
         };
         window.find("detail-description").bounds().origin
     };
-    let view = here.view.clone();
-    ui(cx, here.window, move |window, cx| {
-        let top = description_top(window).y;
-        view.update(cx, |v, _| {
-            let viewport = v.detail_scroll.bounds().origin.y;
-            v.detail_scroll
-                .set_offset(gpui_kit::point(px(0.), viewport - top));
+    let reveal = |cx: &mut TestAppContext| {
+        let view = here.view.clone();
+        ui(cx, here.window, move |window, cx| {
+            let top = description_top(window).y;
+            view.update(cx, |v, _| {
+                let viewport = v.detail_scroll.bounds().origin.y;
+                let offset = v.detail_scroll.offset();
+                v.detail_scroll
+                    .set_offset(gpui_kit::point(px(0.), offset.y + viewport - top));
+            });
         });
-    });
+    };
+    reveal(cx);
     let mut origin = Point::default();
     ui(cx, here.window, |window, _| {
         origin = description_top(window)
@@ -15546,6 +15550,7 @@ fn opens_a_link_from_its_menu_over_a_selection_here(cx: &mut TestAppContext, spo
     assert!(!picked.trim().is_empty(), "{spot:?}");
 
     let right_click = |cx: &mut TestAppContext| {
+        reveal(cx);
         let mut at = Point::default();
         ui(cx, here.window, |window, _| {
             at = description_top(window) + gpui_kit::point(px(60.), px(12.))
@@ -18222,11 +18227,7 @@ fn the_bot_menu_opens_the_bot_settings(cx: &mut TestAppContext) {
     pick(cx, window, "設定");
     cx.update(|cx| {
         let v = view.read(cx);
-        assert_eq!(v.modal, Modal::Appearance);
-        assert_eq!(
-            v.appearance_section,
-            malakt_mahoz::state::CustomizeSection::AiBots
-        );
+        assert_eq!(v.modal, Modal::AiEditor(malakt_mahoz::state::AiEditor::Bot));
         assert_eq!(
             v.ai_settings.read(cx).bot_open.as_deref(),
             Some(first.id.as_str())
@@ -18621,7 +18622,7 @@ fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
     pick(cx, window, "設定");
     cx.update(|cx| {
         let v = view.read(cx);
-        assert_eq!(v.modal, Modal::Appearance);
+        assert_eq!(v.modal, Modal::AiEditor(malakt_mahoz::state::AiEditor::Bot));
         assert_eq!(
             v.ai_settings.read(cx).bot_open.as_deref(),
             Some(first.id.as_str())
