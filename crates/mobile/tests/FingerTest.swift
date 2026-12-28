@@ -138,6 +138,11 @@ final class FingerTest: XCTestCase {
         let last = thing("theme:editor-light")
         wait("themes") { thing("theme:standard").exists && done.isHittable }
         let stood = done.frame
+        let first = thing("theme:standard").frame
+        let beside = thing("theme:sky").frame
+        XCTAssertEqual(beside.minY, first.minY, accuracy: 1, "themes are not side by side")
+        XCTAssertEqual(beside.width, first.width, accuracy: 1, "themes differ in width")
+        XCTAssertGreaterThan(beside.minX, first.maxX - 1, "themes overlap")
         XCTAssertFalse(last.exists && last.frame.maxY <= stood.minY, "nothing to roll in the first look")
         for _ in 0..<6 where !(last.exists && last.frame.maxY <= stood.minY) {
             let from = done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -60))

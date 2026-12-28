@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -95,11 +97,35 @@ fun ScenePicture(scene: String, dark: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Tile(on: Boolean, tag: String, wide: Dp, run: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.width(wide).semantics { selected = on }.press(tag, active = C.primary.copy(alpha = .4f), corner = Round.lg, run = run)
-        .edge(2.dp, if (on) C.primary else Color.Transparent, RoundedCornerShape(Round.lg)).padding(s(1)),
-    Arrangement.spacedBy(s(1)), content = content,
-)
+private fun Tile(on: Boolean, tag: String, run: () -> Unit, picture: @Composable () -> Unit, label: @Composable () -> Unit) = Column(
+    Modifier.fillMaxWidth().semantics { selected = on }.press(tag, active = C.primary.copy(alpha = .4f), corner = Round.lg, run = run),
+    Arrangement.spacedBy(s(.5f)),
+) {
+    Box(Modifier.edge(2.dp, if (on) C.primary else Color.Transparent, RoundedCornerShape(Round.md + 3.dp)).padding(3.dp)) {
+        picture()
+        if (on) Box(Modifier.align(Alignment.BottomEnd).padding(s(2)).size(s(5)).clip(CircleShape).background(C.primary), contentAlignment = Alignment.Center) {
+            Icon("check", size = rem(.8f), tint = C.primaryText)
+        }
+    }
+    Box(Modifier.padding(horizontal = 2.dp)) { label() }
+}
+
+@Composable
+private fun Tiles(least: Dp, gap: Dp = s(1), content: @Composable () -> Unit) = Layout(content, Modifier.fillMaxWidth()) { measurables, limits ->
+    val between = gap.roundToPx()
+    val wide = if (limits.hasBoundedWidth) limits.maxWidth else least.roundToPx() * 2 + between
+    val columns = maxOf(2, (wide + between) / (least.roundToPx() + between))
+    val each = maxOf(0, (wide - between * (columns - 1)) / columns)
+    val rows = measurables.map { it.measure(Constraints.fixedWidth(each)) }.chunked(columns)
+    val high = rows.sumOf { row -> row.maxOf { it.height } } + between * maxOf(0, rows.size - 1)
+    layout(wide, high) {
+        var top = 0
+        for (row in rows) {
+            row.forEachIndexed { column, tile -> tile.placeRelative(column * (each + between), top) }
+            top += row.maxOf { it.height } + between
+        }
+    }
+}
 
 @Composable
 private fun Bar(wide: Float, high: Float, color: Color) = Box(Modifier.fillMaxWidth(wide).height(u(high)).clip(CircleShape).background(color))
@@ -107,17 +133,16 @@ private fun Bar(wide: Float, high: Float, color: Color) = Box(Modifier.fillMaxWi
 private fun frame(high: Int, fill: Color) = Modifier.fillMaxWidth().height(u(high)).clip(RoundedCornerShape(Round.md)).background(fill).border(1.dp, C.border, RoundedCornerShape(Round.md))
 
 @Composable
-fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1)) {
+fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Tiles(u(124)) {
     for (choice in row.rows("choices")) {
         val id = choice.text("id")
         val own = choice.optBoolean("own")
         val on = choice.optBoolean("on")
         val name = choice.text("name")
         Box {
-            Tile(on, "theme:$id", u(124), { m.act("put", "kind" to "settings", "id" to "", "key" to "preset", "value" to id) }) {
-                ThemePicture(choice)
+            Tile(on, "theme:$id", { m.act("put", "kind" to "settings", "id" to "", "key" to "preset", "value" to id) }, { ThemePicture(choice) }) {
                 Box(Modifier.heightIn(min = s(6)).then(if (own) Modifier.tap(tag = "theme-name:$id") { m.naming = id } else Modifier), contentAlignment = Alignment.CenterStart) {
-                    Name(m, id, name, Modifier.fillMaxWidth().padding(horizontal = s(1))) {
+                    Name(m, id, name, Modifier.fillMaxWidth()) {
                         m.act("put", "kind" to "settings", "id" to "", "key" to "rename.$id", "value" to it)
                     }
                 }
@@ -131,7 +156,7 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1))
             }
         }
     }
-    if (saves) Tile(false, "theme-save", u(124), {
+    if (saves) Tile(false, "theme-save", {
         val names = row.rows("choices").map { it.text("name") }.toSet()
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) tr("新しいテーマ") else tr("新しいテーマ {n}", "n" to it) }.first { it !in names }
         m.act("put", "kind" to "settings", "id" to "", "key" to "presetName", "value" to name) {
@@ -140,9 +165,10 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Wrap(gap = s(1))
                 m.naming = all.first { it.text("id") == "Themes" }.rows("choices").firstOrNull { it.text("name") == name }?.text("id").orEmpty()
             }
         }
-    }) {
+    }, {
         Box(Modifier.fillMaxWidth().height(u(56)).dashed(C.border, Round.md), contentAlignment = Alignment.Center) { Icon("plus", size = rem(1), tint = C.mutedText) }
-        Box(Modifier.heightIn(min = s(6)).padding(horizontal = s(1)), contentAlignment = Alignment.CenterStart) { Txt(tr("今のテーマを保存"), lines = 1) }
+    }) {
+        Box(Modifier.heightIn(min = s(6)), contentAlignment = Alignment.CenterStart) { Txt(tr("今のテーマを保存"), lines = 1) }
     }
 }
 
@@ -174,12 +200,11 @@ private fun ThemePicture(choice: JSONObject) {
 }
 
 @Composable
-fun Layouts(m: Mobile, row: JSONObject) = Wrap(gap = s(1)) {
+fun Layouts(m: Mobile, row: JSONObject) = Tiles(u(124)) {
     for (choice in row.rows("choices")) {
         val id = choice.text("id")
-        Tile(id == row.text("value"), "layout:$id", u(124), { m.put(row, id) }) {
-            LayoutPicture(id)
-            Box(Modifier.heightIn(min = s(6)).padding(horizontal = s(1)), contentAlignment = Alignment.CenterStart) { Txt(choice.text("name"), lines = 1) }
+        Tile(id == row.text("value"), "layout:$id", { m.put(row, id) }, { LayoutPicture(id) }) {
+            Box(Modifier.heightIn(min = s(6)), contentAlignment = Alignment.CenterStart) { Txt(choice.text("name"), lines = 1) }
         }
     }
 }
@@ -229,12 +254,11 @@ fun Mobile.pickScene(row: JSONObject) = layers.dialog(tr("背景の画像")) { l
         }
     }
     val tile: @Composable (Boolean, String, String, () -> Unit, @Composable BoxScope.() -> Unit) -> Unit = { on, tag, label, run, picture ->
-        Tile(on, tag, u(152), run) {
-            Box(frame(80, C.muted), contentAlignment = Alignment.Center, content = picture)
+        Tile(on, tag, run, { Box(frame(80, C.muted), contentAlignment = Alignment.Center, content = picture) }) {
             Txt(label, lines = 1)
         }
     }
-    Wrap(gap = s(2)) {
+    Tiles(u(152)) {
         for (choice in row.rows("choices")) {
             val id = choice.text("id")
             tile(id == now, "scene:$id", choice.text("name"), { put(id) }) {
