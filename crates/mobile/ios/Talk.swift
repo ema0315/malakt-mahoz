@@ -31,6 +31,8 @@ struct Branch: Equatable {
     }
 }
 
+@MainActor final class LiveText: ObservableObject { @Published var text = "" }
+
 @MainActor final class Talk: ObservableObject {
     private unowned let m: Mobile
     let bot: String
@@ -66,7 +68,11 @@ struct Branch: Equatable {
     @Published var editing: Branch?
     private var edits: [Rewrite] = []
     @Published private(set) var reacted: [String] = []
-    @Published var writing = ""
+    let live = LiveText()
+    var writing: String {
+        get { live.text }
+        set { live.text = newValue }
+    }
     @Published private(set) var doing = ""
     var about: [Record] {
         get { m.drafts.about(draft) }

@@ -887,7 +887,7 @@ private struct History: View {
                     ForEach(Placed.all(rows + talk.unsaved(bot))) { one in row(one.row, one.at, mine, theirs).background(PerchRow(spot: spot, at: one.at)) }
                     if now.isEmpty {
                         if !talk.steps.isEmpty { Steps(steps: talk.steps) }
-                        if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
+                        Streamed(m: m, live: talk.live, coat: theirs, wide: wide)
                     }
                     ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
@@ -915,7 +915,9 @@ private struct History: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: spot.away)
-            .onChange(of: talk.writing) { _ in if near { jump(reader, true) } }
+            .onReceive(talk.live.$text.dropFirst().removeDuplicates()) { _ in
+                DispatchQueue.main.async { if near { jump(reader, true) } }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if near { spot.glide() } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in if spot.pulled { spot.glide(afterFinger: true) } else if near { spot.glide() } }
         }
@@ -1319,6 +1321,17 @@ private struct Writing: View {
                 guard let shown = try? await m.read(screen("prose", ["text": said])), !Task.isCancelled else { return }
                 row = ["text": said, "prose": shown.rows("blocks")]
             }
+    }
+}
+
+private struct Streamed: View {
+    let m: Mobile
+    @ObservedObject var live: LiveText
+    let coat: Dress
+    let wide: CGFloat
+
+    var body: some View {
+        if !live.text.isEmpty { Writing(m: m, text: live.text, coat: coat, wide: wide) }
     }
 }
 
