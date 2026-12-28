@@ -1,4 +1,5 @@
 pub mod discover;
+pub mod events;
 pub mod fetch;
 pub mod languages;
 pub mod manifest;
@@ -20,6 +21,7 @@ pub use manifest::{
 };
 pub use run::{
     column_values, field_markdown, run_command, run_export, run_here, tool_result, watch_state,
-    CallTool, Outcome, Request, EXPORT, EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL, EXPORT_WATCH,
+    CallTool, Outcome, Request, EXPORT, EXPORT_COLUMN, EXPORT_EVENT, EXPORT_FIELD, EXPORT_TOOL,
+    EXPORT_WATCH,
 };
 pub use shelf::{Approval, OfferedTool, Plugins, ShelfChange, State, SETTING_DIRS};

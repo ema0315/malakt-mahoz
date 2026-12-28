@@ -522,6 +522,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             daily(s, &view::now(), v, &reach)
         }
         "routine" => {
+            crate::plugins::hand_task_events(s)?;
             watch_branches(s, &v)?;
             let now = view::now();
             let next = lock::write_while_unlocked(s, |s| s.next_routine(&now))?;
