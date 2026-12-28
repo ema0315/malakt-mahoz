@@ -925,17 +925,56 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
 
 pub(crate) const CURSOR_FENCE: &str = "malakt-tool";
 
+const TOOLS_HEAD: &str = "Answer normally unless you need the app tools below. They are not your functions or MCP tools: call them only by ending your reply with blocks in this format, then wait for results. Read and change the app's data only this way. Every round resends the conversation, so put all calls that do not depend on each other in one reply. Never search the whole computer: look only with these tools or in your working folder, and if that fails, say so. If you have your own shell or file tools, every step of yours resends it too, so run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n\
+             ```malakt-tool\n{\"name\": \"tool_name\", \"arguments\": {}}\n```\n\n# ツール\n";
+const TOOL_ARGS: &str = "\n  引数: ";
+const TALK_HEAD: &str = "\n# これまでの会話\n";
+const MCP_HEAD: &str = "Your app tools are the functions of the MCP server `malakt_app`. Read and change the app's data only with them. Never search the whole computer: look only with these tools or in your working folder, and if that fails, say so. If you have your own shell or file tools, run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offered {
+    pub tools: Vec<ToolDef>,
+    pub bare: String,
+}
+
+pub fn offered(prompt: &str) -> Option<Offered> {
+    let start = prompt.find(TOOLS_HEAD)?;
+    let mut rest = &prompt[start + TOOLS_HEAD.len()..];
+    let mut tools = Vec::new();
+    while let Some(line) = rest.strip_prefix("- ") {
+        let (name, after) = line.split_once(": ")?;
+        let (description, after) = after.split_once(TOOL_ARGS)?;
+        let (schema, after) = after.split_once('\n')?;
+        tools.push(ToolDef {
+            name: name.to_owned().into(),
+            description: description.to_owned().into(),
+            schema: serde_json::from_str(schema).ok()?,
+        });
+        rest = after;
+    }
+    if tools.is_empty() || !rest.starts_with(TALK_HEAD) {
+        return None;
+    }
+    Some(Offered {
+        tools,
+        bare: format!("{}{MCP_HEAD}{rest}", &prompt[..start]),
+    })
+}
+
+pub(crate) fn call_block(name: &str, args: &Value) -> String {
+    let block = json!({"name": name, "arguments": args});
+    let block = block.to_string().replace("```", "\\u0060\\u0060\\u0060");
+    format!("```{CURSOR_FENCE}\n{block}\n```")
+}
+
 fn cursor_prompt(request: &Request) -> String {
     let mut prompt = Script::new(request.system);
     if !request.tools.is_empty() {
-        prompt.add(
-            "Answer normally unless you need the app tools below. They are not your functions or MCP tools: call them only by ending your reply with blocks in this format, then wait for results. Read and change the app's data only this way. Every round resends the conversation, so put all calls that do not depend on each other in one reply. Never search the whole computer: look only with these tools or in your working folder, and if that fails, say so. If you have your own shell or file tools, every step of yours resends it too, so run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n\
-             ```malakt-tool\n{\"name\": \"tool_name\", \"arguments\": {}}\n```\n\n# ツール\n",
-        );
+        prompt.add(TOOLS_HEAD);
     }
     for tool in request.tools {
         prompt.add(&format!(
-            "- {}: {}\n  引数: {}\n",
+            "- {}: {}{TOOL_ARGS}{}\n",
             tool.name, tool.description, tool.schema
         ));
     }
@@ -981,8 +1020,7 @@ fn cursor_said(text: &str, calls: &[ToolCall]) -> String {
         said.push(text.to_owned());
     }
     for call in calls {
-        let block = json!({"name": call.name, "arguments": call.args});
-        said.push(format!("```{CURSOR_FENCE}\n{block}\n```"));
+        said.push(call_block(&call.name, &call.args));
     }
     said.join("\n")
 }
@@ -1751,6 +1789,35 @@ mod tests {
         );
         turns[0] = Turn::User("どこで生れたか".into());
         assert_eq!(talked.follow(&prompt_of(&turns)), None);
+    }
+
+    #[test]
+    fn the_tools_of_a_prompt_are_read_back_and_replaced_for_an_agent_that_has_them() {
+        let (turns, tools) = (conversation(None), tools());
+        let Value::String(without) = body(Wire::Cursor, &request(&turns, &[], Effort::Default))
+        else {
+            panic!("q7xk2mvp");
+        };
+        assert_eq!(offered(&without), None);
+        let Value::String(prompt) = body(Wire::Cursor, &request(&turns, &tools, Effort::Default))
+        else {
+            panic!()
+        };
+        let offered = offered(&prompt).unwrap();
+        assert_eq!(offered.tools, tools);
+        assert!(!offered.bare.contains("# ツール\n"));
+        assert!(offered.bare.contains("MCP server `malakt_app`"));
+        assert!(offered
+            .bare
+            .ends_with(&prompt[prompt.find(TALK_HEAD).unwrap()..]));
+    }
+
+    #[test]
+    fn a_call_with_a_code_block_in_its_arguments_is_read_back_whole() {
+        let args = json!({"text": "```sh\nls\n```"});
+        let block = call_block("q7xk2mvp", &args);
+        let reply = parse(Wire::Cursor, &json!({ "result": block })).unwrap();
+        assert_eq!(reply.calls[0].args, args);
     }
 
     #[test]
