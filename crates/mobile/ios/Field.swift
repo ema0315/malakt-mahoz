@@ -230,6 +230,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     static var removed = false
     private static weak var typing: UIView?
     private var begun = false
+    private var since = 0
     private var quiet = false
 
     func silently(_ change: () -> Void) {
@@ -245,7 +246,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
 
     private func start(_ view: UIView) {
         begun = true
-        (view as? FocusField)?.detached = false
+        since = (view as? FocusField)?.removals ?? 0
         InputKeeper.typing = view
         DispatchQueue.main.async { [weak self, weak view] in
             guard let self, let view else { return }
@@ -266,9 +267,10 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
         begun = false
         let lit = lit
         let leave = leave
+        let since = since
         let end = { [weak view] in
             lit(false)
-            InputKeeper.removed = view?.window == nil || (view as? FocusField)?.detached == true
+            InputKeeper.removed = view?.window == nil || (view as? FocusField).map { $0.removals != since } == true
             leave?()
             InputKeeper.removed = false
         }
@@ -417,11 +419,11 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
 
 final class FocusField: UITextField {
     var focus: Focus?
-    var detached = false
+    var removals = 0
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { detached = true }
+        if window == nil { removals += 1 }
         guard window != nil, let focus, focus.wanted else { return }
         focus.wanted = false
         DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
