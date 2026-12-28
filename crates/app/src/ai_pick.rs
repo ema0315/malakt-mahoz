@@ -558,12 +558,6 @@ impl AiPicker {
     }
 }
 
-const PILL_NAMES_FROM: Pixels = px(360.);
-
-pub fn pill_names_fit(room: Pixels) -> bool {
-    room >= PILL_NAMES_FROM
-}
-
 pub fn access_badge(access: Access, named: bool) -> AnyElement {
     div()
         .id(access.icon())
@@ -697,16 +691,5 @@ impl Render for AiPicker {
                         .child(foot),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{pill_names_fit, px};
-
-    #[test]
-    fn the_kind_is_named_from_the_width_that_fits_it() {
-        assert!(!pill_names_fit(px(359.)));
-        assert!(pill_names_fit(px(360.)));
     }
 }

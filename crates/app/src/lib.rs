@@ -52,6 +52,7 @@ pub mod far_drag;
 pub mod favicon;
 mod feel;
 pub mod file_drag;
+pub mod fit_row;
 pub mod fonts;
 #[cfg(feature = "hangs")]
 pub mod hangs;

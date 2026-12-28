@@ -13,8 +13,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::compact::{short_count, ContextSize, Part};
 pub use malakt_ai::gauge::{
-    billing, left_text, money, month_start, part_label, today, Bill, Billing, Gauge, Plan,
-    CONTEXT_LABEL, SHELL_LABEL,
+    billing, left_percent, left_text, money, month_start, part_label, today, Bill, Billing, Gauge,
+    Plan, CONTEXT_LABEL, SHELL_LABEL,
 };
 use malakt_ai::gauge::{
     now_unix, read_prices, reset_label, spend_text, PriceList, PRICES_FILE, SERVICES,
@@ -922,6 +922,7 @@ pub fn pill(
     context: Option<ContextSize>,
     agent: Option<AgentShell>,
     talk: WeakEntity<Session>,
+    words: bool,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
@@ -944,6 +945,11 @@ pub fn pill(
             let meter = shown.meter(plan);
             let percent = meter.map_or(0., Meter::peak);
             let left = left_text(percent);
+            let drawn = if words {
+                left.clone()
+            } else {
+                left_percent(percent)
+            };
             let label = match meter {
                 Some(_) => say!("使用量 {left}", left),
                 None => say!("使用量").into(),
@@ -953,7 +959,7 @@ pub fn pill(
                 .items_center()
                 .gap_1p5()
                 .child(ring(percent, cx))
-                .when(meter.is_some(), |d| d.child(left.clone()))
+                .when(meter.is_some(), |d| d.child(drawn))
                 .into_any_element();
             (face, label)
         }

@@ -27,6 +27,7 @@ use crate::bubbles::{Bubble, BubbleColors};
 use crate::chat_spot::Spot;
 use crate::db::{self, Db};
 use crate::feel::{self, Grip, Lit, TabLook};
+use crate::fit_row::{fit_row, Tight};
 use crate::render::{app_icon, file_icon, remove_x, workspace_icon, Framed};
 use crate::scroll::{self, Menus};
 use crate::shadow::{Elevate, Elevation};
@@ -747,7 +748,6 @@ pub struct AiPane {
     chat_bar: Entity<crate::scroll::Bar>,
     tab_scroll: ScrollHandle,
     tab_area: std::rc::Rc<std::cell::Cell<Pixels>>,
-    pills_named: bool,
     tab_shown: std::cell::Cell<Option<Option<u64>>>,
     group_edit: Option<GroupEdit>,
     shell_scroll: UniformListScrollHandle,
@@ -1273,7 +1273,6 @@ impl AiPane {
             chat_bar,
             tab_scroll: ScrollHandle::new(),
             tab_area: Default::default(),
-            pills_named: true,
             tab_shown: std::cell::Cell::new(None),
             group_edit: None,
             shell_scroll: UniformListScrollHandle::new(),
@@ -5443,11 +5442,21 @@ impl AiPane {
             .into_any_element()
     }
 
-    fn render_pills(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_pills(&self, tight: Tight, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let session = self.session.read(cx);
         let provider = session.provider;
         let model = session.model().to_owned();
         let pane = cx.entity().downgrade();
+        let named = tight < Tight::Icon;
+        let cut = tight == Tight::Cut;
+        let held = |pill: AnyElement| {
+            div()
+                .min_w_0()
+                .when(!cut, |d| d.flex_none())
+                .overflow_hidden()
+                .child(pill)
+                .into_any_element()
+        };
         let pill = |id: &'static str, label: SharedString, tip: SharedString| {
             button(id)
                 .ghost()
@@ -5458,8 +5467,8 @@ impl AiPane {
                 .dropdown_caret(true)
                 .tooltip(tip)
                 .tooltip_placement(Placement::Right)
+                .map_button(|b| b.min_w_0().when(cut, |b| b.flex_shrink(1.)))
         };
-        let named = self.pills_named;
         let mut pills = Vec::new();
         let usage_key = session.key.clone();
         let agent_profile = session.agent_profile.clone();
@@ -5486,7 +5495,7 @@ impl AiPane {
                 .trigger(trigger.on_click(|_, _, _| {}))
                 .content(move |_, _, _| shown.clone().into_any_element())
         };
-        pills.push(
+        pills.push(held(
             picker(
                 "ai-pick-provider-menu",
                 Kind::Service,
@@ -5501,10 +5510,11 @@ impl AiPane {
                     .when(!named, |b| {
                         b.tooltip(provider.full_label())
                             .tooltip_placement(Placement::Right)
-                    }),
+                    })
+                    .map_button(|b| b.min_w_0().when(cut, |b| b.flex_shrink(1.))),
             )
             .into_any_element(),
-        );
+        ));
         pills.push({
             let (shown, tip): (SharedString, SharedString) = if !model.is_empty() {
                 (session.model_label(&model), model.clone().into())
@@ -5513,11 +5523,13 @@ impl AiPane {
             } else {
                 (session.default_model_label(), say!("モデル").into())
             };
-            div()
-                .min_w_0()
-                .max_w_full()
-                .overflow_hidden()
-                .child(picker(
+            let tip = if cut && model.is_empty() {
+                shown.clone()
+            } else {
+                tip
+            };
+            held(
+                picker(
                     "ai-pick-model-menu",
                     Kind::Model,
                     pill("ai-pick-model", shown, tip).when(session.models_busy(), |b| {
@@ -5529,8 +5541,9 @@ impl AiPane {
                                 .test_support(),
                         )
                     }),
-                ))
-                .into_any_element()
+                )
+                .into_any_element(),
+            )
         });
         let efforts = session.effort_choices();
         let controls = session.model_controls();
@@ -5538,13 +5551,15 @@ impl AiPane {
             let pane = pane.clone();
             let values = session.model_values(&model);
             let shown_effort = session.effort_label();
-            let tip = if controls.is_empty() {
-                say!("考える深さ")
+            let tip: SharedString = if cut {
+                session.settings_label()
+            } else if controls.is_empty() {
+                say!("考える深さ").into()
             } else {
-                say!("モデルの設定")
+                say!("モデルの設定").into()
             };
-            pills.push(
-                pill("ai-pick-effort", session.settings_label(), tip.into())
+            pills.push(held(
+                pill("ai-pick-effort", session.settings_label(), tip)
                     .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
                         if !controls.is_empty() && !efforts.is_empty() {
                             menu = menu.label(say!("考える深さ"));
@@ -5599,7 +5614,7 @@ impl AiPane {
                         menu
                     })
                     .into_any_element(),
-            );
+            ));
         }
         let context = session.context_meter();
         let agent = provider.is_agent().then(|| crate::usage::AgentShell {
@@ -5607,9 +5622,10 @@ impl AiPane {
             profile: agent_profile.clone(),
         });
         let talk = self.session.downgrade();
-        if let Some(usage) =
-            crate::usage::pill(provider, &model, &usage_key, context, agent, talk, cx)
-        {
+        let words = tight == Tight::Full;
+        if let Some(usage) = crate::usage::pill(
+            provider, &model, &usage_key, context, agent, talk, words, cx,
+        ) {
             pills.push(usage);
         }
         pills
@@ -6320,8 +6336,7 @@ impl AiPane {
         });
         let error = session.error.clone().or(bot_error);
         let tray = self.render_tray(cx);
-        let pills = self.render_pills(cx);
-        let pane = cx.entity();
+        let pane = cx.entity().downgrade();
         let attached = self.session.read(cx).attached.clone();
         let files = self.session.read(cx).files.clone();
         let files_loading = self.session.read(cx).files_loading();
@@ -6793,31 +6808,20 @@ impl AiPane {
                             ),
                     )
                     .child(
-                        row()
+                        div()
                             .id("ai-pills")
-                            .relative()
                             .pt_2p5()
-                            .gap_0p5()
                             .min_w_0()
-                            .flex_wrap()
-                            .child(
-                                canvas(
-                                    move |bounds, _, cx| {
-                                        let named =
-                                            crate::ai_pick::pill_names_fit(bounds.size.width);
-                                        pane.update(cx, |this, cx| {
-                                            if this.pills_named != named {
-                                                this.pills_named = named;
-                                                cx.notify();
-                                            }
-                                        });
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
-                            .children(pills)
+                            .child(fit_row(px(28.), move |tight, room, cx| {
+                                let pills = pane
+                                    .update(cx, |this, cx| this.render_pills(tight, cx))
+                                    .unwrap_or_default();
+                                row()
+                                    .gap_0p5()
+                                    .when(tight == Tight::Cut, |d| d.w(room))
+                                    .children(pills)
+                                    .into_any_element()
+                            }))
                             .test_support(),
                     ),
             );
