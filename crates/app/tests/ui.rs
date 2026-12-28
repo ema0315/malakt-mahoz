@@ -3112,7 +3112,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         Config {
             autostart: false,
             mode: PortMode::Auto,
-            port
+            port,
             ..Config::default()
         }
     );
@@ -17542,7 +17542,7 @@ fn right_click_at(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pi
 
 #[gpui_kit::test]
 fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
-    use malakt_mahoz::state::CustomizeSection;
+    use malakt_mahoz::state::AiEditor;
     start(cx);
     let (window, view) = open(cx, wide());
     let ws = cx.update(|cx| {
