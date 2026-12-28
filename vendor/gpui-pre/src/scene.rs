@@ -116,9 +116,21 @@ impl Scene {
         let clip = self.round_clips.pop();
         let start = self.round_clip_starts.pop();
         if let (Some(clip), Some(start)) = (clip, start) {
-            self.round_clip_records
-                .push((clip, start..self.paint_operations.len()));
+            self.keep_round_clip(clip, start..self.paint_operations.len());
         }
+    }
+
+    /// An empty range lies inside every replayed range that touches it, so keeping one would
+    /// copy it once for each of them in every frame, without end.
+    fn keep_round_clip(&mut self, clip: RoundClip, painted: Range<usize>) {
+        if !painted.is_empty() {
+            self.round_clip_records.push((clip, painted));
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn round_clip_count(&self) -> usize {
+        self.round_clip_records.len()
     }
 
     /// The masks a primitive is painted with so that it stays inside the rounded areas it is
@@ -587,10 +599,10 @@ impl Scene {
         moved.push(self.paint_operations.len());
         for (clip, kept) in &prev_scene.round_clip_records {
             if kept.start >= range.start && kept.end <= range.end {
-                self.round_clip_records.push((
+                self.keep_round_clip(
                     *clip,
                     moved[kept.start - range.start]..moved[kept.end - range.start],
-                ));
+                );
             }
         }
     }

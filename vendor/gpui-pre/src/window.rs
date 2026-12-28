@@ -3428,6 +3428,13 @@ impl Window {
             .collect()
     }
 
+    /// Returns how many rounded areas the most recently rendered frame keeps for
+    /// [`Self::corner_leaks`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn round_clips(&self) -> usize {
+        self.rendered_frame.scene.round_clip_count()
+    }
+
     /// Returns the shimmers of the texts in the most recently rendered frame.
     #[cfg(any(test, feature = "test-support"))]
     pub fn text_shimmers(&self) -> Vec<TextShimmer> {
