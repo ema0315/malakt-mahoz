@@ -116,6 +116,7 @@ struct LockScreen: View {
             AppMark(size: Size.LG)
             if !locked { PcNeedsLock() } else if m.lockEnabled {
                 LockBot()
+                Ellipse().fill(C.foreground.opacity(0.1)).frame(width: s(20), height: s(3))
                 Txt(greeting, size: 2, bold: true).multilineTextAlignment(.center).padding(.horizontal, s(4))
                 Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }

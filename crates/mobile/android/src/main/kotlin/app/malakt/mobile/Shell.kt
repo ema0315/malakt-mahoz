@@ -124,6 +124,7 @@ fun LockScreen(m: Mobile, locked: Boolean) {
         if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
             LockBot()
+            Box(Modifier.size(s(20), s(3)).background(C.foreground.copy(alpha = .1f), CircleShape))
             Txt(greeting(m.greeting), Modifier.padding(horizontal = s(4)), size = 2f, bold = true, align = TextAlign.Center)
             Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
