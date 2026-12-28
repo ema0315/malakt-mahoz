@@ -271,6 +271,7 @@ impl Speak {
         malakt_words::show(shown);
         let mut said = words_of(shown);
         said["languages"] = json!(languages());
+        said["grown"] = json!(malakt_words::grown());
         said
     }
 }

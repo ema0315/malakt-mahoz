@@ -441,7 +441,6 @@ const PREVIEW_WIDTH: Pixels = px(300.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
 pub(crate) const NARROW: Pixels = px(448.);
-const UPDATE_LABEL: Pixels = px(720.);
 const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::Light, "sun"),
     (crate::theme::Choice::Dark, "moon"),
@@ -2961,7 +2960,6 @@ impl MainView {
         };
         let is_main = crate::session::main_window(cx) == Some(window.window_handle());
         let unread = self.unread_notices;
-        let update_ready = crate::update::ready_version(cx);
         let controls = window_controls(HEADER_HEIGHT, floating, window, cx);
         bar.child(
             row()
@@ -3012,18 +3010,6 @@ impl MainView {
                 .gap_1()
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
-                .children(update_ready.map(|version| {
-                    let labelled = window.viewport_size().width >= UPDATE_LABEL;
-                    feel::gloss(
-                        button("update-now")
-                            .icon(app_icon("refresh-cw"))
-                            .when(labelled, |b| b.label(say!("再起動して更新")))
-                            .ghost()
-                            .small()
-                            .tooltip(say!("v{version} に更新して再起動", version))
-                            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
-                    )
-                }))
                 .child(if window.viewport_size().width < NARROW {
                     self.theme_menu(cx)
                 } else {
@@ -8478,23 +8464,49 @@ impl MainView {
                     .pt_2()
                     .gap_2()
                     .items_start()
-                    .children(crate::update::ready_version(cx).map(|version| {
-                        feel::gloss(
-                            button("settings-update-now")
-                                .icon(app_icon("refresh-cw"))
-                                .label(say!("再起動して更新"))
-                                .outline()
-                                .small()
-                                .tooltip(say!("v{version} に更新して再起動", version))
-                                .on_click(cx.listener(|this, _, _, cx| this.update_now(cx))),
-                        )
-                    }))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                    ),
+                    )
+                    .children(crate::update::ready_version(cx).map(|version| {
+                        col()
+                            .id("settings-update-card")
+                            .w_full()
+                            .gap_2()
+                            .p_3()
+                            .rounded(px(12.))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.secondary)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(say!("新しいバージョン")),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-update-version")
+                                    .aria_label(version.clone())
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(version)
+                                    .test_support(),
+                            )
+                            .child(feel::gloss(
+                                button("settings-update-now")
+                                    .icon(app_icon("refresh-cw"))
+                                    .label(say!("更新して再起動"))
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)))
+                                    .w_full(),
+                            ))
+                            .test_support()
+                    })),
             )
             .into_any_element()
     }
@@ -8613,7 +8625,7 @@ impl MainView {
             .then(|| section.page().label());
         let mut block = col().w_full().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
         if let Some(title) = title {
-            block = block.child(div().px_1().pb_1().text_xl().child(title));
+            block = block.child(div().px_1().pb_1().text_lg().child(title));
         }
         let folding = laid.arrange == Arrange::Fold && laid.query.is_empty();
         let (more, usual): (Vec<&Setting>, Vec<&Setting>) = laid
@@ -10433,45 +10445,7 @@ impl MainView {
                 SettingKey::AppNameShown | SettingKey::AppName | SettingKey::AppIcon => {
                     self.app_look_control(item.key, cx)
                 }
-                SettingKey::Language => {
-                    let chosen = crate::language::chosen(cx);
-                    let system = (None, say!("システムに合わせる").to_owned());
-                    let each = malakt_words::languages()
-                        .into_iter()
-                        .map(|l| (Some(l.code), l.name));
-                    let choices = row().flex_wrap().justify_end().gap_1().children(
-                        std::iter::once(system).chain(each).enumerate().map(
-                            |(ix, (code, name))| {
-                                chip(("language", ix), name, chosen == code, cx)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.set_language(code.as_deref(), cx)
-                                    }))
-                                    .test_support()
-                            },
-                        ),
-                    );
-                    let add = button("language-add")
-                        .icon(app_icon("plus"))
-                        .framed(cx)
-                        .label(say!("言語を追加する"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.ask_for_a_language(window, cx)),
-                        );
-                    row()
-                        .max_w_full()
-                        .gap_1()
-                        .pb_1p5()
-                        .child(
-                            col()
-                                .min_w_0()
-                                .items_end()
-                                .gap_2()
-                                .child(choices)
-                                .child(add),
-                        )
-                        .child(reset("language-reset", false).placeholder())
-                        .into_any_element()
-                }
+                SettingKey::Language => self.language_control(cx),
                 SettingKey::DueFormat => {
                     row()
                         .flex_wrap()
@@ -11674,6 +11648,93 @@ impl MainView {
             self.parts
                 .place(PART_MODAL, draw_modal, over_everything(), cx)
         })
+    }
+
+    fn language_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let chosen = crate::language::chosen(cx);
+        let grown = malakt_words::grown();
+        let query = if grown {
+            let typed = self.inputs.language_search.read(cx).value();
+            typed.trim().to_lowercase()
+        } else {
+            String::new()
+        };
+        let system = (None, say!("システムに合わせる").to_owned());
+        let each = malakt_words::languages()
+            .into_iter()
+            .map(|l| (Some(l.code), l.name));
+        let found = std::iter::once(system)
+            .chain(each)
+            .enumerate()
+            .filter(|(_, (_, name))| name.to_lowercase().contains(&query));
+        let mut list = col().w_full();
+        for (at, (ix, (code, name))) in found.enumerate() {
+            let active = chosen == code;
+            let line = row()
+                .id(("language", ix))
+                .aria_selected(active)
+                .w_full()
+                .min_h(px(36.))
+                .px_2()
+                .gap_2()
+                .justify_between()
+                .rounded(feel::md())
+                .text_sm()
+                .cursor_pointer()
+                .when(active, |d| {
+                    d.bg(theme.primary.opacity(0.14)).text_color(theme.primary)
+                })
+                .when(!active, |d| d.lit(theme.secondary_hover, cx))
+                .child(div().min_w_0().child(name))
+                .when(active, |d| d.child(app_icon("check").small()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_language(code.as_deref(), cx)
+                }))
+                .test_support();
+            if at > 0 {
+                list = list.child(div().w_full().h(px(1.)).bg(theme.border.opacity(0.6)));
+            }
+            list = list.child(line);
+        }
+        let search = grown.then(|| {
+            Input::new(&self.inputs.language_search)
+                .id("language-search")
+                .aria_label(say!("検索"))
+                .prefix(app_icon("search").small())
+                .cleanable(true)
+        });
+        let add = button("language-add")
+            .icon(app_icon("plus"))
+            .framed(cx)
+            .label(say!("言語を追加する"))
+            .on_click(cx.listener(|this, _, window, cx| this.ask_for_a_language(window, cx)));
+        row()
+            .max_w_full()
+            .items_start()
+            .gap_1()
+            .pb_1p5()
+            .child(
+                col()
+                    .w(px(240.))
+                    .max_w_full()
+                    .min_w_0()
+                    .items_end()
+                    .gap_2()
+                    .children(search)
+                    .child(list)
+                    .child(add),
+            )
+            .child(
+                button("language-reset")
+                    .icon(app_icon("rotate-ccw"))
+                    .ghost()
+                    .small()
+                    .invisible()
+                    .disabled(true)
+                    .placeholder(),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn redraw_settings(&mut self, cx: &mut Context<Self>) {

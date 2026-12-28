@@ -584,6 +584,7 @@ pub struct Inputs {
     pub bot_name: Entity<InputState>,
     pub font_search: Entity<InputState>,
     pub customize_search: Entity<InputState>,
+    pub language_search: Entity<InputState>,
     pub preset_name: Entity<InputState>,
     pub pane_preset_name: Entity<InputState>,
     pub artifact_title: Entity<InputState>,
@@ -912,6 +913,7 @@ impl MainView {
             bot_name: input(window, cx, mark!("bot の名前")),
             font_search: input(window, cx, mark!("フォントを検索")),
             customize_search: input(window, cx, mark!("設定を検索")),
+            language_search: input(window, cx, mark!("検索")),
             preset_name: input(window, cx, mark!("テーマの名前")),
             pane_preset_name: input(window, cx, mark!("配置の名前")),
             artifact_title: input(window, cx, mark!("題名")),
@@ -1242,6 +1244,15 @@ impl MainView {
                 if matches!(event, InputEvent::Change) {
                     this.appearance_scroll
                         .scroll_to(gpui_kit::ListOffset::default());
+                    this.redraw_settings(cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &inputs.language_search,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
                     this.redraw_settings(cx);
                 }
             },
@@ -4120,6 +4131,9 @@ impl MainView {
         self.appearance_scroll
             .scroll_to(gpui_kit::ListOffset::default());
         self.settings_target.set(None);
+        self.inputs
+            .language_search
+            .update(cx, |s, cx| s.set_value("", window, cx));
         self.inputs.customize_search.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);

@@ -5,6 +5,7 @@ enum Words {
     private static var english: [String: String] = [:]
     private(set) static var lang = "ja"
     private(set) static var languages: [Record] = []
+    private(set) static var grown = false
     static var script: String? { ["zh-hans": "PingFang SC", "zh-hant": "PingFang TC", "ko": "Apple SD Gothic Neo"][lang] }
     static var chosen: String { UserDefaults.standard.string(forKey: key) ?? "" }
 
@@ -23,6 +24,7 @@ enum Words {
         english = said.map("words")
         lang = said.text("lang")
         languages = said.rows("languages")
+        grown = said.flag("grown")
     }
 
     static func choose(_ code: String) {

@@ -2207,6 +2207,10 @@ open class NativeTest : Screens() {
         on { settings("AiModel") }
         await("setting:AiService")
         assertEquals("en", Words.chosen)
+        on { settings("Language") }
+        tap("choice:Language:ja")
+        assertEquals("ja", Words.chosen)
+        assertFalse(Words.grown)
         on { Words.choose(app, before) }
     }
 
