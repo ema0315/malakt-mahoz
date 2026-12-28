@@ -929,7 +929,15 @@ pub fn cli_result(stdout: &str) -> Option<Value> {
     })
 }
 
-pub const CLI_ARGS: [&str; 8] = [
+const PROJECT_PERMISSIONS: &str = r#"{"permissions":{"allow":[],"deny":["Shell(*)","Read(**)","Read(/**)","Write(**)","Mcp(*:*)"]}}"#;
+
+pub fn fence(dir: &Path) -> std::io::Result<()> {
+    let project = dir.join(".cursor");
+    std::fs::create_dir_all(&project)?;
+    std::fs::write(project.join("cli.json"), PROJECT_PERMISSIONS)
+}
+
+pub const CLI_ARGS: [&str; 10] = [
     "-p",
     "--output-format",
     "stream-json",
@@ -938,6 +946,8 @@ pub const CLI_ARGS: [&str; 8] = [
     "--single-turn",
     "--disable-indexing",
     "--disable-auto-update",
+    "--allowed-tools",
+    "web_search_tool_call,web_fetch_tool_call,fetch_tool_call",
 ];
 
 #[derive(Debug, Default)]
@@ -1529,6 +1539,10 @@ mod tests {
                 "--stream-partial-output"
             ]
         );
+        assert!(CLI_ARGS.ends_with(&[
+            "--allowed-tools",
+            "web_search_tool_call,web_fetch_tool_call,fetch_tool_call"
+        ]));
         assert!(CLI_ARGS.contains(&"--trust"));
         assert!(CLI_ARGS.contains(&"--single-turn"));
         assert!(!CLI_ARGS.contains(&"--mode"));
