@@ -3,10 +3,11 @@ name: スタックの CI
 on:
   push:
     branches: ['stack-*']
+  workflow_dispatch:
 
 concurrency:
   group: stack-ci
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -23,3 +24,23 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast --lib --bins
       - run: cargo build --workspace --locked
       - run: cargo check -p malakt-mobile --locked
+  land:
+    name: main に入れる
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: stack
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/stack-land.sh "$GITHUB_SHA"
