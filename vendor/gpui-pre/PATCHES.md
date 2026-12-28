@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 26 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -109,10 +109,16 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけ�
 - アプリはウィンドウ全体を作り直す回ごとに不透明度を 1/4096 切り替えて、中の `cached` の view を作り直します。bot の会話の行はこの切り替えでは作り直しません。
 - アプリの `crates/app/src/part.rs` の `Rows::place` が、`keep_through_full_redraws` の行に使い、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_rows_while_typing_and_on_unrelated_writes` が確かめます。
 
+何も描かない角丸の記録を、描くたびに増やさないようにしました（`empty-round-clips.patch`。`fit-stale-ranges.patch` のあとに当てる）。
+
+- `Scene` は、角丸で中身を隠した範囲を、テストの `corner_leaks` のために記録し、前の絵を使う回に写します。中で何も描かない範囲は長さ 0 になり、接している写しの範囲のすべてに含まれるので、画面の外の行が並ぶと 1 コマごとに掛け算で増えました（bot のウィンドウがメモリを 35 GB まで使って固まった）。
+- `pop_round_clip` と `replay` は、長さ 0 の範囲を記録しません。
+- テスト用に、記録の数を `Window::round_clips()` が返します。`crates/app/src/part.rs` の `kept_rows_with_empty_round_corners_do_not_pile_up` が確かめます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch`、`animation-interval.patch`、`fit-stale-ranges.patch`、`image-motion-reach.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch`、`animation-interval.patch`、`fit-stale-ranges.patch`、`image-motion-reach.patch`、`empty-round-clips.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 

@@ -911,6 +911,60 @@ mod tests {
         assert_eq!(painted(cx), reused);
     }
 
+    struct Hollow {
+        rows: Rows<Hollow>,
+    }
+
+    fn draw_hollow(
+        _: &mut Hollow,
+        key: usize,
+        _: &mut Window,
+        _: &mut Context<Hollow>,
+    ) -> AnyElement {
+        div()
+            .w_full()
+            .h(px(10.))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .children((key == 1).then(|| div().size_full().bg(gpui_kit::rgb(0x102030))))
+            .into_any_element()
+    }
+
+    impl Render for Hollow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut rows = std::mem::take(&mut self.rows);
+            rows.begin(None);
+            let list = (0..3)
+                .map(|key| rows.place(key, key, draw_hollow, cx))
+                .collect::<Vec<_>>();
+            let list = rows.list(list);
+            self.rows = rows;
+            div().size_full().child(list)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn kept_rows_with_empty_round_corners_do_not_pile_up(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| Hollow {
+            rows: Rows::default(),
+        });
+        let kept = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.round_clips()
+            })
+            .unwrap()
+        };
+        assert_eq!(kept(cx), 1);
+        let drawn = super::redraw_counts().0;
+        for _ in 0..4 {
+            window.update(cx, |_, _, cx| cx.notify()).unwrap();
+            assert_eq!(kept(cx), 1);
+        }
+        assert_eq!(super::redraw_counts().0, drawn);
+    }
+
     struct Inner;
 
     impl Render for Inner {

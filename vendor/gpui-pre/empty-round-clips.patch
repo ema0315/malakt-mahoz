@@ -1,0 +1,61 @@
+diff --git a/src/scene.rs b/src/scene.rs
+index ec0af866..efbf67e5 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -116,11 +116,23 @@ impl Scene {
+         let clip = self.round_clips.pop();
+         let start = self.round_clip_starts.pop();
+         if let (Some(clip), Some(start)) = (clip, start) {
+-            self.round_clip_records
+-                .push((clip, start..self.paint_operations.len()));
++            self.keep_round_clip(clip, start..self.paint_operations.len());
+         }
+     }
+ 
++    /// An empty range lies inside every replayed range that touches it, so keeping one would
++    /// copy it once for each of them in every frame, without end.
++    fn keep_round_clip(&mut self, clip: RoundClip, painted: Range<usize>) {
++        if !painted.is_empty() {
++            self.round_clip_records.push((clip, painted));
++        }
++    }
++
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn round_clip_count(&self) -> usize {
++        self.round_clip_records.len()
++    }
++
+     /// The masks a primitive is painted with so that it stays inside the rounded areas it is
+     /// inserted in, or `None` when it already does. `moving` is for a sprite an animation moves,
+     /// which can reach anywhere inside its mask.
+@@ -587,10 +599,10 @@ impl Scene {
+         moved.push(self.paint_operations.len());
+         for (clip, kept) in &prev_scene.round_clip_records {
+             if kept.start >= range.start && kept.end <= range.end {
+-                self.round_clip_records.push((
++                self.keep_round_clip(
+                     *clip,
+                     moved[kept.start - range.start]..moved[kept.end - range.start],
+-                ));
++                );
+             }
+         }
+     }
+diff --git a/src/window.rs b/src/window.rs
+index 2896c790..61af57e1 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3428,6 +3428,13 @@ impl Window {
+             .collect()
+     }
+ 
++    /// Returns how many rounded areas the most recently rendered frame keeps for
++    /// [`Self::corner_leaks`].
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn round_clips(&self) -> usize {
++        self.rendered_frame.scene.round_clip_count()
++    }
++
+     /// Returns the shimmers of the texts in the most recently rendered frame.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn text_shimmers(&self) -> Vec<TextShimmer> {
