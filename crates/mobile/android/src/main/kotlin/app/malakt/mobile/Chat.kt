@@ -903,7 +903,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                         }
                     }
                     Box(Modifier.weight(1f).heightIn(min = ORB, max = 180.dp), contentAlignment = Alignment.CenterStart) {
-                        Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), if (talk.gone) "" else tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
+                        Field(field, put, Modifier.fillMaxWidth().padding(end = s(2.5f)), if (talk.gone) "" else tr("{name} に聞く", "name" to bot.text("name")), tag = "message", most = Int.MAX_VALUE, bare = true)
                     }
                     if (talk.running && !ready) Orb("square", tr("停止"), C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
                     else if (off) Orb("refresh-cw-off", tr("オフライン"), C.background, enabled = ready, tag = "送信") { m.nudge() }
