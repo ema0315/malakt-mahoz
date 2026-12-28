@@ -357,6 +357,10 @@ impl Remote {
             effort: asked.effort,
             settings: asked.settings.clone(),
         };
+        if !malakt_ai::talk::is_worker_prompt(&asked.prompt) {
+            self.agents_kept
+                .retain(|agent| !(agent.worker && agent.seat == seat));
+        }
         let held = self
             .agents_kept
             .iter()
@@ -452,6 +456,7 @@ impl Remote {
                     events: rx,
                     turn,
                     talked: Talked::new(String::new(), String::new()),
+                    worker: malakt_ai::talk::is_worker_prompt(&request.asked.prompt),
                 };
                 (agent, None)
             }

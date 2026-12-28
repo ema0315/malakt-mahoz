@@ -26,6 +26,10 @@ const WORKER_PROMPT: &str = concat!(
     "You do the tool work of this app for a talking assistant, who alone answers the user. These override the instructions below about replying:\n",
     worker_rules!()
 );
+pub fn is_worker_prompt(prompt: &str) -> bool {
+    prompt.starts_with(WORKER_PROMPT)
+}
+
 const WORKER_HANDOVER: &str = concat!(
     "From here you are your own tool worker: do the job just asked with the tools now. Your reply goes to your talking self, who alone answers the user. Do not call delegate or ask_choice. These override the earlier instructions about replying:\n",
     worker_rules!()
@@ -299,6 +303,12 @@ fn log(turns: &[Turn]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_prompt_that_starts_with_the_worker_rules_is_the_workers() {
+        assert!(is_worker_prompt(&format!("{WORKER_PROMPT}\n\nq7xk2mvp")));
+        assert!(!is_worker_prompt(&format!("q7xk2mvp\n\n{WORKER_PROMPT}")));
+    }
 
     #[test]
     fn a_file_added_while_working_reaches_the_worker() {
