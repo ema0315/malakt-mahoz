@@ -158,7 +158,7 @@ fn typed(arg: &str, text: &str) -> Value {
     match arg {
         "clear" | "blur" | "text_size" => json!(text.parse::<u16>().ok()),
         "auto_lock_minutes" => json!(text.parse::<u32>().unwrap_or(0)),
-        "cards" | "floating" | "show_app_name" => json!(text == "true"),
+        "cards" | "floating" | "show_app_name" | "lock_screen_bot" => json!(text == "true"),
         "scene" if text.is_empty() => json!("none"),
         "feel" if text.is_empty() => json!("standard"),
         _ => json!(Some(text).filter(|text| !text.is_empty())),
@@ -573,7 +573,7 @@ mod tests {
         let kept = write(&mut s, "lock", &chosen).unwrap();
         assert_eq!(
             kept,
-            json!({"auto_lock_minutes":15,"locked_notices":"hidden"})
+            json!({"auto_lock_minutes":15,"locked_notices":"hidden","lock_screen_bot":true})
         );
         let never = json!({"action":"set_options","auto_lock_minutes":0});
         assert_eq!(
