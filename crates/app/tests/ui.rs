@@ -2002,6 +2002,30 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn workspace_settings_take_two_columns_only_in_a_wide_window(cx: &mut TestAppContext) {
+    start(cx);
+    for (size, two) in [(win(1280., 1200.), true), (win(420., 1200.), false)] {
+        let (window, view) = open(cx, size);
+        let ws = write_in(cx, &view, |s| {
+            Ok(s.create_workspace(None, "名前はまだ無い")?.id)
+        })
+        .unwrap();
+        cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
+        cx.run_until_parked();
+        click(cx, window, "ws-settings");
+        ui(cx, window, |window, _| {
+            let task = window.find("def-due-none").bounds();
+            let workspace = window.find("ws-routines").bounds();
+            if two {
+                assert!(task.right() <= workspace.left());
+            } else {
+                assert!(task.bottom() <= workspace.top());
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
