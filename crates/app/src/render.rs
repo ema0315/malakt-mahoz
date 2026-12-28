@@ -13121,6 +13121,15 @@ impl MainView {
             .child(lock_bot(theme.primary, cx.reduce_motion()))
             .child(
                 div()
+                    .mt_1()
+                    .w(px(77.))
+                    .h(px(11.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(theme.foreground.opacity(0.1)),
+            )
+            .child(
+                div()
                     .px_4()
                     .text_center()
                     .text_size(rems(2.75))
