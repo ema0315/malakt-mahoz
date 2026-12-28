@@ -117,6 +117,7 @@ pub mod theme;
 pub mod timer;
 pub mod timing_view;
 pub mod update;
+mod update_window;
 pub mod url_drag;
 pub mod usage;
 pub mod warm;
@@ -398,8 +399,7 @@ pub fn open_main_window_anywhere(state: Option<session::WindowState>, cx: &mut A
 
 pub fn quit_app(cx: &mut App) {
     session::quitting(cx);
-    update::install_on_quit(cx);
-    cx.quit()
+    update::quit_after_install(cx)
 }
 
 pub(crate) fn open_window_with(
@@ -624,8 +624,7 @@ fn close_every_window(cx: &mut App) {
     for window in cx.windows() {
         let _ = window.update(cx, |_, window, _| window.remove_window());
     }
-    update::install_on_quit(cx);
-    cx.quit();
+    update::quit_after_install(cx);
 }
 
 pub(crate) fn lock_now_or_settings(cx: &mut App) {

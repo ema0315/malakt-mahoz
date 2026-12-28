@@ -212,3 +212,6 @@ malakt-mahoz コマンド: {reason}	malakt-mahoz 命令：{reason}
 コルク	軟木塞
 雨粒	雨滴
 トライアングル	三角鐵
+更新しています	正在更新
+{app} を更新しています	正在更新 {app}
+更新中のウィンドウを開けませんでした: {error}	無法開啟更新中視窗：{error}
