@@ -5703,6 +5703,8 @@ every_place!(
 
 fn keeps_the_rows_while_typing_and_on_unrelated_writes_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_arrange(false, cx)));
     let here = place(cx, &world, spot, &world.first.id.clone());
     let cx = &mut here.cx(cx);
     world.say_back("どこで生れたか");
@@ -5725,8 +5727,9 @@ fn keeps_the_rows_while_typing_and_on_unrelated_writes_here(cx: &mut TestAppCont
         cx.simulate_input(window, "q");
         frame_at(cx, window);
     }
-    assert_eq!(typed_here(cx, &here), "qqqqq", "{spot:?}");
     assert_eq!(drawn(), rows, "{spot:?}");
+    assert_eq!(typed_here(cx, &here), "qqqqq", "{spot:?}");
+    let rows = drawn();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store

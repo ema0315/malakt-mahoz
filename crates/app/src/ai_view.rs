@@ -3856,6 +3856,7 @@ impl AiPane {
                                 .test_support()
                         }),
                 )
+                .test_support()
         });
         let editing = self.editing == Some(ix);
         let edited = (mine && session.edited.contains(&ix)).then(|| {

@@ -471,7 +471,10 @@ impl<V: 'static> Rows<V> {
         self.shown = self.shown.max(ix + 1);
         let mut style = StyleRefinement::default();
         style.size.width = Some(relative(1.).into());
-        let row = self.rows[ix].clone().cached(style).fit(self.epoch);
+        let mut row = self.rows[ix].clone().cached(style).fit(self.epoch);
+        if self.own {
+            row = row.keep_through_faint_fades();
+        }
         if self.reads {
             row.redraw_on_reads().into_any_element()
         } else {
