@@ -2296,6 +2296,8 @@ open class NativeTest : Screens() {
                 nodes.zipWithNext { left, right -> assertTrue("$bar at $size", left.positionInRoot.x + left.size.width <= right.positionInRoot.x) }
             }
             ui.onNodeWithTag("設定").assertIsDisplayed()
+            val (menu, settings) = listOf("メニュー", "設定").map { ui.onNodeWithTag(it).fetchSemanticsNode() }
+            assertTrue("icons under the title at $size", menu.positionInRoot.y + menu.size.height <= settings.positionInRoot.y)
             val orb = ui.onNodeWithTag("送信").fetchSemanticsNode().size.width.toFloat()
             assertTrue("$small, then $orb at $size", orb >= small)
             small = orb
