@@ -133,12 +133,14 @@ pub fn tokens(wire: Wire, response: &Value) -> Option<Tokens> {
             let usage = response.get("usage")?;
             let input = count(usage, &["input_tokens"]);
             let cached = count(usage, &["input_tokens_details", "cached_tokens"]);
+            let written = count(usage, &["input_tokens_details", "cache_write_tokens"]);
             (
                 usage,
                 Tokens {
-                    input: input.saturating_sub(cached),
+                    input: input.saturating_sub(cached + written),
                     output: count(usage, &["output_tokens"]),
                     cache_read: cached,
+                    cache_write: written,
                     ..Tokens::default()
                 },
             )
@@ -1368,13 +1370,14 @@ mod tests {
 
     #[test]
     fn responses_and_gemini_usage_are_read() {
-        let responses = json!({"usage": {"input_tokens": 80, "output_tokens": 9, "input_tokens_details": {"cached_tokens": 64}}});
+        let responses = json!({"usage": {"input_tokens": 80, "output_tokens": 9, "input_tokens_details": {"cached_tokens": 64, "cache_write_tokens": 10}}});
         assert_eq!(
             tokens(Wire::Responses, &responses),
             Some(Tokens {
-                input: 16,
+                input: 6,
                 output: 9,
                 cache_read: 64,
+                cache_write: 10,
                 ..Tokens::default()
             })
         );
