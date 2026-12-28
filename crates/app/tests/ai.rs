@@ -3438,19 +3438,15 @@ fn the_workspace_menu_opens_its_skills(cx: &mut TestAppContext) {
     });
     cx.update(|cx| {
         let v = view.read(cx);
-        assert_eq!(v.modal, malakt_mahoz::state::Modal::Appearance);
         assert_eq!(
-            v.appearance_section,
-            malakt_mahoz::state::CustomizeSection::AiSkills
+            v.modal,
+            malakt_mahoz::state::Modal::AiEditor(malakt_mahoz::state::AiEditor::Skills)
         );
     });
     let scope = |cx: &mut TestAppContext| {
         cx.update(|cx| view.read(cx).ai_settings.read(cx).skills_scope.clone())
     };
     assert_eq!(scope(cx).as_deref(), Some(workspace.as_str()));
-    click(cx, window, "ai-skills-scope");
-    press_keys(cx, window, &["down", "enter"]);
-    assert_eq!(scope(cx), None);
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_workspace_skills(&workspace, window, cx))
     });
@@ -15916,16 +15912,19 @@ fn schedules_are_added_and_deleted_in_the_chosen_workspace(cx: &mut TestAppConte
     click(cx, window, "schedule-add");
     cx.run_until_parked();
 
-    click(cx, window, "schedules-scope");
-    pick(cx, window, "x7rb2mtd");
+    let show = |cx: &mut TestAppContext, scope: &str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_workspace_schedules(scope, window, cx))
+        });
+    };
+    show(cx, &other);
     assert!(!found(cx, window, ("schedule", 0usize)));
     click(cx, window, "schedule-add");
     cx.run_until_parked();
     assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
     assert_eq!(schedules_in(cx, Some(&workspace)).len(), 1);
 
-    click(cx, window, "schedules-scope");
-    pick(cx, window, "k3vz8qwn");
+    show(cx, &workspace);
     click(cx, window, ("schedule-delete", 0usize));
     assert!(schedules_in(cx, Some(&workspace)).is_empty());
     assert_eq!(schedules_in(cx, Some(&other)).len(), 1);

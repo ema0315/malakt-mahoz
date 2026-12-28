@@ -17589,17 +17589,13 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(ws.id.clone())));
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
 
-    for (label, section) in [
-        ("スキル", CustomizeSection::AiSkills),
-        ("ルーティン", CustomizeSection::AiRoutines),
-        ("定時タスク", CustomizeSection::AiSchedules),
+    for (label, editor) in [
+        ("スキル", AiEditor::Skills),
+        ("ルーティン", AiEditor::Routines),
+        ("定時タスク", AiEditor::Schedules),
     ] {
         menu(cx, label);
-        cx.update(|cx| {
-            let v = view.read(cx);
-            assert_eq!(v.modal, Modal::Appearance, "{label}");
-            assert_eq!(v.appearance_section, section, "{label}");
-        });
+        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::AiEditor(editor), "{label}"));
         cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     }
 
