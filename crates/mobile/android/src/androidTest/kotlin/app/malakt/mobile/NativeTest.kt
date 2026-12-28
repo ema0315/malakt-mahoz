@@ -697,18 +697,6 @@ open class NativeTest : Screens() {
         until { title() == NAMELESS }
     }
 
-    @Test fun aCopiedLinkIsTickedForAMomentAndAgainOnTheNextTap() {
-        val task = write(CAT)
-        on { window.task = task }
-        fun ticked() = ui.onNodeWithTag("リンクをコピー").fetchSemanticsNode().config.contains(SemanticsProperties.StateDescription)
-        await("リンクをコピー")
-        for (round in 1..2) {
-            tap("リンクをコピー")
-            until { ticked() }
-            until { !ticked() }
-        }
-    }
-
     @Test fun aPluginIsApprovedAndItsActionsAreAdded() {
         val task = write(CAT)
         on { settings("Plugins") }

@@ -706,25 +706,20 @@ fn chosen_files_become_skills_named_as_on_the_desktop() {
 }
 
 #[test]
-fn a_file_chosen_for_a_workspace_becomes_its_skill() {
+fn one_chosen_file_that_cannot_be_read_takes_in_none() {
     let mut s = store();
-    let space = act(&mut s, json!({"act":"new_workspace"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let before = s.ai_skills(None).unwrap().len();
-    let files = [picked("q7xk2mvp.md", "", "吾輩は猫である。".as_bytes())];
-    act(
-        &mut s,
-        json!({"act":"import_rules","workspace":space,"files":files}),
-    );
-    let names: Vec<String> = s
-        .ai_skills(Some(&space))
+    let files = [
+        picked("q7xk2mvp.md", "", "吾輩は猫である。".as_bytes()),
+        picked("w4nd8rzt.md", "", &[0xff]),
+    ];
+    let asked = json!({"act":"import_rules","workspace":null,"files":files});
+    let refused = serde_json::from_value::<Act>(asked)
         .unwrap()
-        .into_iter()
-        .map(|one| one.name)
-        .collect();
-    assert_eq!(names, ["q7xk2mvp"]);
+        .run(&mut s)
+        .unwrap_err();
+    let error = crate::told(&refused);
+    assert!(error.starts_with("w4nd8rzt.md "), "{error}");
     assert_eq!(s.ai_skills(None).unwrap().len(), before);
 }
 
