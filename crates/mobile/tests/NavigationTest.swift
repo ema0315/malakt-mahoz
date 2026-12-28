@@ -2912,6 +2912,10 @@ private let turnLimit = 120
     }
 
     private func glides() async throws {
+        check(Stick.lift(top: 8, height: 300, head: 30, gap: 4) == 0, "heading of a card below the top")
+        check(Stick.lift(top: 3, height: 300, head: 30, gap: 4) == 1, "heading held at the top")
+        check(Stick.lift(top: -265, height: 300, head: 30, gap: 4) == 269, "heading near the end of its card")
+        check(Stick.lift(top: -280, height: 300, head: 30, gap: 4) == 270, "heading leaving with its card")
         check(Glide.next(from: 100, to: 100, after: 0.016) == 100, "no move at the end")
         check(Glide.next(from: 99.6, to: 100, after: 0.016) == 100, "last half point in one move")
         check((1...50).contains(Glide.next(from: 0, to: 100, after: 0.016)), "part of the way down")

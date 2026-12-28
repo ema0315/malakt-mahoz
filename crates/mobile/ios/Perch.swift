@@ -21,6 +21,12 @@ enum Glide {
     }
 }
 
+enum Stick {
+    static func lift(top: CGFloat, height: CGFloat, head: CGFloat, gap: CGFloat) -> CGFloat {
+        min(max(0, gap - top), max(0, height - head))
+    }
+}
+
 @MainActor final class Perch: NSObject, ObservableObject {
     @Published private(set) var away = false
     private(set) var held: Held?
@@ -65,6 +71,15 @@ enum Glide {
     func end() { held = nil }
 
     func pin(_ on: Bool) { pinned = on }
+
+    func raise(_ by: CGFloat) {
+        guard let page else { return }
+        lifts += 1
+        pinned = false
+        snapped = false
+        halt()
+        put(page, max(-page.adjustedContentInset.top, page.contentOffset.y - by))
+    }
 
     var holding: Bool { pinned && held == nil }
 

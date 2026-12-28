@@ -129,6 +129,13 @@ open class NativeTest : Screens() {
         until { !shown("p-as:w8dk3r") }
     }
 
+    @Test fun aHeadingStaysAtTheTopOfItsCard() {
+        assertEquals(0, Stick.lift(8, 300, 30, 4))
+        assertEquals(1, Stick.lift(3, 300, 30, 4))
+        assertEquals(269, Stick.lift(-265, 300, 30, 4))
+        assertEquals(270, Stick.lift(-280, 300, 30, 4))
+    }
+
     @Test fun aLayerWaitsForItsContents() = runBlocking<Unit> {
         val arrival = Arrival()
         arrival.left = 1
