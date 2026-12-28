@@ -1016,7 +1016,9 @@ mod tests {
     fn a_routine_whose_watched_target_changed_is_looked_at_right_away() {
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
-        let routine = s.create_routine(None, &bot.id, "2024-01-01T09:00").unwrap();
+        let routine = s
+            .create_routine(None, Some(&bot.id), "h3nd8wzr", None, "2024-01-01T09:00")
+            .unwrap();
         let mut looked = Looked::default();
         assert!(looked.due(&routine.look_key(), 1000));
         let changed = s
