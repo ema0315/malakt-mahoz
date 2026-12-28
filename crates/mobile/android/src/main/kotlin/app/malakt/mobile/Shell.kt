@@ -83,6 +83,7 @@ fun App(m: Mobile) {
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 ) { key(m.window.key) { Page(m, m.window) } }
             }
+            if (!shut) ThreadCover(m)
             AnimatedContent(
                 if (shut) m.locked else null, Modifier.fillMaxSize(),
                 transitionSpec = { EnterTransition.None togetherWith (if (targetState != null || Look.still) ExitTransition.None else fadeOut(tween(300, easing = Quint))) using null },
