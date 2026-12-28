@@ -440,7 +440,7 @@ fn the_terminal_follows_the_size_of_its_place(cx: &mut TestAppContext) {
     );
     run(cx, window, "stty size");
     wait_text(cx, &format!("{} {}", before.rows, before.cols));
-    ui(cx, window, |window, cx| {
+    ui(cx, window, |window, _| {
         assert!(window.find("ai-chat").visible());
     });
     shell_menu(cx, window, "チャットの場所まで広げる");
