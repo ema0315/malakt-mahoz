@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
+use malakt_core::skills::read_skill_files;
 use malakt_core::{new_id, Error, Result, Store};
 use malakt_words::say;
 use serde::Deserialize;
@@ -53,7 +54,8 @@ pub(crate) fn import(s: &mut Store, workspace: Option<&str>, files: &[Picked]) -
         .enumerate()
         .map(|(at, file)| lay(&laid.0, at, file))
         .collect::<Result<Vec<_>>>()?;
-    s.import_ai_skill_files(workspace, &paths)
+    read_skill_files(&paths)
+        .and_then(|read| s.add_read_ai_skills(workspace, read))
         .map_err(|error| match error {
             Error::Invalid(mut text) => {
                 for path in &paths {
