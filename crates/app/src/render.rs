@@ -442,6 +442,8 @@ fn glass(color: Hsla, cx: &App) -> Hsla {
 const APPEARANCE_WIDTH: Pixels = px(1280.);
 const APPEARANCE_HEIGHT: Pixels = px(700.);
 const PREVIEW_WIDTH: Pixels = px(300.);
+const PREVIEW_FRAME_HEIGHT: Pixels = px(236.);
+const PREVIEW_INSET: Pixels = px(12.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
 pub(crate) const NARROW: Pixels = px(448.);
@@ -8671,7 +8673,18 @@ impl MainView {
         };
         let title = (ix == 0 || laid.shown[ix - 1].page() != section.page())
             .then(|| section.page().label());
-        let mut block = col().w_full().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+        let beside =
+            if laid.with_preview && section.page() == crate::state::SettingsPage::Appearance {
+                PREVIEW_WIDTH
+            } else {
+                px(0.)
+            };
+        let mut block = col()
+            .w_full()
+            .max_w(SETTINGS_CONTENT_WIDTH + beside)
+            .pr(beside)
+            .gap_3()
+            .pb_8();
         if let Some(title) = title {
             block = block.child(div().px_1().pb_1().text_lg().child(title));
         }
@@ -8785,6 +8798,7 @@ impl MainView {
                 .child(div().min_w_0().child(section.label()))
                 .children(noted.map(|note| note_mark(section.label(), note, &theme)))
         });
+        let card = card.id(("settings-card", section.index())).test_support();
         if laid.arrange == Arrange::Columns && !laid.compact {
             return block
                 .child(
@@ -8976,25 +8990,25 @@ impl MainView {
                         .child(error),
                 )
             });
-        let preview = laid.with_preview.then(|| {
-            div()
-                .flex_none()
-                .w(PREVIEW_WIDTH)
-                .h_full()
-                .child(self.parts.place(
-                    PART_SETTINGS_PREVIEW,
-                    draw_settings_preview,
-                    crate::part::full(),
-                    cx,
-                ))
+        let content = content.when(laid.with_preview, |d| {
+            let part = self.parts.place(
+                PART_SETTINGS_PREVIEW,
+                draw_settings_preview,
+                crate::part::full(),
+                cx,
+            );
+            d.relative().child(beside_appearance(
+                part,
+                self.appearance_scroll.clone(),
+                laid.shown.clone(),
+            ))
         });
         let body = row()
             .flex_1()
             .min_h_0()
             .items_stretch()
             .child(nav)
-            .child(content)
-            .children(preview);
+            .child(content);
         let list = self.list_shown().map(|(key, fade)| {
             let over = self.list_dialog(key, cx);
             self.list_motion(over, fade)
@@ -9281,7 +9295,7 @@ impl MainView {
         });
         let frame = row()
             .relative()
-            .h(px(236.))
+            .h(PREVIEW_FRAME_HEIGHT)
             .items_stretch()
             .rounded(feel::lg())
             .overflow_hidden()
@@ -13766,6 +13780,74 @@ fn draw_settings_preview(
     cx: &mut Context<MainView>,
 ) -> AnyElement {
     this.appearance_preview(cx).into_any_element()
+}
+
+fn beside_appearance(
+    preview: AnyElement,
+    scroll: ListState,
+    shown: Vec<crate::state::CustomizeSection>,
+) -> impl IntoElement {
+    canvas(
+        move |content, window, cx| {
+            let (top, bottom) = appearance_span(&scroll, &shown)?;
+            let seen = scroll.viewport_bounds();
+            let height = PREVIEW_FRAME_HEIGHT + window.rem_size() * 2.;
+            let left = content.right() - PREVIEW_WIDTH - PREVIEW_INSET;
+            let clip = Bounds::from_corners(
+                point(left, top.max(seen.top())),
+                point(left + PREVIEW_WIDTH, bottom.min(seen.bottom())),
+            );
+            if clip.size.height <= px(0.) {
+                return None;
+            }
+            let at = point(left, top.max(seen.top()).min(bottom - height));
+            let mut preview = div()
+                .w(PREVIEW_WIDTH)
+                .h(height)
+                .child(preview)
+                .into_any_element();
+            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                preview.prepaint_as_root(at, size(PREVIEW_WIDTH, height).into(), window, cx)
+            });
+            Some((preview, clip))
+        },
+        |_, preview, window, cx| {
+            if let Some((mut preview, clip)) = preview {
+                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                    preview.paint(window, cx)
+                });
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+fn appearance_span(
+    scroll: &ListState,
+    shown: &[crate::state::CustomizeSection],
+) -> Option<(Pixels, Pixels)> {
+    let own = |section: &crate::state::CustomizeSection| {
+        section.page() == crate::state::SettingsPage::Appearance
+    };
+    let first = shown.iter().position(own)?;
+    let last = shown.iter().rposition(own)?;
+    let seen = scroll.viewport_bounds();
+    let at = scroll.logical_scroll_top().item_ix;
+    if at > last {
+        return None;
+    }
+    let top = if at >= first {
+        seen.top()
+    } else {
+        scroll.bounds_for_item(first)?.top()
+    };
+    let bottom = scroll
+        .bounds_for_item(last)
+        .map_or(seen.bottom(), |b| b.bottom());
+    Some((top, bottom))
 }
 
 fn draw_modal(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
