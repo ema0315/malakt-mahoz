@@ -950,6 +950,12 @@ pub const CLI_ARGS: [&str; 10] = [
     "web_search_tool_call,web_fetch_tool_call,fetch_tool_call",
 ];
 
+pub fn without_tool_limit(args: &mut Vec<String>) {
+    if let Some(at) = args.iter().position(|arg| arg == "--allowed-tools") {
+        args.drain(at..(at + 2).min(args.len()));
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CliStream {
     text: String,
@@ -1509,6 +1515,16 @@ mod tests {
         assert_eq!(reply.calls.len(), 1);
         assert_eq!(reply.calls[0].name, "list_people");
         assert_eq!(stream.result().unwrap()["session_id"], "q7xk2mvp");
+    }
+
+    #[test]
+    fn the_tool_limit_can_be_left_out_of_a_second_start() {
+        let mut args = CLI_ARGS.map(String::from).to_vec();
+        args.extend(["--resume".to_owned(), "q7xk2mvp".to_owned()]);
+        without_tool_limit(&mut args);
+        let mut left = CLI_ARGS[..8].to_vec();
+        left.extend(["--resume", "q7xk2mvp"]);
+        assert_eq!(args, left);
     }
 
     #[test]

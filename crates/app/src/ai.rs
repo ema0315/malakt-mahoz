@@ -11973,13 +11973,33 @@ impl Session {
 
     async fn run_cursor(
         this: &Live,
+        seat: (&str, &str, &str),
+        (prompt, resume): (String, Option<&str>),
+        mut writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, (String, bool)> {
+        let ask = (prompt.clone(), resume);
+        match Self::start_cursor(this, seat, ask, true, writing.as_deref_mut(), cx).await {
+            Err((_, false)) => {
+                Self::start_cursor(this, seat, (prompt, resume), false, writing, cx).await
+            }
+            done => done,
+        }
+    }
+
+    async fn start_cursor(
+        this: &Live,
         (program, model, key): (&str, &str, &str),
         (prompt, resume): (String, Option<&str>),
+        limited: bool,
         writing: Option<&mut Writing>,
         cx: &mut AsyncApp,
     ) -> Result<Value, (String, bool)> {
         let mut stream = malakt_ai::cursor::CliStream::default();
         let mut spec = cursor_spec(program, model, key, prompt).map_err(|why| (why, true))?;
+        if !limited {
+            malakt_ai::cursor::without_tool_limit(&mut spec.args);
+        }
         spec.env
             .extend(this.read_with(cx, |s, cx| s.bot_env(cx)).ok().flatten());
         if let Some(id) = resume {
