@@ -1343,10 +1343,11 @@ mod tests {
         let sent = respond(&mut s, sent, values, |_, body| {
             let rows = body["messages"].as_array().unwrap();
             let rows: Vec<&str> = rows.iter().filter_map(|m| m["content"].as_str()).collect();
-            assert!(rows[0].starts_with("You are the assistant of the task manager app"));
-            assert!(rows[0].ends_with(&guided(&tools::bot_prompt(&actor))));
+            let app = rows[0].strip_suffix(&guided("")).unwrap();
+            assert!(app.starts_with("You are the assistant of the task manager app"));
+            assert!(app.ends_with(&tools::bot_prompt(&actor)));
             for own in ["react_to_message", "ask_choice", "run_agent"] {
-                assert!(!rows[0].contains(own), "{own}");
+                assert!(!app.contains(own), "{own}");
             }
             assert_eq!(rows[1..3], ["gs8fy6", "h4dn32"]);
             let note = rows[3].strip_prefix("gs8fy6").unwrap();
