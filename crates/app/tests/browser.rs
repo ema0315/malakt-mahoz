@@ -133,7 +133,8 @@ impl Engine for FakeEngine {
                     .unwrap(),
             );
         } else if script == malakt_mahoz::artifact_snapshot::POLL {
-            let answer = serde_json::json!({"html": "<p>q7xk2mvp</p>\n", "wants": []});
+            let answer =
+                serde_json::json!({"html": "<p>q7xk2mvp</p>\n", "wants": [], "mark": "h3"});
             done(serde_json::to_string(&answer.to_string()).unwrap());
         } else if script.contains("__malaktWebMcp.ready") {
             done("null".into());

@@ -297,10 +297,10 @@ impl Usage {
     }
 
     fn reload(&mut self, service: &'static str, how: How, cx: &mut Context<Self>) {
-        let rows = meter::recorded(&crate::db::shared(cx).read(cx).store, service);
-        let rows = rows.map_err(SharedString::from);
-        let counted = rows.as_deref().unwrap_or_default();
-        let unpriced = self.prices.wants(counted, how);
+        let store = &crate::db::shared(cx).read(cx).store;
+        let rows = meter::recorded(store, service).map_err(SharedString::from);
+        let ever = meter::ever_recorded(store, service).unwrap_or_default();
+        let unpriced = self.prices.wants(&ever, how);
         self.rows.insert(service, rows);
         if unpriced {
             self.load_prices(cx);
@@ -315,7 +315,7 @@ impl Usage {
         }
     }
 
-    pub fn session(&self, conversation: &str, cx: &App) -> Result<f64, SharedString> {
+    pub fn session(&self, conversation: &str, cx: &App) -> Result<Option<f64>, SharedString> {
         let rows = meter::recorded_in(&crate::db::shared(cx).read(cx).store, conversation)?;
         Ok(self.prices.session(&rows))
     }
@@ -918,7 +918,7 @@ impl Watched {
             }
             Billing::Api(service) => {
                 match usage.session(&self.conversation, cx) {
-                    Ok(session) => gauge.session = Some(session),
+                    Ok(session) => gauge.session = session,
                     Err(why) => gauge.fault = Some(why.to_string()),
                 }
                 match usage.bill(service) {
@@ -1089,10 +1089,11 @@ fn tip_lines(
             Ok(Some(bill)) => vec![
                 (
                     match usage.session(conversation, cx) {
-                        Ok(session) => say!(
+                        Ok(Some(session)) => say!(
                             "セッション {amount}",
                             amount = money(session, bill.estimated)
                         ),
+                        Ok(None) => say!("セッション {amount}", amount = "…"),
                         Err(e) => e.to_string(),
                     },
                     None,
@@ -1432,7 +1433,10 @@ fn usage_panel(provider: Provider, billing: Billing, conversation: &str, cx: &Ap
                             priced(
                                 "ai-usage-session",
                                 say!("セッション"),
-                                money(session, bill.estimated),
+                                session.map_or_else(
+                                    || "…".into(),
+                                    |session| money(session, bill.estimated),
+                                ),
                                 cx,
                             )
                             .test_support(),

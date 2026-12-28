@@ -63,7 +63,7 @@ mod tests {
     fn a_read_page_is_written_with_the_ground_the_phone_took_away() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("q7.html");
-        let answer = json!({"html":"<style>body{margin:0;--malakt-ground:1;}</style>","wants":[]});
+        let answer = json!({"html":"<style>body{margin:0;--malakt-ground:1;}</style>","wants":[],"mark":"h3"});
         let ask = Snapshot::Write {
             answer: answer.to_string(),
             title: "q7".into(),

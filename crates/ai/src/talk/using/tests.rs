@@ -399,6 +399,16 @@ fn an_answer_without_words_after_tools_is_asked_for_once() {
 }
 
 #[test]
+fn a_reply_of_only_a_memo_stays_when_the_words_are_asked_for() {
+    let memo = "⟦メモ⟧q7xk2mvp⟦/メモ⟧";
+    let answers = vec![reply(memo, &[]), reply(TEXT, &[])];
+    let (done, turns, _) = answer(&Mock::default(), answers);
+    assert_eq!(done, Ok(()));
+    let kept = |turn: &Turn| matches!(turn, Turn::Assistant { text, .. } if text == memo);
+    assert!(turns.iter().any(kept));
+}
+
+#[test]
 fn a_bot_that_stays_silent_ends_with_the_reason() {
     for calls in [vec![("list_tasks", json!({}))], Vec::new()] {
         let mut answers = vec![reply("", &[]), reply("", &[])];
