@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const UNFILED: &str = "unfiled";
+pub const ALL: &str = "all";
 const UNTITLED: &str = "無題";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +41,10 @@ pub struct Item {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Outside {
     pub kind: Kind,
-    pub workspace: String,
+    pub workspaces: Vec<String>,
+    pub into: String,
+    #[serde(default)]
+    pub others: Vec<Vec<String>>,
     pub writable: bool,
     pub items: Vec<Item>,
     #[serde(default)]
@@ -276,6 +280,35 @@ fn merge(kind: Kind, task: &Task, outside: &Entry, base: Option<&Entry>) -> Merg
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+    pub within: Vec<String>,
+}
+
+fn line<'a>(id: &'a str, parents: &HashMap<&'a str, Option<&'a str>>) -> Vec<&'a str> {
+    std::iter::successors(Some(id), |at| parents.get(at).copied().flatten()).collect()
+}
+
+fn reach(
+    chosen: &[String],
+    place: Option<&str>,
+    parents: &HashMap<&str, Option<&str>>,
+) -> Option<usize> {
+    let is_chosen = |id: &str| chosen.iter().any(|one| one == id);
+    let exact = match place {
+        None => is_chosen(UNFILED).then_some(1),
+        Some(id) => {
+            let line = line(id, parents);
+            line.iter()
+                .position(|at| is_chosen(at))
+                .map(|at| line.len() - at)
+        }
+    };
+    exact.or_else(|| is_chosen(ALL).then_some(0))
+}
+
 fn once<'a>(links: &'a BTreeMap<&str, Link>, item: &str) -> Option<&'a Link> {
     let (_, series) = item.strip_prefix("occurrence.")?.split_once('.')?;
     let link = links.get(series)?;
@@ -308,20 +341,20 @@ impl Store {
 
     pub fn sync_agenda(&mut self, outside: &Outside) -> Result<Synced> {
         let kind = outside.kind;
-        let home = (outside.workspace != UNFILED).then_some(outside.workspace.as_str());
-        let within = match home {
-            Some(id) => {
-                self.workspace(id)?;
-                self.workspace_subtree_ids(id)?
-            }
-            None => vec![],
-        };
-        let mut tasks: Vec<Task> = self.tasks(Scope::All, &TaskFilter::default())?;
-        tasks.retain(|task| match &task.workspace_id {
-            Some(id) => within.contains(id),
-            None => home.is_none(),
-        });
-        let by_id: HashMap<&str, &Task> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+        let workspaces = self.workspaces()?;
+        let parents: HashMap<&str, Option<&str>> = workspaces
+            .iter()
+            .map(|one| (one.id.as_str(), one.parent_id.as_deref()))
+            .collect();
+        let home = Some(outside.into.as_str()).filter(|id| parents.contains_key(id));
+        let every: Vec<Task> = self.tasks(Scope::All, &TaskFilter::default())?;
+        let rank = |task: &Task| reach(&outside.workspaces, task.workspace_id.as_deref(), &parents);
+        let by_id: HashMap<&str, &Task> = every
+            .iter()
+            .filter(|task| rank(task).is_some() || task.workspace_id.as_deref() == home)
+            .map(|t| (t.id.as_str(), t))
+            .collect();
+        let tasks: Vec<&Task> = every.iter().filter(|task| rank(task).is_some()).collect();
         let links: BTreeMap<&str, Link> = outside
             .links
             .iter()
@@ -350,7 +383,7 @@ impl Store {
                 },
                 None if entry.done => continue,
                 None => {
-                    let same = tasks.iter().find(|task| {
+                    let same = tasks.iter().copied().find(|task| {
                         let ours = face(kind, task);
                         !here.contains(&task.id)
                             && (kind == Kind::Event
@@ -407,7 +440,15 @@ impl Store {
                 Kind::Event => task.start.is_some() && date_of(&face(kind, task).due) >= &*today,
                 Kind::Reminder => task.start.is_none(),
             };
-            if !fits || !task.status.is_open() || here.contains(&task.id) || away.contains(&task.id)
+            let claimed = outside
+                .others
+                .iter()
+                .any(|chosen| reach(chosen, task.workspace_id.as_deref(), &parents) > rank(task));
+            if !fits
+                || claimed
+                || !task.status.is_open()
+                || here.contains(&task.id)
+                || away.contains(&task.id)
             {
                 continue;
             }
@@ -423,14 +464,61 @@ impl Store {
         Ok(made)
     }
 
-    pub fn agenda_places(&self) -> Result<Vec<(String, String)>> {
+    pub fn agenda_places(&self) -> Result<Vec<Place>> {
         let workspaces = self.workspaces()?;
+        let parents: HashMap<&str, Option<&str>> = workspaces
+            .iter()
+            .map(|one| (one.id.as_str(), one.parent_id.as_deref()))
+            .collect();
         let mut places: Vec<_> = view::workspace_paths(&workspaces)
             .into_iter()
-            .map(|(id, name)| (id.to_owned(), name))
+            .map(|(id, name)| Place {
+                within: line(id, &parents)
+                    .into_iter()
+                    .skip(1)
+                    .map(str::to_owned)
+                    .collect(),
+                id: id.to_owned(),
+                name,
+            })
             .collect();
-        places.sort_by(|(_, a), (_, b)| a.cmp(b));
-        places.push((UNFILED.into(), say!("未分類").into()));
+        places.sort_by(|a, b| a.name.cmp(&b.name));
+        places.push(Place {
+            id: UNFILED.into(),
+            name: say!("未分類").into(),
+            within: vec![],
+        });
         Ok(places)
+    }
+
+    pub fn agenda_toggle(&self, chosen: &[String], place: &str) -> Result<Vec<String>> {
+        let places = self.agenda_places()?;
+        let checked = |one: &Place| {
+            chosen
+                .iter()
+                .any(|id| id == ALL || *id == one.id || one.within.contains(id))
+        };
+        if place == ALL {
+            let every = chosen.iter().any(|id| id == ALL);
+            return Ok(if every { vec![] } else { vec![ALL.into()] });
+        }
+        let Some(picked) = places.iter().find(|one| one.id == place) else {
+            return Ok(chosen.to_vec());
+        };
+        if !checked(picked) {
+            let mut next = chosen.to_vec();
+            next.push(picked.id.clone());
+            return Ok(next);
+        }
+        Ok(places
+            .iter()
+            .filter(|one| {
+                checked(one)
+                    && one.id != picked.id
+                    && !one.within.contains(&picked.id)
+                    && !picked.within.contains(&one.id)
+            })
+            .map(|one| one.id.clone())
+            .collect())
     }
 }

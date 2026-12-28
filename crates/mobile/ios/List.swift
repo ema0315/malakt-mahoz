@@ -370,14 +370,18 @@ struct Select: View {
     private let enabled: Bool
     private let wide: Bool
     private let raised: Bool
+    private let dot: Color?
+    private let note: String
     private let open: (CGRect) -> Void
     @Environment(\.look) private var look
     @Environment(\.ink) private var ink
 
     init(
         _ value: String, tag: String? = nil, tip: String = "", icon: String = "", small: Bool = false, enabled: Bool = true, wide: Bool = false,
-        raised: Bool = false, open: @escaping (CGRect) -> Void
+        raised: Bool = false, dot: Color? = nil, note: String = "", open: @escaping (CGRect) -> Void
     ) {
+        self.dot = dot
+        self.note = note
         self.value = value
         self.tag = tag ?? value
         self.tip = tip
@@ -393,8 +397,10 @@ struct Select: View {
         let _ = look
         HStack(spacing: 0) {
             HStack(spacing: s(2)) {
+                if let dot { Circle().fill(dot).frame(width: s(2.5), height: s(2.5)) }
                 if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText) }
                 Txt(value, lines: 1, leading: 1.25)
+                if !note.isEmpty { Quiet(note, lines: 1) }
             }
             if wide { Spacer(minLength: 0) }
             Icon("chevron-down", size: rem(raised ? 0.75 : 0.875), tint: raised ? ink ?? C.foreground : C.mutedText).padding(.leading, s(raised ? 1 : 2))
