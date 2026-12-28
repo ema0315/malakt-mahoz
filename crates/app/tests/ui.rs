@@ -14500,6 +14500,27 @@ fn a_narrow_window_puts_the_description_and_comments_higher_in_the_detail(cx: &m
     assert_eq!(order(cx), ids);
 }
 
+#[gpui_kit::test]
+fn a_narrow_pane_in_a_wide_window_puts_the_description_above_the_properties(
+    cx: &mut TestAppContext,
+) {
+    let here = task_place(cx, TaskSpot::Pane);
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("どこで生れたか"))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    let above = |cx: &mut TestAppContext| {
+        place_here(cx, &here, "detail-description").top() < place_here(cx, &here, "p-status").top()
+    };
+    assert!(!above(cx));
+    gpui_kit::VisualTestContext::from_window(here.window, cx).simulate_resize(win(1000., 900.));
+    cx.run_until_parked();
+    ui(cx, here.window, |_, _| {});
+    assert!(above(cx));
+}
+
 every_task_place!(
     every_task_place_shows_comments_as_chat_bubbles,
     shows_comments_as_chat_bubbles_here
