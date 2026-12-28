@@ -783,10 +783,22 @@ impl AiSettings {
                     .ghost()
                     .xsmall()
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        let saved = crate::mcp_http::config(&crate::db::shared(cx).read(cx).store)
-                            .map_or(crate::mcp_http::DEFAULT_PORT, |c| c.port);
+                        let saved = crate::mcp_http::config(&crate::db::shared(cx).read(cx).store);
+                        let (host, saved) = saved.map_or_else(
+                            |_| {
+                                (
+                                    malakt_core::mcp_config::USUAL_HOST.to_owned(),
+                                    crate::mcp_http::DEFAULT_PORT,
+                                )
+                            },
+                            |c| (c.host, c.port),
+                        );
                         let port = crate::mcp_http::port(cx).unwrap_or(saved);
-                        let url = format!("http://127.0.0.1:{port}{path}?key=");
+                        let url = malakt_core::mcp_config::reach_url(
+                            &host,
+                            port,
+                            &format!("{path}?key="),
+                        );
                         cx.write_to_clipboard(ClipboardItem::new_string(url));
                     })),
             ))

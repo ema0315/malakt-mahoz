@@ -11891,7 +11891,7 @@ impl MainView {
                 button("modal-cancel")
                     .label(say!("キャンセル"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.modal = Modal::None;
+                        this.close_modal(cx);
                         this.issued_ticket = None;
                         cx.notify();
                     })),

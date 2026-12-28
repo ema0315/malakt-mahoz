@@ -291,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn only_events_after_the_given_time_are_listed() {
+    fn only_events_after_the_given_sequence_number_are_listed() {
         let mut s = Store::open_in_memory().unwrap();
         s.create_task(None, &TaskDraft::titled("吾輩は猫である"))
             .unwrap();

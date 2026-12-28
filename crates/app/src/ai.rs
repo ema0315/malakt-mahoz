@@ -7100,7 +7100,7 @@ impl Session {
         };
         let now = self.watch_now(cx);
         for routine in routines {
-            if !self.looked.due(&routine.id, now) {
+            if !self.looked.due(&routine.look_key(), now) {
                 continue;
             }
             if !routine.watch.is_empty() {

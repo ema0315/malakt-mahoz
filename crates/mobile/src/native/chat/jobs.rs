@@ -449,7 +449,7 @@ fn watch_branches(s: &mut Store, v: &Values) -> Result<()> {
         let due = LOOKED
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .due(&r.id, now_ms() / 1000);
+            .due(&r.look_key(), now_ms() / 1000);
         if !due {
             continue;
         }
