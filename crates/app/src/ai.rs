@@ -2771,7 +2771,10 @@ impl Session {
 
     pub fn working_bots(&self, cx: &App) -> Vec<Option<String>> {
         let front = self.busy.then(|| self.bot.clone().filter(|_| !self.auto));
-        let behind = self.background.iter().map(|conv| conv.bot.clone());
+        let behind = self
+            .background
+            .iter()
+            .map(|conv| conv.bot.clone().filter(|_| conv.auto_mark.is_none()));
         let parallel = self
             .parallel
             .iter()
@@ -2789,6 +2792,20 @@ impl Session {
             .chain(parallel)
             .chain(panes)
             .collect()
+    }
+
+    pub fn lit_bots(&self, bots: &[AiBot], main: Option<&str>, cx: &App) -> HashSet<String> {
+        self.working_bots(cx)
+            .into_iter()
+            .filter_map(|bot| {
+                bot.filter(|id| bots.iter().any(|b| b.id == *id))
+                    .or_else(|| main.map(str::to_owned))
+            })
+            .collect()
+    }
+
+    pub fn talking(&self) -> bool {
+        self.busy && !self.auto
     }
 
     pub fn running_parallel(&self) -> usize {
