@@ -513,14 +513,6 @@ macro_rules! list_fields {
     };
 }
 
-macro_rules! names {
-    ($($f:ident),*) => {
-        &[$(stringify!($f)),*]
-    };
-}
-
-const LISTS: &[&str] = list_fields!(names);
-
 fn put<V: Serialize>(map: &mut Map<String, Value>, name: &str, value: &V) {
     match serde_json::to_value(value) {
         Ok(v) => {
@@ -655,7 +647,6 @@ impl ipc::Shared for Session {
             };
         }
         plain_fields!(put_all);
-        list_fields!(put_all);
         if wanted("shell") {
             if let Some(lines) = self.shell_values() {
                 map.insert(
@@ -777,16 +768,21 @@ impl ipc::Shared for Session {
         if self.listed_saves != listed_saves {
             self.reread_listed(cx);
         }
+        let mut apart = false;
         macro_rules! take_lists {
             ($($f:ident),*) => {
                 $(
                     if let Some(v) = fields.remove(stringify!($f)) {
-                        ipc::take_list(&mut self.$f, v);
+                        let part = v.is_object();
+                        apart |= !ipc::take_list(&mut self.$f, v) && part;
                     }
                 )*
             };
         }
         list_fields!(take_lists);
+        if let Some(key) = self.remote.as_deref().filter(|_| apart) {
+            ipc::ask_again(key, cx);
+        }
         if let Some(shell) = ipc::field::<ShellShown>(&fields, "shell") {
             self.shell = shell.lines;
             self.shell_dropped = shell.dropped;
@@ -903,8 +899,17 @@ impl ipc::Shared for Session {
         }
     }
 
-    fn lists() -> &'static [&'static str] {
-        LISTS
+    fn lists(&self, only: Option<&HashSet<String>>, send: &mut ipc::Lists<'_>) {
+        macro_rules! put_lists {
+            ($($f:ident),*) => {
+                $(
+                    if only.is_none_or(|only| only.contains(stringify!($f))) {
+                        send.put(stringify!($f), &self.$f);
+                    }
+                )*
+            };
+        }
+        list_fields!(put_lists);
     }
 
     fn take_event(&mut self, event: Value, cx: &mut Context<Self>) {

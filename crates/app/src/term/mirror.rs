@@ -574,6 +574,19 @@ impl ipc::Shared for Terms {
         }
     }
 
+    fn fell_behind(&mut self, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            ipc::call(
+                KEY,
+                &Cmd::Watch {
+                    tab: tab.id,
+                    run: tab.run,
+                },
+                cx,
+            );
+        }
+    }
+
     fn take_event(&mut self, event: Value, cx: &mut Context<Self>) {
         if let Some(token) = event.get("forget_opened").and_then(Value::as_u64) {
             crate::browser::forget_opened(token);
