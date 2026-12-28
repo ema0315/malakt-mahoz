@@ -1339,14 +1339,7 @@ private struct Tools: View {
         let open = talk.opened.contains(at)
         let rows = row.rows("rows")
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: s(2)) {
-                Icon(open ? "chevron-down" : "chevron-right", size: s(3), tint: C.mutedText)
-                Icon("wrench", size: s(3), tint: row.flag("failed") ? C.danger : C.mutedText)
-                Txt(row.text("text"), size: Size.XS, lines: 1).layoutPriority(1)
-                Quiet(rows.last?.text("text").components(separatedBy: "\n").first ?? "", lines: 1).wide()
-                if !row.text("time").isEmpty { Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
-            }
-            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            Folded(open: open, running: false, failed: row.flag("failed"), title: row.text("text"), last: rows.last?.text("text") ?? "", time: row.text("time"))
             .press("tools:\(at)", state: .folds(open)) { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
             Unfold(open) { inside(rows) }
         }
@@ -1383,15 +1376,46 @@ struct Output: View {
     }
 }
 
-private struct Steps: View {
-    let steps: [Record]
+private struct Folded: View {
+    let open: Bool
+    let running: Bool
+    let failed: Bool
+    let title: String
+    let last: String
+    let time: String
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { StepLine(text: steps[$0].text("t"), state: steps[$0].text("s"), detail: steps[$0].text("d")) } }
-            .wide()
-            .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
+        HStack(spacing: s(2)) {
+            Icon(open ? "chevron-down" : "chevron-right", size: s(3), tint: C.mutedText)
+            if running { Spinner(s(3)) } else { Icon("wrench", size: s(3), tint: failed ? C.danger : C.mutedText) }
+            Txt(title, size: Size.XS, lines: 1).layoutPriority(1)
+            Quiet(last.components(separatedBy: "\n").first ?? "", lines: 1).wide()
+            if !time.isEmpty { Txt(time, size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
+        }
+        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+    }
+}
+
+private struct Steps: View {
+    let steps: [Record]
+    @State private var open = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let states = steps.map { $0.text("s") }
+        VStack(alignment: .leading, spacing: 0) {
+            Folded(open: open, running: states.contains("running"), failed: states.contains { $0 == "failed" || $0 == "denied" }, title: tr("ツール {n} 件", ["n": steps.count]), last: steps.last?.text("t") ?? "", time: "")
+                .press("steps", state: .folds(open)) { withAnimation(quint(0.2)) { open.toggle() } }
+            Unfold(open) {
+                VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { StepLine(text: steps[$0].text("t"), state: steps[$0].text("s"), detail: steps[$0].text("d")) } }
+                    .wide()
+                    .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
+                    .topLine()
+            }
+        }
             .pane(Round.menu)
             .ink(nil)
             .environment(\.halo, nil)

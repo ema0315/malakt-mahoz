@@ -4755,6 +4755,11 @@ private let turnLimit = 120
         await tap("pc-allow")
         await wait("next command", 60) { talk.steps.contains { $0.text("s") == "done" } && talk.asks != nil }
         await capture("pc-steps")
+        let closed = chatPage?.contentSize.height ?? 0
+        await tap("steps")
+        await wait("opened commands") { (chatPage?.contentSize.height ?? 0) > closed }
+        await capture("pc-steps-open")
+        await tap("steps")
         await tap("停止")
         await wait("stopped answer", 60) { !talk.running }
         check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
