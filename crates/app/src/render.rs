@@ -10439,11 +10439,8 @@ impl MainView {
                     let each = malakt_words::languages()
                         .into_iter()
                         .map(|l| (Some(l.code), l.name));
-                    row()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap_1()
-                        .children(std::iter::once(system).chain(each).enumerate().map(
+                    let choices = row().flex_wrap().justify_end().gap_1().children(
+                        std::iter::once(system).chain(each).enumerate().map(
                             |(ix, (code, name))| {
                                 chip(("language", ix), name, chosen == code, cx)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -10451,17 +10448,28 @@ impl MainView {
                                     }))
                                     .test_support()
                             },
-                        ))
-                        .child(reset("language-reset", false).placeholder())
+                        ),
+                    );
+                    let add = button("language-add")
+                        .icon(app_icon("plus"))
+                        .framed(cx)
+                        .label(say!("言語を追加する"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.ask_for_a_language(window, cx)),
+                        );
+                    row()
+                        .max_w_full()
+                        .gap_1()
+                        .pb_1p5()
                         .child(
-                            button("language-add")
-                                .icon(app_icon("plus"))
-                                .framed(cx)
-                                .label(say!("言語を追加する"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.ask_for_a_language(window, cx)
-                                })),
+                            col()
+                                .min_w_0()
+                                .items_end()
+                                .gap_2()
+                                .child(choices)
+                                .child(add),
                         )
+                        .child(reset("language-reset", false).placeholder())
                         .into_any_element()
                 }
                 SettingKey::DueFormat => {
