@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::folders::{is_folder, FolderSkill};
-use malakt_core::skills::{read_skill_files, AiSkill, Preset, SkillPatch};
+use malakt_core::skills::{AiSkill, Preset, SkillPatch};
 use malakt_core::{Store, Workspace};
 use malakt_words::{say, tell};
 
@@ -141,17 +141,7 @@ impl AiSettings {
             return;
         }
         let scope = self.skills_scope.clone();
-        let paths = paths.to_vec();
-        let read = cx
-            .background_executor()
-            .spawn(async move { read_skill_files(&paths) });
-        cx.spawn(async move |this, cx| {
-            let read = read.await;
-            let _ = this.update(cx, |this, cx| {
-                this.write_skills(cx, |s| s.add_read_ai_skills(scope.as_deref(), read?));
-            });
-        })
-        .detach();
+        self.write_skills(cx, |s| s.import_ai_skill_files(scope.as_deref(), paths));
     }
 
     pub fn restore_default_skill(&mut self, key: &'static str, cx: &mut Context<Self>) {

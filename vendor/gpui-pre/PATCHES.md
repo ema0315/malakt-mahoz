@@ -184,6 +184,6 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけ�
 外側の前の絵を使った回のあとで、中の前の絵を使う view が、別の場所の絵を写さないようにしました（`fit-stale-ranges.patch`）。
 
 - `cached` の view は、描いた結果が前のコマのどこにあるかを範囲（`ViewElementState` の `prepaint_range`・`paint_range`・`layout_kept`）で覚えます。外側の view が前の絵を使う回は中の view を通らないので、範囲が古いままでした。そのあと外側を作り直すと、`fit` の行と `keep_when_outer_redraws` の view は古い範囲を写し、ほかの行や自分の写しが混ざって、描くたびに 1 コマの中身が数倍に増えました（bot のウィンドウが 1〜10 秒固まった）。
-- `reuse_prepaint` と `reuse_paint` が、写す範囲の中の view の範囲を、写した先へずらします。写す範囲の外を指す文字の形の範囲（文字を並べていない view の初期値を含む）は空に戻します。
+- `reuse_prepaint` と `reuse_paint` が、写す範囲の中の view の範囲を、写した先へずらします。
 - `redraw_counts` の `ops` が、描いたコマの描画命令の数を返し、`--features hangs` の記録の `redraws` に出ます。
-- `crates/app/src/part.rs` の `kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused` と `a_cached_view_is_reused_inside_a_reused_view_that_follows_text` が確かめます。
+- `crates/app/src/part.rs` の `kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused` が確かめます。

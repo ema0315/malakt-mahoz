@@ -34,10 +34,8 @@ extension EnvironmentValues {
 extension Mobile {
     func prime(_ answers: Answers) async {
         let autos = ["rule", "routine", "schedule", "catch"].map { screen("auto", ["kind": $0, "workspace": nil]) }
-        let target = profile
         for ask in [screen("people"), screen("bots"), native("access", ["command": "list"])] + autos {
-            guard !Task.isCancelled, target == profile, !locked else { return }
-            if let next = try? await send(ask, target), target == profile, !locked { answers.kept[answers.key(target, ask)] = next }
+            if let next = try? await read(ask) { answers.kept[answers.key(profile, ask)] = next }
         }
     }
 

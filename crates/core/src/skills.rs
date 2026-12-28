@@ -322,10 +322,6 @@ pub(crate) fn read_skill_md(text: &str) -> Written {
     }
 }
 
-pub fn read_skill_files(paths: &[std::path::PathBuf]) -> Result<Vec<(String, String, String)>> {
-    paths.iter().map(|path| read_rule_file(path)).collect()
-}
-
 fn read_rule_file(path: &std::path::Path) -> Result<(String, String, String)> {
     let shown = path.display().to_string();
     let text = std::fs::read(path)
@@ -557,16 +553,12 @@ impl Store {
         workspace: Option<&str>,
         paths: &[std::path::PathBuf],
     ) -> Result<()> {
-        self.add_read_ai_skills(workspace, read_skill_files(paths)?)
-    }
-
-    pub fn add_read_ai_skills(
-        &mut self,
-        workspace: Option<&str>,
-        read: Vec<(String, String, String)>,
-    ) -> Result<()> {
         if let Some(id) = workspace {
             self.workspace(id)?;
+        }
+        let mut read = Vec::new();
+        for path in paths {
+            read.push(read_rule_file(path)?);
         }
         for (name, description, body) in read {
             self.add_ai_skill(workspace, name, description, body, None)?;
@@ -1160,21 +1152,14 @@ mod tests {
     }
 
     #[test]
-    fn 選んだファイルはすべてスキルになる() {
+    fn 読めないファイルがあれば一つも取り込まない() {
         let mut store = without_defaults();
         let dir = tempfile::tempdir().unwrap();
-        let files = ["q7xk2mvp.md", "w4nd8rzt.md"].map(|name| dir.path().join(name));
-        for file in &files {
-            std::fs::write(file, "吾輩は猫である。").unwrap();
-        }
-        store.import_ai_skill_files(None, &files).unwrap();
-        let names: Vec<String> = store
-            .ai_skills(None)
-            .unwrap()
-            .into_iter()
-            .map(|skill| skill.name)
-            .collect();
-        assert_eq!(names, ["q7xk2mvp", "w4nd8rzt"]);
+        let good = dir.path().join("q7xk2mvp.md");
+        std::fs::write(&good, "吾輩は猫である。").unwrap();
+        let gone = dir.path().join("w4nd8rzt.md");
+        assert!(store.import_ai_skill_files(None, &[good, gone]).is_err());
+        assert!(store.ai_skills(None).unwrap().is_empty());
     }
 
     #[test]
