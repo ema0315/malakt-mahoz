@@ -6003,6 +6003,16 @@ every_place!(
     streams_without_drawing_the_other_panes_here
 );
 
+fn assert_paced(cx: &mut TestAppContext, window: AnyWindowHandle, spot: Spot) {
+    let pace = cx
+        .update_window(window, |_, window, _| window.animation_interval())
+        .unwrap();
+    assert!(
+        pace >= Some(Duration::from_secs_f64(1. / 60.)),
+        "{spot:?}: {pace:?}"
+    );
+}
+
 fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let mut picture = Vec::new();
@@ -6050,6 +6060,7 @@ fn bobs_a_picture_face_without_redrawing_here(cx: &mut TestAppContext, spot: Spo
         frame(cx);
     }
     assert!(moved(cx) > 0, "{spot:?}");
+    assert_paced(cx, window, spot);
     let counts = malakt_mahoz::part::redraw_counts();
     for _ in 0..30 {
         frame(cx);
@@ -6101,6 +6112,10 @@ fn lights_the_working_words_without_redrawing_here(cx: &mut TestAppContext, spot
         .unwrap();
     assert!(words, "{spot:?}");
     assert_eq!(lit(cx), 1, "{spot:?}");
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(window.text_shimmers()[0].max_fps, Some(60.), "{spot:?}");
+    })
+    .unwrap();
     let counts = malakt_mahoz::part::redraw_counts();
     for _ in 0..60 {
         frame(cx);

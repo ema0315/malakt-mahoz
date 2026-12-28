@@ -114,12 +114,13 @@ index 29664d5..53cdacf 100644
          self
      }
  }
-@@ -59,16 +62,14 @@ impl Sizable for Spinner {
+@@ -59,16 +62,15 @@ impl Sizable for Spinner {
  
  impl RenderOnce for Spinner {
      fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
 +        let turn = TimedTransformation::rotation(self.speed, Transformation::default())
-+            .with_easing(self.easing);
++            .with_easing(self.easing)
++            .with_max_fps(60.);
          div()
              .child(
                  self.icon

@@ -148,7 +148,7 @@ extension Mobile {
             window.comment = to.text("comment")
             window.task = id
         case "status": changeStatus(id)
-        case "copy": copy(to.text("text"), to.text("notice"))
+        case "copy": copy(to.text("text"))
         case "delete_tasks": deleteTasks(to.strings("ids"), shared: to.flag("shared"))
         case "paste_tasks": pasteTasks(window)
         case "plugin": run { [self] in try await runPlugin(to.text("plugin"), to.text("command"), id) }

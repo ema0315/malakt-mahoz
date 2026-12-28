@@ -5714,6 +5714,28 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
         found
     };
     assert!(has_parent(cx));
+    for _ in 0..40 {
+        let mut seen = false;
+        ui(cx, window, |window, _| {
+            seen = window
+                .within("browser-task-side")
+                .find("parent-open")
+                .visible();
+        });
+        if seen {
+            break;
+        }
+        ui(cx, window, |window, cx| {
+            window.within("browser-task-side").scroll(
+                "detail-panel",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(-120.),
+                )),
+                cx,
+            )
+        });
+    }
     ui(cx, window, |window, cx| {
         window.within("browser-task-side").click("parent-open", cx)
     });

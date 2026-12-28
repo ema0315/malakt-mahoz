@@ -1,3 +1,4 @@
+use malakt_core::reactions;
 use malakt_words::{mark, say};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -16,6 +17,8 @@ use crate::{clip_tail, compact, toolbox, MAX_TOOL_OUTPUT_CHARS};
 
 pub const REACT: &str = "react_to_message";
 pub const CHOICE: &str = "ask_choice";
+const SILENT: &str =
+    mark!("bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした");
 const DENIED: &str = "ユーザーが拒否しました";
 const STOPPED: &str = "ユーザーが中止しました";
 const STOPPED_SHOWN: &str = mark!("中止しました");
@@ -73,7 +76,12 @@ impl Talk {
         tell: &dyn Fn(Step),
     ) -> Result<(), Halt> {
         let after_words = Cell::new(false);
+        let replied = Cell::new(false);
         let tell = |step: Step| {
+            match &step {
+                Step::Said { .. } | Step::Notice(_) => replied.set(true),
+                _ => {}
+            }
             match &step {
                 Step::Said { .. } => after_words.set(true),
                 Step::Notice(_) | Step::Failed(_) | Step::Tool { .. } | Step::Choices(_) => {
@@ -113,7 +121,10 @@ impl Talk {
             ..*ask
         };
         let mut choices = Choices::default();
+        let agent = runs_an_agent(line);
+        let mut urged = false;
         loop {
+            let replied_before = replied.replace(false);
             let calls = match self.round(&talking, line, &tell) {
                 Ok(answer) => answer.calls,
                 Err(Halt::Failed(why)) if line.awaits() => {
@@ -129,11 +140,25 @@ impl Talk {
                 if self.hears(line)? {
                     continue;
                 }
+                let done = replied.get() || (replied_before && !agent) || self.reacting();
                 let Some(options) = choices.later.take() else {
-                    return Ok(());
+                    if done {
+                        return Ok(());
+                    }
+                    if std::mem::replace(&mut urged, true) {
+                        return Err(Halt::Failed(malakt_words::tell(SILENT).into()));
+                    }
+                    self.urge(agent);
+                    continue;
                 };
-                if show(&options) || std::mem::replace(&mut choices.nudged, true) {
+                if show(&options) {
                     return Ok(());
+                }
+                if std::mem::replace(&mut choices.nudged, true) {
+                    return match done {
+                        true => Ok(()),
+                        false => Err(Halt::Failed(malakt_words::tell(SILENT).into())),
+                    };
                 }
                 choices.later = Some(options);
                 self.turns.push(Turn::User(CHOICES_NEED_REPLY.into()));
@@ -156,6 +181,27 @@ impl Talk {
                 return Ok(());
             }
         }
+    }
+
+    fn reacting(&self) -> bool {
+        let asked = self.turns.iter().rev().find_map(|turn| match turn {
+            Turn::User(text) if !wire::from_app(text) && text != CHOICES_NEED_REPLY => Some(text),
+            _ => None,
+        });
+        asked.is_some_and(|text| text.contains(reactions::TURN))
+    }
+
+    fn urge(&mut self, agent: bool) {
+        if matches!(
+            self.turns.last(),
+            Some(Turn::Assistant { calls, .. }) if calls.is_empty()
+        ) {
+            self.turns.pop();
+        }
+        if agent {
+            self.squeezed = self.squeezed.max(compact::squeeze_point(&self.turns));
+        }
+        self.turns.push(Turn::User(wire::ANSWER_NOW.into()));
     }
 
     fn hears(&mut self, line: &dyn Line) -> Result<bool, Halt> {

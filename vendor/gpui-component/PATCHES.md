@@ -16,6 +16,7 @@ crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 8 か所だ
 - 元は `with_animation` の繰り返しで回していて、回っている間じゅう、毎コマ画面全体を作り直していました（AI が考えている間、アプリの画面が 1 秒に 60 回作り直されていた）。
 - アイコン（`Icon`）に `timed_transform` を足し、GPUI の `TimedTransformation` で回します。ウィンドウが毎コマ、描いた絵の向きだけを変えます。
 - 回り方の指定（`ease`）は、関数ではなく `Easing` を受け取ります。
+- 回すだけで画面に出し直すのは、1 秒に 60 回までです。
 
 自分で色を決めるボタン（`ButtonCustomVariant`）に、ポインターが乗っている間と押している間の文字の色（`pointed_foreground`）と枠の色（`pointed_border`）を足します（`custom-pointed.patch`）。
 

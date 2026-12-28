@@ -598,7 +598,7 @@ impl Act {
                     current.with(role)
                 };
                 if next.is_empty() {
-                    return Err(invalid(&say!(
+                    return Err(invalid(say!(
                         "役は 1 つ以上必要です。別の役を付けてから外してください。"
                     )));
                 }

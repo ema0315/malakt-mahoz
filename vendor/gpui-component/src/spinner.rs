@@ -63,7 +63,8 @@ impl Sizable for Spinner {
 impl RenderOnce for Spinner {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let turn = TimedTransformation::rotation(self.speed, Transformation::default())
-            .with_easing(self.easing);
+            .with_easing(self.easing)
+            .with_max_fps(60.);
         div()
             .child(
                 self.icon

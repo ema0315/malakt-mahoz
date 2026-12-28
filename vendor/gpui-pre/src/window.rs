@@ -3405,6 +3405,13 @@ impl Window {
         self.draws
     }
 
+    /// How long the most recently rendered frame waits between presents while nothing
+    /// but timed transformations asks for them. `None` when nothing moves by itself.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn animation_interval(&self) -> Option<Duration> {
+        self.rendered_frame.scene.animation_frame_interval()
+    }
+
     /// Returns `view` and the views around it, from `view` out to the window's root, in the
     /// most recently rendered frame.
     #[cfg(any(test, feature = "test-support"))]
