@@ -1296,7 +1296,13 @@ private struct ReactionPick: View {
 }
 
 extension Said: Equatable {
-    nonisolated static func == (a: Said, b: Said) -> Bool { a.mark == b.mark && a.mine == b.mine && a.wide == b.wide && a.coat == b.coat }
+    nonisolated static func == (a: Said, b: Said) -> Bool {
+        let same = a.mark == b.mark && a.mine == b.mine && a.wide == b.wide && a.coat == b.coat
+        #if NAVIGATION_TEST
+        if Drawn.tracing { print("Said \(a.mark) == \(b.mark): \(same)") }
+        #endif
+        return same
+    }
 }
 
 private struct Writing: View {

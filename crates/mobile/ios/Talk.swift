@@ -38,8 +38,9 @@ struct Branch: Equatable {
     @Published var branch: Branch?
     var busy: Bool { (steps + rows.flatMap { $0.rows("steps") }).contains { $0.text("s") == "running" } }
     @Published private(set) var id = ""
-    @Published private(set) var form: Record? { didSet { edition += 1 } }
+    @Published private(set) var form: Record? { didSet { edition += 1; history = form?.rows("rows") ?? [] } }
     private(set) var edition = 0
+    private(set) var history: [Record] = []
     @Published var page = ""
     @Published private(set) var running = false { didSet { if running != oldValue { m.objectWillChange.send() } } }
     @Published private(set) var replied = false
@@ -101,7 +102,6 @@ struct Branch: Equatable {
         if let thread { return "chat:\(thread.key)" }
         return Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id)
     }
-    var history: [Record] { form?.rows("rows") ?? [] }
     func of(_ row: Record) -> Branch { Branch(chat: id, at: row.int("at", -1), seat: row.text("seat")) }
     func branchAt(_ at: Int) -> Branch {
         let row = history.first { ["me", "bot"].contains($0.text("kind")) && $0.int("at", -1) == at }
