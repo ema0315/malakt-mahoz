@@ -268,23 +268,60 @@ fn delegate() -> ToolDef {
     }
 }
 
-pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
-    let names: Vec<&str> = args["names"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if names.is_empty() {
-        return Err("names に読むツールの名前を渡してください".into());
+fn asked_names(value: &Value) -> Vec<String> {
+    match value {
+        Value::Array(all) => all.iter().flat_map(asked_names).collect(),
+        Value::String(text) => match serde_json::from_str(text) {
+            Ok(list @ Value::Array(_)) => asked_names(&list),
+            _ => text
+                .split([',', '、', ' '])
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        },
+        _ => Vec::new(),
     }
-    let unknown: Vec<&str> = names
+}
+
+fn close<'a>(wanted: &str, known: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let words = |name: &str| -> Vec<String> { name.split('_').map(str::to_owned).collect() };
+    let wanted_words = words(wanted);
+    known
+        .filter(|name| {
+            let shared = words(name)
+                .iter()
+                .filter(|word| wanted_words.contains(word))
+                .count();
+            name.contains(wanted) || wanted.contains(name) || shared >= 2
+        })
+        .collect()
+}
+
+fn no_such(unknown: &[&str], all: &[ToolDef]) -> String {
+    let mut near: Vec<&str> = unknown
         .iter()
-        .copied()
-        .filter(|n| !all.iter().any(|t| t.name == *n))
+        .flat_map(|name| close(name, all.iter().map(|t| t.name.as_ref())))
         .collect();
-    if !unknown.is_empty() {
-        return Err(format!("次のツールはありません: {}", unknown.join("、")));
+    near.sort_unstable();
+    near.dedup();
+    let text = format!("次のツールはありません: {}", unknown.join("、"));
+    match near.is_empty() {
+        true => text,
+        false => format!("{text}\n近い名前: {}", near.join("、")),
+    }
+}
+
+pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
+    let asked = asked_names(&args["names"]);
+    if asked.is_empty() {
+        return Err("names に読むツールの名前を配列で渡してください".into());
+    }
+    let (names, unknown): (Vec<&str>, Vec<&str>) = asked
+        .iter()
+        .map(String::as_str)
+        .partition(|n| all.iter().any(|t| t.name == *n));
+    if names.is_empty() {
+        return Err(no_such(&unknown, all));
     }
     #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
     let mut found: Vec<Value> = names
@@ -298,24 +335,156 @@ pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
             .into_iter()
             .map(|(_, guide)| json!({ "guide": guide })),
     );
+    if !unknown.is_empty() {
+        found.push(json!({ "error": no_such(&unknown, all) }));
+    }
     Ok(Value::Array(found).to_string())
 }
 
-pub fn unwrap(call: &ToolCall) -> ToolCall {
-    if call.name != USE_TOOL {
-        return call.clone();
+fn schema_of(name: &str) -> Option<&'static Value> {
+    let found = crate::api::tools()
+        .iter()
+        .find(|t| t.group != crate::api::Group::Mcp && t.name == name);
+    found.map(|t| &t.schema)
+}
+
+fn kinds(field: &Value) -> Vec<&str> {
+    match &field["type"] {
+        Value::String(one) => vec![one.as_str()],
+        Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
     }
-    match call.args["name"].as_str().filter(|n| !n.is_empty()) {
+}
+
+fn is_a(value: &Value, kind: &str) -> bool {
+    match kind {
+        "string" => value.is_string(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
+fn fit_value(value: &mut Value, field: &Value) {
+    let kinds = kinds(field);
+    let wants = |kind: &str| kinds.contains(&kind);
+    if !kinds.is_empty() && !kinds.iter().any(|kind| is_a(value, kind)) {
+        let parsed = value
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text.trim()).ok());
+        match parsed {
+            Some(parsed) if kinds.iter().any(|kind| is_a(&parsed, kind)) => *value = parsed,
+            _ if wants("array") && !value.is_null() => *value = json!([value.take()]),
+            _ if wants("string") && (value.is_number() || value.is_boolean()) => {
+                *value = Value::String(value.to_string());
+            }
+            _ => {}
+        }
+    }
+    if let (Some(items), Some(all)) = (field.get("items"), value.as_array_mut()) {
+        all.iter_mut().for_each(|one| fit_value(one, items));
+    }
+    if let (Some(fields), Some(object)) = (field["properties"].as_object(), value.as_object_mut()) {
+        for (name, one) in object {
+            if let Some(field) = fields.get(name) {
+                fit_value(one, field);
+            }
+        }
+    }
+}
+
+fn form(schema: &Value) -> String {
+    let required = |name: &str| {
+        schema["required"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|one| one == name))
+    };
+    let fields = schema["properties"].as_object().into_iter().flatten();
+    fields
+        .map(|(name, field)| {
+            let kind = match field["enum"].as_array() {
+                Some(all) => all.iter().filter_map(Value::as_str).collect(),
+                None => kinds(field),
+            }
+            .join("|");
+            let mark = if required(name) { "" } else { "?" };
+            format!("{name}{mark}: {kind}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn mismatch(name: &str, args: &Value) -> Option<String> {
+    let Some(schema) = schema_of(name) else {
+        let known = crate::api::tools().iter().map(|t| t.name);
+        let mut near = close(name, known);
+        near.dedup();
+        return (!near.is_empty()).then(|| format!("近い名前: {}", near.join("、")));
+    };
+    let fields = schema["properties"].as_object()?;
+    let mut wrong: Vec<String> = Vec::new();
+    for key in schema["required"].as_array().into_iter().flatten() {
+        if let Some(key) = key.as_str().filter(|key| args.get(key).is_none()) {
+            wrong.push(format!("{key} がありません"));
+        }
+    }
+    for (key, value) in args.as_object().into_iter().flatten() {
+        let Some(field) = fields.get(key) else {
+            wrong.push(format!("{key} という引数はありません"));
+            continue;
+        };
+        let kinds = kinds(field);
+        let other_kind = !kinds.is_empty() && !kinds.iter().any(|kind| is_a(value, kind));
+        let other_word = value.is_string()
+            && field["enum"]
+                .as_array()
+                .is_some_and(|all| !all.contains(value));
+        if other_kind || other_word {
+            wrong.push(format!("{key} の値が違います: {value}"));
+        }
+    }
+    (!wrong.is_empty()).then(|| format!("{}\n{name} の引数: {}", wrong.join("、"), form(schema)))
+}
+
+fn inner_args(args: &Value) -> Value {
+    let given = ["args", "arguments"]
+        .iter()
+        .find_map(|key| args.get(key).filter(|value| !value.is_null()));
+    match given {
+        Some(Value::Object(_)) => given.cloned().unwrap_or_default(),
+        Some(Value::String(text)) => match serde_json::from_str(text) {
+            Ok(parsed @ Value::Object(_)) => parsed,
+            _ => json!({}),
+        },
+        Some(_) => json!({}),
+        None => {
+            let mut flat = args.as_object().cloned().unwrap_or_default();
+            flat.remove("name");
+            Value::Object(flat)
+        }
+    }
+}
+
+pub fn unwrap(call: &ToolCall) -> ToolCall {
+    let wrapped = call.args["name"]
+        .as_str()
+        .filter(|n| call.name == USE_TOOL && !n.is_empty());
+    let mut inner = match wrapped {
         Some(name) => ToolCall {
             id: call.id.clone(),
             name: name.to_owned(),
-            args: match &call.args["args"] {
-                Value::Object(_) => call.args["args"].clone(),
-                _ => json!({}),
-            },
+            args: inner_args(&call.args),
         },
         None => call.clone(),
+    };
+    if let Some(schema) = schema_of(&inner.name) {
+        fit_value(&mut inner.args, schema);
     }
+    inner
 }
 
 #[cfg(test)]
@@ -504,9 +673,15 @@ mod tests {
         let read: Value = serde_json::from_str(&read).unwrap();
         assert_eq!(read[0]["name"], "y9fz3wqd");
         assert_eq!(read[0]["input_schema"], all[1].schema);
+        let some: Value = serde_json::from_str(
+            &super::read(&all, &json!({"names": ["w2hd5qpe", "y9fz3wqd"]})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(some[0]["name"], "y9fz3wqd");
+        assert_eq!(some[1]["error"], "次のツールはありません: w2hd5qpe");
         assert_eq!(
-            super::read(&all, &json!({"names": ["w2hd5qpe", "y9fz3wqd"]})),
-            Err("次のツールはありません: w2hd5qpe".into())
+            super::read(&all, &json!({"names": "list_tas"})),
+            Err("次のツールはありません: list_tas\n近い名前: list_tasks".into())
         );
         let call = ToolCall {
             id: "c1".into(),
@@ -527,6 +702,65 @@ mod tests {
             args: json!({}),
         };
         assert_eq!(unwrap(&direct), direct);
+    }
+
+    fn through(name: &str, args: Value) -> ToolCall {
+        unwrap(&ToolCall {
+            id: "c1".into(),
+            name: USE_TOOL.into(),
+            args: json!({"name": name, "args": args}),
+        })
+    }
+
+    #[test]
+    fn harmless_differences_in_arguments_are_taken() {
+        let sent = through(
+            "terminal",
+            json!({"action": "send", "id": "7", "keys": "enter"}),
+        );
+        assert_eq!(
+            sent.args,
+            json!({"action": "send", "id": 7, "keys": ["enter"]})
+        );
+        let text = through("terminal", json!(r#"{"action":"read","id":7}"#));
+        assert_eq!(text.args, json!({"action": "read", "id": 7}));
+        let flat = unwrap(&ToolCall {
+            id: "c2".into(),
+            name: USE_TOOL.into(),
+            args: json!({"name": "list_tasks", "include_done": "true"}),
+        });
+        assert_eq!(flat.args, json!({"include_done": true}));
+    }
+
+    #[test]
+    fn a_wrong_call_is_told_what_differs_and_the_right_form() {
+        assert_eq!(
+            mismatch("get_task", &json!({"q7xk2mvp": 1})).unwrap(),
+            "id がありません、q7xk2mvp という引数はありません\nget_task の引数: id: string"
+        );
+        assert_eq!(mismatch("get_task", &json!({"id": "q7xk2mvp"})), None);
+    }
+
+    #[test]
+    fn the_brief_definitions_keep_names_types_choices_and_required_fields() {
+        fn bare(mut schema: Value) -> Value {
+            undescribe(&mut schema);
+            schema
+        }
+        let all = crate::api::definitions(crate::api::Group::Data)
+            .into_iter()
+            .chain(crate::api::definitions(crate::api::Group::App))
+            .collect::<Vec<_>>();
+        let sent = offered(all.clone());
+        for name in CORE {
+            let full = all.iter().find(|t| t.name == name).unwrap();
+            let short = sent.iter().find(|t| t.name == name).unwrap();
+            assert_eq!(
+                bare(short.schema.clone()),
+                bare(full.schema.clone()),
+                "{name}"
+            );
+        }
     }
 
     #[test]
