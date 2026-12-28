@@ -65,3 +65,4 @@ crates/app/src/term/mirror.rs	ターミナルへの入力を送れる形にで�
 crates/app/src/term/mirror.rs	ページが開いたウィンドウを、ページのあるウィンドウで閉じられませんでした
 crates/app/src/term/mirror.rs	ページへの頼みを読めませんでした: {error}
 crates/app/src/term/mirror.rs	別のウィンドウのターミナルのバイト列を読めませんでした: {error}
+crates/app/src/term/bot.rs	画面はまだ動いています。途中の画面なので、最終の結果として扱わず、read に wait を渡して待ってください
