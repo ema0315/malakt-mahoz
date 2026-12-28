@@ -33,9 +33,6 @@ impl Shared for Counter {
         if wanted("name") {
             map.insert("name".into(), self.name.clone().into());
         }
-        if wanted("items") {
-            map.insert("items".into(), self.items.clone().into());
-        }
         map
     }
 
@@ -49,13 +46,18 @@ impl Shared for Counter {
         }
         if let Some(items) = fields.remove("items") {
             self.items_sent = Some(items.clone());
-            ipc::take_list(&mut self.items, items);
+            let part = items.is_object();
+            if !ipc::take_list(&mut self.items, items) && part {
+                ipc::ask_again("counter", cx);
+            }
         }
         cx.notify();
     }
 
-    fn lists() -> &'static [&'static str] {
-        &["items"]
+    fn lists(&self, only: Option<&HashSet<String>>, send: &mut ipc::Lists<'_>) {
+        if only.is_none_or(|only| only.contains("items")) {
+            send.put("items", &self.items);
+        }
     }
 
     fn run(&mut self, cmd: CounterCmd, cx: &mut Context<Self>) {
@@ -151,7 +153,7 @@ fn a_list_sends_only_what_changed_from_its_head(a: &mut TestAppContext, b: &mut 
     b.run_until_parked();
     assert_eq!(
         b.read(|cx| copy.read(cx).items_sent.clone()),
-        Some(serde_json::json!({ "at": 2, "tail": ["三"] }))
+        Some(serde_json::json!({ "was": 2, "at": 2, "tail": ["三"] }))
     );
     assert_eq!(b.read(|cx| copy.read(cx).items.clone()), ["一", "二", "三"]);
     push(a, |items| {
@@ -163,7 +165,67 @@ fn a_list_sends_only_what_changed_from_its_head(a: &mut TestAppContext, b: &mut 
     assert_eq!(b.read(|cx| copy.read(cx).items.clone()), ["一", "に"]);
     assert_eq!(
         b.read(|cx| copy.read(cx).items_sent.clone()),
-        Some(serde_json::json!({ "at": 1, "tail": ["に"] }))
+        Some(serde_json::json!({ "was": 3, "at": 1, "tail": ["に"] }))
+    );
+}
+
+#[gpui_kit::test]
+fn a_list_that_does_not_fit_the_mirror_is_sent_whole_again(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (owner, copy) = connect(a, b);
+    let push = |a: &mut TestAppContext, item: &'static str| {
+        a.update(|cx| {
+            owner.update(cx, |c, cx| {
+                c.items.push(item.into());
+                cx.notify();
+            })
+        });
+        a.run_until_parked();
+    };
+    push(a, "一");
+    b.run_until_parked();
+    b.update(|cx| copy.update(cx, |c, _| c.items.clear()));
+    push(a, "二");
+    b.run_until_parked();
+    a.run_until_parked();
+    b.run_until_parked();
+    assert_eq!(b.read(|cx| copy.read(cx).items.clone()), ["一", "二"]);
+}
+
+#[gpui_kit::test]
+fn changes_made_while_the_child_reads_nothing_wait_as_one(cx: &mut TestAppContext) {
+    let ((parent, from_child), (_child, from_parent)) = ipc::wire::pair();
+    let owner = cx.update(|cx| {
+        let owner = cx.new(|_| Counter::default());
+        ipc::share("counter", &owner, cx);
+        ipc::add_child(parent, from_child, cx);
+        owner
+    });
+    cx.run_until_parked();
+    for _ in 0..200 {
+        cx.update(|cx| {
+            owner.update(cx, |c, cx| {
+                c.items.push("q7xk".into());
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
+    let states: Vec<_> = std::iter::from_fn(|| from_parent.0.try_recv().ok())
+        .filter_map(|msg| match msg {
+            ipc::Msg::State { fields, .. } => Some(fields),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states.len(), 2);
+    assert_eq!(
+        states[1]
+            .get("items")
+            .and_then(|v| v["tail"].as_array())
+            .map(Vec::len),
+        Some(200)
     );
 }
 

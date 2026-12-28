@@ -862,6 +862,12 @@ fn free(line: &str, tab: Option<u64>, gate: Gate, cx: &mut AsyncApp) -> Result<(
     }
 }
 
+fn unknown_session(session: &str) -> String {
+    format!(
+        "会話 {session} は、このチャットで起動していないので resume で開けません。open の command に CLI の再開のコマンド（agy なら agy --conversation {session}）を書いて開いてください"
+    )
+}
+
 async fn resume(
     args: &Value,
     session: &str,
@@ -878,9 +884,7 @@ async fn resume(
         return Ok(out.to_string());
     }
     let Some(run) = runs.iter().find(|run| run.id == session) else {
-        return Err(format!(
-            "会話 {session} が、このチャットにありません。メッセージの補足にある会話の ID を渡してください"
-        ));
+        return Err(unknown_session(session));
     };
     let Some(cli) = malakt_ai::agent::Cli::from_key(&run.cli) else {
         return Err(format!("エージェントの CLI が分かりません: {}", run.cli));
@@ -1078,7 +1082,7 @@ pub async fn run(
 mod tests {
     use super::{
         bot_label, free_number, opened_summary, parse_key, summary, summary_of, summary_tab,
-        tab_in, ticks, Kept, Watch,
+        tab_in, ticks, unknown_session, Kept, Watch,
     };
     use serde_json::json;
 
@@ -1089,6 +1093,11 @@ mod tests {
         assert_eq!(free_number(&[2]), 1);
         assert_eq!(free_number(&[3, 1]), 2);
         assert_eq!(free_number(&[2, 1]), 3);
+    }
+
+    #[test]
+    fn a_session_from_outside_the_chat_is_opened_with_a_command() {
+        assert!(unknown_session("q7xk2mvp").contains("agy --conversation q7xk2mvp"));
     }
 
     #[test]
