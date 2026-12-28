@@ -394,6 +394,7 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
                     "import", "provider" to if (form.listed) "slack_list" else "slack_reminder", "endpoint" to if (form.listed) target else "", "workspace" to form.place, "token" to form.secret.trim(),
                 ) else m.staged(checkNotNull(form.file)) { m.accounts.send("import", "provider" to service.id, "endpoint" to target, "workspace" to form.place, "path" to it.absolutePath) }
                 m.layers.close(layer)
+                m.layers.inform(reply.text("message"))
                 m.load()
             }
         }
