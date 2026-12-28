@@ -1760,6 +1760,10 @@ private let turnLimit = 120
         m.window.go(Place("timer"))
         try await pull(.right, 30, speed: 600)
         await wait("return to the previous page before opening the menu") { !m.window.menu && m.window.place == Place("list", "all") }
+        m.window.go(Place("timer"))
+        m.window.go(Place())
+        try await pull(.right, 95)
+        await wait("open the menu on the leftmost tab instead of another tab") { m.window.menu && m.window.place == Place() }
     }
 
     private func tabNames() async throws {
