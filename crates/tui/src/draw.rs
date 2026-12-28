@@ -56,6 +56,8 @@ fn ink(color: Color) -> Style {
     Style::new().fg(color)
 }
 
+const TITLE_ROOM: usize = 12;
+
 fn wide(text: &str) -> u16 {
     text.width() as u16
 }
@@ -75,6 +77,16 @@ fn cut(text: &str, width: usize) -> String {
         out.push(c);
     }
     out + "…"
+}
+
+fn fitting<const N: usize>(widths: [usize; N], mut room: usize) -> [bool; N] {
+    widths.map(|width| {
+        let fits = width > 0 && width <= room;
+        if fits {
+            room -= width;
+        }
+        fits
+    })
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -723,8 +735,10 @@ fn listed(
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
         let ago = view::format_relative(chat.updated, now);
-        let about = format!("{}  {ago} ", app.bot_name(chat.bot.as_deref()));
-        let side = wide(&about).min(area.width / 2);
+        let room = (area.width as usize / 2).saturating_sub(ago.width() + 3);
+        let bot = cut(&app.bot_name(chat.bot.as_deref()), room);
+        let about = format!("{bot}  {ago} ");
+        let side = wide(&about).min(area.width);
         let [left, right] =
             Split::horizontal([Constraint::Fill(1), Constraint::Length(side)]).areas(area);
         let title = cut(&chat.title, left.width.saturating_sub(2) as usize);
@@ -1152,7 +1166,32 @@ fn tasks(
             });
             (column, widths.max().unwrap_or(0))
         })
-        .filter(|(_, width)| *width > 0)
+        .collect();
+    let priorities = [say!("高"), say!("中"), say!("低")].map(UnicodeWidthStr::width);
+    let priority_width = priorities.into_iter().max().unwrap_or(0);
+    let timed_width = |column| {
+        let found = timed.iter().find(|(c, width)| *c == column && *width > 0);
+        found.map_or(0, |(_, width)| width + 1)
+    };
+    let wanted = |show: bool, width: usize| if show { width + 2 } else { 0 };
+    let [due_fits, priority_fits, who_fits, updated_fits, estimate_fits, elapsed_fits] = fitting(
+        [
+            due_width,
+            wanted(roomy && shown(Column::Priority), priority_width),
+            wanted(roomy && who_width > 0, who_width),
+            timed_width(Column::Updated),
+            timed_width(Column::Estimate),
+            timed_width(Column::Elapsed),
+        ],
+        (body.width as usize).saturating_sub(TITLE_ROOM + 2),
+    );
+    let timed: Vec<(Column, usize)> = timed
+        .into_iter()
+        .filter(|(column, _)| match column {
+            Column::Updated => updated_fits,
+            Column::Estimate => estimate_fits,
+            _ => elapsed_fits,
+        })
         .collect();
     let skip = (list.at() + 2).saturating_sub(body.height as usize);
     for (y, (ix, entry)) in list.rows.iter().enumerate().skip(skip).enumerate() {
@@ -1184,8 +1223,15 @@ fn tasks(
                 continue;
             }
         };
-        let due = dated(task);
-        let pad = Span::raw(" ".repeat(if roomy { due_width - due.width() } else { 0 }));
+        let due = match due_fits {
+            true => dated(task),
+            false => Span::raw(""),
+        };
+        let pad = match roomy && due_fits {
+            true => due_width - due.width(),
+            false => 0,
+        };
+        let pad = Span::raw(" ".repeat(pad));
         let mut right = vec![pad, due, Span::raw(" ")];
         for (column, width) in &timed {
             let (text, color) = value(task, *column);
@@ -1193,30 +1239,23 @@ fn tasks(
             let at = right.len() - 1;
             right.insert(at, Span::styled(format!("{gap}{text}"), ink(color)));
         }
-        if roomy && who_width > 0 {
+        if who_fits {
             let who = who(task);
             let gap = " ".repeat(who_width - who.width() + 2);
             right.insert(0, Span::styled(format!("{who}{gap}"), ink(MUTED)));
         }
-        if roomy && shown(Column::Priority) {
+        if priority_fits {
             let (word, color) = match Priority::of(task.priority) {
                 Priority::High => (say!("高"), RED),
                 Priority::Mid => (say!("中"), ORANGE),
                 Priority::Low => (say!("低"), MUTED),
                 Priority::None => ("", MUTED),
             };
-            let widths = [say!("高"), say!("中"), say!("低")].map(UnicodeWidthStr::width);
-            let widest = widths.into_iter().max().unwrap_or(0);
-            let gap = " ".repeat(widest - word.width() + 2);
+            let gap = " ".repeat(priority_width - word.width() + 2);
             right.insert(0, Span::styled(format!("{word}{gap}"), ink(color)));
         }
         let right = Line::from(right);
-        let most = if timed.is_empty() {
-            area.width / 2
-        } else {
-            area.width * 2 / 3
-        };
-        let side = (right.width() as u16).min(most);
+        let side = (right.width() as u16).min(area.width);
         let [left, _, end] = Split::horizontal([
             Constraint::Fill(1),
             Constraint::Length(1),
@@ -2725,6 +2764,58 @@ mod tests {
         assert!(shown(&mut app).contains("v8rk3t★"));
         app.main_bot = None;
         assert!(!shown(&mut app).contains('★'));
+    }
+
+    #[test]
+    fn the_columns_of_a_task_row_are_shown_whole_or_not_at_all() {
+        let (_dir, mut app) = open_app();
+        app.columns = vec![
+            Column::Priority,
+            Column::Assignee,
+            Column::Due,
+            Column::Updated,
+        ];
+        let mut store = malakt_core::Store::open_in_memory().unwrap();
+        let draft = malakt_core::TaskDraft {
+            priority: 1,
+            due: Some("2001-02-03".into()),
+            assignee_ids: vec!["q7xk2mvpq7xk2mvp".into()],
+            ..malakt_core::TaskDraft::titled("t4hz9w")
+        };
+        let task = store.create_task(None, &draft).unwrap();
+        let mut list = TaskList::of(crate::app::Place::All);
+        list.rows = vec![Entry::Task {
+            task: task.clone().into(),
+            depth: 0,
+        }];
+        for language in malakt_words::every() {
+            malakt_words::showing(language, || {
+                let squeezed = |text: &str| text.replace(' ', "");
+                let ago = view::format_relative(task.updated_at, task.updated_at);
+                let due = view::due_look(&task, &view::now(), app.due_format).0;
+                let who = view::person_name(&[], "q7xk2mvp");
+                for (width, whole) in [(66, true), (40, false)] {
+                    let backend = ratatui::backend::TestBackend::new(width, 6);
+                    let mut screen = ratatui::Terminal::new(backend).unwrap();
+                    screen
+                        .draw(|frame| drop(tasks(&app, frame, frame.area(), &list, false)))
+                        .unwrap();
+                    let cells = screen.backend().buffer().content();
+                    let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+                    let text = squeezed(&text);
+                    assert!(text.contains(&squeezed(&due)), "{text}");
+                    assert_eq!(text.contains(&squeezed(&ago)), whole, "{text}");
+                    assert_eq!(text.contains(&squeezed(who)), whole, "{text}");
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_column_that_does_not_fit_leaves_its_room_to_the_next() {
+        assert_eq!(fitting([4, 0, 7, 3], 10), [true, false, false, true]);
+        assert_eq!(fitting([4, 6], 10), [true, true]);
+        assert_eq!(fitting([4, 7], 10), [true, false]);
     }
 
     #[test]
