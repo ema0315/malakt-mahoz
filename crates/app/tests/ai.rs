@@ -2946,7 +2946,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .to_owned();
     let first_rule = skills_in(cx, None)[0].id.clone();
     assert!(
-        system.ends_with(&format!(
+        before_guides(&system).ends_with(&format!(
             "as is, without reading.\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
         )),
         "{system}"
@@ -3112,6 +3112,10 @@ fn skill_folder(cx: &mut TestAppContext, tool: &str, name: &str, body: &str) -> 
     home
 }
 
+fn before_guides(system: &str) -> &str {
+    system.split_once("\n\nCLI・bot の使い方\n").unwrap().0
+}
+
 fn put_skill_file(home: &std::path::Path, tool: &str, name: &str, body: &str) {
     let dir = home.join(tool).join("skills").join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3154,7 +3158,7 @@ fn a_skill_in_a_folder_reaches_the_bot_and_a_new_edit_does_so_in_the_next_messag
     say(cx, window, &pane, "どこで生れたか");
     wait(cx, "1 つ目の返事", |s| !s.busy && s.items.len() >= 2);
     assert!(
-        system(0).ends_with("- q7xk2m（ID: folder:q7xk2m）: 名前はまだ無い。"),
+        before_guides(&system(0)).ends_with("- q7xk2m（ID: folder:q7xk2m）: 名前はまだ無い。"),
         "{}",
         system(0)
     );
@@ -3379,7 +3383,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .to_owned();
     let global = skills_in(cx, None)[0].id.clone();
     assert!(
-        system.ends_with(&format!("- た時（ID: {global}）: た時ばかりは")),
+        before_guides(&system).ends_with(&format!("- た時（ID: {global}）: た時ばかりは")),
         "{system}"
     );
     let first = world.sent()[0].2["messages"][0]["content"][0]["text"]
@@ -14077,7 +14081,7 @@ fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
             .setting("ai.model.claude")
             .unwrap()
     });
-    assert_eq!(saved.as_deref(), Some("claude-fable-5-2"));
+    assert_eq!(saved.as_deref(), Some("claude-haiku-5-5"));
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-sonnet-5-5", cx)));
     cx.run_until_parked();
     assert_eq!(model_of(cx, &guest), "claude-haiku-5-5");
@@ -18023,15 +18027,19 @@ echo ready-agy
     wait_terminal(cx, three, "ready-agy");
     let last_screen =
         || serde_json::from_str::<Value>(&tool_results(&world).last().unwrap().0).unwrap();
-    ask(
-        cx,
+    world.tool(
         "t4c",
+        "terminal",
         json!({"action": "read", "id": three, "lines": 200}),
     );
-    let full = last_screen();
-    assert!(full["screen"].as_str().unwrap().contains("ready-agy"));
     ask(cx, "t4d", json!({"action": "read", "id": three}));
-    let again = last_screen();
+    let mut reads: Vec<Value> = tool_results(&world)
+        .iter()
+        .map(|(read, _)| serde_json::from_str(read).unwrap())
+        .collect();
+    let again = reads.pop().unwrap();
+    let full = reads.pop().unwrap();
+    assert!(full["screen"].as_str().unwrap().contains("ready-agy"));
     assert_eq!(
         again["screen_skip"],
         full["screen"].as_str().unwrap().lines().count()
@@ -18947,6 +18955,7 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
             Part::System,
             Part::Skills,
             Part::Tools,
+            Part::Index,
             Part::Notes,
             Part::Talk,
             Part::Results

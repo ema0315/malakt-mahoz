@@ -568,21 +568,20 @@ pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
 }
 
 pub fn fit_talk(turns: &[Turn], room: u64, squeezed: usize) -> Vec<Turn> {
-    fit_quiet(turns, room, squeezed, false)
+    let quiet = used::quiet(turns);
+    let mut sent = fitted(&quiet, room, squeezed, true, false).unwrap_or(quiet);
+    sent.retain(|turn| !used::is_blank(turn));
+    sent
 }
 
 pub fn fit_agent(turns: &[Turn], room: u64, squeezed: usize, talking: bool) -> Option<Vec<Turn>> {
     match talking {
-        true => Some(fit_quiet(turns, room, squeezed, true)),
+        true => {
+            let noted = used::noted(turns);
+            Some(fitted(&noted, room, squeezed, true, true).unwrap_or(noted))
+        }
         false => fitted(turns, room, squeezed, false, true),
     }
-}
-
-fn fit_quiet(turns: &[Turn], room: u64, squeezed: usize, whole: bool) -> Vec<Turn> {
-    let quiet = used::quiet(turns);
-    let mut sent = fitted(&quiet, room, squeezed, true, whole).unwrap_or(quiet);
-    sent.retain(|turn| !used::is_blank(turn));
-    sent
 }
 
 fn share(tokens: u64, room: u64) -> u64 {

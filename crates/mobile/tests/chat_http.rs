@@ -169,6 +169,11 @@ fn done(text: &str) -> String {
     )
 }
 
+fn guided() -> String {
+    let (_, guide) = malakt_ai::tools::guides_for(&["create_artifact"]).remove(0);
+    format!("\n\n{guide}")
+}
+
 fn watch(chat: &str, after: u64) -> Value {
     let ask = json!({"link": "watch", "chat": chat, "after": after});
     serde_json::from_str(&request("", &ask.to_string())).unwrap()
@@ -201,7 +206,7 @@ fn https_chat_authorizes_decodes_and_persists_the_reply() {
             && value.trim() == "Bearer f8m4pk"));
     let messages = payload["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
-    assert_eq!(messages[0], json!({"role":"system","content":""}));
+    assert_eq!(messages[0], json!({"role":"system","content":guided()}));
     assert_eq!(messages[1]["role"], "user");
     assert!(messages[1]["content"]
         .as_str()
@@ -276,7 +281,7 @@ fn a_chatgpt_plan_answer_is_shown_while_it_is_written() {
         payload["input"],
         json!([{"role":"user","content":"吾輩は猫である。"}])
     );
-    assert_eq!(payload["instructions"], "");
+    assert_eq!(payload["instructions"], guided());
     assert_eq!(payload["store"], false);
     assert_eq!(payload["stream"], true);
     assert_eq!(payload["reasoning"]["effort"], "high");
