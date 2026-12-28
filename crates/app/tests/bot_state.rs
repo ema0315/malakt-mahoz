@@ -2398,9 +2398,9 @@ every_place!(
 fn wraps_a_long_working_line_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
+    let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    let mut work = |summary: &str| {
+    let work = |summary: &str| {
         on.update(|cx| {
             talk.update(cx, |s, cx| {
                 s.busy = true;
