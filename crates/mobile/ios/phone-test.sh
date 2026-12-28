@@ -10,6 +10,7 @@ ios=crates/mobile/ios
 long_chat=testTheEndOfALongChatIsReachedByTheFinger
 terminal=testTheTerminalOfAPcFollowsTheFinger
 picker=testTheModelListOfAPcFollowsTheFinger
+usage=testTheUsageOfAPcPutsTheKeyboardAway
 screens="home menu list detail detail-2 comments status date notices stats history chat chats run-failed runs bot artifacts artifact terminal browser
   timer pomodoro sync scene tabs lock home-dark detail-dark chat-dark settings-appearance-dark
   pc-joining pc-code settings-pcs pc-places pc-typing pc-terminal pc-needs-lock pc-ask pc-steps"
@@ -57,7 +58,7 @@ finger_units() {
   for name in $1; do unit "finger-$name" finger "$name"; done
   left=$(sed -n 's/^    func \(test[A-Za-z0-9]*\)().*/\1/p' crates/mobile/tests/FingerTest.swift)
   for name in $1; do left=$(printf '%s\n' "$left" | grep -vx "$name" || true); done
-  for name in "$long_chat" "$terminal" "$picker"; do
+  for name in "$long_chat" "$terminal" "$picker" "$usage"; do
     if printf '%s\n' "$left" | grep -qx "$name"; then
       unit "finger-$name" finger "$name"
       left=$(printf '%s\n' "$left" | grep -vx "$name" || true)

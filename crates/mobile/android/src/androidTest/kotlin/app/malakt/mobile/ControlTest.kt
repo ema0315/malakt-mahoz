@@ -20,7 +20,7 @@ import org.junit.runners.Parameterized
 
 private val LEAVING = setOf("lock-now", "今日")
 private val OTHERS = setOf("設定", "メニュー")
-private val SOMETIMES = setOf("lock_now", "language", "caught", "custom", "server", "plan", "key", "agent", "effort", "coordinator", "reminders", "catch_os", "AutoLock", "LockedNotices", "LockBot", "AiBrowserLinks", "AiSlackBrowser")
+private val SOMETIMES = setOf("lock_now", "language", "caught", "custom", "server", "plan", "key", "agent", "effort", "coordinator", "reminders", "catch_os", "AutoLock", "LockedNotices", "AiBrowserLinks", "AiSlackBrowser")
 
 private const val DEEP = 3
 private val PARTS = mapOf(
@@ -116,6 +116,10 @@ open class ControlTest(private val slice: Slice) : Screens() {
         val tag = "setting:${slice.name}"
         val sometimes = slice.name in SOMETIMES || row.text("look") in SOMETIMES
         if (slice.section == "AiModel") on { connections.write("option.local.$mine", Connection("https://r5mt28.example/changing", "xn3v7k", provider = "local")) }
+        if (slice.name == "LockBot") on {
+            authentication = mine to true
+            verified(true)
+        }
         val open = {
             on { settings(slice.section) }
             until { rows.any { shown("setting:${it.text("id")}") } }
