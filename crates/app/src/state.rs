@@ -1,4 +1,3 @@
-use crate::ai_settings::AiRow;
 use crate::render::SettingKey;
 use malakt_core::prefs::Arrange;
 use malakt_words::{mark, say, tell};
@@ -69,6 +68,17 @@ pub enum Modal {
     ArtifactEdit,
     Section(CustomizeSection),
     PluginApproval,
+    ConfirmUndo(bool, malakt_core::undo::Ask),
+    ConfirmTrackUndo(Id),
+    AiEditor(AiEditor),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiEditor {
+    Bot,
+    Skills,
+    Routines,
+    Schedules,
 }
 
 pub use malakt_core::settings::AI_PROMO_HIDDEN as AI_PROMO_SETTING;
@@ -3935,11 +3945,15 @@ impl MainView {
     }
 
     pub fn edit_bot(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_appearance(window, cx);
-        self.show_appearance_section(CustomizeSection::AiBots, window, cx);
-        self.reveal_list(SettingKey::Ai(AiRow::Bots));
+        self.open_ai_editor(AiEditor::Bot, window, cx);
         self.ai_settings
             .update(cx, |s, cx| s.open_bot(id, window, cx));
+    }
+
+    fn open_ai_editor(&mut self, editor: AiEditor, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_appearance(window, cx);
+        self.modal = Modal::AiEditor(editor);
+        self.focus.focus(window, cx);
     }
 
     pub fn set_main_bot(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -5769,9 +5783,7 @@ impl MainView {
     }
 
     pub fn open_workspace_skills(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_appearance(window, cx);
-        self.show_appearance_section(CustomizeSection::AiSkills, window, cx);
-        self.reveal_list(SettingKey::Ai(AiRow::Skills));
+        self.open_ai_editor(AiEditor::Skills, window, cx);
         let id = id.to_owned();
         self.ai_settings
             .update(cx, |s, cx| s.show_skills(Some(id), cx));
@@ -5783,9 +5795,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_appearance(window, cx);
-        self.show_appearance_section(CustomizeSection::AiRoutines, window, cx);
-        self.reveal_list(SettingKey::Ai(AiRow::Routines));
+        self.open_ai_editor(AiEditor::Routines, window, cx);
         let id = id.to_owned();
         self.ai_settings
             .update(cx, |s, cx| s.show_routines(Some(id), cx));
@@ -5809,9 +5819,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_appearance(window, cx);
-        self.show_appearance_section(CustomizeSection::AiSchedules, window, cx);
-        self.reveal_list(SettingKey::Ai(AiRow::Schedules));
+        self.open_ai_editor(AiEditor::Schedules, window, cx);
         let id = id.to_owned();
         self.ai_settings
             .update(cx, |s, cx| s.show_schedules(Some(id), cx));
@@ -6617,7 +6625,7 @@ impl MainView {
 
     fn shows_ai_settings(&self) -> bool {
         match self.sub_modal {
-            None => self.modal == Modal::Appearance,
+            None => matches!(self.modal, Modal::Appearance | Modal::AiEditor(_)),
             Some(sub) => matches!(
                 sub,
                 SubModal::Skills | SubModal::Routines | SubModal::Schedules
@@ -6682,7 +6690,9 @@ impl MainView {
             Some(_) => false,
             None if self.pane_overlay.is_some() => false,
             None => match &self.modal {
-                Modal::Appearance => self.ai_settings.read(cx).has_typed_key(cx),
+                Modal::Appearance | Modal::AiEditor(_) => {
+                    self.ai_settings.read(cx).has_typed_key(cx)
+                }
                 Modal::Status(..) => !self.inputs.status_comment.read(cx).value().is_empty(),
                 Modal::WorkspaceSettings(_) => self.workspace_settings_changed(cx),
                 Modal::ArtifactEdit => self.artifact_changed(cx),
@@ -6805,6 +6815,12 @@ impl MainView {
             self.focus.focus(window, cx);
             return;
         }
+        if matches!(self.modal, Modal::AiEditor(_)) {
+            self.ai_settings.update(cx, |s, cx| {
+                s.save_open(window, cx);
+                s.stop_fitting(cx);
+            });
+        }
         if self.modal == Modal::Appearance && self.settings_list.is_some() {
             if self.dismiss_dialog_pick(window, cx) {
                 return;
@@ -6859,7 +6875,7 @@ impl MainView {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
         }
-        if self.sub_modal == Some(SubModal::Routines) {
+        if self.sub_modal == Some(SubModal::Routines) || matches!(self.modal, Modal::AiEditor(_)) {
             self.ai_settings.update(cx, |s, cx| {
                 s.stop_fitting(cx);
             });
@@ -6916,7 +6932,7 @@ impl MainView {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
         }
-        if self.sub_modal == Some(SubModal::Routines) {
+        if self.sub_modal == Some(SubModal::Routines) || matches!(self.modal, Modal::AiEditor(_)) {
             self.ai_settings.update(cx, |s, cx| {
                 s.stop_fitting(cx);
             });

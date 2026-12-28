@@ -7866,6 +7866,19 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一");
     key(cx, "secondary-shift-z");
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
+    ui(cx, window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::shortcuts::AskUndo), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
+    click(cx, window, "confirm-undo");
+    assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一");
+    ui(cx, window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::shortcuts::AskRedo), cx)
+    });
+    cx.run_until_parked();
+    click(cx, window, "confirm-undo");
+    assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
 
     key(cx, "delete");
     click(cx, window, "confirm-delete-tasks");
@@ -17534,17 +17547,13 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(ws.id.clone())));
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
 
-    for (label, section) in [
-        ("スキル", CustomizeSection::AiSkills),
-        ("ルーティン", CustomizeSection::AiRoutines),
-        ("定時タスク", CustomizeSection::AiSchedules),
+    for (label, editor) in [
+        ("スキル", AiEditor::Skills),
+        ("ルーティン", AiEditor::Routines),
+        ("定時タスク", AiEditor::Schedules),
     ] {
         menu(cx, label);
-        cx.update(|cx| {
-            let v = view.read(cx);
-            assert_eq!(v.modal, Modal::Appearance, "{label}");
-            assert_eq!(v.appearance_section, section, "{label}");
-        });
+        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::AiEditor(editor), "{label}"));
         cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     }
 

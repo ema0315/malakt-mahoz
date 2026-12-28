@@ -32,8 +32,8 @@ use crate::feel::{self, Grip, Lit, Sunk, TabLook};
 use crate::scroll::Menus;
 use crate::shadow::{Elevate, Elevation};
 use crate::state::{
-    Column, CommentMode, Compose, Detail, DropTarget, Editing, MainView, Modal, Nav, SubModal,
-    When, RAIL_WIDTH,
+    AiEditor, Column, CommentMode, Compose, Detail, DropTarget, Editing, MainView, Modal, Nav,
+    SubModal, When, RAIL_WIDTH,
 };
 use crate::ws_drag::{Spot as WsSpot, Zone as WsZone};
 use crate::{Dismiss, LockNow, NewWindow, PanePrefix, ToggleAi};
@@ -7053,7 +7053,8 @@ impl MainView {
                     .small()
                     .tooltip(say!("AI の更新（{tracked}）を元に戻す", tracked))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ai_session.update(cx, |s, cx| s.undo_track(&id, cx));
+                        this.modal = Modal::ConfirmTrackUndo(id.clone());
+                        cx.notify();
                     })),
             ));
         }
@@ -9850,6 +9851,44 @@ impl MainView {
                     )
     }
 
+    fn ai_editor_dialog(&mut self, editor: AiEditor, cx: &mut Context<Self>) -> Div {
+        let scope = |id: Option<String>| self.workspace_name(id.as_deref());
+        let settings = self.ai_settings.read(cx);
+        let title: SharedString = match editor {
+            AiEditor::Bot => say!("bot を編集").into(),
+            AiEditor::Skills => say!(
+                "「{name}」の スキル",
+                name = scope(settings.skills_scope.clone())
+            )
+            .into(),
+            AiEditor::Routines => say!(
+                "「{name}」のルーティン",
+                name = scope(settings.routines_scope.clone())
+            )
+            .into(),
+            AiEditor::Schedules => say!(
+                "「{name}」の定時タスク",
+                name = scope(settings.schedules_scope.clone())
+            )
+            .into(),
+        };
+        let inner = self.ai_settings.update(cx, |s, cx| {
+            let editor = match editor {
+                AiEditor::Bot => s.bot_editor(cx),
+                AiEditor::Skills => s.skills_editor(false, cx),
+                AiEditor::Routines => s.routines_editor(false, cx),
+                AiEditor::Schedules => s.schedules_editor(false, cx),
+            };
+            col().gap_2().child(editor).children(s.wanting(false, cx))
+        });
+        let body = col()
+            .id("ai-editor-body")
+            .max_h(px(520.))
+            .overflow_y_scroll()
+            .child(inner.flex_none());
+        self.dialog_as("dialog", px(560.), title, col().child(body), cx)
+    }
+
     fn section_dialog(
         &mut self,
         section: crate::state::CustomizeSection,
@@ -12042,6 +12081,7 @@ impl MainView {
             }
             Modal::Appearance => self.render_appearance(cx),
             Modal::Section(section) => self.section_dialog(*section, cx),
+            Modal::AiEditor(editor) => self.ai_editor_dialog(*editor, cx),
             Modal::PluginApproval => {
                 let (title, approval) = self.plugin_approval(cx);
                 self.dialog(title, approval, cx)
@@ -12233,6 +12273,53 @@ impl MainView {
                         ),
                     );
                 self.dialog(say!("タスクを削除"), body, cx)
+            }
+            Modal::ConfirmUndo(redo, ask) => {
+                let title = if *redo {
+                    say!("やり直す")
+                } else {
+                    say!("元に戻す")
+                };
+                let body = col().gap_3().child(muted(ask.question.clone())).child(
+                    row()
+                        .gap_2()
+                        .justify_end()
+                        .child(cancel(cx))
+                        .child(feel::gloss(
+                            button("confirm-undo")
+                                .label(title)
+                                .danger()
+                                .on_click(cx.listener(|this, _, _, cx| this.confirm_undo(cx))),
+                        )),
+                );
+                self.dialog(title, body, cx)
+            }
+            Modal::ConfirmTrackUndo(id) => {
+                let task = self.db.read(cx).store.task(id).ok()?;
+                let tracked = self.ai_session.read(cx).tracked_for(&task)?;
+                let question = say!(
+                    "「{name}」の AI の更新（{tracked}）を元に戻しますか？",
+                    name = task.title,
+                    tracked
+                );
+                let id = id.clone();
+                let body = col().gap_3().child(muted(question)).child(
+                    row()
+                        .gap_2()
+                        .justify_end()
+                        .child(cancel(cx))
+                        .child(feel::gloss(
+                            button("confirm-undo")
+                                .label(say!("元に戻す"))
+                                .danger()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.modal = Modal::None;
+                                    this.ai_session.update(cx, |s, cx| s.undo_track(&id, cx));
+                                    cx.notify();
+                                })),
+                        )),
+                );
+                self.dialog(say!("元に戻す"), body, cx)
             }
             Modal::MoveTasks(_) => {
                 let body = col().gap_3().child(self.workspace_options(cx));

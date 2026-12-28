@@ -1102,6 +1102,9 @@ pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -
             say!("タスクの一覧に列「{title}」", title = column.title),
         ));
     }
+    for (ix, event) in m.event_lines().enumerate() {
+        lines = lines.child(line(("plugin-event-line", ix), "repeat", event.to_string()));
+    }
     for (ix, watch) in m.watches.iter().enumerate() {
         lines = lines.child(line(
             ("plugin-watch-line", ix),

@@ -2,6 +2,8 @@
 カレンダーへのアクセスを許可してください	Allow access to Calendar
 リマインダーのリストがありません	No reminder lists
 カレンダーがありません	No calendars
+追加 {n} 件	{n} added
+更新 {n} 件	{n} updated
 「{title}」の日時を読めませんでした	Couldn't read the date of "{title}"
 連携@button	Connect
 連携を外す	Disconnect
@@ -138,3 +140,4 @@ Web ページ・ダウンロード	Web pages and downloads
 このスマホに移譲しますか？	Transfer to this phone?
 ウィンドウ@page	Windows
 その他@dock	More
+「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?

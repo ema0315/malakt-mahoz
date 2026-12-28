@@ -26,7 +26,12 @@ const CUSTOM_ICON_PX: u32 = 96;
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
     Sweep,
-    Undo,
+    AskUndo {
+        redo: bool,
+    },
+    Undo {
+        step: Option<i64>,
+    },
     ClockStyle {
         owner: Owner,
         set: BTreeMap<String, String>,
@@ -36,7 +41,9 @@ pub enum Act {
         field: String,
         path: String,
     },
-    Redo,
+    Redo {
+        step: Option<i64>,
+    },
     Theme {
         value: String,
     },
@@ -166,6 +173,20 @@ fn notice(text: impl Into<String>) -> malakt_core::Result<Value> {
     Ok(json!({"notice":text}))
 }
 
+fn asked(s: &mut Store, redo: bool) -> Result<Value> {
+    Ok(match s.ask_undo(redo)? {
+        Some(ask) => json!({"question":ask.question,"step":ask.step}),
+        None => json!({}),
+    })
+}
+
+fn moved(s: &mut Store, redo: bool, step: Option<i64>) -> Result<bool> {
+    let Some(step) = step else {
+        return Ok(false);
+    };
+    Ok(s.ask_undo(redo)?.is_some_and(|ask| ask.step != step))
+}
+
 fn removed(name: &str) -> malakt_core::Result<Value> {
     Ok(json!({"notice":say!("「{name}」を削除しました。", name),"undo":true}))
 }
@@ -186,7 +207,11 @@ fn import(s: &mut Store, place: Option<&str>, path: &Path) -> Result<Value> {
 impl Act {
     pub fn run(self, s: &mut Store) -> Result<Value> {
         match self {
-            Act::Undo => {
+            Act::AskUndo { redo } => return asked(s, redo),
+            Act::Undo { step } => {
+                if moved(s, false, step)? {
+                    return asked(s, false);
+                }
                 let undone = s.undo()?;
                 let notice = if undone {
                     say!("元に戻しました。")
@@ -195,7 +220,10 @@ impl Act {
                 };
                 return Ok(json!({"undone":undone,"notice":notice}));
             }
-            Act::Redo => {
+            Act::Redo { step } => {
+                if moved(s, true, step)? {
+                    return asked(s, true);
+                }
                 let redone = s.redo()?;
                 let notice = if redone {
                     say!("やり直しました。")
@@ -228,7 +256,12 @@ impl Act {
 
     fn write(self, s: &mut Store) -> malakt_core::Result<Value> {
         match self {
-            Act::Sweep | Act::Undo | Act::Redo | Act::Export { .. } | Act::Import { .. } => done(),
+            Act::Sweep
+            | Act::AskUndo { .. }
+            | Act::Undo { .. }
+            | Act::Redo { .. }
+            | Act::Export { .. }
+            | Act::Import { .. } => done(),
             Act::ClockStyle { owner, set } => {
                 let changes: Vec<(&str, &str)> =
                     set.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();

@@ -510,6 +510,19 @@ private let earlierKeys: [String: String] = [
 
     func undo() { act("undo") }
 
+    func askUndo(_ redo: Bool) {
+        act("ask_undo", ["redo": redo]) { [self] asked in confirmUndo(redo, asked) }
+    }
+
+    private func confirmUndo(_ redo: Bool, _ asked: Record) {
+        let question = asked.text("question")
+        if question.isEmpty { return }
+        let action = redo ? tr("やり直す") : tr("元に戻す")
+        layers.confirm(action, question, action) { [self] in
+            act(redo ? "redo" : "undo", ["step": asked["step"]]) { [self] done in confirmUndo(redo, done) }
+        }
+    }
+
     func act(_ request: Record, then: @escaping (Record) -> Void = { _ in }) {
         run { [self] in
             let target = profile
@@ -1138,7 +1151,8 @@ private let earlierKeys: [String: String] = [
 
     func importTasks(_ url: URL, _ scope: String) {
         run { [self] in
-            _ = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
+            let done = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
+            layers.inform(done.text("notice"))
             try await load()
         }
     }
@@ -1155,12 +1169,15 @@ private let earlierKeys: [String: String] = [
             let folder = try Folder.fresh()
             let file = folder.appendingPathComponent(safeName(name))
             do {
-                _ = try await send(request.with(["path": file.path]))
+                let done = try await send(request.with(["path": file.path]))
                 guard !locked else {
                     Folder.remove(folder)
                     return
                 }
-                Share.open(self, file) { _ in Folder.remove(folder) }
+                Share.open(self, file) { [weak self] kept in
+                    Folder.remove(folder)
+                    if kept { self?.layers.inform(done.text("notice")) }
+                }
             } catch {
                 Folder.remove(folder)
                 throw error

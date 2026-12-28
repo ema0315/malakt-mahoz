@@ -536,6 +536,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     fun undo() = act("undo")
 
+    fun askUndo(redo: Boolean) = act("ask_undo", "redo" to redo) { confirmUndo(redo, it) }
+
+    private fun confirmUndo(redo: Boolean, asked: JSONObject) {
+        val question = asked.text("question")
+        if (question.isEmpty()) return
+        val action = if (redo) tr("やり直す") else tr("元に戻す")
+        layers.confirm(action, question, action) {
+            act(if (redo) "redo" else "undo", "step" to asked.opt("step")) { confirmUndo(redo, it) }
+        }
+    }
+
     fun act(request: JSONObject, then: (JSONObject) -> Unit = {}) {
         run {
             val target = profile
@@ -1133,7 +1144,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun importTasks(uri: Uri, scope: String) = run {
-        staged(uri) { file -> send(edit("import", "scope" to scope, "path" to file.absolutePath)) }
+        staged(uri) { file -> layers.inform(send(edit("import", "scope" to scope, "path" to file.absolutePath)).text("notice")) }
         load()
     }
 
@@ -1145,6 +1156,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun export(uri: Uri, request: JSONObject) = run {
         copied(request) { file, done ->
             offMain { file.inputStream().use { from -> checkNotNull(resolver.openOutputStream(uri, "wt")).use { from.copyTo(it) } } }
+            layers.inform(done.text("notice"))
         }
     }
 

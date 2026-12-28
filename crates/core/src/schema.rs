@@ -747,6 +747,14 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX changes_created ON changes(created_at);
     "#,
+    r#"
+    CREATE TABLE plugin_task (
+        plugin TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        seen INTEGER NOT NULL,
+        PRIMARY KEY (plugin, kind)
+    ) STRICT;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

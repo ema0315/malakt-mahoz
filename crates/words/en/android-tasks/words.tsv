@@ -14,3 +14,4 @@
 移譲の進み具合を読めませんでした	Couldn't read the transfer progress
 期限が近いタスク@home	Due soon
 アドレス@peer	IP
+「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?

@@ -33,6 +33,8 @@ actions!(
         Paste,
         Undo,
         Redo,
+        AskUndo,
+        AskRedo,
         OpenSettings,
         ShowKeys,
         ToggleFullscreen,
@@ -267,6 +269,17 @@ impl MainView {
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
                 if !this.undo_keys(window, cx) || !this.undo(true, cx) {
+                    cx.propagate();
+                }
+            }));
+        let d = d
+            .on_action(cx.listener(|this, _: &AskUndo, window, cx| {
+                if !this.undo_keys(window, cx) || !this.ask_undo(false, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &AskRedo, window, cx| {
+                if !this.undo_keys(window, cx) || !this.ask_undo(true, cx) {
                     cx.propagate();
                 }
             }));
@@ -640,6 +653,42 @@ impl MainView {
         }
         cx.notify();
         true
+    }
+
+    pub fn ask_undo(&mut self, redo: bool, cx: &mut Context<Self>) -> bool {
+        let asked = self.db.update(cx, |db, _| db.store.ask_undo(redo));
+        match asked {
+            Ok(None) => return false,
+            Ok(Some(ask)) => self.modal = Modal::ConfirmUndo(redo, ask),
+            Err(error) => {
+                let what = if redo {
+                    say!("やり直せませんでした")
+                } else {
+                    say!("元に戻せませんでした")
+                };
+                self.error = Some(format!("{what}: {error}").into());
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn confirm_undo(&mut self, cx: &mut Context<Self>) {
+        let Modal::ConfirmUndo(redo, shown) = self.modal.clone() else {
+            return;
+        };
+        let now = self.db.update(cx, |db, _| db.store.ask_undo(redo));
+        match now {
+            Ok(Some(ask)) if ask.step != shown.step => {
+                self.modal = Modal::ConfirmUndo(redo, ask);
+                cx.notify();
+            }
+            _ => {
+                self.modal = Modal::None;
+                self.undo(redo, cx);
+                cx.notify();
+            }
+        }
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) -> bool {

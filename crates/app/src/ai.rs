@@ -80,6 +80,8 @@ const RUN_LOG_LINES: usize = 40;
 
 use malakt_core::pulse;
 pub use malakt_core::pulse::{CHECK_IN_PROMPT, CHECK_IN_TITLE};
+use malakt_core::task_events::TaskEventKind;
+use malakt_plugins::events::{self as plugin_events, Delivery};
 use malakt_plugins::permit;
 use malakt_plugins::run::Asked as Plugged;
 use malakt_plugins::Permission;
@@ -869,6 +871,35 @@ pub type HeadFn = dyn Fn(&str, &str) -> Spec + Send + Sync;
 
 const PLUGIN_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
+type Asking = (String, Vec<Permission>, Receiver<Plugged>);
+
+async fn answer_plugin(
+    session: &WeakEntity<Session>,
+    cx: &mut AsyncApp,
+    (name, permissions, rx): Asking,
+) -> Result<String, String> {
+    let stopped = || malakt_words::tell(malakt_plugins::run::STOPPED).to_owned();
+    loop {
+        match rx.try_recv() {
+            Ok(Plugged::Call(tool, args, reply)) => {
+                let result = session
+                    .update(cx, |s, cx| {
+                        s.db.update(cx, |db, _| {
+                            permit::call(&mut db.store, &name, &permissions, &tool, &args)
+                        })
+                    })
+                    .unwrap_or_else(|_| Err(stopped()));
+                let _ = reply.send(result);
+            }
+            Ok(Plugged::Done(result)) => return result,
+            Err(TryRecvError::Empty) => {
+                cx.background_executor().timer(PLUGIN_POLL).await;
+            }
+            Err(TryRecvError::Disconnected) => return Err(stopped()),
+        }
+    }
+}
+
 pub type ForgeFn = dyn Fn(&forge::Link, Option<&str>) -> Vec<Spec> + Send + Sync;
 
 pub type ForgeLoginFn = dyn Fn(&forge::Link) -> Option<Spec> + Send + Sync;
@@ -1417,6 +1448,7 @@ pub struct Session {
     reaction_wait: Option<Task<()>>,
     check_in_timer: Option<Task<()>>,
     looked: malakt_core::routine::Looked,
+    handing: std::collections::BTreeSet<(String, TaskEventKind)>,
     pub head_command: Arc<HeadFn>,
     pub(crate) coordinators: HashMap<Provider, String>,
     pub routing: Vec<SharedString>,
@@ -2382,6 +2414,7 @@ impl Session {
             reaction_wait: None,
             check_in_timer: None,
             looked: Default::default(),
+            handing: Default::default(),
             head_command: Arc::new(watch::head_command),
             coordinators,
             routing: Vec::new(),
@@ -6980,6 +7013,7 @@ impl Session {
                     s.check_in_at(&day.to_string(), &time.to_string(), cx);
                     s.run_routines(&format!("{day} {time}"), cx);
                     s.watch_branches(cx);
+                    s.hand_task_events(cx);
                 }
             });
             if alive.is_err() {
@@ -7072,33 +7106,8 @@ impl Session {
         let asked = self.ask_plugin_watch(&routine.watch, cx);
         cx.spawn(async move |this, cx| {
             let read = async {
-                let (name, permissions, rx) = asked?;
-                let stopped = || malakt_words::tell(malakt_plugins::run::STOPPED).to_owned();
-                loop {
-                    match rx.try_recv() {
-                        Ok(Plugged::Call(tool, args, reply)) => {
-                            let result = this
-                                .update(cx, |s, cx| {
-                                    s.db.update(cx, |db, _| {
-                                        permit::call(
-                                            &mut db.store,
-                                            &name,
-                                            &permissions,
-                                            &tool,
-                                            &args,
-                                        )
-                                    })
-                                })
-                                .unwrap_or_else(|_| Err(stopped()));
-                            let _ = reply.send(result);
-                        }
-                        Ok(Plugged::Done(result)) => return malakt_plugins::watch_state(&result?),
-                        Err(TryRecvError::Empty) => {
-                            cx.background_executor().timer(PLUGIN_POLL).await;
-                        }
-                        Err(TryRecvError::Disconnected) => return Err(stopped()),
-                    }
-                }
+                let told = answer_plugin(&this, cx, asked?).await?;
+                malakt_plugins::watch_state(&told)
             }
             .await;
             let read = match read {
@@ -7111,11 +7120,59 @@ impl Session {
         .detach();
     }
 
-    fn ask_plugin_watch(
-        &self,
-        key: &str,
-        cx: &App,
-    ) -> Result<(String, Vec<Permission>, Receiver<Plugged>), String> {
+    pub fn hand_task_events(&mut self, cx: &mut Context<Self>) {
+        if self.worker {
+            return;
+        }
+        let plugins = crate::plugins::get(cx).clone();
+        let due = self
+            .db
+            .update(cx, |db, _| plugin_events::due(&mut db.store, &plugins));
+        let due = match due {
+            Ok(due) => due,
+            Err(e) => {
+                self.error = Some(say!("タスクの変化を読めませんでした: {e}", e).into());
+                cx.notify();
+                return;
+            }
+        };
+        for delivery in due {
+            let key = (delivery.plugin.clone(), delivery.kind);
+            if self.handing.insert(key) {
+                self.hand_delivery(delivery, cx);
+            }
+        }
+    }
+
+    fn hand_delivery(&mut self, delivery: Delivery, cx: &mut Context<Self>) {
+        let asked = self.ask_plugin_event(&delivery, cx);
+        cx.spawn(async move |this, cx| {
+            let ran = async { answer_plugin(&this, cx, asked?).await.map(|_| ()) }.await;
+            let _ = this.update(cx, |s, cx| {
+                s.handing.remove(&(delivery.plugin.clone(), delivery.kind));
+                let kept = s.db.update(cx, |db, cx| {
+                    let kept = plugin_events::done(&mut db.store, &delivery, &ran);
+                    cx.notify();
+                    kept
+                });
+                if let Err(e) = kept {
+                    s.error = Some(say!("タスクの変化を読めませんでした: {e}", e).into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn ask_plugin_event(&self, delivery: &Delivery, cx: &App) -> Result<Asking, String> {
+        let plugin = crate::plugins::get(cx).by_hash(&delivery.hash)?;
+        let export = malakt_plugins::EXPORT_EVENT;
+        let rx = malakt_plugins::run::start(plugin, &delivery.hash, export, &delivery.input)?;
+        let permissions = permit::granted(plugin, export);
+        Ok((delivery.name.clone(), permissions, rx))
+    }
+
+    fn ask_plugin_watch(&self, key: &str, cx: &App) -> Result<Asking, String> {
         let plugins = crate::plugins::get(cx);
         let (plugin, watch) = plugins.watch(key)?;
         let approved = plugins.approved_hash(plugin)?;

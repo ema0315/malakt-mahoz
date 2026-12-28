@@ -1,4 +1,7 @@
-use rusqlite::Connection;
+use std::collections::HashMap;
+
+use malakt_words::say;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::{Result, Store};
 
@@ -33,6 +36,75 @@ const TABLES: &[&str] = &[
     "catch_rules",
 ];
 
+fn owner_of(table: &str) -> Option<(Kind, &'static str, Option<&'static str>)> {
+    Some(match table {
+        "workspaces" => (Kind::Workspace, "id", Some("name")),
+        "tasks" => (Kind::Task, "id", Some("title")),
+        "schedules" => (Kind::Schedule, "id", Some("title")),
+        "artifacts" => (Kind::Artifact, "id", Some("title")),
+        "ai_bots" => (Kind::Bot, "id", Some("name")),
+        "bot_routines" => (Kind::Routine, "id", Some("name")),
+        "ai_skills" => (Kind::Skill, "id", Some("name")),
+        "catch_rules" => (Kind::Rule, "id", Some("name")),
+        "people" => (Kind::Person, "id", Some("name")),
+        "task_categories" | "task_urls" | "task_assignees" | "task_alerts" | "task_links"
+        | "task_repeats" | "comments" | "changes" | "attachments" | "tickets" | "work_logs" => {
+            (Kind::Task, "task_id", None)
+        }
+        "task_defaults" => (Kind::Workspace, "workspace_id", None),
+        "person_workspaces" => (Kind::Person, "person_id", None),
+        "schedule_files" => (Kind::Schedule, "schedule_id", None),
+        "artifact_files" => (Kind::Artifact, "artifact_id", None),
+        _ => return None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Workspace,
+    Task,
+    Schedule,
+    Artifact,
+    Bot,
+    Routine,
+    Skill,
+    Rule,
+    Person,
+}
+
+impl Kind {
+    fn named(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::Workspace => ("workspaces", "name"),
+            Kind::Task => ("tasks", "title"),
+            Kind::Schedule => ("schedules", "title"),
+            Kind::Artifact => ("artifacts", "title"),
+            Kind::Bot => ("ai_bots", "name"),
+            Kind::Routine => ("bot_routines", "name"),
+            Kind::Skill => ("ai_skills", "name"),
+            Kind::Rule => ("catch_rules", "name"),
+            Kind::Person => ("people", "name"),
+        }
+    }
+
+    fn of(table: &str) -> Option<Kind> {
+        owner_of(table).map(|(kind, _, _)| kind)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub question: String,
+    pub step: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Added,
+    Removed,
+    Edited,
+}
+
 const STAMPS: &[&str] = &["updated_at", "updated_by"];
 
 const KEPT_TABLES: &[&str] = &["artifact_versions", "artifact_objects"];
@@ -55,7 +127,8 @@ pub(crate) struct History {
 pub(crate) fn install(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.execute_batch(
-        "CREATE TEMP TABLE undo_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, sql TEXT NOT NULL);",
+        "CREATE TEMP TABLE undo_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, sql TEXT NOT NULL,
+             tbl TEXT NOT NULL, owner TEXT, name TEXT);",
     )?;
     for (table, kept) in TABLES
         .iter()
@@ -110,11 +183,19 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
             .map(|(c, _)| format!("old.{} IS NOT new.{}", name(c), name(c)))
             .collect::<Vec<_>>()
             .join(" OR ");
+        let noted = |row: &str| match owner_of(table) {
+            Some((_, owner, called)) => format!(
+                "'{table}', {row}.{owner}, {}",
+                called.map_or("NULL".into(), |c| format!("{row}.{c}"))
+            ),
+            None => format!("'{table}', NULL, NULL"),
+        };
         let restore = format!(
             "CREATE TEMP TRIGGER undo_{table}_delete BEFORE DELETE ON main.{table} BEGIN
-                 INSERT INTO undo_log(sql)
-                 VALUES ('INSERT INTO {table}({names}) VALUES (' || {values} || ')');
-             END;"
+                 INSERT INTO undo_log(sql, tbl, owner, name)
+                 VALUES ('INSERT INTO {table}({names}) VALUES (' || {values} || ')', {old});
+             END;",
+            old = noted("old"),
         );
         if kept {
             conn.execute_batch(&restore)?;
@@ -122,15 +203,17 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
         }
         conn.execute_batch(&format!(
             "CREATE TEMP TRIGGER undo_{table}_insert AFTER INSERT ON main.{table} BEGIN
-                 INSERT INTO undo_log(sql) VALUES ('DELETE FROM {table} WHERE ' || {new_key});
+                 INSERT INTO undo_log(sql, tbl, owner, name)
+                 VALUES ('DELETE FROM {table} WHERE ' || {new_key}, {new});
              END;
              CREATE TEMP TRIGGER undo_{table}_update AFTER UPDATE ON main.{table}
              WHEN {differs} BEGIN
-                 INSERT INTO undo_log(sql)
-                 VALUES ('UPDATE {table} SET ' || SUBSTR({sets}, 3) || ' WHERE ' || {new_key});
+                 INSERT INTO undo_log(sql, tbl, owner, name)
+                 VALUES ('UPDATE {table} SET ' || SUBSTR({sets}, 3) || ' WHERE ' || {new_key}, {new});
              END;
              {restore}",
             new_key = key("new"),
+            new = noted("new"),
         ))?;
     }
     Ok(())
@@ -185,6 +268,108 @@ impl Store {
             self.undo_trim()?;
         }
         Ok(true)
+    }
+
+    pub fn ask_undo(&mut self, redo: bool) -> Result<Option<Ask>> {
+        self.undo_mark()?;
+        let stack = if redo {
+            &self.history.redo
+        } else {
+            &self.history.undo
+        };
+        let Some(step) = stack.last().copied() else {
+            return Ok(None);
+        };
+        let subject = self.undo_subject(step, redo)?;
+        let question = match subject {
+            Some((subject, change)) => {
+                let what = match change {
+                    Change::Added => say!("追加"; "undo"),
+                    Change::Removed => say!("削除"; "undo"),
+                    Change::Edited => say!("変更"; "undo"),
+                };
+                if redo {
+                    say!("{subject}の{what}をやり直しますか？", subject, what)
+                } else {
+                    say!("{subject}の{what}を元に戻しますか？", subject, what)
+                }
+            }
+            None if redo => say!("直前に戻した操作をやり直しますか？").into(),
+            None => say!("直前の操作を元に戻しますか？").into(),
+        };
+        Ok(Some(Ask {
+            question,
+            step: step.last,
+        }))
+    }
+
+    fn undo_subject(&self, step: Step, redo: bool) -> Result<Option<(String, Change)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT tbl, owner, name, SUBSTR(sql, 1, 6) FROM undo_log
+             WHERE seq BETWEEN ?1 AND ?2 AND owner IS NOT NULL ORDER BY seq",
+        )?;
+        let mut rows = stmt.query([step.first, step.last])?;
+        let mut seen: Vec<(Kind, String)> = Vec::new();
+        let mut found: HashMap<(Kind, String), (Change, Option<String>)> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let table: String = row.get(0)?;
+            let Some(kind) = Kind::of(&table) else {
+                continue;
+            };
+            let id: String = row.get(1)?;
+            let name: Option<String> = row.get(2)?;
+            let verb: String = row.get(3)?;
+            let key = (kind, id);
+            let entry = found.entry(key.clone()).or_insert_with(|| {
+                seen.push(key);
+                (Change::Edited, None)
+            });
+            if table != kind.named().0 {
+                continue;
+            }
+            entry.1 = name.or(entry.1.take());
+            entry.0 = match (verb.as_str(), redo) {
+                ("INSERT", false) | ("DELETE", true) => Change::Removed,
+                ("DELETE", false) | ("INSERT", true) => Change::Added,
+                _ => entry.0,
+            };
+        }
+        let rank = |key: &(Kind, String)| {
+            let change = found[key].0;
+            let order = match (change, key.0) {
+                (Change::Edited, Kind::Task) => 0,
+                (Change::Edited, kind) => 1 + kind as usize,
+                (_, kind) => kind as usize,
+            };
+            (change == Change::Edited, order)
+        };
+        let Some(first) = seen.iter().min_by_key(|k| rank(k)) else {
+            return Ok(None);
+        };
+        let change = found[first].0;
+        let others = seen
+            .iter()
+            .filter(|k| k.0 == first.0 && found[*k].0 == change)
+            .count()
+            - 1;
+        let (table, column) = first.0.named();
+        let now: Option<String> = self
+            .conn
+            .query_row(
+                &format!("SELECT {column} FROM {table} WHERE id = ?1"),
+                [&first.1],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(name) = now.or_else(|| found[first].1.clone()) else {
+            return Ok(None);
+        };
+        let subject = if others == 0 {
+            say!("「{name}」", name)
+        } else {
+            say!("「{name}」ほか {n} 件", name, n = others)
+        };
+        Ok(Some((subject, change)))
     }
 
     pub(crate) fn forget_undo(&mut self) -> Result<()> {
@@ -296,6 +481,40 @@ mod tests {
             .collect();
         titles.sort();
         titles
+    }
+
+    #[test]
+    fn the_question_names_what_comes_back() {
+        let mut s = Store::open_in_memory().unwrap();
+        let w = s.create_workspace(None, "q7xk2mvp").unwrap();
+        s.undo_mark().unwrap();
+        let question = |s: &mut Store, redo| s.ask_undo(redo).unwrap().map(|a| a.question);
+        let task = s.create_task(Some(&w.id), &draft("k3vn8rtc")).unwrap();
+        s.create_task(Some(&w.id), &draft("w4n9zt")).unwrap();
+        s.undo_mark().unwrap();
+        assert_eq!(
+            question(&mut s, false).unwrap(),
+            "「k3vn8rtc」ほか 1 件の追加を元に戻しますか？"
+        );
+        let mut d = TaskDraft::from(&task);
+        d.categories = vec!["h3nd8wzr".into()];
+        s.update_task(&task.id, &d).unwrap();
+        assert_eq!(
+            question(&mut s, false).unwrap(),
+            "「k3vn8rtc」の変更を元に戻しますか？"
+        );
+        s.undo_mark().unwrap();
+        s.delete_workspace(&w.id).unwrap();
+        assert_eq!(
+            question(&mut s, false).unwrap(),
+            "「q7xk2mvp」の削除を元に戻しますか？"
+        );
+        assert_eq!(question(&mut s, true), None);
+        assert!(s.undo().unwrap());
+        assert_eq!(
+            question(&mut s, true).unwrap(),
+            "「q7xk2mvp」の削除をやり直しますか？"
+        );
     }
 
     #[test]

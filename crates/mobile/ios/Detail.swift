@@ -95,7 +95,7 @@ private struct Sheeting: View {
             }
             Hand(m: m, window: window, task: task)
             Made(m: m, task: task)
-            Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, id: task.selfID, tracked: task.text("tracked"), prop: $0, mark: Same($0)).equatable() } }
+            Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, id: task.selfID, title: task.text("title"), tracked: task.text("tracked"), prop: $0, mark: Same($0)).equatable() } }
             Actions(m: m, task: task)
             Pinned(m: m, window: window, task: task, crew: crew)
             Reports(m: m, window: window, task: task, crew: crew)
@@ -384,6 +384,7 @@ private struct Prop: View {
     let m: Mobile
     let window: Window
     let id: String
+    let title: String
     let tracked: String
     let prop: Record
     let mark: Same
@@ -426,7 +427,7 @@ private struct Prop: View {
 
     @ViewBuilder private var rest: some View {
         switch prop.text("kind") {
-        case "percent": Parts(m: m, id: id, prop: prop, tracked: tracked)
+        case "percent": Parts(m: m, id: id, prop: prop, title: title, tracked: tracked)
         case "elapsed": Spent(prop: prop, menu: menu)
         case "labels": Labels(m: m, id: id, labels: prop.strings("labels"))
         case "parent": Parent(m: m, window: window, id: id, parent: prop.maybe("parent"))
@@ -441,13 +442,14 @@ private struct Prop: View {
 }
 
 extension Prop: Equatable {
-    nonisolated static func == (a: Prop, b: Prop) -> Bool { a.id == b.id && a.tracked == b.tracked && a.mark == b.mark }
+    nonisolated static func == (a: Prop, b: Prop) -> Bool { a.id == b.id && a.title == b.title && a.tracked == b.tracked && a.mark == b.mark }
 }
 
 private struct Parts: View {
     @ObservedObject var m: Mobile
     let id: String
     let prop: Record
+    let title: String
     let tracked: String
 
     var body: some View {
@@ -470,7 +472,10 @@ private struct Parts: View {
                     Shimmer(tr("AI がコメントから更新中"))
                 }
             }
-            else if !tracked.isEmpty { Btn(icon: "undo-2", fill: .ghost, size: .s, tip: tr("AI の更新（{what}）を元に戻す", ["what": tracked]), tag: "tracked-undo") { m.hand("undo", id) } }
+            else if !tracked.isEmpty { Btn(icon: "undo-2", fill: .ghost, size: .s, tip: tr("AI の更新（{what}）を元に戻す", ["what": tracked]), tag: "tracked-undo") {
+                let question = tr("「{name}」の AI の更新（{tracked}）を元に戻しますか？", ["name": title, "tracked": tracked])
+                m.layers.confirm(tr("元に戻す"), question, tr("元に戻す")) { m.hand("undo", id) }
+            } }
         }
     }
 }
