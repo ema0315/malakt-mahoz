@@ -766,6 +766,15 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     UPDATE routine_task SET seen = 0;
     UPDATE plugin_task SET seen = 0;
     "#,
+    r#"
+    CREATE TABLE settings_by_rowid (
+        key TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO settings_by_rowid SELECT key, value FROM settings;
+    DROP TABLE settings;
+    ALTER TABLE settings_by_rowid RENAME TO settings;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -914,6 +923,39 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(stamps, [(11, 12), (13, 14), (15, 16)]);
+    }
+
+    #[test]
+    fn a_long_setting_is_kept_off_the_tree_of_the_keys() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = super::MIGRATIONS.len() - 1;
+        for sql in &super::MIGRATIONS[..before] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", before as i64)
+            .unwrap();
+        let long = "q7xk2mvp".repeat(4096);
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES ('ai.chat.t4hz9w', ?1)",
+            [&long],
+        )
+        .unwrap();
+        super::migrate(&mut conn).unwrap();
+        let inside_keys: bool = conn
+            .query_row(
+                "SELECT wr FROM pragma_table_list WHERE name = 'settings'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let kept: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'ai.chat.t4hz9w'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!((inside_keys, kept), (false, long));
     }
 
     #[test]
