@@ -5,13 +5,21 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DevicePixels, Edges,
+    HitboxId, Hsla,
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
-    bounds_tree::BoundsTree,
+    bounds_tree::BoundsTree, point,
 };
 use smallvec::SmallVec;
 use std::{
-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
+    collections::VecDeque,
+    fmt::Debug,
+    iter::Peekable,
+    ops::Range,
+    rc::Rc,
+    slice,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 #[expect(missing_docs)]
@@ -68,6 +76,7 @@ pub struct Scene {
     round_clips: Vec<RoundClip>,
     round_clip_starts: Vec<usize>,
     round_clip_records: Vec<(RoundClip, Range<usize>)>,
+    revision: u64,
 }
 
 #[expect(missing_docs)]
@@ -579,6 +588,8 @@ impl Scene {
 
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+        static REVISION: AtomicU64 = AtomicU64::new(1);
+        self.revision = REVISION.fetch_add(1, Ordering::Relaxed);
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
@@ -1839,6 +1850,211 @@ impl PaintedPath {
 impl From<PaintedPath> for Primitive {
     fn from(path: PaintedPath) -> Self {
         Primitive::Path(path)
+    }
+}
+
+/// What has to be drawn again to bring the window up to date with a scene.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Redraw {
+    /// Every pixel.
+    All,
+    /// Only these areas, which do not overlap. Empty when nothing changed.
+    Parts(Vec<Bounds<DevicePixels>>),
+}
+
+/// The scene a window shows, as far as needed to tell which areas of it changed: while the
+/// same scene is presented again, only its animated sprites can differ.
+#[derive(Default)]
+pub struct Shown {
+    revision: u64,
+    size: Size<DevicePixels>,
+    sprites: Vec<ShownSprite>,
+}
+
+#[derive(PartialEq)]
+struct ShownSprite {
+    area: Option<Bounds<DevicePixels>>,
+    bounds: Bounds<ScaledPixels>,
+    transformation: TransformationMatrix,
+    color: Hsla,
+}
+
+const MOST_PARTS: usize = 8;
+
+impl Shown {
+    /// Returns what has to be drawn to show `scene` in a window of `size` over what was
+    /// shown before, and remembers `scene` as what is shown.
+    pub fn redraw(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Redraw {
+        let sprites = scene.shown_sprites(size);
+        let same = self.revision == scene.revision
+            && self.size == size
+            && self.sprites.len() == sprites.len();
+        let redraw = if same {
+            let mut parts = Vec::new();
+            for (old, new) in self.sprites.iter().zip(&sprites) {
+                if old != new {
+                    for area in [old.area, new.area].into_iter().flatten() {
+                        add_part(&mut parts, area);
+                    }
+                }
+            }
+            if parts.len() > MOST_PARTS {
+                let all = parts
+                    .iter()
+                    .copied()
+                    .reduce(|a, b| a.union(&b))
+                    .unwrap_or_default();
+                parts = vec![all];
+            }
+            Redraw::Parts(parts)
+        } else {
+            Redraw::All
+        };
+        self.revision = scene.revision;
+        self.size = size;
+        self.sprites = sprites;
+        redraw
+    }
+
+    /// Makes the next [`Self::redraw`] draw everything.
+    pub fn forget(&mut self) {
+        self.revision = 0;
+    }
+}
+
+/// Adds `area`, joined with every part it overlaps.
+fn add_part(parts: &mut Vec<Bounds<DevicePixels>>, mut area: Bounds<DevicePixels>) {
+    while let Some(index) = parts.iter().position(|part| part.intersects(&area)) {
+        area = area.union(&parts.swap_remove(index));
+    }
+    parts.push(area);
+}
+
+/// The pixels of a window of `size` that `shown` can reach, with a pixel to spare for
+/// anti-aliasing.
+fn pixels(shown: Bounds<ScaledPixels>, size: Size<DevicePixels>) -> Option<Bounds<DevicePixels>> {
+    if shown.size.width.0 <= 0. || shown.size.height.0 <= 0. {
+        return None;
+    }
+    let left = (shown.left().0.floor() as i32 - 1).max(0);
+    let top = (shown.top().0.floor() as i32 - 1).max(0);
+    let right = (shown.right().0.ceil() as i32 + 1).min(size.width.0);
+    let bottom = (shown.bottom().0.ceil() as i32 + 1).min(size.height.0);
+    (right > left && bottom > top).then(|| Bounds {
+        origin: point(DevicePixels(left), DevicePixels(top)),
+        size: crate::size(DevicePixels(right - left), DevicePixels(bottom - top)),
+    })
+}
+
+/// The smallest rectangle around `bounds` after `matrix` moved it.
+fn transformed(bounds: Bounds<ScaledPixels>, matrix: &TransformationMatrix) -> Bounds<ScaledPixels> {
+    let [[a, b], [c, d]] = matrix.rotation_scale;
+    let [x, y] = matrix.translation;
+    let corners = [
+        (bounds.left().0, bounds.top().0),
+        (bounds.right().0, bounds.top().0),
+        (bounds.left().0, bounds.bottom().0),
+        (bounds.right().0, bounds.bottom().0),
+    ]
+    .map(|(px, py)| (a * px + b * py + x, c * px + d * py + y));
+    let (mut left, mut top) = corners[0];
+    let (mut right, mut bottom) = corners[0];
+    for (px, py) in corners {
+        left = left.min(px);
+        top = top.min(py);
+        right = right.max(px);
+        bottom = bottom.max(py);
+    }
+    Bounds {
+        origin: point(ScaledPixels(left), ScaledPixels(top)),
+        size: crate::size(ScaledPixels(right - left), ScaledPixels(bottom - top)),
+    }
+}
+
+/// What presenting a frame asks of the GPU.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameCost {
+    /// Draw calls.
+    pub draws: usize,
+    /// Bytes of primitives sent to the GPU.
+    pub uploaded: usize,
+    /// Pixels drawn and presented.
+    pub pixels: u64,
+}
+
+impl Scene {
+    fn shown_sprites(&self, size: Size<DevicePixels>) -> Vec<ShownSprite> {
+        self.animations
+            .iter()
+            .filter_map(|animation| {
+                if animation.image.is_some() {
+                    let sprite = self.polychrome_sprites.get(animation.sprite_index)?;
+                    let shown = sprite.bounds.intersect(&sprite.content_mask.bounds);
+                    Some(ShownSprite {
+                        area: pixels(shown, size),
+                        bounds: sprite.bounds,
+                        transformation: TransformationMatrix::unit(),
+                        color: Hsla::default(),
+                    })
+                } else {
+                    let sprite = self.monochrome_sprites.get(animation.sprite_index)?;
+                    let shown = transformed(sprite.bounds, &sprite.transformation)
+                        .intersect(&sprite.content_mask.bounds);
+                    Some(ShownSprite {
+                        area: pixels(shown, size),
+                        bounds: sprite.bounds,
+                        transformation: sprite.transformation,
+                        color: sprite.color,
+                    })
+                }
+            })
+            .collect()
+    }
+
+    /// Where each animated sprite is now, in the order they were painted.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn animated_bounds(&self) -> Vec<Bounds<ScaledPixels>> {
+        self.animations
+            .iter()
+            .filter_map(|animation| {
+                if animation.image.is_some() {
+                    let sprite = self.polychrome_sprites.get(animation.sprite_index)?;
+                    Some(sprite.bounds)
+                } else {
+                    let sprite = self.monochrome_sprites.get(animation.sprite_index)?;
+                    Some(transformed(sprite.bounds, &sprite.transformation))
+                }
+            })
+            .collect()
+    }
+
+    /// The cost of presenting this scene in a window of `size` when `redraw` has to be drawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn cost(&self, redraw: &Redraw, size: Size<DevicePixels>) -> FrameCost {
+        use std::mem::size_of_val;
+        let calls = self.batches().count() + usize::from(!self.quads.is_empty());
+        let moving = size_of_val(self.monochrome_sprites.as_slice())
+            + size_of_val(self.polychrome_sprites.as_slice());
+        let still = size_of_val(self.shadows.as_slice())
+            + size_of_val(self.quads.as_slice())
+            + size_of_val(self.underlines.as_slice())
+            + size_of_val(self.subpixel_sprites.as_slice())
+            + self.paths.iter().map(PaintedPath::tile_count).sum::<usize>()
+                * std::mem::size_of::<PathTile>();
+        let area = |size: Size<DevicePixels>| size.width.0 as u64 * size.height.0 as u64;
+        match redraw {
+            Redraw::All => FrameCost {
+                draws: calls,
+                uploaded: moving + still,
+                pixels: area(size),
+            },
+            Redraw::Parts(parts) => FrameCost {
+                draws: calls * parts.len(),
+                uploaded: moving + if self.paths.is_empty() { 0 } else { still },
+                pixels: parts.iter().map(|part| area(part.size)).sum(),
+            },
+        }
     }
 }
 

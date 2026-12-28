@@ -1,0 +1,287 @@
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index 5ab91679..129761ee 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
+ use gpui_util::ResultExt;
+ use windows::{
+     Win32::{
+-        Foundation::HWND,
++        Foundation::{HWND, RECT},
+         Graphics::{
+             Direct3D::*,
+             Direct3D11::*,
+@@ -53,6 +53,8 @@ pub(crate) struct DirectXRenderer {
+     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
+     /// meaning we lost all the allocated gpu textures and scene resources.
+     skip_draws: bool,
++    shown: Shown,
++    shown_background: WindowBackgroundAppearance,
+ }
+ 
+ /// Direct3D objects
+@@ -194,6 +196,8 @@ impl DirectXRenderer {
+             width: 1,
+             height: 1,
+             skip_draws: false,
++            shown: Shown::default(),
++            shown_background: WindowBackgroundAppearance::Opaque,
+         })
+     }
+ 
+@@ -201,7 +205,12 @@ impl DirectXRenderer {
+         self.atlas.clone()
+     }
+ 
+-    fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
++    fn pre_draw(
++        &self,
++        clear_color: &[f32; 4],
++        depth_scale: f32,
++        parts: Option<&[RECT]>,
++    ) -> Result<()> {
+         let resources = self.resources.as_ref().expect("resources missing");
+         let device_context = &self
+             .devices
+@@ -221,14 +230,20 @@ impl DirectXRenderer {
+                 _pad: [0; 2],
+             }],
+         )?;
++        let target = resources
++            .render_target_view
++            .as_ref()
++            .context("missing render target view")?;
+         unsafe {
+-            device_context.ClearRenderTargetView(
+-                resources
+-                    .render_target_view
++            match parts {
++                Some(parts) => self
++                    .devices
+                     .as_ref()
+-                    .context("missing render target view")?,
+-                clear_color,
+-            );
++                    .and_then(|devices| devices.device_context1.as_ref())
++                    .context("missing device context")?
++                    .ClearView(target, clear_color, Some(parts)),
++                None => device_context.ClearRenderTargetView(target, clear_color),
++            }
+             device_context.ClearDepthStencilView(
+                 resources
+                     .depth_stencil_view
+@@ -272,6 +287,23 @@ impl DirectXRenderer {
+         result.ok().context("Presenting swap chain failed")
+     }
+ 
++    fn present_parts(&mut self, parts: &mut [RECT]) -> Result<()> {
++        let parameters = DXGI_PRESENT_PARAMETERS {
++            DirtyRectsCount: parts.len() as u32,
++            pDirtyRects: parts.as_mut_ptr(),
++            pScrollRect: std::ptr::null_mut(),
++            pScrollOffset: std::ptr::null_mut(),
++        };
++        let result = unsafe {
++            self.resources
++                .as_ref()
++                .expect("resources missing")
++                .swap_chain
++                .Present1(0, DXGI_PRESENT(0), &parameters)
++        };
++        result.ok().context("Presenting swap chain failed")
++    }
++
+     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
+         try_to_recover_from_device_lost(|| {
+             self.handle_device_lost_impl(directx_devices)
+@@ -344,6 +376,7 @@ impl DirectXRenderer {
+         self.pipelines = pipelines;
+         self.direct_composition = direct_composition;
+         self.skip_draws = true;
++        self.shown.forget();
+         Ok(())
+     }
+ 
+@@ -357,19 +390,64 @@ impl DirectXRenderer {
+             // and so likely do not have the textures anymore that are required for drawing
+             return Ok(());
+         }
+-        self.render(scene, background_appearance)?;
+-        self.present()
++        if self.shown_background != background_appearance {
++            self.shown_background = background_appearance;
++            self.shown.forget();
++        }
++        let size = size(
++            DevicePixels(self.width as i32),
++            DevicePixels(self.height as i32),
++        );
++        let can_clear_parts = self
++            .devices
++            .as_ref()
++            .is_some_and(|devices| devices.device_context1.is_some());
++        let parts = match self.shown.redraw(scene, size) {
++            Redraw::Parts(parts) if can_clear_parts => Some(parts),
++            _ => None,
++        };
++        let presented = match parts {
++            Some(parts) => {
++                let mut parts: Vec<RECT> = parts
++                    .iter()
++                    .map(|part| RECT {
++                        left: part.left().0,
++                        top: part.top().0,
++                        right: part.right().0,
++                        bottom: part.bottom().0,
++                    })
++                    .collect();
++                if parts.is_empty() {
++                    parts.push(RECT {
++                        left: 0,
++                        top: 0,
++                        right: 1,
++                        bottom: 1,
++                    });
++                }
++                self.render(scene, background_appearance, Some(&parts))
++                    .and_then(|()| self.present_parts(&mut parts))
++            }
++            None => self
++                .render(scene, background_appearance, None)
++                .and_then(|()| self.present()),
++        };
++        if presented.is_err() {
++            self.shown.forget();
++        }
++        presented
+     }
+ 
+-    /// Clear the render target for `background_appearance` and encode every
+-    /// primitive batch of `scene` into it, without presenting. Shared by
+-    /// [`draw`](Self::draw) (which then presents) and
+-    /// [`render_to_image`](Self::render_to_image) (which reads the target back
+-    /// instead), so the two cannot drift.
++    /// Clear the render target for `background_appearance` and encode the
++    /// primitive batches of `scene` into it, without presenting: everything, or
++    /// only what falls into `parts`. Shared by [`draw`](Self::draw) (which then
++    /// presents) and [`render_to_image`](Self::render_to_image) (which reads the
++    /// target back instead), so the two cannot drift.
+     fn render(
+         &mut self,
+         scene: &Scene,
+         background_appearance: WindowBackgroundAppearance,
++        parts: Option<&[RECT]>,
+     ) -> Result<()> {
+         let depth_scale = quad_depth_scale(scene.quads.len());
+         self.pre_draw(
+@@ -378,9 +456,39 @@ impl DirectXRenderer {
+                 _ => [0.0f32; 4],
+             },
+             depth_scale,
++            parts,
+         )?;
+-        self.upload_scene_buffers(scene)?;
++        // Still primitives are still in the GPU's buffers when only sprites moved. Paths are
++        // sent again, as another window binds its own over them.
++        if parts.is_some() && scene.paths.is_empty() {
++            self.upload_sprite_buffers(scene)?;
++        } else {
++            self.upload_scene_buffers(scene)?;
++        }
++
++        match parts {
++            Some(parts) => {
++                let devices = self.devices.clone().context("devices missing")?;
++                set_rasterizer_state(&devices.device, &devices.device_context, true)?;
++                let drawn = parts.iter().try_for_each(|part| {
++                    unsafe {
++                        devices
++                            .device_context
++                            .RSSetScissorRects(Some(slice::from_ref(part)))
++                    };
++                    self.set_viewport_depth_range(0.0, 1.0)?;
++                    self.draw_batches(scene, depth_scale)
++                });
++                set_rasterizer_state(&devices.device, &devices.device_context, false)?;
++                drawn?;
++            }
++            None => self.draw_batches(scene, depth_scale)?,
++        }
++        self.discard_depth_buffer();
++        Ok(())
++    }
+ 
++    fn draw_batches(&mut self, scene: &Scene, depth_scale: f32) -> Result<()> {
+         let annotation = self
+             .devices
+             .as_ref()
+@@ -456,7 +564,6 @@ impl DirectXRenderer {
+                 )
+             })?;
+         }
+-        self.discard_depth_buffer();
+         Ok(())
+     }
+ 
+@@ -478,7 +585,8 @@ impl DirectXRenderer {
+             !self.skip_draws,
+             "render_to_image unavailable while recovering from a lost device"
+         );
+-        self.render(scene, background_appearance)?;
++        self.shown.forget();
++        self.render(scene, background_appearance, None)?;
+ 
+         let devices = self.devices.as_ref().context("devices missing")?;
+         let device = &devices.device;
+@@ -576,6 +684,7 @@ impl DirectXRenderer {
+         }
+         self.width = width;
+         self.height = height;
++        self.shown.forget();
+ 
+         // Clear the render target before resizing
+         let devices = self.devices.as_ref().context("devices missing")?;
+@@ -673,6 +782,12 @@ impl DirectXRenderer {
+             )?;
+         }
+ 
++        self.upload_sprite_buffers(scene)
++    }
++
++    fn upload_sprite_buffers(&mut self, scene: &Scene) -> Result<()> {
++        let devices = self.devices.as_ref().context("devices missing")?;
++
+         if !scene.monochrome_sprites.is_empty() {
+             self.pipelines.mono_sprites.update_buffer(
+                 &devices.device,
+@@ -925,7 +1040,7 @@ impl DirectXResources {
+             depth_stencil_view,
+             viewport,
+         ) = create_resources(devices, &swap_chain, width, height)?;
+-        set_rasterizer_state(&devices.device, &devices.device_context)?;
++        set_rasterizer_state(&devices.device, &devices.device_context, false)?;
+ 
+         Ok(Self {
+             swap_chain,
+@@ -1480,7 +1595,11 @@ fn create_depth_stencil_texture_and_view(
+ }
+ 
+ #[inline]
+-fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Result<()> {
++fn set_rasterizer_state(
++    device: &ID3D11Device,
++    device_context: &ID3D11DeviceContext,
++    scissor: bool,
++) -> Result<()> {
+     let desc = D3D11_RASTERIZER_DESC {
+         FillMode: D3D11_FILL_SOLID,
+         CullMode: D3D11_CULL_NONE,
+@@ -1489,7 +1608,7 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
+         DepthBiasClamp: 0.0,
+         SlopeScaledDepthBias: 0.0,
+         DepthClipEnable: true.into(),
+-        ScissorEnable: false.into(),
++        ScissorEnable: scissor.into(),
+         MultisampleEnable: true.into(),
+         AntialiasedLineEnable: false.into(),
+     };

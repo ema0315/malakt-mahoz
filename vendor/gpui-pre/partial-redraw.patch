@@ -1,0 +1,581 @@
+diff --git a/-windows/src/directx_renderer.rs b/-windows/src/directx_renderer.rs
+index 5ab91679..129761ee 100644
+--- a/-windows/src/directx_renderer.rs
++++ b/-windows/src/directx_renderer.rs
+@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
+ use gpui_util::ResultExt;
+ use windows::{
+     Win32::{
+-        Foundation::HWND,
++        Foundation::{HWND, RECT},
+         Graphics::{
+             Direct3D::*,
+             Direct3D11::*,
+@@ -53,6 +53,8 @@ pub(crate) struct DirectXRenderer {
+     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
+     /// meaning we lost all the allocated gpu textures and scene resources.
+     skip_draws: bool,
++    shown: Shown,
++    shown_background: WindowBackgroundAppearance,
+ }
+ 
+ /// Direct3D objects
+@@ -194,6 +196,8 @@ impl DirectXRenderer {
+             width: 1,
+             height: 1,
+             skip_draws: false,
++            shown: Shown::default(),
++            shown_background: WindowBackgroundAppearance::Opaque,
+         })
+     }
+ 
+@@ -201,7 +205,12 @@ impl DirectXRenderer {
+         self.atlas.clone()
+     }
+ 
+-    fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
++    fn pre_draw(
++        &self,
++        clear_color: &[f32; 4],
++        depth_scale: f32,
++        parts: Option<&[RECT]>,
++    ) -> Result<()> {
+         let resources = self.resources.as_ref().expect("resources missing");
+         let device_context = &self
+             .devices
+@@ -221,14 +230,20 @@ impl DirectXRenderer {
+                 _pad: [0; 2],
+             }],
+         )?;
++        let target = resources
++            .render_target_view
++            .as_ref()
++            .context("missing render target view")?;
+         unsafe {
+-            device_context.ClearRenderTargetView(
+-                resources
+-                    .render_target_view
++            match parts {
++                Some(parts) => self
++                    .devices
+                     .as_ref()
+-                    .context("missing render target view")?,
+-                clear_color,
+-            );
++                    .and_then(|devices| devices.device_context1.as_ref())
++                    .context("missing device context")?
++                    .ClearView(target, clear_color, Some(parts)),
++                None => device_context.ClearRenderTargetView(target, clear_color),
++            }
+             device_context.ClearDepthStencilView(
+                 resources
+                     .depth_stencil_view
+@@ -272,6 +287,23 @@ impl DirectXRenderer {
+         result.ok().context("Presenting swap chain failed")
+     }
+ 
++    fn present_parts(&mut self, parts: &mut [RECT]) -> Result<()> {
++        let parameters = DXGI_PRESENT_PARAMETERS {
++            DirtyRectsCount: parts.len() as u32,
++            pDirtyRects: parts.as_mut_ptr(),
++            pScrollRect: std::ptr::null_mut(),
++            pScrollOffset: std::ptr::null_mut(),
++        };
++        let result = unsafe {
++            self.resources
++                .as_ref()
++                .expect("resources missing")
++                .swap_chain
++                .Present1(0, DXGI_PRESENT(0), &parameters)
++        };
++        result.ok().context("Presenting swap chain failed")
++    }
++
+     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
+         try_to_recover_from_device_lost(|| {
+             self.handle_device_lost_impl(directx_devices)
+@@ -344,6 +376,7 @@ impl DirectXRenderer {
+         self.pipelines = pipelines;
+         self.direct_composition = direct_composition;
+         self.skip_draws = true;
++        self.shown.forget();
+         Ok(())
+     }
+ 
+@@ -357,19 +390,64 @@ impl DirectXRenderer {
+             // and so likely do not have the textures anymore that are required for drawing
+             return Ok(());
+         }
+-        self.render(scene, background_appearance)?;
+-        self.present()
++        if self.shown_background != background_appearance {
++            self.shown_background = background_appearance;
++            self.shown.forget();
++        }
++        let size = size(
++            DevicePixels(self.width as i32),
++            DevicePixels(self.height as i32),
++        );
++        let can_clear_parts = self
++            .devices
++            .as_ref()
++            .is_some_and(|devices| devices.device_context1.is_some());
++        let parts = match self.shown.redraw(scene, size) {
++            Redraw::Parts(parts) if can_clear_parts => Some(parts),
++            _ => None,
++        };
++        let presented = match parts {
++            Some(parts) => {
++                let mut parts: Vec<RECT> = parts
++                    .iter()
++                    .map(|part| RECT {
++                        left: part.left().0,
++                        top: part.top().0,
++                        right: part.right().0,
++                        bottom: part.bottom().0,
++                    })
++                    .collect();
++                if parts.is_empty() {
++                    parts.push(RECT {
++                        left: 0,
++                        top: 0,
++                        right: 1,
++                        bottom: 1,
++                    });
++                }
++                self.render(scene, background_appearance, Some(&parts))
++                    .and_then(|()| self.present_parts(&mut parts))
++            }
++            None => self
++                .render(scene, background_appearance, None)
++                .and_then(|()| self.present()),
++        };
++        if presented.is_err() {
++            self.shown.forget();
++        }
++        presented
+     }
+ 
+-    /// Clear the render target for `background_appearance` and encode every
+-    /// primitive batch of `scene` into it, without presenting. Shared by
+-    /// [`draw`](Self::draw) (which then presents) and
+-    /// [`render_to_image`](Self::render_to_image) (which reads the target back
+-    /// instead), so the two cannot drift.
++    /// Clear the render target for `background_appearance` and encode the
++    /// primitive batches of `scene` into it, without presenting: everything, or
++    /// only what falls into `parts`. Shared by [`draw`](Self::draw) (which then
++    /// presents) and [`render_to_image`](Self::render_to_image) (which reads the
++    /// target back instead), so the two cannot drift.
+     fn render(
+         &mut self,
+         scene: &Scene,
+         background_appearance: WindowBackgroundAppearance,
++        parts: Option<&[RECT]>,
+     ) -> Result<()> {
+         let depth_scale = quad_depth_scale(scene.quads.len());
+         self.pre_draw(
+@@ -378,9 +456,39 @@ impl DirectXRenderer {
+                 _ => [0.0f32; 4],
+             },
+             depth_scale,
++            parts,
+         )?;
+-        self.upload_scene_buffers(scene)?;
++        // Still primitives are still in the GPU's buffers when only sprites moved. Paths are
++        // sent again, as another window binds its own over them.
++        if parts.is_some() && scene.paths.is_empty() {
++            self.upload_sprite_buffers(scene)?;
++        } else {
++            self.upload_scene_buffers(scene)?;
++        }
++
++        match parts {
++            Some(parts) => {
++                let devices = self.devices.clone().context("devices missing")?;
++                set_rasterizer_state(&devices.device, &devices.device_context, true)?;
++                let drawn = parts.iter().try_for_each(|part| {
++                    unsafe {
++                        devices
++                            .device_context
++                            .RSSetScissorRects(Some(slice::from_ref(part)))
++                    };
++                    self.set_viewport_depth_range(0.0, 1.0)?;
++                    self.draw_batches(scene, depth_scale)
++                });
++                set_rasterizer_state(&devices.device, &devices.device_context, false)?;
++                drawn?;
++            }
++            None => self.draw_batches(scene, depth_scale)?,
++        }
++        self.discard_depth_buffer();
++        Ok(())
++    }
+ 
++    fn draw_batches(&mut self, scene: &Scene, depth_scale: f32) -> Result<()> {
+         let annotation = self
+             .devices
+             .as_ref()
+@@ -456,7 +564,6 @@ impl DirectXRenderer {
+                 )
+             })?;
+         }
+-        self.discard_depth_buffer();
+         Ok(())
+     }
+ 
+@@ -478,7 +585,8 @@ impl DirectXRenderer {
+             !self.skip_draws,
+             "render_to_image unavailable while recovering from a lost device"
+         );
+-        self.render(scene, background_appearance)?;
++        self.shown.forget();
++        self.render(scene, background_appearance, None)?;
+ 
+         let devices = self.devices.as_ref().context("devices missing")?;
+         let device = &devices.device;
+@@ -576,6 +684,7 @@ impl DirectXRenderer {
+         }
+         self.width = width;
+         self.height = height;
++        self.shown.forget();
+ 
+         // Clear the render target before resizing
+         let devices = self.devices.as_ref().context("devices missing")?;
+@@ -673,6 +782,12 @@ impl DirectXRenderer {
+             )?;
+         }
+ 
++        self.upload_sprite_buffers(scene)
++    }
++
++    fn upload_sprite_buffers(&mut self, scene: &Scene) -> Result<()> {
++        let devices = self.devices.as_ref().context("devices missing")?;
++
+         if !scene.monochrome_sprites.is_empty() {
+             self.pipelines.mono_sprites.update_buffer(
+                 &devices.device,
+@@ -925,7 +1040,7 @@ impl DirectXResources {
+             depth_stencil_view,
+             viewport,
+         ) = create_resources(devices, &swap_chain, width, height)?;
+-        set_rasterizer_state(&devices.device, &devices.device_context)?;
++        set_rasterizer_state(&devices.device, &devices.device_context, false)?;
+ 
+         Ok(Self {
+             swap_chain,
+@@ -1480,7 +1595,11 @@ fn create_depth_stencil_texture_and_view(
+ }
+ 
+ #[inline]
+-fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Result<()> {
++fn set_rasterizer_state(
++    device: &ID3D11Device,
++    device_context: &ID3D11DeviceContext,
++    scissor: bool,
++) -> Result<()> {
+     let desc = D3D11_RASTERIZER_DESC {
+         FillMode: D3D11_FILL_SOLID,
+         CullMode: D3D11_CULL_NONE,
+@@ -1489,7 +1608,7 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
+         DepthBiasClamp: 0.0,
+         SlopeScaledDepthBias: 0.0,
+         DepthClipEnable: true.into(),
+-        ScissorEnable: false.into(),
++        ScissorEnable: scissor.into(),
+         MultisampleEnable: true.into(),
+         AntialiasedLineEnable: false.into(),
+     };
+diff --git a/src/scene.rs b/src/scene.rs
+index 16639ef9..660b6235 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -5,13 +5,21 @@ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
++    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DevicePixels, Edges,
++    HitboxId, Hsla,
+     NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
+-    bounds_tree::BoundsTree,
++    bounds_tree::BoundsTree, point,
+ };
+ use smallvec::SmallVec;
+ use std::{
+-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
++    collections::VecDeque,
++    fmt::Debug,
++    iter::Peekable,
++    ops::Range,
++    rc::Rc,
++    slice,
++    sync::atomic::{AtomicU64, Ordering},
++    time::Duration,
+ };
+ 
+ #[expect(missing_docs)]
+@@ -68,6 +76,7 @@ pub struct Scene {
+     round_clips: Vec<RoundClip>,
+     round_clip_starts: Vec<usize>,
+     round_clip_records: Vec<(RoundClip, Range<usize>)>,
++    revision: u64,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -579,6 +588,8 @@ impl Scene {
+ 
+     pub fn finish(&mut self) {
+         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
++        static REVISION: AtomicU64 = AtomicU64::new(1);
++        self.revision = REVISION.fetch_add(1, Ordering::Relaxed);
+         let keys = &mut Vec::new();
+         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
+@@ -1842,6 +1853,211 @@ impl From<PaintedPath> for Primitive {
+     }
+ }
+ 
++/// What has to be drawn again to bring the window up to date with a scene.
++#[derive(Clone, Debug, PartialEq)]
++pub enum Redraw {
++    /// Every pixel.
++    All,
++    /// Only these areas, which do not overlap. Empty when nothing changed.
++    Parts(Vec<Bounds<DevicePixels>>),
++}
++
++/// The scene a window shows, as far as needed to tell which areas of it changed: while the
++/// same scene is presented again, only its animated sprites can differ.
++#[derive(Default)]
++pub struct Shown {
++    revision: u64,
++    size: Size<DevicePixels>,
++    sprites: Vec<ShownSprite>,
++}
++
++#[derive(PartialEq)]
++struct ShownSprite {
++    area: Option<Bounds<DevicePixels>>,
++    bounds: Bounds<ScaledPixels>,
++    transformation: TransformationMatrix,
++    color: Hsla,
++}
++
++const MOST_PARTS: usize = 8;
++
++impl Shown {
++    /// Returns what has to be drawn to show `scene` in a window of `size` over what was
++    /// shown before, and remembers `scene` as what is shown.
++    pub fn redraw(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Redraw {
++        let sprites = scene.shown_sprites(size);
++        let same = self.revision == scene.revision
++            && self.size == size
++            && self.sprites.len() == sprites.len();
++        let redraw = if same {
++            let mut parts = Vec::new();
++            for (old, new) in self.sprites.iter().zip(&sprites) {
++                if old != new {
++                    for area in [old.area, new.area].into_iter().flatten() {
++                        add_part(&mut parts, area);
++                    }
++                }
++            }
++            if parts.len() > MOST_PARTS {
++                let all = parts
++                    .iter()
++                    .copied()
++                    .reduce(|a, b| a.union(&b))
++                    .unwrap_or_default();
++                parts = vec![all];
++            }
++            Redraw::Parts(parts)
++        } else {
++            Redraw::All
++        };
++        self.revision = scene.revision;
++        self.size = size;
++        self.sprites = sprites;
++        redraw
++    }
++
++    /// Makes the next [`Self::redraw`] draw everything.
++    pub fn forget(&mut self) {
++        self.revision = 0;
++    }
++}
++
++/// Adds `area`, joined with every part it overlaps.
++fn add_part(parts: &mut Vec<Bounds<DevicePixels>>, mut area: Bounds<DevicePixels>) {
++    while let Some(index) = parts.iter().position(|part| part.intersects(&area)) {
++        area = area.union(&parts.swap_remove(index));
++    }
++    parts.push(area);
++}
++
++/// The pixels of a window of `size` that `shown` can reach, with a pixel to spare for
++/// anti-aliasing.
++fn pixels(shown: Bounds<ScaledPixels>, size: Size<DevicePixels>) -> Option<Bounds<DevicePixels>> {
++    if shown.size.width.0 <= 0. || shown.size.height.0 <= 0. {
++        return None;
++    }
++    let left = (shown.left().0.floor() as i32 - 1).max(0);
++    let top = (shown.top().0.floor() as i32 - 1).max(0);
++    let right = (shown.right().0.ceil() as i32 + 1).min(size.width.0);
++    let bottom = (shown.bottom().0.ceil() as i32 + 1).min(size.height.0);
++    (right > left && bottom > top).then(|| Bounds {
++        origin: point(DevicePixels(left), DevicePixels(top)),
++        size: crate::size(DevicePixels(right - left), DevicePixels(bottom - top)),
++    })
++}
++
++/// The smallest rectangle around `bounds` after `matrix` moved it.
++fn transformed(bounds: Bounds<ScaledPixels>, matrix: &TransformationMatrix) -> Bounds<ScaledPixels> {
++    let [[a, b], [c, d]] = matrix.rotation_scale;
++    let [x, y] = matrix.translation;
++    let corners = [
++        (bounds.left().0, bounds.top().0),
++        (bounds.right().0, bounds.top().0),
++        (bounds.left().0, bounds.bottom().0),
++        (bounds.right().0, bounds.bottom().0),
++    ]
++    .map(|(px, py)| (a * px + b * py + x, c * px + d * py + y));
++    let (mut left, mut top) = corners[0];
++    let (mut right, mut bottom) = corners[0];
++    for (px, py) in corners {
++        left = left.min(px);
++        top = top.min(py);
++        right = right.max(px);
++        bottom = bottom.max(py);
++    }
++    Bounds {
++        origin: point(ScaledPixels(left), ScaledPixels(top)),
++        size: crate::size(ScaledPixels(right - left), ScaledPixels(bottom - top)),
++    }
++}
++
++/// What presenting a frame asks of the GPU.
++#[cfg(any(test, feature = "test-support"))]
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct FrameCost {
++    /// Draw calls.
++    pub draws: usize,
++    /// Bytes of primitives sent to the GPU.
++    pub uploaded: usize,
++    /// Pixels drawn and presented.
++    pub pixels: u64,
++}
++
++impl Scene {
++    fn shown_sprites(&self, size: Size<DevicePixels>) -> Vec<ShownSprite> {
++        self.animations
++            .iter()
++            .filter_map(|animation| {
++                if animation.image.is_some() {
++                    let sprite = self.polychrome_sprites.get(animation.sprite_index)?;
++                    let shown = sprite.bounds.intersect(&sprite.content_mask.bounds);
++                    Some(ShownSprite {
++                        area: pixels(shown, size),
++                        bounds: sprite.bounds,
++                        transformation: TransformationMatrix::unit(),
++                        color: Hsla::default(),
++                    })
++                } else {
++                    let sprite = self.monochrome_sprites.get(animation.sprite_index)?;
++                    let shown = transformed(sprite.bounds, &sprite.transformation)
++                        .intersect(&sprite.content_mask.bounds);
++                    Some(ShownSprite {
++                        area: pixels(shown, size),
++                        bounds: sprite.bounds,
++                        transformation: sprite.transformation,
++                        color: sprite.color,
++                    })
++                }
++            })
++            .collect()
++    }
++
++    /// Where each animated sprite is now, in the order they were painted.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn animated_bounds(&self) -> Vec<Bounds<ScaledPixels>> {
++        self.animations
++            .iter()
++            .filter_map(|animation| {
++                if animation.image.is_some() {
++                    let sprite = self.polychrome_sprites.get(animation.sprite_index)?;
++                    Some(sprite.bounds)
++                } else {
++                    let sprite = self.monochrome_sprites.get(animation.sprite_index)?;
++                    Some(transformed(sprite.bounds, &sprite.transformation))
++                }
++            })
++            .collect()
++    }
++
++    /// The cost of presenting this scene in a window of `size` when `redraw` has to be drawn.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn cost(&self, redraw: &Redraw, size: Size<DevicePixels>) -> FrameCost {
++        use std::mem::size_of_val;
++        let calls = self.batches().count() + usize::from(!self.quads.is_empty());
++        let moving = size_of_val(self.monochrome_sprites.as_slice())
++            + size_of_val(self.polychrome_sprites.as_slice());
++        let still = size_of_val(self.shadows.as_slice())
++            + size_of_val(self.quads.as_slice())
++            + size_of_val(self.underlines.as_slice())
++            + size_of_val(self.subpixel_sprites.as_slice())
++            + self.paths.iter().map(PaintedPath::tile_count).sum::<usize>()
++                * std::mem::size_of::<PathTile>();
++        let area = |size: Size<DevicePixels>| size.width.0 as u64 * size.height.0 as u64;
++        match redraw {
++            Redraw::All => FrameCost {
++                draws: calls,
++                uploaded: moving + still,
++                pixels: area(size),
++            },
++            Redraw::Parts(parts) => FrameCost {
++                draws: calls * parts.len(),
++                uploaded: moving + if self.paths.is_empty() { 0 } else { still },
++                pixels: parts.iter().map(|part| area(part.size)).sum(),
++            },
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/window.rs b/src/window.rs
+index 69c7f721..7487afe5 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3405,6 +3405,31 @@ impl Window {
+         self.draws
+     }
+ 
++    /// Moves the animated sprites of the most recently rendered frame to where they are
++    /// now, as a present does.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn advance_animations(&mut self, cx: &App) {
++        self.advance_scene_animations(cx);
++    }
++
++    /// Where each animated sprite of the most recently rendered frame is now.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn animated_bounds(&self) -> Vec<Bounds<ScaledPixels>> {
++        self.rendered_frame.scene.animated_bounds()
++    }
++
++    /// What presenting the most recently rendered frame over `shown` draws and costs.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn redraw_over(&self, shown: &mut crate::Shown) -> (crate::Redraw, crate::FrameCost) {
++        let size = self
++            .viewport_size
++            .map(|side| crate::DevicePixels((side.0 * self.scale_factor).round() as i32));
++        let scene = &self.rendered_frame.scene;
++        let redraw = shown.redraw(scene, size);
++        let cost = scene.cost(&redraw, size);
++        (redraw, cost)
++    }
++
+     /// How long the most recently rendered frame waits between presents while nothing
+     /// but timed transformations asks for them. `None` when nothing moves by itself.
+     #[cfg(any(test, feature = "test-support"))]

@@ -1,6 +1,6 @@
 # gpui-pre-windows（直したもの）
 
-crates.io の `gpui-pre-windows` 0.3.14 をそのまま写し、次の 2 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre-windows` 0.3.14 をそのまま写し、次の 3 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -23,3 +23,9 @@ IME の変換の窓の位置は、描いている途中ではなく、ウィン�
 2. `text-drop.patch`、`ime-position-later.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre-windows < vendor/gpui-pre-windows/text-drop.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、2 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
+
+動く面だけが変わるコマは、その範囲だけを描いて画面に出します（`partial-redraw.patch`。`vendor/gpui-pre` の同じ名前の直しを使う）。
+
+- 範囲ごとに切り抜き（scissor）を付けてその範囲を消して描き、`Present1` に範囲を渡します。残りは DXGI が前のコマから引き継ぎます。
+- パスがない場面では、GPU へ送り直すのは画像と文字の面だけです。
+- ウィンドウの大きさ・背景の変更、デバイスの作り直し、描画の失敗のあとは、全部を描き直します。
