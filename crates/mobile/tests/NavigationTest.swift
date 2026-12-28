@@ -1437,18 +1437,21 @@ private let turnLimit = 120
     private func settingsUnderFinger() async throws {
         for section in ["", "Appearance"] {
             if section.isEmpty { await tap("設定") } else { m.settings(section) }
-            await wait("settings shown") { m.layers.stack.last?.shown == true && button("dialog-close") != nil }
+            await wait("settings shown") { m.layers.stack.last?.shown == true && m.layers.stack.last?.settled == true && button("dialog-close") != nil }
             await settle(1)
             for place in [CGPoint(x: 0.5, y: 0.7), CGPoint(x: 0.6, y: 0.45)] {
                 var over = window.hitTest(CGPoint(x: window.bounds.width * place.x, y: window.bounds.height * place.y), with: nil)
                 var chain: [String] = []
                 var scrolls = false
+                var depth: Float = 1
                 while let next = over {
+                    depth *= next.layer.opacity
                     chain.append("\(type(of: next)) \(next.accessibilityIdentifier ?? "")")
                     if let page = next as? UIScrollView, page.panGestureRecognizer.isEnabled, page.isScrollEnabled { scrolls = true }
                     over = next.superview
                 }
                 check(scrolls, "settings reached by the finger at \(place): \(chain.prefix(8))")
+                check(depth > 0.99, "settings under the finger in sight at \(place): \(depth)")
             }
             m.layers.back()
             await wait("settings closed") { m.layers.stack.isEmpty }
