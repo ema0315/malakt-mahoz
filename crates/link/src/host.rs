@@ -472,6 +472,7 @@ fn welcome(shared: &Arc<Shared>, stream: TcpStream, from: IpAddr) {
     let Some(shaking) = Shaking::begin(shared, from) else {
         return;
     };
+    let nth = shared.next.fetch_add(1, Ordering::SeqCst);
     let shared = shared.clone();
     thread::spawn(move || {
         let shaken = channel::ready(&stream).and_then(|()| channel::kind(&stream));
@@ -489,7 +490,7 @@ fn welcome(shared: &Arc<Shared>, stream: TcpStream, from: IpAddr) {
         drop(shaking);
         let _ = match shaken {
             Ok((Some(once), shaken)) => take_in(&shared, once, shaken),
-            Ok((None, shaken)) => serve(&shared, shaken),
+            Ok((None, shaken)) => serve(&shared, shaken, nth),
             Err(e) => Err(e),
         };
     });
@@ -609,7 +610,7 @@ fn write(mut sender: Sender, queued: mpsc::Receiver<Out>) {
     sender.close();
 }
 
-fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
+fn serve(shared: &Shared, shaken: Shaken, nth: u64) -> Result<()> {
     let mut receiver = shaken.receiver;
     let first: Value = serde_json::from_slice(&receiver.receive_soon()?)?;
     receiver.patience(SILENCE)?;
@@ -620,7 +621,7 @@ fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
     let (out, queued) = mpsc::channel();
     let socket = receiver.socket()?;
     let line = Line {
-        id: shared.next.fetch_add(1, Ordering::SeqCst),
+        id: nth,
         device: device.clone(),
         from: Some(socket.peer_addr()?.ip()),
         out,
@@ -630,9 +631,12 @@ fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
     };
     {
         let mut lines = locked(&shared.lines);
-        for other in lines.values().filter(|other| other.device == device) {
-            other.close();
+        let mine = |other: &&Line| other.device == device;
+        if lines.values().filter(mine).any(|other| other.id > nth) {
+            line.close();
+            return Ok(());
         }
+        lines.values().filter(mine).for_each(Line::close);
         lines.insert(line.id, line.clone());
     }
     let sender = shaken.sender;

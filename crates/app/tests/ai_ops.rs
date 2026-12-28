@@ -240,23 +240,36 @@ fn two_workspaces_of_tasks() -> (Store, String) {
     (store, ws.id)
 }
 
-#[gpui_kit::test]
-fn the_ai_moves_to_a_workspace_and_filters_its_list(cx: &mut TestAppContext) {
+fn in_a_workspace(
+    cx: &mut TestAppContext,
+) -> (
+    World,
+    AnyWindowHandle,
+    Entity<MainView>,
+    Entity<AiPane>,
+    String,
+) {
     let (store, ws) = two_workspaces_of_tasks();
     let world = start(cx, store);
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
 
-    world.call("navigate", json!({"to": ws}), "とそれは書。");
-    say(cx, window, &pane, "族であったそうだこの");
+    world.call("navigate", json!({"to": ws}), "書。");
+    say(cx, window, &pane, "族");
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
+    (world, window, view, pane, ws)
+}
+
+#[gpui_kit::test]
+fn the_ai_moves_to_a_workspace_and_filters_its_list(cx: &mut TestAppContext) {
+    let (world, window, view, pane, _) = in_a_workspace(cx);
 
     world.call(
         "set_list_view",
         json!({"sort": "title", "descending": true, "query": "会場"}),
-        "た時ばかりは何。",
+        "何。",
     );
-    say(cx, window, &pane, "で生れたかとんと、始めて人間という");
+    say(cx, window, &pane, "猫");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.query.sort, Sort::Title);
@@ -267,27 +280,31 @@ fn the_ai_moves_to_a_workspace_and_filters_its_list(cx: &mut TestAppContext) {
         let search = view.read(cx).inputs.search.read(cx).value().to_string();
         assert_eq!(search, "会場", "した所でニャー");
     });
-    world.call(
-        "set_list_view",
-        json!({"clear_filters": true}),
-        "かったから。",
-    );
-    say(cx, window, &pane, "いた事だけは記憶");
+    world.call("set_list_view", json!({"clear_filters": true}), "から。");
+    say(cx, window, &pane, "事");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
 
-    world.call(
-        "set_list_view",
-        json!({"category": "当日"}),
-        "た時ばかりは何。",
-    );
-    say(cx, window, &pane, "とも思わなかったただ彼の");
+    world.call("set_list_view", json!({"tab": "others"}), "我。");
+    say(cx, window, &pane, "名");
+    cx.update(|cx| assert_eq!(view.read(cx).query.tab, malakt_core::view::Tab::Others));
+    world.call("set_list_view", json!({"tab": "open"}), "種族。");
+    say(cx, window, &pane, "時");
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
+}
+
+#[gpui_kit::test]
+fn the_ai_filters_its_list_by_a_label_that_exists(cx: &mut TestAppContext) {
+    let (world, window, view, pane, _) = in_a_workspace(cx);
+
+    world.call("set_list_view", json!({"category": "当日"}), "何。");
+    say(cx, window, &pane, "彼");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
     world.call(
         "set_list_view",
         json!({"category": "たし"}),
         "できませんでした。",
     );
-    say(cx, window, &pane, "の掌に載せられてぷうわり");
+    say(cx, window, &pane, "掌");
     let (text, error) = world.last_result();
     assert!(
         error && text.contains("たし") && text.contains("当日"),
@@ -298,43 +315,36 @@ fn the_ai_moves_to_a_workspace_and_filters_its_list(cx: &mut TestAppContext) {
         assert_eq!(v.query.category.as_deref(), Some("当日"));
         assert_eq!(v.visible.len(), 1);
     });
-    world.call(
-        "set_list_view",
-        json!({"clear_filters": true}),
-        "かったから。",
-    );
-    say(cx, window, &pane, "いた事だけは記憶");
-
-    world.call("set_list_view", json!({"tab": "others"}), "のは時々我。");
-    say(cx, window, &pane, "担当外のタブにして");
-    cx.update(|cx| assert_eq!(view.read(cx).query.tab, malakt_core::view::Tab::Others));
-    world.call("set_list_view", json!({"tab": "open"}), "獰悪な種族。");
-    say(cx, window, &pane, "というのは時々");
+    world.call("set_list_view", json!({"clear_filters": true}), "から。");
+    say(cx, window, &pane, "事");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
 }
 
-#[gpui_kit::test]
-fn the_ai_opens_a_task_and_changes_the_columns_and_panels(cx: &mut TestAppContext) {
-    let (store, ws) = two_workspaces_of_tasks();
-    let world = start(cx, store);
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
-
-    world.call("navigate", json!({"to": ws}), "とそれは書。");
-    say(cx, window, &pane, "族であったそうだこの");
-    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
-
+fn open_a_task(
+    cx: &mut TestAppContext,
+    world: &World,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    pane: &Entity<AiPane>,
+) -> String {
     let task = tasks(cx).into_iter().find(|t| t.title == "a こで").unwrap();
-    world.call("open_task", json!({"id": task.id}), "とそれは書。");
-    say(cx, window, &pane, "る吾輩はここで始めて");
+    world.call("open_task", json!({"id": task.id}), "書。");
+    say(cx, window, pane, "猫");
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.id.as_str())));
+    task.id
+}
+
+#[gpui_kit::test]
+fn the_ai_opens_a_task_and_changes_the_columns(cx: &mut TestAppContext) {
+    let (world, window, view, pane, _) = in_a_workspace(cx);
+    open_a_task(cx, &world, window, &view, &pane);
 
     world.call(
         "set_columns",
         json!({"columns": [{"column": "updated", "shown": false}, {"column": "due", "width": 200}], "order": ["due"]}),
-        "うだこの書。",
+        "書。",
     );
-    say(cx, window, &pane, "たから別段恐ろしい、生という人間中で");
+    say(cx, window, &pane, "生");
     cx.update(|cx| {
         let columns = &view.read(cx).columns;
         assert_eq!(columns[0].column, Column::Due);
@@ -343,29 +353,35 @@ fn the_ai_opens_a_task_and_changes_the_columns_and_panels(cx: &mut TestAppContex
             .iter()
             .any(|c| c.column == Column::Updated && c.hidden));
     });
+}
+
+#[gpui_kit::test]
+fn the_ai_changes_the_panels_and_reads_the_screen(cx: &mut TestAppContext) {
+    let (world, window, view, pane, ws) = in_a_workspace(cx);
+    let task = open_a_task(cx, &world, window, &view, &pane);
 
     world.call(
         "set_panels",
         json!({"sidebar": false, "detail_width": 700}),
-        "うだこの書。",
+        "書。",
     );
-    say(cx, window, &pane, "とで聞くとそれは書生、当時は何と");
+    say(cx, window, &pane, "何");
     cx.update(|cx| {
         let v = view.read(cx);
         assert!(v.sidebar_hidden);
         assert_eq!(v.panel_width, 700.);
     });
 
-    world.call("get_screen", json!({}), "という考も。");
-    say(cx, window, &pane, "々を捕？");
+    world.call("get_screen", json!({}), "考。");
+    say(cx, window, &pane, "々");
     let (result, _) = world.last_result();
     let screen: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(screen["shown"]["workspace_id"], ws.as_str());
-    assert_eq!(screen["open_task_id"], task.id.as_str());
+    assert_eq!(screen["open_task_id"], task.as_str());
     assert_eq!(screen["sidebar"], false);
 
-    world.call("open_dialog", json!({"name": "customize"}), "とそれは書。");
-    say(cx, window, &pane, "たただ彼の掌に載せら");
+    world.call("open_dialog", json!({"name": "customize"}), "書。");
+    say(cx, window, &pane, "彼");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
