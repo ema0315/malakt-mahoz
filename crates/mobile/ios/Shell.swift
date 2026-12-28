@@ -276,8 +276,8 @@ extension Mobile {
     func headerMenu(_ rect: CGRect) {
         var items: [Choice] = []
         if lockEnabled { items.append(Choice(tr("ロックする"), "lock") { [self] in lock() }) }
-        items.append(Choice(tr("元に戻す"), "undo-2") { [self] in undo() })
-        items.append(Choice(tr("やり直す"), "redo-2") { [self] in act("redo") })
+        items.append(Choice(tr("元に戻す"), "undo-2") { [self] in askUndo(false) })
+        items.append(Choice(tr("やり直す"), "redo-2") { [self] in askUndo(true) })
         items.append(Choice(tr("新しいウィンドウ"), "app-window") { [self] in pickPane() })
         items.append(Choice(tr("設定"), "settings") { [self] in settings() })
         items.append(Choice(tr("キー操作"), "keyboard") { [self] in keys() })

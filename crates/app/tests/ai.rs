@@ -5477,6 +5477,7 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 2);
 
     click(cx, window, "ai-tracked-undo");
+    click(cx, window, "confirm-undo");
     let now = all_tasks(cx).remove(0);
     assert_eq!(
         (now.percent, now.status, now.due),

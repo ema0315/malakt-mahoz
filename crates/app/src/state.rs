@@ -69,6 +69,8 @@ pub enum Modal {
     ArtifactEdit,
     Section(CustomizeSection),
     PluginApproval,
+    ConfirmUndo(bool, malakt_core::undo::Ask),
+    ConfirmTrackUndo(Id),
 }
 
 pub use malakt_core::settings::AI_PROMO_HIDDEN as AI_PROMO_SETTING;

@@ -510,6 +510,19 @@ private let earlierKeys: [String: String] = [
 
     func undo() { act("undo") }
 
+    func askUndo(_ redo: Bool) {
+        act("ask_undo", ["redo": redo]) { [self] asked in confirmUndo(redo, asked) }
+    }
+
+    private func confirmUndo(_ redo: Bool, _ asked: Record) {
+        let question = asked.text("question")
+        if question.isEmpty { return }
+        let action = redo ? tr("やり直す") : tr("元に戻す")
+        layers.confirm(action, question, action) { [self] in
+            act(redo ? "redo" : "undo", ["step": asked["step"]]) { [self] done in confirmUndo(redo, done) }
+        }
+    }
+
     func act(_ request: Record, then: @escaping (Record) -> Void = { _ in }) {
         run { [self] in
             let target = profile
