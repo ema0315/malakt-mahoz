@@ -66,6 +66,10 @@ fn task_height(table: bool, density: crate::theme::Rows) -> Pixels {
     }
 }
 
+fn due_height(narrow: bool, density: crate::theme::Rows) -> Pixels {
+    task_height(true, density) * if narrow { 1. } else { 0.72 }
+}
+
 pub(crate) fn row_sizes(
     rows: &[ListRow],
     table: bool,
@@ -438,6 +442,8 @@ fn glass(color: Hsla, cx: &App) -> Hsla {
 const APPEARANCE_WIDTH: Pixels = px(1280.);
 const APPEARANCE_HEIGHT: Pixels = px(700.);
 const PREVIEW_WIDTH: Pixels = px(300.);
+const PREVIEW_FRAME_HEIGHT: Pixels = px(236.);
+const PREVIEW_INSET: Pixels = px(12.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
 pub(crate) const NARROW: Pixels = px(448.);
@@ -3100,74 +3106,17 @@ impl MainView {
             .overflow_y_scrollbar()
             .p_6()
             .gap_3()
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap_x_3()
-                    .gap_y_2()
-                    .child(heading(say!("期限が近いタスク")))
-                    .child(div().flex_1())
-                    .child(
-                        Checkbox::new("due-mine")
-                            .py(px(4.))
-                            .my(px(-4.))
-                            .label(say!("自分の担当だけ"))
-                            .checked(self.due_mine)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.due_mine = *checked;
-                                this.reload(cx);
-                            })),
-                    ),
-            )
-            .child(if count == 0 {
-                div()
-                    .p_4()
-                    .rounded(feel::lg())
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(if self.due_mine {
-                        say!("自分が担当の、期限が近いタスクはありません。")
-                    } else {
-                        say!("期限が近いタスクはありません。")
-                    })
-            } else {
-                col()
-                    .h(task_height(true, crate::theme::rows(cx)) * count.min(8) as f32 + px(2.))
-                    .flex_none()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(feel::lg())
-                    .bg(glass(theme.popover, cx))
-                    .overflow_hidden()
-                    .relative()
-                    .child(crate::scroll::area(
-                        "due-list",
-                        &self.due_scroll,
-                        uniform_list(
-                            "due-list",
-                            count,
-                            cx.processor(move |this, range: Range<usize>, _, cx| {
-                                range
-                                    .map(|ix| this.render_due_row(ix, &due[ix], roomy, narrow, cx))
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .track_scroll(&self.due_scroll)
-                        .size_full(),
-                    ))
-                    .vertical_scrollbar(&self.due_scroll)
-            })
-            .child(div().mt_6().child(heading(say!("ワークスペース"; "page"))))
-            .child(row().flex_wrap().items_start().gap_3().children(
+            .child(heading(say!("ワークスペース"; "page")))
+            .child(row().flex_wrap().items_stretch().gap_3().children(
                 roots.into_iter().enumerate().map(|(ix, ws)| {
                     let id = ws.id.clone();
+                    let open = self.open_counts.get(&ws.id).copied().unwrap_or(0);
                     row()
                         .id(("home-ws", ix))
                         .elevate(Elevation::Low, cx)
-                        .w(px(248.))
+                        .flex_1()
+                        .min_w(px(180.))
+                        .max_w(px(320.))
                         .p_2()
                         .pr_3()
                         .gap_2p5()
@@ -3215,9 +3164,13 @@ impl MainView {
                                 }),
                         )
                         .child(
-                            app_icon("chevron-right")
-                                .small()
-                                .text_color(theme.muted_foreground),
+                            div()
+                                .id(("home-ws-count", ix))
+                                .flex_none()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(open.to_string())
+                                .test_support(),
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.go(Nav::Workspace(id.clone()), cx)
@@ -3225,6 +3178,67 @@ impl MainView {
                         .test_support()
                 }),
             ))
+            .child(
+                row()
+                    .mt_6()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_2()
+                    .child(heading(say!("期限が近いタスク")))
+                    .child(div().flex_1())
+                    .child(
+                        Checkbox::new("due-mine")
+                            .py(px(4.))
+                            .my(px(-4.))
+                            .label(say!("自分の担当だけ"))
+                            .checked(self.due_mine)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.due_mine = *checked;
+                                this.reload(cx);
+                            })),
+                    ),
+            )
+            .child(if count == 0 {
+                div()
+                    .p_4()
+                    .rounded(feel::lg())
+                    .border_1()
+                    .border_dashed()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(if self.due_mine {
+                        say!("自分が担当の、期限が近いタスクはありません。")
+                    } else {
+                        say!("期限が近いタスクはありません。")
+                    })
+            } else {
+                col()
+                    .h(due_height(narrow, crate::theme::rows(cx)) * count.min(10) as f32 + px(2.))
+                    .flex_none()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(feel::lg())
+                    .bg(glass(theme.popover, cx))
+                    .overflow_hidden()
+                    .relative()
+                    .child(crate::scroll::area(
+                        "due-list",
+                        &self.due_scroll,
+                        uniform_list(
+                            "due-list",
+                            count,
+                            cx.processor(move |this, range: Range<usize>, _, cx| {
+                                range
+                                    .map(|ix| this.render_due_row(ix, &due[ix], roomy, narrow, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.due_scroll)
+                        .size_full(),
+                    ))
+                    .vertical_scrollbar(&self.due_scroll)
+            })
     }
 
     fn read_only_mark(
@@ -3299,7 +3313,7 @@ impl MainView {
         row()
             .id(("due", ix))
             .w_full()
-            .h(task_height(true, crate::theme::rows(cx)))
+            .h(due_height(narrow, crate::theme::rows(cx)))
             .px_3()
             .gap_3()
             .when(ix + 1 < self.due.len(), |d| {
@@ -3360,17 +3374,6 @@ impl MainView {
         }
     }
 
-    fn select<T: Clone + 'static>(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        options: Vec<(SharedString, bool, T)>,
-        apply: fn(&mut MainView, T),
-        cx: &mut Context<Self>,
-    ) -> Div {
-        self.select_with(id, label, options, apply, false, cx)
-    }
-
     fn filter_select<T: Clone + 'static>(
         &self,
         id: &'static str,
@@ -3379,52 +3382,8 @@ impl MainView {
         apply: fn(&mut MainView, T),
         cx: &mut Context<Self>,
     ) -> Div {
-        self.select_with(id, label, options, apply, true, cx)
-    }
-
-    fn select_with<T: Clone + 'static>(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        options: Vec<(SharedString, bool, T)>,
-        apply: fn(&mut MainView, T),
-        clearable: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let reset = clearable
-            .then(|| options.first().map(|o| (!o.1, o.2.clone())))
-            .flatten();
-        let current = options
-            .iter()
-            .find(|o| o.1)
-            .map(|o| o.0.clone())
-            .unwrap_or_default();
-        let view = cx.entity().downgrade();
-        let button = button(id)
-            .framed(cx)
-            .w_full()
-            .child(
-                row()
-                    .w_full()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().truncate().child(current))
-                    .child(app_icon("chevron-down").xsmall().flex_none()),
-            )
-            .pop_menu(move |mut menu, _, _| {
-                for (label, checked, value) in options.iter().cloned() {
-                    let view = view.clone();
-                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                apply(this, value.clone());
-                                this.refilter();
-                                cx.notify();
-                            });
-                        },
-                    ));
-                }
-                menu
-            });
+        let reset = options.first().map(|o| (!o.1, o.2.clone()));
+        let button = self.option_menu(id, options, apply, cx);
         let control = row()
             .w_full()
             .gap_1()
@@ -3448,8 +3407,136 @@ impl MainView {
             })
     }
 
-    fn render_filters(&self, cx: &mut Context<Self>) -> Div {
+    fn option_menu<T: Clone + 'static>(
+        &self,
+        id: &'static str,
+        options: Vec<(SharedString, bool, T)>,
+        apply: fn(&mut MainView, T),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current = options
+            .iter()
+            .find(|o| o.1)
+            .map(|o| o.0.clone())
+            .unwrap_or_default();
+        let view = cx.entity().downgrade();
+        button(id)
+            .framed(cx)
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().truncate().child(current))
+                    .child(app_icon("chevron-down").xsmall().flex_none()),
+            )
+            .pop_menu(move |mut menu, _, _| {
+                for (label, checked, value) in options.iter().cloned() {
+                    let view = view.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                        move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                apply(this, value.clone());
+                                this.refilter();
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    fn render_list_controls(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
+        let q = &self.query;
+        let sort = Sort::ALL
+            .into_iter()
+            .map(|s| (SharedString::from(s.label()), q.sort == s, s))
+            .collect();
+        let narrowed = q.active_count() - usize::from(!q.q.trim().is_empty());
+        let label: SharedString = if narrowed == 0 {
+            say!("絞り込み").into()
+        } else {
+            say!("絞り込み {n}", n = narrowed).into()
+        };
+        let open = self.list_filters_open;
+        col()
+            .flex_none()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_3()
+                    .p_3()
+                    .child(
+                        col().flex_1().min_w(px(180.)).gap_1().child(
+                            row()
+                                .w_full()
+                                .gap_1()
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new(&self.inputs.search)
+                                            .id("task-search")
+                                            .aria_label(say!("検索"))
+                                            .prefix(app_icon("search").small()),
+                                    ),
+                                )
+                                .child(clear_filter(
+                                    "task-search-clear",
+                                    !q.q.trim().is_empty(),
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.query.q.clear();
+                                        this.inputs
+                                            .search
+                                            .update(cx, |s, cx| s.set_value("", window, cx));
+                                        this.load_inner_texts(cx);
+                                        this.refilter();
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                    )
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap_3()
+                            .child(feel::gloss(
+                                button("filters-toggle")
+                                    .framed(cx)
+                                    .map_button(|b| {
+                                        use gpui_kit::component::Selectable as _;
+                                        b.selected(open || narrowed > 0)
+                                    })
+                                    .child(
+                                        row().gap_1().child(label).child(
+                                            app_icon(if open {
+                                                "chevron-up"
+                                            } else {
+                                                "chevron-down"
+                                            })
+                                            .xsmall(),
+                                        ),
+                                    )
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.list_filters_open = !this.list_filters_open;
+                                        cx.notify();
+                                    })),
+                            ))
+                            .child(div().w(px(170.)).child(self.option_menu(
+                                "f-sort",
+                                sort,
+                                |this, v| this.query.sort = v,
+                                cx,
+                            ))),
+                    ),
+            )
+            .when(open, |d| d.child(self.render_filters(cx)))
+    }
+
+    fn render_filters(&self, cx: &mut Context<Self>) -> Div {
         let q = &self.query;
         let mut status = vec![(say!("すべて").into(), q.status.is_none(), None)];
         for s in Status::ALL {
@@ -3512,51 +3599,13 @@ impl MainView {
         for f in view::TimeFilter::ALL {
             time.push((f.label().into(), q.time == Some(f), Some(f)));
         }
-        let sort = Sort::ALL
-            .into_iter()
-            .map(|s| (SharedString::from(s.label()), q.sort == s, s))
-            .collect();
         row()
-            .flex_none()
+            .w_full()
             .flex_wrap()
             .items_end()
             .gap_3()
-            .p_3()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                col()
-                    .flex_1()
-                    .min_w(px(180.))
-                    .gap_1()
-                    .child(field_label(say!("検索"), cx))
-                    .child(
-                        row()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.inputs.search)
-                                        .id("task-search")
-                                        .aria_label(say!("検索"))
-                                        .prefix(app_icon("search").small()),
-                                ),
-                            )
-                            .child(clear_filter(
-                                "task-search-clear",
-                                !q.q.trim().is_empty(),
-                                cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.query.q.clear();
-                                    this.inputs
-                                        .search
-                                        .update(cx, |s, cx| s.set_value("", window, cx));
-                                    this.load_inner_texts(cx);
-                                    this.refilter();
-                                    cx.notify();
-                                }),
-                            )),
-                    ),
-            )
+            .px_3()
+            .pb_3()
             .child(self.filter_select(
                 "f-status",
                 say!("状態"),
@@ -3597,13 +3646,6 @@ impl MainView {
                 say!("予想工数"),
                 time,
                 |this, v| this.query.time = v,
-                cx,
-            ))
-            .child(self.select(
-                "f-sort",
-                say!("並び順"),
-                sort,
-                |this, v| this.query.sort = v,
                 cx,
             ))
     }
@@ -3927,7 +3969,7 @@ impl MainView {
                         cx,
                     )),
             )
-            .child(self.render_filters(cx))
+            .child(self.render_list_controls(cx))
             .when(!self.selected.is_empty(), |d| {
                 d.child(div().p_2().child(self.render_bulk_bar(cx)))
             })
@@ -8631,7 +8673,18 @@ impl MainView {
         };
         let title = (ix == 0 || laid.shown[ix - 1].page() != section.page())
             .then(|| section.page().label());
-        let mut block = col().w_full().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+        let beside =
+            if laid.with_preview && section.page() == crate::state::SettingsPage::Appearance {
+                PREVIEW_WIDTH
+            } else {
+                px(0.)
+            };
+        let mut block = col()
+            .w_full()
+            .max_w(SETTINGS_CONTENT_WIDTH + beside)
+            .pr(beside)
+            .gap_3()
+            .pb_8();
         if let Some(title) = title {
             block = block.child(div().px_1().pb_1().text_lg().child(title));
         }
@@ -8745,6 +8798,7 @@ impl MainView {
                 .child(div().min_w_0().child(section.label()))
                 .children(noted.map(|note| note_mark(section.label(), note, &theme)))
         });
+        let card = card.id(("settings-card", section.index())).test_support();
         if laid.arrange == Arrange::Columns && !laid.compact {
             return block
                 .child(
@@ -8936,25 +8990,25 @@ impl MainView {
                         .child(error),
                 )
             });
-        let preview = laid.with_preview.then(|| {
-            div()
-                .flex_none()
-                .w(PREVIEW_WIDTH)
-                .h_full()
-                .child(self.parts.place(
-                    PART_SETTINGS_PREVIEW,
-                    draw_settings_preview,
-                    crate::part::full(),
-                    cx,
-                ))
+        let content = content.when(laid.with_preview, |d| {
+            let part = self.parts.place(
+                PART_SETTINGS_PREVIEW,
+                draw_settings_preview,
+                crate::part::full(),
+                cx,
+            );
+            d.relative().child(beside_appearance(
+                part,
+                self.appearance_scroll.clone(),
+                laid.shown.clone(),
+            ))
         });
         let body = row()
             .flex_1()
             .min_h_0()
             .items_stretch()
             .child(nav)
-            .child(content)
-            .children(preview);
+            .child(content);
         let list = self.list_shown().map(|(key, fade)| {
             let over = self.list_dialog(key, cx);
             self.list_motion(over, fade)
@@ -9241,7 +9295,7 @@ impl MainView {
         });
         let frame = row()
             .relative()
-            .h(px(236.))
+            .h(PREVIEW_FRAME_HEIGHT)
             .items_stretch()
             .rounded(feel::lg())
             .overflow_hidden()
@@ -13726,6 +13780,74 @@ fn draw_settings_preview(
     cx: &mut Context<MainView>,
 ) -> AnyElement {
     this.appearance_preview(cx).into_any_element()
+}
+
+fn beside_appearance(
+    preview: AnyElement,
+    scroll: ListState,
+    shown: Vec<crate::state::CustomizeSection>,
+) -> impl IntoElement {
+    canvas(
+        move |content, window, cx| {
+            let (top, bottom) = appearance_span(&scroll, &shown)?;
+            let seen = scroll.viewport_bounds();
+            let height = PREVIEW_FRAME_HEIGHT + window.rem_size() * 2.;
+            let left = content.right() - PREVIEW_WIDTH - PREVIEW_INSET;
+            let clip = Bounds::from_corners(
+                point(left, top.max(seen.top())),
+                point(left + PREVIEW_WIDTH, bottom.min(seen.bottom())),
+            );
+            if clip.size.height <= px(0.) {
+                return None;
+            }
+            let at = point(left, top.max(seen.top()).min(bottom - height));
+            let mut preview = div()
+                .w(PREVIEW_WIDTH)
+                .h(height)
+                .child(preview)
+                .into_any_element();
+            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                preview.prepaint_as_root(at, size(PREVIEW_WIDTH, height).into(), window, cx)
+            });
+            Some((preview, clip))
+        },
+        |_, preview, window, cx| {
+            if let Some((mut preview, clip)) = preview {
+                window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                    preview.paint(window, cx)
+                });
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+fn appearance_span(
+    scroll: &ListState,
+    shown: &[crate::state::CustomizeSection],
+) -> Option<(Pixels, Pixels)> {
+    let own = |section: &crate::state::CustomizeSection| {
+        section.page() == crate::state::SettingsPage::Appearance
+    };
+    let first = shown.iter().position(own)?;
+    let last = shown.iter().rposition(own)?;
+    let seen = scroll.viewport_bounds();
+    let at = scroll.logical_scroll_top().item_ix;
+    if at > last {
+        return None;
+    }
+    let top = if at >= first {
+        seen.top()
+    } else {
+        scroll.bounds_for_item(first)?.top()
+    };
+    let bottom = scroll
+        .bounds_for_item(last)
+        .map_or(seen.bottom(), |b| b.bottom());
+    Some((top, bottom))
 }
 
 fn draw_modal(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {

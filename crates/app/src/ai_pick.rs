@@ -2,6 +2,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -14,7 +15,7 @@ use malakt_words::{mark, say};
 use crate::ai::Session;
 use crate::feel::{self, Lit};
 use crate::press::button;
-use crate::render::app_icon;
+use crate::render::{app_icon, chip};
 
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
@@ -50,6 +51,14 @@ pub enum PickerEvent {
     Added,
     Picked,
     Unset(Provider),
+}
+
+pub fn short_model(service: &str, label: &str) -> SharedString {
+    let shortened = label.split_once('/').and_then(|(maker, name)| {
+        let rest = maker.trim().strip_prefix(service)?.strip_prefix(' ')?;
+        Some(format!("{} / {}", rest.trim(), name.trim()))
+    });
+    shortened.unwrap_or_else(|| label.to_owned()).into()
 }
 
 pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<SharedString>)> {
@@ -187,6 +196,7 @@ pub struct AiPicker {
     aimed: Option<Entry>,
     scroll: UniformListScrollHandle,
     name: &'static str,
+    whole: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -223,8 +233,14 @@ impl AiPicker {
             aimed: None,
             scroll: UniformListScrollHandle::new(),
             name,
+            whole: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn whole(mut self) -> Self {
+        self.whole = true;
+        self
     }
 
     pub fn open(&self) -> Option<Kind> {
@@ -312,7 +328,7 @@ impl AiPicker {
         }
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open.take().is_some() {
             cx.notify();
         }
@@ -387,7 +403,11 @@ impl AiPicker {
             Entry::Head(_) | Entry::ModelsOf(_) => false,
         });
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.close(cx);
+        if self.whole && matches!(row, Entry::Service(_)) {
+            self.show(Kind::Model, window, cx);
+        } else {
+            self.close(cx);
+        }
         if added {
             cx.emit(PickerEvent::Added);
         }
@@ -451,7 +471,11 @@ impl AiPicker {
             Entry::Model { provider, id } => (
                 *provider == session.provider && id.as_ref() == session.model(),
                 None,
-                session.model_label(id),
+                if self.whole {
+                    short_model(provider.label(), &session.model_label(id))
+                } else {
+                    session.model_label(id)
+                },
                 None,
                 Some(id.clone()),
             ),
@@ -598,6 +622,166 @@ pub fn service_name(provider: Provider, named: bool) -> Div {
         .child(access_badge(provider.access(), named))
 }
 
+impl AiPicker {
+    fn service_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let provider = self.session.read(cx).provider;
+        div()
+            .p_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .id("ai-pick-service")
+                    .aria_label(provider.full_label())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(feel::md())
+                    .text_sm()
+                    .cursor_pointer()
+                    .lit(theme.muted, cx)
+                    .active(|s| s.opacity(0.6))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(theme.muted_foreground)
+                            .child(say!("サービス")),
+                    )
+                    .child(service_name(provider, true))
+                    .child(
+                        app_icon("chevron-right")
+                            .size_3p5()
+                            .text_color(theme.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.show(Kind::Service, window, cx)
+                    }))
+                    .test_support(),
+            )
+            .into_any_element()
+    }
+
+    fn model_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let session = self.session.read(cx);
+        let efforts = session.effort_choices();
+        let shown = session.effort_label();
+        let controls = session.model_controls();
+        if efforts.is_empty() && controls.is_empty() {
+            return None;
+        }
+        let values = session.model_values(session.model());
+        let title = |text: SharedString| {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        };
+        let line = || div().flex().flex_row().flex_wrap().gap_1();
+        let mut settings = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border);
+        if !efforts.is_empty() {
+            let mut chips = line();
+            for e in efforts {
+                let id = SharedString::from(format!("ai-pick-effort-{}", e.as_str()));
+                chips = chips.child(
+                    chip(id, e.label(), e.label() == shown, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.session.update(cx, |s, cx| s.set_effort(e, cx));
+                        }))
+                        .test_support(),
+                );
+            }
+            settings = settings
+                .child(title(say!("考える深さ").into()))
+                .child(chips);
+        }
+        for (ix, control) in controls.iter().enumerate().filter(|(_, c)| !c.switch) {
+            let current = malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
+            let mut chips = line();
+            for (cix, choice) in control.choices.iter().enumerate() {
+                let label = Some(malakt_ai::cursor::value_label(control, &choice.value))
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or_else(|| choice.label.clone());
+                let (id, value) = (control.id.clone(), choice.value.clone());
+                chips = chips.child(
+                    chip(
+                        ("ai-pick-param", ix * 16 + cix),
+                        label,
+                        choice.value == current,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.session
+                            .update(cx, |s, cx| s.set_model_param(&id, &value, cx));
+                    }))
+                    .test_support(),
+                );
+            }
+            settings = settings
+                .child(title(control.label.clone().into()))
+                .child(chips);
+        }
+        for (ix, control) in controls.iter().enumerate().filter(|(_, c)| c.switch) {
+            let current = malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
+            let Some(other) = control.choices.iter().find(|c| c.value != current) else {
+                continue;
+            };
+            let (id, value) = (control.id.clone(), other.value.clone());
+            let session = self.session.clone();
+            let row = SharedString::from(format!("ai-pick-switch-{id}"));
+            settings = settings.child(
+                div().flex().flex_row().child(
+                    div()
+                        .id(row)
+                        .child(
+                            Switch::new(("ai-pick-knob", ix))
+                                .label(control.label.clone())
+                                .checked(malakt_ai::cursor::is_on(current))
+                                .on_click(move |_, _, cx| {
+                                    session.update(cx, |s, cx| s.set_model_param(&id, &value, cx));
+                                }),
+                        )
+                        .test_support(),
+                ),
+            );
+        }
+        Some(settings.into_any_element())
+    }
+
+    fn step_effort(&mut self, right: bool, cx: &mut Context<Self>) -> bool {
+        if !self.whole || self.open != Some(Kind::Model) || !self.input.read(cx).value().is_empty()
+        {
+            return false;
+        }
+        let session = self.session.read(cx);
+        let efforts = session.effort_choices();
+        if efforts.is_empty() {
+            return false;
+        }
+        let shown = session.effort_label();
+        let at = efforts.iter().position(|e| e.label() == shown).unwrap_or(0);
+        let next = if right {
+            (at + 1).min(efforts.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        let effort = efforts[next];
+        self.session.update(cx, |s, cx| s.set_effort(effort, cx));
+        true
+    }
+}
+
 impl Render for AiPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -614,6 +798,7 @@ impl Render for AiPicker {
         let count = rows.len() - usize::from(foot.is_some());
         let measured = rows.iter().position(Entry::selectable);
         let shown = rows.clone();
+        let model_view = self.whole && self.open == Some(Kind::Model);
         let list = uniform_list(
             (self.name, 10_000usize),
             count,
@@ -641,12 +826,20 @@ impl Render for AiPicker {
                         cx.stop_propagation();
                         return;
                     }
+                    side @ ("left" | "right") => {
+                        if this.step_effort(side == "right", cx) {
+                            crate::caret::cancel(cx);
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
                     _ => return,
                 };
                 this.step(down, cx);
                 crate::caret::cancel(cx);
                 cx.stop_propagation();
             }))
+            .when(model_view, |d| d.child(self.service_row(cx)))
             .child(
                 div()
                     .flex()
@@ -682,6 +875,7 @@ impl Render for AiPicker {
                     .child(crate::scroll::area("ai-pick", &self.scroll, list))
                     .child(crate::scroll::bar("ai-pick", &self.scroll)),
             )
+            .children(model_view.then(|| self.model_settings(cx)).flatten())
             .when_some(foot, |d, foot| {
                 d.child(
                     div()
@@ -691,5 +885,23 @@ impl Render for AiPicker {
                         .child(foot),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_model;
+
+    #[test]
+    fn a_maker_that_starts_with_the_service_name_is_shortened() {
+        for (service, label, shown) in [
+            ("q7xk", "q7xk w8pt / y9fz", "w8pt / y9fz"),
+            ("q7xk", "q7xk w8pt/y9fz", "w8pt / y9fz"),
+            ("q7xk", "q7xk / y9fz", "q7xk / y9fz"),
+            ("q7xk", "q7xkw8pt / y9fz", "q7xkw8pt / y9fz"),
+            ("q7xk", "y9fz", "y9fz"),
+        ] {
+            assert_eq!(short_model(service, label).as_ref(), shown, "{label}");
+        }
     }
 }

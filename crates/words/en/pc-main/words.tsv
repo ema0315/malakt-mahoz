@@ -221,3 +221,4 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 ルーティン@page	Routines
 定時タスク@page	Scheduled tasks
 「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?
+絞り込み {n}	Filter {n}

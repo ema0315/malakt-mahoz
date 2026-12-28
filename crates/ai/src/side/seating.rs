@@ -16,6 +16,7 @@ pub struct Around {
     pub setting: Shell,
     pub windows: Shell,
     pub wsl: Option<Shell>,
+    pub fixed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +83,7 @@ pub fn shell_for(work: Option<&Work>, around: &Around, ready: impl Fn(&Shell) ->
         return setting;
     }
     let wanted = work
+        .filter(|_| !around.fixed)
         .and_then(|work| around.on(work.side, work.distro.as_deref()))
         .unwrap_or_else(|| setting.clone());
     let fallback = || match of_shell(&wanted) {
@@ -110,7 +112,7 @@ pub fn seat(work: Option<&Work>, around: &Around, ready: impl Fn(&Shell) -> bool
         Side::Windows => known == Some(Side::Windows),
     };
     Seat {
-        other: opposite(&shell, around, ready),
+        other: opposite(&shell, around, ready).filter(|_| !around.fixed),
         shell,
         own_tools,
     }
@@ -135,7 +137,7 @@ pub fn seated(
     ready: impl Fn(&Shell) -> bool,
 ) -> (Seat, bool) {
     let again = held
-        .filter(|_| !matches!(around.setting, Shell::Unix { .. }))
+        .filter(|_| !around.fixed && !matches!(around.setting, Shell::Unix { .. }))
         .filter(|held| held.switched && held.work.as_ref() == work)
         .filter(|held| held.setting == around.setting.profile_id())
         .and_then(|held| around.on(held.at.side, held.at.distro.as_deref()))
@@ -394,6 +396,15 @@ pub fn read_all(store: &Store) -> Sides {
     }
 }
 
+pub fn forget(store: &mut Store, chat: &str) -> malakt_core::Result<Sides> {
+    let mut sides = read_all(store);
+    if sides.remove(chat).is_some() {
+        let saved = serde_json::to_string(&sides)?;
+        store.set_setting(SIDES, Some(&saved))?;
+    }
+    Ok(sides)
+}
+
 pub fn keep(store: &mut Store, chat: &str, held: Held) -> malakt_core::Result<Sides> {
     let mut sides = read_all(store);
     if sides.get(chat) != Some(&held) {
@@ -420,6 +431,7 @@ mod tests {
             setting,
             windows: Shell::Cmd,
             wsl: Some(wsl("q7xk")),
+            fixed: false,
         }
     }
 
@@ -444,6 +456,26 @@ mod tests {
         assert_eq!((unknown.shell, unknown.own_tools), (Shell::Cmd, false));
         let unknown = seat(None, &around(wsl("zr4n")), all);
         assert_eq!((unknown.shell, unknown.own_tools), (wsl("zr4n"), true));
+    }
+
+    #[test]
+    fn a_chosen_shell_comes_before_the_work_folder_and_where_it_switched_to() {
+        let all = |_: &Shell| true;
+        let chosen = |setting: Shell| Around {
+            fixed: true,
+            ..around(setting)
+        };
+        let linux = work("/home/q7xk/a");
+        let kept = after_switching(linux.as_ref(), Shell::Cmd, &wsl("q7xk"));
+        let (picked, again) = seated(Some(&kept), linux.as_ref(), &chosen(Shell::Cmd), all);
+        assert_eq!(
+            (picked.shell, picked.other, again),
+            (Shell::Cmd, None, false)
+        );
+        let picked = seat(work(r"C:\q7xk").as_ref(), &chosen(wsl("zr4n")), all);
+        assert_eq!((picked.shell, picked.other), (wsl("zr4n"), None));
+        let lost = seat(None, &chosen(wsl("zr4n")), |shell| !shell.is_wsl());
+        assert_eq!(lost.shell, Shell::Cmd);
     }
 
     #[test]
@@ -643,6 +675,10 @@ mod tests {
         assert_eq!(read_held(&again, "w8cn"), Some(ran(&Shell::Cmd)));
         assert_eq!(read_held(&again, "p5tj"), None);
         assert_eq!(again.setting(SIDES).unwrap(), written);
+        let mut again = again;
+        forget(&mut again, "zr4n").unwrap();
+        assert_eq!(read_held(&again, "zr4n"), None);
+        assert_eq!(read_held(&again, "w8cn"), Some(ran(&Shell::Cmd)));
     }
 
     #[test]

@@ -1270,6 +1270,11 @@ private let turnLimit = 120
         await tap("filter:sort")
         await tap("menu:降順")
         await wait("rows upside down") { await visible() != up }
+        await tap("filter:priority")
+        await tap("menu:高")
+        await wait("priority chosen") { shows("clear:優先度") }
+        await tap("clear:優先度")
+        await wait("priority cleared") { !shows("clear:優先度") }
     }
 
     private func pickAll() async throws {
@@ -1942,6 +1947,7 @@ private let turnLimit = 120
         if let menu = button("メニュー"), let end = button("設定") {
             let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
             check(left.minX + Big.s.margin >= 12 && window.bounds.maxX - right.maxX + Big.s.margin >= 12, "room at the ends of the header")
+            check(left.maxY <= right.minY, "icons in the row under the title")
         }
         await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
     }
