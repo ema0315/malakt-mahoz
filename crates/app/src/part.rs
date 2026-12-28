@@ -825,6 +825,83 @@ mod tests {
         );
     }
 
+    struct Block {
+        rows: Rows<Block>,
+    }
+
+    fn draw_block(_: &mut Block, key: usize, _: &mut Window, _: &mut Context<Block>) -> AnyElement {
+        div()
+            .w_full()
+            .h(px(10.))
+            .bg(gpui_kit::rgb(0x102030 + key as u32))
+            .into_any_element()
+    }
+
+    impl Render for Block {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut rows = std::mem::take(&mut self.rows);
+            rows.begin(None);
+            let list = (0..3)
+                .map(|key| rows.place(key, key, draw_block, cx))
+                .collect::<Vec<_>>();
+            let list = rows.list(list);
+            self.rows = rows;
+            div().size_full().child(list)
+        }
+    }
+
+    struct Above {
+        lines: usize,
+        block: gpui_kit::Entity<Block>,
+    }
+
+    impl Render for Above {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let lines = (0..self.lines).map(|_| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .size(px(4.))
+                    .bg(gpui_kit::rgb(0xff0000))
+            });
+            div()
+                .size_full()
+                .children(lines)
+                .child(self.block.clone().cached(full()))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused(
+        cx: &mut TestAppContext,
+    ) {
+        let block = cx.new(|_| Block {
+            rows: Rows::default(),
+        });
+        let window = cx.add_window({
+            let block = block.clone();
+            move |_, _| Above { lines: 1, block }
+        });
+        let painted = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                format!("{:?}", window.painted_quads())
+            })
+            .unwrap()
+        };
+        painted(cx);
+        window
+            .update(cx, |above, _, cx| {
+                above.lines = 3;
+                cx.notify();
+            })
+            .unwrap();
+        let reused = painted(cx);
+        block.update(cx, |_, cx| cx.notify());
+        assert_eq!(painted(cx), reused);
+    }
+
     struct List {
         rows: Rows<List>,
         heights: Vec<f32>,

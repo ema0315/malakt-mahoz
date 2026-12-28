@@ -1,0 +1,202 @@
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -587,6 +587,7 @@
+     }
+ 
+     pub fn finish(&mut self) {
++        PAINTED_OPS.fetch_add(self.paint_operations.len() as u64, Ordering::Relaxed);
+         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+         static REVISION: AtomicU64 = AtomicU64::new(1);
+         self.revision = REVISION.fetch_add(1, Ordering::Relaxed);
+@@ -1865,6 +1866,7 @@
+ static FULL_REDRAWS: AtomicU64 = AtomicU64::new(0);
+ static PARTIAL_REDRAWS: AtomicU64 = AtomicU64::new(0);
+ static PARTIAL_PIXELS: AtomicU64 = AtomicU64::new(0);
++static PAINTED_OPS: AtomicU64 = AtomicU64::new(0);
+ 
+ /// What [`Shown::redraw`] has asked for in this process since it started.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -1875,6 +1877,8 @@
+     pub partial: u64,
+     /// Pixels in those parts.
+     pub partial_pixels: u64,
++    /// Paint operations in the frames that were painted.
++    pub ops: u64,
+ }
+ 
+ /// Returns [`RedrawCounts`] as they are now.
+@@ -1883,6 +1887,7 @@
+         full: FULL_REDRAWS.load(Ordering::Relaxed),
+         partial: PARTIAL_REDRAWS.load(Ordering::Relaxed),
+         partial_pixels: PARTIAL_PIXELS.load(Ordering::Relaxed),
++        ops: PAINTED_OPS.load(Ordering::Relaxed),
+     }
+ }
+ 
+--- a/src/text_system/line_layout.rs
++++ b/src/text_system/line_layout.rs
+@@ -511,6 +511,18 @@
+     wrapped_lines_index: usize,
+ }
+ 
++impl LineLayoutIndex {
++    /// Where this index is after the lines from `from` were carried to `to`.
++    pub(crate) fn moved(&self, from: &Self, to: &Self) -> Self {
++        Self {
++            font_generation: self.font_generation,
++            lines_index: self.lines_index - from.lines_index + to.lines_index,
++            wrapped_lines_index: self.wrapped_lines_index - from.wrapped_lines_index
++                + to.wrapped_lines_index,
++        }
++    }
++}
++
+ impl LineLayoutCache {
+     pub fn new(
+         platform_text_system: Arc<dyn PlatformTextSystem>,
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -359,9 +359,9 @@
+     }
+ }
+ 
+-struct ViewElementState {
+-    prepaint_range: Range<PrepaintStateIndex>,
+-    paint_range: Range<PaintIndex>,
++pub(crate) struct ViewElementState {
++    pub(crate) prepaint_range: Range<PrepaintStateIndex>,
++    pub(crate) paint_range: Range<PaintIndex>,
+     cache_key: ViewElementCacheKey,
+     /// The entities the view accessed while it was last drawn, in any phase,
+     /// restored when its prepaint is reused so the window stays subscribed.
+@@ -370,7 +370,7 @@
+     /// the element states it read (animations, hover fades, scroll offsets) and its shaped
+     /// lines. Layout comes before `prepaint_range`, so reusing the prepaint alone would drop
+     /// them, and the view would start over (an animation playing again) when it renders next.
+-    layout_kept: FitKept,
++    pub(crate) layout_kept: FitKept,
+ }
+ 
+ /// See [`ViewElementState::layout_kept`].
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1117,6 +1117,48 @@
+     line_layout_index: LineLayoutIndex,
+ }
+ 
++impl PrepaintStateIndex {
++    /// Where this index of a replayed range is after the replay.
++    fn moved(&self, from: &Range<Self>, to: &Self) -> Self {
++        Self {
++            hitboxes_index: self.hitboxes_index - from.start.hitboxes_index + to.hitboxes_index,
++            tooltips_index: self.tooltips_index - from.start.tooltips_index + to.tooltips_index,
++            deferred_draws_index: self.deferred_draws_index - from.start.deferred_draws_index + to.deferred_draws_index,
++            dispatch_tree_index: self.dispatch_tree_index - from.start.dispatch_tree_index + to.dispatch_tree_index,
++            accessed_element_states_index: self.accessed_element_states_index - from.start.accessed_element_states_index + to.accessed_element_states_index,
++            line_layout_index: self
++                .line_layout_index
++                .moved(&from.start.line_layout_index, &to.line_layout_index),
++        }
++    }
++}
++
++impl PaintIndex {
++    /// Where this index of a replayed range is after the replay.
++    fn moved(&self, from: &Range<Self>, to: &Self) -> Self {
++        Self {
++            scene_index: self.scene_index - from.start.scene_index + to.scene_index,
++            #[cfg(any(test, feature = "test-support"))]
++            debug_bounds_index: self.debug_bounds_index - from.start.debug_bounds_index + to.debug_bounds_index,
++            #[cfg(any(test, feature = "test-support"))]
++            text_shimmers_index: self.text_shimmers_index - from.start.text_shimmers_index + to.text_shimmers_index,
++            #[cfg(any(test, feature = "test-support"))]
++            text_halos_index: self.text_halos_index - from.start.text_halos_index + to.text_halos_index,
++            #[cfg(any(test, feature = "test-support"))]
++            text_inks_index: self.text_inks_index - from.start.text_inks_index + to.text_inks_index,
++            mouse_listeners_index: self.mouse_listeners_index - from.start.mouse_listeners_index + to.mouse_listeners_index,
++            window_control_hitboxes_index: self.window_control_hitboxes_index - from.start.window_control_hitboxes_index + to.window_control_hitboxes_index,
++            input_handlers_index: self.input_handlers_index - from.start.input_handlers_index + to.input_handlers_index,
++            cursor_styles_index: self.cursor_styles_index - from.start.cursor_styles_index + to.cursor_styles_index,
++            accessed_element_states_index: self.accessed_element_states_index - from.start.accessed_element_states_index + to.accessed_element_states_index,
++            tab_handle_index: self.tab_handle_index - from.start.tab_handle_index + to.tab_handle_index,
++            line_layout_index: self
++                .line_layout_index
++                .moved(&from.start.line_layout_index, &to.line_layout_index),
++        }
++    }
++}
++
+ impl Frame {
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
+@@ -4715,7 +4757,55 @@
+         }
+     }
+ 
++    /// Views inside a replayed range are not visited, so the ranges they kept still point into
++    /// the frame being replayed. Move them to where this replay puts their output, or a view
++    /// that reuses its frame later would copy whatever sits at the old place, and the frame
++    /// would grow every time it did.
++    fn rebase_replayed_views(
++        &mut self,
++        replayed: Range<usize>,
++        mut rebase: impl FnMut(&mut crate::view::ViewElementState),
++    ) {
++        let view_state = TypeId::of::<crate::view::ViewElementState>();
++        let keys: FxHashSet<_> = self.rendered_frame.accessed_element_states[replayed]
++            .iter()
++            .filter(|(_, type_id)| *type_id == view_state)
++            .collect();
++        for key in keys {
++            if let Some(state) = self
++                .rendered_frame
++                .element_states
++                .get_mut(key)
++                .and_then(|state| {
++                    state
++                        .inner
++                        .downcast_mut::<Option<crate::view::ViewElementState>>()
++                })
++                .and_then(Option::as_mut)
++            {
++                rebase(state);
++            }
++        }
++    }
++
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
++        let new_start = self.prepaint_index();
++        self.rebase_replayed_views(
++            range.start.accessed_element_states_index..range.end.accessed_element_states_index,
++            |state| {
++                state.prepaint_range = state.prepaint_range.start.moved(&range, &new_start)
++                    ..state.prepaint_range.end.moved(&range, &new_start);
++                let lines = &mut state.layout_kept.line_layouts;
++                *lines = lines.start.moved(
++                    &range.start.line_layout_index,
++                    &new_start.line_layout_index,
++                )
++                    ..lines.end.moved(
++                        &range.start.line_layout_index,
++                        &new_start.line_layout_index,
++                    );
++            },
++        );
+         self.next_frame.hitboxes.extend(
+             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+                 .iter()
+@@ -4789,6 +4879,14 @@
+     }
+ 
+     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
++        let new_start = self.paint_index();
++        self.rebase_replayed_views(
++            range.start.accessed_element_states_index..range.end.accessed_element_states_index,
++            |state| {
++                state.paint_range = state.paint_range.start.moved(&range, &new_start)
++                    ..state.paint_range.end.moved(&range, &new_start);
++            },
++        );
+         // Cached elements still exist in the frame even when their paint methods don't run.
+         #[cfg(any(test, feature = "test-support"))]
+         for (selector, bounds) in &self.rendered_frame.debug_bounds_records

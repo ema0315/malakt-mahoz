@@ -359,9 +359,9 @@ impl<V: View> ViewElement<V> {
     }
 }
 
-struct ViewElementState {
-    prepaint_range: Range<PrepaintStateIndex>,
-    paint_range: Range<PaintIndex>,
+pub(crate) struct ViewElementState {
+    pub(crate) prepaint_range: Range<PrepaintStateIndex>,
+    pub(crate) paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
@@ -370,7 +370,7 @@ struct ViewElementState {
     /// the element states it read (animations, hover fades, scroll offsets) and its shaped
     /// lines. Layout comes before `prepaint_range`, so reusing the prepaint alone would drop
     /// them, and the view would start over (an animation playing again) when it renders next.
-    layout_kept: FitKept,
+    pub(crate) layout_kept: FitKept,
 }
 
 /// See [`ViewElementState::layout_kept`].

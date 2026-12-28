@@ -1117,6 +1117,48 @@ pub(crate) struct PaintIndex {
     line_layout_index: LineLayoutIndex,
 }
 
+impl PrepaintStateIndex {
+    /// Where this index of a replayed range is after the replay.
+    fn moved(&self, from: &Range<Self>, to: &Self) -> Self {
+        Self {
+            hitboxes_index: self.hitboxes_index - from.start.hitboxes_index + to.hitboxes_index,
+            tooltips_index: self.tooltips_index - from.start.tooltips_index + to.tooltips_index,
+            deferred_draws_index: self.deferred_draws_index - from.start.deferred_draws_index + to.deferred_draws_index,
+            dispatch_tree_index: self.dispatch_tree_index - from.start.dispatch_tree_index + to.dispatch_tree_index,
+            accessed_element_states_index: self.accessed_element_states_index - from.start.accessed_element_states_index + to.accessed_element_states_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.start.line_layout_index, &to.line_layout_index),
+        }
+    }
+}
+
+impl PaintIndex {
+    /// Where this index of a replayed range is after the replay.
+    fn moved(&self, from: &Range<Self>, to: &Self) -> Self {
+        Self {
+            scene_index: self.scene_index - from.start.scene_index + to.scene_index,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.debug_bounds_index - from.start.debug_bounds_index + to.debug_bounds_index,
+            #[cfg(any(test, feature = "test-support"))]
+            text_shimmers_index: self.text_shimmers_index - from.start.text_shimmers_index + to.text_shimmers_index,
+            #[cfg(any(test, feature = "test-support"))]
+            text_halos_index: self.text_halos_index - from.start.text_halos_index + to.text_halos_index,
+            #[cfg(any(test, feature = "test-support"))]
+            text_inks_index: self.text_inks_index - from.start.text_inks_index + to.text_inks_index,
+            mouse_listeners_index: self.mouse_listeners_index - from.start.mouse_listeners_index + to.mouse_listeners_index,
+            window_control_hitboxes_index: self.window_control_hitboxes_index - from.start.window_control_hitboxes_index + to.window_control_hitboxes_index,
+            input_handlers_index: self.input_handlers_index - from.start.input_handlers_index + to.input_handlers_index,
+            cursor_styles_index: self.cursor_styles_index - from.start.cursor_styles_index + to.cursor_styles_index,
+            accessed_element_states_index: self.accessed_element_states_index - from.start.accessed_element_states_index + to.accessed_element_states_index,
+            tab_handle_index: self.tab_handle_index - from.start.tab_handle_index + to.tab_handle_index,
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.start.line_layout_index, &to.line_layout_index),
+        }
+    }
+}
+
 impl Frame {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
@@ -4715,7 +4757,55 @@ impl Window {
         }
     }
 
+    /// Views inside a replayed range are not visited, so the ranges they kept still point into
+    /// the frame being replayed. Move them to where this replay puts their output, or a view
+    /// that reuses its frame later would copy whatever sits at the old place, and the frame
+    /// would grow every time it did.
+    fn rebase_replayed_views(
+        &mut self,
+        replayed: Range<usize>,
+        mut rebase: impl FnMut(&mut crate::view::ViewElementState),
+    ) {
+        let view_state = TypeId::of::<crate::view::ViewElementState>();
+        let keys: FxHashSet<_> = self.rendered_frame.accessed_element_states[replayed]
+            .iter()
+            .filter(|(_, type_id)| *type_id == view_state)
+            .collect();
+        for key in keys {
+            if let Some(state) = self
+                .rendered_frame
+                .element_states
+                .get_mut(key)
+                .and_then(|state| {
+                    state
+                        .inner
+                        .downcast_mut::<Option<crate::view::ViewElementState>>()
+                })
+                .and_then(Option::as_mut)
+            {
+                rebase(state);
+            }
+        }
+    }
+
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+        let new_start = self.prepaint_index();
+        self.rebase_replayed_views(
+            range.start.accessed_element_states_index..range.end.accessed_element_states_index,
+            |state| {
+                state.prepaint_range = state.prepaint_range.start.moved(&range, &new_start)
+                    ..state.prepaint_range.end.moved(&range, &new_start);
+                let lines = &mut state.layout_kept.line_layouts;
+                *lines = lines.start.moved(
+                    &range.start.line_layout_index,
+                    &new_start.line_layout_index,
+                )
+                    ..lines.end.moved(
+                        &range.start.line_layout_index,
+                        &new_start.line_layout_index,
+                    );
+            },
+        );
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -4789,6 +4879,14 @@ impl Window {
     }
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+        let new_start = self.paint_index();
+        self.rebase_replayed_views(
+            range.start.accessed_element_states_index..range.end.accessed_element_states_index,
+            |state| {
+                state.paint_range = state.paint_range.start.moved(&range, &new_start)
+                    ..state.paint_range.end.moved(&range, &new_start);
+            },
+        );
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records

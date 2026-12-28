@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 24 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 25 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -106,7 +106,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 24 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch`、`animation-interval.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch`、`wait-outside.patch`、`image-motion.patch`、`animation-interval.patch`、`fit-stale-ranges.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
@@ -180,3 +180,10 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 24 か所だけ�
 - `vendor/gpui-pre-windows` の描画がこれを使います。テスト用の `Window::redraw_over` で、描画の呼び出し・GPU へ送るバイト・描く画素の数を読めます。
 - `redraw_counts` が、全面と部分の描き直しの回数と部分の画素の数を返します。`--features hangs` の記録の `redraws` に 1 秒ごとの値が出ます。
 - `crates/app/tests/vendor.rs` の `moving_icons_redraw_where_they_were_and_are_at_every_scale` と `a_drawn_or_resized_window_redraws_everything`、`many_moving_icons_apart_redraw_a_small_part_of_the_window` が確かめます。
+
+外側の前の絵を使った回のあとで、中の前の絵を使う view が、別の場所の絵を写さないようにしました（`fit-stale-ranges.patch`）。
+
+- `cached` の view は、描いた結果が前のコマのどこにあるかを範囲（`ViewElementState` の `prepaint_range`・`paint_range`・`layout_kept`）で覚えます。外側の view が前の絵を使う回は中の view を通らないので、範囲が古いままでした。そのあと外側を作り直すと、`fit` の行と `keep_when_outer_redraws` の view は古い範囲を写し、ほかの行や自分の写しが混ざって、描くたびに 1 コマの中身が数倍に増えました（bot のウィンドウが 1〜10 秒固まった）。
+- `reuse_prepaint` と `reuse_paint` が、写す範囲の中の view の範囲を、写した先へずらします。
+- `redraw_counts` の `ops` が、描いたコマの描画命令の数を返し、`--features hangs` の記録の `redraws` に出ます。
+- `crates/app/src/part.rs` の `kept_rows_paint_their_own_picture_after_the_view_around_them_was_reused` が確かめます。
