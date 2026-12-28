@@ -89,7 +89,8 @@ struct Meter: View {
         .frame(minHeight: TOUCH)
         .press("usage", label: shown.text("label"), active: C.pressed, corner: TOUCH / 2) { rect in
             usage.look("open")
-            m.layers.popup(rect, .bottomLeft) { _ in UsagePanel(m: m, usage: usage) }
+            dismissKeyboard()
+            m.layers.popup(rect, .bottomLeft) { layer in UsagePanel(m: m, usage: usage) { m.layers.close(layer) } }
         }
         .pane(u(14), thick: .menu, inset: false)
     }
@@ -114,6 +115,7 @@ private struct Ring: View {
 private struct UsagePanel: View {
     let m: Mobile
     @ObservedObject var usage: Usage
+    let close: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
@@ -123,7 +125,13 @@ private struct UsagePanel: View {
         let context = shown.maybe("context")
         let shell = shown.text("shell")
         Popover(width: u(300), pad: 0) {
-            if let head { bill(shown, head) }
+            if let head { bill(shown, head) } else {
+                HStack {
+                    Spacer(minLength: 0)
+                    closer
+                }
+                .padding(.horizontal, s(4)).padding(.top, s(3))
+            }
             if head != nil && (context != nil || !shell.isEmpty) { rule }
             if context != nil || !shell.isEmpty {
                 VStack(alignment: .leading, spacing: s(3)) {
@@ -137,6 +145,8 @@ private struct UsagePanel: View {
 
     private var rule: some View { C.border.frame(height: 1) }
 
+    private var closer: some View { Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "usage-close", run: close) }
+
     private func bill(_ shown: Record, _ head: Record) -> some View {
         let rows = shown.rows("rows")
         let models = rows.filter { $0.text("kind") == "model" }
@@ -149,6 +159,7 @@ private struct UsagePanel: View {
                 if !head.text("page").isEmpty {
                     Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("使用量のページ"), tag: "usage-page") { m.browse(head.text("page")) }
                 }
+                closer
             }
             if shown.flag("waiting") { Quiet("…", size: Size.SM) }
             UsageRows(rows: rows.filter { $0.text("kind") != "model" }, gap: s(3))

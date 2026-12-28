@@ -4145,6 +4145,8 @@ private let turnLimit = 120
         await tap("usage")
         await seek("usage-page")
         await capture("usage-plan")
+        await tap("usage-close")
+        await wait("usage closed") { button("usage-page") == nil }
     }
 
     private func mirrorModel() async throws {
