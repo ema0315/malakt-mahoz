@@ -120,6 +120,7 @@ enum Command {
 const COOKIES: &str = ".cookies";
 static WRITING: Mutex<()> = Mutex::new(());
 static FILE: Mutex<()> = Mutex::new(());
+const LET_GO: Duration = Duration::from_secs(1);
 static COPYING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 pub fn profile_of(host: &Key) -> String {
@@ -149,9 +150,28 @@ fn save(path: &Path, far: &Far) -> Result<()> {
     let next = beside(path, ".pc.new");
     let text = serde_json::to_vec(far)?;
     let _one = held(&FILE);
-    fs::write(&next, text)?;
-    fs::rename(&next, &at)?;
+    once_let_go(|| {
+        fs::write(&next, &text)?;
+        fs::rename(&next, &at)
+    })?;
     Ok(())
+}
+
+fn once_let_go(mut write: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    const HELD_BY_ANOTHER: [i32; 2] = [5, 32];
+    let began = Instant::now();
+    loop {
+        match write() {
+            Err(e)
+                if e.raw_os_error()
+                    .is_some_and(|code| HELD_BY_ANOTHER.contains(&code))
+                    && began.elapsed() < LET_GO =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
 }
 
 pub(super) fn kept(folder: &Path) -> Vec<Pc> {
@@ -386,8 +406,11 @@ fn synced(path: &Path) -> Result<Base> {
 
 fn keep_synced(path: &Path, base: &Base) -> Result<()> {
     let next = beside(path, ".cookies.new");
-    fs::write(&next, serde_json::to_vec(base)?)?;
-    fs::rename(&next, beside(path, COOKIES))?;
+    let text = serde_json::to_vec(base)?;
+    once_let_go(|| {
+        fs::write(&next, &text)?;
+        fs::rename(&next, beside(path, COOKIES))
+    })?;
     Ok(())
 }
 
@@ -1154,6 +1177,28 @@ fn decide(far: &Far, ask: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_file_held_by_another_program_is_written_once_it_is_let_go() {
+        let mut tries = 0;
+        once_let_go(|| {
+            tries += 1;
+            match tries {
+                1 => Err(std::io::Error::from_raw_os_error(32)),
+                2 => Err(std::io::Error::from_raw_os_error(5)),
+                _ => Ok(()),
+            }
+        })
+        .unwrap();
+        assert_eq!(tries, 3);
+        let mut tries = 0;
+        let gone = once_let_go(|| {
+            tries += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(gone.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(tries, 1);
+    }
 
     fn asked_by_the_screens() -> BTreeSet<String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));

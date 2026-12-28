@@ -48,7 +48,8 @@ crates/ai/src/talk/using.rs	ユーザーが選ぶのを待ってください。�
 crates/ai/src/talk/using.rs	頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。
 crates/ai/src/talk/using.rs	（ユーザーの発言ではなく、アプリからの知らせです。ask_choice の選択肢は、返事の本文のすぐ下にだけ出ます。ユーザーの最後の発言に答える返事の本文を書いて、返事を終えてください。選択肢はその下に出ます。ツールは呼ばず、選択肢を文で並べ直さないでください。）
 crates/ai/src/wire.rs	（アプリから: 返事の本文がないまま終わりました。残りの作業があれば続けて、ユーザーの最後の発言への返事を本文で書いてください。）
-crates/ai/src/wire.rs	- {}: {}\n  引数: {}\n
+crates/ai/src/wire.rs	\n  引数: 
+crates/ai/src/wire.rs	\n# これまでの会話\n
 crates/ai/src/wire.rs	Malakt Mahoz のタスクと画面を読み書きするツール
 crates/ai/src/wire.rs	\n\n同じ引数の {name} が、前にも同じエラーで失敗しています。同じ呼び出しを繰り返さず、エラーの文に合わせて引数を直してください。直せないときは、ツールを呼ぶのをやめて、できなかったことをユーザーに伝えてください。
 crates/ai/src/wire.rs	エラー
@@ -57,3 +58,5 @@ crates/ai/src/wire.rs	結果
 crates/ai/src/wire.rs	（アプリから: 今の返事は、1 回の返事の長さの上限で途中で切れました。切れた文は会話に残っていて、途中だったツールの呼び出しは実行されていません。どう進めるかは、あなたが決めてください。文の途中なら、同じことを書き直さずに切れたところから続けてください。一度に扱う量が多すぎたのなら、小さく分けてやり直してください（100 件で切れたなら 30 件ずつ処理し、残りは次の回で続ける、など）。頼まれたことが全部終わるまで続けてください。）
 crates/ai/src/talk/work.rs	ユーザーが中止しました
 crates/ai/src/wire.rs	Answer normally unless you need the app tools below. They are not your functions or MCP tools: call them only by ending your reply with blocks in this format, then wait for results. Read and change the app's data only this way. Every round resends the conversation, so put all calls that do not depend on each other in one reply. Never search the whole computer: look only with these tools or in your working folder, and if that fails, say so. If you have your own shell or file tools, every step of yours resends it too, so run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n```malakt-tool\n{"name": "tool_name", "arguments": {}}\n```\n\n# ツール\n
+crates/ai/src/acp.rs	結果は、同じときに呼んだ最初のツールの返事にまとめています。
+crates/ai/src/acp.rs	このツールはまだ実行していません。必要ならもう一度呼んでください。

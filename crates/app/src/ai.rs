@@ -12043,7 +12043,8 @@ impl Session {
         );
         let missing = launch.missing;
         let failed = |e| malakt_ai::acp::start_failure(compat.name, &missing, &e);
-        let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
+        let hearing = Some((&mut turn, compat.id, &shell));
+        let (handle, events, _) = Self::start_following(this, &spec, None, true, hearing, cx)
             .await
             .map_err(failed)?;
         let following: Following = Some((&mut turn, writing.as_deref_mut()));
@@ -12240,7 +12241,7 @@ impl Session {
             };
             (why, true)
         };
-        let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
+        let (handle, events, _) = Self::start_following(this, &spec, None, true, None, cx)
             .await
             .map_err(failed)?;
         let following: Following = Some((&mut stream, writing));
@@ -13156,7 +13157,7 @@ impl Session {
     ) -> std::io::Result<Output> {
         let thinking = follow.is_some();
         let (handle, events, late) =
-            Self::start_following(this, &spec, limit, thinking, cx).await?;
+            Self::start_following(this, &spec, limit, thinking, None, cx).await?;
         let _ends = limit.map(|_| EndsWhenDropped(handle.clone()));
         let output = Self::read_following(this, &handle, &events, follow, false, cx).await?;
         if late.load(std::sync::atomic::Ordering::SeqCst) {
@@ -13173,6 +13174,7 @@ impl Session {
         spec: &Spec,
         limit: Option<std::time::Duration>,
         thinking: bool,
+        hearing: Option<(&mut malakt_ai::acp::Turn, &str, &Shell)>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<(
         shell::Handle,
@@ -13191,8 +13193,14 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
-        let handle = match shell::spawn_paced(spec, move |batch| tx.send_blocking(batch).is_ok()) {
-            Ok(handle) => handle,
+        let sink = move |batch| tx.send_blocking(batch).is_ok();
+        let handle = match shell::spawn_paced_heard(spec, sink) {
+            Ok((handle, voice)) => {
+                if let Some((turn, agent, shell)) = hearing {
+                    turn.hears(agent, shell, voice);
+                }
+                handle
+            }
             Err(e) => {
                 this.update(cx, |s, cx| {
                     s.push_shell(LineKind::Err, &say!("起動できませんでした: {e}", e));
