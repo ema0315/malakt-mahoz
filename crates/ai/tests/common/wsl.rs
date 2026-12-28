@@ -18,7 +18,7 @@ else
     exit 255
   fi
 fi
-while [ "$1" != -- ]; do shift; done
+while [ "$1" != -- ] && [ "$1" != --exec ]; do shift; done
 shift
 exec "$@"
 "#;
