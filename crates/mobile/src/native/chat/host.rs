@@ -527,7 +527,12 @@ impl Line for Voice {
             agent: &self.phone.web,
         };
         let endpoint = web.endpoint(&self.seat.values, &self.model, self.effort);
-        endpoint.map_err(told)
+        let mut endpoint = endpoint.map_err(told)?;
+        if endpoint.plan {
+            let speed = super::agent::speed(&held(self.phone.store), &self.model);
+            endpoint.speed = speed.map_err(told)?;
+        }
+        Ok(endpoint)
     }
 
     fn send(

@@ -23,6 +23,7 @@ impl Line for Replies {
             fallbacks: false,
             prefix_ttl: None,
             plan: false,
+            speed: Default::default(),
         })
     }
 
@@ -532,6 +533,7 @@ impl Line for Kept {
             fallbacks: false,
             prefix_ttl: None,
             plan: false,
+            speed: Default::default(),
         })
     }
 

@@ -2,6 +2,7 @@ use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::Effort;
+use malakt_ai::speed::Speed;
 use malakt_ai::tools::SLACK_FETCH;
 use malakt_ai::wire;
 use malakt_screens::native::{
@@ -146,13 +147,26 @@ pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
     let fresh = v.get("fresh").is_some_and(|fresh| fresh == "true");
     let mut said = Place::find(s, v)?.ask(v, model, json!({"fresh": fresh}), &|| true, &|_| {})?;
     let provider = v.get("provider").map(String::as_str).unwrap_or_default();
+    show_chosen(s, provider, &mut said)?;
+    Ok(said)
+}
+
+pub(in crate::native) fn show_chosen(s: &Store, provider: &str, said: &mut Value) -> Result<()> {
     let kept = kept(s)?;
-    turned(&mut said["controls"], &chosen_of(&kept, provider, ""));
+    if let Some(controls) = said.get_mut("controls") {
+        turned(controls, &chosen_of(&kept, provider, ""));
+    }
     for row in said["models"].as_array_mut().into_iter().flatten() {
         let model = row["id"].as_str().unwrap_or_default().to_owned();
-        turned(&mut row["controls"], &chosen_of(&kept, provider, &model));
+        if let Some(controls) = row.get_mut("controls") {
+            turned(controls, &chosen_of(&kept, provider, &model));
+        }
     }
-    Ok(said)
+    Ok(())
+}
+
+pub(super) fn speed(s: &Store, model: &str) -> Result<Speed> {
+    Ok(Speed::of(&kept(s)?, model))
 }
 
 pub(in crate::native) fn here(s: &Store, v: &Values) -> Result<Value> {

@@ -157,7 +157,12 @@ impl Action {
 impl Own {
     fn run(self, s: &mut Store) -> anyhow::Result<Value> {
         Ok(match self {
-            Self::Models { values } => seat::menu(chat::services::models(&values)?, false),
+            Self::Models { values } => {
+                let mut said = chat::services::models(&values)?;
+                let provider = values.get("provider").map(String::as_str);
+                chat::agent::show_chosen(s, provider.unwrap_or_default(), &mut said)?;
+                seat::menu(said, false)
+            }
             Self::LocalServers { values } => chat::services::servers(s, &values)?,
             Self::Acp { values } => seat::menu(chat::agent::models(s, &values)?, true),
             Self::AgentsHere { values } => chat::agent::here(s, &values)?,

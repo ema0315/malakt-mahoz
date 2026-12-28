@@ -651,6 +651,7 @@ pub struct Endpoint {
     pub fallbacks: bool,
     pub prefix_ttl: Option<&'static str>,
     pub plan: bool,
+    pub speed: crate::speed::Speed,
 }
 
 const ANTHROPIC_VERSION_COMPAT: &str = "2023-06-01";
@@ -848,6 +849,7 @@ pub fn opencode_endpoint(
         fallbacks: false,
         prefix_ttl: None,
         plan: false,
+        speed: Default::default(),
     })
 }
 
@@ -869,6 +871,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                 fallbacks,
                 prefix_ttl: Some(PREFIX_TTL),
                 plan: false,
+                speed: Default::default(),
             })
         }
         Provider::OpenAi => Ok(Endpoint {
@@ -878,6 +881,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             fallbacks: false,
             prefix_ttl: None,
             plan: false,
+            speed: Default::default(),
         }),
         Provider::ChatGpt => Err(say!("ChatGPT にサインインしてください").into()),
         Provider::OpenCode | Provider::OpenCodeGo => {
@@ -919,6 +923,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                 fallbacks: false,
                 prefix_ttl: None,
                 plan: false,
+                speed: Default::default(),
             })
         }
     }
