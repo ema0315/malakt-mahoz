@@ -24649,9 +24649,8 @@ fn a_person_deleted_elsewhere_leaves_the_assignee_filter(cx: &mut TestAppContext
 fn asking_to_undo_over_the_artifact_list_comes_back_to_the_list(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    store(cx, |s| {
+    write_store(cx, |s| {
         s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))
-            .unwrap()
     });
     for answer in ["modal-cancel", "confirm-undo"] {
         ui(cx, window, |window, cx| {
