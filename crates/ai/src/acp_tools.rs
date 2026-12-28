@@ -1,5 +1,6 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -15,6 +16,9 @@ pub const ENV_PORT: &str = "MALAKT_MAHOZ_TOOLS_PORT";
 pub const ENV_TOKEN: &str = "MALAKT_MAHOZ_TOOLS_TOKEN";
 pub(crate) const STIRRED: &str = "\u{1}malakt-mahoz:tools";
 const CONNECT_WAIT: Duration = Duration::from_secs(3);
+const WSL_CONNECT_WAIT: Duration = Duration::from_secs(8);
+const WSL_BRIDGE: &str =
+    r#"WSLENV="${WSLENV:+$WSLENV:}@PORT@:@TOKEN@" exec "$(wslpath -u "$0")" @BRIDGE@"#;
 const TOKEN_BYTES: usize = 32;
 const PROTOCOL: &str = "2025-06-18";
 
@@ -50,6 +54,19 @@ struct Shared {
 pub(crate) struct Desk {
     shared: Arc<Shared>,
     port: u16,
+    wsl: bool,
+}
+
+fn launcher(program: &Path, wsl: bool) -> (String, Vec<String>) {
+    let program = program.to_string_lossy().into_owned();
+    if !wsl {
+        return (program, vec![BRIDGE_ARG.to_owned()]);
+    }
+    let script = WSL_BRIDGE
+        .replace("@PORT@", ENV_PORT)
+        .replace("@TOKEN@", ENV_TOKEN)
+        .replace("@BRIDGE@", BRIDGE_ARG);
+    ("/bin/sh".to_owned(), vec!["-c".to_owned(), script, program])
 }
 
 impl std::fmt::Debug for Desk {
@@ -74,7 +91,7 @@ fn new_token() -> std::io::Result<String> {
 }
 
 impl Desk {
-    pub fn open(tools: &[ToolDef], voice: Voice) -> std::io::Result<Self> {
+    pub fn open(tools: &[ToolDef], voice: Voice, wsl: bool) -> std::io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let tools = tools
@@ -106,15 +123,15 @@ impl Desk {
                 });
             }
         });
-        Ok(Self { shared, port })
+        Ok(Self { shared, port, wsl })
     }
 
     pub fn entry(&self) -> std::io::Result<Value> {
-        let program = std::env::current_exe()?;
+        let (command, args) = launcher(&std::env::current_exe()?, self.wsl);
         Ok(json!({
             "name": SERVER,
-            "command": program,
-            "args": [BRIDGE_ARG],
+            "command": command,
+            "args": args,
             "env": [
                 {"name": ENV_PORT, "value": self.port.to_string()},
                 {"name": ENV_TOKEN, "value": self.shared.token},
@@ -132,8 +149,13 @@ impl Desk {
 
     pub fn wait_for_the_agent(&self) {
         let shared = self.shared.clone();
+        let wait = if self.wsl {
+            WSL_CONNECT_WAIT
+        } else {
+            CONNECT_WAIT
+        };
         std::thread::spawn(move || {
-            std::thread::sleep(CONNECT_WAIT);
+            std::thread::sleep(wait);
             shared.given_up.store(true, Ordering::SeqCst);
             shared.voice.hear(STIRRED);
         });
@@ -228,4 +250,31 @@ pub fn bridge() -> std::io::Result<()> {
     });
     std::io::copy(&mut from, &mut std::io::stdout().lock())?;
     std::io::stdout().flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_on_this_side_starts_the_app_itself_as_the_bridge() {
+        let program = Path::new("q7xk2mvp");
+        assert_eq!(
+            launcher(program, false),
+            ("q7xk2mvp".to_owned(), vec![BRIDGE_ARG.to_owned()])
+        );
+    }
+
+    #[test]
+    fn an_agent_in_wsl_starts_the_windows_app_through_interop_with_the_token_in_the_env() {
+        let program = r"C:\q7xk2mvp\h3nd8wzr.exe";
+        let (command, args) = launcher(Path::new(program), true);
+        assert_eq!(command, "/bin/sh");
+        assert_eq!(args[0], "-c");
+        assert_eq!(
+            args[1],
+            r#"WSLENV="${WSLENV:+$WSLENV:}MALAKT_MAHOZ_TOOLS_PORT:MALAKT_MAHOZ_TOOLS_TOKEN" exec "$(wslpath -u "$0")" acp-tools"#
+        );
+        assert_eq!(args[2], program);
+    }
 }
