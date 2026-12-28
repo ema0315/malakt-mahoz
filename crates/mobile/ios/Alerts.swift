@@ -38,7 +38,11 @@ enum Alerts {
     }
 
     static func allow() async throws -> Bool {
-        try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        #if NAVIGATION_TEST
+        return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+        #else
+        return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        #endif
     }
 
     private static func sounds() throws -> URL {

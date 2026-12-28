@@ -249,6 +249,17 @@ pub fn ai_shell(cx: &App) -> Shell {
     }
 }
 
+pub fn acp_chosen(cx: &App) -> bool {
+    cx.try_global::<SharedTerms>()
+        .is_some_and(|terms| terms.0.read(cx).acp_profile.is_some())
+}
+
+pub fn first_wsl(cx: &App) -> Option<Shell> {
+    let terms = cx.try_global::<SharedTerms>()?.0.read(cx);
+    let mut shells = terms.profiles().iter().map(Shell::of_profile);
+    shells.find(Shell::is_wsl)
+}
+
 pub fn usage_shell(cx: &App) -> Shell {
     match cx.try_global::<SharedTerms>() {
         Some(terms) => terms.0.read(cx).usage_shell(),

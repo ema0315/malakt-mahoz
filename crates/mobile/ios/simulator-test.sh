@@ -153,6 +153,10 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
     if again "stuck"; then continue; fi
     break
   fi
+  if [ -z "${covered:-}" ] && grep -q ', not in front$' navigation.log; then
+    covered=yes
+    within 30 xcrun simctl io "$device" screenshot screen-flaw-front.png || true
+  fi
   if [ $((SECONDS / 5)) != "${heard:-}" ]; then
     heard=$((SECONDS / 5))
     told || true

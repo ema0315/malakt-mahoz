@@ -18,6 +18,7 @@ use malakt_ai::provider::{self, CatalogModel, Compat, Endpoint, Shape};
 use malakt_ai::seat::{self, listed_key, Seats};
 use malakt_ai::shelf::{self, Needs, Signs};
 use malakt_ai::shell::{self, Follow as _, Shell, Spec};
+use malakt_ai::side;
 use malakt_ai::slack;
 use malakt_ai::talk::WaitingAct;
 use malakt_ai::upkeep::{self, find_links, links_of, Linked};
@@ -10544,6 +10545,38 @@ impl Session {
         Ok(Some(args))
     }
 
+    fn around(&self, agent: bool, work: Option<&side::Work>, cx: &App) -> side::Around {
+        let chosen = agent && (self.agent_profile.is_some() || crate::term::acp_chosen(cx));
+        let setting = match chosen {
+            true => self.agent_shell(cx),
+            false => crate::term::ai_shell(cx),
+        };
+        around_of(setting, work, cx)
+    }
+
+    async fn prime_sides(this: &Live, jobs: &[&Value], cx: &mut AsyncApp) {
+        use malakt_ai::agent::Cli;
+        for args in jobs {
+            let Some(cli) = args["agent"].as_str().and_then(Cli::from_key) else {
+                continue;
+            };
+            let Some(work) = args["dir"].as_str().and_then(side::of_path) else {
+                continue;
+            };
+            let Ok(around) =
+                this.read_with(cx, |s, cx| around_of(s.turn_shell.clone(), Some(&work), cx))
+            else {
+                return;
+            };
+            let need = side::Need::cli(cli);
+            cx.background_executor()
+                .spawn(async move {
+                    side::shell_for(Some(&work), &around, |shell| side::ready(shell, &need))
+                })
+                .await;
+        }
+    }
+
     fn plan_agent(&self, args: &Value, for_task: bool, cx: &App) -> Result<AgentPlan, String> {
         use malakt_ai::agent::{self, Cli};
         let text = |key: &str| {
@@ -10572,9 +10605,14 @@ impl Session {
             Some(id) => return Err(say!("session_id が会話の ID の形ではありません: {id}", id)),
             None => (cli.names_session().then(agent::new_session), false),
         };
-        let (cwd, shell) = (self.cwd.clone(), self.turn_shell.clone());
+        let (cwd, mut shell) = (self.cwd.clone(), self.turn_shell.clone());
+        if let Some(work) = text("dir").and_then(side::of_path) {
+            let around = around_of(shell, Some(&work), cx);
+            let need = side::Need::cli(cli);
+            shell = side::shell_for(Some(&work), &around, |shell| side::ready(shell, &need));
+        }
         let (dir, inner) = match text("dir") {
-            Some(dir) if shell.is_wsl() => (cwd, Some(dir.to_owned())),
+            Some(dir) if shell.is_wsl() => (cwd, Some(malakt_term::drop::wsl_path(dir))),
             Some(dir) => match resolve_dir(&cwd, dir) {
                 Ok(path) if path.is_dir() => (path, None),
                 _ => return Err(say!("フォルダーが見つかりません: {dir}", dir)),
@@ -10583,6 +10621,13 @@ impl Session {
         };
         let (brief, reads) = self.agent_brief(cli, &shell, cx)?;
         let brief = if resume { String::new() } else { brief };
+        let prompt_sent = match shell.is_wsl() {
+            true => {
+                let roots = [files_dir(), self.config.staged.clone()];
+                side::localize(prompt, &roots.map(|dir| dir.display().to_string()))
+            }
+            false => prompt.to_owned(),
+        };
         let run = agent::Run {
             cli,
             program: self
@@ -10592,7 +10637,7 @@ impl Session {
             session,
             resume,
             prompt: format!(
-                "{prompt}{brief}{}",
+                "{prompt_sent}{brief}{}",
                 if for_task { agent::MADE_URLS_ASK } else { "" }
             ),
             options: text("options").unwrap_or_default().to_owned(),
@@ -10712,6 +10757,7 @@ impl Session {
 
     async fn ask_agent(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
         let gone = |_| say!("チャットが閉じられました").to_owned();
+        Self::prime_sides(this, &[args], cx).await;
         let plan = this
             .read_with(cx, |s, cx| s.plan_agent(args, false, cx))
             .map_err(gone)??;
@@ -11357,6 +11403,10 @@ impl Session {
 
     async fn ask_agents(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
         let gone = |_| say!("チャットが閉じられました").to_owned();
+        if let Ok(jobs) = malakt_ai::agent::jobs(args) {
+            let jobs: Vec<Value> = jobs.iter().map(malakt_ai::agent::Job::args).collect();
+            Self::prime_sides(this, &jobs.iter().collect::<Vec<_>>(), cx).await;
+        }
         let (batch, jobs) = this
             .update(cx, |s, cx| s.begin_agents(args, cx))
             .map_err(gone)??;
@@ -11646,6 +11696,7 @@ impl Session {
                 prompt,
                 writing: None,
                 keep: None,
+                work: side::of_work(request.turns),
             };
             let value = Self::ask_cli(this, config, cli, ask, cx).await?;
             return Ok((Wire::Cursor, wire::parse(Wire::Cursor, &value)?));
@@ -11713,16 +11764,70 @@ impl Session {
         ask: CliAsk<'_>,
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
-        let model = ask.model;
-        let (provider, value) = match cli {
-            Cli::Acp(provider, compat) => (
-                provider,
-                Self::ask_acp(this, provider, compat, ask, cx).await?,
-            ),
-            Cli::Cursor => (
-                Provider::Cursor,
-                Self::ask_cursor(this, config, ask, cx).await?,
-            ),
+        let CliAsk {
+            key,
+            model,
+            effort,
+            prompt,
+            mut writing,
+            keep,
+            work,
+        } = ask;
+        let (agent, need) = match cli {
+            Cli::Acp(_, compat) => (true, side::Need::agent(compat.id, compat.base)),
+            Cli::Cursor => (false, side::Need::cursor(!key.is_empty())),
+        };
+        let around = this
+            .update(cx, |s, cx| s.around(agent, work.as_ref(), cx))
+            .map_err(|_| say!("チャットが閉じられました").to_owned())?;
+        let asked = work.clone();
+        let mut seat =
+            cx.background_executor()
+                .spawn(async move {
+                    side::seat(asked.as_ref(), &around, |shell| side::ready(shell, &need))
+                })
+                .await;
+        let roots = [files_dir(), config.staged.clone()].map(|dir| dir.display().to_string());
+        let mut retried = false;
+        let (provider, value) = loop {
+            let mut sent = match seat.shell.is_wsl() {
+                true => side::localize(&prompt, &roots),
+                false => prompt.clone(),
+            };
+            if let Some(other) = seat.other.as_ref().filter(|_| !retried) {
+                sent.insert_str(0, &side::note(&seat.shell, other));
+            }
+            let ask = CliAsk {
+                key,
+                model,
+                effort,
+                prompt: sent,
+                writing: writing.as_deref_mut(),
+                keep: keep.clone(),
+                work: work.clone(),
+            };
+            let (provider, value) = match cli {
+                Cli::Acp(provider, compat) => (
+                    provider,
+                    Self::ask_acp(this, provider, compat, &seat, ask, cx).await?,
+                ),
+                Cli::Cursor => (
+                    Provider::Cursor,
+                    Self::ask_cursor(this, config, &seat, ask, cx).await?,
+                ),
+            };
+            let asks = value["result"].as_str().is_some_and(side::asks_other);
+            match seat.other.take().filter(|_| asks && !retried) {
+                Some(other) => {
+                    seat = side::Seat {
+                        own_tools: true,
+                        shell: other,
+                        other: None,
+                    };
+                    retried = true;
+                }
+                None => break (provider, value),
+            }
         };
         wire::parse(Wire::Cursor, &value)?;
         if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider, model) {
@@ -11735,6 +11840,7 @@ impl Session {
         this: &Live,
         provider: Provider,
         compat: &'static Compat,
+        place: &side::Seat,
         ask: CliAsk<'_>,
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
@@ -11746,7 +11852,8 @@ impl Session {
             keep,
             ..
         } = ask;
-        let (shell, shown, target, chosen, bot) = this
+        let shell = place.shell.clone();
+        let (usual, shown, target, chosen, bot) = this
             .update(cx, |s, cx| {
                 (
                     s.agent_shell(cx),
@@ -11761,7 +11868,13 @@ impl Session {
                 )
             })
             .map_err(gone)?;
-        let mut launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        let here = usual == shell;
+        let shown = if here { shown } else { shell.name() };
+        let dir = match place.own_tools {
+            true => malakt_ai::acp::own_dir()?,
+            false => acp_dir()?,
+        };
+        let mut launch = malakt_ai::acp::launch(compat.name, compat.base, &dir, &shell)?;
         launch.spec.env.extend(bot);
         let seat = kept::Seat {
             spec: launch.spec.clone(),
@@ -11785,7 +11898,7 @@ impl Session {
                     missing,
                     (&display, &more),
                     &mut agent,
-                    writing.as_mut(),
+                    writing.as_deref_mut(),
                     cx,
                 )
                 .await;
@@ -11826,7 +11939,7 @@ impl Session {
         let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
             .await
             .map_err(failed)?;
-        let following: Following = Some((&mut turn, writing.as_mut()));
+        let following: Following = Some((&mut turn, writing.as_deref_mut()));
         let output = Self::read_following(this, &handle, &events, following, true, cx)
             .await
             .map_err(failed);
@@ -11839,11 +11952,13 @@ impl Session {
             talked: Talked::new(String::new(), String::new()),
         };
         let output = output?;
-        if !listed.is_empty() {
+        if here && !listed.is_empty() {
             cx.update(|cx| agents::learn(&target, listed, cx));
         }
         let text = acp_text(compat, &missing, &agent.turn, output)?;
-        cx.update(|cx| agents::connected(&target, cx));
+        if here {
+            cx.update(|cx| agents::connected(&target, cx));
+        }
         agent.talked = Talked::new(prompt, text.clone());
         let room = !text.trim().is_empty() && !agent.turn.filled(compat.base);
         if let Some(keep) = keep.as_ref().filter(|_| room) {
@@ -11885,6 +12000,7 @@ impl Session {
     async fn ask_cursor(
         this: &Live,
         config: &AiConfig,
+        place: &side::Seat,
         ask: CliAsk<'_>,
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
@@ -11931,10 +12047,14 @@ impl Session {
                 )
             })
             .await;
+        let seated = match place.shell.is_wsl() {
+            true => place.shell.profile_id(),
+            false => program.clone(),
+        };
         let held = keep
             .as_ref()
             .and_then(|keep| kept::lock(keep).cursor.take())
-            .filter(|held| held.program == program && held.model == model && held.key == key);
+            .filter(|held| held.program == seated && held.model == model && held.key == key);
         let follow = held.as_ref().and_then(|held| {
             let more = held.talked.follow(&prompt)?;
             Some((held.id.as_str(), more.to_owned()))
@@ -11942,7 +12062,8 @@ impl Session {
         let mut done = None;
         if let Some((id, more)) = follow {
             let seat = (program.as_str(), model.as_str(), key);
-            match Self::run_cursor(this, seat, (more, Some(id)), writing.as_mut(), cx).await {
+            let ask = (more, Some(id));
+            match Self::run_cursor(this, place, seat, ask, writing.as_deref_mut(), cx).await {
                 Ok(value) => done = Some(value),
                 Err((why, true)) => return Err(why),
                 Err(_) => {}
@@ -11952,7 +12073,8 @@ impl Session {
             Some(value) => value,
             None => {
                 let seat = (program.as_str(), model.as_str(), key);
-                Self::run_cursor(this, seat, (prompt.clone(), None), writing.as_mut(), cx)
+                let ask = (prompt.clone(), None);
+                Self::run_cursor(this, place, seat, ask, writing.as_deref_mut(), cx)
                     .await
                     .map_err(|(why, _)| why)?
             }
@@ -11961,8 +12083,8 @@ impl Session {
         let answered = value["result"].as_str().map(str::to_owned);
         if let (Some(keep), Some(id), Some(answered)) = (&keep, id, answered) {
             kept::lock(keep).cursor = Some(kept::Cursor {
-                program,
-                model,
+                program: seated,
+                model: model.to_owned(),
                 key: key.to_owned(),
                 id,
                 talked: Talked::new(prompt, answered),
@@ -11973,15 +12095,17 @@ impl Session {
 
     async fn run_cursor(
         this: &Live,
+        place: &side::Seat,
         seat: (&str, &str, &str),
         (prompt, resume): (String, Option<&str>),
         mut writing: Option<&mut Writing>,
         cx: &mut AsyncApp,
     ) -> Result<Value, (String, bool)> {
         let ask = (prompt.clone(), resume);
-        match Self::start_cursor(this, seat, ask, true, writing.as_deref_mut(), cx).await {
+        let first = Self::start_cursor(this, place, seat, ask, true, writing.as_deref_mut(), cx);
+        match first.await {
             Err((_, false)) => {
-                Self::start_cursor(this, seat, (prompt, resume), false, writing, cx).await
+                Self::start_cursor(this, place, seat, (prompt, resume), false, writing, cx).await
             }
             done => done,
         }
@@ -11989,6 +12113,7 @@ impl Session {
 
     async fn start_cursor(
         this: &Live,
+        place: &side::Seat,
         (program, model, key): (&str, &str, &str),
         (prompt, resume): (String, Option<&str>),
         limited: bool,
@@ -11996,15 +12121,11 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<Value, (String, bool)> {
         let mut stream = malakt_ai::cursor::CliStream::default();
-        let mut spec = cursor_spec(program, model, key, prompt).map_err(|why| (why, true))?;
-        if !limited {
-            malakt_ai::cursor::without_tool_limit(&mut spec.args);
-        }
+        let how = (limited && !place.own_tools, resume);
+        let mut spec = seated_cursor_spec(place, how, program, model, key, prompt)
+            .map_err(|why| (why, true))?;
         spec.env
             .extend(this.read_with(cx, |s, cx| s.bot_env(cx)).ok().flatten());
-        if let Some(id) = resume {
-            spec.args.extend(["--resume".to_owned(), id.to_owned()]);
-        }
         let failed = |e: std::io::Error| {
             let why = if e.kind() == std::io::ErrorKind::NotFound {
                 say!("Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください").to_owned()
@@ -13129,8 +13250,9 @@ struct CliAsk<'a> {
     model: &'a str,
     effort: Effort,
     prompt: String,
-    writing: Option<Writing>,
+    writing: Option<&'a mut Writing>,
     keep: Option<kept::Keep>,
+    work: Option<side::Work>,
 }
 
 type Following<'a> = Option<(
@@ -13162,6 +13284,9 @@ struct Writing {
 
 impl Writing {
     fn show(&mut self, text: &str) {
+        if side::may_ask_other(text) {
+            return;
+        }
         tell_added(&mut self.told, &self.tell, text);
     }
 }
@@ -13466,17 +13591,60 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     provider::parse_catalog(&value)
 }
 
+fn around_of(setting: Shell, work: Option<&side::Work>, cx: &App) -> side::Around {
+    let windows = match setting.is_wsl() {
+        true => Shell::standard(),
+        false => setting.clone(),
+    };
+    let ai = Some(crate::term::ai_shell(cx)).filter(Shell::is_wsl);
+    let needed = work.is_some_and(|work| work.side == side::Side::Wsl);
+    let wsl = ai.or_else(|| needed.then(|| crate::term::first_wsl(cx)).flatten());
+    side::Around {
+        setting,
+        windows,
+        wsl,
+    }
+}
+
 pub(crate) fn acp_dir() -> Result<std::path::PathBuf, String> {
     malakt_ai::acp::work_dir()
 }
 
 pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {
-    let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
-    malakt_ai::cursor::fence(&dir)
-        .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
+    let place = side::Seat {
+        shell: Shell::Cmd,
+        own_tools: false,
+        other: None,
+    };
+    seated_cursor_spec(&place, (true, None), program, model, key, prompt)
+}
+
+fn seated_cursor_spec(
+    place: &side::Seat,
+    (limited, resume): (bool, Option<&str>),
+    program: &str,
+    model: &str,
+    key: &str,
+    prompt: String,
+) -> Result<Spec, String> {
+    let dir = std::env::temp_dir().join(match place.own_tools {
+        true => "malakt-mahoz-cursor-own",
+        false => "malakt-mahoz-cursor",
+    });
+    match place.own_tools {
+        true => std::fs::create_dir_all(&dir),
+        false => malakt_ai::cursor::fence(&dir),
+    }
+    .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
     let mut args: Vec<String> = malakt_ai::cursor::CLI_ARGS.map(String::from).into();
+    if !limited {
+        malakt_ai::cursor::without_tool_limit(&mut args);
+    }
     if !model.is_empty() {
         args.extend(["--model".to_owned(), model.to_owned()]);
+    }
+    if let Some(id) = resume {
+        args.extend(["--resume".to_owned(), id.to_owned()]);
     }
     let display = say!(
         "{program} {args} （会話 {chars} 文字）",
@@ -13484,13 +13652,17 @@ pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Res
         chars = prompt.chars().count(),
         program
     );
-    let mut spec = Spec::direct(program, args);
+    let programs: &[&str] = match place.shell.is_wsl() {
+        true => &["cursor-agent", "agent"],
+        false => &[program],
+    };
+    let mut spec = side::program_spec(&place.shell, programs, &args);
     spec.display = display;
     spec.stdin = Some(prompt);
-    spec.env = vec![
+    spec.env.extend([
         ("CURSOR_API_KEY".into(), key.to_owned()),
         (malakt_ai::acp::ENV_MIND.into(), "1".into()),
-    ];
+    ]);
     spec.cwd = Some(dir);
     Ok(spec)
 }

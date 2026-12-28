@@ -46,10 +46,11 @@ fn is_place(word: &str) -> bool {
                 && kind.chars().all(|c| c.is_ascii_alphanumeric())
         })
     });
+    let shared = word.len() > 2 && word.starts_with(r"\\");
     let linked = ["http://", "https://", "git@", "~/", "~\\"]
         .iter()
         .any(|head| word.len() > head.len() && word.starts_with(head));
-    drive || rooted || file || linked
+    drive || rooted || shared || file || linked
 }
 
 fn without_particle(word: &str) -> &str {
@@ -160,6 +161,10 @@ pub fn used_log(worked: &[Turn]) -> String {
         lines if lines.is_empty() => lines,
         lines => format!("{PLACES_MARK}{lines}"),
     }
+}
+
+pub fn used_paths(turns: &[Turn]) -> Vec<String> {
+    found(turns).paths
 }
 
 pub fn used_before(turns: &[Turn]) -> String {
