@@ -673,6 +673,11 @@ mod tests {
         copy_file, delete, handed, list, react, threads, tracked_label,
     };
 
+    fn guided(system: &str) -> String {
+        let (_, guide) = tools::guides_for(&["create_artifact"]).remove(0);
+        format!("{system}\n\n{guide}")
+    }
+
     fn answered(chat: &str, answer: work::Answer) -> std::thread::JoinHandle<Value> {
         let chat = chat.to_owned();
         std::thread::spawn(move || {
@@ -877,7 +882,10 @@ mod tests {
                     "書生という人間".into()
                 }
                 _ => {
-                    assert_eq!(last, "どこで生れたか");
+                    assert_eq!(
+                        last,
+                        "どこで生れたか\n\n(From the app: what was done for the request before this message)\n- ok list_workspaces"
+                    );
                     let guides = talk.iter().filter(|m| m["role"] == "system").count();
                     assert_eq!(guides, 1);
                     "とんと見当がつかぬ".into()
@@ -1324,7 +1332,7 @@ mod tests {
         let sent = respond(&mut s, form, values.clone(), |_, body| {
             assert_eq!(
                 body["messages"],
-                json!([{"role":"system","content":""},{"role":"user","content":"gs8fy6"}])
+                json!([{"role":"system","content":guided("")},{"role":"user","content":"gs8fy6"}])
             );
             Ok("h4dn32".into())
         })
@@ -1407,7 +1415,7 @@ mod tests {
         let reply = respond(&mut s, draft, values, |_, body| {
             assert_eq!(
                 body["messages"],
-                json!([{"role":"system","content":expected},{"role":"user","content":r.message(false)}])
+                json!([{"role":"system","content":guided(&expected)},{"role":"user","content":r.message(false)}])
             );
             Ok("mv83bz".into())
         })
@@ -1668,7 +1676,7 @@ mod tests {
             assert_eq!(
                 payload["messages"],
                 json!([
-                    {"role":"system","content":""},
+                    {"role":"system","content":guided("")},
                     {"role":"user","content":"吾輩は猫である。"},
                     {"role":"assistant","content":"名前はまだ無い。"},
                     {"role":"user","content":"h8mk45"}
@@ -1818,7 +1826,7 @@ mod tests {
         let thread = respond(&mut s, ask, values, |_, body| {
             let told = body["messages"][0]["content"].as_str().unwrap();
             assert!(
-                told.ends_with("スレッドの元の発言:\nあなた: 名前はまだ無い。"),
+                told.ends_with(&guided("スレッドの元の発言:\nあなた: 名前はまだ無い。")),
                 "{told}"
             );
             assert!(told.contains("ユーザー: h8mk45"), "{told}");
