@@ -180,11 +180,25 @@ private struct AppMark: View {
         let name = Look.data.flag("appNamed") ? Look.data.text("appName") : ""
         if !icon.isEmpty || !name.isEmpty {
             HStack(spacing: s(2)) {
-                if !icon.isEmpty { Icon(icon, size: rem(1.25), tint: hue(Look.mark.text("appTint"), C.foreground)) }
+                if !icon.isEmpty { Icon(icon, size: rem(1.25), tint: hue(Look.mark.text("appTint"), C.foreground)).background(Probe(tag: "app-mark-icon")) }
                 if !name.isEmpty { Txt(name, size: size, lines: 1).accessibilityIdentifier("app-mark") }
             }
+            .background(Probe(tag: "app-mark-box"))
         }
     }
+}
+
+private struct Probe: UIViewRepresentable {
+    let tag: String
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.accessibilityIdentifier = tag
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 struct Spot {

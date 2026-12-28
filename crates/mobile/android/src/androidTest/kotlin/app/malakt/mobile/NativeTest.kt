@@ -1288,6 +1288,22 @@ open class NativeTest : Screens() {
         assertEquals("", m.talk(bot).fault)
     }
 
+    @Test fun theLockScreenStandsInTheMiddleWithoutTheIconOfTheApp() {
+        change("app_icon", "icon" to "squirrel")
+        on {
+            authentication = mine to true
+            verified(true)
+        }
+        on { lock() }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        ui.onNodeWithTag("app-mark-icon", true).assertDoesNotExist()
+        val top = ui.onNodeWithTag("app-mark", true).fetchSemanticsNode().boundsInRoot.top
+        val bottom = ui.onNodeWithTag("unlock").fetchSemanticsNode().boundsInRoot.bottom
+        val room = ui.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(room.center.y, (top + bottom) / 2, with(ui.density) { 4.dp.toPx() })
+        unlock()
+    }
+
     @Test fun whatIsBeingWrittenIsStillThereAfterTheLock() {
         val space = change("new_workspace").text("id")
         on { spaceSettings(space) }
@@ -4093,8 +4109,10 @@ open class NativeTest : Screens() {
         on { window.go(Place("list", "all")) }
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         await("fab")
+        change("app_icon", "icon" to "squirrel")
         locks(false)
         await("needs-lock")
+        ui.onNodeWithTag("app-mark-icon", true).assertExists()
         ui.onNodeWithText(CAT).assertDoesNotExist()
         assertThrows(IllegalStateException::class.java) { ask(screen("list", "scope" to "all")) }
         capture("mirror-needs-lock")
