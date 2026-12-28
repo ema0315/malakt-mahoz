@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,6 +40,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 val defaultKeys = linkedMapOf(
@@ -1144,10 +1147,18 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun importRules(uris: List<Uri>, workspace: String?) = run {
-        for (uri in uris) {
-            staged(uri) { send(edit("import_rule", "workspace" to workspace, "path" to it.absolutePath)) }
-            load()
+        val files = JSONArray()
+        for (uri in uris) staged(uri) { file ->
+            val data = offMain { Base64.encodeToString(file.readBytes(), Base64.NO_WRAP) }
+            files.put(json("name" to file.name, "folder" to parentName(uri), "data" to data))
         }
+        send(edit("import_rules", "workspace" to workspace, "files" to files))
+        load()
+    }
+
+    private fun parentName(uri: Uri): String {
+        val path = if (DocumentsContract.isDocumentUri(getApplication<Application>(), uri)) DocumentsContract.getDocumentId(uri) else uri.path.orEmpty()
+        return path.substringAfter(':').split('/').dropLast(1).lastOrNull().orEmpty()
     }
 
     fun importTasks(uri: Uri, scope: String) = run {

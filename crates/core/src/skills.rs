@@ -322,10 +322,7 @@ pub(crate) fn read_skill_md(text: &str) -> Written {
     }
 }
 
-fn read_rule_file(
-    path: &std::path::Path,
-    named_by_folder: bool,
-) -> Result<(String, String, String)> {
+fn read_rule_file(path: &std::path::Path) -> Result<(String, String, String)> {
     let shown = path.display().to_string();
     let text = std::fs::read(path)
         .map_err(|error| error.to_string())
@@ -342,7 +339,7 @@ fn read_rule_file(
         return Err(Error::Invalid(say!("{path} は空です", path = shown)));
     }
     let stem = match path.file_stem() {
-        Some(stem) if named_by_folder && stem.eq_ignore_ascii_case("SKILL") => {
+        Some(stem) if stem.eq_ignore_ascii_case("SKILL") => {
             path.parent().and_then(|p| p.file_name())
         }
         stem => stem,
@@ -555,14 +552,13 @@ impl Store {
         &mut self,
         workspace: Option<&str>,
         paths: &[std::path::PathBuf],
-        named_by_folder: bool,
     ) -> Result<()> {
         if let Some(id) = workspace {
             self.workspace(id)?;
         }
         let mut read = Vec::new();
         for path in paths {
-            read.push(read_rule_file(path, named_by_folder)?);
+            read.push(read_rule_file(path)?);
         }
         for (name, description, body) in read {
             self.add_ai_skill(workspace, name, description, body, None)?;
@@ -1146,7 +1142,7 @@ mod tests {
         let text = "吾輩は猫である。名前はまだ無い。\n";
         std::fs::write(&file, text).unwrap();
         store
-            .import_ai_skill_files(None, std::slice::from_ref(&file), true)
+            .import_ai_skill_files(None, std::slice::from_ref(&file))
             .unwrap();
         let skill = store.ai_skills(None).unwrap().remove(0);
         assert_eq!(skill.name, "q7xk2mvp");
@@ -1162,9 +1158,7 @@ mod tests {
         let good = dir.path().join("q7xk2mvp.md");
         std::fs::write(&good, "吾輩は猫である。").unwrap();
         let gone = dir.path().join("w4nd8rzt.md");
-        assert!(store
-            .import_ai_skill_files(None, &[good, gone], true)
-            .is_err());
+        assert!(store.import_ai_skill_files(None, &[good, gone]).is_err());
         assert!(store.ai_skills(None).unwrap().is_empty());
     }
 

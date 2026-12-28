@@ -679,20 +679,48 @@ fn a_new_bot_can_be_named_colored_and_made_the_main_one() {
     assert!(s.ai_bots().unwrap().iter().all(|bot| json!(bot.id) != id));
 }
 
+fn picked(name: &str, folder: &str, text: &[u8]) -> Value {
+    use base64::prelude::{Engine, BASE64_STANDARD};
+    json!({"name":name,"folder":folder,"data":BASE64_STANDARD.encode(text)})
+}
+
 #[test]
-fn a_skill_is_made_from_a_chosen_file_and_the_file_stays() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("SKILL.md");
-    std::fs::write(&path, "吾輩は猫である。").unwrap();
+fn chosen_files_become_skills_named_as_on_the_desktop() {
     let mut s = store();
+    let files = [
+        picked("SKILL.md", "q7xk2mvp", "吾輩は猫である。".as_bytes()),
+        picked("t4hz9wqm.md", "", "名前はまだ無い。".as_bytes()),
+    ];
     act(
         &mut s,
-        json!({"act":"import_rule","workspace":null,"path":path}),
+        json!({"act":"import_rules","workspace":null,"files":files}),
     );
-    let made = s.ai_skills(None).unwrap();
-    let made = made.iter().find(|one| one.name == "SKILL").unwrap();
-    assert_eq!(made.body, "吾輩は猫である。");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "吾輩は猫である。");
+    let names: Vec<String> = s
+        .ai_skills(None)
+        .unwrap()
+        .into_iter()
+        .map(|one| one.name)
+        .collect();
+    assert!(names.contains(&"q7xk2mvp".to_owned()));
+    assert!(names.contains(&"t4hz9wqm".to_owned()));
+}
+
+#[test]
+fn one_chosen_file_that_cannot_be_read_takes_in_none() {
+    let mut s = store();
+    let before = s.ai_skills(None).unwrap().len();
+    let files = [
+        picked("q7xk2mvp.md", "", "吾輩は猫である。".as_bytes()),
+        picked("w4nd8rzt.md", "", &[0xff]),
+    ];
+    let asked = json!({"act":"import_rules","workspace":null,"files":files});
+    let error = serde_json::from_value::<Act>(asked)
+        .unwrap()
+        .run(&mut s)
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("w4nd8rzt.md "), "{error}");
+    assert_eq!(s.ai_skills(None).unwrap().len(), before);
 }
 
 #[test]

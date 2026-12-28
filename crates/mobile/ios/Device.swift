@@ -30,10 +30,10 @@ import UniformTypeIdentifiers
     private var files: ([URL]) -> Void = { _ in }
     private var photo: (NSItemProvider) -> Void = { _ in }
 
-    static func files(_ m: Mobile, _ types: [UTType] = [.item], many: Bool = false, folder: Bool = false, _ done: @escaping ([URL]) -> Void) {
+    static func files(_ m: Mobile, _ types: [UTType] = [.item], many: Bool = false, folder: Bool = false, original: Bool = false, _ done: @escaping ([URL]) -> Void) {
         let keeper = Picker()
         keeper.files = done
-        let page = UIDocumentPickerViewController(forOpeningContentTypes: folder ? [.folder] : types, asCopy: !folder)
+        let page = UIDocumentPickerViewController(forOpeningContentTypes: folder ? [.folder] : types, asCopy: !folder && !original)
         latest = page
         page.allowsMultipleSelection = many
         page.delegate = keeper

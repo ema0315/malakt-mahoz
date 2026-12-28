@@ -141,9 +141,7 @@ impl AiSettings {
             return;
         }
         let scope = self.skills_scope.clone();
-        self.write_skills(cx, |s| {
-            s.import_ai_skill_files(scope.as_deref(), paths, true)
-        });
+        self.write_skills(cx, |s| s.import_ai_skill_files(scope.as_deref(), paths));
     }
 
     pub fn restore_default_skill(&mut self, key: &'static str, cx: &mut Context<Self>) {
