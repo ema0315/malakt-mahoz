@@ -1230,20 +1230,6 @@ fn value_shown(shown: Div) -> impl IntoElement {
         .test_support()
 }
 
-fn notice_undo(cx: &mut Context<MainView>) -> impl IntoElement {
-    let theme = cx.theme();
-    feel::gloss(
-        button("notice-undo")
-            .icon(app_icon("undo-2").text_color(theme.primary_foreground))
-            .ghost()
-            .small()
-            .tooltip(say!("元に戻す"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.undo(false, cx);
-            })),
-    )
-}
-
 fn status_items(
     mut menu: PopupMenu,
     view: &WeakEntity<MainView>,
@@ -13162,6 +13148,96 @@ impl MainView {
             .into_any_element()
     }
 
+    fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let latest = self.faults.last()?.clone();
+        let theme = cx.theme().clone();
+        let close = feel::gloss(
+            button("fault-close")
+                .icon(app_icon("x"))
+                .tooltip(say!("閉じる"))
+                .ghost()
+                .xsmall()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_faults(cx);
+                })),
+        );
+        let more = self.faults.len() - 1;
+        let body = if self.faults_open {
+            let all: Vec<SharedString> = self.faults.iter().rev().cloned().collect();
+            let copied = all.join("\n");
+            col()
+                .gap_2()
+                .child(
+                    div().max_h(px(320.)).child(
+                        col()
+                            .id("fault-detail")
+                            .gap_2()
+                            .children(all.into_iter().map(|text| div().child(text)))
+                            .overflow_y_scrollbar(),
+                    ),
+                )
+                .child(
+                    row()
+                        .justify_end()
+                        .gap_1()
+                        .child(feel::gloss(
+                            button("fault-copy")
+                                .icon(app_icon("copy"))
+                                .tooltip(say!("コピー"))
+                                .ghost()
+                                .xsmall()
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+                                }),
+                        ))
+                        .child(close),
+                )
+        } else {
+            row()
+                .gap_2()
+                .child(div().flex_1().min_w_0().line_clamp(2).child(latest))
+                .when(more > 0, |d| {
+                    d.child(div().text_xs().child(format!("+{more}")))
+                })
+                .child(close)
+        };
+        let card = div()
+            .id("fault-card")
+            .occlude()
+            .w(px(520.))
+            .max_w_full()
+            .px_3()
+            .py_2()
+            .rounded(feel::md())
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme.danger)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .elevate(Elevation::High, cx)
+            .text_sm()
+            .cursor_pointer()
+            .child(body)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.faults_open = true;
+                cx.notify();
+            }))
+            .test_support();
+        Some(
+            div()
+                .absolute()
+                .top(top)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .px_4()
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
     fn render_embedded(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(pane) = &self.bot_pane {
             self.drops.clear();
@@ -13246,57 +13322,41 @@ impl MainView {
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
-            .when_some(
-                self.error
-                    .clone()
-                    .map(|e| (e, true))
-                    .or(self.notice.clone().map(|n| (n, false))),
-                |d, (text, is_error)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom_4()
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                self.notice_fade(
-                                    div()
-                                        .id("pane-notice")
-                                        .px_3()
-                                        .py_2()
-                                        .rounded(feel::md())
-                                        .elevate(Elevation::High, cx)
-                                        .text_sm()
-                                        .cursor_pointer()
-                                        .when(is_error, |d| {
-                                            d.bg(theme.danger).text_color(theme.danger_foreground)
-                                        })
-                                        .when(!is_error, |d| {
-                                            d.bg(theme.primary).text_color(theme.primary_foreground)
-                                        })
-                                        .child(text)
-                                        .when(
-                                            !is_error
-                                                && self.notice.is_some()
-                                                && self.notice == self.notice_undo,
-                                            |d| d.child(notice_undo(cx)),
-                                        )
-                                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                            this.hover_notice(*hovered, cx)
-                                        }))
-                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.error = None;
-                                            this.notice = None;
-                                            cx.notify();
-                                        }))
-                                        .test_support(),
-                                ),
+            .children(self.fault_card(px(8.), cx))
+            .when_some(self.notice.clone(), |d, text| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            self.notice_fade(
+                                div()
+                                    .id("pane-notice")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(feel::md())
+                                    .elevate(Elevation::High, cx)
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .bg(theme.primary)
+                                    .text_color(theme.primary_foreground)
+                                    .child(text)
+                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                        this.hover_notice(*hovered, cx)
+                                    }))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.notice = None;
+                                        cx.notify();
+                                    }))
+                                    .test_support(),
                             ),
-                    )
-                },
-            )
+                        ),
+                )
+            })
             .into_any_element()
     }
 }
@@ -13334,6 +13394,7 @@ impl MainView {
         let covered = !matches!(self.modal, Modal::None)
             || self.sub_modal.is_some()
             || self.pane_overlay.is_some()
+            || self.faults_open
             || !unlocked
             || crate::keys_help::is_open(window, cx)
             || crate::image_view::is_open(window, cx);
@@ -13377,49 +13438,39 @@ impl MainView {
             .children(unlocked.then(|| self.place_modal(cx)).flatten())
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))
-            .when_some(
-                self.error
-                    .clone()
-                    .map(|e| (e, true))
-                    .or(self.notice.clone().map(|n| (n, false))),
-                |d, (text, is_error)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom_4()
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                self.notice_fade(
-                                    div()
-                                        .id("notice")
-                                        .occlude()
-                                        .px_3()
-                                        .py_2()
-                                        .rounded(feel::md())
-                                        .elevate(Elevation::High, cx)
-                                        .text_sm()
-                                        .cursor_pointer()
-                                        .when(is_error, |d| {
-                                            d.bg(theme.danger).text_color(theme.danger_foreground)
-                                        })
-                                        .when(!is_error, |d| {
-                                            d.bg(theme.primary).text_color(theme.primary_foreground)
-                                        })
-                                        .child(text)
-                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.error = None;
-                                            this.notice = None;
-                                            cx.notify();
-                                        }))
-                                        .test_support(),
-                                ),
+            .children(self.fault_card(HEADER_HEIGHT + px(8.), cx))
+            .when_some(self.notice.clone(), |d, text| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            self.notice_fade(
+                                div()
+                                    .id("notice")
+                                    .occlude()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(feel::md())
+                                    .elevate(Elevation::High, cx)
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .bg(theme.primary)
+                                    .text_color(theme.primary_foreground)
+                                    .child(text)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.notice = None;
+                                        cx.notify();
+                                    }))
+                                    .test_support(),
                             ),
-                    )
-                },
-            )
+                        ),
+                )
+            })
             .child(crate::browser::frame_end_kept(covered, reuse, window, cx))
             .into_any_element()
     }
@@ -13471,6 +13522,7 @@ impl MainView {
             || self.sub_modal.is_some()
             || self.detail.is_some()
             || self.pane_overlay.is_some()
+            || self.faults_open
     }
 }
 
@@ -13877,64 +13929,49 @@ impl Render for MainView {
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
-            .when_some(
-                self.error
-                    .clone()
-                    .map(|e| (e, true))
-                    .or(self.notice.clone().map(|n| (n, false))),
-                |d, (text, is_error)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom_4()
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                self.notice_fade(
-                                    row()
-                                        .id("notice")
-                                        .occlude()
-                                        .gap_3()
-                                        .px_3()
-                                        .py_2()
-                                        .rounded(feel::md())
-                                        .elevate(Elevation::High, cx)
-                                        .text_sm()
-                                        .cursor_pointer()
-                                        .when(is_error, |d| {
-                                            d.bg(theme.danger).text_color(theme.danger_foreground)
-                                        })
-                                        .when(!is_error, |d| {
-                                            d.bg(theme.primary).text_color(theme.primary_foreground)
-                                        })
-                                        .child(text)
-                                        .when(
-                                            !is_error
-                                                && self.notice.is_some()
-                                                && self.notice == self.notice_undo,
-                                            |d| d.child(notice_undo(cx)),
-                                        )
-                                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                            this.hover_notice(*hovered, cx)
-                                        }))
-                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.error = None;
-                                            this.notice = None;
-                                            cx.notify();
-                                        }))
-                                        .test_support(),
-                                ),
+            .children(self.fault_card(HEADER_HEIGHT + px(8.), cx))
+            .when_some(self.notice.clone(), |d, text| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            self.notice_fade(
+                                row()
+                                    .id("notice")
+                                    .occlude()
+                                    .gap_3()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(feel::md())
+                                    .elevate(Elevation::High, cx)
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .bg(theme.primary)
+                                    .text_color(theme.primary_foreground)
+                                    .child(text)
+                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                        this.hover_notice(*hovered, cx)
+                                    }))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.notice = None;
+                                        cx.notify();
+                                    }))
+                                    .test_support(),
                             ),
-                    )
-                },
-            )
+                        ),
+                )
+            })
             .child(crate::browser::frame_end_kept(
                 !matches!(self.modal, Modal::None)
                     || self.sub_modal.is_some()
                     || self.pane_overlay.is_some()
                     || self.column_menu.is_some()
+                    || self.faults_open
                     || crate::image_view::is_open(window, cx),
                 reuse,
                 window,

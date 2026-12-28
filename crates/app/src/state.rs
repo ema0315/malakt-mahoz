@@ -727,7 +727,10 @@ pub struct MainView {
     ws_settings_opened: WorkspaceForm,
     pub error: Option<SharedString>,
     pub notice: Option<SharedString>,
-    pub notice_undo: Option<SharedString>,
+    pub faults: Vec<SharedString>,
+    pub faults_open: bool,
+    fault_seen: Option<(usize, usize)>,
+    unrecorded_faults: Vec<SharedString>,
     pub notice_clock: NoticeClock,
     pub sidebar_open: bool,
     pub ai_open: bool,
@@ -1485,7 +1488,10 @@ impl MainView {
             error: crate::update::take_failure(cx)
                 .or_else(|| crate::theme::take_failure(cx).map(Into::into)),
             notice: None,
-            notice_undo: None,
+            faults: Vec::new(),
+            faults_open: false,
+            fault_seen: None,
+            unrecorded_faults: Vec::new(),
             notice_clock: NoticeClock::default(),
             sidebar_open: false,
             ai_open: false,
@@ -1968,14 +1974,6 @@ impl MainView {
 
     pub fn act(&mut self, act: Act, cx: &mut Context<Self>) -> Option<Done> {
         self.write(cx, |s| act.run(s))
-    }
-
-    pub(crate) fn act_and_tell(&mut self, act: Act, cx: &mut Context<Self>) -> Option<Done> {
-        let done = self.act(act, cx)?;
-        if let Some(text) = &done.notice {
-            self.show_notice(text.clone().into());
-        }
-        Some(done)
     }
 
     pub(crate) fn act_on_open(
@@ -2723,10 +2721,7 @@ impl MainView {
         if empty && self.comment_mode == CommentMode::Report {
             return;
         }
-        if self
-            .act_and_tell(Act::Status { id, status, body }, cx)
-            .is_none()
-        {
+        if self.act(Act::Status { id, status, body }, cx).is_none() {
             return;
         }
         Self::take_area(&self.inputs.comment.clone(), window, cx);
@@ -3217,9 +3212,7 @@ impl MainView {
             status,
             body: String::new(),
         };
-        if self.act_and_tell(act, cx).is_some_and(|done| done.undo) {
-            self.notice_undo = self.notice.clone();
-        }
+        self.act(act, cx);
     }
 
     pub fn submit_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3227,10 +3220,7 @@ impl MainView {
             return;
         };
         let body = self.inputs.status_comment.read(cx).value().to_string();
-        if self
-            .act_and_tell(Act::Status { id, status, body }, cx)
-            .is_some()
-        {
+        if self.act(Act::Status { id, status, body }, cx).is_some() {
             Self::take_area(&self.inputs.status_comment.clone(), window, cx);
             self.previewing.remove(&Compose::Status);
             self.modal = Modal::None;
@@ -3241,7 +3231,7 @@ impl MainView {
         let Modal::DeleteTasks(ids) = self.modal.clone() else {
             return;
         };
-        if self.act_and_tell(Act::DeleteTasks { ids }, cx).is_some() {
+        if self.act(Act::DeleteTasks { ids }, cx).is_some() {
             self.modal = Modal::None;
             self.selected.clear();
         }
@@ -3258,7 +3248,7 @@ impl MainView {
             ids,
             workspace: here,
         };
-        if self.act_and_tell(act, cx).is_some() {
+        if self.act(act, cx).is_some() {
             self.modal = Modal::None;
             self.selected.clear();
         }
@@ -3269,7 +3259,7 @@ impl MainView {
             return;
         };
         let workspace = workspace.to_owned();
-        if self.act_and_tell(Act::Link { id, workspace }, cx).is_some() {
+        if self.act(Act::Link { id, workspace }, cx).is_some() {
             self.modal = Modal::None;
         }
     }
@@ -3286,10 +3276,7 @@ impl MainView {
         let Modal::MoveTasks(ids) = self.modal.clone() else {
             return;
         };
-        if self
-            .act_and_tell(Act::Move { ids, workspace }, cx)
-            .is_some()
-        {
+        if self.act(Act::Move { ids, workspace }, cx).is_some() {
             self.modal = Modal::None;
             self.selected.clear();
         }
@@ -3554,10 +3541,6 @@ impl MainView {
                 };
                 let done = self.act(act, cx);
                 if done.is_some() {
-                    let name = self.workspace_name(workspace.as_deref());
-                    self.show_notice(
-                        say!("「{title}」を「{name}」に移しました。", title, name).into(),
-                    );
                     cx.notify();
                 }
             }
@@ -3596,12 +3579,6 @@ impl MainView {
                     Act::TaskOrder { ids: order }.run(s)
                 });
                 if done.is_some() {
-                    if let Some(workspace) = target.filter(|_| from.is_none()) {
-                        let name = self.workspace_name(workspace.as_deref());
-                        self.show_notice(
-                            say!("「{title}」を「{name}」に移しました。", title, name).into(),
-                        );
-                    }
                     self.query.sort = view::Sort::Manual;
                     self.query.descending = false;
                     self.reload(cx);
@@ -3650,7 +3627,7 @@ impl MainView {
             ids: self.selected_ids(),
             to: op.clone(),
         };
-        self.act_and_tell(act, cx).is_some()
+        self.act(act, cx).is_some()
     }
 
     pub fn open_bulk(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
@@ -4100,7 +4077,7 @@ impl MainView {
         self.sub_modal = None;
         let cleared = crate::term::shared(cx).update(cx, |terms, cx| terms.clear_browser_data(cx));
         match cleared {
-            Ok(()) => self.show_notice(say!("ブラウザのデータを消しました。").into()),
+            Ok(()) => {}
             Err(error) => self.error = Some(error.into()),
         }
         crate::browser::count_usage(cx);
@@ -4752,13 +4729,11 @@ impl MainView {
 
     pub fn copy_task_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::tasklink::url(id)));
-        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
     pub fn copy_comment_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::commentlink::url(id)));
-        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
@@ -4798,7 +4773,6 @@ impl MainView {
 
     pub fn copy_workspace_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::wslink::url(id)));
-        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
@@ -5104,7 +5078,6 @@ impl MainView {
             |this, cx| {
                 if this.write(cx, lock::enable).is_some() {
                     crate::db::sync_open_mark(cx);
-                    this.show_notice(say!("ロックを有効にしました。").into());
                 }
             },
         );
@@ -5289,7 +5262,6 @@ impl MainView {
             |this, cx| {
                 if this.write(cx, lock::disable).is_some() {
                     crate::db::sync_open_mark(cx);
-                    this.show_notice(say!("ロックを無効にしました。").into());
                 }
             },
         );
@@ -5314,7 +5286,6 @@ impl MainView {
     pub fn copy_ticket(&mut self, cx: &mut Context<Self>) {
         if let Some(ticket) = &self.issued_ticket {
             cx.write_to_clipboard(ClipboardItem::new_string(ticket.secret.clone()));
-            self.show_notice(say!("完了チケットをコピーしました。").into());
             cx.notify();
         }
     }
@@ -5323,9 +5294,8 @@ impl MainView {
         let Modal::Ticket(task_id) = self.modal.clone() else {
             return;
         };
-        if let Some(count) = self.write(cx, |s| s.revoke_tickets(&task_id)) {
+        if self.write(cx, |s| s.revoke_tickets(&task_id)).is_some() {
             self.issued_ticket = None;
-            self.show_notice(say!("{count} 枚の完了チケットを取り消しました。", count).into());
         }
     }
 
@@ -5369,21 +5339,43 @@ impl MainView {
         self.notice_clock.shown += 1;
     }
 
-    fn bar_shown(&self) -> Bar {
-        match (&self.error, &self.notice) {
-            (Some(error), _) => Bar::Error(error.as_ptr() as usize, error.len()),
-            (None, Some(_)) => Bar::Notice(self.notice_clock.shown),
-            (None, None) => Bar::None,
+    fn hold_fault(&mut self, cx: &mut Context<Self>) {
+        if let Some(error) = &self.error {
+            if self.fault_seen != Some((error.as_ptr() as usize, error.len())) {
+                let own = SharedString::from(error.to_string());
+                self.fault_seen = Some((own.as_ptr() as usize, own.len()));
+                self.error = Some(own.clone());
+                self.faults.retain(|fault| fault != &own);
+                self.faults.push(own.clone());
+                self.unrecorded_faults.push(own);
+            }
+        } else {
+            self.fault_seen = None;
         }
+        if self.unrecorded_faults.is_empty() || !self.unlocked(cx) {
+            return;
+        }
+        let texts = std::mem::take(&mut self.unrecorded_faults);
+        let db = self.db.clone();
+        cx.defer(move |cx| crate::db::record_faults(&db, &texts, cx));
+    }
+
+    pub fn close_faults(&mut self, cx: &mut Context<Self>) {
+        self.faults.clear();
+        self.faults_open = false;
+        self.fault_seen = None;
+        self.error = None;
+        cx.notify();
     }
 
     pub fn arm_notice(&mut self, cx: &mut Context<Self>) {
-        let mut shown = self.bar_shown();
+        self.hold_fault(cx);
+        let shown = self.notice.is_some().then_some(self.notice_clock.shown);
         let clock = &mut self.notice_clock;
         if clock.armed == shown {
             return;
         }
-        if shown == Bar::None {
+        if shown.is_none() {
             *clock = NoticeClock {
                 shown: clock.shown,
                 closes: clock.closes,
@@ -5391,12 +5383,6 @@ impl MainView {
             };
             return;
         }
-        if let (Bar::Error(..), Some(error)) = (shown, &self.error) {
-            let own = SharedString::from(error.to_string());
-            shown = Bar::Error(own.as_ptr() as usize, own.len());
-            self.error = Some(own);
-        }
-        let clock = &mut self.notice_clock;
         clock.armed = shown;
         clock.expired = false;
         clock.closing = false;
@@ -5438,9 +5424,7 @@ impl MainView {
     }
 
     fn clear_bar(&mut self) {
-        self.error = None;
         self.notice = None;
-        self.notice_undo = None;
     }
 
     pub fn hover_notice(&mut self, hovered: bool, cx: &mut Context<Self>) {
@@ -5573,9 +5557,7 @@ impl MainView {
             return;
         }
         let act = Act::CheckNotice { id: id.to_owned() };
-        if self.act_and_tell(act, cx).is_some() {
-            self.notice_undo = self.notice.clone();
-        }
+        self.act(act, cx);
     }
 
     fn read_shown_task_notices(&mut self, cx: &mut Context<Self>) {
@@ -5936,9 +5918,8 @@ impl MainView {
             }
             .run(s)
         });
-        if let Some(text) = saved.and_then(|done| done.notice) {
+        if saved.is_some_and(|done| done.notice.is_some()) {
             self.modal = Modal::None;
-            self.show_notice(text.into());
         }
     }
 
@@ -6187,10 +6168,7 @@ impl MainView {
             .attachment_data(id)
             .and_then(|bytes| Ok(std::fs::write(path, bytes)?));
         match result {
-            Ok(()) => {
-                self.error = None;
-                self.show_notice(say!("{path} に保存しました。", path = path.display()).into());
-            }
+            Ok(()) => self.error = None,
             Err(error) => self.error = Some(error.to_string().into()),
         }
         cx.notify();
@@ -6648,6 +6626,10 @@ impl MainView {
     }
 
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.faults_open) {
+            cx.notify();
+            return;
+        }
         if self.dismiss_profile_menu(window, cx) || self.dismiss_dialog_pick(window, cx) {
             return;
         }
@@ -6780,6 +6762,10 @@ impl MainView {
     }
 
     pub fn dismiss_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.faults_open) {
+            cx.notify();
+            return;
+        }
         if self.dismiss_pick(window, cx) {
             return;
         }
@@ -6986,18 +6972,10 @@ pub struct CommentFocus {
 }
 pub const NOTICE_FADE: std::time::Duration = std::time::Duration::from_millis(240);
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Bar {
-    #[default]
-    None,
-    Notice(u64),
-    Error(usize, usize),
-}
-
 #[derive(Default)]
 pub struct NoticeClock {
     shown: u64,
-    armed: Bar,
+    armed: Option<u64>,
     expired: bool,
     hovered: bool,
     pub closing: bool,

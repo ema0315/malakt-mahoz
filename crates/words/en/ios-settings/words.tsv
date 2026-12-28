@@ -2,7 +2,6 @@ AI と MCP にツール「{name}」	AI and MCP tool: "{name}"
 ChatGPT アカウントでサインインしてください	Sign in with your ChatGPT account
 GitHub で続ける	Continue with GitHub
 GitHub の接続を削除	Remove GitHub connection
-MCP の設定をコピーしました。	MCP configuration copied.
 MCP の設定（JSON）	MCP configuration (JSON)
 PC で「はい」を押してください	Press Yes on your PC
 PC で「はい」を押すと開きます	Press Yes on your PC to open it
@@ -59,8 +58,6 @@ p12 を追加	Add p12
 アカウントを外せませんでした。{why}	Couldn't remove the account. {why}
 アクセスを不可能にする	Block access
 アクセスを許可する	Allow access
-アクセスキー「{name}」をローテートしました。	Rotated the access key "{name}".
-アクセスキー「{name}」を失効させました。	Revoked the access key "{name}".
 アクセスキーなし	No access keys
 アクセスキーの名前	Access key name
 アクセスキーをコピーしました。	Access key copied.
@@ -87,7 +84,6 @@ p12 を追加	Add p12
 ブラウザのデータを消す	Clear browser data
 プラグインが見つかりません	Plugin not found
 プラグインを削除	Delete plugin
-プラグインを読み直しました	Plugins reloaded
 ページを開く	Open page
 ラベル「{name}」を外す	Remove label "{name}"
 ルーティン@all	Routines

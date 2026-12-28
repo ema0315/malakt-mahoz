@@ -301,13 +301,7 @@ impl MainView {
         let view = cx.entity().downgrade();
         crate::artifact_save::download(artifact, window, cx, move |result, _, cx| {
             let shown = view.update(cx, |this, cx| {
-                match result {
-                    Ok(path) => {
-                        this.error = None;
-                        this.show_notice(crate::artifact_save::saved_note(&path).into());
-                    }
-                    Err(error) => this.error = Some(error.into()),
-                }
+                this.error = result.err().map(Into::into);
                 cx.notify();
             });
             if let Err(e) = shown {

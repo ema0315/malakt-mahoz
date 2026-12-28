@@ -5879,7 +5879,6 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
     let url = malakt_core::tasklink::url(&first.id);
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(url.as_str()));
-    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -6134,7 +6133,6 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
     drag(cx, from, to, true);
     let moved = store(cx, |s| s.task(&before[1]).unwrap());
     assert_eq!(moved.workspace_id.as_deref(), Some(ws.id.as_str()));
-    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
     let ix = order(cx).iter().position(|id| *id == before[1]).unwrap();
     let from = center(cx, ("title", ix).into());
     let to = center(cx, "nav-unfiled".into());
@@ -8454,9 +8452,9 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     click(cx, window, "to-cancelled");
     assert_eq!(status(cx), Status::Cancelled);
 
-    click(cx, window, "notice-undo");
+    cx.update(|cx| view.update(cx, |v, cx| v.undo(false, cx)));
+    ui(cx, window, |_, _| {});
     assert_eq!(status(cx), Status::NeedsAction);
-    assert!(!found(cx, window, "notice-undo"));
     cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().task.id, id));
     click(cx, window, "to-cancelled");
 
@@ -9004,38 +9002,28 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     assert_eq!(NOTICE_LIFE, std::time::Duration::from_secs(60));
     start(cx);
     let (window, view) = open(cx, wide());
-    quick_add(cx, window, "うのは時々我々を捕");
-    let id = all_tasks(cx).remove(0).id;
     let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
-    let set_status = |cx: &mut TestAppContext, status| {
-        cx.update(|cx| view.update(cx, |v, cx| v.set_status(&id, status, cx)));
+    let tell = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.show_notice("q7xk2mvp".into());
+                cx.notify();
+            })
+        });
         ui(cx, window, |_, _| {});
     };
 
-    set_status(cx, Status::Completed);
-    assert!(notice(cx).is_some());
+    tell(cx);
     cx.executor().advance_clock(NOTICE_LIFE - second);
     cx.run_until_parked();
     assert!(notice(cx).is_some());
     cx.executor().advance_clock(second);
     ui(cx, window, |window, _| {
         assert!(window.try_find("notice").is_none());
-        assert!(window.try_find("notice-undo").is_none());
     });
     assert!(notice(cx).is_none());
 
-    set_status(cx, Status::NeedsAction);
-    cx.executor().advance_clock(NOTICE_LIFE - second);
-    cx.run_until_parked();
-    set_status(cx, Status::Completed);
-    cx.executor().advance_clock(NOTICE_LIFE - second);
-    cx.run_until_parked();
-    assert!(notice(cx).is_some());
-    cx.executor().advance_clock(second);
-    cx.run_until_parked();
-    assert!(notice(cx).is_none());
-
-    set_status(cx, Status::NeedsAction);
+    tell(cx);
     ui(cx, window, |window, cx| window.hover("notice", cx));
     cx.executor().advance_clock(NOTICE_LIFE * 2);
     cx.run_until_parked();
@@ -9044,7 +9032,7 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     assert!(notice(cx).is_none());
 
     cx.update(|cx| view.update(cx, |v, _| v.motion = true));
-    set_status(cx, Status::Completed);
+    tell(cx);
     cx.executor().advance_clock(NOTICE_LIFE);
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).notice_clock.closing));
@@ -9058,8 +9046,13 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     cx.executor().advance_clock(NOTICE_FADE);
     cx.run_until_parked();
     assert!(notice(cx).is_none());
+}
 
-    let fail = |cx: &mut TestAppContext, text: &'static str| {
+#[gpui_kit::test]
+fn a_failure_stays_in_a_card_until_closed_and_is_listed(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    for text in ["吾輩は猫である。", "名前はまだ無い。"] {
         cx.update(|cx| {
             view.update(cx, |v, cx| {
                 v.error = Some(text.into());
@@ -9067,48 +9060,28 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
             })
         });
         ui(cx, window, |_, _| {});
-    };
-    let error = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).error.clone());
-    cx.update(|cx| view.update(cx, |v, _| v.motion = false));
-    set_status(cx, Status::NeedsAction);
-    fail(cx, "保存できませんでした。");
-    cx.executor().advance_clock(NOTICE_LIFE - second);
-    cx.run_until_parked();
-    assert!(error(cx).is_some());
-    cx.executor().advance_clock(second);
-    cx.run_until_parked();
-    assert!(!found(cx, window, "notice"));
-    assert!(error(cx).is_none());
-    assert!(notice(cx).is_none());
-
-    for again in ["保存できませんでした。", "読めませんでした。"] {
-        fail(cx, "保存できませんでした。");
-        cx.executor().advance_clock(NOTICE_LIFE - second);
-        cx.run_until_parked();
-        fail(cx, again);
-        cx.executor().advance_clock(NOTICE_LIFE - second);
-        cx.run_until_parked();
-        assert!(error(cx).is_some(), "{again}");
-        cx.executor().advance_clock(second);
-        cx.run_until_parked();
-        assert!(error(cx).is_none(), "{again}");
     }
+    cx.executor().advance_clock(malakt_mahoz::NOTICE_LIFE * 3);
+    cx.run_until_parked();
+    cx.update(|cx| view.update(cx, |v, _| v.error = None));
+    assert!(found(cx, window, "fault-card"));
+    assert_eq!(cx.update(|cx| view.read(cx).faults.len()), 2);
+    let listed = store(cx, |s| s.notices(10).unwrap());
+    assert_eq!(listed.len(), 2);
 
-    fail(cx, "保存できませんでした。");
-    ui(cx, window, |window, cx| window.hover("notice", cx));
-    cx.executor().advance_clock(NOTICE_LIFE * 2);
-    cx.run_until_parked();
-    assert!(error(cx).is_some());
-    ui(cx, window, |window, cx| window.hover("nav-all", cx));
-    assert!(error(cx).is_none());
-
-    set_status(cx, Status::Completed);
-    cx.executor().advance_clock(NOTICE_LIFE - second);
-    cx.run_until_parked();
-    assert!(notice(cx).is_some());
-    cx.executor().advance_clock(second);
-    cx.run_until_parked();
-    assert!(notice(cx).is_none());
+    click(cx, window, "fault-card");
+    assert!(found(cx, window, "fault-detail"));
+    round_corners_show_what_is_around(cx, window, "fault-card");
+    click(cx, window, "fault-copy");
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("名前はまだ無い。\n吾輩は猫である。")
+    );
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "fault-detail"));
+    click(cx, window, "fault-close");
+    assert!(!found(cx, window, "fault-card"));
 }
 
 #[gpui_kit::test]
@@ -14234,10 +14207,6 @@ fn task_and_comments(
     })
 }
 
-fn notice_here(cx: &mut TestAppContext, here: &TaskHere) -> Option<String> {
-    cx.update(|cx| here.view.read(cx).notice.as_ref().map(|n| n.to_string()))
-}
-
 fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
@@ -14313,11 +14282,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
             "{spot:?}"
         )
     });
-    assert_eq!(
-        notice_here(cx, &here).as_deref(),
-        Some("自分の分を完了にしました（1/2 人）。"),
-        "{spot:?}"
-    );
 
     assert_eq!(
         notes(cx),
@@ -14364,11 +14328,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     );
     assert!(!t.is_done_by(&me) && t.is_done_by(&phj6yuzl), "{spot:?}");
     assert_eq!(comments[1].status, Some(Status::NeedsAction), "{spot:?}");
-    assert_eq!(
-        notice_here(cx, &here).as_deref(),
-        Some("自分の分を未完了に戻しました。"),
-        "{spot:?}"
-    );
 
     write_comment_here(cx, &here, "考もなかっ");
     reveal_composer_here(cx, &here);
@@ -14376,11 +14335,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let (t, comments) = task_and_comments(cx, &task.id);
     assert_eq!(t.status, Status::Cancelled, "{spot:?}");
     assert_eq!(comments[2].status, Some(Status::Cancelled), "{spot:?}");
-    assert_eq!(
-        notice_here(cx, &here).as_deref(),
-        Some("状態を「中止」にしました。"),
-        "{spot:?}"
-    );
     assert_eq!(actions(cx), [(Status::NeedsAction, "再開する")], "{spot:?}");
 }
 every_task_place!(
@@ -14942,11 +14896,6 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     assert_eq!(comments.len(), 1, "{spot:?}");
     assert!(comments[0].is_completion_report(), "{spot:?}");
     assert_eq!(mode(cx), CommentMode::New, "{spot:?}");
-    assert_eq!(
-        notice_here(cx, &here).as_deref(),
-        Some("完了報告を投稿しました。"),
-        "{spot:?}"
-    );
     ui(cx, here.window, move |window, _| {
         assert!(!visible(window, "reports-empty"))
     });
@@ -16658,10 +16607,6 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
         std::fs::read_to_string(&saved).unwrap(),
         "あとで聞くとそれは"
     );
-    cx.update(|cx| {
-        let notice = view.read(cx).notice.clone().unwrap();
-        assert!(notice.ends_with("に保存しました。"), "{notice}");
-    });
 
     click(cx, window, "comment-attach");
     let chosen = file.clone();
@@ -17608,12 +17553,6 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
         cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text())),
         Some(malakt_core::wslink::url(&ws.id))
     );
-    cx.update(|cx| {
-        assert_eq!(
-            view.read(cx).notice.as_deref(),
-            Some("リンクをコピーしました。")
-        )
-    });
 
     menu(cx, "AI bot に添える");
     cx.update(|cx| assert!(view.read(cx).ai_open));
@@ -18124,12 +18063,6 @@ fn a_ticket_is_copied_and_every_ticket_revoked(cx: &mut TestAppContext) {
     click(cx, window, "ticket-copy");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(secret.as_str()));
-    cx.update(|cx| {
-        assert_eq!(
-            view.read(cx).notice.as_deref(),
-            Some("完了チケットをコピーしました。")
-        )
-    });
 
     click(cx, window, "ticket-issue");
     cx.update(|cx| assert_eq!(view.read(cx).active_tickets(&id, cx), 2));
@@ -18138,10 +18071,6 @@ fn a_ticket_is_copied_and_every_ticket_revoked(cx: &mut TestAppContext) {
         let view = view.read(cx);
         assert_eq!(view.active_tickets(&id, cx), 0);
         assert!(view.issued_ticket.is_none());
-        assert_eq!(
-            view.notice.as_deref(),
-            Some("2 枚の完了チケットを取り消しました。")
-        );
     });
     assert!(!found(cx, window, "ticket-revoke"));
 }
@@ -22564,8 +22493,8 @@ fn a_subtask_taken_out_of_its_parent_moves_the_progress_and_undo_puts_it_back(
     assert_eq!(store(cx, |s| s.subtasks(&parent).unwrap().len()), 1);
     assert_eq!(finished(cx), 1);
 
-    assert!(found(cx, window, "notice-undo"));
-    click(cx, window, "notice-undo");
+    cx.update(|cx| view.update(cx, |v, cx| v.undo(false, cx)));
+    ui(cx, window, |_, _| {});
     assert_eq!(
         store(cx, |s| s.task(&lone).unwrap().parent_id),
         Some(parent.clone())

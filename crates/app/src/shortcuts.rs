@@ -587,11 +587,6 @@ impl MainView {
             .map(|id| malakt_core::tasklink::url(id))
             .collect();
         cx.write_to_clipboard(ClipboardItem::new_string(links.join("\n")));
-        self.show_notice(if ids.len() == 1 {
-            say!("リンクをコピーしました。").into()
-        } else {
-            say!("{n} 件のリンクをコピーしました。", n = ids.len()).into()
-        });
         cx.notify();
         true
     }
@@ -602,7 +597,6 @@ impl MainView {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::tasklink::url(id)));
-        self.show_notice(say!("リンクをコピーしました。").into());
         cx.notify();
     }
 
@@ -615,7 +609,7 @@ impl MainView {
         if ids.is_empty() {
             return false;
         }
-        if let Some(done) = self.act_and_tell(Act::Duplicate { ids }, cx) {
+        if let Some(done) = self.act(Act::Duplicate { ids }, cx) {
             self.cursor = done.id;
             self.reveal_cursor(cx);
         }
@@ -634,17 +628,7 @@ impl MainView {
         });
         match result {
             Ok(false) => return false,
-            Ok(true) => {
-                self.error = None;
-                self.show_notice(
-                    if redo {
-                        say!("やり直しました。")
-                    } else {
-                        say!("元に戻しました。")
-                    }
-                    .into(),
-                );
-            }
+            Ok(true) => self.error = None,
             Err(error) => {
                 let what = if redo {
                     say!("やり直せませんでした")
@@ -689,7 +673,7 @@ impl MainView {
             scope: self.add_scope(),
             lines: lines.into_iter().map(str::to_owned).collect(),
         };
-        if let Some(done) = self.act_and_tell(act, cx) {
+        if let Some(done) = self.act(act, cx) {
             self.query.tab = done.tab.unwrap_or(malakt_core::view::Tab::Open);
             self.cursor = done.id;
             self.reveal_cursor(cx);

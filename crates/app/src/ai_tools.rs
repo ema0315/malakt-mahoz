@@ -486,16 +486,6 @@ impl MainView {
                     done
                 });
                 let done = done.map_err(|e| e.to_string())?;
-                if done {
-                    self.show_notice(
-                        if redo {
-                            say!("やり直しました。")
-                        } else {
-                            say!("元に戻しました。")
-                        }
-                        .into(),
-                    );
-                }
                 cx.notify();
                 json!({"done": done})
             }

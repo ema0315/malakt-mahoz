@@ -236,7 +236,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         assert!(from_view.read(cx).task_drag.is_none());
         let to = to_view.read(cx);
         assert!(to.task_drop.is_none());
-        assert!(to.notice.is_some());
         assert!(to.panel.is_none());
     });
 
@@ -734,7 +733,6 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
     pick(cx, left, second, 2);
     let copied = task(cx, "浮いた時ばか");
     assert_eq!(clipboard(cx), Some(malakt_core::tasklink::url(&copied.id)));
-    cx.update(|cx| assert!(from_view.read(cx).notice.is_some()));
 
     pick(cx, right, empty, 0);
     let made: Vec<Task> = all_tasks(cx)

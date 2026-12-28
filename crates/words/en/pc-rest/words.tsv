@@ -292,11 +292,9 @@ HH:MM（空なら日付だけ）	HH:MM (empty for date only)
 「{title}」をほかのウィンドウに移せませんでした。	Couldn't move "{title}" to another window.
 「{title}」を移せませんでした。{error}	Couldn't move "{title}". {error}
 「{title}」を AI bot に添えられませんでした。bot の画面が閉じています。	Couldn't attach "{title}" to the AI bot. The bot's screen is closed.
-「{title}」を「{name}」に移しました。	Moved "{title}" to "{name}".
 期限を選んでください。	Select a due date.
 担当者を選んでください。	Select an assignee.
 ラベルを入力してください。	Enter a label.
-ブラウザのデータを消しました。	Browser data cleared.
 密度を保存できませんでした。{error}	Couldn't save the density. {error}
 文字の大きさを保存できませんでした。{error}	Couldn't save the text size. {error}
 期限の表示を保存できませんでした。{error}	Couldn't save the due date format. {error}
@@ -311,16 +309,11 @@ HH:MM（空なら日付だけ）	HH:MM (empty for date only)
 降順で並べ替え	Sort descending
 この列を隠す	Hide column
 ロックを有効にする	Enable lock
-ロックを有効にしました。	Lock enabled.
 ロックを無効にする	Disable lock
-ロックを無効にしました。	Lock disabled.
-完了チケットをコピーしました。	Completion ticket copied.
-{count} 枚の完了チケットを取り消しました。	Revoked {count} completion {count|ticket|tickets}.
 設定を保存できませんでした。{error}	Couldn't save the settings. {error}
 タスクの通知を既読にできませんでした: {error}	Couldn't mark the task notifications as read: {error}
 bot の通知を既読にできませんでした: {error}	Couldn't mark the bot notifications as read: {error}
 フォルダーが見つかりません: {dir}	Folder not found: {dir}
-{path} に保存しました。	Saved to {path}.
 {n} 件のタスクを {path} に書き出しました。	Exported {n} {n|task|tasks} to {path}.
 {n} 件のタスクを取り込みました。	Imported {n} {n|task|tasks}.
 タスクを読めませんでした: {e}	Couldn't read the task: {e}

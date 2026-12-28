@@ -198,18 +198,9 @@ impl MainView {
         let Some(fetched) = self.plugin_net.fetched.clone() else {
             return;
         };
-        let name = fetched.manifest.name.clone();
-        let renewed = self.renews(cx).is_some();
         let over = self.plugin_net.over.clone();
         match self.keep(fetched, over, cx) {
-            Ok(()) => {
-                self.sub_modal = None;
-                let notice = match renewed {
-                    true => say!("プラグイン「{name}」を更新しました", name),
-                    false => say!("プラグイン「{name}」を追加しました", name),
-                };
-                self.show_notice(notice.into());
-            }
+            Ok(()) => self.sub_modal = None,
             Err(error) => self.error = Some(error.into()),
         }
         cx.notify();

@@ -4,7 +4,6 @@ ACP のシェルを保存できませんでした: {e}	無法儲存 ACP Shell：
 AI のタブ	AI 分頁
 AI のタブのシェルを保存できませんでした: {e}	無法儲存 AI 分頁的 Shell：{e}
 Ctrl+クリック	Ctrl+點選
-Cursor に登録しました。	已註冊到 Cursor。
 Cursor に登録できませんでした: {reason}	無法註冊到 Cursor：{reason}
 Cursor に登録済みです。	已註冊到 Cursor。
 Cursor のフォルダー（~/.cursor）が見つかりません。	找不到 Cursor 資料夾（~/.cursor）。
@@ -22,7 +21,6 @@ malakt-mahoz コマンド: {reason}	malakt-mahoz 命令：{reason}
 {name} を起動し直せませんでした: {e}	無法重啟 {name}：{e}
 {name} を起動できませんでした: {e}	無法啟動 {name}：{e}
 {n} 件@stats	{n} 項
-{n} 件のリンクをコピーしました。	已複製 {n} 個連結。
 {part} / {n} 件	{part} / {n} 項
 {phase}（一時停止中）	{phase}（已暫停）
 ⌘クリック	⌘點選

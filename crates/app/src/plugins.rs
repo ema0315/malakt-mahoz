@@ -193,12 +193,10 @@ impl MainView {
             cx.notify();
             return;
         }
-        let name = plugin.manifest.name.clone();
         let mut approved = plugins.approved.clone();
         approved.insert(id, Approval::of(plugin));
         if self.write(cx, |s| save_approved(s, &approved)).is_some() {
             self.close_plugin_approval();
-            self.show_notice(say!("プラグイン「{name}」を有効にしました。", name).into());
         }
         self.plugins_changed(cx);
     }
@@ -478,11 +476,9 @@ impl MainView {
                         if let Some(text) = &outcome.copy {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                         }
-                        let notice = outcome
-                            .notice
-                            .clone()
-                            .unwrap_or_else(|| say!("「{title}」を実行しました。", title));
-                        this.show_notice(notice.into());
+                        if let Some(notice) = outcome.notice.clone() {
+                            this.show_notice(notice.into());
+                        }
                     }
                     Err(error) if !from_ai => {
                         this.error = Some(
@@ -861,7 +857,6 @@ impl MainView {
                             .label(say!("読み直す"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.plugins_changed(cx);
-                                this.show_notice(say!("プラグインを読み直しました").into());
                             })),
                     )),
             )

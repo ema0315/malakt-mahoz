@@ -367,10 +367,6 @@ fn fail(text: String, cx: &mut App) {
     crate::term::shared(cx).update(cx, |terms, cx| terms.fail(text, cx));
 }
 
-fn tell(text: String, cx: &mut App) {
-    crate::term::shared(cx).update(cx, |terms, cx| terms.tell(text, cx));
-}
-
 fn begin(dir: &Path, cx: &mut App) -> bool {
     let state = cx.default_global::<State>();
     if state.busy.iter().any(|d| d == dir) {
@@ -577,7 +573,6 @@ fn install(entry: Entry, notice: bool, cx: &mut App) {
         }
         let cleared = saved.and_then(|()| clear_older(&root, &entry.dir, &path));
         match cleared {
-            Ok(()) if notice => tell(say!("拡張機能「{name}」を追加しました", name), cx),
             Ok(()) => {}
             Err(e) => fail(
                 say!("拡張機能「{name}」を読み込めませんでした: {e}", name, e),
@@ -651,13 +646,12 @@ pub fn add(dir: PathBuf, cx: &mut App) {
 }
 
 pub fn remove(entry: Entry, cx: &mut App) {
-    let name = entry.name.clone();
     let root = staging(cx);
     let drop_entry = move |cx: &mut App| {
         let dropped = update(cx, |list| list.retain(|e| e.dir != entry.dir))
             .and_then(|()| clear_all(&root, &entry.dir));
         match dropped {
-            Ok(()) => tell(say!("拡張機能「{name}」を外しました", name), cx),
+            Ok(()) => {}
             Err(e) => fail(e, cx),
         }
         cx.refresh_windows();

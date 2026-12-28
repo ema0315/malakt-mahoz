@@ -70,9 +70,6 @@ pub enum Cmd {
     Fail {
         text: String,
     },
-    Tell {
-        text: String,
-    },
     SetPlace {
         place: (usize, usize),
     },
@@ -441,7 +438,6 @@ impl ipc::Shared for Terms {
                 }
             }
             Cmd::Fail { text } => self.fail(text, cx),
-            Cmd::Tell { text } => self.tell(text, cx),
             Cmd::SetPlace { place } => self.set_place(place, cx),
             Cmd::SetFocus { wanted, ai } => self.set_focus(wanted, ai, cx),
             Cmd::ClearLine => self.clear_line(cx),
