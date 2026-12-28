@@ -79,7 +79,6 @@ mod tests {
         store
             .create_task(None, &TaskDraft::titled("名前はまだ無い"))
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
         save_approved(&mut store, &approved).unwrap();
         let mut plugins = Plugins {
             approved,
@@ -87,7 +86,6 @@ mod tests {
         };
         plugins.found.plugins.push(found);
         assert_eq!(due(&mut store, &plugins).unwrap(), []);
-        std::thread::sleep(std::time::Duration::from_millis(2));
         store
             .create_task(None, &TaskDraft::titled("吾輩は猫である"))
             .unwrap();

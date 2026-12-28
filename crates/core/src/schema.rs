@@ -755,6 +755,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (plugin, kind)
     ) STRICT;
     "#,
+    r#"
+    CREATE TABLE task_feed (
+        seq INTEGER PRIMARY KEY NOT NULL,
+        task_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        at INTEGER NOT NULL
+    ) STRICT;
+    UPDATE routine_task SET seen = 0;
+    UPDATE plugin_task SET seen = 0;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
