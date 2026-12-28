@@ -371,6 +371,17 @@ pub fn save_approved(
     store: &mut Store,
     approved: &BTreeMap<String, Approval>,
 ) -> malakt_core::Result<()> {
+    let before = read_settings(store)
+        .map_err(malakt_core::Error::Invalid)?
+        .approved;
+    for id in before.keys().filter(|id| !approved.contains_key(*id)) {
+        store.forget_plugin_events(id)?;
+    }
+    for (id, approval) in approved {
+        if before.get(id) != Some(approval) {
+            store.start_plugin_events(id)?;
+        }
+    }
     let text =
         serde_json::to_string(approved).map_err(|e| malakt_core::Error::Invalid(e.to_string()))?;
     store.set_setting(

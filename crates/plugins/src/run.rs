@@ -20,6 +20,7 @@ pub const EXPORT_FIELD: &str = "field";
 pub const EXPORT_COLUMN: &str = "column";
 pub const EXPORT_TOOL: &str = "tool";
 pub const EXPORT_WATCH: &str = "watch";
+pub const EXPORT_EVENT: &str = "event";
 pub const HOST_CALL_TOOL: &str = "call_tool";
 pub const HOST_REQUEST: &str = "request";
 
@@ -245,7 +246,7 @@ pub fn run_export(
 }
 
 fn reached(found: &Found, export: &str) -> Vec<String> {
-    match [EXPORT, EXPORT_TOOL, EXPORT_WATCH].contains(&export) {
+    match [EXPORT, EXPORT_TOOL, EXPORT_WATCH, EXPORT_EVENT].contains(&export) {
         true => found.manifest.hosts.clone(),
         false => Vec::new(),
     }

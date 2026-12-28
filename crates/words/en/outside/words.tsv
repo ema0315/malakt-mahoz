@@ -233,3 +233,7 @@ request を呼べません	Couldn't call request
 結果の state は文字列にしてください: {other}	The result's state must be a string: {other}
 プラグインの定期実行 {key} がありません	There is no plugin watch {key}
 ルーティンの定期実行「{title}」	Routine watch "{title}"
+タスクの追加で実行する	Runs when a task is added
+タスクの完了で実行する	Runs when a task is completed
+プラグイン「{name}」にタスクの変化を渡せませんでした	Couldn't pass task changes to the plugin "{name}"
+タスクの変化を読めませんでした: {e}	Couldn't read task changes: {e}
