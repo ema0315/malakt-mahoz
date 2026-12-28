@@ -1390,11 +1390,15 @@ private let turnLimit = 120
         await capture("settings-" + name)
     }
 
+    private var settingsBody: UIScrollView? {
+        views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) ?? longest
+    }
+
     private func settingsScroll() async throws {
         let top = "page-nav:" + (try await pageIDs().first ?? "")
         await tap("設定")
         await wait("first page of the settings") { button(top)?.accessibilityTraits == .selected }
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) ?? longest else { return flaw("page of the settings") }
+        guard let page = settingsBody else { return flaw("page of the settings") }
         await settle(1)
         Drawn.counts = [:]
         page.contentOffset.y += 30
@@ -1412,7 +1416,7 @@ private let turnLimit = 120
         let ids = try await pageIDs()
         await tap("設定")
         await wait("first page of the settings") { button("page-nav:" + (ids.first ?? ""))?.accessibilityTraits == .selected }
-        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        guard let page = settingsBody else { return flaw("page of the settings") }
         await settle()
         let left = page.contentOffset.x
         Drawn.counts["settings unread"] = nil
