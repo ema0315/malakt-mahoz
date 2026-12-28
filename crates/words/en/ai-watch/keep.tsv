@@ -8,7 +8,7 @@ crates/ai/src/compact.rs	この会話で前に読んだ中身と同じです。�
 crates/ai/src/compact.rs	この会話で読んだスキルです。続けて従ってください。
 crates/ai/src/compact.rs	ツール {name} の結果\n{output}
 crates/ai/src/compact.rs	添えたファイル: {}
-crates/ai/src/compact.rs	（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）
+crates/ai/src/compact.rs	（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。この後ろにある会話は原文なので、そこで分かることは検索せずに答えてください。ユーザーがここより前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）
 crates/ai/src/compact.rs	（アプリから: 指示が長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）
 crates/ai/src/compact.rs	（前に添えたファイル: {}。中身は省きました）
 crates/ai/src/files.rs	\n[「{}」の中身]\n{}\n

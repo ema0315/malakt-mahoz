@@ -32,7 +32,7 @@ crates/app/src/term/bot.rs	keys は文字列の配列です: {other}
 crates/app/src/term/bot.rs	lines は行数です: {value}
 crates/app/src/term/bot.rs	session は会話の ID です
 crates/app/src/term/bot.rs	shell は {} のどれかです: {shell}
-crates/app/src/term/bot.rs	text か keys が必要です
+crates/app/src/term/bot.rs	send には text（入力する文字）か keys（["enter"] のような配列）が必要です
 crates/app/src/term/bot.rs	{TOOL} で使えるターミナル（id と名前）: {}
 crates/app/src/term/bot.rs	{key} は秒数です: {value}
 crates/app/src/term/bot.rs	エージェントの CLI が分かりません: {}
