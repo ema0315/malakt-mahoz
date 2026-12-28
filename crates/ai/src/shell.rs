@@ -2418,7 +2418,7 @@ mod tests {
             None
         });
         let (tx, rx) = mpsc::channel();
-        let handle = paced_via(&fake.via(), &Spec::shell("yes"), move |batch| {
+        let (handle, _) = paced_via(&fake.via(), &Spec::shell("yes"), move |batch| {
             tx.send(batch.len()).unwrap();
             false
         })
