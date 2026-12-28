@@ -120,6 +120,7 @@ enum Command {
 const COOKIES: &str = ".cookies";
 static WRITING: Mutex<()> = Mutex::new(());
 static FILE: Mutex<()> = Mutex::new(());
+static TAKING: Mutex<()> = Mutex::new(());
 const LET_GO: Duration = Duration::from_secs(1);
 static COPYING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
@@ -380,6 +381,7 @@ impl Command {
             }
             Self::Forget => {
                 super::close(&far.pc.id);
+                let _taking = held(&TAKING);
                 let _one = held(&WRITING);
                 for end in [".pc", COOKIES, "", "-wal", "-shm"] {
                     match fs::remove_file(beside(path, end)) {
@@ -580,6 +582,7 @@ fn copy(path: &Path, live: &Arc<Live>) -> Result<()> {
         .as_str()
         .context(say!("PC のデータのコピーを読めません"))?;
     let packed = fetch(live, file, size)?;
+    let _taking = held(&TAKING);
     if saved(path)?.is_none() {
         return Ok(());
     }
