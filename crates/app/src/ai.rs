@@ -11994,7 +11994,7 @@ impl Session {
             ..
         } = ask;
         let shell = place.shell.clone();
-        let (usual, shown, target, chosen, bot) = this
+        let (usual, shown, target, chosen, bot, auto_run) = this
             .update(cx, |s, cx| {
                 (
                     s.agent_shell(cx),
@@ -12009,6 +12009,7 @@ impl Session {
                     },
                     s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
                     s.bot_env(cx),
+                    s.auto_run,
                 )
             })
             .map_err(gone)?;
@@ -12022,6 +12023,9 @@ impl Session {
         };
         let mut launch = malakt_ai::acp::launch(compat.name, compat.base, &dir, &shell)?;
         launch.spec.env.extend(bot);
+        if !auto_run {
+            malakt_ai::acp::hold_to_the_app(&mut launch.spec);
+        }
         let seat = kept::Seat {
             spec: launch.spec.clone(),
             model: model.to_owned(),

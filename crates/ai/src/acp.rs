@@ -31,6 +31,7 @@ const OPENCODE_SETTINGS: (&str, &str) = (
     "OPENCODE_CONFIG_CONTENT",
     r#"{"agent":{"title":{"disable":true}},"permission":{"execute":"deny","automation_*":"deny","opencode_*":"deny","generate_*":"deny","classify":"deny"}}"#,
 );
+const OPENCODE_HELD: &str = r#"{"agent":{"title":{"disable":true},"build":{"permission":{"bash":"deny","edit":"deny"}},"general":{"permission":{"bash":"deny","edit":"deny"}}},"permission":{"execute":"deny","automation_*":"deny","opencode_*":"deny","generate_*":"deny","classify":"deny","bash":"deny","edit":"deny"}}"#;
 const GROK_PACKAGE: &str = "@xai-official/grok";
 const GROK_PROGRAMS: [&str; 4] = ["grok", "agent-host", "cursor-agent", "agent"];
 const GROK_NO_EDITOR_LISTS: [&str; 4] = [
@@ -1085,6 +1086,14 @@ fn env_of(command: &str) -> Vec<(String, String)> {
         _ => return Vec::new(),
     };
     vec![(name.to_owned(), value.to_owned())]
+}
+
+pub fn hold_to_the_app(spec: &mut Spec) {
+    for (name, value) in &mut spec.env {
+        if name == OPENCODE_SETTINGS.0 {
+            OPENCODE_HELD.clone_into(value);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2244,6 +2253,29 @@ mod tests {
     }
 
     #[test]
+    fn opencode_outside_auto_run_loses_its_own_commands_and_file_writes() {
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let mut spec = agent_spec("opencode acp", &here, |_| false);
+        hold_to_the_app(&mut spec);
+        let config: Value = serde_json::from_str(&spec.env[0].1).unwrap();
+        for rules in [
+            &config["permission"],
+            &config["agent"]["build"]["permission"],
+            &config["agent"]["general"]["permission"],
+        ] {
+            assert_eq!(rules["bash"], "deny");
+            assert_eq!(rules["edit"], "deny");
+        }
+        assert_eq!(config["agent"]["title"]["disable"], true);
+        assert_eq!(config["permission"]["execute"], "deny");
+        let mut other = agent_spec("qwen --acp", &here, |_| false);
+        hold_to_the_app(&mut other);
+        assert!(other.env.is_empty());
+    }
+
+    #[test]
     fn opencode_starts_without_the_title_request_that_resends_the_whole_message() {
         let here = Shell::Unix {
             program: "sh".into(),
@@ -2254,6 +2286,7 @@ mod tests {
         let config: Value = serde_json::from_str(&env[0].1).unwrap();
         assert_eq!(config["agent"]["title"]["disable"], true);
         assert_eq!(config["permission"]["execute"], "deny");
+        assert!(config["permission"].get("bash").is_none());
         assert!(agent_spec("qwen --acp", &here, |_| false).env.is_empty());
     }
 

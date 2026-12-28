@@ -347,10 +347,13 @@ impl Remote {
         cx: &mut Context<Self>,
     ) {
         let key_of_cursor = asked.cursor_key.clone();
-        let launch = match start(asked.compat, &shell, key_of_cursor, own_tools) {
+        let mut launch = match start(asked.compat, &shell, key_of_cursor, own_tools) {
             Ok(launch) => launch,
             Err(why) => return self.finish(key, Err(why)),
         };
+        if !ai::shared(cx).read(cx).auto_run {
+            acp::hold_to_the_app(&mut launch.spec);
+        }
         let seat = kept::Seat {
             spec: launch.spec.clone(),
             model: asked.target.model.clone(),
