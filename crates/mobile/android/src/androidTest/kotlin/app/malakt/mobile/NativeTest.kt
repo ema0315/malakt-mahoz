@@ -4403,7 +4403,13 @@ open class NativeTest : Screens() {
         val (_, talk) = waitForAnApproval()
         tap("pc-allow")
         until { talk.steps.any { it.text("s") == "done" } && talk.asks != null }
+        ui.onNodeWithTag("step-lines").assertDoesNotExist()
         capture("pc-steps")
+        tap("steps")
+        await("step-lines")
+        capture("pc-steps-open")
+        tap("steps")
+        until { !shown("step-lines") }
         tap("停止")
         until { !talk.running }
         assertTrue(talk.history.any { it.text("kind") == "tools" })

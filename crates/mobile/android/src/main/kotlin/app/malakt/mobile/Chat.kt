@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -771,16 +772,10 @@ private fun Tools(talk: Talk, row: JSONObject) {
     val rows = row.rows("rows")
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md)) {
-            Row(
-                Modifier.fillMaxWidth().folds(open).press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) }.padding(horizontal = s(2), vertical = s(1)),
-                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-            ) {
-                Icon(if (open) "chevron-down" else "chevron-right", size = s(3), tint = C.mutedText)
-                Icon("wrench", size = s(3), tint = if (row.optBoolean("failed")) C.danger else C.mutedText)
-                Txt(row.text("text"), size = Size.XS, lines = 1)
-                Quiet(rows.lastOrNull()?.text("text").orEmpty().lineSequence().first(), Modifier.weight(1f), lines = 1)
-                if (row.text("time").isNotEmpty()) Txt(row.text("time"), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
-            }
+            Folded(
+                Modifier.fillMaxWidth().folds(open).press("tools:$at", active = C.accent) { if (open) talk.opened.remove(at) else talk.opened.add(at) },
+                open, false, row.optBoolean("failed"), row.text("text"), rows.lastOrNull()?.text("text").orEmpty(), row.text("time"),
+            )
             Unfold(open) {
                 Stack(Modifier.fillMaxWidth().topLine().padding(horizontal = s(2), vertical = s(1.5f)), s(1)) {
                     for (line in rows) StepLine(line.text("text"), line.text("state"), line.text("detail"))
@@ -799,9 +794,29 @@ private fun Output(text: String) {
 }
 
 @Composable
+private fun Folded(modifier: Modifier, open: Boolean, running: Boolean, failed: Boolean, title: String, last: String, time: String) =
+    Row(modifier.padding(horizontal = s(2), vertical = s(1)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
+        Icon(if (open) "chevron-down" else "chevron-right", size = s(3), tint = C.mutedText)
+        if (running) Spinner(s(3)) else Icon("wrench", size = s(3), tint = if (failed) C.danger else C.mutedText)
+        Txt(title, size = Size.XS, lines = 1)
+        Quiet(last.lineSequence().first(), Modifier.weight(1f), lines = 1)
+        if (time.isNotEmpty()) Txt(time, size = Size.XS, color = C.mutedText, mono = true, lines = 1)
+    }
+
+@Composable
 private fun Steps(steps: List<JSONObject>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
-    Stack(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md).padding(horizontal = s(2), vertical = s(1.5f)).testTag("pc-steps"), s(1)) {
-        for (step in steps) StepLine(step.text("t"), step.text("s"), step.text("d"))
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md).testTag("pc-steps")) {
+        Folded(
+            Modifier.fillMaxWidth().folds(open).press("steps", active = C.accent) { open = !open },
+            open, steps.any { it.text("s") == "running" }, steps.any { it.text("s") == "failed" || it.text("s") == "denied" },
+            tr("ツール {n} 件", "n" to steps.size), steps.lastOrNull()?.text("t").orEmpty(), "",
+        )
+        Unfold(open) {
+            Stack(Modifier.fillMaxWidth().topLine().padding(horizontal = s(2), vertical = s(1.5f)).testTag("step-lines"), s(1)) {
+                for (step in steps) StepLine(step.text("t"), step.text("s"), step.text("d"))
+            }
+        }
     }
 }
 
