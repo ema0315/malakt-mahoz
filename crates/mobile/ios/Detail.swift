@@ -65,7 +65,7 @@ private struct Sheeting: View {
         let id = task.selfID
         return HStack(spacing: 0) {
             Txt(tr("タスクの詳細"), bold: true, lines: 1).wide().accessibilityAddTraits(.isHeader)
-            Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url")) }
+            Btn(icon: "link", size: .s, tip: tr("リンクをコピー")) { m.copy(task.text("url")) }.ticking()
             Btn(icon: "bookmark", size: .s, tip: tr("完了チケット")) { m.tickets(id) }
             Btn(icon: "ellipsis", size: .s, tip: tr("メニュー"), tag: "detail-menu", place: { rect in
                 m.menuOf(rect, "sheet", ["id": id], .topRight, more: [

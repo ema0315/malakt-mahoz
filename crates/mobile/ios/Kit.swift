@@ -606,7 +606,10 @@ struct Btn: View {
     private let whole: Bool
     private let run: (CGRect) -> Void
     private var held: ((CGRect) -> Void)?
+    private var ticks = false
     @State private var down = false
+    @State private var presses = 0
+    @State private var ticked = false
     @State private var anchor = Anchor()
     @Environment(\.layers) private var layers
     @Environment(\.glazed) private var glazed
@@ -675,6 +678,20 @@ struct Btn: View {
         return made
     }
 
+    func ticking() -> Btn {
+        var made = self
+        made.ticks = true
+        return made
+    }
+
+    private func press(_ rect: CGRect) {
+        if ticks {
+            ticked = true
+            presses += 1
+        }
+        run(rect)
+    }
+
     var body: some View {
         let _ = look
         let off = !enabled && !busy
@@ -693,15 +710,20 @@ struct Btn: View {
             .opacity(busy ? 0.8 : 1)
             .allowsHitTesting(false)
             .frame(minWidth: TOUCH, maxWidth: wide ? .infinity : nil, minHeight: TOUCH)
-            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
+            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: press))
             .spoken(
                 tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil, more: tr("メニュー"), hold: held.map { held in { held(anchor.rect) } }
-            ) { run(anchor.rect) }
+            ) { press(anchor.rect) }
+            .task(id: presses) {
+                guard ticked else { return }
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                if !Task.isCancelled { ticked = false }
+            }
     }
 
     private func inside(_ color: Color) -> some View {
         HStack(spacing: rem(size.gap)) {
-            if busy { Spinner(grip(rem(size.icon)), color) } else if !icon.isEmpty { Icon(icon, size: grip(rem(size.icon)), tint: color) }
+            if busy { Spinner(grip(rem(size.icon)), color) } else if !icon.isEmpty { Icon(ticked ? "check" : icon, size: grip(rem(size.icon)), tint: color) }
             if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: whole ? nil : 1, leading: 1.25) }
             if start && wide && more { Spacer(minLength: 0) }
             if more { Icon("chevron-down", size: rem(0.75), tint: C.mutedText) }

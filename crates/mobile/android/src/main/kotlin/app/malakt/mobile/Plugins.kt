@@ -137,7 +137,7 @@ fun Plugins(m: Mobile) {
         catalog?.strings("problems").orEmpty().forEach { Txt(it, color = C.danger) }
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Wrap {
-            Btn(tr("読み直す"), "refresh-cw", tag = "plugins-reload", busy = busy) {
+            Btn(tr("読み直す"), "refresh-cw", tag = "plugins-reload", busy = busy, ticks = true) {
                 run {
                     change("list")
                 }
