@@ -833,10 +833,10 @@ impl Minds {
     ) -> Result<bool, String> {
         open(&self.mind.told).remove(id);
         let running = self.running(id);
-        let state = self.rooms.state(id)?;
-        let items = running.then(|| self.rooms.items(id)).transpose()?;
         let kept = open(&self.mind.rooms).setting(&chats::key(id));
         let kept = kept.map_err(|e| e.to_string())?;
+        let items = running.then(|| self.rooms.items(id)).transpose()?;
+        let state = self.rooms.state(id)?;
         let new = kept.filter(|kept| chat.heard.as_ref() != Some(kept));
         let mut done = Ok(false);
         if let Some(kept) = new {
