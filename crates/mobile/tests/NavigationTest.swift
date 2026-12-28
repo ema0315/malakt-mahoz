@@ -1662,6 +1662,11 @@ private let turnLimit = 120
         parent.addSubview(view)
         await pause(0.2)
         check(field("key-name-input") != nil, "name still to write after it was put back")
+        view.removeFromSuperview()
+        parent.addSubview(view)
+        view.becomeFirstResponder()
+        await pause(0.2)
+        check(field("key-name-input") != nil, "name still to write after it was put back and focused at once")
         await enter("key-name-input", "x4jm8w", done: true)
         await wait("name of the key put back") { await access("keys").first?.text("name") == "x4jm8w" }
     }
