@@ -39,16 +39,26 @@ private fun version(id: String?): Any? = id?.ifEmpty { null }?.let { it.toLongOr
 @Composable
 private fun downloads(m: Mobile): (String) -> Unit {
     var wanted by remember { mutableStateOf<JSONObject?>(null) }
+    var saving by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
         val values = wanted
         if (uri != null && values != null) m.export(uri, native("bundle", "id" to values.text("id"), "stamp" to values.text("stamp")))
         wanted = null
+        saving = false
     }
-    return { id ->
+    return save@{ id ->
+        if (saving) return@save
+        saving = true
         m.run {
-            val values = m.send(native("edit", "kind" to "artifact", "id" to id)).obj("values").with("id" to id)
-            wanted = values
-            pick.launch(values.text("title") + ".zip")
+            var picking = false
+            try {
+                val values = m.send(native("edit", "kind" to "artifact", "id" to id)).obj("values").with("id" to id)
+                wanted = values
+                pick.launch(values.text("title") + ".zip")
+                picking = true
+            } finally {
+                saving = picking
+            }
         }
     }
 }
@@ -56,27 +66,37 @@ private fun downloads(m: Mobile): (String) -> Unit {
 @Composable
 private fun snapshots(m: Mobile): (Document) -> Unit {
     var wanted by remember { mutableStateOf<JSONObject?>(null) }
+    var saving by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(CreateDocument("text/html")) { uri ->
         val ask = wanted
         if (uri != null && ask != null) m.export(uri, ask)
         wanted = null
+        saving = false
     }
-    return { page ->
+    return save@{ page ->
+        if (saving) return@save
+        saving = true
         val title = page.values["title"].orEmpty()
         m.run {
-            val script = m.send(json("snapshot" to "script"))
-            val web = page.web ?: return@run
-            web.evaluateJavascript(script.text("start"), null)
-            repeat(100) {
-                delay(300)
-                val answer = suspendCoroutine<String> { next -> web.evaluateJavascript(script.text("poll")) { next.resume(it) } }
-                if (m.send(json("snapshot" to "look", "answer" to answer, "title" to title)).getBoolean("ready")) {
-                    wanted = json("snapshot" to "write", "answer" to answer, "title" to title)
-                    pick.launch("$title.html")
-                    return@run
+            var picking = false
+            try {
+                val script = m.send(json("snapshot" to "script"))
+                val web = page.web ?: return@run
+                web.evaluateJavascript(script.text("start"), null)
+                repeat(100) {
+                    delay(300)
+                    val answer = suspendCoroutine<String> { next -> web.evaluateJavascript(script.text("poll")) { next.resume(it) } }
+                    if (m.send(json("snapshot" to "look", "answer" to answer, "title" to title)).getBoolean("ready")) {
+                        wanted = json("snapshot" to "write", "answer" to answer, "title" to title)
+                        pick.launch("$title.html")
+                        picking = true
+                        return@run
+                    }
                 }
+                error(tr("ページの読み取りが終わりませんでした"))
+            } finally {
+                saving = picking
             }
-            error(tr("ページの読み取りが終わりませんでした"))
         }
     }
 }
