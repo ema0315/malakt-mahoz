@@ -3965,6 +3965,33 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_model_picker_widens_for_long_names_and_keeps_that_width_while_searching(
+    cx: &mut TestAppContext,
+) {
+    let (_world, window, _view, _pane) = chat(cx, "k");
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, _| {
+            s.listed =
+                vec!["q7xk2mvp-h3nd9rwt-c5zb8jfy-t2wm6pqa-v9ks4ehx-r8gj3nud-b6yc1fzo".into()];
+        })
+    });
+    click(cx, window, "ai-pick-model");
+    let measure = |cx: &mut TestAppContext| {
+        let mut bounds = Default::default();
+        ui(cx, window, |window, _| {
+            bounds = window.find(("ai-pick-row", 10_001usize)).bounds();
+        });
+        bounds
+    };
+    let listed = measure(cx);
+    assert!(listed.size.width > gpui_kit::px(280. * malakt_mahoz::UI_SCALE));
+    assert!(listed.left() >= gpui_kit::px(0.) && listed.right() <= wide().width);
+    input(cx, window, "haiku");
+    assert_eq!(measure(cx).size.width, listed.size.width);
+}
+
+#[gpui_kit::test]
 fn the_recommended_models_follow_the_newest_listed_release(cx: &mut TestAppContext) {
     let (_world, window, _view, _pane) = chat(cx, "k");
     let shared = session(cx);
