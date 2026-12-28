@@ -475,6 +475,23 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheNextMessageIsTakenByTheFinger() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_CHAT"] = "1"
+        app.launchEnvironment["MALAKT_FINGER_NEXT"] = "とんと見当がつかぬ。"
+        app.launch()
+        guard wait("long chat", 120, { thing("list-search").exists && dock.isHittable }) else { return }
+        choose("bot")
+        wait("end of the long chat") { thing("message").exists && !thing("to-bottom").exists }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        let field = thing("message")
+        let from = field.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 180, dy: 0)), withVelocity: .default, thenHoldForDuration: 0)
+        wait("next message taken") { (thing("message").value as? String)?.contains("とんと見当がつかぬ。") == true }
+    }
+
+    @MainActor
     func testTheEndOfALongChatIsReachedByTheFinger() {
         continueAfterFailure = true
         let app = self.app

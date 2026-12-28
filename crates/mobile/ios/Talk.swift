@@ -69,6 +69,7 @@ struct Branch: Equatable {
     private var edits: [Rewrite] = []
     @Published private(set) var reacted: [String] = []
     let live = LiveText()
+    let foresight = Foresight()
     var writing: String {
         get { live.text }
         set { live.text = newValue }

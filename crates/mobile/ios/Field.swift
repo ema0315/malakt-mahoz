@@ -54,6 +54,7 @@ struct FieldLook {
     var align: NSTextAlignment = .natural
     var color: Color? = nil
     var snug = false
+    var hintLines = 1
 
     var tall: CGFloat { snug ? rem(size) : letters(size) }
     var font: UIFont { Look.face(tall, bold: bold, mono: mono) }
@@ -121,18 +122,22 @@ struct Field: View {
     private let focus: Focus?
     private let leave: (() -> Void)?
     private let done: (() -> Void)?
+    private let take: (() -> Void)?
 
     init(
         _ draft: Draft, hint: String = "", tip: String? = nil, tag: String? = nil, icon: String = "", small: Bool = false, clear: Bool = false,
         mono: Bool = false, enabled: Bool = true, focus: Focus? = nil, lines: Int = 1, most: Int? = nil, bare: Bool = false,
-        size: CGFloat = Size.SM, leave: (() -> Void)? = nil, done: (() -> Void)? = nil, change: @escaping (Draft) -> Void
+        size: CGFloat = Size.SM, leave: (() -> Void)? = nil, done: (() -> Void)? = nil, take: (() -> Void)? = nil, change: @escaping (Draft) -> Void
     ) {
         self.draft = draft
         self.change = change
         let name = tip ?? hint
-        look = FieldLook(
+        var made = FieldLook(
             hint: hint, tip: name, tag: tag ?? name, mono: mono, enabled: enabled, lines: lines, most: most ?? (lines > 1 ? Int.max : 1), size: size
         )
+        if take != nil { made.hintLines = 3 }
+        look = made
+        self.take = take
         self.icon = icon
         self.small = small
         self.clear = clear
@@ -144,7 +149,7 @@ struct Field: View {
 
     var body: some View {
         FieldFrame(
-            draft: draft, given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, change: change
+            draft: draft, given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, take: take, change: change
         )
     }
 }
@@ -159,6 +164,7 @@ private struct FieldFrame: View {
     let focus: Focus?
     let leave: (() -> Void)?
     let done: (() -> Void)?
+    var take: (() -> Void)? = nil
     let change: (Draft) -> Void
     @State private var lit = false
     @State private var own = Focus()
@@ -189,12 +195,12 @@ private struct FieldFrame: View {
     private func text(_ single: Bool) -> some View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty && !look.hint.isEmpty && !single {
-                Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: 1, leading: look.high / look.tall)
+                Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: look.hintLines, leading: look.high / look.tall)
             }
             if single {
                 LineInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)
             } else {
-                AreaInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)
+                AreaInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, take: take, change: change)
             }
         }
         .frame(maxWidth: .infinity)
@@ -433,6 +439,26 @@ final class FocusField: UITextField {
 final class FocusArea: UITextView {
     var focus: Focus?
     var send: (() -> Void)?
+    private var taker: Taker?
+
+    var offering: Bool { taker?.take != nil }
+
+    func offer(_ take: (() -> Void)?) {
+        if taker == nil && take != nil {
+            let made = Taker()
+            let pan = UIPanGestureRecognizer(target: made, action: #selector(Taker.moved))
+            pan.delegate = made
+            addGestureRecognizer(pan)
+            taker = made
+        }
+        taker?.take = take
+        accessibilityCustomActions = take.map { take in
+            [UIAccessibilityCustomAction(name: tr("下書きを入れる")) { _ in
+                take()
+                return true
+            }]
+        }
+    }
 
     override var keyCommands: [UIKeyCommand]? {
         send == nil ? nil : [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(commit))]
@@ -448,6 +474,20 @@ final class FocusArea: UITextView {
         guard window != nil, let focus, focus.wanted else { return }
         focus.wanted = false
         DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+    }
+}
+
+private final class Taker: NSObject, UIGestureRecognizerDelegate {
+    var take: (() -> Void)?
+
+    @objc func moved(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .ended && pan.translation(in: pan.view).x > 40 { take?() }
+    }
+
+    func gestureRecognizerShouldBegin(_ first: UIGestureRecognizer) -> Bool {
+        guard take != nil, let pan = first as? UIPanGestureRecognizer else { return false }
+        let speed = pan.velocity(in: pan.view)
+        return speed.x > 0 && speed.x > abs(speed.y) * 1.2
     }
 }
 
@@ -528,6 +568,7 @@ private struct AreaInput: UIViewRepresentable {
     @Binding var lit: Bool
     let leave: (() -> Void)?
     let done: (() -> Void)?
+    let take: (() -> Void)?
     let change: (Draft) -> Void
 
     func makeCoordinator() -> InputKeeper { InputKeeper() }
@@ -566,6 +607,7 @@ private struct AreaInput: UIViewRepresentable {
         keeper.done = done
         view.focus = focus
         view.send = done
+        view.offer(take)
         focus.view = view
         view.isEditable = look.enabled
         view.accessibilityIdentifier = look.tag
@@ -603,6 +645,10 @@ private struct AreaInput: UIViewRepresentable {
         let most = look.most == Int.max ? CGFloat.greatestFiniteMagnitude : look.high * CGFloat(look.most)
         let scrolls = fitted > most + 1
         if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
-        return CGSize(width: wide, height: min(max(fitted, least), most))
+        let offered = take == nil || !draft.text.isEmpty ? 0 : min(
+            (look.hint as NSString).boundingRect(with: CGSize(width: wide, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, attributes: attributes, context: nil).height + look.gap,
+            look.high * CGFloat(look.hintLines)
+        )
+        return CGSize(width: wide, height: min(max(fitted, least, offered), most))
     }
 }
