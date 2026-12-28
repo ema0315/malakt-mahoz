@@ -731,7 +731,7 @@ private let turnLimit = 120
             ("key of a service", bare), ("automatic update", autoUpdate), ("work in the app", pulseOnce),
             ("conditions", conditions), ("forward", forward), ("columns", columns), ("glass", glass), ("quote", quote), ("tracked", tracked), ("history", history),
             ("sync", sync), ("calendars", calendars), ("faults", faults),
-            ("model of a bot", chatModel), ("answer", chatAnswer), ("chats", chatList), ("chats folded", chatsFolded), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
+            ("model of a bot", chatModel), ("answer", chatAnswer), ("next message", nextMessage), ("chats", chatList), ("chats folded", chatsFolded), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
             ("mark of running alone", chatAuto), ("settings of a bot", chatSettings), ("routine", chatRoutine), ("buttons while thinking", heldButtons), ("message taken back", heldTakenBack),
             ("message sent now", heldNow), ("new chat while thinking", heldBehind), ("message in its own thread", heldApart), ("menu to attach", attachMenu), ("attached files", attachedFiles),
             ("allowed change", allowed), ("refused change", refused), ("offer", offer), ("chosen offer", offerChosen), ("narrowed list", arranged),
@@ -2404,6 +2404,17 @@ private let turnLimit = 120
         await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         check(talk.fault.isEmpty, "answer: \(talk.fault)")
         await capture("chat")
+    }
+
+    private func nextMessage() async throws {
+        let stood = Foresight.stand
+        defer { Foresight.stand = stood }
+        Foresight.stand = "「" + third + "」"
+        let talk = try await talking("cat")
+        await answered(talk)
+        await wait("next message in the empty field") { talk.foresight.text == third }
+        check(m.drafts[talk.draft].isEmpty, "next message written before it was taken")
+        await capture("next-message")
     }
 
     private func chatList() async throws {

@@ -1534,6 +1534,8 @@ private extension Talk {
 private struct Message: View {
     let m: Mobile
     let talk: Talk
+    let turn: Int
+    @ObservedObject var foresight: Foresight
     @ObservedObject var drafts: Drafts
     @ObservedObject var caret: Typing
     let key: String
@@ -1552,7 +1554,10 @@ private struct Message: View {
 
     var body: some View {
         let _ = look
-        return Field(now, hint: hint, tag: "message", focus: focus, most: max(2, Int(180 / (letters(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, change: put)
+        let next = turn < 0 || !now.text.isEmpty ? "" : foresight.text
+        let take: (() -> Void)? = next.isEmpty ? nil : { put(Draft(next, NSRange(location: (next as NSString).length, length: 0))) }
+        return Field(now, hint: next.isEmpty ? hint : next, tip: hint, tag: "message", focus: focus, most: max(2, Int(180 / (letters(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, take: take, change: put)
+            .task(id: "\(ObjectIdentifier(talk)) \(turn)") { if turn >= 0 { await foresight.look(talk.history) } }
     }
 }
 
@@ -1639,7 +1644,7 @@ private struct Talkbox: View {
                 Calls(drafts: m.drafts, caret: caret, key: talk.draft, skills: talk.form?.rows("calls") ?? [])
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", tr("ファイルを添付"), plain: true, place: attach)
-                    Message(m: m, talk: talk, drafts: m.drafts, caret: caret, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
+                    Message(m: m, talk: talk, turn: talk.running || talk.gone || off ? -1 : talk.edition, foresight: talk.foresight, drafts: m.drafts, caret: caret, key: talk.draft, hint: talk.gone ? "" : tr("{name} に聞く", ["name": bot.text("name")]), focus: focus, off: off)
                         .padding(.trailing, s(2.5))
                         .frame(minHeight: ORB)
                     SendSpot(m: m, talk: talk, drafts: m.drafts, off: off)
