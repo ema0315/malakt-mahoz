@@ -1697,10 +1697,31 @@ fn converse_once(
 pub const PACED_MAX: usize = 2048;
 pub const PACED_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
 
+#[derive(Debug, Clone)]
+pub struct Voice(std::sync::mpsc::SyncSender<Event>);
+
+impl Voice {
+    pub fn channel() -> (Self, std::sync::mpsc::Receiver<Event>) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(PACED_MAX);
+        (Self(tx), rx)
+    }
+
+    pub fn hear(&self, line: &str) {
+        drop(self.0.send(Event::Stdout(line.to_owned())));
+    }
+}
+
 pub fn spawn_paced(
     spec: &Spec,
     on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
 ) -> std::io::Result<Handle> {
+    spawn_paced_heard(spec, on_batch).map(|(handle, _)| handle)
+}
+
+pub fn spawn_paced_heard(
+    spec: &Spec,
+    on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
+) -> std::io::Result<(Handle, Voice)> {
     paced_via(&Via::default(), spec, on_batch)
 }
 
@@ -1708,8 +1729,9 @@ fn paced_via(
     via: &Via,
     spec: &Spec,
     mut on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
-) -> std::io::Result<Handle> {
+) -> std::io::Result<(Handle, Voice)> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(PACED_MAX);
+    let voice = Voice(tx.clone());
     let sink = move |event| drop(tx.send(event));
     let handle = spawn_via(via, spec, sink, &WSL_RETRY_WAITS)?;
     std::thread::spawn(move || {
@@ -1732,7 +1754,7 @@ fn paced_via(
             last = Some(std::time::Instant::now());
         }
     });
-    Ok(handle)
+    Ok((handle, voice))
 }
 
 pub fn run(spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {

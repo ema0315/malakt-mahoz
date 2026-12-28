@@ -2,6 +2,8 @@
 pub mod acp;
 pub mod acp_options;
 #[cfg(feature = "desktop")]
+pub mod acp_tools;
+#[cfg(feature = "desktop")]
 pub mod agent;
 #[cfg(feature = "desktop")]
 pub mod agents_here;
