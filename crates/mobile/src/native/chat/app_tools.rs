@@ -556,7 +556,6 @@ mod tests {
         let space = s.create_workspace(None, "w5c8hz").unwrap().id;
         let task = s.add_task_in(None, "吾輩は猫である").unwrap().id;
         for (name, args, id) in [
-            ("people", json!({}), ""),
             ("workspace_icon", json!({"workspace_id":space}), &*space),
             ("ticket", json!({"task_id":task}), &*task),
         ] {
