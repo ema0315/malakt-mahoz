@@ -133,6 +133,10 @@ pub enum Act {
     RestoreRule {
         key: String,
     },
+    ImportRule {
+        workspace: Option<Id>,
+        path: String,
+    },
     Forget {
         id: Id,
         fact: String,
@@ -404,6 +408,10 @@ impl Act {
             Act::RestoreRule { key } => {
                 let made = s.restore_default_ai_skill(&key)?;
                 Ok(json!({"id":made.id}))
+            }
+            Act::ImportRule { workspace, path } => {
+                s.import_ai_skill_files(workspace.as_deref(), &[path.into()], false)?;
+                done()
             }
             Act::Forget { id, fact } => {
                 s.forget_ai_bot(&id, &fact)?;

@@ -297,6 +297,13 @@ struct Automation: View {
                 }
             }
             Spacer(minLength: 0)
+            if !shown.text("import").isEmpty {
+                Btn(shown.text("import"), "upload", fill: .ghost, size: .s, tag: "\(kind)-import") {
+                    dismissKeyboard()
+                    let place = self.place
+                    Picker.files(m, many: true) { m.importRules($0, place) }
+                }
+            }
             Btn(icon: "plus", fill: .ghost, size: .s, tip: shown.text("add"), tag: "\(kind)-add", run: add)
         }
     }

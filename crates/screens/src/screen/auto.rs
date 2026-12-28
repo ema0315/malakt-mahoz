@@ -41,6 +41,7 @@ pub fn auto(ctx: &Ctx<'_>, kind: Kind, workspace: Option<&str>) -> Result<Value>
     let mut out = match kind {
         Kind::Rule => json!({
             "add":say!("スキルを追加"),
+            "import":say!("ファイルから取り込む"),
             "rows":ctx.s.ai_skills(scope)?.iter().map(rule)
                 .chain(folders(ctx, scope)?).collect::<Vec<_>>(),
             "lost":lost(ctx, scope)?
