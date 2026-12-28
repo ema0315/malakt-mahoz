@@ -929,7 +929,7 @@ fn cursor_prompt(request: &Request) -> String {
     let mut prompt = Script::new(request.system);
     if !request.tools.is_empty() {
         prompt.add(
-            "Answer normally unless you need the app tools below. For calls, end your reply with one or more blocks in this format and wait for results. Every round resends the conversation, so put all calls that do not depend on each other in one reply. Read and change the app's data only with these blocks, not with an MCP server or command of your own that reaches the app. If you have your own shell or file tools, every step of yours resends it too, so run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n\
+            "Answer normally unless you need the app tools below. They are not your functions or MCP tools: call them only by ending your reply with blocks in this format, then wait for results. Read and change the app's data only this way. Every round resends the conversation, so put all calls that do not depend on each other in one reply. Never search the whole computer: look only with these tools or in your working folder, and if that fails, say so. If you have your own shell or file tools, every step of yours resends it too, so run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n\
              ```malakt-tool\n{\"name\": \"tool_name\", \"arguments\": {}}\n```\n\n# ツール\n",
         );
     }
@@ -1763,7 +1763,8 @@ mod tests {
         assert!(prompt.starts_with("system"));
         assert!(prompt.contains("- list_tasks: タスクの一覧"));
         assert!(prompt.contains("run related commands together in one step"));
-        assert!(prompt.contains("only with these blocks, not with an MCP server"));
+        assert!(prompt.contains("not your functions or MCP tools"));
+        assert!(prompt.contains("Never search the whole computer"));
         assert!(prompt.contains("## ユーザー\nでニャーニャ"));
         assert!(prompt.contains("```malakt-tool\n{"));
         assert!(prompt.contains("\"arguments\":{\"query\":\"だ彼\"}"));

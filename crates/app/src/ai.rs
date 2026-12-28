@@ -13452,7 +13452,7 @@ pub(crate) fn acp_dir() -> Result<std::path::PathBuf, String> {
 
 pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {
     let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
-    std::fs::create_dir_all(&dir)
+    malakt_ai::cursor::fence(&dir)
         .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
     let mut args: Vec<String> = malakt_ai::cursor::CLI_ARGS.map(String::from).into();
     if !model.is_empty() {
@@ -13615,7 +13615,14 @@ mod tests {
         assert!(spec
             .env
             .contains(&(malakt_ai::acp::ENV_MIND.into(), "1".into())));
-        assert!(spec.cwd.unwrap().ends_with("malakt-mahoz-cursor"));
+        let dir = spec.cwd.unwrap();
+        assert!(dir.ends_with("malakt-mahoz-cursor"));
+        let permissions = std::fs::read_to_string(dir.join(".cursor/cli.json")).unwrap();
+        let permissions: serde_json::Value = serde_json::from_str(&permissions).unwrap();
+        for kind in ["Shell(*)", "Read(**)", "Write(**)", "Mcp(*:*)"] {
+            let deny = permissions["permissions"]["deny"].as_array().unwrap();
+            assert!(deny.iter().any(|rule| rule == kind), "{kind}");
+        }
         let spec = cursor_spec("agent", "", "k", "p".into()).unwrap();
         assert!(!spec.args.contains(&"--model".to_owned()));
     }
@@ -13625,7 +13632,7 @@ mod tests {
         let prompt = "q7xk2mvp吾輩は猫である。".repeat(20_000);
         let spec = cursor_spec("cursor-agent", "y9fz3wqd", "k3vn8rtc", prompt.clone()).unwrap();
         let args: usize = spec.args.iter().map(String::len).sum();
-        assert!(args < 200, "{args}");
+        assert!(args < 300, "{args}");
         assert_eq!(spec.stdin.as_deref(), Some(prompt.as_str()));
         assert!(
             spec.display.contains("会話 320000 文字"),

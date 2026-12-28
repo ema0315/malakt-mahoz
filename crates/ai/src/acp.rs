@@ -968,7 +968,7 @@ pub fn ended_early(name: &str, missing: &str, code: Option<i32>, output: &str) -
 
 pub fn work_dir() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("malakt-mahoz-acp");
-    std::fs::create_dir_all(&dir)
+    crate::cursor::fence(&dir)
         .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
     Ok(dir)
 }
