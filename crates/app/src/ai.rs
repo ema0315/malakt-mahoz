@@ -1547,15 +1547,10 @@ pub(crate) struct Glance<'a> {
 
 impl<'a> Glance<'a> {
     pub fn doing(&self) -> String {
-        let tool = running_tool(self.items);
+        let tool = running_tool(self.items).is_some();
         let writing = self.streaming.is_some();
-        let doing = malakt_ai::doing::line(
-            self.cli_doing,
-            self.shelling,
-            tool.as_deref(),
-            self.agents,
-            writing,
-        );
+        let doing =
+            malakt_ai::doing::line(self.cli_doing, self.shelling, tool, self.agents, writing);
         malakt_ai::doing::titled(self.job_title, doing)
     }
 
@@ -4474,14 +4469,17 @@ impl Session {
     }
 
     pub fn doing(&self) -> Option<SharedString> {
-        running_tool(&self.items)
+        running_tool(&self.items).map(|_| {
+            let step = malakt_ai::doing::label(malakt_ai::doing::Kind::Other, None);
+            malakt_ai::doing::titled(self.job_title.as_deref(), step).into()
+        })
     }
 
     pub fn status_line(&self) -> String {
         let doing = malakt_ai::doing::line(
             self.cli_doing(),
             self.command_running() && !self.thinking_in_cli(),
-            self.doing().as_deref(),
+            running_tool(&self.items).is_some(),
             self.agents_running(),
             self.streaming.is_some(),
         );
