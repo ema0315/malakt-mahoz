@@ -2178,6 +2178,7 @@ fn a_routine_the_ai_makes_moves_to_the_time_the_user_sets_and_runs_only_then(
                         rule: Some(rule),
                         prompt: None,
                         enabled: None,
+                        ..Default::default()
                     },
                     "2099-11-01 00:00",
                 )
