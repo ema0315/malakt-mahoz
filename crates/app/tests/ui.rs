@@ -599,11 +599,22 @@ fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut Te
         !unlocked(a) && !unlocked(b),
         "ロックを有効にしてあれば、ロックして始まる"
     );
+    let greeting = |cx: &mut TestAppContext| cx.update(|cx| db::greeting(cx));
+    let at_start = greeting(a);
+    assert_eq!(greeting(b), at_start);
     a.update(db::unlock);
     pump(a, b);
     assert!(unlocked(b), "親で解除しても、子が開かない");
+    assert_eq!(greeting(a), at_start);
     b.update(db::lock_now);
     pump(a, b);
+    let next = greeting(a);
+    assert_ne!(next, at_start);
+    assert_eq!(greeting(b), next);
+    a.update(db::lock_now);
+    b.update(db::lock_now);
+    pump(a, b);
+    assert_eq!((greeting(a), greeting(b)), (next, next));
     assert!(
         !unlocked(a) && !unlocked(b),
         "子でロックしても、親がロックしない"
@@ -2022,6 +2033,15 @@ fn workspace_settings_take_two_columns_only_in_a_wide_window(cx: &mut TestAppCon
                 assert!(task.bottom() <= workspace.top());
             }
         });
+        for choice in [
+            malakt_mahoz::theme::Choice::Light,
+            malakt_mahoz::theme::Choice::Dark,
+        ] {
+            ui(cx, window, |window, cx| {
+                malakt_mahoz::theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, window, &format!("workspace {two} {choice:?}"));
+        }
     }
 }
 
@@ -3395,6 +3415,15 @@ fn the_preview_stays_with_the_appearance_page(cx: &mut TestAppContext) {
     click(cx, window, page_nav(Page::Appearance));
     assert!(visible(cx, window, "appearance-preview"));
     assert_eq!(card(cx, Section::Theme), beside);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("preview {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]
@@ -21951,6 +21980,15 @@ fn the_languages_stand_in_one_column_and_an_added_one_brings_a_search_box(cx: &m
         assert!(window.try_find(("language", 6usize)).is_some());
         assert!(window.try_find(("language", 0usize)).is_none());
     });
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("languages {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]

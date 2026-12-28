@@ -3989,6 +3989,16 @@ fn the_model_picker_widens_for_long_names_and_keeps_that_width_while_searching(
     assert!(listed.left() >= gpui_kit::px(0.) && listed.right() <= wide().width);
     input(cx, window, "haiku");
     assert_eq!(measure(cx).size.width, listed.size.width);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        assert_eq!(measure(cx).size.width, listed.size.width);
+        round_corners_show_what_is_around(cx, window, &format!("model-picker {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]
