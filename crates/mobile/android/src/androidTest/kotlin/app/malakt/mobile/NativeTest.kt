@@ -2998,7 +2998,10 @@ open class NativeTest : Screens() {
         }
         assertTrue(m.lockEnabled)
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
+        val greeting = m.greeting
         on { lock() }
+        on { lock() }
+        assertEquals(greeting + 1, m.greeting)
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         ui.onNodeWithText(CAT).assertDoesNotExist()
         on {

@@ -4232,6 +4232,59 @@ every_place!(
 );
 
 #[cfg(unix)]
+fn holds_opencode_to_the_app_outside_auto_run_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = common::fake_opencode_acp_agent(dir.path());
+    let agent = common::add_agent_command(cx, &command);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let owner = session(cx);
+    let log = dir.path().join("config.jsonl");
+    let mut seen = 0;
+    for auto_run in [false, true, false] {
+        cx.update(|cx| owner.update(cx, |s, cx| s.set_auto_run(auto_run, cx)));
+        cx.run_until_parked();
+        on.run_until_parked();
+        say_here(cx, &here, "吾輩は猫である");
+        let mut configs = Vec::new();
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            on.run_until_parked();
+            configs = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .skip(seen)
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect();
+            if !configs.is_empty() && !on.update(|cx| talk.read(cx).busy) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!configs.is_empty(), "{spot:?} {auto_run}");
+        seen += configs.len();
+        let denied = (!auto_run).then_some("deny");
+        for config in configs {
+            for tool in ["bash", "edit"] {
+                assert_eq!(
+                    config["permission"][tool].as_str(),
+                    denied,
+                    "{spot:?} {auto_run} {tool}"
+                );
+            }
+        }
+    }
+}
+#[cfg(unix)]
+every_place!(
+    every_place_holds_opencode_to_the_app_outside_auto_run,
+    holds_opencode_to_the_app_outside_auto_run_here
+);
+
+#[cfg(unix)]
 fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
@@ -4395,6 +4448,16 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
     click_here(cx, &here, "ai-pick-model");
     click_here(cx, &here, "ai-pick-effort-ultra");
     until(cx, "選んだ深さ", &|s| s.effort.label() == "ultra");
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        assert!(found_here(cx, &here, "ai-pick-switch-fast"), "{spot:?}");
+        round_corners_show_what_is_around(&mut on, here.window, &format!("{spot:?} {choice:?}"));
+    }
     click_here(cx, &here, "ai-pick-switch-fast");
     let fast = |s: &Session| {
         let values = s.model_values("y9fz3wqd");
@@ -5660,6 +5723,7 @@ every_place_for_each!(every_place_keeps_the_settings_inside_the_round_corners, k
     first => CustomizeSection::ALL[0],
     github => CustomizeSection::AiGithub,
     remote => CustomizeSection::Remote,
+    browser => CustomizeSection::Browser,
 });
 
 fn keeps_the_usage_shell_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
