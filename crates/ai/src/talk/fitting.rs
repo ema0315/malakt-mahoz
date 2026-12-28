@@ -48,7 +48,11 @@ impl Talk {
                 compact::without_told_guides(fitted, ask.system);
             }
             let turns = fitted.as_deref().unwrap_or(&held);
-            let said = toolbox::is_talking(ask.tools).then(|| compact::without_done_tools(turns));
+            let said = toolbox::is_talking(ask.tools).then(|| {
+                let mut said = compact::without_done_tools(turns);
+                compact::remind(&self.turns, &mut said);
+                said
+            });
             let turns = said.as_deref().unwrap_or(turns);
             let parts = compact::parts(ask.system, ask.tools, ask.plugins, turns);
             let estimate = parts.iter().sum();

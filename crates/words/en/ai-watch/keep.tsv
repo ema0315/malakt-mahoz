@@ -97,3 +97,4 @@ crates/ai/src/compact/memo.rs	⟦メモ⟧
 crates/ai/src/compact/memo.rs	（アプリから: 決めごとと進行中の用件のメモです）
 crates/ai/src/compact.rs	（前に読んだ中身の写しなので省きました）
 crates/ai/src/compact.rs	ツール {name} の結果\n{report}\n（作業の記録は from と to を {ix} にすると読めます）
+crates/ai/src/compact/places.rs	をにでのはがへともや

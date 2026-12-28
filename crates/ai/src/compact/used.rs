@@ -25,7 +25,7 @@ fn answered(turns: &[Turn], ix: usize) -> bool {
         .is_some_and(|turn| matches!(turn, Turn::Assistant { calls, .. } if calls.is_empty()))
 }
 
-fn request_start(turns: &[Turn]) -> usize {
+pub(super) fn request_start(turns: &[Turn]) -> usize {
     (1..turns.len())
         .rev()
         .find(|&ix| {
