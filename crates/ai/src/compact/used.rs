@@ -806,9 +806,9 @@ mod tests {
             },
             replied_with("zr4n8wdc"),
         ]);
-        turns.push(asked("だめでしょ"));
+        turns.push(asked("名前はまだ無い。"));
         let mut told = turns.clone();
-        told[4] = asked(&format!("だめでしょ{DID_HEAD}{did}"));
+        told[4] = asked(&format!("名前はまだ無い。{DID_HEAD}{did}"));
         assert_eq!(noted(&turns), told);
     }
 
@@ -816,7 +816,7 @@ mod tests {
     fn a_short_word_about_the_last_request_arrives_with_the_talk_and_what_was_done() {
         let mut turns = vec![asked("吾輩は猫である。")];
         turns.extend(ran("mv8d3h --zk"));
-        turns.push(asked("だめでしょ"));
+        turns.push(asked("名前はまだ無い。"));
         let sent = crate::compact::fit_talk(&turns, crate::compact::AIM_TOKENS, 0);
         let did = format!("{DID_HEAD}- ok terminal command=mv8d3h --zk");
         assert_eq!(
@@ -824,7 +824,7 @@ mod tests {
             [
                 asked("吾輩は猫である。"),
                 replied_with("zr4n8wdc"),
-                asked(&format!("だめでしょ{did}")),
+                asked(&format!("名前はまだ無い。{did}")),
             ]
         );
     }
@@ -833,10 +833,10 @@ mod tests {
     fn what_was_sent_before_is_sent_again_unchanged() {
         let mut turns = vec![asked("吾輩は猫である。")];
         turns.extend(ran("mv8d3h"));
-        turns.push(asked("だめでしょ"));
+        turns.push(asked("名前はまだ無い。"));
         let before = crate::compact::fit_talk(&turns, crate::compact::AIM_TOKENS, 0);
         turns.push(replied_with("p2w9hc"));
-        turns.push(asked("なんで？"));
+        turns.push(asked("どこで生れたか"));
         let after = crate::compact::fit_talk(&turns, crate::compact::AIM_TOKENS, 0);
         assert_eq!(after[..before.len()], before[..]);
     }
@@ -848,7 +848,7 @@ mod tests {
         for n in 0..60 {
             turns.push(asked(&format!("x{n} {}", "猫".repeat(200))));
             turns.push(replied_with(&"名".repeat(500)));
-            turns.push(asked("だめでしょ"));
+            turns.push(asked("名前はまだ無い。"));
             let sent = crate::compact::fit_talk(&turns, 20_000, 0);
             turns.pop();
             heads.push(sent[0].clone());
