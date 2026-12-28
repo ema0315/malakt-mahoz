@@ -9901,7 +9901,7 @@ impl MainView {
             .id("ai-editor-body")
             .max_h(px(520.))
             .overflow_y_scrollbar()
-            .child(inner.flex_none());
+            .child(inner.flex_none().pr_3());
         self.dialog_as("dialog", px(560.), title, col().child(body), cx)
     }
 
@@ -13257,13 +13257,16 @@ impl MainView {
             col()
                 .gap_2()
                 .child(
-                    div().max_h(px(320.)).child(
-                        col()
-                            .id("fault-detail")
-                            .gap_2()
-                            .children(all.into_iter().map(|text| div().child(text)))
-                            .overflow_y_scrollbar(),
-                    ),
+                    div()
+                        .id("fault-detail")
+                        .max_h(px(320.))
+                        .child(
+                            col()
+                                .gap_2()
+                                .children(all.into_iter().map(|text| div().child(text)))
+                                .overflow_y_scrollbar(),
+                        )
+                        .test_support(),
                 )
                 .child(
                     row()
@@ -13307,8 +13310,9 @@ impl MainView {
             .text_sm()
             .cursor_pointer()
             .child(body)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.faults_open = true;
+                this.focus.focus(window, cx);
                 cx.notify();
             }))
             .test_support();

@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{skills_of, starts_message, table, turn_tokens, POOL_TOOL, WORK_MARK};
 use crate::toolbox::{DELEGATE, READ_TOOLS};
 use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
-use crate::wire::{strip_thinking, Turn, CONTINUE};
+use crate::wire::{from_app, strip_thinking, Turn};
 
 const KEPT_CHARS: usize = 200;
 
@@ -30,7 +30,7 @@ fn request_start(turns: &[Turn]) -> usize {
         .rev()
         .find(|&ix| {
             let asks = match &turns[ix] {
-                Turn::User(text) => text != CONTINUE,
+                Turn::User(text) => !from_app(text),
                 Turn::Files(_) => true,
                 _ => false,
             };
@@ -110,7 +110,10 @@ pub(super) fn without_work_logs(turns: &[Turn]) -> Cow<'_, [Turn]> {
 pub(super) fn without_old_results(turns: &[Turn]) -> Cow<'_, [Turn]> {
     let start = request_start(turns);
     let mut out = Cow::Borrowed(turns);
-    for ix in (0..start).chain(passed(turns, start, WHOLE_TOKENS)) {
+    let passed = passed(turns, start, WHOLE_TOKENS)
+        .into_iter()
+        .filter(|&ix| !matches!(&turns[ix], Turn::Tool { name, .. } if name == POOL_TOOL));
+    for ix in (0..start).chain(passed) {
         if let Some(shorter) = brief(ix, &turns[ix]) {
             out.to_mut()[ix] = shorter;
         }
@@ -186,7 +189,7 @@ pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
         if ix < current && !matches!(turns[ix], Turn::User(_) | Turn::Files(_)) {
             continue;
         }
-        let goes_on = matches!(&turns[ix], Turn::User(text) if text == CONTINUE);
+        let goes_on = matches!(&turns[ix], Turn::User(text) if from_app(text));
         if ix < current && (goes_on || !(starts_message(turns, ix) && answered(turns, ix))) {
             continue;
         }
@@ -355,6 +358,7 @@ mod tests {
     use super::*;
     use crate::compact::{fit_from, read_pool};
     use crate::wire::ToolCall;
+    use crate::wire::CONTINUE;
 
     fn said(text: &str, calls: &[&str]) -> Turn {
         Turn::Assistant {
@@ -549,5 +553,24 @@ mod tests {
             again[2],
             Turn::User(format!("q7xk2mvp{NOTE_HEAD}今は j2f6pn9s です。\ne5z8ga4t"))
         );
+    }
+
+    #[test]
+    fn what_was_read_from_the_pool_for_this_request_is_not_left_out_to_be_read_again() {
+        let mut turns = vec![Turn::User("q7xk2mvp".into())];
+        for at in 0..4 {
+            turns.push(Turn::Assistant {
+                text: String::new(),
+                calls: Vec::new(),
+                raw: None,
+            });
+            turns.push(Turn::Tool {
+                id: format!("c{at}"),
+                name: POOL_TOOL.into(),
+                output: "吾輩は猫である。".repeat(2_000),
+                is_error: false,
+            });
+        }
+        assert_eq!(without_old_results(&turns), turns.as_slice());
     }
 }
