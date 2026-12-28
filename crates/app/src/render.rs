@@ -7658,7 +7658,7 @@ impl MainView {
                 ))
                 .child(comments)
                 .children(composer_here);
-        let narrow = width.unwrap_or(self.viewport_width) < NARROW;
+        let narrow = width.unwrap_or(self.detail_area) < NARROW;
         let (description_above, description_below) = if narrow {
             (Some(description_card), None)
         } else {
@@ -13361,6 +13361,9 @@ impl MainView {
         let theme = cx.theme().clone();
         let bounds = self.pane_bounds.unwrap_or_default();
         let width = bounds.size.width;
+        if self.pane_bounds.is_some() {
+            self.detail_area = width;
+        }
         let panel_width = self.panel_split(width);
         let beside = panel_width.filter(|_| self.detail.is_some() && !crate::theme::overlay(cx));
         let list_width = match self.task_pane {
@@ -13820,6 +13823,7 @@ impl Render for MainView {
             .into_iter()
             .find(|(id, _)| *id == self.primary)
             .map_or(main_width, |(_, rect)| main_width * rect.w);
+        self.detail_area = own_width;
         let panel_width = self.panel_split(own_width);
         let beside = panel_width.filter(|_| self.detail.is_some() && !crate::theme::overlay(cx));
         let list_width = own_width - beside.unwrap_or(px(0.));

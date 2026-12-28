@@ -849,6 +849,7 @@ pub struct MainView {
     pub blur_slider: Entity<SliderState>,
     pub motion: bool,
     pub viewport_width: Pixels,
+    pub(crate) detail_area: Pixels,
     pub modal_opened: Option<crate::motion::Shown>,
     pub dialog_refused: Option<crate::motion::Shown>,
     pub modal_closing: Option<(
@@ -1600,6 +1601,7 @@ impl MainView {
             on_top: false,
             motion: true,
             viewport_width: Pixels::MAX,
+            detail_area: Pixels::MAX,
             modal_opened: None,
             dialog_refused: None,
             modal_closing: None,
