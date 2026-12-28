@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{skills_of, starts_message, table, turn_tokens, POOL_TOOL, WORK_MARK};
 use crate::toolbox::{DELEGATE, READ_TOOLS};
 use crate::tools::{NOTE_HEAD, SCREEN_LIST_HEAD, WORKSPACE_SKILLS_HEAD};
-use crate::wire::{strip_thinking, Turn, CONTINUE};
+use crate::wire::{from_app, strip_thinking, Turn};
 
 const KEPT_CHARS: usize = 200;
 
@@ -30,7 +30,7 @@ fn request_start(turns: &[Turn]) -> usize {
         .rev()
         .find(|&ix| {
             let asks = match &turns[ix] {
-                Turn::User(text) => text != CONTINUE,
+                Turn::User(text) => !from_app(text),
                 Turn::Files(_) => true,
                 _ => false,
             };
@@ -186,7 +186,7 @@ pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
         if ix < current && !matches!(turns[ix], Turn::User(_) | Turn::Files(_)) {
             continue;
         }
-        let goes_on = matches!(&turns[ix], Turn::User(text) if text == CONTINUE);
+        let goes_on = matches!(&turns[ix], Turn::User(text) if from_app(text));
         if ix < current && (goes_on || !(starts_message(turns, ix) && answered(turns, ix))) {
             continue;
         }
@@ -355,6 +355,7 @@ mod tests {
     use super::*;
     use crate::compact::{fit_from, read_pool};
     use crate::wire::ToolCall;
+    use crate::wire::CONTINUE;
 
     fn said(text: &str, calls: &[&str]) -> Turn {
         Turn::Assistant {
