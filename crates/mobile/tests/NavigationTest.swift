@@ -1421,6 +1421,7 @@ private let turnLimit = 120
         guard let page = settingsBody else { return flaw("page of the settings") }
         await settle(1)
         Drawn.counts = [:]
+        print("settings are counted from here")
         page.contentOffset.y += 30
         try await m.load()
         await settle(1)
