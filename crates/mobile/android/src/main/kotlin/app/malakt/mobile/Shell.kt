@@ -116,8 +116,8 @@ fun LockScreen(m: Mobile, locked: Boolean) {
         AppMark(Size.LG)
         if (!locked) PcNeedsLock()
         else if (m.lockEnabled) {
-            Txt(tr("ロックされています"), size = Size.XL)
-            Btn(tr("パスキーで解除"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
+            Txt(tr("おかえりなさい！"), size = Size.XL)
+            Btn(tr("ロックを解除する"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {

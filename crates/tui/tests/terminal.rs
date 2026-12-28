@@ -540,7 +540,7 @@ fn the_screen_opens_with_the_app() {
     let mut on = locked_desk_with_the_app_open();
     let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
-        s.contains("ロック中") && s.contains("Ctrl+C か Ctrl+Q で閉じる")
+        s.contains("おかえりなさい！") && s.contains("Ctrl+C か Ctrl+Q で閉じる")
     });
     on.gate.keep_open(&mut on.store, seconds()).unwrap();
     wait(&terminal, "アプリの解除で開く", task_shown);
@@ -551,7 +551,7 @@ fn ctrl_c_closes_the_lock_screen() {
     let on = locked_desk_with_the_app_open();
     let terminal = on.desk.open();
     wait(&terminal, "ロック中で開く", |s| {
-        s.contains("ロック中")
+        s.contains("おかえりなさい！")
     });
     press(&terminal, &["\x03"]);
     closes(&terminal);
@@ -564,7 +564,9 @@ fn the_screen_locks_the_app_and_opens_with_it_again() {
     let terminal = on.desk.open();
     wait(&terminal, "解除中のアプリがあればすぐ開く", task_shown);
     press(&terminal, &[PREFIX, "\x0c"]);
-    wait(&terminal, "ロックできる", |s| s.contains("ロック中"));
+    wait(&terminal, "ロックできる", |s| {
+        s.contains("おかえりなさい！")
+    });
     let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
     assert_eq!(turned, Some(false));
 
@@ -586,7 +588,7 @@ fn a_screen_opened_while_the_app_is_unlocked_locks_with_the_app() {
     wait(&again, "閉じたあともすぐ開く", task_shown);
     on.gate.lock(&mut on.store).unwrap();
     wait(&again, "アプリのロックで閉じる", |s| {
-        s.contains("ロック中") && !task_shown(s)
+        s.contains("おかえりなさい！") && !task_shown(s)
     });
     press(&again, &["\x11"]);
     closes(&again);
@@ -1339,7 +1341,7 @@ fn a_title_being_typed_is_hidden_when_the_app_locks() {
     });
     on.gate.lock(&mut on.store).unwrap();
     wait(&terminal, "ロックで閉じる", |s| {
-        s.contains("ロック中") && !task_shown(s) && !s.contains("w5t2n6")
+        s.contains("おかえりなさい！") && !task_shown(s) && !s.contains("w5t2n6")
     });
 }
 
@@ -1353,7 +1355,7 @@ fn a_title_typed_before_a_lock_is_still_there_after_the_unlock_and_is_added_with
         s.contains("Enter 追加") && s.contains("w5t2n6")
     });
     press_and_wait(&terminal, &[PREFIX, "\x0c"], "ロックで閉じる", |s| {
-        s.contains("ロック中") && !task_shown(s) && !s.contains("w5t2n6")
+        s.contains("おかえりなさい！") && !task_shown(s) && !s.contains("w5t2n6")
     });
     let turned = on.gate.turned(&on.store, true, seconds()).unwrap();
     assert_eq!(turned, Some(false));

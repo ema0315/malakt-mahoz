@@ -118,7 +118,7 @@ pub fn all(app: &mut App, frame: &mut Frame) {
             _ => Line::styled(say!("何かキーを押すとパスキーで解除"), ink(INK)),
         };
         let lines = vec![
-            Line::styled(say!("ロック中"), ink(GOLD)),
+            Line::styled(say!("おかえりなさい！"), ink(GOLD)),
             state,
             Line::styled(say!("Ctrl+C か Ctrl+Q で閉じる"), ink(MUTED)),
         ];
