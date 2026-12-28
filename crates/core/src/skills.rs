@@ -322,6 +322,38 @@ pub(crate) fn read_skill_md(text: &str) -> Written {
     }
 }
 
+fn read_rule_file(path: &std::path::Path) -> Result<(String, String, String)> {
+    let shown = path.display().to_string();
+    let text = std::fs::read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+        .map_err(|error| {
+            Error::Invalid(say!(
+                "{path} を読めませんでした: {error}",
+                path = shown,
+                error = error
+            ))
+        })?;
+    let written = read_skill_md(text.trim_start_matches('\u{feff}'));
+    if written.body.is_empty() {
+        return Err(Error::Invalid(say!("{path} は空です", path = shown)));
+    }
+    let stem = match path.file_stem() {
+        Some(stem) if stem.eq_ignore_ascii_case("SKILL") => {
+            path.parent().and_then(|p| p.file_name())
+        }
+        stem => stem,
+    };
+    let stem = stem
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = clean_name(&written.name.unwrap_or(stem))?;
+    let description = written
+        .description
+        .unwrap_or_else(|| every_time("", &written.body));
+    Ok((name, description, written.body))
+}
+
 pub(crate) fn clean(skill: &AiSkill) -> Result<AiSkill> {
     if skill.id.is_empty() {
         return Err(Error::Invalid(say!("スキルの ID が空です").into()));
@@ -514,6 +546,24 @@ impl Store {
             written.body,
             None,
         )
+    }
+
+    pub fn import_ai_skill_files(
+        &mut self,
+        workspace: Option<&str>,
+        paths: &[std::path::PathBuf],
+    ) -> Result<()> {
+        if let Some(id) = workspace {
+            self.workspace(id)?;
+        }
+        let mut read = Vec::new();
+        for path in paths {
+            read.push(read_rule_file(path)?);
+        }
+        for (name, description, body) in read {
+            self.add_ai_skill(workspace, name, description, body, None)?;
+        }
+        Ok(())
     }
 
     pub fn skill_uses(&self) -> Result<HashMap<Id, i64>> {
@@ -1082,6 +1132,34 @@ mod tests {
             ..dirty
         };
         assert!(clean(&no_id).is_err());
+    }
+
+    #[test]
+    fn a_rule_file_becomes_a_skill_and_stays_as_it_was() {
+        let mut store = without_defaults();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("q7xk2mvp.md");
+        let text = "吾輩は猫である。名前はまだ無い。\n";
+        std::fs::write(&file, text).unwrap();
+        store
+            .import_ai_skill_files(None, std::slice::from_ref(&file))
+            .unwrap();
+        let skill = store.ai_skills(None).unwrap().remove(0);
+        assert_eq!(skill.name, "q7xk2mvp");
+        assert_eq!(skill.body, text.trim());
+        assert_eq!(skill.description, every_time("", text));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    }
+
+    #[test]
+    fn 読めないファイルがあれば一つも取り込まない() {
+        let mut store = without_defaults();
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("q7xk2mvp.md");
+        std::fs::write(&good, "吾輩は猫である。").unwrap();
+        let gone = dir.path().join("w4nd8rzt.md");
+        assert!(store.import_ai_skill_files(None, &[good, gone]).is_err());
+        assert!(store.ai_skills(None).unwrap().is_empty());
     }
 
     #[test]

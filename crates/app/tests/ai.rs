@@ -3045,6 +3045,22 @@ fn a_pasted_skill_md_fills_the_open_skill(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_file_chosen_in_the_skills_settings_becomes_a_skill(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    without_default_skills(cx);
+    let (window, view) = open(cx, wide());
+    let section = malakt_mahoz::state::CustomizeSection::AiSkills;
+    open_section(cx, window, &view, section);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("h3nd8wzr.md");
+    std::fs::write(&file, "吾輩は猫である").unwrap();
+    drop_on(cx, window, "ai-skills-drop", vec![file.clone()]);
+    let made = skills_in(cx, None).remove(0);
+    assert_eq!((&*made.name, &*made.body), ("h3nd8wzr", "吾輩は猫である"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "吾輩は猫である");
+}
+
+#[gpui_kit::test]
 fn the_open_skill_keeps_inside_its_round_corners(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice};
     let _world = start(cx);

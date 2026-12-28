@@ -276,3 +276,6 @@ API 料金	API cost
 期限なし@access	No expiry
 標準（{value}）@basis	{value}
 ワークスペースの設定（{value}）@basis	{value}
+{path} を読めませんでした: {error}	Could not read {path}: {error}
+{path} は空です	{path} is empty
+ファイルを選ぶ画面を開けませんでした。{error}	Could not open the file picker. {error}

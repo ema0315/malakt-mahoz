@@ -276,3 +276,6 @@ API 料金	API 요금
 期限なし@access	만료 없음
 標準（{value}）@basis	{value}
 ワークスペースの設定（{value}）@basis	{value}
+{path} を読めませんでした: {error}	{path}을(를) 읽지 못했습니다: {error}
+{path} は空です	{path}은(는) 비어 있습니다
+ファイルを選ぶ画面を開けませんでした。{error}	파일 선택 화면을 열지 못했습니다. {error}
