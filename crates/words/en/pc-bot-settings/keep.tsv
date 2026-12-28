@@ -10,6 +10,7 @@ crates/app/src/mcp.rs	元に戻せないので、実行の前にユーザーに�
 crates/app/src/mcp.rs	undo で元に戻せる。
 crates/app/src/mcp.rs	MCP サーバーの番号を {} に書けませんでした: {error}
 crates/app/src/mcp.rs	直前に開いた
+crates/app/src/mcp.rs	malakt-mahoz の bot の返事を書いているときは、MCP のツールはありません。指示にあるツールを使ってください。
 crates/app/src/mcp_http.rs	MCP の HTTP を止めた答えが、アプリから届きませんでした
 crates/app/src/mcp_http.rs	MCP の HTTP を開いたことを、ほかのウィンドウに知らせられませんでした
 crates/app/src/mcp_http.rs	MCP の HTTP を止めたことを、ほかのウィンドウに知らせられませんでした

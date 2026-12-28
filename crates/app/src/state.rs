@@ -3970,15 +3970,8 @@ impl MainView {
     }
 
     pub fn working_bots(&self, cx: &App) -> HashSet<Id> {
-        self.ai_session
-            .read(cx)
-            .working_bots(cx)
-            .into_iter()
-            .filter_map(|bot| {
-                let known = bot.filter(|id| self.bots.iter().any(|b| b.id == *id));
-                known.or_else(|| self.main_bot.clone())
-            })
-            .collect()
+        let session = self.ai_session.read(cx);
+        session.lit_bots(&self.bots, self.main_bot.as_deref(), cx)
     }
 
     pub fn add_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {

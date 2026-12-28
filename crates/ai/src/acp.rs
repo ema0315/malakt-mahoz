@@ -14,6 +14,7 @@ use crate::provider::Compat;
 use crate::shell::{self, Event, Follow, Shell, Spec};
 
 pub const PROTOCOL_VERSION: u64 = 1;
+pub const ENV_MIND: &str = "MALAKT_MAHOZ_MIND";
 const AGY: &str = "agy";
 const MUSE: &str = "muse";
 const MUSE_ACP: (&str, &str) = ("MUSE_EXPERIMENTAL_ACP", "on");
@@ -908,6 +909,7 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
     } else {
         dir.to_path_buf()
     };
+    spec.env.push((ENV_MIND.to_owned(), "1".to_owned()));
     spec.keep_stdin = true;
     spec.cwd = Some(dir.to_path_buf());
     Ok(Launch {
@@ -1892,10 +1894,13 @@ mod tests {
         assert_eq!(launch.spec.args[..2], ["-d", "q7xk2mvp"]);
         assert_eq!(
             launch.spec.env,
-            [(
-                "MALAKT_MAHOZ_COMMAND".to_owned(),
-                "npx -y y9fz3wqd-acp".to_owned()
-            )]
+            [
+                (
+                    "MALAKT_MAHOZ_COMMAND".to_owned(),
+                    "npx -y y9fz3wqd-acp".to_owned()
+                ),
+                (ENV_MIND.to_owned(), "1".to_owned())
+            ]
         );
         assert!(launch.spec.keep_stdin && launch.spec.tells_start);
         assert_eq!(launch.spec.cwd.as_deref(), Some(dir));

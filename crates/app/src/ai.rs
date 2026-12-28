@@ -1423,6 +1423,7 @@ pub struct Session {
     apart: Option<follow::Apart>,
     alone: bool,
     errand: Option<malakt_ai::talk::Errand>,
+    unwatched: bool,
     dismissed: Vec<String>,
     cursor_picked: std::collections::BTreeMap<String, String>,
     custom_added: bool,
@@ -2389,6 +2390,7 @@ impl Session {
             apart: None,
             alone: false,
             errand: None,
+            unwatched: false,
             dismissed: Vec::new(),
             cursor_picked: Default::default(),
             custom_added: false,
@@ -2771,7 +2773,10 @@ impl Session {
 
     pub fn working_bots(&self, cx: &App) -> Vec<Option<String>> {
         let front = self.busy.then(|| self.bot.clone().filter(|_| !self.auto));
-        let behind = self.background.iter().map(|conv| conv.bot.clone());
+        let behind = self
+            .background
+            .iter()
+            .map(|conv| conv.bot.clone().filter(|_| conv.auto_mark.is_none()));
         let parallel = self
             .parallel
             .iter()
@@ -2789,6 +2794,20 @@ impl Session {
             .chain(parallel)
             .chain(panes)
             .collect()
+    }
+
+    pub fn lit_bots(&self, bots: &[AiBot], main: Option<&str>, cx: &App) -> HashSet<String> {
+        self.working_bots(cx)
+            .into_iter()
+            .filter_map(|bot| {
+                bot.filter(|id| bots.iter().any(|b| b.id == *id))
+                    .or_else(|| main.map(str::to_owned))
+            })
+            .collect()
+    }
+
+    pub fn talking(&self) -> bool {
+        self.busy && !self.auto
     }
 
     pub fn running_parallel(&self) -> usize {
@@ -2902,8 +2921,10 @@ impl Session {
         self.attached_comments.clone_from(&queued.attached_comments);
         self.files.clone_from(&queued.files);
         self.errand = Some(after.errand(title));
+        self.unwatched = matches!(after, After::CheckIn(_) | After::Routine { .. });
         let sent = self.send_queued(queued, cx);
         self.errand = None;
+        self.unwatched = false;
         sent
     }
 
@@ -6963,6 +6984,7 @@ impl Session {
     ) -> Result<(), String> {
         let message = job.message(true);
         this.update(cx, |s, cx| {
+            s.unwatched = true;
             s.items.push(Item::Notice(
                 say!(
                     "繰り返しのタスク「{title}」の回を作りました。AI が指示を実行します。",
@@ -11724,7 +11746,7 @@ impl Session {
             keep,
             ..
         } = ask;
-        let (shell, shown, target, chosen) = this
+        let (shell, shown, target, chosen, bot) = this
             .update(cx, |s, cx| {
                 (
                     s.agent_shell(cx),
@@ -11735,10 +11757,12 @@ impl Session {
                         model: model.to_owned(),
                     },
                     s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
+                    s.bot_env(cx),
                 )
             })
             .map_err(gone)?;
-        let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        let mut launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
+        launch.spec.env.extend(bot);
         let seat = kept::Seat {
             spec: launch.spec.clone(),
             model: model.to_owned(),
@@ -11954,6 +11978,8 @@ impl Session {
     ) -> Result<Value, (String, bool)> {
         let mut stream = malakt_ai::cursor::CliStream::default();
         let mut spec = cursor_spec(program, model, key, prompt).map_err(|why| (why, true))?;
+        spec.env
+            .extend(this.read_with(cx, |s, cx| s.bot_env(cx)).ok().flatten());
         if let Some(id) = resume {
             spec.args.extend(["--resume".to_owned(), id.to_owned()]);
         }
@@ -13432,7 +13458,10 @@ pub fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Res
     let mut spec = Spec::direct(program, args);
     spec.display = display;
     spec.stdin = Some(prompt);
-    spec.env = vec![("CURSOR_API_KEY".into(), key.to_owned())];
+    spec.env = vec![
+        ("CURSOR_API_KEY".into(), key.to_owned()),
+        (malakt_ai::acp::ENV_MIND.into(), "1".into()),
+    ];
     spec.cwd = Some(dir);
     Ok(spec)
 }
@@ -13574,6 +13603,9 @@ mod tests {
         assert!(spec
             .env
             .contains(&("CURSOR_API_KEY".into(), "secret-key".into())));
+        assert!(spec
+            .env
+            .contains(&(malakt_ai::acp::ENV_MIND.into(), "1".into())));
         assert!(spec.cwd.unwrap().ends_with("malakt-mahoz-cursor"));
         let spec = cursor_spec("agent", "", "k", "p".into()).unwrap();
         assert!(!spec.args.contains(&"--model".to_owned()));

@@ -63,6 +63,7 @@ pub mod image_view;
 pub mod ipc;
 pub mod keys_help;
 pub mod language;
+pub mod lineage;
 pub mod mcp;
 pub mod mcp_http;
 mod mcp_keys;

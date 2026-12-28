@@ -89,6 +89,7 @@ fn main() {
         std::process::exit(code);
     }
     std::env::remove_var(malakt_mahoz::mcp::ENV_BOT);
+    std::env::remove_var(malakt_ai::acp::ENV_MIND);
     if malakt_mahoz::profiles::held(&path) {
         let base = malakt_mahoz::profiles::base_dir();
         if let Err(error) = malakt_mahoz::profiles::ask_front(&base, &profile) {

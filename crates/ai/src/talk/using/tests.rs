@@ -453,3 +453,151 @@ fn a_handed_over_job_runs_its_tools_and_keeps_only_the_report() {
         "{sent}"
     );
 }
+
+struct Kept {
+    wire: Wire,
+    answers: RefCell<VecDeque<Value>>,
+    bodies: RefCell<Vec<Value>>,
+}
+
+impl Line for Kept {
+    fn endpoint(&self) -> Result<Endpoint, String> {
+        Ok(Endpoint {
+            wire: self.wire,
+            url: String::new(),
+            headers: Vec::new(),
+            fallbacks: false,
+            prefix_ttl: None,
+            plan: false,
+        })
+    }
+
+    fn send(&self, _: &Endpoint, body: &Value, _: &dyn Fn(&str)) -> Result<Value, String> {
+        self.bodies.borrow_mut().push(body.clone());
+        Ok(self.answers.borrow_mut().pop_front().unwrap())
+    }
+
+    fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+        None
+    }
+}
+
+fn unwatched(wire: Wire, tools: &Mock, answers: Vec<Value>) -> (Vec<Value>, Vec<Turn>) {
+    let line = Kept {
+        wire,
+        answers: RefCell::new(answers.into()),
+        bodies: RefCell::default(),
+    };
+    let sent = toolbox::offered(
+        ["list_tasks", "y9fz3wqd"]
+            .map(|name| ToolDef {
+                name: name.into(),
+                description: TEXT.into(),
+                schema: json!({}),
+            })
+            .into(),
+    );
+    let ask = Ask {
+        model: "q7xk2mvp",
+        effort: Effort::Default,
+        system: "h3nd8wzr",
+        tools: &sent,
+        plugins: &[],
+        window: None,
+        media: Media::None,
+        chat_stream: ChatStream::Off,
+        show_writing: false,
+    };
+    let mut talk = Talk::new(vec![Turn::User("k3vn8rtc".into())]);
+    talk.alone = true;
+    assert_eq!(talk.answer(&ask, &line, tools, &|_| {}), Ok(()));
+    (line.bodies.into_inner(), talk.turns)
+}
+
+#[test]
+fn an_agent_nobody_watches_does_its_tool_work_and_reports_in_one_conversation() {
+    let tools = Mock::default();
+    let calls =
+        "```malakt-tool\n{\"name\": \"list_tasks\", \"arguments\": {\"gives\": \"m9z4q\"}}\n```\n\
+                 ```malakt-tool\n{\"name\": \"delete_task\"}\n```";
+    let answers = vec![json!({ "result": calls }), json!({ "result": TEXT })];
+    let (bodies, turns) = unwatched(Wire::Cursor, &tools, answers);
+    assert_eq!(bodies.len(), 2);
+    let prompt = bodies[0].as_str().unwrap();
+    assert!(prompt.starts_with("h3nd8wzr"));
+    assert!(prompt.contains("- read_tools:"));
+    assert!(!prompt.contains("- delegate:"));
+    assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks"]);
+    assert_eq!(*tools.asked.lock().unwrap(), ["delete_task"]);
+    assert_eq!(results(&turns), [("m9z4q", false), (DENIED, true)]);
+}
+
+#[test]
+fn a_service_the_app_calls_itself_still_hands_work_over_when_nobody_watches() {
+    let (bodies, _) = unwatched(Wire::Chat, &Mock::default(), vec![reply(TEXT, &[])]);
+    assert!(bodies[0]["tools"].to_string().contains(toolbox::DELEGATE));
+}
+
+#[test]
+fn a_long_chat_is_cut_down_before_it_is_sent_on_every_wire() {
+    let long = |times: usize| "吾輩は猫である。名前はまだ無い。".repeat(times);
+    let mut old = Vec::new();
+    for ix in 0..44 {
+        old.push(Turn::User(format!("q7xk2mvp{ix} {}", long(90))));
+        old.push(Turn::Assistant {
+            text: String::new(),
+            calls: vec![ToolCall {
+                id: format!("c{ix}"),
+                name: "list_tasks".into(),
+                args: json!({}),
+            }],
+            raw: None,
+        });
+        old.push(Turn::Tool {
+            id: format!("c{ix}"),
+            name: "list_tasks".into(),
+            output: long(190),
+            is_error: false,
+        });
+        old.push(Turn::Assistant {
+            text: long(90),
+            calls: Vec::new(),
+            raw: None,
+        });
+    }
+    old.push(Turn::User("k3vn8rtc".into()));
+    let replies = [
+        (Wire::Cursor, json!({ "result": TEXT })),
+        (
+            Wire::Chat,
+            json!({"choices": [{"message": {"content": TEXT}}]}),
+        ),
+        (
+            Wire::Messages,
+            json!({"content": [{"type": "text", "text": TEXT}]}),
+        ),
+    ];
+    for (wire, reply) in replies {
+        let line = Kept {
+            wire,
+            answers: RefCell::new([reply].into()),
+            bodies: RefCell::default(),
+        };
+        let ask = Ask {
+            model: "q7xk2mvp",
+            effort: Effort::Default,
+            system: "h3nd8wzr",
+            tools: &[],
+            plugins: &[],
+            window: None,
+            media: Media::None,
+            chat_stream: ChatStream::Off,
+            show_writing: false,
+        };
+        let mut talk = Talk::new(old.clone());
+        let tools = Mock::default();
+        assert_eq!(talk.answer(&ask, &line, &tools, &|_| {}), Ok(()));
+        let sent = line.bodies.borrow()[0].to_string().chars().count();
+        assert!(sent < 30_000, "{wire:?} {sent}");
+    }
+}

@@ -19475,6 +19475,55 @@ fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut Te
     wait(cx, "返事", |s| !s.busy && s.queued.is_empty());
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_routine_of_an_agent_is_done_and_reported_without_a_worker(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let script = format!(
+        "#!/bin/sh\ncat >> '{}'\necho '{}'\n",
+        asked.display(),
+        json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。", "session_id": "q7xk2mvp"})
+    );
+    let program = dir.path().join("cursor-agent");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
+    let mut store = Store::open_in_memory().unwrap();
+    let routine = store
+        .create_routine(None, None, "r5kq8wme", None, "2099-01-05 08:00")
+        .unwrap();
+    store
+        .update_routine(
+            &routine.id,
+            &malakt_core::routine::RoutinePatch {
+                prompt: Some("どこで生れたか".into()),
+                ..Default::default()
+            },
+            "2099-01-05 08:00",
+        )
+        .unwrap();
+    let (_world, _window, _pane) = cursor_chat(cx, store);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| db.store.run_routine_now(&routine.id).unwrap())
+    });
+    let shared = session(cx);
+    let started = shared.update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 1);
+    wait(cx, "ルーティンの返事", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let prompt = std::fs::read_to_string(&asked).unwrap();
+    assert!(prompt.contains("どこで生れたか"), "{prompt}");
+    assert!(prompt.contains("- read_tools:"), "{prompt}");
+    assert!(!prompt.contains("- delegate:"), "{prompt}");
+    let notices = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
+    assert_eq!(notices[0].excerpt, "名前はまだ無い。");
+}
+
 #[gpui_kit::test]
 fn choices_made_in_a_parallel_chat_join_the_ones_of_the_app(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -20257,4 +20306,25 @@ fn an_enabled_plugin_runs_once_for_an_added_task_and_once_for_its_completion(
     });
     hand(cx, 2);
     hand(cx, 2);
+}
+
+#[gpui_kit::test]
+fn a_repeat_lights_only_the_main_bot_while_another_is_picked(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("t7xq3hvk", "").unwrap().id;
+    let _world = start_keyed(cx, store, "k");
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_bot(&helper, cx)));
+    cx.run_until_parked();
+    repeated_copy(cx, "捕えて煮て食うという話で");
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    let (lit, talking, main) = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let bots = store.ai_bots().unwrap();
+        let main = store.main_ai_bot().unwrap().id;
+        let s = session.read(cx);
+        (s.lit_bots(&bots, Some(&main), cx), s.talking(), main)
+    });
+    assert_eq!(lit.into_iter().collect::<Vec<_>>(), vec![main]);
+    assert!(!talking);
 }

@@ -37,6 +37,7 @@ use malakt_screens::native::talk::{
 const PLACE: &str = "スマホ";
 const AT: &str = "jobPlace";
 const HOOKED: &str = "hooked";
+const UNWATCHED: &str = "unwatched";
 
 const NO_TEXT: &str = mark!("bot から返事が届きませんでした。もう一度送ってください");
 
@@ -446,6 +447,7 @@ fn respond_with(
     let user = v.get(peers::USER).cloned();
     let user = user.or_else(|| (!hears && !unattended && !hooked).then(|| v["message"].clone()));
     let mut theirs = v.clone();
+    theirs.remove(UNWATCHED);
     if instructed {
         theirs.insert(peers::INSTRUCTED.into(), "true".into());
     }
@@ -467,6 +469,7 @@ fn respond_with(
     let mut turns = attached::restored(s, &kept);
     turns.extend(attached::turns(s, &asked, &files));
     let mut talk = Talk::new(turns.clone());
+    talk.alone = v.contains_key(UNWATCHED);
     talk.squeezed = kept["sq"].as_u64().unwrap_or_default() as usize;
     let due = original["due"].as_str();
     let chosen = seat::sent(&v);
