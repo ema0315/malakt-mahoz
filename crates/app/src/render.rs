@@ -4473,6 +4473,54 @@ impl MainView {
         )
     }
 
+    fn status_chip(
+        &self,
+        id: impl Into<ElementId>,
+        task: &Id,
+        current: Status,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let task = task.clone();
+        let id = id.into();
+        let shown = row()
+            .gap_1p5()
+            .text_sm()
+            .child(
+                app_icon(status_icon(current))
+                    .small()
+                    .text_color(status_color(current, cx)),
+            )
+            .child(current.label());
+        let trigger = button(id.clone())
+            .ghost()
+            .small()
+            .justify_start()
+            .child(value_shown(shown));
+        self.cell_menu(
+            id,
+            trigger,
+            move |menu, _, _| status_items(menu, &view, &task, current),
+            cx,
+        )
+    }
+
+    fn title_status(&self, task: &Id, current: Status, cx: &mut Context<Self>) -> Div {
+        let view = cx.entity().downgrade();
+        let task = task.clone();
+        let trigger = button("title-status")
+            .ghost()
+            .small()
+            .tooltip(say!("状態"))
+            .icon(app_icon(status_icon(current)).text_color(status_color(current, cx)));
+        div().flex_none().pt_2().child(self.cell_menu(
+            "title-status",
+            trigger,
+            move |menu, _, _| status_items(menu, &view, &task, current),
+            cx,
+        ))
+    }
+
     fn priority_options(current: Prio) -> Vec<(SharedString, bool, u8)> {
         [Prio::High, Prio::Mid, Prio::Low, Prio::None]
             .into_iter()
@@ -6034,10 +6082,10 @@ impl MainView {
         div().child(card.test_support())
     }
 
-    fn assignee_property(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
+    fn assignee_value(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let roles_on = self.detail.as_ref().is_none_or(|d| d.roles);
-        let mut list = col().gap_1p5();
+        let mut list = row().gap_x_3().gap_y_1().flex_wrap().min_w_0();
         if task.assignee_ids.is_empty() {
             list = list.child(
                 div()
@@ -6129,9 +6177,11 @@ impl MainView {
         }
         let value = div()
             .id("p-assignees")
-            .mx(px(-8.))
             .px_2()
-            .py_1()
+            .py_0p5()
+            .min_h_6()
+            .flex()
+            .items_center()
             .rounded(feel::md())
             .cursor_pointer()
             .lit(theme.accent.opacity(0.4), cx)
@@ -6142,11 +6192,7 @@ impl MainView {
                 cx.notify();
             }))
             .test_support();
-        let mut people = col().flex_1().min_w_0().gap_1().child(value);
-        if self.assignee_picker {
-            people = people.child(self.assignee_picker(task, cx));
-        }
-        people
+        div().flex().min_w_0().max_w_full().child(value)
     }
 
     fn assignee_picker(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
@@ -6728,69 +6774,68 @@ impl MainView {
             }
         };
 
-        let ai_log = {
+        let title_tools = row()
+            .flex_none()
+            .gap_1()
+            .pt_2()
+            .child(feel::gloss(
+                button("ai-task-chat")
+                    .icon(app_icon("bot"))
+                    .framed(cx)
+                    .small()
+                    .tooltip(say!("このタスクについて AI と話す"))
+                    .on_click(cx.listener({
+                        let id = task.id.clone();
+                        move |this, _, window, cx| {
+                            this.chat_about_task(&id, window, cx);
+                        }
+                    })),
+            ))
+            .child(feel::gloss(
+                button("task-terminal")
+                    .icon(app_icon("terminal"))
+                    .framed(cx)
+                    .small()
+                    .tooltip(say!("このタスクでターミナルを開く"))
+                    .on_click(cx.listener({
+                        let id = task.id.clone();
+                        move |this, _, window, cx| {
+                            this.open_task_terminal(&id, window, cx);
+                        }
+                    })),
+            ));
+
+        let (ai_log_toggle, ai_log_runs) = {
             let session = self.ai_session.read(cx);
             let runs = session.runs_for(&task.id);
             let now = malakt_core::now_ms();
-            let id = task.id.clone();
             let open = self.ai_log_open;
-            let mut log = col().gap_1().child(
+            let toggle = (!runs.is_empty()).then(|| {
                 row()
+                    .id("ai-log")
                     .gap_1()
                     .items_center()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(feel::gloss(
-                        button("ai-task-chat")
-                            .icon(app_icon("bot"))
-                            .ghost()
-                            .xsmall()
-                            .tooltip(say!("このタスクについて AI と話す"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.chat_about_task(&id, window, cx);
-                            })),
-                    ))
-                    .child(feel::gloss(
-                        button("task-terminal")
-                            .icon(app_icon("terminal"))
-                            .ghost()
-                            .xsmall()
-                            .tooltip(say!("このタスクでターミナルを開く"))
-                            .on_click(cx.listener({
-                                let id = task.id.clone();
-                                move |this, _, window, cx| {
-                                    this.open_task_terminal(&id, window, cx);
-                                }
-                            })),
-                    ))
-                    .when(!runs.is_empty(), |d| {
-                        d.child(
-                            row()
-                                .id("ai-log")
-                                .gap_1()
-                                .items_center()
-                                .px_1()
-                                .rounded(feel::md())
-                                .cursor_pointer()
-                                .lit(theme.muted, cx)
-                                .child(say!("AI の記録 {n}", n = runs.len()))
-                                .child(
-                                    app_icon(if open {
-                                        "chevron-down"
-                                    } else {
-                                        "chevron-right"
-                                    })
-                                    .small(),
-                                )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.ai_log_open = !this.ai_log_open;
-                                    cx.notify();
-                                }))
-                                .test_support(),
-                        )
-                    }),
-            );
-            if open {
+                    .px_1()
+                    .rounded(feel::md())
+                    .cursor_pointer()
+                    .lit(theme.muted, cx)
+                    .child(say!("AI の記録 {n}", n = runs.len()))
+                    .child(
+                        app_icon(if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        })
+                        .small(),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.ai_log_open = !this.ai_log_open;
+                        cx.notify();
+                    }))
+                    .test_support()
+            });
+            let listed = (open && !runs.is_empty()).then(|| {
+                let mut log = col().gap_1();
                 for (ix, run) in runs.into_iter().enumerate() {
                     log = log.child(
                         col()
@@ -6809,8 +6854,9 @@ impl MainView {
                             .test_support(),
                     );
                 }
-            }
-            log
+                log
+            });
+            (toggle, listed)
         };
 
         let status_actions =
@@ -7022,29 +7068,89 @@ impl MainView {
             );
         }
 
-        let status_chips =
-            self.property(say!("状態"), cx)
-                .child(
-                    div()
-                        .flex()
-                        .child(self.status_menu("p-status", &task.id, task.status, cx)),
-                );
+        let pill = || {
+            div()
+                .flex()
+                .max_w_full()
+                .rounded(feel::md())
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+        };
+        let named = |name: &'static str, value: Div| {
+            row()
+                .gap_1p5()
+                .text_sm()
+                .child(div().text_color(theme.muted_foreground).child(name))
+                .child(value)
+        };
+        let status_chip = pill().child(self.status_chip("p-status", &task.id, task.status, cx));
         let current_priority = Prio::of(task.priority);
-        let prio_chips = self.value_menu(
+        let prio_chip = pill().child(self.value_menu(
             "p-prio",
-            priority_label(current_priority, cx),
+            named(say!("優先度"), priority_label(current_priority, cx)),
             Self::priority_options(current_priority),
             |this, value, cx| {
                 this.act_on_open(cx, |id| Act::Priority { id, value });
             },
             cx,
+        ));
+        let due_shown = match task.due.as_deref() {
+            Some(value) => div().text_sm().child(view::format_date(value, &self.today)),
+            None => named(say!("期限"), div().child("—")),
+        };
+        let due_chip = pill().child(self.date_trigger(
+            "due-value",
+            crate::date_pick::DateTarget::Task {
+                id: task.id.clone(),
+                which: When::Due,
+                list: false,
+            },
+            due_shown,
+            cx,
+        ));
+        let assignee_chip = pill().child(self.assignee_value(task, cx));
+        let workspace_chip = pill().child(
+            button("chip-workspace")
+                .ghost()
+                .small()
+                .max_w_full()
+                .tooltip(say!("移動"))
+                .child(
+                    div()
+                        .max_w(px(200.))
+                        .truncate()
+                        .text_sm()
+                        .child(self.workspace_name(task.workspace_id.as_deref())),
+                )
+                .on_click(cx.listener({
+                    let id = task.id.clone();
+                    move |this, _, _, cx| {
+                        this.modal = Modal::MoveTasks(vec![id.clone()]);
+                        cx.notify();
+                    }
+                })),
         );
-
-        let people = self.assignee_property(task, cx);
+        let main_fields = col()
+            .gap_1()
+            .child(
+                row()
+                    .id("detail-chips")
+                    .gap_1p5()
+                    .flex_wrap()
+                    .items_center()
+                    .child(status_chip)
+                    .child(prio_chip)
+                    .child(due_chip)
+                    .child(assignee_chip)
+                    .child(workspace_chip)
+                    .test_support(),
+            )
+            .when(self.assignee_picker, |d| {
+                d.child(self.assignee_picker(task, cx))
+            });
 
         let start = self.when_property(task, When::Start, cx);
-        let due = self.when_property(task, When::Due, cx);
-
         let mut percent = row().gap_1p5().flex_wrap().items_center().child(
             row()
                 .flex_none()
@@ -7697,6 +7803,7 @@ impl MainView {
                 ))
                 .child(comments)
                 .children(composer_here);
+        let title_status = self.title_status(&task.id, task.status, cx);
         let narrow = width.unwrap_or(self.detail_area) < NARROW;
         let (description_above, description_below) = if narrow {
             (Some(description_card), None)
@@ -7715,56 +7822,24 @@ impl MainView {
                 .child(
                     col()
                         .gap_1p5()
-                        .child(title)
+                        .child(
+                            row()
+                                .items_start()
+                                .gap_2()
+                                .child(title_status)
+                                .child(title.flex_1().min_w_0())
+                                .child(title_tools),
+                        )
                         .child(self.render_urls(task, cx)),
                 )
                 .children(ai_state)
-                .child(ai_log)
-                .child(
-                    row()
-                        .gap_3()
-                        .flex_wrap()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(status_badge(task.status, cx))
-                        .child(feel::gloss(
-                            button("history")
-                                .icon(app_icon("rotate-ccw-clock"))
-                                .label(say!("変更履歴"))
-                                .framed(cx)
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.modal = Modal::History;
-                                    cx.notify();
-                                })),
-                        ))
-                        .child(self.workspace_name(task.workspace_id.as_deref()))
-                        .when_some(detail.synced.clone(), |d, label| {
-                            d.child(
-                                row()
-                                    .id("detail-synced")
-                                    .gap_1()
-                                    .items_center()
-                                    .child(app_icon("refresh-cw").small().flex_none())
-                                    .child(label.clone())
-                                    .tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(say!("同期: {label}", label))
-                                        .build(window, cx)
-                                    })
-                                    .test_support(),
-                            )
-                        })
-                        .child(self.render_authorship(task, now, cx)),
-                )
                 .children(description_above)
+                .child(main_fields)
+                .children(description_below)
                 .child(
                     card(cx)
                         .gap_3()
-                        .child(status_chips)
-                        .child(self.property(say!("優先度"), cx).child(prio_chips))
-                        .child(self.property(say!("担当"), cx).child(people))
                         .child(self.property(say!("開始日"), cx).child(start))
-                        .child(self.property(say!("期限"), cx).child(due))
                         .when_some(
                             self.task_alert_menu(&task.id, task.due.as_deref(), cx),
                             |d, menu| d.child(self.property(say!("通知"), cx).child(menu)),
@@ -7813,6 +7888,48 @@ impl MainView {
                                     .child(div().text_sm().child(view::format_datetime(at))),
                             )
                         }),
+                )
+                .child(
+                    col()
+                        .gap_1()
+                        .child(
+                            row()
+                                .gap_x_3()
+                                .gap_y_1()
+                                .flex_wrap()
+                                .items_center()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(self.render_authorship(task, now, cx))
+                                .child(feel::gloss(
+                                    button("history")
+                                        .icon(app_icon("rotate-ccw-clock"))
+                                        .label(say!("変更履歴"))
+                                        .framed(cx)
+                                        .small()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.modal = Modal::History;
+                                            cx.notify();
+                                        })),
+                                ))
+                                .when_some(detail.synced.clone(), |d, label| {
+                                    d.child(
+                                        row()
+                                            .id("detail-synced")
+                                            .gap_1()
+                                            .items_center()
+                                            .child(app_icon("refresh-cw").small().flex_none())
+                                            .child(label.clone())
+                                            .tooltip(move |window, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(say!("同期: {label}", label))
+                                                .build(window, cx)
+                                            })
+                                            .test_support(),
+                                    )
+                                })
+                                .children(ai_log_toggle),
+                        )
+                        .children(ai_log_runs),
                 )
                 .child(status_actions)
                 .when(!pinned.is_empty(), |d| {
@@ -7884,7 +8001,6 @@ impl MainView {
                         )
                     },
                 )
-                .children(description_below)
                 .children(comments_above)
                 .children(self.plugin_fields(cx).into_iter().enumerate().map(
                     |(ix, (title, body))| {
