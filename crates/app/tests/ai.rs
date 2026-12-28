@@ -20313,12 +20313,20 @@ fn an_enabled_plugin_runs_once_for_an_added_task_and_once_for_its_completion(
 fn a_repeat_lights_only_the_main_bot_while_another_is_picked(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("t7xq3hvk", "").unwrap().id;
-    let _world = start_keyed(cx, store, "k");
+    let world = start_keyed(cx, store, "k");
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_bot(&helper, cx)));
     cx.run_until_parked();
+    world.write_until_stopped("名前はまだ無い。");
     repeated_copy(cx, "捕えて煮て食うという話で");
     cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    for _ in 0..1000 {
+        while cx.executor().tick() {}
+        if read(cx, |s| s.busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let (lit, talking, main) = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
         let bots = store.ai_bots().unwrap();
@@ -20326,6 +20334,9 @@ fn a_repeat_lights_only_the_main_bot_while_another_is_picked(cx: &mut TestAppCon
         let s = session.read(cx);
         (s.lit_bots(&bots, Some(&main), cx), s.talking(), main)
     });
+    cx.update(|cx| session.update(cx, |s, cx| s.stop(cx)));
+    world.writing.store(false, Ordering::SeqCst);
+    cx.run_until_parked();
     assert_eq!(lit.into_iter().collect::<Vec<_>>(), vec![main]);
     assert!(!talking);
 }
