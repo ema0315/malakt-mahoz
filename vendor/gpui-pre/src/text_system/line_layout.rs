@@ -512,6 +512,13 @@ pub(crate) struct LineLayoutIndex {
 }
 
 impl LineLayoutIndex {
+    /// Whether this index points between `start` and `end`.
+    pub(crate) fn within(&self, start: &Self, end: &Self) -> bool {
+        (start.lines_index..=end.lines_index).contains(&self.lines_index)
+            && (start.wrapped_lines_index..=end.wrapped_lines_index)
+                .contains(&self.wrapped_lines_index)
+    }
+
     /// Where this index is after the lines from `from` were carried to `to`.
     pub(crate) fn moved(&self, from: &Self, to: &Self) -> Self {
         Self {
