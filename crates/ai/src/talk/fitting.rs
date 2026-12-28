@@ -105,6 +105,7 @@ impl Talk {
             return Err(tell(NOTHING_BEFORE).into());
         }
         self.squeezed = point;
+        self.fork = None;
         Ok(format!(
             "ここより前の {point} 件のやり取りを、話題ごとの見出しと番号だけにしました。次の送信から使います。元の全文はコンテキストプールにあります。"
         ))
