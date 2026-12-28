@@ -62,6 +62,10 @@ fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+fn unsynced(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF")
+}
+
 fn version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("PRAGMA data_version", [], |row| row.get(0))
 }
@@ -317,8 +321,11 @@ pub fn pack(path: &Path, out: &Path, name: &str, plugins: &[PathBuf]) -> Result<
     if out.exists() {
         std::fs::remove_file(out)?;
     }
+    source.execute_batch("PRAGMA synchronous=OFF")?;
     source.execute("VACUUM INTO ?1", [out.to_string_lossy()])?;
+    source.execute_batch("PRAGMA synchronous=FULL")?;
     let conn = open(out)?;
+    unsynced(&conn)?;
     conn.execute_batch("BEGIN")?;
     for private in PRIVATE {
         conn.execute("DELETE FROM settings WHERE key GLOB ?1", [private])?;
@@ -402,6 +409,7 @@ pub fn unpack(path: &Path, place: Place) -> Result<()> {
         Place::Phone => at.strip_prefix(root).map_or(at.clone(), Path::to_owned),
     };
     let text = |at: PathBuf| at.to_string_lossy().into_owned();
+    unsynced(&conn)?;
     conn.execute_batch("BEGIN")?;
     let names = conn
         .prepare("SELECT name FROM handover_files ORDER BY name")?
@@ -444,6 +452,11 @@ pub fn unpack(path: &Path, place: Place) -> Result<()> {
         }
     }
     conn.execute_batch("DROP TABLE handover_files; COMMIT; VACUUM")?;
+    conn.close().map_err(|(_, e)| e)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .sync_all()?;
     Ok(())
 }
 
@@ -452,11 +465,19 @@ mod tests {
     use super::*;
     use crate::{Scope, TaskDraft, TaskFilter};
     use serde_json::json;
+    use std::sync::LazyLock;
 
     fn made(dir: &Path) -> PathBuf {
+        static MADE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("t8mz4q.sqlite3");
+            let mut s = Store::open(&path).unwrap();
+            s.create_task(None, &TaskDraft::titled("w5hk8d")).unwrap();
+            drop(s);
+            std::fs::read(path).unwrap()
+        });
         let path = dir.join("t8mz4q.sqlite3");
-        let mut s = Store::open(&path).unwrap();
-        s.create_task(None, &TaskDraft::titled("w5hk8d")).unwrap();
+        std::fs::write(&path, &*MADE).unwrap();
         path
     }
 

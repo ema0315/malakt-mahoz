@@ -12026,13 +12026,19 @@ impl Session {
                 match told {
                     Ok(text) => {
                         agent.talked = Talked::new(prompt, text.clone());
-                        let room = !text.trim().is_empty() && !agent.turn.filled(compat.base);
+                        let room = !text.trim().is_empty()
+                            && !agent.turn.gave_up()
+                            && !agent.turn.filled(compat.base);
                         if let Some(keep) = keep.as_ref().filter(|_| room) {
                             kept::lock(keep).agent = Some(agent);
                         }
                         return Ok(serde_json::json!({ "result": text }));
                     }
-                    Err(why) if agent.handle.was_stopped() || !agent.turn.shown().is_empty() => {
+                    Err(why)
+                        if agent.handle.was_stopped()
+                            || agent.turn.gave_up()
+                            || !agent.turn.shown().is_empty() =>
+                    {
                         return Err(why)
                     }
                     Err(_) => {}
@@ -12057,7 +12063,8 @@ impl Session {
         );
         let missing = launch.missing;
         let failed = |e| malakt_ai::acp::start_failure(compat.name, &missing, &e);
-        let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
+        let hearing = Some((&mut turn, compat.id, &shell));
+        let (handle, events, _) = Self::start_following(this, &spec, None, true, hearing, cx)
             .await
             .map_err(failed)?;
         let following: Following = Some((&mut turn, writing.as_deref_mut()));
@@ -12079,7 +12086,8 @@ impl Session {
         let text = acp_text(compat, &missing, &agent.turn, output)?;
         cx.update(|cx| agents::connected(&target, cx));
         agent.talked = Talked::new(prompt, text.clone());
-        let room = !text.trim().is_empty() && !agent.turn.filled(compat.base);
+        let room =
+            !text.trim().is_empty() && !agent.turn.gave_up() && !agent.turn.filled(compat.base);
         if let Some(keep) = keep.as_ref().filter(|_| room) {
             kept::lock(keep).agent = Some(agent);
         }
@@ -12253,7 +12261,7 @@ impl Session {
             };
             (why, true)
         };
-        let (handle, events, _) = Self::start_following(this, &spec, None, true, cx)
+        let (handle, events, _) = Self::start_following(this, &spec, None, true, None, cx)
             .await
             .map_err(failed)?;
         let following: Following = Some((&mut stream, writing));
@@ -13169,7 +13177,7 @@ impl Session {
     ) -> std::io::Result<Output> {
         let thinking = follow.is_some();
         let (handle, events, late) =
-            Self::start_following(this, &spec, limit, thinking, cx).await?;
+            Self::start_following(this, &spec, limit, thinking, None, cx).await?;
         let _ends = limit.map(|_| EndsWhenDropped(handle.clone()));
         let output = Self::read_following(this, &handle, &events, follow, false, cx).await?;
         if late.load(std::sync::atomic::Ordering::SeqCst) {
@@ -13186,6 +13194,7 @@ impl Session {
         spec: &Spec,
         limit: Option<std::time::Duration>,
         thinking: bool,
+        hearing: Option<(&mut malakt_ai::acp::Turn, &str, &Shell)>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<(
         shell::Handle,
@@ -13204,8 +13213,14 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
-        let handle = match shell::spawn_paced(spec, move |batch| tx.send_blocking(batch).is_ok()) {
-            Ok(handle) => handle,
+        let sink = move |batch| tx.send_blocking(batch).is_ok();
+        let handle = match shell::spawn_paced_heard(spec, sink) {
+            Ok((handle, voice)) => {
+                if let Some((turn, agent, shell)) = hearing {
+                    turn.hears(agent, shell, voice);
+                }
+                handle
+            }
             Err(e) => {
                 this.update(cx, |s, cx| {
                     s.push_shell(LineKind::Err, &say!("起動できませんでした: {e}", e));
@@ -13255,7 +13270,29 @@ impl Session {
         let mut output = Output::default();
         let mut finished = false;
         while !finished {
-            let Ok(events) = rx.recv().await else { break };
+            let patience = follow.as_ref().and_then(|(stream, _)| stream.patience());
+            let events = match Self::next_events(rx, patience, cx).await {
+                Some(Ok(events)) => events,
+                Some(Err(_)) => break,
+                None => {
+                    if let Some((stream, _)) = follow.as_mut() {
+                        stream.give_up();
+                    }
+                    output.code = Some(0);
+                    this.update(cx, |s, cx| {
+                        s.running = None;
+                        s.cli_doing = None;
+                        if !stays {
+                            if let Err(e) = handle.kill() {
+                                s.push_shell(LineKind::Err, &say!("止められませんでした: {e}", e));
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .map_err(|_| dropped())?;
+                    break;
+                }
+            };
             this.update(cx, |s, cx| {
                 for event in events {
                     if finished {
@@ -13338,6 +13375,30 @@ impl Session {
             .map_err(|_| dropped())?;
         }
         Ok(output.finish())
+    }
+
+    async fn next_events(
+        rx: &kept::Events,
+        patience: Option<std::time::Duration>,
+        cx: &mut AsyncApp,
+    ) -> Option<Result<Vec<shell::Event>, async_channel::RecvError>> {
+        use std::future::Future as _;
+        use std::task::Poll;
+
+        let mut received = std::pin::pin!(rx.recv());
+        let mut timer = patience.map(|wait| cx.background_executor().timer(wait));
+        std::future::poll_fn(|task| {
+            if let Poll::Ready(events) = received.as_mut().poll(task) {
+                return Poll::Ready(Some(events));
+            }
+            if let Some(timer) = timer.as_mut() {
+                if std::pin::Pin::new(timer).poll(task).is_ready() {
+                    return Poll::Ready(None);
+                }
+            }
+            Poll::Pending
+        })
+        .await
     }
 }
 

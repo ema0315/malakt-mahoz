@@ -424,7 +424,7 @@ impl Remote {
                 if let Some(other) = &request.other {
                     sent.insert_str(0, &side::note(&request.shell, other));
                 }
-                let turn = acp::Turn::reply(
+                let mut turn = acp::Turn::reply(
                     compat.name,
                     &request.launch.dir,
                     sent,
@@ -435,9 +435,10 @@ impl Remote {
                 let mut spec = request.launch.spec.clone();
                 spec.stdin = Some(turn.opening());
                 let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
-                let handle =
-                    shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok())
+                let (handle, voice) =
+                    shell::spawn_paced_heard(&spec, move |batch| tx.send_blocking(batch).is_ok())
                         .map_err(failed)?;
+                turn.hears(compat.id, &request.shell, voice);
                 let agent = kept::Agent {
                     seat: request.seat.clone(),
                     handle,

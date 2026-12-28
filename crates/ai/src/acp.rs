@@ -1,6 +1,8 @@
 use crate::doing::{Calls, Kind};
 use malakt_words::say;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -8,10 +10,11 @@ use serde_json::{json, Value};
 use crate::acp_options::{
     current, effort_option, is_boolean, legacy_models, model_option, settings, values, AgentModel,
 };
+use crate::acp_tools::{Call, Desk, SERVER, STIRRED};
 use crate::handing::Handing;
 use crate::provider::CatalogModel;
 use crate::provider::Compat;
-use crate::shell::{self, Event, Follow, Shell, Spec};
+use crate::shell::{self, Event, Follow, Shell, Spec, Voice};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 pub const ENV_MIND: &str = "MALAKT_MAHOZ_MIND";
@@ -41,6 +44,10 @@ pub const MODELS_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
 const LOOKING_UP: [&str; 3] = ["read", "search", "fetch"];
+const CHANGING: [&str; 4] = ["execute", "edit", "delete", "move"];
+const TOOLS_APART: [&str; 3] = ["acp-cursor", "acp-agy", "acp-pi"];
+const RESULT_WITH_THE_FIRST: &str = "結果は、同じときに呼んだ最初のツールの返事にまとめています。";
+const NOT_RUN: &str = "このツールはまだ実行していません。必要ならもう一度呼んでください。";
 const GO_ON: &str =
     "使えないツールがありました。そのツールを使わずに、直前の依頼への答えの続きを書いてください。";
 const SIGN_INS_ALREADY_DONE: [&str; 2] = ["cached_token", "cursor_login"];
@@ -64,6 +71,7 @@ enum Step {
     SignIn,
     New,
     Set,
+    Wiring,
     Prompt,
     Done,
 }
@@ -96,7 +104,18 @@ pub struct Turn {
     outcome: Option<Result<String, String>>,
     models: Vec<CatalogModel>,
     writes: Vec<String>,
+    gave_up: bool,
+    thinking: bool,
+    unfinished: HashSet<String>,
+    voice: Option<Voice>,
+    wsl: bool,
+    desk: Option<Arc<Desk>>,
+    cut: Vec<Arc<Mutex<Option<Call>>>>,
+    bare: Option<String>,
 }
+
+pub const ANSWERED_PATIENCE: Duration = Duration::from_secs(3 * 60);
+pub const SILENT_PATIENCE: Duration = Duration::from_secs(15 * 60);
 
 impl Turn {
     pub fn reply(
@@ -157,7 +176,117 @@ impl Turn {
             outcome: None,
             models: Vec::new(),
             writes: Vec::new(),
+            gave_up: false,
+            thinking: false,
+            unfinished: HashSet::new(),
+            voice: None,
+            wsl: false,
+            desk: None,
+            cut: Vec::new(),
+            bare: None,
         }
+    }
+
+    pub fn hears(&mut self, agent: &str, shell: &Shell, voice: Voice) {
+        if !TOOLS_APART.contains(&agent) {
+            self.voice = Some(voice);
+            self.wsl = shell.is_wsl();
+        }
+    }
+
+    fn open_desk(&mut self) {
+        let (Some(voice), Goal::Reply { prompt, .. }) = (self.voice.take(), &self.goal) else {
+            return;
+        };
+        let Some(offered) = crate::wire::offered(prompt) else {
+            return;
+        };
+        match Desk::open(&offered.tools, voice, self.wsl) {
+            Ok(desk) => {
+                self.desk = Some(Arc::new(desk));
+                self.bare = Some(offered.bare);
+            }
+            Err(e) => eprintln!("{SERVER}: {e}"),
+        }
+    }
+
+    fn first_prompt(&mut self) {
+        let Goal::Reply { prompt, .. } = &self.goal else {
+            return;
+        };
+        let listed = self.desk.as_ref().is_some_and(|desk| desk.listed());
+        let text = match self.bare.take().filter(|_| listed) {
+            Some(bare) => bare,
+            None => {
+                self.desk = None;
+                prompt.clone()
+            }
+        };
+        self.prompt(&text);
+    }
+
+    fn stirred(&mut self) {
+        let Some(desk) = self.desk.clone() else {
+            return;
+        };
+        if self.step == Step::Wiring {
+            if desk.listed() || desk.given_up() {
+                self.first_prompt();
+            }
+            return;
+        }
+        if self.step != Step::Prompt || self.outcome.is_some() {
+            return;
+        }
+        let calls = desk.take_calls();
+        if calls.is_empty() {
+            return;
+        }
+        let mut said = self.reply_text().trim_end().to_owned();
+        for call in &calls {
+            if !said.is_empty() {
+                said.push('\n');
+            }
+            said.push_str(&crate::wire::call_block(&call.name, &call.args));
+        }
+        self.cut = calls
+            .into_iter()
+            .map(|call| Arc::new(Mutex::new(Some(call))))
+            .collect();
+        self.outcome = Some(Ok(said));
+    }
+
+    fn answer_calls(&mut self, more: &str) -> bool {
+        let cut = std::mem::take(&mut self.cut);
+        let late = self
+            .desk
+            .as_ref()
+            .map(|desk| desk.take_calls())
+            .unwrap_or_default();
+        let waiting = !cut.is_empty() && self.step == Step::Prompt;
+        let end = format!("## {}\n", crate::script::ASSISTANT);
+        let results = more.strip_suffix(&end).unwrap_or(more).trim_end();
+        let cut = cut
+            .into_iter()
+            .filter_map(|call| call.lock().unwrap_or_else(PoisonError::into_inner).take());
+        let mut answers: Vec<(Call, &str, bool)> = cut
+            .enumerate()
+            .map(|(at, call)| {
+                let text = if at == 0 {
+                    results
+                } else {
+                    RESULT_WITH_THE_FIRST
+                };
+                (call, text, false)
+            })
+            .collect();
+        answers.extend(late.into_iter().map(|call| (call, NOT_RUN, true)));
+        for (call, text, failed) in answers {
+            if let Err(e) = call.answer(text, failed) {
+                eprintln!("{SERVER}: {e}");
+            }
+        }
+        waiting
     }
 
     pub fn opening(&self) -> String {
@@ -190,11 +319,23 @@ impl Turn {
         self.refused = None;
         self.went_on = false;
         self.outcome = None;
-        self.prompt(prompt);
+        self.thinking = false;
+        self.unfinished.clear();
+        if !self.answer_calls(prompt) {
+            self.prompt(prompt);
+        }
     }
 
     pub fn outcome(&self) -> Option<&Result<String, String>> {
         self.outcome.as_ref()
+    }
+
+    pub fn gave_up(&self) -> bool {
+        self.gave_up
+    }
+
+    fn answered(&self) -> bool {
+        self.step == Step::Prompt && self.calls.now().is_none() && !self.text.trim().is_empty()
     }
 
     pub fn filled(&self, command: &str) -> bool {
@@ -323,7 +464,7 @@ impl Turn {
         if !self.effort_set {
             self.learn_settings();
         }
-        let Some((prompt, effort, chosen)) = wanted else {
+        let Some((_, effort, chosen)) = wanted else {
             self.step = Step::Done;
             self.outcome = Some(Ok(String::new()));
             return;
@@ -345,7 +486,13 @@ impl Turn {
         if self.waiting != waiting {
             return;
         }
-        self.prompt(&prompt);
+        match self.desk.as_ref().filter(|desk| !desk.listed()) {
+            Some(desk) => {
+                desk.wait_for_the_agent();
+                self.step = Step::Wiring;
+            }
+            None => self.first_prompt(),
+        }
     }
 
     fn prompt(&mut self, text: &str) {
@@ -377,7 +524,17 @@ impl Turn {
     fn open_session(&mut self) {
         self.step = Step::New;
         let cwd = self.cwd.clone();
-        let mut params = json!({"cwd": cwd, "mcpServers": []});
+        let entry = self.desk.as_ref().map(|desk| desk.entry());
+        let servers = match entry {
+            Some(Ok(entry)) => vec![entry],
+            Some(Err(e)) => {
+                eprintln!("{SERVER}: {e}");
+                self.desk = None;
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        let mut params = json!({"cwd": cwd, "mcpServers": servers});
         if let Some(system) = &self.system {
             params["_meta"] = system.clone();
         }
@@ -460,6 +617,9 @@ impl Turn {
                     self.system = handing.meta().or_else(|| looking_only(&result));
                     *prompt = handing.message;
                 }
+                if result["agentCapabilities"]["mcpCapabilities"].is_object() {
+                    self.open_desk();
+                }
                 self.open_session();
             }
             Step::SignIn => {
@@ -519,6 +679,7 @@ impl Turn {
                 }
                 self.advance();
             }
+            Step::Prompt if !self.cut.is_empty() => self.step = Step::Done,
             Step::Prompt => {
                 if let Some(error) = error {
                     let text = self.failed_call(
@@ -543,7 +704,7 @@ impl Turn {
                     }
                 }
             }
-            Step::Done => {}
+            Step::Wiring | Step::Done => {}
         }
     }
 
@@ -557,29 +718,37 @@ impl Turn {
                 if let Some(text) = update["content"]["text"].as_str() {
                     self.text.push_str(text);
                     self.calls.wrote();
+                    self.thinking = false;
                     self.look();
                 }
                 false
             }
             Some("agent_thought_chunk") => {
                 self.calls.think();
+                self.thinking = true;
                 false
             }
             Some("tool_call") => {
                 let id = update["toolCallId"].as_str().unwrap_or_default();
                 let kind = kind_of(update).unwrap_or(Kind::Other);
                 self.calls.start(id, kind, target_of(update));
+                self.thinking = false;
                 if ended(update) {
                     self.calls.end(id);
+                } else {
+                    self.unfinished.insert(id.to_owned());
                 }
                 self.next_piece();
                 true
             }
             Some("tool_call_update") => {
                 let id = update["toolCallId"].as_str().unwrap_or_default();
-                match ended(update) {
-                    true => self.calls.end(id),
-                    false => self.calls.change(id, kind_of(update), target_of(update)),
+                self.thinking = false;
+                if ended(update) {
+                    self.calls.end(id);
+                    self.unfinished.remove(id);
+                } else {
+                    self.calls.change(id, kind_of(update), target_of(update));
                 }
                 true
             }
@@ -595,7 +764,10 @@ impl Turn {
 
     fn permission(&mut self, id: &Value, params: &Value) {
         let asked = params["toolCall"]["kind"].as_str().unwrap_or_default();
-        let kinds: &[&str] = if LOOKING_UP.contains(&asked) {
+        let ours = self.desk.is_some()
+            && params.to_string().contains(SERVER)
+            && (params["_meta"]["is_mcp_tool_approval"] == true || !CHANGING.contains(&asked));
+        let kinds: &[&str] = if ours || LOOKING_UP.contains(&asked) {
             &["allow_once", "allow_always"]
         } else {
             self.refused = Some(match asked {
@@ -731,6 +903,10 @@ pub fn with_known_settings(
 impl Follow for Turn {
     fn line(&mut self, line: &str) -> bool {
         let line = line.trim().trim_start_matches('\u{feff}');
+        if line == STIRRED {
+            self.stirred();
+            return false;
+        }
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return true;
         };
@@ -770,6 +946,39 @@ impl Follow for Turn {
 
     fn take_writes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.writes)
+    }
+
+    fn patience(&self) -> Option<Duration> {
+        if self.outcome.is_some() || self.thinking || !self.unfinished.is_empty() {
+            return None;
+        }
+        Some(match self.answered() {
+            true => ANSWERED_PATIENCE,
+            false => SILENT_PATIENCE,
+        })
+    }
+
+    fn give_up(&mut self) {
+        if self.outcome.is_some() {
+            return;
+        }
+        self.gave_up = true;
+        if self.answered() {
+            let note = say!(
+                "（{name} から終わりの知らせが届かないため、ここまでを返事にします）",
+                name = self.name
+            );
+            let text = format!("{}\n\n{note}", self.reply_text().trim_end());
+            self.step = Step::Done;
+            self.outcome = Some(Ok(text));
+        } else {
+            let text = say!(
+                "{name} から {minutes} 分たっても返事が届きません。もう一度送ってください",
+                name = self.name,
+                minutes = SILENT_PATIENCE.as_secs() / 60
+            );
+            self.fail(text);
+        }
     }
 }
 
@@ -1644,6 +1853,23 @@ mod tests {
     }
 
     #[test]
+    fn permissions_refuse_a_tool_of_that_name_when_the_app_tools_were_not_handed_over() {
+        let mut turn = prompted();
+        turn.line(&asks_to_use_titled(
+            7,
+            "other",
+            "mcp__malakt_app__list_tasks",
+        ));
+        assert_eq!(sent(&mut turn)[0]["result"]["outcome"]["optionId"], "r");
+    }
+
+    fn asks_to_use_titled(id: u64, kind: &str, title: &str) -> String {
+        let mut asked: Value = serde_json::from_str(&asks_to_use(id, kind)).unwrap();
+        asked["params"]["toolCall"]["title"] = title.into();
+        asked.to_string()
+    }
+
+    #[test]
     fn a_tool_the_agent_runs_itself_is_named_until_it_ends() {
         use crate::shell::Follow;
         let mut turn = prompted();
@@ -1671,6 +1897,59 @@ mod tests {
         started(&mut turn);
         sent(&mut turn);
         turn
+    }
+
+    #[test]
+    fn an_answer_without_an_end_becomes_the_reply() {
+        let mut turn = prompted();
+        assert_eq!(turn.patience(), Some(SILENT_PATIENCE));
+        turn.line(&update(
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "名前はまだ無い"}}),
+        ));
+        assert_eq!(turn.patience(), Some(ANSWERED_PATIENCE));
+        turn.give_up();
+        assert!(turn.gave_up() && turn.done());
+        assert_eq!(
+            turn.outcome(),
+            Some(&Ok(
+                "名前はまだ無い\n\n（k3vn8rtc から終わりの知らせが届かないため、ここまでを返事にします）"
+                    .to_owned()
+            ))
+        );
+        assert_eq!(turn.patience(), None);
+    }
+
+    #[test]
+    fn a_silent_agent_is_reported_after_a_longer_wait() {
+        let mut turn = prompted();
+        turn.give_up();
+        assert_eq!(
+            turn.outcome(),
+            Some(&Err(
+                "k3vn8rtc から 15 分たっても返事が届きません。もう一度送ってください".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_running_tool_and_thinking_are_waited_for_without_a_limit() {
+        let mut turn = prompted();
+        let answer = update(
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "名前は"}}),
+        );
+        turn.line(&answer);
+        turn.line(&own_tool("execute"));
+        assert_eq!(turn.patience(), None);
+        turn.line(&answer);
+        assert_eq!(turn.patience(), None);
+        turn.line(&update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "q7xk2mvp", "status": "completed"}),
+        ));
+        assert_eq!(turn.patience(), Some(SILENT_PATIENCE));
+        turn.line(&update(json!({"sessionUpdate": "agent_thought_chunk"})));
+        assert_eq!(turn.patience(), None);
+        turn.line(&answer);
+        assert_eq!(turn.patience(), Some(ANSWERED_PATIENCE));
     }
 
     fn own_tool(kind: &str) -> String {

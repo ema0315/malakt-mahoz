@@ -8,6 +8,13 @@ use malakt_words::say;
 fn main() {
     malakt_words::follow_the_os();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args == [malakt_ai::acp_tools::BRIDGE_ARG] {
+        if let Err(error) = malakt_ai::acp_tools::bridge() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let [mark, link] = args.as_slice() {
         if mark == malakt_ai::github::LINK_MARK {
             println!("{mark} {link}");

@@ -643,6 +643,10 @@ impl Terminal {
         replica::check(&self.term.lock())
     }
 
+    pub fn words(&self) -> u64 {
+        replica::words(&self.term.lock())
+    }
+
     pub fn take_out(&self, out: Out) {
         match out {
             Out::Write { bytes, typed } => {

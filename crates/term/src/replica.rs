@@ -274,6 +274,21 @@ fn color_key(color: Color) -> u32 {
     }
 }
 
+pub(crate) fn words<T: EventListener>(term: &Term<T>) -> u64 {
+    #[allow(deprecated)]
+    let mut hasher = std::hash::SipHasher::new();
+    let grid = term.grid();
+    let (cols, rows) = (grid.columns(), grid.screen_lines());
+    (cols, rows, grid.history_size()).hash(&mut hasher);
+    for line in 0..rows as i32 {
+        let row = &grid[Line(line)];
+        for col in 0..cols {
+            row[Column(col)].c.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
 pub(crate) fn check<T: EventListener>(term: &Term<T>) -> u64 {
     #[allow(deprecated)]
     let mut hasher = std::hash::SipHasher::new();
