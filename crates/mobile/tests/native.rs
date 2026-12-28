@@ -2834,3 +2834,36 @@ fn an_enabled_plugin_runs_once_for_an_added_task_and_once_for_its_completion() {
     assert_eq!(hand(&mut m), 2);
     assert_eq!(hand(&mut m), 2);
 }
+
+#[test]
+fn the_lock_screen_gets_the_main_bot_while_locked_unless_it_is_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp");
+    let path = path.to_str().unwrap();
+    let mut s = malakt_core::Store::open(path).unwrap();
+    s.create_ai_bot("m4z8rt2q", "").unwrap();
+    let main = s.create_ai_bot("v9hd3kpw", "").unwrap();
+    let main = s
+        .update_ai_bot(
+            &main.id,
+            &malakt_core::bots::BotPatch {
+                icon: Some(Some("squirrel".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    s.set_main_ai_bot(&main.id).unwrap();
+    malakt_core::lock::enable(&mut s).unwrap();
+    let ask = || -> Value {
+        serde_json::from_str(&malakt_mobile::request(
+            path,
+            &json!({"greeter":path}).to_string(),
+        ))
+        .unwrap()
+    };
+    let shown = ask();
+    assert_eq!(shown["face"]["icon"], "squirrel");
+    assert!(shown["art"]["squirrel"]["outlines"].is_array());
+    malakt_core::lock::set_shows_bot(&mut s, false).unwrap();
+    assert_eq!(ask(), json!({"shows":false}));
+}

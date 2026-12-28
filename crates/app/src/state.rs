@@ -5264,6 +5264,16 @@ impl MainView {
         saved
     }
 
+    pub fn lock_screen_bot(&self, cx: &App) -> bool {
+        lock::shows_bot(&self.db.read(cx).store).unwrap_or(true)
+    }
+
+    pub fn set_lock_screen_bot(&mut self, shows: bool, cx: &mut Context<Self>) -> bool {
+        let saved = self.write(cx, |s| lock::set_shows_bot(s, shows)).is_some();
+        cx.notify();
+        saved
+    }
+
     pub fn set_locked_notices(
         &mut self,
         notices: lock::LockedNotices,
@@ -7104,6 +7114,7 @@ macro_rules! bundled_icons {
 bundled_icons! {
     "folder",
     "lock-bot",
+    "lock-shadow",
     "briefcase",
     "house",
     "book",

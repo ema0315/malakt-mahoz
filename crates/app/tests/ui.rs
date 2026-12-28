@@ -24884,3 +24884,26 @@ fn the_filters_open_under_one_button_and_close_by_escape(cx: &mut TestAppContext
     click(cx, window, "filters-toggle");
     cx.update(|cx| assert!(!view.read(cx).list_filters_open));
 }
+
+#[gpui_kit::test]
+fn the_lock_screen_shows_the_main_bot_unless_it_is_turned_off(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let bot = db.store.create_ai_bot("q7xk2mvp", "").unwrap();
+            db.store.set_main_ai_bot(&bot.id).unwrap();
+            cx.notify();
+        })
+    });
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.find("lock-face").visible())
+    });
+
+    cx.update(|cx| view.update(cx, |v, cx| assert!(v.set_lock_screen_bot(false, cx))));
+    cx.run_until_parked();
+    ui(cx, window, |window, _| assert!(unseen(window, "lock-face")));
+}

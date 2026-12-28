@@ -13,9 +13,10 @@ use serde_json::{json, Value};
 use malakt_screens::native::services;
 
 pub(super) const STOCK_ICON: &str = "folder";
-pub(super) const LOCKS: [(&str, &str); 2] = [
+pub(super) const LOCKS: [(&str, &str); 3] = [
     ("auto_lock_minutes", "AutoLock"),
     ("locked_notices", "LockedNotices"),
+    ("lock_screen_bot", "LockBot"),
 ];
 
 pub(super) fn list(s: &Store, args: &Value) -> Result<Value> {
@@ -106,6 +107,9 @@ pub(super) fn lock(s: &mut Store, args: &Value) -> Result<Value> {
                 LockedNotices::parse(code)
                     .context("locked_notices は title / hidden のどれかです")?;
                 chosen["locked_notices"] = json!(code);
+            }
+            if let Some(shows) = args["lock_screen_bot"].as_bool() {
+                chosen["lock_screen_bot"] = json!(shows);
             }
             ensure!(chosen != json!({}), "変えるものを選んでください");
             super::change(s, &LOCKS, &chosen)?;

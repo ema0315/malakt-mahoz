@@ -760,6 +760,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (lockEnabled) lock() else opened = false
     }
 
+    suspend fun greeter(): JSONObject? {
+        val held = path
+        val said = offMain { JSONObject(Main.call(held, json("greeter" to held).toString())) }
+        if (said.has("error")) {
+            fail(said.text("error"))
+            return null
+        }
+        said.optJSONObject("art")?.let(Art::keep)
+        return said
+    }
+
     fun lockIfIdle() {
         if (opened && idleLimit > 0 && clock() - used >= idleLimit) expire()
     }
