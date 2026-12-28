@@ -2224,11 +2224,13 @@ impl AiSettings {
                 .into_iter()
                 .filter(|r| r.group() == group && r.shown_for(self.pick.read(cx), cx))
                 .collect();
+            let single = rows.len() == 1;
             let mut card = crate::render::setting_card(cx);
             for (ix, row_kind) in rows.into_iter().enumerate() {
                 let control = self.control(row_kind, narrow, cx);
+                let repeated = single && row_kind.name() == group.label();
                 card = card.child(crate::render::setting_line(
-                    row_kind.name(),
+                    if repeated { "" } else { row_kind.name() },
                     row_kind.note(),
                     control,
                     row_kind.wide(),

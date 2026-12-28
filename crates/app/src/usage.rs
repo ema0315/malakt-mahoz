@@ -677,6 +677,7 @@ fn source_of(key: &KeyState) -> Option<Source> {
 fn shell_line(shell: &AgentShell, talk: &WeakEntity<Session>, cx: &App) -> impl IntoElement {
     let label = format!("{} {}", malakt_words::tell(SHELL_LABEL), shell.label);
     let (talk, chosen) = (talk.clone(), shell.profile.clone());
+    let shown = shell.label.clone();
     let menu = button("ai-context-shell-pick")
         .outline()
         .xsmall()
@@ -687,7 +688,12 @@ fn shell_line(shell: &AgentShell, talk: &WeakEntity<Session>, cx: &App) -> impl 
         .pop_menu_at(Anchor::BottomRight, move |mut menu, _, cx| {
             for (label, id) in crate::term::agent_shell_choices(cx) {
                 let talk = talk.clone();
-                menu = menu.item(PopupMenuItem::new(label).checked(id == chosen).on_click(
+                let checked = id == chosen;
+                let label = match checked {
+                    true => shown.clone(),
+                    false => label,
+                };
+                menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                     move |_, _, cx| {
                         let _ = talk.update(cx, |s, cx| s.set_agent_profile(id.as_deref(), cx));
                     },
@@ -868,7 +874,7 @@ impl Watched {
             context: session.context_meter(),
             conversation: session.conversation.clone(),
             agent: session.provider.is_agent().then(|| AgentShell {
-                label: crate::term::agent_shell_label(runs.as_deref(), cx),
+                label: crate::term::agent_shell_shown(profile.as_deref(), runs.as_deref(), cx),
                 profile,
                 runs,
             }),
