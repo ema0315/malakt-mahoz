@@ -1,5 +1,6 @@
 use crate::doing::{Calls, Kind};
 use malakt_words::say;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -104,6 +105,8 @@ pub struct Turn {
     models: Vec<CatalogModel>,
     writes: Vec<String>,
     gave_up: bool,
+    thinking: bool,
+    unfinished: HashSet<String>,
     voice: Option<Voice>,
     wsl: bool,
     desk: Option<Arc<Desk>>,
@@ -174,6 +177,8 @@ impl Turn {
             models: Vec::new(),
             writes: Vec::new(),
             gave_up: false,
+            thinking: false,
+            unfinished: HashSet::new(),
             voice: None,
             wsl: false,
             desk: None,
@@ -314,6 +319,8 @@ impl Turn {
         self.refused = None;
         self.went_on = false;
         self.outcome = None;
+        self.thinking = false;
+        self.unfinished.clear();
         if !self.answer_calls(prompt) {
             self.prompt(prompt);
         }
@@ -711,29 +718,37 @@ impl Turn {
                 if let Some(text) = update["content"]["text"].as_str() {
                     self.text.push_str(text);
                     self.calls.wrote();
+                    self.thinking = false;
                     self.look();
                 }
                 false
             }
             Some("agent_thought_chunk") => {
                 self.calls.think();
+                self.thinking = true;
                 false
             }
             Some("tool_call") => {
                 let id = update["toolCallId"].as_str().unwrap_or_default();
                 let kind = kind_of(update).unwrap_or(Kind::Other);
                 self.calls.start(id, kind, target_of(update));
+                self.thinking = false;
                 if ended(update) {
                     self.calls.end(id);
+                } else {
+                    self.unfinished.insert(id.to_owned());
                 }
                 self.next_piece();
                 true
             }
             Some("tool_call_update") => {
                 let id = update["toolCallId"].as_str().unwrap_or_default();
-                match ended(update) {
-                    true => self.calls.end(id),
-                    false => self.calls.change(id, kind_of(update), target_of(update)),
+                self.thinking = false;
+                if ended(update) {
+                    self.calls.end(id);
+                    self.unfinished.remove(id);
+                } else {
+                    self.calls.change(id, kind_of(update), target_of(update));
                 }
                 true
             }
@@ -934,7 +949,7 @@ impl Follow for Turn {
     }
 
     fn patience(&self) -> Option<Duration> {
-        if self.outcome.is_some() {
+        if self.outcome.is_some() || self.thinking || !self.unfinished.is_empty() {
             return None;
         }
         Some(match self.answered() {
@@ -1907,8 +1922,6 @@ mod tests {
     #[test]
     fn a_silent_agent_is_reported_after_a_longer_wait() {
         let mut turn = prompted();
-        turn.line(&own_tool("search"));
-        assert_eq!(turn.patience(), Some(SILENT_PATIENCE));
         turn.give_up();
         assert_eq!(
             turn.outcome(),
@@ -1916,6 +1929,27 @@ mod tests {
                 "k3vn8rtc から 15 分たっても返事が届きません。もう一度送ってください".to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn a_running_tool_and_thinking_are_waited_for_without_a_limit() {
+        let mut turn = prompted();
+        let answer = update(
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "名前は"}}),
+        );
+        turn.line(&answer);
+        turn.line(&own_tool("execute"));
+        assert_eq!(turn.patience(), None);
+        turn.line(&answer);
+        assert_eq!(turn.patience(), None);
+        turn.line(&update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "q7xk2mvp", "status": "completed"}),
+        ));
+        assert_eq!(turn.patience(), Some(SILENT_PATIENCE));
+        turn.line(&update(json!({"sessionUpdate": "agent_thought_chunk"})));
+        assert_eq!(turn.patience(), None);
+        turn.line(&answer);
+        assert_eq!(turn.patience(), Some(ANSWERED_PATIENCE));
     }
 
     fn own_tool(kind: &str) -> String {
