@@ -7929,34 +7929,27 @@ impl Session {
     }
 
     fn read_sides(&self, cx: &App) -> side::Sides {
-        match self.db.read(cx).store.setting(side::SIDES) {
-            Ok(saved) => side::read_sides(saved.as_deref()),
-            Err(error) => {
-                eprintln!("could not read where agents ran: {error}");
-                side::Sides::new()
-            }
-        }
+        side::read_all(&self.db.read(cx).store)
     }
 
     pub(crate) fn held_side(&self, chat: &str, cx: &App) -> Option<side::Held> {
-        self.read_sides(cx).remove(chat)
+        side::read_held(&self.db.read(cx).store, chat)
     }
 
     pub(crate) fn keep_side(&mut self, chat: &str, held: side::Held, cx: &mut Context<Self>) {
-        let mut sides = self.read_sides(cx);
-        if sides.get(chat) == Some(&held) {
-            self.sides = sides;
+        if self.held_side(chat, cx).as_ref() == Some(&held) {
+            self.sides = self.read_sides(cx);
             return;
         }
-        sides.insert(chat.to_owned(), held);
-        match serde_json::to_string(&sides) {
-            Ok(json) => {
-                self.save_setting(side::SIDES, &json, cx);
-                self.sides = sides;
-                self.take_agent_models(cx);
-                cx.notify();
-            }
-            Err(error) => eprintln!("could not save where agents ran: {error}"),
+        let mut sides = None;
+        let saved = self.keep(cx, |store| {
+            sides = Some(side::keep(store, chat, held)?);
+            Ok(())
+        });
+        if let Some(sides) = sides.filter(|_| saved) {
+            self.sides = sides;
+            self.take_agent_models(cx);
+            cx.notify();
         }
     }
 
@@ -11881,11 +11874,15 @@ impl Session {
             })
             .map_err(|_| say!("チャットが閉じられました").to_owned())?;
         let (asked, looked) = (work.clone(), around.clone());
+        let ready: fn(&Shell, &side::Need) -> bool = match cli {
+            Cli::Cursor => side::cursor_ready,
+            Cli::Acp(..) => side::ready,
+        };
         let (mut seat, again) = cx
             .background_executor()
             .spawn(async move {
                 side::seated(held.as_ref(), asked.as_ref(), &looked, |shell| {
-                    side::ready(shell, &need)
+                    ready(shell, &need)
                 })
             })
             .await;
