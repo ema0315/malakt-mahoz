@@ -33,6 +33,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func touch(_ tag: String) {
         if tag == "設定" && !thing(tag).exists { touch("app-menu") }
+        if ["pane:", "pane-", "terminal-menu"].contains(where: { tag.hasPrefix($0) }) && tag != "pane-list" && !thing(tag).exists && thing("pane-list").exists { touch("pane-list") }
         let found = thing(tag)
         wait("see \(tag)") { found.exists && found.frame.midX.isFinite && found.isHittable }
         if found.exists { found.tap() }

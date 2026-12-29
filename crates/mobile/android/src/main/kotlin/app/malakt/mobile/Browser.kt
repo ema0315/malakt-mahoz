@@ -2,6 +2,7 @@ package app.malakt.mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.compose.ui.geometry.Rect
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.content.pm.PackageManager
@@ -315,7 +316,7 @@ private fun folder(context: Context, tree: Uri, sub: String): Uri {
 }
 
 @Composable
-fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier) {
+fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier, solo: Terminal? = null) {
     val context = LocalContext.current
     val browsing = remember(pane) { pane.wake(context) }
     val focus = remember { FocusRequester() }
@@ -349,29 +350,34 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier) {
         }
     }
     Column(modifier.testTag("browser-page")) {
-        Snug {
+        val field: @Composable RowScope.() -> Unit = {
+            Entry(
+                typing ?: browsing.away.ifEmpty { browsing.page.orEmpty() }, { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
+                small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
+            ) {
+                typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
+                manager.clearFocus()
+            }
+        }
+        val reload: @Composable () -> Unit = {
+            if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
+            else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
+        }
+        if (solo != null) TopRow(m, solo, browsing) {
+            field()
+            reload()
+        }
+        else Snug {
             Line(Modifier.fillMaxWidth().height(maxOf(s(9), TOUCH)).padding(horizontal = 4.dp), 0.dp) {
                 if (typing == null) {
                     Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = browsing.back) { browsing.step(-1) }
                     Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = browsing.forward) { browsing.step(1) }
-                    if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("読み込みを止める"), tag = "browser-stop") { browsing.web.stopLoading() }
-                    else Btn(icon = "rotate-cw", fill = Fill.Ghost, size = Big.S, tip = tr("読み込み直す"), tag = "browser-reload", enabled = browsing.page != null || browsing.fault.isNotEmpty()) { browsing.again() }
+                    reload()
                 }
-                Entry(
-                    typing ?: browsing.away.ifEmpty { browsing.page.orEmpty() }, { typing = it }, Modifier.weight(1f).padding(horizontal = s(1)), tr("URL を入力、または検索"), "URL", "browser-url",
-                    small = true, focus = focus, all = true, kind = KeyboardType.Uri, action = ImeAction.Go, leave = { typing = null },
-                ) {
-                    typing?.takeIf { it.isNotBlank() }?.let(browsing::go)
-                    manager.clearFocus()
-                }
+                field()
                 Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("ブラウザで開く"), tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
                 FetchedButton(m)
-                Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "browser-menu", enabled = browsing.page != null, place = { at ->
-                    m.run {
-                        val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
-                        m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
-                    }
-                }) {}
+                Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "browser-menu", enabled = browsing.page != null, place = { at -> pageMenu(m, browsing, context, at) }) {}
             }
         }
         val progress by animateFloatAsState(if (browsing.loading) browsing.progress else 0f, if (Look.still || !browsing.loading) snap() else tween(200), label = "progress")
@@ -413,6 +419,13 @@ fun Browser(m: Mobile, window: Window, pane: Web, modifier: Modifier) {
                 )
             }
         }
+    }
+}
+
+fun pageMenu(m: Mobile, browsing: Browsing, context: Context, at: Rect) {
+    m.run {
+        val translation = m.send(native("page_menu", "url" to browsing.page.orEmpty()))
+        m.layers.menu(at, choices(m, browsing, context, translation), Corner.TopRight)
     }
 }
 

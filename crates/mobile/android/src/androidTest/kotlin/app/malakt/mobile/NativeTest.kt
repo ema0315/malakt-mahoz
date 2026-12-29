@@ -253,6 +253,7 @@ open class NativeTest : Screens() {
     }
 
     private fun hold(tag: String) {
+        openPanes(tag)
         reach(tag).performTouchInput { longClick() }
         ui.waitForIdle()
     }
