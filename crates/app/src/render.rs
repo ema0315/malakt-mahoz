@@ -10036,7 +10036,7 @@ impl MainView {
                 Section::Update,
                 SettingKey::EarlyUpdate,
                 say!("アーリーアップデート"),
-                Some(say!("CI が通った main のビルドを受け取る")),
+                None,
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
         }
