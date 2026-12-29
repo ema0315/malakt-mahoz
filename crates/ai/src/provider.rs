@@ -992,9 +992,30 @@ pub fn parse_gemini_models(
         .collect())
 }
 
+pub(crate) fn signed_out_text(name: &str) -> String {
+    say!(
+        "{name} にサインインしていません。ターミナルで {app} を開いてサインインしてください",
+        name = name,
+        app = name
+    )
+}
+
+pub fn signed_out_agent(error: &str) -> Option<&'static Compat> {
+    Compat::AGENTS
+        .iter()
+        .find(|agent| signed_out_text(agent.name) == error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_sign_in_is_known_by_its_message_until_the_agent_answers() {
+        let agent = &Compat::AGENTS[0];
+        assert_eq!(signed_out_agent(&signed_out_text(agent.name)), Some(agent));
+        assert_eq!(signed_out_agent("q7xk2mvp"), None);
+    }
 
     #[test]
     fn a_custom_service_can_follow_claude_or_gemini() {

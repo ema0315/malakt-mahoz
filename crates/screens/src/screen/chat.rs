@@ -230,7 +230,8 @@ fn offer_again(rows: &mut [Value], said: &[Value]) {
         if matches!(row["kind"].as_str(), Some("error" | "note")) {
             row["again"] = json!(true);
             let error = said.last().and_then(|turn| turn["t"].as_str());
-            let agent = error.and_then(|t| malakt_ai::acp::signed_out_agent(malakt_ai::brief(t)));
+            let agent =
+                error.and_then(|t| malakt_ai::provider::signed_out_agent(malakt_ai::brief(t)));
             if let Some(agent) = agent {
                 row["signIn"] = json!(agent.id);
             }

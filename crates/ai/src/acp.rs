@@ -13,7 +13,7 @@ use crate::acp_options::{
 use crate::acp_tools::{Call, Desk, SERVER, STIRRED};
 use crate::handing::Handing;
 use crate::provider::CatalogModel;
-use crate::provider::Compat;
+use crate::provider::{signed_out_text, Compat};
 use crate::shell::{self, Event, Follow, Shell, Spec, Voice};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -1194,20 +1194,6 @@ pub fn is_signed_out(name: &str) -> bool {
     refused_sign_in().contains(name)
 }
 
-fn signed_out_text(name: &str) -> String {
-    say!(
-        "{name} にサインインしていません。ターミナルで {app} を開いてサインインしてください",
-        name = name,
-        app = name
-    )
-}
-
-pub fn signed_out_agent(error: &str) -> Option<&'static Compat> {
-    Compat::AGENTS
-        .iter()
-        .find(|agent| signed_out_text(agent.name) == error)
-}
-
 fn sign_in_of(program: &str) -> &'static str {
     match program {
         "cursor-agent" | "agent" | "agent-host" | "codex" | "copilot" | "muse" => " login",
@@ -2219,13 +2205,6 @@ mod tests {
         assert_eq!(turn.patience(), None);
         turn.line(&answer);
         assert_eq!(turn.patience(), Some(ANSWERED_PATIENCE));
-    }
-
-    #[test]
-    fn a_refused_sign_in_is_known_by_its_message_until_the_agent_answers() {
-        let agent = &Compat::AGENTS[0];
-        assert_eq!(signed_out_agent(&signed_out_text(agent.name)), Some(agent));
-        assert_eq!(signed_out_agent("q7xk2mvp"), None);
     }
 
     #[test]
