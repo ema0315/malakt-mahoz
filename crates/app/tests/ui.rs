@@ -7366,7 +7366,7 @@ fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppCont
         );
         assert_eq!(
             window.find("settings-update-now").label(),
-            Some("更新して再起動")
+            Some("再起動して更新")
         );
     });
     click(cx, window, "settings-update-now");
@@ -25658,8 +25658,9 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
         "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\npermissions = [\"files\"]\n";
     std::fs::write(dir.join("plugin.toml"), toml).unwrap();
     std::fs::write(dir.join("plugin.wasm"), b"\0asm").unwrap();
-    let chosen = root.path().canonicalize().unwrap().join("k3vn8rtc");
-    std::fs::write(&chosen, "").unwrap();
+    let picked = root.path().join("k3vn8rtc");
+    std::fs::write(&picked, "").unwrap();
+    let chosen = malakt_plugins::files::canonical(&picked).unwrap();
     let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -25681,7 +25682,6 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
         assert!(window.try_find(("plugin-file", 0usize)).is_none());
     });
     click(cx, window, "plugin-file-add");
-    let picked = chosen.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
     cx.run_until_parked();
     assert_eq!(granted(cx), std::slice::from_ref(&chosen));

@@ -1,3 +1,5 @@
+use crate::remote::feed::Signal;
+use crate::sync_mark::SyncMark;
 use malakt_core::act::Act;
 use malakt_core::prefs::Arrange;
 use std::cell::Cell;
@@ -923,7 +925,7 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                 .child(feel::gloss(
                     button("settings-update-now")
                         .icon(app_icon("refresh-cw"))
-                        .label(say!("更新して再起動"))
+                        .label(say!("再起動して更新"))
                         .primary()
                         .small()
                         .on_click(move |_, _, cx| {
@@ -933,6 +935,41 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                 ))
                 .test_support()
         }))
+}
+
+fn update_button(cx: &mut Context<MainView>) -> Option<AnyElement> {
+    crate::update::menu_label(cx)?;
+    if crate::update::ready_version(cx).is_some() {
+        let restart = button("update-restart")
+            .icon(app_icon("circle-arrow-up"))
+            .primary()
+            .small()
+            .tooltip(say!("再起動して更新"))
+            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)));
+        return Some(feel::gloss(restart).into_any_element());
+    }
+    let (asked, failed) = {
+        let progress = crate::update::shared(cx);
+        let progress = progress.read(cx);
+        (progress.asked, progress.failed)
+    };
+    let signal = if asked {
+        Signal::Updating
+    } else {
+        Signal::Online
+    };
+    let check = button("update-check")
+        .icon(gpui_kit::component::Icon::empty())
+        .ghost()
+        .small()
+        .tooltip(say!("更新を確認する"))
+        .on_click(|_, _, cx| crate::update::ask(cx));
+    Some(
+        SyncMark::new("update-check-mark", signal)
+            .failed(failed)
+            .over(feel::gloss(check))
+            .into_any_element(),
+    )
 }
 
 fn sidebar_version(rem: Pixels, cx: &App) -> impl IntoElement {
@@ -9724,14 +9761,22 @@ impl MainView {
                 SettingKey::Density,
                 say!("密度"),
                 None,
-                crate::theme::Density::ALL.map(|d| d.label()).join(" "),
+                format!(
+                    "{} {}",
+                    crate::theme::Density::ALL.map(|d| d.label()).join(" "),
+                    list(&[mark!("一覧の行の間隔")])
+                ),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Feel,
                 say!("ホバー"),
                 None,
-                crate::theme::Feel::ALL.map(|f| f.label()).join(" "),
+                format!(
+                    "{} {}",
+                    crate::theme::Feel::ALL.map(|f| f.label()).join(" "),
+                    list(&[mark!("乗せたとき・押したときの見え方")])
+                ),
             ),
             Setting::new(
                 Section::Display,
@@ -9745,7 +9790,11 @@ impl MainView {
                 SettingKey::Cards,
                 say!("一覧をカードで表示"),
                 None,
-                list(&[mark!("カード")]),
+                list(&[
+                    mark!("カードで表示"),
+                    mark!("タスクの一覧"),
+                    mark!("カード"),
+                ]),
             ),
             Setting::new(
                 Section::Display,
@@ -9791,7 +9840,7 @@ impl MainView {
                 SettingKey::Ai(row_kind),
                 row_kind.name(),
                 row_kind.note(),
-                row_kind.words().to_owned(),
+                format!("{} {}", row_kind.words(), list(row_kind.former())),
             ));
         }
         all.push(Setting::new(
@@ -9808,7 +9857,11 @@ impl MainView {
                 SettingKey::AutoLock,
                 say!("無操作で自動ロック"),
                 None,
-                list(&[mark!("時間")]),
+                list(&[
+                    mark!("自動でロック"),
+                    mark!("操作がないままこの時間がたつとロックする"),
+                    mark!("時間"),
+                ]),
             ));
             all.push(Setting::new(
                 Section::Lock,
@@ -10030,7 +10083,11 @@ impl MainView {
                 SettingKey::AutoUpdate,
                 say!("自動アップデート"),
                 Some(say!("ウィンドウを閉じたときに更新")),
-                list(&[mark!("更新"), mark!("バージョン")]),
+                list(&[
+                    mark!("ウィンドウを閉じたときに新しいバージョンにする"),
+                    mark!("更新"),
+                    mark!("バージョン"),
+                ]),
             ));
             all.push(Setting::new(
                 Section::Update,
@@ -10186,7 +10243,12 @@ impl MainView {
                 SettingKey::Export,
                 say!("エクスポート"),
                 Some(say!("すべてのワークスペース")),
-                list(&[mark!("書き出し"), mark!("バックアップ"), mark!("保存")]),
+                list(&[
+                    mark!("すべてのワークスペースをファイルに書き出す"),
+                    mark!("書き出し"),
+                    mark!("バックアップ"),
+                    mark!("保存"),
+                ]),
             ),
             Setting::new(
                 Section::Data,
@@ -10201,6 +10263,7 @@ impl MainView {
                 say!("ダウンロードの保存先"),
                 None,
                 list(&[
+                    mark!("アプリ内ブラウザのダウンロードと PDF の保存先"),
                     mark!("ダウンロード"),
                     mark!("保存先"),
                     mark!("フォルダー"),
@@ -10226,6 +10289,7 @@ impl MainView {
                 say!("日付のフォルダ"),
                 Some(say!("yyyy・yy・mm・dd が日付、/ で入れ子")),
                 list(&[
+                    mark!("保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）"),
                     mark!("ダウンロード"),
                     mark!("日付"),
                     mark!("フォルダー"),
@@ -10240,6 +10304,7 @@ impl MainView {
                 say!("ブラウザのデータ"),
                 Some(say!("ログイン情報とキャッシュ")),
                 list(&[
+                    mark!("アプリ内ブラウザのログインの情報とキャッシュ"),
                     mark!("ブラウザ"),
                     "Cookie",
                     mark!("キャッシュ"),
@@ -11199,9 +11264,15 @@ impl MainView {
                         cx,
                     )
                 }
-                SettingKey::Version => crate::build_label::build_label("app-version", "", cx)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
+                SettingKey::Version => row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        crate::build_label::build_label("app-version", "", cx)
+                            .text_sm()
+                            .text_color(theme.muted_foreground),
+                    )
+                    .children(update_button(cx))
                     .into_any_element(),
                 SettingKey::AutoUpdate => {
                     let on = crate::update::enabled(cx);

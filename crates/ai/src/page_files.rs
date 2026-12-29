@@ -478,10 +478,12 @@ mod tests {
     #[test]
     fn a_plugin_tool_named_as_the_form_fills_in_what_it_made() {
         let tool = "q7xk2mvp__k3vn8rtc";
-        let input = json!({"h3nd8wzr": {"$file": "/t4hz9w", "as": tool}});
-        let asked = (tool.to_owned(), "/t4hz9w".to_owned());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t4hz9w").to_string_lossy().into_owned();
+        let input = json!({"h3nd8wzr": {"$file": path, "as": tool}});
+        let asked = (tool.to_owned(), path.clone());
         assert_eq!(conversions(&input), std::slice::from_ref(&asked));
-        assert!(conversions(&json!({"$file": "/t4hz9w", "as": "base64"})).is_empty());
+        assert!(conversions(&json!({"$file": path, "as": "base64"})).is_empty());
         let long = "a".repeat(64);
         let made = Made::from([(asked, format!(r#"{{"n4rj9w": "{long}"}}"#))]);
         let filled = fill(&input, None, &made).unwrap();
