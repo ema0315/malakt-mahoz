@@ -8398,4 +8398,10 @@ mod tests {
         let room = crate::compact::tokens_of(&kept) + crate::compact::tokens_of(&cut);
         assert_eq!(listed(&store, &rows, room).unwrap(), [kept, cut]);
     }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn skills_get_a_fiftieth_of_the_window() {
+        assert_eq!(super::skills_room(Some(100_000)), 2_000);
+    }
 }

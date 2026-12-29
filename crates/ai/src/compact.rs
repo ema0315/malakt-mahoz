@@ -1723,4 +1723,20 @@ mod tests {
             format!("{SUMMARY_HEAD}\n{index}")
         );
     }
+
+    #[test]
+    fn room_is_left_for_the_memo_when_the_talk_is_shortened() {
+        let memo = format!("{}{}{}", memo::OPEN, long(600), memo::CLOSE);
+        let mut turns = talk(40);
+        turns.push(Turn::User("k3vn8rtc".into()));
+        turns.push(Turn::Assistant {
+            text: memo.clone(),
+            calls: Vec::new(),
+            raw: None,
+        });
+        let room = turns_tokens(&turns) / 4;
+        let sent = fit(&turns, room).unwrap();
+        let needed = turns_tokens(&sent) + tokens_of(&memo);
+        assert!(needed <= room, "{needed} > {room}");
+    }
 }

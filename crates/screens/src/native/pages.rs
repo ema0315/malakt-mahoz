@@ -160,4 +160,11 @@ mod tests {
         assert_eq!(shown("<p>q7xk2m</p>"), format!("{FITS}<p>q7xk2m</p>"));
         assert!(FITS.contains("data-malakt-own"));
     }
+
+    #[test]
+    fn a_web_address_is_opened_as_a_url() {
+        let s = Store::open_in_memory().unwrap();
+        let url = "https://q7xk2mvp.example/h3nd8wzr";
+        assert_eq!(link(&s, url), json!({"go":"url","url":url}));
+    }
 }
