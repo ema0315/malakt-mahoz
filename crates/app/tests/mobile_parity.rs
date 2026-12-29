@@ -109,10 +109,14 @@ fn operations(core: &str) -> BTreeSet<&str> {
     found
 }
 
-fn uses(code: &str, name: &str) -> bool {
-    [".", "Store::"]
-        .iter()
-        .any(|before| code.contains(&format!("{before}{name}(")))
+fn calls(code: &str) -> BTreeSet<&str> {
+    code.match_indices('(')
+        .filter_map(|(at, _)| {
+            let head = &code[..at];
+            let before = head.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            (before.ends_with('.') || before.ends_with("Store::")).then(|| &head[before.len()..])
+        })
+        .collect()
 }
 
 #[test]
@@ -120,9 +124,10 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     let (core, desktop) = (read("../core/src"), read("src"));
     let phone = read("../screens/src") + &read("../mobile/src");
     let desktop = desktop.replace("this.", "").replace("self.", "");
+    let (on_desktop, on_phone) = (calls(&desktop), calls(&phone));
     let missing: BTreeSet<&str> = operations(&core)
         .into_iter()
-        .filter(|name| uses(&desktop, name) && !uses(&phone, name))
+        .filter(|name| on_desktop.contains(name) && !on_phone.contains(name))
         .collect();
     let known: BTreeSet<&str> = [
         PHONES_JOINED_TO_THE_DESKTOP,
@@ -147,13 +152,17 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
     let old: Vec<_> = known.difference(&missing).collect();
     assert!(old.is_empty(), "一覧から外す操作: {old:?}");
     for (name, by) in DONE_ON_THE_PHONE_BY {
-        assert!(uses(&phone, by), "スマホ版で {name} の代わりの {by} がない");
+        assert!(
+            on_phone.contains(by),
+            "スマホ版で {name} の代わりの {by} がない"
+        );
     }
     for (file, call, names) in DONE_IN_SHARED_CODE {
         assert!(phone.contains(call), "スマホ版が {call} を呼んでいない");
         let shared = without_tests(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file));
+        let in_shared = calls(&shared);
         for name in *names {
-            assert!(uses(&shared, name), "{file} に {name} がない");
+            assert!(in_shared.contains(name), "{file} に {name} がない");
         }
     }
 }
