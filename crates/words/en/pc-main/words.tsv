@@ -227,3 +227,5 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 今週	This week
 以前	Earlier
 題名・タスクで絞り込み	Filter by title or task
+アーリーアップデート	Early updates
+CI が通った main のビルドを受け取る	Get builds of main that passed CI
