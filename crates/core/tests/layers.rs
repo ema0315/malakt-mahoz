@@ -43,7 +43,7 @@ const NETWORK: Rule = Rule {
         "java.net.Socket",
     ],
     allowed: &[
-        ("crates/app/src/ai.rs", 12),
+        ("crates/app/src/ai.rs", 10),
         ("crates/app/src/artifact_net.rs", 1),
         ("crates/app/src/favicon.rs", 4),
         ("crates/app/src/ipc/host.rs", 2),

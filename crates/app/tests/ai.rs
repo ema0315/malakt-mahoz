@@ -801,7 +801,7 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
 fn chatgpt_switches_refused_one_after_another_are_both_taken_off(cx: &mut TestAppContext) {
     let world = start(cx);
     let mut account = malakt_ai::chatgpt::Account::for_this_pc();
-    account.client_id = Some("oaiapp_app_test".into());
+    account.client_id = Some("oaiapp_r4vw8kzn".into());
     account.email = Some("qm9z4s7s@ij8nrifm.example".into());
     account.refresh_token = Some("rt_test".into());
     account.save(&*world.keys).unwrap();
@@ -7534,7 +7534,7 @@ fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
         )
     });
     let mut account = malakt_ai::chatgpt::Account::for_this_pc();
-    account.client_id = Some("oaiapp_app_test".into());
+    account.client_id = Some("oaiapp_h2xq6pjt".into());
     account.email = Some("qm9z4s7s@ij8nrifm.example".into());
     account.refresh_token = Some("rt_test".into());
     account.save(&*world.keys).unwrap();
@@ -19422,7 +19422,7 @@ fn openai_choices(store: &mut Store) {
 fn signed_in_keys() -> MemoryKeys {
     let keys = MemoryKeys::default();
     let mut account = malakt_ai::chatgpt::Account::for_this_pc();
-    account.client_id = Some("oaiapp_app_test".into());
+    account.client_id = Some("oaiapp_m9bc3fys".into());
     account.refresh_token = Some("rt_test".into());
     account.save(&keys).unwrap();
     keys

@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 use crate::control::{is_on, value_label, Choice, Control, Param, FAST};
 use crate::provider::Provider;
 use crate::seat;
+use crate::usage;
+use crate::wire::{self, Wire};
 
 const PERSISTENT: &str = "persistent";
 const PERSISTENT_MODEL: &str = "gpt-6.3-astra";
@@ -14,6 +16,23 @@ pub const PERSISTENT_WAIT: Duration = Duration::from_secs(25 * 60 * 60);
 
 pub fn outlasts(body: &Value) -> bool {
     !body["reasoning"]["experimental"]["persistent"].is_null()
+}
+
+pub fn request_body(
+    provider: Provider,
+    wire: Wire,
+    request: &wire::Request<'_>,
+    speed: Speed,
+) -> Value {
+    let mut body = wire::body(wire, request);
+    speed.put(&mut body);
+    if wire == Wire::Chat {
+        body["stream"] = true.into();
+        if usage::asks_usage(provider) {
+            body["stream_options"] = json!({"include_usage": true});
+        }
+    }
+    body
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -158,6 +177,31 @@ mod tests {
         );
         assert!(body["reasoning"]["effort"].is_null());
         assert_eq!(body["tools"], json!([{"type": "clock"}]));
+    }
+
+    #[test]
+    fn a_chat_request_is_streamed_and_the_picked_speed_goes_with_every_request() {
+        let request = wire::Request {
+            model: "q7xk2mvp",
+            effort: crate::provider::Effort::Default,
+            system: "",
+            turns: &[],
+            tools: &[],
+            fallbacks: false,
+            prefix_ttl: None,
+            media: wire::Media::None,
+            plan: false,
+        };
+        let fast = Speed {
+            fast: true,
+            persistent: false,
+        };
+        let chat = request_body(Provider::OpenCode, Wire::Chat, &request, Speed::default());
+        assert_eq!(chat["stream"], true);
+        assert_eq!(chat["stream_options"]["include_usage"], true);
+        let responses = request_body(Provider::ChatGpt, Wire::Responses, &request, fast);
+        assert_eq!(responses["service_tier"], "fast");
+        assert!(responses["stream_options"].is_null());
     }
 
     #[test]

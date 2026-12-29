@@ -11851,15 +11851,7 @@ impl Session {
         request.plan = endpoint.plan;
         let wire = endpoint.wire;
         let body_of = |request: &wire::Request<'_>, speed: Speed| {
-            let mut body = wire::body(wire, request);
-            speed.put(&mut body);
-            if wire == Wire::Chat {
-                body["stream"] = true.into();
-                if crate::usage::asks_usage(provider) {
-                    body["stream_options"] = serde_json::json!({"include_usage": true});
-                }
-            }
-            body
+            speed::request_body(provider, wire, request, speed)
         };
         let mut speed = endpoint.speed;
         let body = body_of(&request, speed);
@@ -11876,8 +11868,7 @@ impl Session {
                 break;
             };
             speed = slower;
-            let mut body = wire::body(wire, &request);
-            speed.put(&mut body);
+            let body = body_of(&request, speed);
             sent = Self::post(
                 config,
                 endpoint.url.clone(),
@@ -11889,7 +11880,7 @@ impl Session {
         }
         let response = match sent {
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
-                let body = wire::body(wire, &request);
+                let body = body_of(&request, speed);
                 Self::post(config, endpoint.url, endpoint.headers, body, cx).await?
             }
             Err(error)
