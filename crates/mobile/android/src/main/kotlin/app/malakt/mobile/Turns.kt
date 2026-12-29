@@ -12,7 +12,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.UUID
@@ -21,8 +24,34 @@ import org.json.JSONObject
 
 private val PICTURE get() = u(160)
 
+private val LINK = Regex("https?://[!#-;=?-\\[\\]-_a-~]+", RegexOption.IGNORE_CASE)
+
+fun stepText(text: String, detail: String) = if (detail.isEmpty()) text else "$text\n$detail"
+
 @Composable
-fun StepLine(text: String, state: String, detail: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+fun stepMenu(at: () -> Rect, text: String, linkFrom: String = text): () -> Unit {
+    val layers = LocalLayers.current
+    val clipboard = LocalClipboardManager.current
+    val opener = LocalUriHandler.current
+    return {
+        val url = LINK.find(linkFrom)?.value?.trimEnd('.', ',', ':', ';', '!', '?', '\'', '*', '_', '~')
+        layers.menu(at(), listOfNotNull(
+            Choice(tr("コピー"), "copy") { clipboard.setText(AnnotatedString(text)) },
+            url?.let { Choice(tr("ブラウザで開く"), "external-link") { runCatching { opener.openUri(it) } } },
+            url?.let { Choice(tr("リンクをコピー"), "link") { clipboard.setText(AnnotatedString(it)) } },
+        ), Corner.Free)
+    }
+}
+
+@Composable
+fun StepLine(text: String, state: String, detail: String, holds: Boolean = true) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val menu = stepMenu({ bounds }, stepText(text, detail))
+    Step(if (holds) Modifier.keep { bounds = it }.tap(tag = "step", hold = menu) {} else Modifier, text, state, detail)
+}
+
+@Composable
+private fun Step(modifier: Modifier, text: String, state: String, detail: String) = Row(modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
     Box(Modifier.height(letters(Size.XS) * 1.618f), Alignment.Center) {
         when (state) {
             "running" -> Spinner(s(3))
@@ -206,7 +235,7 @@ private fun Batch(m: Mobile, talk: Talk, row: JSONObject) = Column(Modifier.fill
         }.padding(horizontal = s(2), vertical = s(1)),
         Arrangement.spacedBy(s(2)),
     ) {
-        Box(Modifier.weight(1f)) { StepLine(job.text("name"), job.text("state"), job.text("detail")) }
+        Box(Modifier.weight(1f)) { StepLine(job.text("name"), job.text("state"), job.text("detail"), holds = false) }
         if (job.text("time").isNotEmpty()) Txt(job.text("time"), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
     }
 }

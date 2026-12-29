@@ -104,6 +104,31 @@ fn copy_menu(
     }))
 }
 
+fn tool_line(item: &Item) -> Option<String> {
+    let Item::Tool { summary, state, .. } = item else {
+        return None;
+    };
+    Some(match state {
+        ToolState::Failed(why) => format!("{summary}\n{why}"),
+        ToolState::Denied => format!("{summary}\n{}", say!("拒否しました")),
+        ToolState::Running | ToolState::Done => summary.to_string(),
+    })
+}
+
+fn tool_menu(
+    menu: PopupMenu,
+    text: &SharedString,
+    link_from: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let menu = copy_menu(menu, say!("コピー"), text, window, cx);
+    match malakt_core::markdown::first_url(link_from) {
+        Some(url) => crate::browser::link_items(menu.separator(), url, None, cx),
+        None => menu,
+    }
+}
+
 fn term_font(cx: &App) -> Pixels {
     cx.theme().font_size * (13. / 16.)
 }
@@ -197,7 +222,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
     if let (Some(error), true) = (&run.error, run.detail.is_empty()) {
         body = body.child(div().text_color(theme.danger).child(error.clone()));
     }
-    for item in &run.items {
+    for (ix, item) in run.items.iter().enumerate() {
         let (text, color) = match item {
             Item::Tool { summary, state, .. } => (
                 match state {
@@ -251,7 +276,19 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                 theme.foreground,
             ),
         };
-        body = body.child(div().text_color(color).child(text));
+        let line = div().text_color(color).child(text);
+        body = body.child(match tool_line(item) {
+            Some(copied) => {
+                let copied: SharedString = copied.into();
+                line.id(SharedString::from(format!("run-line-{}-{ix}", run.id)))
+                    .test_support()
+                    .right_menu(move |menu, window, cx| {
+                        tool_menu(menu, &copied, &copied, window, cx)
+                    })
+                    .into_any_element()
+            }
+            None => line.into_any_element(),
+        });
     }
     if !run.detail.is_empty() {
         let detail = run.detail.clone();
@@ -5041,6 +5078,7 @@ impl AiPane {
                         Some(say!("拒否しました").into()),
                     ),
                 };
+                let copied: SharedString = tool_line(item).unwrap_or_default().into();
                 col()
                     .id(("ai-tool", ix))
                     .px_2()
@@ -5067,6 +5105,9 @@ impl AiPane {
                         ))
                     })
                     .test_support()
+                    .right_menu(move |menu, window, cx| {
+                        tool_menu(menu, &copied, &copied, window, cx)
+                    })
                     .into_any_element()
             }
             Item::Notice(text) => row()
@@ -5357,6 +5398,13 @@ impl AiPane {
                 .into(),
             _ => SharedString::default(),
         };
+        let copied: SharedString = tools
+            .iter()
+            .filter_map(tool_line)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+        let last_line = tools.last().and_then(tool_line).unwrap_or_default();
         let spans: Vec<(i64, Option<i64>)> = {
             let session = self.session.read(cx);
             (start..start + tools.len())
@@ -5468,12 +5516,9 @@ impl AiPane {
                         });
                     })
                     .test_support()
-                    .map(|d| {
-                        if !in_shell {
-                            return d.into_any_element();
-                        }
-                        d.right_menu(move |menu, _, _| {
-                            let from = menu_from.clone();
+                    .right_menu(move |menu, window, cx| {
+                        let from = menu_from.clone();
+                        let menu = menu.when(in_shell, |menu| {
                             menu.item(
                                 PopupMenuItem::new(look_label)
                                     .icon(app_icon(look_icon))
@@ -5483,8 +5528,9 @@ impl AiPane {
                                         });
                                     }),
                             )
-                        })
-                        .into_any_element()
+                            .separator()
+                        });
+                        tool_menu(menu, &copied, &last_line, window, cx)
                     }),
             )
             .when(open, |d| {

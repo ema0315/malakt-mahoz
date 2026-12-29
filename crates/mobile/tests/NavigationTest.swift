@@ -4818,6 +4818,10 @@ private let turnLimit = 120
         await tap("steps")
         await wait("opened commands") { (chatPage?.contentSize.height ?? 0) > closed }
         await capture("pc-steps-open")
+        UIPasteboard.general.string = ""
+        await hold("step")
+        await tap("コピー")
+        await wait("copied command") { UIPasteboard.general.string?.isEmpty == false }
         await tap("steps")
         await tap("停止")
         await wait("stopped answer", 60) { !talk.running }
