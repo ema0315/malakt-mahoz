@@ -1046,15 +1046,10 @@ private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
                 Column(Modifier.fillMaxSize().fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)).padding(bottom = s(6)), Arrangement.spacedBy(s(3))) {
                     if (page == SheetPage.Tuning) Tuning(m, talk, served) { page = SheetPage.Main }
                     else {
+                        Surface { SheetLink("sheet-service", tr("サービス"), served.name, served.mark) { page = SheetPage.Service } }
                         served.config?.let { Favorites(m, talk, served, it, close) }
                         val tuned = if (served.ready) m.tuned(served) else null
-                        Surface {
-                            if (tuned != null) {
-                                SheetLink("sheet-effort", tunedName, tuned) { page = SheetPage.Tuning }
-                                Rule()
-                            }
-                            SheetLink("sheet-service", tr("サービス"), served.name, served.mark) { page = SheetPage.Service }
-                        }
+                        if (tuned != null) Surface { SheetLink("sheet-effort", tunedName, tuned) { page = SheetPage.Tuning } }
                         if (served.config != null) Surface { SheetLink("sheet-models", tr("他のモデル"), "") { page = SheetPage.Models } }
                     }
                 }
@@ -1066,9 +1061,10 @@ private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
 @Composable
 private fun Favorites(m: Mobile, talk: Talk, served: Served, config: Connection, close: () -> Unit) {
     val rows = m.models(config)
-    val first = rows.take(4)
+    val picks = rows.filter { it.optBoolean("pick") }
+    val first = picks.ifEmpty { rows.take(4) }
     val shown = if (served.model.isEmpty() || first.any { it.text("id") == served.model }) first
-    else listOf(rows.firstOrNull { it.text("id") == served.model } ?: json("id" to served.model, "name" to m.modelName(config, served.model))) + first.take(3)
+    else listOf(rows.firstOrNull { it.text("id") == served.model } ?: json("id" to served.model, "name" to m.modelName(config, served.model))) + picks.ifEmpty { first.take(3) }
     val list = m.listed(config)
     list?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, size = Size.XS, color = C.danger) }
     if (shown.isEmpty()) {

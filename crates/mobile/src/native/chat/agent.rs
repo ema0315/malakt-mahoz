@@ -1,7 +1,7 @@
 use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller};
 use anyhow::{bail, ensure, Context};
-use malakt_ai::provider::Effort;
+use malakt_ai::provider::{Effort, Provider};
 use malakt_ai::speed::Speed;
 use malakt_ai::tools::SLACK_FETCH;
 use malakt_ai::wire;
@@ -152,6 +152,9 @@ pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
 }
 
 pub(in crate::native) fn show_chosen(s: &Store, provider: &str, said: &mut Value) -> Result<()> {
+    if let Some(rows) = said["models"].as_array_mut() {
+        recommend(provider, rows);
+    }
     let kept = kept(s)?;
     if let Some(controls) = said.get_mut("controls") {
         turned(controls, &chosen_of(&kept, provider, ""));
@@ -163,6 +166,21 @@ pub(in crate::native) fn show_chosen(s: &Store, provider: &str, said: &mut Value
         }
     }
     Ok(())
+}
+
+fn recommend(provider: &str, rows: &mut [Value]) {
+    let Some(agent) = Provider::parse(provider).filter(|p| p.is_agent()) else {
+        return;
+    };
+    let ids: Vec<&str> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
+    let picks = agent.recommended(&ids);
+    let place = |row: &Value| picks.iter().position(|id| row["id"] == id.as_str());
+    rows.sort_by_key(|row| place(row).unwrap_or(picks.len()));
+    for row in rows.iter_mut() {
+        if place(row).is_some() {
+            row["pick"] = json!(true);
+        }
+    }
 }
 
 pub(super) fn speed(s: &Store, model: &str) -> Result<Speed> {
@@ -274,6 +292,21 @@ pub(super) fn reply(
 mod tests {
     use super::*;
     use malakt_screens::native::pcs::added;
+
+    #[test]
+    fn cursor_on_a_pc_puts_its_recommended_models_first() {
+        let ids = ["composer-2.5", "amazon-ergo", "grok-4.7"];
+        let mut said = json!({"models": ids.map(|id| json!({"id": id, "name": id}))});
+        show_chosen(&Store::open_in_memory().unwrap(), "acp-cursor", &mut said).unwrap();
+        assert_eq!(
+            said["models"],
+            json!([
+                {"id": "grok-4.7", "name": "grok-4.7", "pick": true},
+                {"id": "composer-2.5", "name": "composer-2.5", "pick": true},
+                {"id": "amazon-ergo", "name": "amazon-ergo"},
+            ])
+        );
+    }
 
     #[test]
     fn an_agent_needs_a_pc_and_the_agents_added_on_it_are_listed() {
