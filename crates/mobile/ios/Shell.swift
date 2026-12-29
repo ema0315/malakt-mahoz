@@ -365,7 +365,7 @@ private struct PaneCount: View {
     }
 
     private func open(_ rect: CGRect) {
-        m.layers.popup(rect, .topRight) { _ in PaneList(m: m, window: window, terminal: terminal) }
+        m.layers.popup(rect, .topRight) { _ in PaneList(m: m, window: window, terminal: terminal, strip: terminal.strip) }
     }
 }
 
@@ -373,15 +373,30 @@ private struct PaneList: View {
     @ObservedObject var m: Mobile
     let window: Window
     @ObservedObject var terminal: Terminal
+    @ObservedObject var strip: Strip
+    @State private var seen: Seen?
+
+    private struct Seen: Equatable {
+        let index: Int
+        let split: Bool
+        let active: Int
+        let folded: [Int]
+    }
+
+    private var now: Seen {
+        Seen(index: terminal.index, split: terminal.split, active: m.active, folded: strip.groups.filter { $0.flag("collapsed") }.map { $0.int("id") })
+    }
 
     var body: some View {
         Popover(width: s(86), gap: s(2)) {
             Tabs(m: m)
             Consoles(m: m, window: window, terminal: terminal, listing: true)
         }
-        .onChange(of: terminal.index) { _ in m.layers.closeMenus() }
-        .onChange(of: terminal.split) { _ in m.layers.closeMenus() }
-        .onChange(of: m.active) { _ in m.layers.closeMenus() }
+        .onAppear { seen = now }
+        .onChange(of: now) { next in
+            if let seen, seen.folded == next.folded { m.layers.closeMenus() }
+            seen = next
+        }
     }
 }
 
