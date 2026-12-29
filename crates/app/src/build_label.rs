@@ -1,0 +1,101 @@
+use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+const COMMITS: &str = "https://github.com/ema0315/malakt-mahoz/commit/";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Build {
+    pub version: SharedString,
+    pub commit: Option<SharedString>,
+}
+
+impl Global for Build {}
+
+impl Build {
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().cloned().unwrap_or_else(|| {
+            Self::of(
+                option_env!("MALAKT_BASE_VERSION"),
+                option_env!("MALAKT_COMMIT"),
+            )
+        })
+    }
+
+    fn of(base: Option<&'static str>, commit: Option<&'static str>) -> Self {
+        let filled = |value: Option<&'static str>| value.filter(|value| !value.is_empty());
+        Self {
+            version: filled(base).unwrap_or(env!("CARGO_PKG_VERSION")).into(),
+            commit: filled(commit).map(Into::into),
+        }
+    }
+
+    fn short(&self) -> Option<String> {
+        self.commit
+            .as_ref()
+            .map(|commit| commit.chars().take(7).collect())
+    }
+
+    fn page(&self) -> Option<String> {
+        self.commit
+            .as_ref()
+            .map(|commit| format!("{COMMITS}{commit}"))
+    }
+}
+
+pub fn build_label(id: &'static str, prefix: &'static str, cx: &App) -> Div {
+    let build = Build::current(cx);
+    let version = format!("{prefix}{}", build.version);
+    let link = build.short().zip(build.page());
+    let color = cx.theme().link;
+    crate::render::row()
+        .child(
+            div()
+                .id(id)
+                .aria_label(version.clone())
+                .child(version)
+                .test_support(),
+        )
+        .when_some(link, |row, (short, page)| {
+            row.child("+").child(
+                div()
+                    .id(SharedString::from(format!("{id}-commit")))
+                    .aria_label(short.clone())
+                    .text_color(color)
+                    .cursor_pointer()
+                    .hover(|style| style.underline())
+                    .on_click(move |_, window, cx| crate::browser::open(&page, window, cx))
+                    .child(short)
+                    .test_support(),
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Build;
+
+    #[test]
+    fn a_release_build_shows_only_its_version() {
+        for build in [Build::of(None, None), Build::of(Some(""), Some(""))] {
+            assert_eq!(build.version, env!("CARGO_PKG_VERSION"));
+            assert_eq!(build.short(), None);
+            assert_eq!(build.page(), None);
+        }
+    }
+
+    #[test]
+    fn an_early_build_shows_the_published_version_and_links_its_commit() {
+        let build = Build::of(
+            Some("1.0.20261207"),
+            Some("0123456789abcdef0123456789abcdef01234567"),
+        );
+        assert_eq!(build.version, "1.0.20261207");
+        assert_eq!(build.short().as_deref(), Some("0123456"));
+        assert_eq!(
+            build.page().as_deref(),
+            Some("https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")
+        );
+    }
+}
