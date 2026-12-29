@@ -259,3 +259,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 一覧を1行	One-line lists
 {n} 件	{n} {n|item|items}
 プラグイン: {value}	Plugin: {value}
+{n} 件を送れません。{first}	{n} {n|task|tasks} can’t be sent. {first}
+エラーを通知の一覧に残せませんでした: {error}	Couldn’t keep the error in the notifications: {error}

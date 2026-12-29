@@ -49,6 +49,7 @@ pub mod estimate_pick;
 pub mod extensions;
 pub mod faces;
 pub mod far_drag;
+pub mod faults;
 pub mod favicon;
 mod feel;
 pub mod file_drag;
@@ -222,6 +223,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     serve_shell_panes(cx);
     serve_open_in_place(cx);
     ipc::watch_windows(cx);
+    faults::init(cx);
     reminders::init(cx);
     caldav::init(cx);
     catch::init(cx);

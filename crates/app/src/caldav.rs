@@ -155,6 +155,8 @@ impl CalDav {
 pub struct State {
     pub syncing: bool,
     pub error: Option<String>,
+    #[serde(default)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone)]
@@ -166,6 +168,7 @@ struct Beside {
 #[derive(Default)]
 struct Saved {
     errors: Vec<String>,
+    held: Vec<String>,
     notices: Vec<String>,
     changed: bool,
     settled: Option<u64>,
@@ -178,7 +181,6 @@ pub struct Syncer {
     beside: Option<Beside>,
     states: HashMap<Id, State>,
     settled: HashMap<Id, u64>,
-    shown: HashMap<Id, Vec<String>>,
     pending: Option<Task<()>>,
     remote: bool,
     _watch: Subscription,
@@ -232,12 +234,6 @@ impl crate::ipc::Shared for Syncer {
             Cmd::Forget { account } => self.forget(&account, cx),
         }
     }
-
-    fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
-        if let Some(text) = event.get("failed").and_then(serde_json::Value::as_str) {
-            cx.emit(Failed(text.to_owned().into()));
-        }
-    }
 }
 
 pub struct Failed(pub SharedString);
@@ -278,7 +274,6 @@ pub fn init(cx: &mut App) {
         beside,
         states: HashMap::new(),
         settled: HashMap::new(),
-        shown: HashMap::new(),
         pending: None,
         remote,
     });
@@ -344,12 +339,13 @@ impl Syncer {
             return;
         }
         let accounts = match self.db.read(cx).store.caldav_accounts() {
-            Ok(a) => a,
+            Ok(a) => {
+                crate::faults::recover(KEY, cx);
+                a
+            }
             Err(e) => {
-                self.failed(
-                    say!("CalDAV のアカウントを読めませんでした。{e}", e).into(),
-                    cx,
-                );
+                let text = say!("CalDAV のアカウントを読めませんでした。{e}", e);
+                crate::faults::raise(KEY, vec![text.clone()], text, cx);
                 return;
             }
         };
@@ -485,6 +481,7 @@ impl Syncer {
                     Err(e) => saved.errors.push(e),
                     Ok(out) => {
                         saved.errors.extend(out.errors.iter().cloned());
+                        saved.held.extend(out.held.iter().cloned());
                         saved.notices.extend(out.notices.iter().cloned());
                         match store.apply_caldav(&id, &out) {
                             Ok(a) => {
@@ -527,27 +524,34 @@ impl Syncer {
             }
         }
         for n in saved.notices {
-            self.failed(n.into(), cx);
+            let key = format!("{KEY}-note:{n}");
+            crate::faults::raise(&key, vec![n.clone()], n, cx);
         }
+        self.hold(id, &saved.held);
         self.fail(id, saved.errors, cx);
         if self.again.remove(id).is_some() {
             self.request(id, false, cx);
         }
     }
 
+    fn hold(&mut self, id: &str, held: &[String]) {
+        self.states.entry(id.to_owned()).or_default().held = held_text(held);
+    }
+
     fn fail(&mut self, id: &str, errors: Vec<String>, cx: &mut Context<Self>) {
         let state = self.states.entry(id.to_owned()).or_default();
         state.syncing = false;
         state.error = errors.first().cloned();
+        let key = fault_key(id);
         if errors.is_empty() {
-            self.shown.remove(id);
-        } else if self.shown.get(id) != Some(&errors) {
+            crate::faults::recover(&key, cx);
+        } else {
             let what = match self.db.read(cx).store.caldav_account(id) {
                 Ok(a) => a.kind().name(),
                 Err(_) => "CalDAV",
             };
-            self.failed(failure_text(what, &errors).into(), cx);
-            self.shown.insert(id.to_owned(), errors);
+            let text = failure_text(what, &errors);
+            crate::faults::raise(&key, errors, text, cx);
         }
         cx.notify();
     }
@@ -555,7 +559,9 @@ impl Syncer {
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
         self.states.remove(id);
         self.settled.remove(id);
-        self.shown.remove(id);
+        if !self.remote {
+            crate::faults::remove(&fault_key(id), cx);
+        }
         cx.notify();
         if self.remote {
             let account = id.to_owned();
@@ -569,10 +575,19 @@ impl Syncer {
     }
 
     fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        if !self.remote {
-            crate::ipc::send_event(KEY, serde_json::json!({ "failed": text.as_ref() }), cx);
-        }
         cx.emit(Failed(text));
+    }
+}
+
+fn fault_key(id: &str) -> String {
+    format!("{KEY}:{id}")
+}
+
+fn held_text(held: &[String]) -> Option<String> {
+    match held {
+        [] => None,
+        [only] => Some(only.clone()),
+        [first, ..] => Some(say!("{n} 件を送れません。{first}", n = held.len(), first)),
     }
 }
 
@@ -606,6 +621,19 @@ mod tests {
         assert_eq!(
             failure_text("CalDAV", &["k3vq9m2x".to_owned(), "p7wd1nzs".to_owned()]),
             "CalDAV の同期に失敗しました（2 件）。k3vq9m2x"
+        );
+    }
+
+    #[test]
+    fn held_tasks_are_told_with_their_count() {
+        assert_eq!(super::held_text(&[]), None);
+        assert_eq!(
+            super::held_text(&["k3vq9m2x".to_owned()]).as_deref(),
+            Some("k3vq9m2x")
+        );
+        assert_eq!(
+            super::held_text(&["k3vq9m2x".to_owned(), "p7wd1nzs".to_owned()]).as_deref(),
+            Some("2 件を送れません。k3vq9m2x")
         );
     }
 
