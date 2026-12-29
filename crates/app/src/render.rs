@@ -92,6 +92,7 @@ pub(crate) fn row_sizes(
 }
 
 const MORE_ROOM: f32 = 32.;
+const NOTICES_BAR_GUTTER: f32 = 16.;
 
 fn row_more(id: impl Into<ElementId>, active: bool, group: &SharedString, cx: &App) -> Unpressed {
     let ink = cx.theme().foreground;
@@ -12890,7 +12891,7 @@ impl MainView {
             Modal::Notices => {
                 let theme = cx.theme().clone();
                 let now = malakt_core::now_ms();
-                let mut list = col().gap_1();
+                let mut list = col().gap_1().pr(px(NOTICES_BAR_GUTTER));
                 for (ix, n) in self.notices.iter().enumerate() {
                     let id = n.id.clone();
                     let status = n
@@ -12968,7 +12969,7 @@ impl MainView {
                                 .min_h_0()
                                 .max_h(px(420.))
                                 .overflow_y_scrollbar()
-                                .child(list),
+                                .child(list.id("notices-list").test_support()),
                         )
                         .when(self.unread_notices > 0, |d| {
                             d.child(
