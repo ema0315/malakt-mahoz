@@ -44,6 +44,7 @@ struct Fake {
     dropped: Cell<bool>,
     poll: RefCell<Option<Value>>,
     page_tool: RefCell<Option<Value>>,
+    busy: RefCell<String>,
     print_title: RefCell<Option<String>>,
     hold_print_title: Cell<bool>,
     held_print_title: RefCell<Option<TitleDone>>,
@@ -137,6 +138,8 @@ impl Engine for FakeEngine {
             let answer =
                 serde_json::json!({"html": "<p>q7xk2mvp</p>\n", "wants": [], "mark": "h3"});
             done(serde_json::to_string(&answer.to_string()).unwrap());
+        } else if script == browser::BUSY_CHECK {
+            done(serde_json::to_string(&*self.0.busy.borrow()).unwrap());
         } else if script.contains("__malaktWebMcp.ready") {
             done("null".into());
         } else if script.contains("__malaktWebMcp.poll") {
@@ -8217,6 +8220,66 @@ fn the_ai_gathers_the_tabs_of_a_topic_and_closes_the_group(cx: &mut TestAppConte
     assert_eq!(terms(cx, |t| t.groups.len()), 1);
     assert_eq!(terms(cx, |t| t.groups[0].name.clone()), "p2hw7ncv");
     assert!(terms(cx, |t| t.pages[0].url.contains("x9rt4kzd")));
+}
+
+#[gpui_kit::test]
+fn the_ai_closes_used_up_tabs_and_keeps_the_ones_in_use(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    let urls = ["a", "b", "c", "d", "e"].map(|path| format!("https://q7xk2mvp.example/{path}"));
+    for (url, group) in urls
+        .iter()
+        .zip(["m3vd8wpa", "m3vd8wpa", "m3vd8wpa", "p2hw7ncv", "p2hw7ncv"])
+    {
+        world.call(
+            "browser",
+            json!({"action": "open", "url": url, "group": group}),
+            "吾輩は猫である",
+        );
+        say(cx, window, &pane, "名前はまだ無い");
+    }
+    let tabs = terms(cx, |t| t.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+    world.call(
+        "browser",
+        json!({"action": "open", "url": urls[0], "group": "p2hw7ncv"}),
+        "どこで生れたか",
+    );
+    say(cx, window, &pane, "とんと見当がつかぬ");
+    assert_eq!(
+        terms(cx, |t| t.group_of(tabs[0]).unwrap().name.clone()),
+        "m3vd8wpa"
+    );
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tabs[1]), cx)));
+    cx.run_until_parked();
+    *world.fake(tabs[2]).busy.borrow_mut() = "typing".into();
+    *world.fake(tabs[3]).busy.borrow_mut() = "playing".into();
+    cx.update(|cx| {
+        browser::note_bot(
+            &json!({"tab": tabs[4]}),
+            "{}",
+            ("x9rt4kzd".into(), "h5nq2bfa".into()),
+            cx,
+        )
+    });
+    world.call(
+        "browser",
+        json!({"action": "finish", "tabs": tabs}),
+        "何でも薄暗い",
+    );
+    say(cx, window, &pane, "じめじめした所で");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    let done: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(done["closed"], json!([tabs[0]]));
+    let kept: Vec<_> = done["kept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["tab"].as_u64().unwrap())
+        .collect();
+    assert_eq!(kept, tabs[1..]);
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.reopen_page(cx)));
+    cx.run_until_parked();
+    assert!(terms(cx, |t| t.pages.iter().any(|p| p.url == urls[0])));
 }
 
 #[gpui_kit::test]

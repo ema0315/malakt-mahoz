@@ -49,6 +49,8 @@ pub const TASK_SIDE_PAGE_MIN: f32 = 320.;
 pub const READ_TOOL: &str = "read_browser";
 pub const CALL_TOOL: &str = "call_page_tool";
 pub const WEBMCP_SCRIPT: &str = include_str!("webmcp.js");
+pub const BUSY_SCRIPT: &str = include_str!("busy.js");
+pub const BUSY_CHECK: &str = "(() => window.__malaktBusy ? window.__malaktBusy() : null)()";
 
 pub const TOOL: &str = "browser";
 const MAX_READ_CHARS: usize = 20_000;
@@ -447,6 +449,7 @@ pub struct Page {
     pub error: Option<SharedString>,
     pub popup: bool,
     pub task: Option<String>,
+    pub(crate) bot: Option<(String, String)>,
     pub(crate) popup_window: Option<AnyWindowHandle>,
     pub(crate) reader: Option<Instant>,
     pub(crate) preview: bool,
@@ -604,6 +607,7 @@ impl Page {
             error: None,
             popup: false,
             task: None,
+            bot: None,
             popup_window: None,
             reader: None,
             preview: false,
@@ -1198,6 +1202,9 @@ impl Terms {
             .filter(|p| p.reader.is_none())
             .map(|p| {
                 let mut row = p.json(self.active == Some(p.id));
+                if let Some((_, name)) = &p.bot {
+                    row["bot"] = json!(name);
+                }
                 if let Some(group) = self.group_of(p.id) {
                     row["group"] = json!(group.id);
                     row["group_name"] = json!(group.name);
@@ -5820,19 +5827,23 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
             let id = terms
                 .update(cx, |terms, cx| terms.open_page_behind(url, cx))
                 .ok_or(say!("ロック中はページを開けません"))?;
-            let group = args
+            let name = args
                 .get("group")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned);
-            let group = match group {
-                Some(name) => {
+            let kept = terms.read(cx).group_of(id).map(|group| group.id);
+            let group = match (kept, name) {
+                (Some(group), _) => Some(group),
+                (None, Some(name)) => {
                     terms.update(cx, |terms, cx| terms.group_tabs(vec![id], Some(name), cx))
                 }
-                None => None,
+                (None, None) => None,
             };
-            Ok(json!({"tab": id, "url": terms.read(cx).place_of(url, cx), "group": group}))
+            let terms = terms.read(cx);
+            let groups: Vec<&str> = terms.groups.iter().map(|g| g.name.as_str()).collect();
+            Ok(json!({"tab": id, "url": terms.place_of(url, cx), "group": group, "groups": groups}))
         }
         "show" => {
             let id = target(cx)?;
@@ -5921,6 +5932,110 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
         }
         other => Err(format!("action が正しくありません: {other}")),
     }
+}
+
+impl Terms {
+    fn closable(&self, id: u64, bot: &str) -> Result<Option<Rc<dyn Engine>>, &'static str> {
+        let Some(page) = self.page(id).filter(|page| page.reader.is_none()) else {
+            return Err(match self.tab(id) {
+                Some(_) => "ターミナルは閉じません",
+                None => "このタブはありません",
+            });
+        };
+        if page.popup {
+            return Err("小さなウィンドウのページです");
+        }
+        if self.active == Some(id) || page.shown || page.host_shown {
+            return Err("ユーザーが見ています");
+        }
+        if page.bot.as_ref().is_some_and(|(of, _)| of != bot) {
+            return Err("ほかの bot が使っています");
+        }
+        if page.engine.is_none() && page.host.is_some() {
+            return Err("別のウィンドウにあるため、中身を確かめられません");
+        }
+        Ok(page.engine.clone())
+    }
+}
+
+pub fn note_bot(args: &Value, output: &str, bot: (String, String), cx: &mut App) {
+    let told = serde_json::from_str::<Value>(output).ok();
+    let id = told
+        .as_ref()
+        .and_then(|told| told.get("tab"))
+        .or_else(|| args.get("tab"))
+        .and_then(Value::as_u64);
+    let terms = term::shared(cx);
+    terms.update(cx, |terms, _| {
+        if let Some(page) = id.and_then(|id| terms.page_mut(id)) {
+            page.bot = Some(bot);
+        }
+    });
+}
+
+async fn busy_reason(engine: Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) -> Option<&'static str> {
+    const UNSURE: &str = "中身を確かめられません";
+    let (tx, rx) = async_channel::bounded(1);
+    let asked = engine.eval(
+        BUSY_CHECK,
+        Box::new(move |raw: String| {
+            let _ = tx.try_send(raw);
+        }),
+    );
+    if asked.is_err() {
+        return Some(UNSURE);
+    }
+    let mut waited = Duration::ZERO;
+    let raw = loop {
+        if let Ok(raw) = rx.try_recv() {
+            break raw;
+        }
+        if waited >= READER_WAIT {
+            return Some(UNSURE);
+        }
+        cx.background_executor().timer(READER_STEP).await;
+        waited += READER_STEP;
+    };
+    match serde_json::from_str::<String>(&raw).as_deref() {
+        Ok("") => None,
+        Ok("typing") => Some("入力の途中です"),
+        Ok("playing") => Some("音や動画を再生中です"),
+        _ => Some(UNSURE),
+    }
+}
+
+pub async fn finish_pages(
+    args: &Value,
+    bot: &str,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<String, String> {
+    let ids: Vec<u64> = args
+        .get("tabs")
+        .and_then(Value::as_array)
+        .and_then(|tabs| tabs.iter().map(Value::as_u64).collect())
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Err("tabs に用事の済んだタブの番号を渡してください".into());
+    }
+    let terms = cx.update(|cx| term::shared(cx));
+    let mut closed = Vec::new();
+    let mut kept = Vec::new();
+    for id in ids {
+        let why = match terms.read_with(cx, |terms, _| terms.closable(id, bot)) {
+            Err(why) => Some(why),
+            Ok(None) => None,
+            Ok(Some(engine)) => busy_reason(engine, cx).await,
+        };
+        let why = why.or_else(|| terms.read_with(cx, |terms, _| terms.closable(id, bot).err()));
+        match why {
+            Some(why) => kept.push(json!({"tab": id, "why": why})),
+            None => {
+                terms.update(cx, |terms, cx| terms.end(id, cx));
+                closed.push(id);
+            }
+        }
+    }
+    Ok(json!({"closed": closed, "kept": kept}).to_string())
 }
 
 pub async fn read_page(
