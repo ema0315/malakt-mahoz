@@ -242,3 +242,5 @@ yyyy・yy・mm・dd が日付、/ で入れ子	yyyy, yy, mm and dd are dates; / 
 乗せたとき・押したときの見え方	Look on hover and press
 保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）	Create dated folders in the download location (yyyy, yy, mm and dd are the date, / nests folders)
 操作がないままこの時間がたつとロックする	Lock after this long without activity
+スマートアップデート	Smart updates
+作業がないときに再起動して更新	Restart and update when nothing is in progress

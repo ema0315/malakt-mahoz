@@ -301,13 +301,14 @@ op lock(
   lock_screen_bot?: boolean,
 ): void;
 
-@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、early_update は CI が通った main のビルドを受け取るアーリーアップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。")
+@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、early_update は CI が通った main のビルドを受け取るアーリーアップデート、smart_update は作業がないときに再起動して更新するスマートアップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。")
 @view
 op set_app_options(
   reminders?: boolean,
   autostart?: boolean,
   auto_update?: boolean,
   early_update?: boolean,
+  smart_update?: boolean,
   pane_keys?: "herdr" | "tmux",
   settings_layout?: "columns" | "stacked" | "fold" | "rows",
 ): void;

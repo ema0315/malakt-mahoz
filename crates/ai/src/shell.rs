@@ -580,6 +580,7 @@ static WSL_BATCHES: Batches = Batches::new();
 
 const ENV_WSL_IDLE_JOBS: &str = "MALAKT_MAHOZ_IDLE_JOBS";
 const WSL_IDLE_MARK: &str = "malakt-mahoz:idle ";
+const WSL_AT_MARK: &str = "malakt-mahoz:at ";
 
 const WSL_IDLE: &str = r#"for j in $MALAKT_MAHOZ_IDLE_JOBS; do
   n=0
@@ -592,6 +593,7 @@ const WSL_IDLE: &str = r#"for j in $MALAKT_MAHOZ_IDLE_JOBS; do
   grep -qsE "^PPid:[[:space:]]+$p\$" /proc/[0-9]*/status && continue
   grep -qsE "^State:[[:space:]]+S" "/proc/$p/status" || continue
   echo "malakt-mahoz:idle $j"
+  echo "malakt-mahoz:at $j $(readlink "/proc/$p/cwd")"
 done
 exit 0
 "#;
@@ -619,6 +621,21 @@ fn parse_idle(output: &str) -> Vec<String> {
         .filter_map(|line| line.trim().strip_prefix(WSL_IDLE_MARK))
         .map(str::to_owned)
         .collect()
+}
+
+fn parse_folders(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|line| line.trim_end_matches('\r').strip_prefix(WSL_AT_MARK))
+        .filter_map(|told| told.split_once(' '))
+        .filter(|(_, folder)| folder.starts_with('/'))
+        .map(|(tag, folder)| (tag.to_owned(), folder.to_owned()))
+        .collect()
+}
+
+pub fn wsl_folders(distro: &str, tags: &[String]) -> std::io::Result<Vec<(String, String)>> {
+    let (_, stdout, _) = run(&wsl_idle_spec(distro, tags))?;
+    Ok(parse_folders(&stdout))
 }
 
 pub fn wsl_idle(distro: &str, tags: &[String]) -> std::io::Result<Vec<String>> {
@@ -2094,6 +2111,12 @@ mod tests {
         assert_eq!(spec.args, ["-d", "q7xk2mvp", "--", "sh"]);
         assert_eq!(spec.env, [(ENV_WSL_IDLE_JOBS.to_owned(), "a b".to_owned())]);
         assert_eq!(parse_idle("malakt-mahoz:idle b\r\nq7xk2mvp\n"), ["b"]);
+        assert_eq!(
+            parse_folders(
+                "malakt-mahoz:idle b\nmalakt-mahoz:at b /q7xk2mvp/h3 nd\r\nmalakt-mahoz:at a \n"
+            ),
+            [("b".to_owned(), "/q7xk2mvp/h3 nd".to_owned())]
+        );
     }
 
     #[test]

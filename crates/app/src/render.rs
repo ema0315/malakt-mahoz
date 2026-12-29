@@ -535,6 +535,7 @@ pub(crate) enum SettingKey {
     Version,
     AutoUpdate,
     EarlyUpdate,
+    SmartUpdate,
     Export,
     Import,
     Download(crate::download_settings::DownloadRow),
@@ -10096,6 +10097,13 @@ impl MainView {
                 Some(say!("リリース候補版をお届け！")),
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
+            all.push(Setting::new(
+                Section::Update,
+                SettingKey::SmartUpdate,
+                say!("スマートアップデート"),
+                Some(say!("作業がないときに再起動して更新")),
+                list(&[mark!("更新"), mark!("再起動"), mark!("バージョン")]),
+            ));
         }
         let mut people = list(&[
             mark!("人"),
@@ -11290,6 +11298,16 @@ impl MainView {
                         on,
                         Switch::new("early-update-switch").checked(on).on_click(
                             cx.listener(|this, _: &bool, _, cx| this.toggle_early_update(cx)),
+                        ),
+                        cx,
+                    )
+                }
+                SettingKey::SmartUpdate => {
+                    let on = crate::update::smart(cx);
+                    on_off(
+                        on,
+                        Switch::new("smart-update-switch").checked(on).on_click(
+                            cx.listener(|this, _: &bool, _, cx| this.toggle_smart_update(cx)),
                         ),
                         cx,
                     )
