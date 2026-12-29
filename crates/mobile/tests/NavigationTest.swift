@@ -433,14 +433,21 @@ private let turnLimit = 120
         }
     }
 
+    private func arrive(_ tag: String) async {
+        let end = Date(timeIntervalSinceNow: 3)
+        while m.window.place.tabbed && m.layers.quiet && !shows(tag) && !shows("pane-list") && Date() < end { await pause(0.016) }
+    }
+
     private func openPanes(_ tag: String) async {
         let inside = ["pane:", "pane-", "group:", "tab:", "tab-", "terminal-menu"].contains { tag.hasPrefix($0) }
+        if inside { await arrive(tag) }
         if inside && tag != "pane-list" && !shows(tag) && m.layers.quiet && shows("pane-list") { await tap("pane-list") }
     }
 
     private func tap(_ tag: String, _ seconds: Int = 10) async {
-        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) && !shows(tag) && m.layers.quiet {
-            await tap("app-menu")
+        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) {
+            await arrive(tag)
+            if !shows(tag) && m.layers.quiet { await tap("app-menu") }
         }
         await openPanes(tag)
         await seek(tag, seconds)
