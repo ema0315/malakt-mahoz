@@ -4340,7 +4340,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use malakt_core::{repeat::Rule, routine::RoutinePatch, TaskDraft};
+    use malakt_core::{bots::BotPatch, repeat::Rule, routine::RoutinePatch, TaskDraft};
 
     fn ctrl(app: &mut App, c: char) {
         app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
@@ -4924,6 +4924,11 @@ mod tests {
         app.area = Rect::new(0, 0, 100, 40);
         assert_eq!(app.border_at(50, 10), Some(Vec::new()));
         assert_eq!(app.border_at(10, 10), None);
+        let (_dir, mut app) = open_app();
+        app.act(Action::Split(Dir::Down));
+        app.area = Rect::new(0, 0, 100, 40);
+        assert_eq!(app.border_at(10, 20), Some(Vec::new()));
+        assert_eq!(app.border_at(10, 10), None);
     }
 
     fn press(app: &mut App, code: KeyCode) {
@@ -5399,5 +5404,46 @@ mod tests {
             assert_eq!(picked.is_some(), held);
         }
         assert_eq!(back, 10);
+    }
+
+    #[test]
+    fn a_due_job_of_a_bot_without_commands_is_begun_in_a_chat() {
+        let mut room = crate::bot::tests::Desk::new();
+        let bot = crate::bot::tests::seat(&mut room, "http://127.0.0.1:9/v1");
+        let patch = BotPatch {
+            check_in: Some(Some("09:00".into())),
+            ..Default::default()
+        };
+        room.store.update_ai_bot(&bot.id, &patch).unwrap();
+        let (out, _inbox) = channel();
+        let mut app = App::new(&room.db(), Vec::new(), out).unwrap();
+        app.keychain = Arc::new(keys::MemoryKeys::default());
+        app.beat("2030-07-11 09:00");
+        assert_eq!(app.chats.len(), 1);
+    }
+
+    #[test]
+    fn a_slash_loads_the_skills_that_can_be_called() {
+        let (dir, mut app) = open_app();
+        let skill = dir.path().join(".claude/skills/q7xk2m");
+        std::fs::create_dir_all(&skill).unwrap();
+        let text = "---\nname: q7xk2m\ndescription: 名前はまだ無い。\n---\n吾輩は猫である。";
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+        app.homes = vec![Home::at(dir.path())];
+        app.load_calls(&Editor::with("/"));
+        assert!(app.skills.iter().any(|call| call.name == "q7xk2m"));
+    }
+
+    #[test]
+    fn an_idle_wait_counts_a_tick() {
+        let (_dir, mut app) = open_app();
+        let (out, inbox) = channel();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            out.send(Msg::Stop).unwrap();
+        });
+        run(&mut app, &inbox);
+        stopper.join().unwrap();
+        assert!(app.tick >= 1);
     }
 }

@@ -2286,4 +2286,23 @@ mod tests {
         choose(&mut page, &mut s, "  × q7xk2mvp.txt");
         assert!(s.schedule_files(&id).unwrap().is_empty());
     }
+
+    #[test]
+    fn what_needs_the_owner_while_locked_is_asked_by_its_kind() {
+        let asked = |command, key: &str, value: &str| {
+            Change::new(command, "q7xk2m", &[(key, value.to_owned())]).asked()
+        };
+        assert_eq!(
+            asked("rotate", "value", ""),
+            "ロック中も使えるアクセスキーをローテートする"
+        );
+        assert_eq!(
+            asked("while_locked", "rule", "w4n9"),
+            "ロック中もキーなしの接続を許可する"
+        );
+        assert_eq!(
+            asked("while_locked", "value", "true"),
+            "ロック中もこのアクセスキーを許可する"
+        );
+    }
 }

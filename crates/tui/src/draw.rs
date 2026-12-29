@@ -3119,4 +3119,14 @@ mod tests {
         press(&mut app, KeyCode::Char('J'));
         once(&app);
     }
+
+    #[test]
+    fn a_long_title_of_a_notice_leaves_room_for_its_time() {
+        let (_dir, mut app) = open_app();
+        app.store.add_fault_notice(&"q7xk2mvp".repeat(20)).unwrap();
+        app.go(crate::app::Go::Notices);
+        let lines = notice_lines(&app, &NoticeList::default(), 40, malakt_core::now_ms());
+        let line = lines.iter().find(|line| line.at.is_some()).unwrap();
+        assert_eq!(line.left.width() + 1 + line.right.width(), 40);
+    }
 }

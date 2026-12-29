@@ -86,4 +86,12 @@ mod tests {
         editor.insert("7");
         assert_eq!(names(&offered(&skills, &editor)), ["q7xk2mvp"]);
     }
+
+    #[test]
+    fn only_the_offered_model_command_is_the_model_command() {
+        let editor = Editor::with("/m");
+        let offered = super::offered(&[skill("m8w3tz")], &editor);
+        assert!(is_model(&offered[0], &editor));
+        assert!(!is_model(&offered[1], &editor));
+    }
 }

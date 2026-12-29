@@ -520,4 +520,10 @@ mod tests {
         let presses: Vec<Event> = keys("猫\n").into_iter().step_by(2).collect();
         assert_eq!(pasted(keys("猫\n")), presses);
     }
+
+    #[test]
+    fn the_background_runs_a_file_of_the_same_kind_as_the_screen() {
+        let here = std::env::current_exe().unwrap();
+        assert_eq!(serving_exe().unwrap().extension(), here.extension());
+    }
 }
