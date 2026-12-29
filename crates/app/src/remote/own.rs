@@ -8,9 +8,10 @@ use crate::autostart::{self, Launcher};
 use crate::download_rules::Rules;
 use crate::{browser, db, downloads, panes, reminders, term, update};
 
-pub(super) const ROWS: [&str; 8] = [
+pub(super) const ROWS: [&str; 9] = [
     "PcAutostart",
     "PcAutoUpdate",
+    "PcEarlyUpdate",
     "PcDownload0",
     "PcDownload1",
     "PcDownload2",
@@ -40,6 +41,7 @@ pub(super) fn drawn(id: &str, cx: &App) -> Option<Value> {
         "PcAutostart" if !cx.has_global::<Launcher>() || !autostart::available(cx) => return None,
         "PcAutostart" => switch(autostart::enabled(cx)),
         "PcAutoUpdate" => switch(update::enabled(cx)),
+        "PcEarlyUpdate" => switch(update::early(cx)),
         "PcDownload0" => {
             let shown = downloads::root_dir(cx).display().to_string();
             text(&shown, "~/", rules.folder.is_some())
@@ -89,6 +91,7 @@ impl Remote {
         match id {
             "PcAutostart" => autostart::set_enabled(on, cx)?,
             "PcAutoUpdate" => update::set_enabled(on, cx)?,
+            "PcEarlyUpdate" => update::set_early(on, cx)?,
             "PcReminders" => reminders::set_enabled(on, cx).map_err(|e| e.to_string())?,
             "PcBrowserData" => {
                 term::shared(cx).update(cx, |terms, cx| terms.clear_browser_data(cx))?;

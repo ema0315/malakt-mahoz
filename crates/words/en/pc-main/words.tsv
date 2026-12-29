@@ -235,3 +235,5 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 接続できないときは	Trouble connecting?
 下の欄からサービスを選ぶ	Choose a service below
 何か送ってみる	Send a message
+アーリーアップデート	Early updates
+CI が通った main のビルドを受け取る	Get builds of main that passed CI

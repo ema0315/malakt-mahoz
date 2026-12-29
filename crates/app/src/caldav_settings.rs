@@ -1,3 +1,6 @@
+use crate::ai_view::appear;
+use crate::remote::feed::Signal;
+use crate::sync_mark::SyncMark;
 use malakt_words::{mark, say};
 use std::collections::HashMap;
 
@@ -1127,12 +1130,29 @@ impl CalDavSettings {
             synced.map(|at| say!("{at} に同期", at = view::format_datetime(at)))
         };
         let said = said.map(|text| {
+            let key = SharedString::from(format!("caldav-said-{}-{text}", account.id));
             div()
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(text)
+                .with_animation(key, appear(), |d, t| d.opacity(t))
+                .into_any_element()
         });
         let (beside, under) = if slim { (None, said) } else { (said, None) };
+        let signal = if state.syncing {
+            Signal::Updating
+        } else if offline.is_some() {
+            Signal::Offline
+        } else {
+            Signal::Online
+        };
+        let mark = SyncMark::new(
+            SharedString::from(format!("caldav-mark-{}", account.id)),
+            signal,
+        )
+        .failed(error.is_some())
+        .size(gpui_kit::component::Size::XSmall)
+        .color(state.syncing.then_some(theme.muted_foreground));
         let (sync_account, remove_id) = (account.clone(), account.id.clone());
         let label = account.label();
         let named = row()
@@ -1181,19 +1201,21 @@ impl CalDavSettings {
                 d.child(lock_mark(("caldav-account-lock", ix), &theme))
             })
             .children(beside)
-            .child(feel::gloss(
-                button("caldav-sync")
-                    .icon(app_icon(if offline.is_some() {
-                        "refresh-cw-off"
-                    } else {
-                        "refresh-cw"
-                    }))
-                    .tooltip(offline.map_or_else(|| say!("今すぐ同期").into(), SharedString::from))
-                    .ghost()
-                    .xsmall()
-                    .disabled(state.syncing)
-                    .on_click(cx.listener(move |this, _, _, cx| this.sync_now(&sync_account, cx))),
-            ))
+            .child(
+                mark.over(feel::gloss(
+                    button("caldav-sync")
+                        .icon(gpui_kit::component::Icon::empty())
+                        .tooltip(
+                            offline.map_or_else(|| say!("今すぐ同期").into(), SharedString::from),
+                        )
+                        .ghost()
+                        .xsmall()
+                        .disabled(state.syncing)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.sync_now(&sync_account, cx)),
+                        ),
+                )),
+            )
             .child(
                 button(("caldav-remove", ix))
                     .icon(app_icon("trash"))
@@ -1206,7 +1228,7 @@ impl CalDavSettings {
             );
         col()
             .child(named)
-            .children(under.map(|said| said.pl_6().pb_1()))
+            .children(under.map(|said| div().pl_6().pb_1().child(said)))
     }
 
     fn reminders_row(&self, cx: &mut Context<Self>) -> Div {

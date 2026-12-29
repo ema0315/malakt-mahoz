@@ -1,3 +1,4 @@
+use crate::sync_mark::SyncMark;
 use malakt_words::say;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -414,19 +415,8 @@ impl MainView {
 
     fn feed_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = crate::remote::shared(cx).read(cx).door.feed.clone()?;
-        let icon = app_icon(match shown.signal {
-            Signal::Offline => "refresh-cw-off",
-            Signal::Synced => "check",
-            Signal::Online | Signal::Updating => "refresh-cw",
-        });
-        let button = match shown.signal {
-            Signal::Updating => button("profile-feed").child(
-                gpui_kit::component::spinner::Spinner::new()
-                    .icon(icon)
-                    .small(),
-            ),
-            _ => button("profile-feed").icon(icon),
-        };
+        let mark = SyncMark::new("profile-feed-mark", shown.signal);
+        let button = button("profile-feed").icon(gpui_kit::component::Icon::empty());
         let button = button
             .ghost()
             .small()
@@ -435,7 +425,7 @@ impl MainView {
                 Signal::Offline => cx.defer(crate::sync_window::open_anywhere),
                 _ => crate::remote::shared(cx).update(cx, |remote, cx| remote.sync_feed(cx)),
             });
-        Some(feel::gloss(button).into_any_element())
+        Some(mark.over(feel::gloss(button)).into_any_element())
     }
 
     fn profile_panel(

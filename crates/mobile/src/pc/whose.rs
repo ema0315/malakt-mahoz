@@ -8,9 +8,10 @@ pub(super) enum Whose {
     Live,
 }
 
-const TWINS: [(&str, &str); 7] = [
+const TWINS: [(&str, &str); 8] = [
     ("Autostart", "PcAutostart"),
     ("AutoUpdate", "PcAutoUpdate"),
+    ("EarlyUpdate", "PcEarlyUpdate"),
     ("Download0", "PcDownload0"),
     ("Download1", "PcDownload1"),
     ("Download2", "PcDownload2"),
@@ -159,7 +160,7 @@ mod tests {
             let id = spec["id"].as_str().unwrap();
             assert_eq!(
                 row(id).is_none(),
-                ["Autostart", "PhoneAccess", "PluginFolders"].contains(&id),
+                ["Autostart", "EarlyUpdate", "PhoneAccess", "PluginFolders"].contains(&id),
                 "{id}"
             );
         }
@@ -201,7 +202,8 @@ mod tests {
         let through_mind = ["AiService", "AiModel", "AiEffort"];
         for spec in rows(&crate::settings_catalog()) {
             let id = spec["id"].as_str().unwrap();
-            let twin = id != "Autostart" && TWINS.iter().any(|(phone, _)| *phone == id);
+            let twin = !["Autostart", "EarlyUpdate"].contains(&id)
+                && TWINS.iter().any(|(phone, _)| *phone == id);
             if look.contains(&id) {
                 assert_eq!(row(id), Some(Whose::Pc), "{id}");
             }

@@ -4897,6 +4897,8 @@ fn the_settings_of_the_app_on_the_pc_are_changed_from_the_phone(cx: &mut TestApp
     assert_eq!(setting(&phone, cx, "PcReminders")["value"], "true");
     turn(&phone, cx, "PcAutoUpdate", false);
     assert_eq!(setting(&phone, cx, "PcAutoUpdate")["value"], "false");
+    turn(&phone, cx, "PcEarlyUpdate", true);
+    assert_eq!(setting(&phone, cx, "PcEarlyUpdate")["value"], "true");
     assert!(cx.update(|cx| !malakt_mahoz::update::enabled(cx)));
     assert_eq!(setting(&phone, cx, "PcBrowserData")["look"], "wipe");
 }

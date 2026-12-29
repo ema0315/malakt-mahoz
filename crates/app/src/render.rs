@@ -532,6 +532,7 @@ pub(crate) enum SettingKey {
     Autostart,
     Version,
     AutoUpdate,
+    EarlyUpdate,
     Export,
     Import,
     Download(crate::download_settings::DownloadRow),
@@ -10014,6 +10015,13 @@ impl MainView {
                 Some(say!("ウィンドウを閉じたときに新しいバージョンにする")),
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
+            all.push(Setting::new(
+                Section::Update,
+                SettingKey::EarlyUpdate,
+                say!("アーリーアップデート"),
+                Some(say!("CI が通った main のビルドを受け取る")),
+                list(&[mark!("更新"), mark!("バージョン")]),
+            ));
         }
         let mut people = list(&[
             mark!("人"),
@@ -11136,6 +11144,16 @@ impl MainView {
                         on,
                         Switch::new("auto-update-switch").checked(on).on_click(
                             cx.listener(|this, _: &bool, _, cx| this.toggle_auto_update(cx)),
+                        ),
+                        cx,
+                    )
+                }
+                SettingKey::EarlyUpdate => {
+                    let on = crate::update::early(cx);
+                    on_off(
+                        on,
+                        Switch::new("early-update-switch").checked(on).on_click(
+                            cx.listener(|this, _: &bool, _, cx| this.toggle_early_update(cx)),
                         ),
                         cx,
                     )
