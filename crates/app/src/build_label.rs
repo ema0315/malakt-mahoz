@@ -31,6 +31,24 @@ impl Build {
         }
     }
 
+    pub(crate) fn saved(&self) -> String {
+        match &self.commit {
+            Some(commit) => format!("{}+{commit}", self.version),
+            None => self.version.to_string(),
+        }
+    }
+
+    pub(crate) fn from_saved(saved: &str) -> Self {
+        let (version, commit) = match saved.split_once('+') {
+            Some((version, commit)) => (version, Some(commit)),
+            None => (saved, None),
+        };
+        Self {
+            version: version.to_owned().into(),
+            commit: commit.map(|commit| commit.to_owned().into()),
+        }
+    }
+
     fn short(&self) -> Option<String> {
         self.commit
             .as_ref()
@@ -45,7 +63,10 @@ impl Build {
 }
 
 pub fn build_label(id: &'static str, prefix: &'static str, cx: &App) -> Div {
-    let build = Build::current(cx);
+    label_of(&Build::current(cx), id, prefix, cx)
+}
+
+pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App) -> Div {
     let version = format!("{prefix}{}", build.version);
     let link = build.short().zip(build.page());
     let color = cx.theme().link;

@@ -215,3 +215,5 @@ malakt-mahoz コマンド: {reason}	malakt-mahoz command: {reason}
 更新しています	Updating
 {app} を更新しています	Updating {app}
 更新中のウィンドウを開けませんでした: {error}	Couldn't open the update window: {error}
+お使いのアプリは	Your app
+アップデートされました	has been updated

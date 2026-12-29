@@ -105,6 +105,7 @@ fn main() {
         std::process::exit(0);
     }
     malakt_mahoz::crash::record(&path);
+    let existed = path.exists();
     let first = malakt_core::home::never_used(&malakt_core::home::base_dir(), &path);
     let store = match malakt_core::Store::open(&path) {
         Ok(store) => store,
@@ -174,6 +175,9 @@ fn main() {
                             view.offer_first_look(cx);
                         }
                         view.offer_ai(cx);
+                        if let Some(from) = malakt_mahoz::update::arrived(existed, cx) {
+                            view.offer_update_note(from, cx);
+                        }
                     })
                 })
                 .expect("開いたばかりのウィンドウがありません");
