@@ -447,7 +447,7 @@ fn each_tested_os_asks_for_its_early_build_only_from_main() {
     let (_, test) = workflow.split_once("\n  test:\n").unwrap();
     let (test, _) = test.split_once("\n  bench:\n").unwrap();
     let (_, after) = test
-        .split_once("run: HOME=\"$MAC_HOME\" mise run test\n")
+        .split_once("run: HOME=\"$MAC_HOME\" sh scripts/mac-load.sh mise run test\n")
         .unwrap();
     assert!(after.contains("        if: github.ref == 'refs/heads/main'\n"));
     assert!(after.contains("actions/workflows/early.yml/dispatches"));
@@ -1884,6 +1884,47 @@ fn the_own_mac_needs_a_simulator_the_app_supports() {
             "{told}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_tests_on_the_own_mac_log_how_busy_it_is_and_keep_their_result() {
+    let bin = tempfile::tempdir().unwrap();
+    let room = tempfile::tempdir().unwrap();
+    let logged = room.path().join("logged");
+    for (name, body) in [
+        (
+            "pmset",
+            r#"case "$*" in
+*ps) echo "Now drawing from 'AC Power'" ;;
+*) echo " lowpowermode         0" ;;
+esac"#,
+        ),
+        ("notifyutil", "echo com.apple.system.thermalpressurelevel 2"),
+        ("top", "echo 'CPU usage: 61.0% user, 26.5% sys, 12.5% idle'"),
+        ("id", "echo q7xk2m"),
+        ("ps", "printf 'q7xk2m 300.0\\nw8pz5h 41.5\\nroot 9.0\\n'"),
+        ("sleep", r#": >"$LOGGED"; exec /bin/sleep 9"#),
+    ] {
+        fake_command(bin.path(), name, body);
+    }
+    let ran = clean("sh")
+        .arg(script("mac-load.sh"))
+        .args([
+            "sh",
+            "-c",
+            r#"until [ -e "$LOGGED" ]; do /bin/sleep 0.01; done; exit 7"#,
+        ])
+        .env("PATH", path_with(bin.path()))
+        .env("LOGGED", &logged)
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(7));
+    let told = String::from_utf8(ran.stdout).unwrap();
+    assert!(
+        told.ends_with("空き CPU 12%、ほかのユーザー 50%、熱 2、電源 AC Power、低電力 0\n"),
+        "{told}"
+    );
 }
 
 #[cfg(unix)]
