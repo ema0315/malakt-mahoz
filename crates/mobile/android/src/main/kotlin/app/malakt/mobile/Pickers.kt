@@ -583,8 +583,7 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
             ) {
                 Box(Modifier.padding(top = s(2)).size(s(1.5f)).clip(CircleShape).background(if (new) C.primary else Color.Transparent))
                 Box(Modifier.width(s(6))) {
-                    if (!notice.isNull("done")) Check(notice.optBoolean("done"), tip = tr("完了"), tag = "notice-done:$id") { m.act("check_notice", "id" to id) }
-                    else Icon(notice.text("icon"), size = s(4), tint = if (full.isEmpty()) C.mutedText else C.danger)
+                    Icon(notice.text("icon"), size = s(4), tint = if (full.isEmpty()) C.mutedText else C.danger)
                 }
                 Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
                     Txt(notice.text("title"), color = ink, lines = 1)

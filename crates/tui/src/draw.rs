@@ -805,16 +805,9 @@ fn notice_lines(app: &App, listed: &NoticeList, width: usize, now: i64) -> Vec<N
         let fresh = notice.is_new(&listed.fresh);
         let color = if fresh { INK } else { MUTED };
         let dot = if fresh { "● " } else { "  " };
-        let status = notice
-            .task_id
-            .as_ref()
-            .filter(|_| notice.checkable())
-            .and_then(|task| app.notice_tasks.get(task));
-        let lead = match status {
-            Some(status) if status.is_open() => Span::styled("[ ] ", ink(color)),
-            Some(_) => Span::styled("[✓] ", ink(color)),
-            None if notice.kind == NoticeKind::Fault => Span::styled(" !  ", ink(RED)),
-            None => Span::raw("    "),
+        let lead = match notice.kind {
+            NoticeKind::Fault => Span::styled(" !  ", ink(RED)),
+            _ => Span::raw("    "),
         };
         let indent = 6;
         let clock = view::notice_clock(notice.created_at);
@@ -2371,7 +2364,7 @@ fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
             {
                 vec![("Enter", say!("閉じる")), ("c", say!("コピー"))]
             }
-            Some(Pane::Notices(_)) => vec![("Enter", say!("開く")), ("Space", say!("完了"))],
+            Some(Pane::Notices(_)) => vec![("Enter", say!("開く"))],
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
