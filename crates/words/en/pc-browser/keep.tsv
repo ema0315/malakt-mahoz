@@ -24,3 +24,13 @@ crates/app/src/outside_links.rs	ウィンドウを開けませんでした: {err
 crates/app/src/webview.rs	ページの明暗を切り替えられませんでした: {error}
 crates/app/src/browser.rs	name が必要です
 crates/app/src/browser.rs	input が正しくありません: {other}
+crates/app/src/browser.rs	ターミナルは閉じません
+crates/app/src/browser.rs	このタブはありません
+crates/app/src/browser.rs	小さなウィンドウのページです
+crates/app/src/browser.rs	ユーザーが見ています
+crates/app/src/browser.rs	ほかの bot が使っています
+crates/app/src/browser.rs	別のウィンドウにあるため、中身を確かめられません
+crates/app/src/browser.rs	中身を確かめられません
+crates/app/src/browser.rs	入力の途中です
+crates/app/src/browser.rs	音や動画を再生中です
+crates/app/src/browser.rs	tabs に用事の済んだタブの番号を渡してください

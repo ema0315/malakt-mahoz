@@ -12553,6 +12553,21 @@ impl Session {
         tools::confirmation_text(store, name, &call.args, &self.turn_shell)
     }
 
+    fn note_page(
+        this: &Live,
+        call: &ToolCall,
+        output: &str,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let bot = this
+            .read_with(cx, |s, cx| s.speaking_bot(cx))
+            .map_err(gone)?;
+        if let Ok(bot) = bot {
+            cx.update(|cx| crate::browser::note_bot(&call.args, output, (bot.id, bot.name), cx));
+        }
+        Ok(())
+    }
+
     async fn run_tool(
         this: &Live,
         config: &AiConfig,
@@ -12590,11 +12605,26 @@ impl Session {
                     .await;
             return Ok(result.map_err(ToolError::Failed));
         }
+        if name == crate::browser::TOOL
+            && call.args.get("action").and_then(Value::as_str) == Some("finish")
+        {
+            let bot = this
+                .read_with(cx, |s, cx| s.speaking_bot(cx))
+                .map_err(gone)?;
+            let done = match bot {
+                Ok(bot) => crate::browser::finish_pages(&call.args, &bot.id, cx).await,
+                Err(e) => Err(e),
+            };
+            return Ok(done.map_err(ToolError::Failed));
+        }
         if name == crate::browser::READ_TOOL {
             let asked = crate::browser::read_page(&call.args, cx).await;
             return match asked {
                 Ok(answer) => match answer.recv().await {
-                    Ok(text) => Ok(Ok(text)),
+                    Ok(text) => {
+                        Self::note_page(this, call, &text, cx)?;
+                        Ok(Ok(text))
+                    }
                     Err(_) => failed(say!("ページを読む前に、タブが閉じられました").into()),
                 },
                 Err(e) => failed(e),
@@ -12603,6 +12633,9 @@ impl Session {
         if name == crate::browser::CALL_TOOL {
             let shown = crate::browser::shown_clip(call);
             let called = crate::browser::call_page_tool(&call.args, shown, cx).await;
+            if let Ok(output) = &called {
+                Self::note_page(this, call, output, cx)?;
+            }
             return Ok(called.map_err(ToolError::Failed));
         }
         if name == crate::plugins::RUN_TOOL {
@@ -12646,6 +12679,11 @@ impl Session {
                 };
             }
             let result = cx.update(|cx| crate::ai_tools::run_view_tool(name, &call.args, of, cx));
+            if let Ok(output) = result.as_ref() {
+                if name == crate::browser::TOOL {
+                    Self::note_page(this, call, output, cx)?;
+                }
+            }
             return Ok(result.map_err(ToolError::Failed));
         }
         if crate::ai_tools::is_session_tool(name) {

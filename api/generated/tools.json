@@ -4080,7 +4080,7 @@
     {
       "name": "browser",
       "group": "app",
-      "description": "シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。ユーザーに見せるときは show を使う。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じる。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open に group を渡すと、開いたタブをその名前のタブグループに入れ、なければ作る。話題や作業ごとにタブを開くときは、話題の名前を group に渡してまとめる。タブグループの一覧、閉じる、解除は tab_groups でする。",
+      "description": "シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。ユーザーに見せるときは show を使う。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じ、ユーザーに閉じるように頼まれたときに使う。finish は用事の済んだ tabs をまとめて閉じる。ユーザーが今見ているタブ、入力の途中のページ、音や動画を再生中のタブ、ほかの bot が使っているタブは残し、理由を kept に返す。list の group_name はタブグループ、bot はそのタブを最後に開いた・使った bot（ないものはユーザーだけが使ったタブ）、shown はユーザーが今見ているタブ。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open には目的の名前の group を渡す。開いたタブをその名前のタブグループに入れ、なければ作る。同じ目的のグループがあれば、その名前を渡す。すでにグループにあるタブは移さない。open の返事の groups は今あるグループの名前。タブグループの一覧、閉じる、解除は tab_groups でする。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -4095,6 +4095,7 @@
               "forward",
               "reload",
               "close",
+              "finish",
               "open_external",
               "zoom_in",
               "zoom_out",
@@ -4109,6 +4110,13 @@
           },
           "group": {
             "type": "string"
+          },
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "finish で閉じる、用事の済んだブラウザのタブの番号"
           }
         },
         "required": [
