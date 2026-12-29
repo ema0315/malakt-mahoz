@@ -2224,6 +2224,54 @@ fn the_terminal_of_a_gone_process_closes_instead_of_moving_beside_the_bot(
     assert!(!found(a, window, "ai-shell"));
 }
 
+#[gpui_kit::test]
+fn a_gone_process_leaves_the_terminal_window_of_this_one_as_the_home(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (_window, _view) = start(a);
+    let _child_main = start_child(a, b);
+    let local = open_another_shell_window(a);
+    pump(a, b);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let child = b.update(|cx| malakt_mahoz::ipc::here(cx));
+    let place = a.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(
+        matches!(place, ShellPlace::Window(w) if w.proc == child),
+        "{place:?}"
+    );
+
+    b.update(malakt_mahoz::ipc::close);
+    pump(a, b);
+    assert_eq!(shell_window(a), local);
+}
+
+#[gpui_kit::test]
+fn closing_a_terminal_window_hands_the_terminal_back_to_the_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (_window, _view) = start(a);
+    let _child_main = start_child(a, b);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let other = a.update(|cx| ai::shared(cx).read(cx).shell_place);
+    let child = b.update(|cx| malakt_mahoz::ipc::here(cx));
+    assert!(
+        matches!(other, ShellPlace::Window(w) if w.proc == child),
+        "{other:?}"
+    );
+
+    let local = open_another_shell_window(a);
+    pump(a, b);
+    close_window(a, local);
+    pump(a, b);
+    assert_eq!(a.update(|cx| ai::shared(cx).read(cx).shell_place), other);
+}
+
 fn active_text(t: &Terms) -> String {
     t.active_tab()
         .map(|tab| tab.terminal.snapshot().text())
