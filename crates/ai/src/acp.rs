@@ -51,6 +51,16 @@ const RESULT_WITH_THE_FIRST: &str = "結果は、同じときに呼んだ最初�
 const NOT_RUN: &str = "このツールはまだ実行していません。必要ならもう一度呼んでください。";
 const GO_ON: &str =
     "使えないツールがありました。そのツールを使わずに、直前の依頼への答えの続きを書いてください。";
+const REFUSED_HEAD: &str = "次の操作は許可していないので実行していません。";
+const NOT_AGAIN: &str =
+    "同じ操作は繰り返さず、自分のツールではなくアプリのツールを使ってください。";
+const BY_MCP: &str = "アプリのツールは MCP サーバー malakt_app にあります。";
+const BY_BLOCK: &str = "アプリのツールは、返事に malakt-tool のブロックを書いて呼びます。";
+const BY_SHELL: &str = "コマンドの実行やファイルの変更には run_shell を使います。";
+const BY_BROWSER: &str = "Web ページや投稿は browser で開き、read_browser で読みます。";
+const FINISH_IT: &str = "直前の依頼を最後まで進めて、答えの続きを書いてください。";
+const STUCK_AFTER: u32 = 2;
+const OPERATION_SHOWN: usize = 60;
 const SIGN_INS_ALREADY_DONE: [&str; 2] = ["cached_token", "cursor_login"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +88,12 @@ enum Step {
 }
 
 #[derive(Debug, Clone)]
+struct Refused {
+    what: &'static str,
+    operation: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct Turn {
     name: String,
     cwd: String,
@@ -99,8 +115,10 @@ pub struct Turn {
     piece: usize,
     view: String,
     calls: Calls,
-    refused: Option<&'static str>,
-    went_on: bool,
+    offered: Vec<String>,
+    refused: Vec<Refused>,
+    tried: HashSet<String>,
+    stalled: u32,
     used: u64,
     outcome: Option<Result<String, String>>,
     models: Vec<CatalogModel>,
@@ -172,8 +190,10 @@ impl Turn {
             piece: 0,
             view: String::new(),
             calls: Calls::default(),
-            refused: None,
-            went_on: false,
+            offered: Vec::new(),
+            refused: Vec::new(),
+            tried: HashSet::new(),
+            stalled: 0,
             used: 0,
             outcome: None,
             models: Vec::new(),
@@ -319,8 +339,9 @@ impl Turn {
         self.text.clear();
         self.piece = 0;
         self.view.clear();
-        self.refused = None;
-        self.went_on = false;
+        self.refused.clear();
+        self.tried.clear();
+        self.stalled = 0;
         self.outcome = None;
         self.thinking = false;
         self.retry = None;
@@ -574,22 +595,65 @@ impl Turn {
     }
 
     fn cancelled(&mut self) {
-        if !self.went_on {
-            self.went_on = true;
-            self.next_piece();
-            return self.prompt(GO_ON);
+        let mut fresh = false;
+        for refused in &self.refused {
+            fresh |= self
+                .tried
+                .insert(format!("{} {}", refused.what, refused.operation));
         }
-        self.fail(match self.refused {
-            Some(what) => say!(
+        self.stalled = if fresh { 0 } else { self.stalled + 1 };
+        if self.stalled < STUCK_AFTER {
+            let ask = self.go_on();
+            self.refused.clear();
+            self.next_piece();
+            return self.prompt(&ask);
+        }
+        let name = &self.name;
+        let why = match self.refused.last() {
+            Some(Refused { what, operation }) if operation.is_empty() => say!(
                 "{name} は{what}を許可されなかったため、返事を途中でやめました",
-                name = self.name,
+                name,
                 what
+            ),
+            Some(Refused { what, operation }) => say!(
+                "{name} は{what}を許可されなかったため、返事を途中でやめました（{operation}）",
+                name,
+                what,
+                operation = shortened(operation)
             ),
             None => say!(
                 "{name} が理由を知らせずに返事を途中でやめました。もう一度送ってください",
-                name = self.name
+                name
             ),
-        });
+        };
+        self.fail(why);
+    }
+
+    fn go_on(&self) -> String {
+        if self.refused.is_empty() {
+            return GO_ON.to_owned();
+        }
+        let mut ask = String::from(REFUSED_HEAD);
+        for Refused { what, operation } in &self.refused {
+            ask.push_str(&format!("\n- {what} {operation}"));
+        }
+        ask.push('\n');
+        ask.push_str(NOT_AGAIN);
+        let offers = |name: &str| self.offered.iter().any(|tool| tool == name);
+        if !self.offered.is_empty() {
+            ask.push_str(match self.desk.as_ref().is_some_and(|desk| desk.listed()) {
+                true => BY_MCP,
+                false => BY_BLOCK,
+            });
+        }
+        if offers("run_shell") {
+            ask.push_str(BY_SHELL);
+        }
+        if offers("read_browser") {
+            ask.push_str(BY_BROWSER);
+        }
+        ask.push_str(FINISH_IT);
+        ask
     }
 
     fn respond(&mut self, message: &Value) {
@@ -617,6 +681,12 @@ impl Turn {
                 self.ephemeral = offers_ephemeral_sessions(&result);
                 self.version = result["agentInfo"]["version"].as_str().map(str::to_owned);
                 if let Goal::Reply { prompt, .. } = &mut self.goal {
+                    self.offered = crate::wire::offered(prompt)
+                        .map(|offered| offered.tools)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|tool| tool.name.into_owned())
+                        .collect();
                     let handing = Handing::to(&result, prompt);
                     self.system = handing.meta().or_else(|| looking_only(&result));
                     *prompt = handing.message;
@@ -784,10 +854,15 @@ impl Turn {
         let kinds: &[&str] = if ours || LOOKING_UP.contains(&asked) {
             &["allow_once", "allow_always"]
         } else {
-            self.refused = Some(match asked {
+            let what = match asked {
                 "execute" => say!("コマンドの実行"; "refused"),
                 "edit" | "delete" | "move" => say!("ファイルの変更"; "refused"),
                 _ => say!("ツールの使用"; "refused"),
+            };
+            let title = params["toolCall"]["title"].as_str().unwrap_or_default();
+            self.refused.push(Refused {
+                what,
+                operation: title.split_whitespace().collect::<Vec<_>>().join(" "),
             });
             &["reject_once", "reject_always"]
         };
@@ -1002,6 +1077,13 @@ impl Follow for Turn {
             );
             self.fail(text);
         }
+    }
+}
+
+fn shortened(operation: &str) -> String {
+    match operation.char_indices().nth(OPERATION_SHOWN) {
+        Some((end, _)) => format!("{}…", &operation[..end]),
+        None => operation.to_owned(),
     }
 }
 
@@ -2125,51 +2207,96 @@ mod tests {
         assert_eq!(turn.outcome(), Some(&Ok(answer)));
     }
 
-    #[test]
-    fn a_turn_cancelled_by_a_refused_tool_goes_on_without_it() {
-        let mut turn = prompted();
-        turn.line(&chunk("名前は"));
-        turn.line(&own_tool("execute"));
-        turn.line(&asks_to_use(7, "execute"));
-        sent(&mut turn);
-        turn.line(&reply(2, json!({"stopReason": "cancelled"})));
-        assert!(!turn.done());
-        let next = sent(&mut turn);
+    fn asks_to_run(command: &str) -> String {
+        asks_to_use_titled(7, "execute", command)
+    }
+
+    fn asked_to_go_on(turn: &mut Turn, id: u64) -> String {
+        turn.line(&reply(id, json!({"stopReason": "cancelled"})));
+        let next = sent(turn);
         assert_eq!(next[0]["method"], "session/prompt");
         assert_eq!(next[0]["params"]["sessionId"], "h3nd8wzr");
-        assert_eq!(next[0]["params"]["prompt"][0]["text"], GO_ON);
+        next[0]["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_turn_cancelled_by_a_refused_tool_goes_on_with_the_app_tools() {
+        let mut turn = prompted();
+        turn.offered = vec!["run_shell".to_owned(), "read_browser".to_owned()];
+        turn.line(&chunk("名前は"));
+        turn.line(&asks_to_run("`q7xk2mvp\n  h3nd8wzr`"));
+        sent(&mut turn);
+        assert_eq!(
+            asked_to_go_on(&mut turn, 2),
+            format!(
+                "{REFUSED_HEAD}\n- コマンドの実行 `q7xk2mvp h3nd8wzr`\n{NOT_AGAIN}{BY_BLOCK}{BY_SHELL}{BY_BROWSER}{FINISH_IT}"
+            )
+        );
         turn.line(&chunk("まだ無い。"));
         turn.line(&reply(3, json!({"stopReason": "end_turn"})));
         assert_eq!(turn.outcome(), Some(&Ok("名前は\n\nまだ無い。".to_owned())));
     }
 
     #[test]
-    fn a_turn_cancelled_again_ends_with_the_reason_and_keeps_its_text_shown() {
-        let ended = |refused: Option<&str>| {
-            let mut turn = prompted();
-            turn.line(&chunk("名前は"));
-            if let Some(kind) = refused {
-                turn.line(&asks_to_use(7, kind));
-            }
-            turn.line(&reply(2, json!({"stopReason": "cancelled"})));
-            turn.line(&reply(3, json!({"stopReason": "cancelled"})));
-            assert_eq!(turn.shown(), "名前は");
-            turn.outcome().unwrap().clone().unwrap_err()
-        };
-        for (kind, what) in [
-            ("execute", "コマンドの実行"),
-            ("edit", "ファイルの変更"),
-            ("other", "ツールの使用"),
+    fn a_turn_goes_on_while_each_cancel_refuses_something_new() {
+        let mut turn = prompted();
+        for (id, command) in [
+            (2, "q7xk2mvp"),
+            (3, "h3nd8wzr"),
+            (4, "p2wd7ksn"),
+            (5, "zr4n8wdc"),
         ] {
-            assert_eq!(
-                ended(Some(kind)),
-                format!("k3vn8rtc は{what}を許可されなかったため、返事を途中でやめました")
-            );
+            turn.line(&asks_to_run(command));
+            sent(&mut turn);
+            assert!(asked_to_go_on(&mut turn, id).contains(command));
         }
+        assert!(!turn.done());
+    }
+
+    #[test]
+    fn a_turn_refused_the_same_thing_over_and_over_ends_with_what_it_tried() {
+        let mut turn = prompted();
+        turn.line(&chunk("名前は"));
+        for id in [2, 3] {
+            turn.line(&asks_to_run("q7xk2mvp"));
+            sent(&mut turn);
+            asked_to_go_on(&mut turn, id);
+        }
+        turn.line(&asks_to_run("q7xk2mvp"));
+        turn.line(&reply(4, json!({"stopReason": "cancelled"})));
+        assert_eq!(turn.shown(), "名前は");
         assert_eq!(
-            ended(None),
-            "k3vn8rtc が理由を知らせずに返事を途中でやめました。もう一度送ってください"
+            turn.outcome(),
+            Some(&Err(
+                "k3vn8rtc はコマンドの実行を許可されなかったため、返事を途中でやめました（q7xk2mvp）"
+                    .to_owned()
+            ))
         );
+    }
+
+    #[test]
+    fn a_turn_cancelled_again_without_a_refusal_ends() {
+        let mut turn = prompted();
+        turn.line(&chunk("名前は"));
+        assert_eq!(asked_to_go_on(&mut turn, 2), GO_ON);
+        turn.line(&reply(3, json!({"stopReason": "cancelled"})));
+        assert_eq!(
+            turn.outcome(),
+            Some(&Err(
+                "k3vn8rtc が理由を知らせずに返事を途中でやめました。もう一度送ってください"
+                    .to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_long_operation_is_cut_in_the_reason() {
+        let fits = "a".repeat(OPERATION_SHOWN);
+        assert_eq!(shortened(&fits), fits);
+        assert_eq!(shortened(&format!("{fits}b")), format!("{fits}…"));
     }
 
     #[test]

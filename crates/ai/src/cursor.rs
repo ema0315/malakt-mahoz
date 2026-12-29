@@ -884,7 +884,7 @@ pub const CLI_ARGS: [&str; 10] = [
     "--disable-indexing",
     "--disable-auto-update",
     "--allowed-tools",
-    "web_search_tool_call,web_fetch_tool_call,fetch_tool_call",
+    "web_search_tool_call,web_fetch_tool_call,fetch_tool_call,x_search_tool_call",
 ];
 
 pub fn without_tool_limit(args: &mut Vec<String>) {
@@ -1621,7 +1621,7 @@ mod tests {
         );
         assert!(CLI_ARGS.ends_with(&[
             "--allowed-tools",
-            "web_search_tool_call,web_fetch_tool_call,fetch_tool_call"
+            "web_search_tool_call,web_fetch_tool_call,fetch_tool_call,x_search_tool_call"
         ]));
         assert!(CLI_ARGS.contains(&"--trust"));
         assert!(CLI_ARGS.contains(&"--single-turn"));

@@ -1312,6 +1312,43 @@ open class NativeTest : Screens() {
         unlock()
     }
 
+    @Test fun theBotOfTheLockScreenBobsAsOnTheComputer() {
+        fun phone(command: String) = ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+        val speed = "global animator_duration_scale"
+        val before = phone("settings get $speed")
+        try {
+            phone("settings put $speed 1")
+            on { Look.still = false }
+            until { !Look.still }
+            on {
+                authentication = mine to true
+                verified(true)
+            }
+            ui.mainClock.autoAdvance = false
+            ui.runOnUiThread { m.lock() }
+            ui.waitUntil(WAIT) {
+                ui.mainClock.advanceTimeByFrame()
+                shown("lock-bot")
+            }
+            val tops = (1..28).map {
+                ui.mainClock.advanceTimeBy(100)
+                ui.onNodeWithTag("lock-bot", true).fetchSemanticsNode().boundsInRoot.top
+            }
+            with(ui.density) {
+                assertEquals(24.5.dp.toPx(), tops.max() - tops.min(), 2.dp.toPx())
+                val face = ui.onNodeWithTag("lock-bot", true).fetchSemanticsNode().size
+                assertEquals(102.dp.toPx(), face.width.toFloat(), 1f)
+                val shadow = ui.onNodeWithTag("lock-shadow", true).fetchSemanticsNode().size
+                assertEquals(58.dp.toPx(), shadow.width.toFloat(), 1f)
+            }
+            ui.mainClock.autoAdvance = true
+            unlock()
+        } finally {
+            ui.mainClock.autoAdvance = true
+            phone(if (before == "null") "settings delete $speed" else "settings put $speed $before")
+        }
+    }
+
     @Test fun whatIsBeingWrittenIsStillThereAfterTheLock() {
         val space = change("new_workspace").text("id")
         on { spaceSettings(space) }
@@ -3390,6 +3427,28 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
         until { rows().isEmpty() }
         until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun aFailureFlickedAwayComesBackWhenItChanges() {
+        val failed = { detail: String ->
+            val failure = JSONObject().put("what", "q7xk2mvp").put("target", "m2vx8rjd").put("reason", "w9tz4bnc")
+                .put("count", 1).put("detail", detail).put("place", "Sync")
+            ask(native("fault", "text" to "q7xk2mvp", "failure" to failure))
+        }
+        failed("h5pk7qse")
+        val rows = { ask(screen("notices")).rows("rows") }
+        val row = "notice:${rows().single().text("id")}"
+        on { run { load() } }
+        on { notices() }
+        await(row)
+        ready()
+        ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        until { rows().isEmpty() }
+        until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
+        on { run { load() } }
+        failed("r7kq2mvx")
+        on { run { load() } }
+        await(row)
     }
 
     @Test fun aShellCommandRunsAfterItIsApproved() {

@@ -159,6 +159,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         NotificationCenter.default.post(name: deviceStyleChanged, object: nil)
         m.resumed()
+        if #available(iOS 17.0, *) { Live.shared.tidy() }
         if let window { Keyboard.warm(window) { [m] in !m.locked } }
         pulse?.cancel()
         pulse = Task { [m] in

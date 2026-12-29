@@ -665,6 +665,10 @@ final class FingerTest: XCTestCase {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         let row = rows.firstMatch
         let tag = row.identifier
+        let beside = row.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: 8, dy: 0))
+        beside.press(forDuration: 0.02, thenDragTo: beside.withOffset(CGVector(dx: -220, dy: 0)), withVelocity: .default, thenHoldForDuration: 0)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        XCTAssert(rows.count == 2, "row kept after a drag beside it")
         let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -40, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))

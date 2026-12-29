@@ -16,6 +16,7 @@ enum Fling {
 
 struct Pull: UIViewRepresentable {
     var down = false
+    var narrow = false
     let ready: (Way, Bool) -> Bool
     let start: (Way, Bool) -> Void
     let drag: (CGFloat) -> Void
@@ -84,7 +85,7 @@ final class PullView: UIView, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let pull, let window else { return false }
         let point = touch.location(in: self)
-        guard point.y >= 0, point.y <= bounds.height, !pull.down || (point.x >= 0 && point.x <= bounds.width) else { return false }
+        guard point.y >= 0, point.y <= bounds.height, !(pull.down || pull.narrow) || (point.x >= 0 && point.x <= bounds.width) else { return false }
         let across = touch.location(in: window).x
         edge = across < PullView.rim || across > window.bounds.width - PullView.rim
         scrolls = []
