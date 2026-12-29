@@ -293,6 +293,20 @@ pub fn reveal_shell(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub fn leave_settings(window: &Window, cx: &mut App) {
+    let here = window.window_handle();
+    let views: Vec<Entity<MainView>> = cx
+        .default_global::<Views>()
+        .list
+        .iter()
+        .filter(|(w, _)| *w == here)
+        .filter_map(|(_, v)| v.upgrade())
+        .collect();
+    for view in views {
+        view.update(cx, |view, cx| view.leave_settings(cx));
+    }
+}
+
 const REVEAL_SHELL: &str = "ai.reveal_shell";
 
 fn reveal_shell_in_target(cx: &mut App) {
