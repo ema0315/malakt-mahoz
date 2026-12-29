@@ -98,10 +98,7 @@ fn parts_words(c: char) -> bool {
 }
 
 fn places_in(text: &str) -> impl Iterator<Item = &str> {
-    let any = [b'/', b'\\']
-        .iter()
-        .any(|sign| text.as_bytes().contains(sign))
-        || text.contains("git@");
+    let any = b"/\\".iter().any(|sign| text.as_bytes().contains(sign)) || text.contains("git@");
     any.then_some(text)
         .into_iter()
         .flat_map(|text| text.split(parts_words))
