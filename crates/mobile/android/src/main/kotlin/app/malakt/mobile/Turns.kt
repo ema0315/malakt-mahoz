@@ -3,6 +3,7 @@ package app.malakt.mobile
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -80,7 +81,7 @@ private fun Step(modifier: Modifier, text: String, state: String, detail: String
 @Composable
 fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObject, look: Triple<Color, Color, Color?>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
     when (row.text("kind")) {
-        "error" -> Fault(m, row.text("text"))
+        "error" -> Fault(m, row.text("text"), talk.takeIf { row.optBoolean("again") && m.writes && !talk.running })
         "choices" -> Options(m, talk, row)
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
         "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"))
@@ -95,14 +96,37 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
 }
 
 @Composable
-private fun Fault(m: Mobile, text: String) {
+private fun Fault(m: Mobile, text: String, again: Talk?) {
     val layers = LocalLayers.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    Box(
-        Modifier.fillMaxWidth().keep { bounds = it }.clip(RoundedCornerShape(Round.md)).background(C.danger)
-            .tap(tag = "turn-error", hold = { layers.menu(bounds, listOf(Choice(tr("エラーをコピー"), "copy") { m.copy(text) }), Corner.Free) }) {}
-            .padding(horizontal = s(2), vertical = s(1)),
-    ) { Txt(text, color = C.dangerText) }
+    Column(Modifier.fillMaxWidth().keep { bounds = it }.clip(RoundedCornerShape(Round.md)).background(C.danger)) {
+        Box(
+            Modifier.fillMaxWidth()
+                .tap(tag = "turn-error", hold = { layers.menu(bounds, listOf(Choice(tr("エラーをコピー"), "copy") { m.copy(text) }), Corner.Free) }) {}
+                .padding(horizontal = s(2), vertical = s(1)),
+        ) { Txt(text, color = C.dangerText) }
+        if (again != null) Row(Modifier.fillMaxWidth().padding(start = s(2), end = s(2), bottom = s(2)), Arrangement.spacedBy(s(2))) {
+            FaultKey("refresh-cw", tr("もう一度"), "again", false) { again.again() }
+            FaultKey("arrow-left-right", tr("別のサービスで"), "again-else", true) { resendElsewhere(m, layers, again) }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.FaultKey(icon: String, label: String, tag: String, filled: Boolean, run: () -> Unit) {
+    val ink = if (filled) C.danger else C.dangerText
+    val base = if (filled) C.dangerText else Color.Transparent
+    val active = if (filled) C.dangerText.copy(alpha = .8f) else C.dangerPressed
+    val shape = RoundedCornerShape(99.dp)
+    Row(
+        Modifier.weight(1f).heightIn(min = TOUCH).press(tag, label, true, base, active, 99.dp, run = run)
+            .then(if (filled) Modifier else Modifier.border(1.dp, C.dangerText.copy(alpha = .6f), shape))
+            .padding(horizontal = s(2)),
+        Arrangement.spacedBy(s(1.5f), Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        Icon(icon, size = grip(rem(.875f)), tint = ink)
+        Txt(label, color = ink, lines = 1)
+    }
 }
 
 @Composable
