@@ -739,6 +739,9 @@ pub struct MainView {
     pub error: Option<SharedString>,
     pub faults: Vec<SharedString>,
     pub faults_open: bool,
+    seat: String,
+    seated: bool,
+    board_cards: Vec<crate::faults::Card>,
     pub undo_over_artifacts: bool,
     fault_seen: Option<(usize, usize)>,
     unrecorded_faults: Vec<SharedString>,
@@ -1053,13 +1056,6 @@ impl MainView {
                         .update(cx, |s, cx| s.set_place(place, workspace, cx));
                 }
             }),
-            cx.subscribe(
-                &crate::reminders::shared(cx),
-                |this, _, failed: &crate::reminders::Failed, cx| {
-                    this.error = Some(failed.0.clone());
-                    cx.notify();
-                },
-            ),
             cx.observe(&crate::update::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&crate::reminders::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&crate::mcp_http::shared(cx), |_, _, cx| cx.notify()),
@@ -1071,13 +1067,23 @@ impl MainView {
                     cx.notify();
                 },
             ),
-            cx.subscribe(
-                &crate::update::shared(cx),
-                |this, _, failed: &crate::update::Failed, cx| {
-                    this.error = Some(failed.0.clone());
+            cx.observe(&crate::faults::shared(cx), |this, board, cx| {
+                let now = board.read(cx).cards_of(&this.seat).to_vec();
+                if this.board_cards != now {
+                    this.board_cards = now;
                     cx.notify();
-                },
-            ),
+                }
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if this.seated && window.is_window_active() {
+                    this.tell_board(
+                        crate::faults::Cmd::Use {
+                            seat: this.seat.clone(),
+                        },
+                        cx,
+                    );
+                }
+            }),
             cx.observe_in(&db, window, |this, _, window, cx| {
                 this.deliver_notices(window, cx)
             }),
@@ -1510,6 +1516,9 @@ impl MainView {
                 .or_else(|| crate::theme::take_failure(cx).map(Into::into)),
             faults: Vec::new(),
             faults_open: false,
+            seat: malakt_core::model::new_id(),
+            seated: false,
+            board_cards: Vec::new(),
             undo_over_artifacts: false,
             fault_seen: None,
             unrecorded_faults: Vec::new(),
@@ -5366,7 +5375,37 @@ impl MainView {
         cx.notify();
     }
 
+    fn tell_board(&self, cmd: crate::faults::Cmd, cx: &mut Context<Self>) {
+        let board = crate::faults::shared(cx);
+        cx.defer(move |cx| board.update(cx, |board, cx| board.send(cmd, cx)));
+    }
+
+    fn take_seat(&mut self, cx: &mut Context<Self>) {
+        if self.seated || self.embedded {
+            return;
+        }
+        self.seated = true;
+        let seat = self.seat.clone();
+        cx.on_release(|this, cx| {
+            let seat = this.seat.clone();
+            crate::faults::shared(cx).update(cx, |board, cx| {
+                board.send(crate::faults::Cmd::Leave { seat }, cx)
+            });
+        })
+        .detach();
+        self.tell_board(crate::faults::Cmd::Join { seat }, cx);
+    }
+
+    pub fn shown_faults(&self) -> Vec<SharedString> {
+        self.board_cards
+            .iter()
+            .map(|card| SharedString::from(card.text.clone()))
+            .chain(self.faults.iter().cloned())
+            .collect()
+    }
+
     pub fn hold_fault(&mut self, cx: &mut Context<Self>) {
+        self.take_seat(cx);
         if let Some(error) = &self.error {
             if self.fault_seen != Some((error.as_ptr() as usize, error.len())) {
                 let own = SharedString::from(error.to_string());
@@ -5388,6 +5427,10 @@ impl MainView {
     }
 
     pub fn close_faults(&mut self, cx: &mut Context<Self>) {
+        if !self.board_cards.is_empty() {
+            self.board_cards.clear();
+            self.tell_board(crate::faults::Cmd::Close, cx);
+        }
         self.faults.clear();
         self.faults_open = false;
         self.fault_seen = None;

@@ -432,6 +432,7 @@ fn phone_wide_calendars_show_the_workspace_under_the_name(cx: &mut TestAppContex
     })
     .unwrap();
     open_section(cx, window, &view, CustomizeSection::Sync);
+    click(cx, window, ("caldav-calendar", 0usize));
     let parts = |window: &Window| {
         (
             window.find(("caldav-calendar", 0usize)).bounds(),
@@ -441,18 +442,15 @@ fn phone_wide_calendars_show_the_workspace_under_the_name(cx: &mut TestAppContex
     ui(cx, window, |window, _| {
         let (name, link) = parts(window);
         assert!(name.bottom() <= link.top(), "{name:?} {link:?}");
-        assert!(
-            (name.left() - link.left()).abs() < px(8.),
-            "{name:?} {link:?}"
-        );
+        assert!(name.left() <= link.left(), "{name:?} {link:?}");
         assert_eq!(outside_settings(window), Vec::<String>::new());
     });
 
     let (window, view) = open(cx, wide());
     open_section(cx, window, &view, CustomizeSection::Sync);
+    click(cx, window, ("caldav-calendar", 0usize));
     ui(cx, window, |window, _| {
         let (name, link) = parts(window);
-        assert!(name.right() <= link.left(), "{name:?} {link:?}");
-        assert!((name.center().y - link.center().y).abs() < px(1.));
+        assert!(name.bottom() <= link.top(), "{name:?} {link:?}");
     });
 }

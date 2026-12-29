@@ -8369,6 +8369,14 @@ impl MainView {
             .when(t < 1., |d| d.opacity(t))
             .occlude()
             .child(self.drops.mark(cx.entity().downgrade(), None, false))
+            .child(
+                overlay_grip("dialog-top-grip", cx)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(HEADER_HEIGHT),
+            )
             .capture_any_mouse_down(cx.listener(|this, _, _, _| {
                 this.outside_busy = this.person_naming.is_some()
                     || this.preset_naming.is_some()
@@ -8402,7 +8410,7 @@ impl MainView {
                     .elevate(Elevation::High, cx)
                     .child(
                         row()
-                            .child(div().flex_1().text_lg().child(title.into()))
+                            .child(dialog_title(title.into(), cx))
                             .child(feel::gloss(
                                 button("dialog-close")
                                     .icon(app_icon("x"))
@@ -13640,7 +13648,8 @@ impl MainView {
     }
 
     fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let latest = self.faults.last().filter(|_| self.unlocked(cx))?.clone();
+        let faults = self.shown_faults();
+        let latest = faults.last().filter(|_| self.unlocked(cx))?.clone();
         let theme = cx.theme().clone();
         let close = feel::gloss(
             button("fault-close")
@@ -13653,9 +13662,9 @@ impl MainView {
                     this.close_faults(cx);
                 })),
         );
-        let more = self.faults.len() - 1;
+        let more = faults.len() - 1;
         let body = if self.faults_open {
-            let all: Vec<SharedString> = self.faults.iter().rev().cloned().collect();
+            let all: Vec<SharedString> = faults.into_iter().rev().collect();
             let copied = all.join("\n");
             col()
                 .gap_2()
@@ -14559,6 +14568,33 @@ pub fn text_tint(
     } else {
         style.bg(cx.theme().primary.opacity(0.15))
     }
+}
+
+#[derive(Default)]
+struct OverlayPressed(Rc<Cell<bool>>);
+
+impl gpui_kit::Global for OverlayPressed {}
+
+pub(crate) fn overlay_grip(id: &'static str, cx: &mut App) -> Stateful<Div> {
+    let pressed = cx.default_global::<OverlayPressed>().0.clone();
+    window_grip(id, pressed)
+}
+
+pub(crate) fn dialog_title(title: SharedString, cx: &mut App) -> Div {
+    div()
+        .flex_1()
+        .relative()
+        .text_lg()
+        .child(
+            overlay_grip("dialog-title-grip", cx)
+                .absolute()
+                .top(rems(-1.))
+                .left(rems(-1.))
+                .right_0()
+                .bottom_0()
+                .test_support(),
+        )
+        .child(title)
 }
 
 pub(crate) fn window_grip(id: impl Into<ElementId>, pressed: Rc<Cell<bool>>) -> Stateful<Div> {

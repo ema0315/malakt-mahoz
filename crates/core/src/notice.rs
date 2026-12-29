@@ -315,6 +315,38 @@ impl Store {
         Ok(true)
     }
 
+    pub fn put_fault_notice(&mut self, key: &str, text: &str) -> Result<bool> {
+        let tx = crate::store::writing(&mut self.conn)?;
+        let prefix = format!("fault:{key}:");
+        let unread: Option<(String, String)> = tx
+            .query_row(
+                "SELECT dedupe, text FROM notices WHERE kind = ?1 AND read_at IS NULL \
+                 AND substr(dedupe, 1, length(?2)) = ?2",
+                params![NoticeKind::Fault.as_str(), prefix],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match unread {
+            Some((_, shown)) if shown == text => return Ok(false),
+            Some((dedupe, _)) => {
+                tx.execute(
+                    "UPDATE notices SET text = ?2 WHERE dedupe = ?1",
+                    params![dedupe, text],
+                )?;
+            }
+            None => {
+                let dedupe = format!("{prefix}{}", new_id());
+                insert_plain(&tx, NoticeKind::Fault, text, "", &dedupe, now_ms())?;
+                tx.execute(
+                    "UPDATE notices SET delivered_at = created_at WHERE dedupe = ?1",
+                    params![dedupe],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn notices(&self, limit: usize) -> Result<Vec<Notice>> {
         let sql =
             format!("SELECT {COLUMNS} FROM notices ORDER BY created_at DESC, id DESC LIMIT ?1");
@@ -829,6 +861,20 @@ mod tests {
         let left = s.notices(10_000).unwrap();
         assert_eq!(left.len(), 520);
         assert_eq!(left.iter().filter(|n| !n.is_unread()).count(), 260);
+    }
+
+    #[test]
+    fn a_fault_of_one_key_is_rewritten_until_it_is_read() {
+        let (mut s, _, _) = setup();
+        assert!(s.put_fault_notice("k3vq9m2x", "p7wd1nzs 2").unwrap());
+        assert!(!s.put_fault_notice("k3vq9m2x", "p7wd1nzs 2").unwrap());
+        assert!(s.put_fault_notice("k3vq9m2x", "p7wd1nzs 1").unwrap());
+        let listed = s.notices(10).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].text, "p7wd1nzs 1");
+        s.mark_all_notices_read().unwrap();
+        assert!(s.put_fault_notice("k3vq9m2x", "p7wd1nzs 3").unwrap());
+        assert_eq!(s.notices(10).unwrap().len(), 2);
     }
 
     #[test]

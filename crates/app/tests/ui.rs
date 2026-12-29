@@ -6999,12 +6999,11 @@ fn reminders_refused_by_the_os_turn_back_off(cx: &mut TestAppContext) {
     pick_sync_provider(cx, window, &view, "caldav-pick-reminders");
     cx.run_until_parked();
     assert!(!store(cx, |s| s.reminders_enabled().unwrap()));
-    cx.update(|cx| {
-        assert_eq!(
-            view.read(cx).error.as_deref(),
-            Some("リマインダーへのアクセスが許可されていません")
-        )
-    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        told(cx, &view),
+        ["リマインダーへのアクセスが許可されていません"]
+    );
 }
 
 #[allow(clippy::type_complexity)]
@@ -7249,7 +7248,7 @@ fn a_failed_update_closes_its_window_and_shows_the_error(cx: &mut TestAppContext
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(view
-            .faults
+            .shown_faults()
             .iter()
             .chain(&view.error)
             .any(|fault| fault.as_ref() == "名前はまだ無い。"));
@@ -7425,12 +7424,11 @@ fn a_bad_download_is_reported_but_being_offline_is_not(cx: &mut TestAppContext) 
         )),
         Ok(()),
     );
-    cx.update(|cx| {
-        assert_eq!(
-            view.read(cx).error.as_deref(),
-            Some("v0.2.0 の a.zip が SHA256SUMS と合いません。")
-        )
-    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        told(cx, &view),
+        ["v0.2.0 の a.zip が SHA256SUMS と合いません。"]
+    );
     assert!(!offers_update(cx, window));
 }
 
@@ -9330,6 +9328,79 @@ fn a_failure_stays_in_a_card_until_closed_and_is_listed(cx: &mut TestAppContext)
     assert!(!found(cx, window, "fault-card"));
 }
 
+fn raise(cx: &mut TestAppContext, parts: &[&str], text: &str) {
+    let parts = parts.iter().map(|part| (*part).to_owned()).collect();
+    cx.update(|cx| malakt_mahoz::faults::raise("q7xk2mvp", parts, text.into(), cx));
+    cx.run_until_parked();
+}
+
+fn told(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<String> {
+    cx.update(|cx| {
+        view.read(cx)
+            .shown_faults()
+            .iter()
+            .map(|text| text.to_string())
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn a_background_failure_is_one_card_in_one_window(cx: &mut TestAppContext) {
+    start(cx);
+    let (first, first_view) = open(cx, wide());
+    let (second, second_view) = open(cx, wide());
+    ui(cx, first, |_, _| {});
+    ui(cx, second, |_, _| {});
+    raise(cx, &["a", "b"], "吾輩は猫である。");
+    raise(cx, &["a"], "名前はまだ無い。");
+    let shown = [told(cx, &first_view), told(cx, &second_view)].concat();
+    assert_eq!(shown, ["名前はまだ無い。"]);
+    let listed = store(cx, |s| s.notices(10).unwrap());
+    assert_eq!(listed.len(), 1);
+
+    let (window, view, other) = if told(cx, &first_view).is_empty() {
+        (second, second_view, first_view)
+    } else {
+        (first, first_view, second_view)
+    };
+    click(cx, window, "fault-close");
+    cx.run_until_parked();
+    assert!(told(cx, &view).is_empty());
+    raise(cx, &["a"], "名前はまだ無い。");
+    assert!(told(cx, &view).is_empty());
+    assert!(told(cx, &other).is_empty());
+    raise(cx, &["a", "c"], "吾輩は猫である。");
+    let shown = [told(cx, &view), told(cx, &other)].concat();
+    assert_eq!(shown, ["吾輩は猫である。"]);
+}
+
+#[gpui_kit::test]
+fn a_background_failure_is_shown_and_closed_across_processes(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (here, here_view) = open(a, wide());
+    let (there, there_view) = open(b, wide());
+    ui(a, here, |_, _| {});
+    ui(b, there, |_, _| {});
+    pump(a, b);
+    raise(a, &["a"], "吾輩は猫である。");
+    pump(a, b);
+    let shown = [told(a, &here_view), told(b, &there_view)].concat();
+    assert_eq!(shown, ["吾輩は猫である。"]);
+    if told(a, &here_view).is_empty() {
+        click(b, there, "fault-close");
+    } else {
+        click(a, here, "fault-close");
+    }
+    pump(a, b);
+    assert!(told(a, &here_view).is_empty());
+    assert!(told(b, &there_view).is_empty());
+}
+
 #[gpui_kit::test]
 fn the_ai_shell_is_chosen_in_customize(cx: &mut TestAppContext) {
     start(cx);
@@ -10561,7 +10632,11 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         .id
         .clone();
     assert!(!server.lock().calls.is_empty());
+    assert!(!found(cx, window, ("caldav-link", 0usize)));
+    click(cx, window, ("caldav-calendar", 0usize));
     assert!(visible(cx, window, ("caldav-link", 0usize)));
+    click(cx, window, ("caldav-calendar", 0usize));
+    assert!(!found(cx, window, ("caldav-link", 0usize)));
 
     click(cx, window, ("caldav-on", 0usize));
     cx.run_until_parked();
@@ -10587,6 +10662,7 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         s.caldav_calendars(&a.id).unwrap()
     });
     assert_eq!(cals[0].workspace_id.as_ref(), Some(&child));
+    click(cx, window, ("caldav-calendar", 0usize));
     click(cx, window, ("caldav-link", 0usize));
     pick(cx, window, "新しいワークスペース");
     let all = store(cx, |s| s.workspaces().unwrap());
@@ -17485,10 +17561,9 @@ fn caldav_works_from_another_process_window(a: &mut TestAppContext, b: &mut Test
         assert!(window.find(("caldav-error", 0usize)).visible())
     });
     let shown = failed.error.clone().unwrap();
-    for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
-        let error = view_error(cx, v).unwrap_or_default();
-        assert!(error.contains(&shown), "{error}");
-    }
+    let cards = [told(a, &main_view), told(b, &view)].concat();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(cards[0].contains(&shown), "{cards:?}");
     assert!(!child_synced.load(std::sync::atomic::Ordering::SeqCst));
 
     ui(b, window, |window, cx| {
@@ -17585,9 +17660,7 @@ fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut
     );
     assert!(!staged.dir.exists());
     click(b, window, "dialog-close");
-    for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
-        assert_eq!(view_error(cx, v).as_deref(), Some("r4kz8wqn"));
-    }
+    assert_eq!([told(a, &main_view), told(b, &view)].concat(), ["r4kz8wqn"]);
     assert!(!offers_update(b, window));
 }
 
@@ -17635,8 +17708,7 @@ fn reminders_work_from_another_process_window(a: &mut TestAppContext, b: &mut Te
         pick_sync_provider(b, window, &view, "caldav-pick-reminders");
         pump(a, b);
         assert!(!store(a, |s| s.reminders_enabled().unwrap()));
-        assert_eq!(view_error(b, &view).as_deref(), Some("k2vq8xmz"));
-        assert_eq!(view_error(a, &main_view).as_deref(), Some("k2vq8xmz"));
+        assert_eq!([told(a, &main_view), told(b, &view)].concat(), ["k2vq8xmz"]);
         wait_sub_closed(b, window);
         ui(b, window, |window, cx| tap(window, "dialog-close", cx));
     }
@@ -25107,4 +25179,40 @@ fn the_lock_screen_shows_the_main_bot_unless_it_is_turned_off(cx: &mut TestAppCo
     cx.update(|cx| view.update(cx, |v, cx| assert!(v.set_lock_screen_bot(false, cx))));
     cx.run_until_parked();
     ui(cx, window, |window, _| assert!(unseen(window, "lock-face")));
+}
+
+#[gpui_kit::test]
+fn the_title_of_a_dialog_moves_the_window(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        let grip = window.within("dialog").find("dialog-title-grip").bounds();
+        let close = window.within("dialog").find("dialog-close").bounds();
+        assert!(grip.right() <= close.left());
+        at = Some(grip.center());
+    });
+    let at = at.unwrap();
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, None, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        cx.window_control_under_mouse(window),
+        Some(gpui_kit::WindowControlArea::Drag)
+    );
+    let to = at - gpui_kit::point(px(6.), px(3.));
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    assert_eq!(cx.window_moves_started(window), 1);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    click(cx, window, "dialog-close");
+    cx.update(|cx| assert_ne!(view.read(cx).modal, Modal::Appearance));
 }
