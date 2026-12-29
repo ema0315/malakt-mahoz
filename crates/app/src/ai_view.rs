@@ -946,6 +946,16 @@ const TAB_BAR_GUTTER: f32 = 16.;
 
 type TabView = (Option<u64>, usize, Pixels);
 
+fn selected_tab_width(area: Pixels, taken: Pixels, others: f32) -> Pixels {
+    let wide = px(TAB_SELECTED).min(area - px(90.)).max(px(96.));
+    let fit = area - taken - px(TAB_ICON) * others;
+    if fit < px(TAB_NAMED) {
+        wide
+    } else {
+        wide.min(fit)
+    }
+}
+
 struct ListedTab {
     id: Option<u64>,
     label: SharedString,
@@ -7808,13 +7818,13 @@ impl AiPane {
             .map(|group| terms.group_shown(group.id).len())
             .sum();
         let others = shown.saturating_sub(folded + 1).max(1) as f32;
-        let selected = px(TAB_SELECTED).min(area - px(90.)).max(px(96.));
         let groups = terms.groups.len();
         let ai_shown = usize::from(terms.ai_visible());
         let gaps =
             theme.font_size * 0.25 * (count - folded.min(count) + groups).saturating_sub(1) as f32
                 + theme.font_size * 0.375 * (1 + ai_shown) as f32;
         let taken = px(TAB_GRIP + 1.) + gaps + px((TAB_CHIP + TAB_GROUP_EDGE) * groups as f32);
+        let selected = selected_tab_width(area, taken, others);
         let share = (area - selected - taken) / others;
         let named = share >= px(TAB_NAMED);
         let closable = !beside && (!shrunk || share >= px(TAB_CLOSABLE));
@@ -9430,8 +9440,17 @@ fn open_dropped_pages(shared: &Entity<term::Terms>, pages: Vec<String>, cx: &mut
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_at, docked_chat_width, docked_width, mark_end, px, selected_text, short_path, ShellPos,
+        byte_at, docked_chat_width, docked_width, mark_end, px, selected_tab_width, selected_text,
+        short_path, ShellPos,
     };
+
+    #[test]
+    fn the_open_tab_narrows_until_the_icons_of_the_others_fit() {
+        assert_eq!(selected_tab_width(px(400.), px(40.), 3.), px(180.));
+        assert_eq!(selected_tab_width(px(250.), px(40.), 3.), px(102.));
+        assert_eq!(selected_tab_width(px(228.), px(40.), 3.), px(80.));
+        assert_eq!(selected_tab_width(px(227.), px(40.), 3.), px(137.));
+    }
 
     #[test]
     fn the_selection_follows_the_characters() {
