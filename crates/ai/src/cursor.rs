@@ -4,6 +4,9 @@ use base64::Engine as _;
 use malakt_words::say;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use crate::control::{is_on, param_value, value_label, Choice, Control, Param};
+use crate::control::{param_for_ui, FAST};
 use std::path::{Path, PathBuf};
 
 use crate::chatgpt::GetFn;
@@ -13,7 +16,6 @@ pub const MODELS_URL: &str = "https://api.cursor.com/v1/models";
 const EFFORT: &str = "effort";
 const REASONING: &str = "reasoning";
 const THINKING: &str = "thinking";
-const FAST: &str = "fast";
 const SWITCH_IDS: [&str; 2] = [FAST, THINKING];
 const ID_EFFORT_TOKENS: [&str; 6] = ["xhigh", "medium", "high", "low", "max", "none"];
 const LABEL_TAIL_WORDS: [&str; 9] = [
@@ -27,21 +29,6 @@ const LABEL_TAIL_WORDS: [&str; 9] = [
     "Low",
     "Max",
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Param {
-    pub id: String,
-    pub value: String,
-}
-
-impl Param {
-    pub fn new(id: &str, value: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            value: value.to_owned(),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ValueDef {
@@ -76,20 +63,6 @@ pub struct Entry {
     pub parameters: Vec<ParamDef>,
     pub variants: Vec<Variant>,
     pub api: Vec<(String, Selection)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Choice {
-    pub value: String,
-    pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Control {
-    pub id: String,
-    pub label: String,
-    pub switch: bool,
-    pub choices: Vec<Choice>,
 }
 
 pub fn catalog(key: &str, get: &GetFn) -> Result<Vec<Entry>, String> {
@@ -256,18 +229,6 @@ fn param_label(parameters: &[ParamDef], param: &Param) -> String {
         return format!("{name}: {}", param.value);
     }
     format!("{}={}", param.id, param.value)
-}
-
-fn param_for_ui(param: &Param) -> String {
-    match (param.id.as_str(), param.value.as_str()) {
-        (FAST, "true") => "Fast".into(),
-        (FAST, "false") => "Standard".into(),
-        (_, "xhigh" | "extra-high") => "Extra High".into(),
-        (_, "high") => "High".into(),
-        (id, "true") => id.to_owned(),
-        (id, "false") => format!("{id}: off"),
-        (_, value) => value.to_owned(),
-    }
 }
 
 fn option_title(label: &str, params: &[Param]) -> String {
@@ -621,31 +582,6 @@ pub fn controls(entry: &Entry) -> Vec<Control> {
     controls
 }
 
-pub fn is_on(value: &str) -> bool {
-    value == "true" || value == "on"
-}
-
-pub fn value_label(control: &Control, value: &str) -> String {
-    if value.is_empty() {
-        return String::new();
-    }
-    if control.switch {
-        if is_on(value) {
-            return control.label.clone();
-        }
-        if control.id == FAST {
-            return "Standard".into();
-        }
-        return say!("{label} なし", label = control.label);
-    }
-    control
-        .choices
-        .iter()
-        .find(|c| c.value == value)
-        .map(|c| c.label.clone())
-        .unwrap_or_else(|| param_for_ui(&Param::new(&control.id, value)))
-}
-
 fn highest_effort(values: &[&str]) -> String {
     let Some(first) = values.first() else {
         return String::new();
@@ -668,10 +604,6 @@ fn fast_value(choices: &[Choice]) -> String {
         return "false".into();
     }
     choices.first().map(|c| c.value.clone()).unwrap_or_default()
-}
-
-pub fn param_value<'a>(params: &'a [Param], id: &str) -> Option<&'a str> {
-    params.iter().find(|p| p.id == id).map(|p| p.value.as_str())
 }
 
 fn has(variant: &Variant, want: &Param) -> bool {

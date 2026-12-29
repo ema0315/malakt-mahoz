@@ -3,11 +3,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::cursor::{Choice, Control, Param};
+use crate::control::{is_on, value_label, Choice, Control, Param, FAST};
 use crate::provider::Provider;
 use crate::seat;
 
-const FAST: &str = "fast";
 const PERSISTENT: &str = "persistent";
 const PERSISTENT_MODEL: &str = "gpt-6.3-astra";
 
@@ -48,8 +47,8 @@ pub fn knobs(model: &str) -> Vec<Value> {
         .iter()
         .map(|control| {
             let choices = control.choices.iter().map(|choice| {
-                let name = crate::cursor::value_label(control, &choice.value);
-                let on = crate::cursor::is_on(&choice.value);
+                let name = value_label(control, &choice.value);
+                let on = is_on(&choice.value);
                 json!({"id": choice.value, "name": name, "on": on})
             });
             json!({
@@ -83,7 +82,7 @@ impl Speed {
         let on = |id: &str| {
             values(params, model)
                 .iter()
-                .any(|p| p.id == id && crate::cursor::is_on(&p.value))
+                .any(|p| p.id == id && is_on(&p.value))
         };
         Self {
             fast: on(FAST),
