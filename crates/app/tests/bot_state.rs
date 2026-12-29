@@ -2388,8 +2388,10 @@ fn shows_a_failure_in_one_short_line_here(cx: &mut TestAppContext, spot: Spot) {
         Item::Error("感じがあったばかりである。".into()),
         "{spot:?}"
     );
-    let one_line = bounds_here(cx, &here, ("ai-error", fresh)).size.height;
-    let stored_long = bounds_here(cx, &here, ("ai-error", fresh + 1)).size.height;
+    let one_line = bounds_here(cx, &here, ("ai-error-body", fresh)).size.height;
+    let stored_long = bounds_here(cx, &here, ("ai-error-body", fresh + 1))
+        .size
+        .height;
     assert_eq!(stored_long, one_line, "{spot:?}");
 }
 every_place!(
@@ -15388,4 +15390,47 @@ fn asks_a_failed_answer_again_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_asks_a_failed_answer_again,
     asks_a_failed_answer_again_here
+);
+
+fn keeps_round_corners_on_a_bad_end_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+    (item, button): (Option<Item>, &'static str),
+) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    say_here(cx, &here, "どこで生れたか");
+    settle_here(cx, &world, &here, 0);
+    let mut at = 1;
+    if let Some(item) = item {
+        let on = here.cx(cx);
+        let talk = on.update(|cx| here.chat.read(cx).session().clone());
+        on.update(|cx| {
+            talk.update(cx, |s, cx| {
+                at = s.items.len();
+                s.items.push(item);
+                cx.notify();
+            })
+        });
+        on.run_until_parked();
+    }
+    keeps_round_corners_here(cx, &here, (button, at), spot);
+}
+every_place_for_each!(
+    every_place_keeps_round_corners_on_a_bad_end,
+    keeps_round_corners_on_a_bad_end_here,
+    {
+        failed => (None, "ai-again"),
+        stopped => (Some(Item::Notice("中止しました　3秒".into())), "ai-again"),
+        signed_out => (
+            Some(Item::Error(
+                format!(
+                    "{0} にサインインしていません。ターミナルで {0} を開いてサインインしてください",
+                    malakt_ai::provider::Compat::AGENTS[0].name
+                )
+                .into(),
+            )),
+            "ai-sign-in"
+        ),
+    }
 );
