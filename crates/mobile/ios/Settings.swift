@@ -215,6 +215,10 @@ private final class Spots {
     func inSight(_ high: CGFloat) -> Bool { rects.values.contains { $0.maxY > 0 && $0.minY < high } }
 }
 
+@MainActor private final class Folds: ObservableObject {
+    @Published var opened: Set<String> = []
+}
+
 @MainActor private final class SettingsSheet {
     private var mark = ""
     private var edition = 0
@@ -229,6 +233,7 @@ private final class Spots {
     var close: () -> Void = {}
     let here = Here()
     let spots = Spots()
+    let folds = Folds()
 
     func stamped(_ now: String) -> Int {
         if now != mark {
@@ -249,20 +254,21 @@ private struct SettingsBody: View {
     @Binding var find: String
     let aimed: String
     @State private var sheet = SettingsSheet()
+    @Environment(\.look) private var look
 
     var body: some View {
         let seat = Seat(m: m, fit: m.fitting)
         let pages = m.pagesOf(shown, seat, caught)
         let rail = all.rows("pages").map { ["id": $0.selfID, "name": $0.text("name"), "icon": $0.text("icon")] as Record }
         let arrange = arranged(all)
-        let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find, "arrange": arrange] as Record)
+        let mark = line(["rail": rail, "pages": pages, "fit": m.fitting, "about": about, "find": find, "arrange": arrange, "look": look] as Record)
         #if NAVIGATION_TEST
         let _ = Drawn.marked("settings", mark)
         #endif
         let _ = (sheet.seat, sheet.rail, sheet.pages, sheet.arrange) = (seat, rail, pages, arrange)
         let _ = (sheet.about, sheet.find, sheet.section, sheet.close) = (about, find, aimed, close)
         let _ = sheet.seek = { find = $0 }
-        SettingsList(m: m, sheet: sheet, edition: sheet.stamped(mark)).equatable()
+        SettingsList(m: m, sheet: sheet, folds: sheet.folds, edition: sheet.stamped(mark)).equatable()
             .animation(quint(0.2), value: m.stance(seat))
     }
 }
@@ -270,21 +276,19 @@ private struct SettingsBody: View {
 private struct SettingsList: View {
     let m: Mobile
     let sheet: SettingsSheet
+    @ObservedObject var folds: Folds
     let edition: Int
-    @State private var opened: Set<String> = []
-    @Environment(\.look) private var look
 
     private var here: Here { sheet.here }
     private var spots: Spots { sheet.spots }
 
     var body: some View {
-        let _ = look
         #if NAVIGATION_TEST
         let _ = Drawn.count("settings")
-        let _ = Drawn.marked("look of the settings", String(look))
+        let _ = Drawn.marked("bytes of the settings list", withUnsafeBytes(of: self) { $0.map { String($0, radix: 16) }.joined(separator: " ") })
         let _ = Self._printChanges()
         #endif
-        let slots = slots(sheet.pages, folding: sheet.arrange == "fold" && sheet.find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, opened: opened)
+        let slots = slots(sheet.pages, folding: sheet.arrange == "fold" && sheet.find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, opened: folds.opened)
         GeometryReader { room in
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
@@ -309,7 +313,7 @@ private struct SettingsList: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(EdgeInsets(top: 0, leading: s(6), bottom: 0, trailing: s(5))) }
                 ForEach(slots) { slot in
-                    SlotView(m: m, seat: seat, slot: slot, compact: sheet.arrange == "columns", about: sheet.about, close: sheet.close) { opened.formSymmetricDifference([$0]) }
+                    SlotView(m: m, seat: seat, slot: slot, compact: sheet.arrange == "columns", about: sheet.about, close: sheet.close) { folds.opened.formSymmetricDifference([$0]) }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .padding(EdgeInsets(top: 0, leading: s(5), bottom: 0, trailing: s(4)))
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
@@ -422,7 +426,12 @@ private struct SettingsList: View {
 }
 
 extension SettingsList: Equatable {
-    nonisolated static func == (a: SettingsList, b: SettingsList) -> Bool { a.edition == b.edition }
+    nonisolated static func == (a: SettingsList, b: SettingsList) -> Bool {
+        #if NAVIGATION_TEST
+        print("settings lists compared: \(a.edition) and \(b.edition)")
+        #endif
+        return a.edition == b.edition
+    }
 }
 
 private struct PageRail: View {
