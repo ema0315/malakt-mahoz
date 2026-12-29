@@ -6,7 +6,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
-use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
+use malakt_mahoz::caldav::{CalDav, MemorySecrets};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::{db, MainView};
 
@@ -426,7 +426,9 @@ fn an_unreachable_server_raises_no_card_and_a_card_leaves_after_a_sync_succeeds(
     server.lock().offline = true;
     click(cx, window, "caldav-sync");
     assert_eq!(faults(cx, &view), 0);
-    assert!(!visible(cx, window, ("caldav-error", 0usize)));
+    look(cx, window, |window, _| {
+        assert!(window.try_find(("caldav-error", 0usize)).is_none())
+    });
 
     server.lock().offline = false;
     let account = store(cx, |s| s.caldav_accounts().unwrap().remove(0).id);
