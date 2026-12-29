@@ -13848,42 +13848,13 @@ impl MainView {
                         .child(section),
                 );
             }
-            let status = n
-                .task_id
-                .as_ref()
-                .filter(|_| n.checkable())
-                .and_then(|t| self.notice_tasks.get(t).copied());
-            let lead = div()
-                .w_6()
-                .flex_none()
-                .flex()
-                .justify_center()
-                .map(|d| match status {
-                    Some(status) => {
-                        let id = id.clone();
-                        d.child(
-                            Checkbox::new(("notice-done", ix))
-                                .py(px(4.))
-                                .my(px(-4.))
-                                .accessibility_label(say!(
-                                    "「{title}」を完了にする",
-                                    title = n.task_title
-                                ))
-                                .checked(!status.is_open())
-                                .on_click(cx.listener(move |this, _: &bool, _, cx| {
-                                    cx.stop_propagation();
-                                    this.check_notice(&id, cx)
-                                })),
-                        )
-                    }
-                    None => d.child(app_icon(n.icon()).text_color(
-                        if n.kind == NoticeKind::Fault {
-                            theme.danger
-                        } else {
-                            theme.muted_foreground
-                        },
-                    )),
-                });
+            let lead = div().w_6().flex_none().flex().justify_center().child(
+                app_icon(n.icon()).text_color(if n.kind == NoticeKind::Fault {
+                    theme.danger
+                } else {
+                    theme.muted_foreground
+                }),
+            );
             let summary = n.summary();
             let place = n.failure().and_then(|failure| failure.place);
             let opened = self.opened_notice.as_deref() == Some(n.id.as_str());

@@ -670,7 +670,6 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
-    pub notice_tasks: HashMap<String, Status>,
     pub unread: u32,
     pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
@@ -761,7 +760,6 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
-            notice_tasks: Default::default(),
             unread: 0,
             pages: Vec::new(),
             workspaces: Vec::new(),
@@ -845,7 +843,6 @@ impl App {
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
         self.unread = self.store.unread_notice_count()?;
-        self.notice_tasks = self.store.notice_task_statuses(notices::SHOWN)?;
         self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;

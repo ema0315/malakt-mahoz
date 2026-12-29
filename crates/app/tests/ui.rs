@@ -2467,22 +2467,7 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
 
     click(cx, window, "open-notices");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
-    click(cx, window, ("notice-done", 0usize));
-    cx.update(|cx| {
-        let view = view.read(cx);
-        assert_eq!(view.modal, Modal::Notices);
-        assert_eq!(view.panel, None);
-        assert_eq!(view.unread_notices, 0);
-        let status = view.db.read(cx).store.task(&task.id).unwrap().status;
-        assert_eq!(status, malakt_core::Status::Completed);
-    });
-    click(cx, window, ("notice-done", 0usize));
-    cx.update(|cx| {
-        let view = view.read(cx);
-        assert_eq!(view.modal, Modal::Notices);
-        let status = view.db.read(cx).store.task(&task.id).unwrap().status;
-        assert_eq!(status, malakt_core::Status::NeedsAction);
-    });
+    assert!(!has_id(cx, window, ("notice-done", 0usize)));
 
     click(cx, window, ("notice", 0usize));
     cx.update(|cx| {
@@ -2526,25 +2511,6 @@ fn every_notices_button_reads_the_bot_reports(cx: &mut TestAppContext) {
         });
         click(cx, window, "dialog-close");
     }
-}
-
-#[gpui_kit::test]
-fn a_bot_comment_notice_has_no_done_box(cx: &mut TestAppContext) {
-    start(cx);
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| {
-            let task = db.store.add_task_in(None, "吾輩は").unwrap();
-            db.store
-                .add_bot_comment_notice("猫である", "名前は", "q7xk2mvp", "m2vx8rjd", &task.id)
-                .unwrap();
-        })
-    });
-    let (window, view) = open(cx, wide());
-    cx.run_until_parked();
-    click(cx, window, "open-notices");
-    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
-    assert!(has_id(cx, window, ("notice", 0usize)));
-    assert!(!has_id(cx, window, ("notice-done", 0usize)));
 }
 
 #[gpui_kit::test]
@@ -23145,14 +23111,13 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
         assert_eq!(v.unread_notices, 0);
     });
     let other = ids.iter().find(|id| **id != opened).unwrap().clone();
-    click(cx, window, ("notice-done", 1usize));
-    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 0));
+    assert!(!has_id(cx, window, ("notice-done", 1usize)));
     assert_eq!(
         store(cx, |s| (
             s.task(&opened).unwrap().status,
             s.task(&other).unwrap().status
         )),
-        (Status::Completed, Status::Completed)
+        (Status::Completed, Status::NeedsAction)
     );
 }
 

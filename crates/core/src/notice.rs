@@ -165,13 +165,6 @@ impl Notice {
         self.read_at.is_none()
     }
 
-    pub fn checkable(&self) -> bool {
-        matches!(
-            self.kind,
-            NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Assigned
-        )
-    }
-
     pub fn is_new(&self, fresh: &HashSet<Id>) -> bool {
         self.is_unread() || fresh.contains(&self.id)
     }
@@ -672,28 +665,6 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![limit as i64], from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn notice_task_statuses(
-        &self,
-        limit: usize,
-    ) -> Result<std::collections::HashMap<Id, Status>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT t.id, t.status FROM tasks t WHERE t.id IN \
-             (SELECT task_id FROM (SELECT task_id FROM notices \
-              ORDER BY created_at DESC, id DESC LIMIT ?1))",
-        )?;
-        let rows = stmt.query_map(params![limit as i64], |r| {
-            Ok((r.get::<_, Id>(0)?, r.get::<_, String>(1)?))
-        })?;
-        let mut out = std::collections::HashMap::new();
-        for row in rows {
-            let (id, status) = row?;
-            if let Some(status) = Status::parse(&status) {
-                out.insert(id, status);
-            }
-        }
-        Ok(out)
     }
 
     pub fn unread_notice_count(&self) -> Result<u32> {
@@ -1605,20 +1576,6 @@ mod tests {
         task(&mut s, "28 日後", Some(&day(28)), &[&me]);
         let sweep = s.sweep_due_alerts(now).unwrap();
         assert_eq!(sweep.made, 1);
-    }
-
-    #[test]
-    fn statuses_of_the_tasks_with_notices() {
-        let (mut s, me, _) = setup();
-        let a = task(&mut s, "a", Some("2026-12-24"), &[&me]);
-        let b = task(&mut s, "b", Some("2026-12-24"), &[&me]);
-        task(&mut s, "c", None, &[&me]);
-        s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
-        s.set_task_status(&b.id, Status::Completed).unwrap();
-        let statuses = s.notice_task_statuses(10).unwrap();
-        assert_eq!(statuses.len(), 2);
-        assert_eq!(statuses[&a.id], Status::NeedsAction);
-        assert_eq!(statuses[&b.id], Status::Completed);
     }
 
     #[test]
