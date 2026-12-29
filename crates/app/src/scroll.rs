@@ -180,6 +180,7 @@ mod tests {
         ("ai_settings.rs", include_str!("ai_settings.rs")),
         ("ai_view.rs", include_str!("ai_view.rs")),
         ("panes.rs", include_str!("panes.rs")),
+        ("plugins.rs", include_str!("plugins.rs")),
         ("render.rs", include_str!("render.rs")),
         ("state.rs", include_str!("state.rs")),
         ("term.rs", include_str!("term.rs")),

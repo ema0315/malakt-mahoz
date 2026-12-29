@@ -350,13 +350,10 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
             }
             let tools = converting(args);
             if !tools.is_empty() {
-                sent.push(
-                    say!(
-                        "プラグインのツールで変換して送ります: {tools}",
-                        tools = tools.join(say!("・"; "list"))
-                    )
-                    .into(),
-                );
+                sent.push(say!(
+                    "プラグインのツールで変換して送ります: {tools}",
+                    tools = tools.join(say!("・"; "list"))
+                ));
             }
             say!(
                 "ページのツール {name} に、次の中身を送ります。\n{paths}",
