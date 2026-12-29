@@ -1333,6 +1333,7 @@ pub struct Session {
     pub local_found: Vec<Server>,
     pub local_server: Option<Server>,
     pub local_searching: bool,
+    pub signed_out: Vec<Provider>,
     pub local_error: Option<SharedString>,
     local_search: u64,
     local_lacks: HashMap<String, HashSet<Lack>>,
@@ -2286,6 +2287,7 @@ impl Session {
             local_found: Vec::new(),
             local_server: None,
             local_searching: false,
+            signed_out: Vec::new(),
             local_error: None,
             local_search: 0,
             local_lacks: HashMap::new(),
@@ -9202,6 +9204,12 @@ impl Session {
         if self.ask_owner(cx, || Cmd::WantSavedModels) {
             return;
         }
+        self.signed_out = self.providers();
+        self.signed_out.retain(|p| {
+            p.compat()
+                .is_some_and(|agent| malakt_ai::acp::is_signed_out(agent.name))
+        });
+        cx.notify();
         self.read_ready(cx);
         let used: Vec<Provider> = self
             .providers()
@@ -10261,6 +10269,25 @@ impl Session {
         self.leave_phone();
         self.in_room(cx, |_, talks, chat| talks.rooms.again(chat));
         cx.notify();
+    }
+
+    pub fn sign_in(&mut self, service: &str, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::SignIn {
+            service: service.to_owned(),
+        }) {
+            return;
+        }
+        let found = self
+            .provider_named(service)
+            .and_then(|provider| Some((provider.compat()?, self.shell_beside(provider))));
+        let Some((agent, chosen)) = found else {
+            return;
+        };
+        let shell = crate::term::agent_shell(chosen.as_deref(), cx);
+        let line = malakt_ai::acp::sign_in_line(agent.base, &shell);
+        crate::term::shared(cx).update(cx, |terms, cx| {
+            terms.open_to_sign_in(chosen.as_deref(), &shell, &line, cx)
+        });
     }
 
     pub fn send(&mut self, text: &str, place: String, cx: &mut Context<Self>) -> bool {

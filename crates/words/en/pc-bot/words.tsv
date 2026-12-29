@@ -286,3 +286,5 @@ bot が削除されました	Bot deleted
 送り直せませんでした	Couldn't resend
 もう一度	Retry
 別のサービスで	Another service
+ターミナルでサインイン	Sign in in terminal
+{name}・要サインイン	{name} · Sign-in needed

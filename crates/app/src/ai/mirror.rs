@@ -203,6 +203,9 @@ pub enum Cmd {
     SetOpen {
         open: bool,
     },
+    SignIn {
+        service: String,
+    },
     SetProvider {
         provider: Provider,
     },
@@ -427,6 +430,7 @@ macro_rules! plain_fields {
             local_found,
             local_server,
             local_searching,
+            signed_out,
             local_error,
             local_lacks,
             lack_noticed,
@@ -996,6 +1000,7 @@ impl ipc::Shared for Session {
                 self.run_user_command(&command, cx);
             }
             Cmd::AskAgain => self.ask_again(cx),
+            Cmd::SignIn { service } => self.sign_in(&service, cx),
             Cmd::SaveKey { key } => self.save_key(&key, cx),
             Cmd::SearchLocal => self.search_local(cx),
             Cmd::Send { text, place } => {

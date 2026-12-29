@@ -887,6 +887,24 @@ impl Terms {
         Some(id)
     }
 
+    pub(crate) fn open_to_sign_in(
+        &mut self,
+        chosen: Option<&str>,
+        shell: &Shell,
+        line: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let profile = self.profile_to_type_in(chosen, shell);
+        let Some(id) = self.open_tab(profile.as_deref(), false, None, None, cx) else {
+            return;
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            let line = format!("{line}\r");
+            tab.terminal.input(&line);
+            tab.start_input = Some(line);
+        }
+    }
+
     fn open_tab(
         &mut self,
         profile: Option<&str>,

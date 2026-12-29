@@ -609,7 +609,11 @@ impl AiPicker {
             Entry::Service(p) => (
                 *p == session.provider,
                 None,
-                p.label().into(),
+                if session.signed_out.contains(p) {
+                    say!("{name}・要サインイン", name = p.label()).into()
+                } else {
+                    p.label().into()
+                },
                 service_hint(*p),
                 p.compat()
                     .map(|c| c.base.into())
