@@ -185,6 +185,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     let slack = world.slack.clone();
     let account = world.account.clone();
     let printer = Printer::default();
+    let slack_printer = printer.clone();
     let (gh, forge, forge_login, forge_progress, whoami, gh_progress) = (
         printer.clone(),
         printer.clone(),
@@ -408,14 +409,16 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         turn_grace: GRACE.get(),
         slack: Arc::new(move |link| {
             let state = slack.lock().unwrap().clone();
-            let echo =
-                |json: String, exit: i32| Spec::shell(&format!("echo '{json}'; exit {exit}"));
+            let echo = |text: String, exit: i32| {
+                let shown = Spec::shell(&format!("echo '{text}'; exit {exit}"));
+                slack_printer.print_then_exit(&text, exit, shown)
+            };
             let missing = Spec::direct("malakt-mahoz-no-such-program", Vec::new());
             match state.as_str() {
                 "missing" => vec![missing],
                 "hang" => vec![Spec::shell("sleep 30")],
                 "not_authed" => vec![echo(r#"{"ok":false,"error":"not_authed"}"#.into(), 1)],
-                "gone" => vec![Spec::shell("echo q7xk2mvp; exit 127")],
+                "gone" => vec![echo("q7xk2mvp".into(), 127)],
                 "slow" => vec![Spec::shell("sleep 120")],
                 _ => vec![
                     missing,
@@ -484,6 +487,10 @@ impl Default for Printer {
 
 impl Printer {
     fn print(&self, text: &str, shown_as: Spec) -> Spec {
+        self.print_then_exit(text, 0, shown_as)
+    }
+
+    fn print_then_exit(&self, text: &str, exit: i32, shown_as: Spec) -> Spec {
         let n = self
             .printed
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -491,9 +498,11 @@ impl Printer {
         std::fs::write(&path, format!("{text}\n")).unwrap();
         let path = path.to_string_lossy();
         let light = if cfg!(windows) {
-            Spec::direct("cmd", vec!["/C".into(), format!("type \"{path}\"")])
+            let line = format!("type \"{path}\" & exit {exit}");
+            Spec::direct("cmd", vec!["/C".into(), line])
         } else {
-            Spec::direct("cat", vec![path.into_owned()])
+            let line = format!("cat '{path}'; exit {exit}");
+            Spec::direct("sh", vec!["-c".into(), line])
         };
         Spec {
             display: shown_as.display,
@@ -3711,7 +3720,6 @@ fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_failed_slack_read_says_why_and_keeps_what_ran(cx: &mut TestAppContext) {
-    SLACK_WAIT.set(Duration::from_secs(1));
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     for (state, reason, ran) in [
         ("missing", "Slack CLI が見つかりません", URL),
@@ -3723,6 +3731,7 @@ fn a_failed_slack_read_says_why_and_keeps_what_ran(cx: &mut TestAppContext) {
         ("hang", "Slack の読み取りが時間切れになりました", "sleep 30"),
         ("gone", "Slack CLI が見つかりません", "終了コード 127"),
     ] {
+        SLACK_WAIT.set(Duration::from_secs(if state == "hang" { 1 } else { 5 }));
         let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
         *world.slack.lock().unwrap() = state.into();
         let task = new_task(cx, URL);
