@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -466,9 +467,8 @@ impl MainView {
                 true,
             ));
         let scrolled = div()
-            .id("plugin-files")
             .max_h(px(200.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(list.pr_3());
         col()
             .gap_2()
