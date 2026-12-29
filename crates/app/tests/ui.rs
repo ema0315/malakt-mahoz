@@ -7091,8 +7091,8 @@ fn updater(
     cx.update(|cx| {
         cx.set_global(Updater {
             available: true,
-            check: std::sync::Arc::new(move |skipped| {
-                check_log.lock().unwrap().push(skipped);
+            check: std::sync::Arc::new(move |wanted: malakt_mahoz::update::Wanted| {
+                check_log.lock().unwrap().push(wanted.skipped);
                 check.clone()
             }),
             install: std::sync::Arc::new(move |staged| {
