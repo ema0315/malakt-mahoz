@@ -903,9 +903,29 @@ fn a_notice_opens_its_task_where_a_comment_and_a_completion_clear_the_badge() {
     assert_eq!(notice["go"]["id"], task);
     act(&mut phone, json!({"act":"read_notice","id":notice["id"]}));
     assert_eq!(unread(&mut phone), json!([0, 1]));
-    act(&mut phone, json!({"act":"remove_notice","id":notice["id"]}));
+    let other = made(
+        &mut phone,
+        json!({"act":"add_task","scope":"unfiled","title":"名前はまだ無い。"}),
+    );
+    act(
+        &mut phone,
+        json!({"act":"date","id":other,"field":"due","value":today}),
+    );
     act(&mut phone, json!({"act":"sweep"}));
-    assert_eq!(unread(&mut phone), json!([0, 0]));
+    assert_eq!(unread(&mut phone), json!([1, 2]));
+    let shown: Value =
+        serde_json::from_str(&phone.call(&json!({"op":"screen","view":"notices"}).to_string()))
+            .unwrap();
+    let removed = shown["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["go"]["id"] == other)
+        .unwrap()["id"]
+        .clone();
+    act(&mut phone, json!({"act":"remove_notice","id":removed}));
+    act(&mut phone, json!({"act":"sweep"}));
+    assert_eq!(unread(&mut phone), json!([0, 1]));
 
     act(
         &mut phone,
