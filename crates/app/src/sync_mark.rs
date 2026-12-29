@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable, Size};
 use gpui_kit::*;
@@ -162,24 +163,34 @@ impl RenderOnce for SyncMark {
                 None => icon,
             }
         };
-        match face {
-            Face::Arrows => icon("refresh-cw").into_any_element(),
-            Face::Off => icon("refresh-cw-off").into_any_element(),
+        let (name, shown) = match face {
+            Face::Arrows => ("sync-face-arrows", icon("refresh-cw").into_any_element()),
+            Face::Off => ("sync-face-off", icon("refresh-cw-off").into_any_element()),
             Face::Turning => {
                 let spinner = Spinner::new().icon(app_icon("refresh-cw")).with_size(size);
-                match color {
+                let spinner = match color {
                     Some(color) => spinner.color(color).into_any_element(),
                     None => spinner.into_any_element(),
-                }
+                };
+                ("sync-face-turning", spinner)
             }
-            Face::Check => icon("check")
-                .with_animation("sync-check", appear(), |icon, t| {
-                    let scale = 0.6 + 0.4 * t;
-                    icon.transform(Transformation::scale(gpui_kit::size(scale, scale)))
-                        .opacity(t)
-                })
-                .into_any_element(),
-        }
+            Face::Check => (
+                "sync-face-check",
+                icon("check")
+                    .with_animation("sync-check", appear(), |icon, t| {
+                        let scale = 0.6 + 0.4 * t;
+                        icon.transform(Transformation::scale(gpui_kit::size(scale, scale)))
+                            .opacity(t)
+                    })
+                    .into_any_element(),
+            ),
+        };
+        div()
+            .id(name)
+            .flex()
+            .flex_none()
+            .child(shown)
+            .test_support()
     }
 }
 

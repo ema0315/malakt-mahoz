@@ -345,6 +345,20 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheSearchOfArtifactsStaysAboveTheKeyboard() {
+        guard ready() else { return }
+        openList()
+        touch("メニュー")
+        touch("アーティファクト")
+        write("artifact-search", "q7xk2mvp")
+        aboveKeyboard("artifact-search")
+        wait("words in the search") { (thing("artifact-search").value as? String)?.contains("q7xk2mvp") == true }
+        touch("dialog-close")
+        wait("closed artifacts") { !thing("artifact-search").exists }
+        wait("keyboard put away") { !keyboard.exists }
+    }
+
+    @MainActor
     func testTheDialogWithWordsStaysUnderTheFinger() {
         guard ready() else { return }
         choose("タスク")

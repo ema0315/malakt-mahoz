@@ -621,3 +621,36 @@ fn a_narrow_calendar_list_stays_inside_the_round_corners(cx: &mut TestAppContext
         round_corners_show_what_is_around(cx, window, &format!("narrow-caldav {choice:?}"));
     }
 }
+
+#[gpui_kit::test]
+fn the_sync_mark_of_an_account_turns_then_checks_then_rests(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    add_other(cx, window, &view);
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    let reaches = |cx: &mut TestAppContext, face: &'static str| {
+        for _ in 0..20 {
+            let mut shown = false;
+            look(cx, window, |window, _| {
+                shown = window.try_find(face).is_some()
+            });
+            if shown {
+                return true;
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(500));
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    };
+    assert!(reaches(cx, "sync-face-arrows"));
+    ui(cx, window, |window, cx| {
+        window.click("caldav-sync", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("sync-face-turning").is_some());
+    });
+    assert!(reaches(cx, "sync-face-check"));
+    assert!(reaches(cx, "sync-face-arrows"));
+}

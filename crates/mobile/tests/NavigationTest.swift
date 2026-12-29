@@ -690,7 +690,7 @@ private let turnLimit = 120
             ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer), ("page of an artifact saved", artifactSnapshot),
             ("draft on an artifact", artifactDraft), ("text written on an artifact", artifactSaved), ("request of an artifact", artifactAsks), ("certificate of an artifact", artifactCert),
             ("failed check", checkFailed), ("list of runs", runsListed),
-            ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
+            ("failure notice", noticeFailed), ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
             ("lock before a PC", pcLock), ("letters of a code", pcLetters), ("joining stopped", pcStopped), ("PC refused", pcRefused), ("PC accepted", pcAccepted),
             ("profile of a PC", mirrorShown), ("sync with a PC", mirrorSynced), ("PC that only shows", mirrorView), ("usage on a PC", mirrorUsage), ("model on a PC", mirrorModel),
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
@@ -1332,6 +1332,20 @@ private let turnLimit = 120
         await tap("notice:" + notice)
         await wait("task of the notice") { m.window.task == late && m.shell.int("unread") == 0 }
         check(Alerts.presents("news.\(key).\(notice)").contains(.banner) && Alerts.presents("alert.\(key).clock-1").isEmpty, "banners in front")
+    }
+
+    private func noticeFailed() async throws {
+        let failure: Record = ["what": "q7xk2mvp", "target": "m2vx8rjd", "reason": "w9tz4bnc", "count": 3, "detail": "h5pk7qse", "place": "Sync"]
+        _ = try await m.send(native("fault", ["text": "q7xk2mvp", "failure": failure]))
+        m.refresh()
+        await wait("failure notice") { m.shell.int("unread") > 0 }
+        guard let row = try await m.read(screen("notices")).rows("rows").first else { throw Failure("notice") }
+        check(row.int("many") == 3, "count of the failure")
+        let notice = row.selfID
+        await tap("通知")
+        await tap("notice:" + notice)
+        await tap("連携と同期")
+        await wait("settings of the failure") { button("peer-scope") != nil }
     }
 
     private func told() async throws -> (profile: String, id: String) {
