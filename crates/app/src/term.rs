@@ -18,6 +18,7 @@ use crate::feel::Lit;
 
 pub mod bot;
 pub mod groups;
+pub(crate) mod keep;
 pub mod mirror;
 pub(crate) mod phone;
 
@@ -216,6 +217,8 @@ pub struct Terms {
     pub register_mcp: bool,
     registered: std::collections::HashSet<String>,
     for_bot: Option<String>,
+    wsl_folder: Option<String>,
+    to_reopen: Vec<keep::Kept>,
     pub focus_bar: bool,
     pub show_downloads: bool,
     pub(crate) page_events: async_channel::Sender<(u64, crate::browser::Event)>,
@@ -393,6 +396,7 @@ impl Terms {
         })
         .detach();
         cx.observe(&db, |this, _, cx| {
+            this.reopen_kept(cx);
             this.refresh_artifacts(cx);
             this.rename_bot_tabs(cx);
         })
@@ -420,6 +424,8 @@ impl Terms {
             register_mcp: false,
             registered: std::collections::HashSet::new(),
             for_bot: None,
+            wsl_folder: None,
+            to_reopen: Vec::new(),
             focus_bar: false,
             show_downloads: false,
             page_events,
@@ -465,6 +471,7 @@ impl Terms {
             terms.restore_tabs_beside(cx);
             terms.settle_active();
             terms.restore_print_setup(cx);
+            terms.load_kept(cx);
         }
         terms
     }
@@ -930,6 +937,11 @@ impl Terms {
             .or(dir)
             .or_else(dirs::home_dir);
         let mut options = Options::of(&found, dir);
+        if let Some(folder) = self.wsl_folder.take() {
+            if found.kind == malakt_term::profile::Kind::Wsl {
+                options.args.extend(["--cd".to_owned(), folder]);
+            }
+        }
         if let Some((cols, rows)) = self.place {
             options.cols = cols;
             options.rows = rows;
