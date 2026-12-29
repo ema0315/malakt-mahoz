@@ -1,5 +1,6 @@
 mod common;
 
+#[cfg(unix)]
 use common::executable;
 use common::*;
 

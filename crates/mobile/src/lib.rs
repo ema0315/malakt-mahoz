@@ -28,7 +28,7 @@ use malakt_core::{
     Store,
 };
 use malakt_link::pair::{self, Event, Pair};
-use malakt_screens::{act, commands, data_tools, marked, plugins, screen, told, tui};
+use malakt_screens::{act, commands, data_tools, marked, plugins, screen, told};
 pub use malakt_screens::{settings_catalog, terminal_palette};
 use serde::Deserialize;
 use serde_json::{json, Value};
