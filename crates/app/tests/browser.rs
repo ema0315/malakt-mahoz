@@ -8651,3 +8651,50 @@ every_shell_place!(
     every_shell_place_lines_the_tabs_up_beside_the_page,
     tabs_line_up_beside_the_page_here
 );
+
+fn a_page_shown_by_a_bot_stays_in_the_browser_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    let pages: Vec<u64> = (0..2)
+        .map(|n| {
+            let url = format!("https://q7xk2mvp.example/{n}");
+            cx.update(|cx| {
+                term::shared(cx).update(cx, |terms, cx| terms.open_page_behind(&url, cx))
+            })
+            .expect("q7xk2mvp")
+        })
+        .collect();
+    pump(cx, &mut on);
+
+    cx.update(|cx| {
+        malakt_mahoz::ai_tools::run_view_tool(
+            "browser",
+            &json!({"action": "show", "tab": pages[1]}),
+            None,
+            cx,
+        )
+    })
+    .unwrap();
+    pump(cx, &mut on);
+
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+        place,
+        "{spot:?}"
+    );
+    assert_eq!(
+        terms(cx, |t| t.active_page().map(|p| p.id)),
+        Some(pages[1]),
+        "{spot:?}"
+    );
+    assert!(
+        visible(&mut on, window, ("browser-tab", pages[1] as usize)),
+        "{spot:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_keeps_a_page_shown_by_a_bot_in_the_browser,
+    a_page_shown_by_a_bot_stays_in_the_browser_here
+);
