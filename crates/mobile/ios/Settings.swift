@@ -210,8 +210,33 @@ private final class Spots {
     var seenTop: CGFloat = 0
     var tries = 0
     var watching = false
+    var aimed = false
 
     func inSight(_ high: CGFloat) -> Bool { rects.values.contains { $0.maxY > 0 && $0.minY < high } }
+}
+
+@MainActor private final class SettingsSheet {
+    private var mark = ""
+    private var edition = 0
+    var seat: Seat?
+    var rail: [Record] = []
+    var pages: [Record] = []
+    var arrange = ""
+    var about = ""
+    var find = ""
+    var section = ""
+    var seek: (String) -> Void = { _ in }
+    var close: () -> Void = {}
+    let here = Here()
+    let spots = Spots()
+
+    func stamped(_ now: String) -> Int {
+        if now != mark {
+            mark = now
+            edition += 1
+        }
+        return edition
+    }
 }
 
 private struct SettingsBody: View {
@@ -223,6 +248,7 @@ private struct SettingsBody: View {
     let close: () -> Void
     @Binding var find: String
     let aimed: String
+    @State private var sheet = SettingsSheet()
 
     var body: some View {
         let seat = Seat(m: m, fit: m.fitting)
@@ -233,27 +259,23 @@ private struct SettingsBody: View {
         #if NAVIGATION_TEST
         let _ = Drawn.marked("settings", mark)
         #endif
-        SettingsList(m: m, mark: mark, seat: seat, rail: rail, pages: pages, arrange: arrange, about: about, close: close, find: $find, targeted: !aimed.isEmpty, aimed: aimed).equatable()
+        let _ = (sheet.seat, sheet.rail, sheet.pages, sheet.arrange) = (seat, rail, pages, arrange)
+        let _ = (sheet.about, sheet.find, sheet.section, sheet.close) = (about, find, aimed, close)
+        let _ = sheet.seek = { find = $0 }
+        SettingsList(m: m, sheet: sheet, edition: sheet.stamped(mark)).equatable()
             .animation(quint(0.2), value: m.stance(seat))
     }
 }
 
 private struct SettingsList: View {
     let m: Mobile
-    let mark: String
-    let seat: Seat
-    let rail: [Record]
-    let pages: [Record]
-    let arrange: String
-    let about: String
-    let close: () -> Void
-    @Binding var find: String
-    let targeted: Bool
-    @State var aimed: String
+    let sheet: SettingsSheet
+    let edition: Int
     @State private var opened: Set<String> = []
-    @State private var here = Here()
-    @State private var spots = Spots()
     @Environment(\.look) private var look
+
+    private var here: Here { sheet.here }
+    private var spots: Spots { sheet.spots }
 
     var body: some View {
         let _ = look
@@ -262,21 +284,21 @@ private struct SettingsList: View {
         let _ = Drawn.marked("look of the settings", String(look))
         let _ = Self._printChanges()
         #endif
-        let slots = slots(pages, folding: arrange == "fold" && find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, opened: opened)
+        let slots = slots(sheet.pages, folding: sheet.arrange == "fold" && sheet.find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, opened: opened)
         GeometryReader { room in
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
                 HStack(spacing: 0) {
-                    PageRail(here: here, rows: rail, pages: pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
+                    PageRail(here: here, rows: sheet.rail, pages: sheet.pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
                     VStack(alignment: .leading, spacing: 0) {
-                        Entry(find, hint: tr("設定を検索"), icon: "search", clear: true) { find = $0 }
+                        Entry(sheet.find, hint: tr("設定を検索"), icon: "search", clear: true) { sheet.seek($0) }
                             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
-                        list(reader, seat, slots, room.size.height)
+                        if let seat = sheet.seat { list(reader, seat, slots, room.size.height) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .leftLine()
                 }
-                .background(Landing(here: here, aimed: targeted))
+                .background(Landing(here: here, aimed: !sheet.section.isEmpty))
                 .task(id: slots.count) { aim(reader, slots, room.size.height) }
             }
         }
@@ -287,7 +309,7 @@ private struct SettingsList: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(EdgeInsets(top: 0, leading: s(6), bottom: 0, trailing: s(5))) }
                 ForEach(slots) { slot in
-                    SlotView(m: m, seat: seat, slot: slot, compact: arrange == "columns", about: about, close: close) { opened.formSymmetricDifference([$0]) }
+                    SlotView(m: m, seat: seat, slot: slot, compact: sheet.arrange == "columns", about: sheet.about, close: sheet.close) { opened.formSymmetricDifference([$0]) }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .padding(EdgeInsets(top: 0, leading: s(5), bottom: 0, trailing: s(4)))
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
@@ -388,18 +410,19 @@ private struct SettingsList: View {
     }
 
     private func aim(_ reader: ScrollViewProxy, _ slots: [Slot], _ high: CGFloat) {
-        guard !aimed.isEmpty, let slot = slots.first(where: { ["page:\(aimed)", "section:\(aimed)", "card:\(aimed)"].contains($0.id) }) else {
+        let section = sheet.section
+        guard !spots.aimed, !section.isEmpty, let slot = slots.first(where: { ["page:\(section)", "section:\(section)", "card:\(section)"].contains($0.id) }) else {
             here.landed = true
             return
         }
-        aimed = ""
+        spots.aimed = true
         jump(reader, slot.id, slots, high)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { here.landed = true }
     }
 }
 
 extension SettingsList: Equatable {
-    nonisolated static func == (a: SettingsList, b: SettingsList) -> Bool { a.mark == b.mark }
+    nonisolated static func == (a: SettingsList, b: SettingsList) -> Bool { a.edition == b.edition }
 }
 
 private struct PageRail: View {

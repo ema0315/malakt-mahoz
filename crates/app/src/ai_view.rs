@@ -939,6 +939,8 @@ const TAB_NAMED: f32 = 80.;
 const TAB_CLOSABLE: f32 = 150.;
 const TAB_ICON: f32 = 36.;
 const TAB_CHIP: f32 = 84.;
+const TAB_GROUP_EDGE: f32 = 6.;
+const TAB_GRIP: f32 = 24.;
 const TAB_COLUMN: f32 = 220.;
 const TAB_BAR_GUTTER: f32 = 16.;
 
@@ -7807,7 +7809,13 @@ impl AiPane {
             .sum();
         let others = shown.saturating_sub(folded + 1).max(1) as f32;
         let selected = px(TAB_SELECTED).min(area - px(90.)).max(px(96.));
-        let share = (area - selected - px(TAB_CHIP) * terms.groups.len() as f32) / others;
+        let groups = terms.groups.len();
+        let ai_shown = usize::from(terms.ai_visible());
+        let gaps =
+            theme.font_size * 0.25 * (count - folded.min(count) + groups).saturating_sub(1) as f32
+                + theme.font_size * 0.375 * (1 + ai_shown) as f32;
+        let taken = px(TAB_GRIP + 1.) + gaps + px((TAB_CHIP + TAB_GROUP_EDGE) * groups as f32);
+        let share = (area - selected - taken) / others;
         let named = share >= px(TAB_NAMED);
         let closable = !beside && (!shrunk || share >= px(TAB_CLOSABLE));
         let bots = if terms
@@ -8319,11 +8327,17 @@ impl AiPane {
             )
         };
         if beside {
+            let filled = theme.font_size * 2.25 * count as f32;
+            let below = if filled > self.tab_scroll.bounds().size.height / 2. {
+                Anchor::BottomLeft
+            } else {
+                Anchor::TopLeft
+            };
             tabs = tabs.child(
                 row()
                     .flex_none()
                     .pl_2()
-                    .child(new_tab("term-new-below", Anchor::TopLeft)),
+                    .child(new_tab("term-new-below", below)),
             );
         }
         let area = row()
@@ -8972,7 +8986,7 @@ impl AiPane {
     fn render_strip_grip(&self) -> AnyElement {
         crate::render::window_grip("term-strip-grip", self.strip_pressed.clone())
             .flex_1()
-            .min_w(px(24.))
+            .min_w(px(TAB_GRIP))
             .h_full()
             .test_support()
             .into_any_element()
