@@ -7296,7 +7296,6 @@ every_place!(
 );
 
 fn copies_a_part_of_one_element_without_its_marks_here(cx: &mut TestAppContext, spot: Spot) {
-    use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{
         Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext,
     };
