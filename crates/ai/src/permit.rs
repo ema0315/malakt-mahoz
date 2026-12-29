@@ -4,10 +4,12 @@ use malakt_words::{say, tell};
 use serde_json::Value;
 
 use crate::api::{self, Group};
+use crate::page_files;
 use crate::tools::{expand_dir, person_by_id, short, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL};
 
 pub const GH: &str = "gh";
 pub const AUTO_RULES: &str = "set_auto_rules";
+pub const PAGE_TOOL: &str = "call_page_tool";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Run {
@@ -45,6 +47,7 @@ pub fn asks(name: &str, args: &Value) -> bool {
         "export_data" => export_path(args).is_ok_and(|p| p.exists()),
         "set_ai_settings" => args.get("auto_run").and_then(Value::as_bool) == Some(true),
         TERMINAL => matches!(action(args), "open" | "send"),
+        PAGE_TOOL => !page_files::paths(args).is_empty(),
         _ => api::tools()
             .iter()
             .any(|t| t.group != Group::Mcp && t.name == name && t.confirm),
@@ -164,6 +167,11 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         return Verdict::Run;
     }
     if nobody {
+        if name == PAGE_TOOL {
+            return Verdict::Refuse(say!(
+                "確認できる人がいない実行では、ページにファイルを送れません"
+            ));
+        }
         return Verdict::Refuse(if run.instructed {
             say!("定期実行とルーティンからは、削除と取り込みはできません")
         } else if run.caught {
@@ -322,6 +330,11 @@ pub fn app_question(name: &str, args: &Value) -> String {
 fn app_question_built_in(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
+        PAGE_TOOL => say!(
+            "ページのツール {name} に、次のファイルの中身を送ります。\n{paths}",
+            name = arg("name"),
+            paths = page_files::paths(args).join("\n")
+        ),
         "delete_theme" => say!(
             "テーマ「{name}」を削除します。元に戻せません。",
             name = arg("name")
@@ -417,6 +430,26 @@ mod tests {
             always: false,
             ruled: None,
         }
+    }
+
+    #[test]
+    fn a_page_tool_asks_only_when_it_sends_a_file() {
+        let plain = json!({"name": "q7xk2mvp", "input": {"k3vb8wza": "/y9fz3wqd"}});
+        let file = json!({"name": "q7xk2mvp", "input": {"k3vb8wza": {"$file": "/y9fz3wqd", "as": "base64"}}});
+        assert_eq!(judge(Run::default(), call(PAGE_TOOL, &plain)), Verdict::Run);
+        assert_eq!(judge(Run::default(), call(PAGE_TOOL, &file)), Verdict::Ask);
+        let auto = Run {
+            auto_run: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(auto, call(PAGE_TOOL, &file)), Verdict::Run);
+        let nobody = Run {
+            instructed: true,
+            auto_run: true,
+            ..Run::default()
+        };
+        assert!(refused(judge(nobody, call(PAGE_TOOL, &file))).contains("ファイル"));
+        assert!(app_question(PAGE_TOOL, &file).contains("/y9fz3wqd"));
     }
 
     fn refused(verdict: Verdict) -> &'static str {

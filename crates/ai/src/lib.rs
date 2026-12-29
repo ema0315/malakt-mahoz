@@ -52,6 +52,7 @@ pub mod local;
 pub mod moved;
 #[cfg(feature = "desktop")]
 pub mod page;
+pub mod page_files;
 pub mod peers;
 pub mod permit;
 pub mod picture;
