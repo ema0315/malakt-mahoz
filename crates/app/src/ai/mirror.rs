@@ -261,6 +261,10 @@ pub enum Cmd {
     SetError {
         error: Option<SharedString>,
     },
+    LeaveShell {
+        gone: ShellPlace,
+        dock_back: bool,
+    },
     PutShell {
         place: ShellPlace,
         of: Option<String>,
@@ -439,6 +443,7 @@ macro_rules! plain_fields {
             chat_window,
             shell_place,
             shell_of,
+            shell_views,
             conversation,
             locked_chat,
             error,
@@ -1036,6 +1041,7 @@ impl ipc::Shared for Session {
             Cmd::WaitingToParallel { ix } => self.waiting_to_parallel(ix, cx),
             Cmd::SetError { error } => self.set_error(error, cx),
             Cmd::PutShell { place, of } => self.put_shell(place, of, cx),
+            Cmd::LeaveShell { gone, dock_back } => self.leave_shell(gone, dock_back, cx),
             Cmd::SetChatWindow { window } => self.set_chat_window(window, cx),
             Cmd::SetThreads { window, show, open } => self.set_threads(window, show, open, cx),
             Cmd::SetThreadsWindow { window } => self.set_threads_window(window, cx),
@@ -1161,15 +1167,14 @@ pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
                 if s.threads_window.is_some_and(|w| w.proc == proc) {
                     s.set_threads(None, None, None, cx);
                 }
-                match s.shell_place {
-                    ShellPlace::Window(w) if w.proc == proc => {
-                        s.put_shell(ShellPlace::Closed, None, cx)
-                    }
-                    ShellPlace::Pane(v) if v.proc == proc => {
-                        s.put_shell(ShellPlace::Closed, None, cx)
-                    }
-                    _ => {}
-                }
+                s.drop_shells(
+                    |place| match place {
+                        ShellPlace::Window(window) => window.proc == proc,
+                        ShellPlace::Pane(pane) => pane.proc == proc,
+                        ShellPlace::Closed | ShellPlace::Docked => false,
+                    },
+                    cx,
+                );
             });
         },
         cx,
@@ -1296,6 +1301,11 @@ impl Session {
         let of = owner
             .as_ref()
             .and_then(|owner| owner.read(cx).share_keys.first().cloned());
+        if matches!(place, ShellPlace::Window(_) | ShellPlace::Pane(_)) {
+            self.shell_views.retain(|view| *view != place);
+            self.shell_views.push(place);
+            cx.notify();
+        }
         let docked = match (place, &owner) {
             (ShellPlace::Docked, Some(owner)) => Some(owner.clone()),
             _ => None,
@@ -1321,6 +1331,44 @@ impl Session {
             },
             cx,
         );
+    }
+
+    pub(crate) fn shell_homes(&self) -> Vec<ShellPlace> {
+        let current = Some(self.shell_place)
+            .filter(|place| matches!(place, ShellPlace::Window(_) | ShellPlace::Pane(_)));
+        let others = self.shell_views.iter().rev().copied();
+        current
+            .into_iter()
+            .chain(others.filter(|view| Some(*view) != current))
+            .collect()
+    }
+
+    pub(crate) fn leave_shell(
+        &mut self,
+        gone: ShellPlace,
+        dock_back: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ask_owner(cx, || Cmd::LeaveShell { gone, dock_back }) {
+            return;
+        }
+        if dock_back && matches!(self.shell_place, ShellPlace::Window(_)) {
+            self.shell_views.retain(|view| *view != gone);
+            let of = self.shell_of.clone();
+            self.put_shell(ShellPlace::Docked, of, cx);
+            return;
+        }
+        self.drop_shells(|view| view == gone, cx);
+    }
+
+    fn drop_shells(&mut self, gone: impl Fn(ShellPlace) -> bool, cx: &mut Context<Self>) {
+        self.shell_views.retain(|view| !gone(*view));
+        cx.notify();
+        if gone(self.shell_place) {
+            let next = self.shell_views.last().copied();
+            let of = self.shell_of.clone();
+            self.put_shell(next.unwrap_or(ShellPlace::Closed), of, cx);
+        }
     }
 
     fn place_shell(&mut self, place: ShellPlace, cx: &mut Context<Self>) {

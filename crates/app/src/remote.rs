@@ -236,6 +236,7 @@ pub struct Remote {
     profile: Value,
     ties: Value,
     autos: Value,
+    runs: Vec<String>,
     told: Option<(Vec<Value>, Value)>,
     telling: bool,
     locked: bool,
@@ -336,6 +337,7 @@ impl Remote {
             profile: Value::Null,
             ties: Value::Null,
             autos: Value::Null,
+            runs: Vec::new(),
             told: None,
             telling: false,
             locked: db::locked(cx),
@@ -366,8 +368,11 @@ impl Remote {
             }
         })
         .detach();
-        cx.observe(&crate::ai::shared(cx), |this, _, cx| this.follow_autos(cx))
-            .detach();
+        cx.observe(&crate::ai::shared(cx), |this, _, cx| {
+            this.follow_autos(cx);
+            this.follow_running(cx);
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(note) = heard.recv().await {
                 if this.update(cx, |this, cx| this.hear(note, cx)).is_err() {
@@ -920,6 +925,14 @@ impl Remote {
                 .any(|phone| phone.id == line.device && phone.can_edit)
     }
 
+    fn follow_running(&mut self, cx: &mut Context<Self>) {
+        let runs = crate::ai::follow::running(cx);
+        if self.runs != runs {
+            self.tell_all(&json!({"event": "changed"}));
+            self.runs = runs;
+        }
+    }
+
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
         let store = &self.db.read(cx).store;
         let version = (
@@ -1166,6 +1179,10 @@ impl Remote {
             }
             "cookies" if self.edits(&line) => self.cookies(line, ask, cx),
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
+            "follow" => {
+                let answer = self.talk(&line, what, &ask, cx);
+                line.answer(&ask, answer);
+            }
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(tell(VIEW_ONLY).into())),
             "hand" => self.hand(line, ask, cx),

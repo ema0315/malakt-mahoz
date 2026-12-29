@@ -11742,6 +11742,61 @@ every_place!(
     a_terminal_opened_by_a_bot_stays_with_that_bot_here
 );
 
+#[cfg(unix)]
+fn a_terminal_opened_by_a_bot_stays_in_the_terminal_pane_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let sh = profile("sh", "/bin/sh");
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+    let (tasks, view) = open(cx);
+    let (left, _right) = two_places(cx, &world, spot);
+    let on = left.cx(cx);
+    cx.update_window(tasks, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+            v.pane_pick = None;
+            v.put_term_in_pane(id, window, cx);
+        })
+    })
+    .unwrap();
+    ui(cx, tasks, |_, _| {});
+    settle(cx, &on);
+    let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(placed, ai::ShellPlace::Pane(_)), "{placed:?}");
+
+    world.reply(tool_reply("t0", "open_terminal", json!({})));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &left, "名前はまだ無い");
+    until_here(cx, &left, "どこで生れたか", |s| {
+        s.pending.is_some() || (!s.busy && !s.items.is_empty())
+    });
+    let asked = on.update(|cx| left.chat.read(cx).session().read(cx).pending.is_some());
+    if asked {
+        click_here(cx, &left, "ai-allow-always");
+    }
+    until_here(cx, &left, "とんと見当がつかぬ", |s| {
+        !s.busy && s.pending.is_none()
+    });
+    settle(cx, &on);
+
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+        placed,
+        "{spot:?}"
+    );
+    assert_eq!(docked_talks(cx).len(), 0, "{spot:?}");
+    if left.window != tasks {
+        assert!(!found_here(cx, &left, "ai-shell"), "{spot:?}");
+    }
+    cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
+}
+#[cfg(unix)]
+every_place!(
+    every_place_keeps_a_terminal_opened_by_a_bot_in_the_terminal_pane,
+    a_terminal_opened_by_a_bot_stays_in_the_terminal_pane_here
+);
+
 fn fits_long_links_in_every_bubble_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

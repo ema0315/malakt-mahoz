@@ -880,6 +880,13 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "screen:look" => look(path, far, ask, input),
         "screen:glyphs" => Ok(sorted_for_this_home(pass(path, far, ask, input)?)),
         "screen:draw" => draw(path, far, ask, input),
+        "screen:talk" => {
+            let mut ask = ask;
+            if let Some(until) = running_until(&far, &ask) {
+                ask["until"] = until;
+            }
+            pass(path, far, ask, input)
+        }
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
         "native:news" => news(path, far, ask),
@@ -1100,6 +1107,12 @@ fn tell(far: &Far, ask: Value) -> Result<Value> {
     Ok(if said.is_object() { said } else { json!({}) })
 }
 
+fn running_until(far: &Far, ask: &Value) -> Option<Value> {
+    let chat = ask["id"].as_str().filter(|_| ask["thread"].is_null())?;
+    let said = tell(far, json!({"do": "follow", "chat": chat, "peek": true})).ok()?;
+    (said["running"] == true).then(|| said["until"].clone())
+}
+
 fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let far = follow(path, far)?;
     let original = &ask["original"];
@@ -1111,13 +1124,16 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let text = edit["text"].as_str().or(ask["values"]["message"].as_str());
     let said = tell(
         &far,
-        json!({
-            "do": "say", "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
-            "workspace": original["workspace"], "text": text, "files": original["files"],
-        }),
+        match original["follow"] == true {
+            true => json!({"do": "follow", "chat": id}),
+            false => json!({
+                "do": "say", "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
+                "workspace": original["workspace"], "text": text, "files": original["files"],
+            }),
+        },
     );
     drop(moving);
-    if said.is_ok() {
+    if said.as_ref().is_ok_and(|said| said["running"] != false) {
         loop {
             let (revision, shown) = live.chat(id);
             if shown["running"] != true || !live.link().open() {

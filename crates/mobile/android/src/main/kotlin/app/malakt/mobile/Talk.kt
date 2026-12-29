@@ -170,7 +170,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
     }
 
     private fun join() {
-        if (!running && !m.mirrored && home == m.profile) start(follows = true) { "" }
+        if (!running && home == m.profile) start(follows = true) { "" }
     }
 
     private var turn = 0
