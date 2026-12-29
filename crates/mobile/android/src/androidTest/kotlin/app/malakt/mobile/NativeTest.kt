@@ -3374,6 +3374,23 @@ open class NativeTest : Screens() {
         until { ask(screen("notices")).rows("rows").any { it.text("text").contains("タイマー") } }
     }
 
+    @Test fun aNoticeIsFlickedAwayByTheFinger() {
+        ask(native("fault", "text" to CAT))
+        val rows = { ask(screen("notices")).rows("rows") }
+        val row = "notice:${rows().single().text("id")}"
+        on { run { load() } }
+        on { notices() }
+        await(row)
+        ready()
+        ui.onNodeWithTag(row).performTouchInput { swipe(center, center - Offset(30.dp.toPx(), 0f), 1000) }
+        ready()
+        ui.onNodeWithTag(row).assertIsDisplayed()
+        assertEquals(1, rows().size)
+        ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        until { rows().isEmpty() }
+        until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
+    }
+
     @Test fun aShellCommandRunsAfterItIsApproved() {
         on { window.go(Place("terminal")) }
         type("terminal-input", "sh printf 'q2sg9v' | tr a-z A-Z")

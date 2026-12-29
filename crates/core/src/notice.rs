@@ -507,8 +507,8 @@ fn due_summary(due: &str, created_at: i64) -> String {
 
 fn bring_back(conn: &Connection, id: &str, text: &str) -> Result<()> {
     conn.execute(
-        "UPDATE notices SET text = ?2, created_at = ?3, delivered_at = ?3, read_at = NULL \
-         WHERE id = ?1",
+        "UPDATE notices SET text = ?2, created_at = ?3, delivered_at = ?3, read_at = NULL, \
+         removed_at = NULL WHERE id = ?1",
         params![id, text, now_ms()],
     )?;
     Ok(())
@@ -586,16 +586,17 @@ impl Store {
     pub fn put_fault_notice(&mut self, key: &str, text: &str) -> Result<bool> {
         let tx = crate::store::writing(&mut self.conn)?;
         let prefix = format!("fault:{key}:");
-        let shown: Option<(String, String, Option<i64>)> = tx
+        let shown: Option<(String, String, bool)> = tx
             .query_row(
-                "SELECT id, text, read_at FROM notices WHERE kind = ?1 \
+                "SELECT id, text, read_at IS NULL OR removed_at IS NOT NULL \
+                 FROM notices WHERE kind = ?1 \
                  AND substr(dedupe, 1, length(?2)) = ?2 ORDER BY created_at DESC LIMIT 1",
                 params![NoticeKind::Fault.as_str(), prefix],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         match shown {
-            Some((_, shown, None)) if shown == text => return Ok(false),
+            Some((_, shown, true)) if shown == text => return Ok(false),
             Some((id, _, _)) => bring_back(&tx, &id, text)?,
             None => {
                 let dedupe = format!("{prefix}{}", new_id());
@@ -616,16 +617,17 @@ impl Store {
             "fault:{key}:{}\u{1f}{}\u{1f}",
             failure.target, failure.reason
         );
-        let shown: Option<(String, String, u32, Option<i64>)> = tx
+        let shown: Option<(String, String, u32, bool)> = tx
             .query_row(
-                "SELECT id, text, total_count, read_at FROM notices WHERE kind = ?1 \
+                "SELECT id, text, total_count, read_at IS NULL OR removed_at IS NOT NULL \
+                 FROM notices WHERE kind = ?1 \
                  AND substr(dedupe, 1, length(?2)) = ?2 ORDER BY created_at DESC LIMIT 1",
                 params![NoticeKind::Fault.as_str(), prefix],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
         let id = match shown {
-            Some((_, text, count, None)) if text == failure.detail && count == failure.count => {
+            Some((_, text, count, true)) if text == failure.detail && count == failure.count => {
                 return Ok(false)
             }
             Some((id, ..)) => {
@@ -660,8 +662,10 @@ impl Store {
     }
 
     pub fn notices(&self, limit: usize) -> Result<Vec<Notice>> {
-        let sql =
-            format!("SELECT {COLUMNS} FROM notices ORDER BY created_at DESC, id DESC LIMIT ?1");
+        let sql = format!(
+            "SELECT {COLUMNS} FROM notices WHERE removed_at IS NULL \
+             ORDER BY created_at DESC, id DESC LIMIT ?1"
+        );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![limit as i64], from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -678,6 +682,15 @@ impl Store {
     pub fn mark_notice_read(&mut self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE notices SET read_at = ?2 WHERE id = ?1 AND read_at IS NULL",
+            params![id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_notice(&mut self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE notices SET removed_at = ?2, read_at = coalesce(read_at, ?2) \
+             WHERE id = ?1 AND removed_at IS NULL",
             params![id, now_ms()],
         )?;
         Ok(())
@@ -902,7 +915,7 @@ impl Store {
     }
 
     pub fn notice(&self, id: &str) -> Result<Option<Notice>> {
-        let sql = format!("SELECT {COLUMNS} FROM notices WHERE id = ?1");
+        let sql = format!("SELECT {COLUMNS} FROM notices WHERE id = ?1 AND removed_at IS NULL");
         let mut stmt = self.conn.prepare_cached(&sql)?;
         Ok(stmt.query_row([id], from_row).optional()?)
     }
@@ -1275,6 +1288,51 @@ mod tests {
         assert_eq!(s.expire_notices(later).unwrap().deleted, 1);
         assert_eq!(s.sweep_due_alerts(later).unwrap().made, 0);
         assert!(s.notices(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_removed_notice_is_not_listed_or_made_again_and_ages_out_with_the_rest() {
+        let (mut s, me, _) = setup();
+        s.set_due_alert_date(&[28]).unwrap();
+        task(&mut s, "吾輩は", Some("2026-12-24"), &[&me]);
+        let made = at("2026-11-26 09:00");
+        assert_eq!(s.sweep_due_alerts(made).unwrap().made, 1);
+        let id = s.notices(10).unwrap()[0].id.clone();
+        s.remove_notice(&id).unwrap();
+        assert!(s.notices(10).unwrap().is_empty());
+        assert!(s.notice(&id).unwrap().is_none());
+        assert_eq!(s.unread_notice_count().unwrap(), 0);
+        assert!(s.undelivered_notices().unwrap().is_empty());
+        assert_eq!(s.sweep_due_alerts(made).unwrap().made, 0);
+        let later = at("2026-12-04 09:00");
+        assert_eq!(s.expire_notices(later).unwrap().deleted, 1);
+    }
+
+    #[test]
+    fn a_removed_failure_stays_away_until_it_changes() {
+        let mut s = Store::open_in_memory().unwrap();
+        let failure = |count| Failure {
+            what: "q7xk2mvp".into(),
+            target: "m2vx8rjd".into(),
+            reason: "w9tz4bnc".into(),
+            count,
+            detail: "h5pk7qse".into(),
+            place: None,
+        };
+        let remove = |s: &mut Store| {
+            let id = s.notices(1).unwrap()[0].id.clone();
+            s.remove_notice(&id).unwrap();
+        };
+        assert!(s.put_failure_notice("c4wn8rtd", &failure(3)).unwrap());
+        remove(&mut s);
+        assert!(!s.put_failure_notice("c4wn8rtd", &failure(3)).unwrap());
+        assert!(s.notices(10).unwrap().is_empty());
+        assert!(s.put_failure_notice("c4wn8rtd", &failure(4)).unwrap());
+        assert_eq!(s.notices(10).unwrap().len(), 1);
+        assert!(s.put_fault_notice("t6rc1vbn", "b8nq3v").unwrap());
+        remove(&mut s);
+        assert!(!s.put_fault_notice("t6rc1vbn", "b8nq3v").unwrap());
+        assert!(s.put_fault_notice("t6rc1vbn", "z6qp3n").unwrap());
     }
 
     #[test]
