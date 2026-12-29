@@ -147,4 +147,11 @@ mod tests {
         }
         assert!(Code::parse("https://q7xk2mvp.example").is_err());
     }
+
+    #[test]
+    fn a_name_keeps_up_to_sixty_four_bytes() {
+        let full = "q7xk2mvpw3n8zt5r".repeat(4);
+        assert_eq!(short(&full), full);
+        assert_eq!(short(&format!("{full}b")), full);
+    }
 }

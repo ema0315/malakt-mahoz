@@ -1707,4 +1707,20 @@ mod tests {
         let out = shortened(&turns, 600, squeezed).unwrap();
         assert!(matches!(&out[0], Turn::User(text) if text.starts_with(&expected)));
     }
+
+    #[test]
+    fn older_topics_are_grouped_in_pairs_first_when_the_index_is_over_its_room() {
+        let text = |i: usize| format!("q7xk2mvpw3n8zt5r{i}");
+        let found: Vec<(usize, usize, String)> = (0..14).map(|i| (i, i, text(i))).collect();
+        let mut lines = vec![
+            format!("n0–n1 {} ほか 1 件", text(0)),
+            format!("n2–n3 {} ほか 1 件", text(2)),
+        ];
+        lines.extend((4..14).map(|i| format!("n{i}–n{i} {}", text(i))));
+        let index = lines.join("\n");
+        assert_eq!(
+            digest_of(&[], &found, tokens_of(&index), 0),
+            format!("{SUMMARY_HEAD}\n{index}")
+        );
+    }
 }

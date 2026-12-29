@@ -218,4 +218,30 @@ mod tests {
         assert!(s.claim_routine("2026-12-05 12:01").unwrap().is_some());
         assert!(missed(&s).is_empty());
     }
+
+    #[test]
+    fn 作らなかった回は五つまで並べて残りは数で出す() {
+        let listed = "11/28 0:00、11/29 0:00、11/30 0:00、12/1 0:00、12/2 0:00";
+        for (now, excerpt) in [
+            (
+                "2026-12-03 08:00",
+                format!("作っていない回（5 回）: {listed}"),
+            ),
+            (
+                "2026-12-04 08:00",
+                format!("作っていない回（6 回）: {listed}、ほか 1 回"),
+            ),
+        ] {
+            let mut s = Store::open_in_memory().unwrap();
+            s.create_schedule(
+                None,
+                "人間",
+                Some(&Rule::daily("2026-11-27")),
+                "2026-11-27 12:00",
+            )
+            .unwrap();
+            s.sweep_schedules(now).unwrap();
+            assert_eq!(missed(&s)[0].1, excerpt);
+        }
+    }
 }

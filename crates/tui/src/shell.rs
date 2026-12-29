@@ -50,4 +50,10 @@ mod tests {
         assert_eq!(name_of(KeyCode::Esc).as_deref(), Some("escape"));
         assert_eq!(name_of(KeyCode::Home).as_deref(), Some("home"));
     }
+
+    #[test]
+    fn the_page_keys_are_named() {
+        assert_eq!(name_of(KeyCode::PageUp).as_deref(), Some("pageup"));
+        assert_eq!(name_of(KeyCode::PageDown).as_deref(), Some("pagedown"));
+    }
 }

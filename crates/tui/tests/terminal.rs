@@ -848,6 +848,11 @@ fn enter_changes_the_dots_and_a_paste_goes_into_a_text_setting() {
     press(&terminal, &[&"\x1b[B".repeat(17), "\r"]);
     terminal.paste("m8x2");
     wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
+    let (x, y) = place(&terminal, "m8x2");
+    wait(&terminal, "カーソルが文の後ろに出る", |_| {
+        let cursor = terminal.snapshot().cursor;
+        cursor.is_some_and(|(at_x, at_y, _)| (at_x, at_y) == (x + 4, y))
+    });
     press_and_wait(&terminal, &["\r"], "文の設定に残る", |_| {
         saved("ai.local.url").as_deref() == Some("m8x2")
     });
@@ -1834,4 +1839,105 @@ fn a_model_chosen_while_a_chat_answers_here_is_also_asked_of_the_app_for_the_bot
         s.contains("gpt-6.2-sol (high)")
     });
     drop(app);
+}
+
+#[test]
+fn the_task_list_reaches_the_bottom_of_its_pane_while_nothing_is_typed() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    for n in 10..40 {
+        let title = format!("q7xk{n}");
+        store.create_task(None, &TaskDraft::titled(&title)).unwrap();
+    }
+    let terminal = desk.open_sized(140, 20);
+    wait(&terminal, "一覧が下の枠まで並ぶ", |s| {
+        let lines: Vec<&str> = s.lines().collect();
+        let last = lines.iter().rposition(|line| line.contains("q7xk"));
+        last.and_then(|y| lines.get(y + 1))
+            .is_some_and(|line| line.contains('╯'))
+    });
+}
+
+#[test]
+fn an_empty_description_field_left_for_another_pane_shows_its_name() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let terminal = desk.open();
+    wait(&terminal, "一覧が出る", |s| s.contains("k3v8x1"));
+    press(&terminal, &["n"]);
+    wait(&terminal, "説明を書ける", |_| {
+        terminal.snapshot().cursor.is_some()
+    });
+    press(&terminal, &[PREFIX, "v"]);
+    wait(&terminal, "欄の名前が出る", |s| {
+        s.contains("中身を選ぶ") && s.contains("│ 説明 ")
+    });
+}
+
+#[test]
+fn the_wheel_and_the_arrows_choose_a_notice_and_stop_at_the_last_one() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    for text in ["q7xk2mvp。c4wn8rtd", "h3vz8n。m9z4q"] {
+        store.add_fault_notice(text).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("通知"));
+    wait(&terminal, "マウスを受け取る", |_| {
+        terminal.mouse_mode()
+    });
+    click(&terminal, place(&terminal, "通知"));
+    let mut rows = ["q7xk2mvp", "h3vz8n"].map(|title| place(&terminal, title));
+    rows.sort_by_key(|at| at.1);
+    let [top, lower] = rows;
+    let chosen = |(x, y): (usize, usize)| {
+        let shot = terminal.snapshot();
+        shot.cells[y * shot.cols + x].bg == 0x3b3121
+    };
+    wait(&terminal, "上の通知を選んでいる", |_| chosen(top));
+    terminal.wheel(-1, top, &Key::default());
+    wait(&terminal, "ホイールで下を選ぶ", |_| chosen(lower));
+    press(&terminal, &["\x1b[B", "\x1b[A"]);
+    wait(&terminal, "上に戻る", |_| chosen(top));
+}
+
+#[test]
+fn a_long_name_column_of_a_managed_page_takes_three_fifths_of_a_narrow_pane() {
+    let desk = Desk::new();
+    let terminal = desk.open_sized(30, 300);
+    wait(&terminal, "画面が出る", |s| s.contains("すべて"));
+    press_and_wait(&terminal, &[PREFIX, " "], "中身を選べる", |s| {
+        s.contains("設定")
+    });
+    click(&terminal, place(&terminal, "設定"));
+    click(&terminal, place(&terminal, "HTTP 接続"));
+    let (host, value) = (place(&terminal, "ホスト"), place(&terminal, "localh"));
+    assert_eq!(value.1, host.1);
+    assert_eq!(value.0 - host.0, 14);
+}
+
+#[test]
+fn the_thinking_mark_keeps_turning_while_the_answer_is_awaited() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", service.local_addr().unwrap());
+    let custom = json!([{"n": 3, "name": "w5t2", "url": url, "api": "openai"}]);
+    let own = json!({&bot.id: {"provider": "custom-3", "model": "k3v8x1", "effort": "default"}});
+    for (key, value) in [("ai.custom", custom), ("ai.bot.ai", own)] {
+        store.set_setting(key, Some(&value.to_string())).unwrap();
+    }
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
+    press(&terminal, &["m9z4q", "\r"]);
+    let _answering = service.accept().unwrap();
+    let seen = std::cell::RefCell::new(std::collections::HashSet::new());
+    wait(&terminal, "印が回り続ける", |s| {
+        let marks = s.chars().filter(|c| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(*c));
+        seen.borrow_mut().extend(marks);
+        seen.borrow().len() >= 4
+    });
 }
