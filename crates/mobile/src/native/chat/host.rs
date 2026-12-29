@@ -393,7 +393,8 @@ fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
         .context(say!("bot を選択してください"))?;
     let text = v.get("message").map(String::as_str).unwrap_or_default();
     let files = attached::chosen(&original["files"]);
-    let anew = original["hears"] != true && original["edit"].is_null();
+    let again = original["again"] == true;
+    let anew = !again && original["hears"] != true && original["edit"].is_null();
     ensure!(
         v.get("model").is_some_and(|model| !model.trim().is_empty())
             && (!anew || !text.trim().is_empty() || !files.is_empty()),
@@ -419,6 +420,8 @@ fn put(desk: &'static Desk, original: &Value, v: &Values) -> Result<()> {
         .or_insert_with(|| Live::new(desk, base, message.workspace.clone()));
     let sent = if original["hears"] == true {
         desk.rooms.answer_reactions(id, PLACE).map(drop)
+    } else if again {
+        desk.rooms.again(id)
     } else if anew {
         desk.rooms.say(id, bot, message, thread).map(drop)
     } else {

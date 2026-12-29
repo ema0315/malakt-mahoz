@@ -439,7 +439,7 @@ private let turnLimit = 120
     }
 
     private func tap(_ tag: String, _ seconds: Int = 10) async {
-        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) && !shows(tag) && m.layers.quiet {
+        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) && !shows(tag) && m.layers.quiet {
             await tap("app-menu")
         }
         await openPanes(tag)
