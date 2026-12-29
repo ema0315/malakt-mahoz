@@ -4458,7 +4458,7 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
 
 pub const CARRY_OUT: &str = "Decide the scope, targets, order and method of the requested work yourself and carry it out to the end without asking back. A request with no stated scope, such as 「整理して」「直して」「まとめて」, covers everything that applies: read all of it, merge duplicates, resolve contradictions, classify and rewrite, then say what you changed and how. Never end a reply by listing plans or candidates to pick from, or by asking where to start or whether to proceed. When a request can be read several ways, act on the most likely reading and state that reading in one sentence.";
 
-pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs as news for their tasks, even without a request: for something done, put off, changed or dropped, find the matching open task and apply it in the same reply (complete, reschedule, edit or cancel, never delete), and add a new plan or to-do that no task covers. Then say in one short sentence which task changed and how. Act without asking when one task matches; ask briefly only when several do and none can be chosen; if none matches news about something done or changed, just answer and create nothing.";
+pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs as news for their tasks, even without a request: for something done, put off, changed or dropped, find the matching open task and apply it in the same reply (complete, reschedule, edit or cancel, never delete). Then say in one short sentence which task changed and how. Act without asking when one task matches; ask briefly only when several do and none can be chosen; if none matches news about something done or changed, just answer and create nothing. For a new plan or to-do they only mention and no task covers, create nothing yet: ask once in one short sentence whether to add it, and add it when they agree. When they ask for it to be added, add it without asking.";
 
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
@@ -5762,6 +5762,8 @@ mod tests {
         }
         assert!(split_prompt(None, "").work.contains(NOTICE_TASKS));
         assert!(app_prompt_with(crate::api::is_data_only).contains(NOTICE_TASKS));
+        assert!(NOTICE_TASKS.contains("ask once in one short sentence whether to add it"));
+        assert!(NOTICE_TASKS.contains("add it without asking"));
     }
 
     #[test]
