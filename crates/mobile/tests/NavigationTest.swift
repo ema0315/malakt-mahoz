@@ -1175,7 +1175,7 @@ private let turnLimit = 120
         await tap("task:" + task)
         await wait("task page") { shows("detail-close") }
         await capture("detail")
-        await tap("detail-close")
+        await feels("sheet closes") { await tap("detail-close") }
         await wait("closed task") { m.window.task.isEmpty }
     }
 
@@ -3042,12 +3042,12 @@ private let turnLimit = 120
         await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
         check(!shows("chat-menu"), "thread over the whole chat")
         await capture("thread")
-        await tap("thread-close")
+        await feels("thread closes") { await tap("thread-close") }
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
         await tap("thread:\(of.at)")
         await wait("thread to pull") { button("thread-close") != nil }
-        try await pull(.right, 200)
+        try await feels("thread pulled back") { try await pull(.right, 200) }
         await wait("thread folded by the pull") { talk.branch == nil && button("thread-close") == nil }
     }
 
@@ -5386,6 +5386,14 @@ private let turnLimit = 120
         await tap("caldav-remove:" + account)
         await tap("confirm")
         await wait("removed account") { await kept("c7ge82").isEmpty }
+    }
+
+    private func feels(_ what: String, most: Int? = nil, _ work: () async throws -> Void) async rethrows {
+        Drawn.counts = [:]
+        try await work()
+        let drawn = Drawn.counts.values.reduce(0, +)
+        say("Feel \(what): \(drawn) parts drawn")
+        if let most { check(drawn <= most, "\(what): \(drawn) parts drawn, limit \(most)") }
     }
 
     private func pull(_ way: Way, _ far: CGFloat, speed: CGFloat = 0, edge: Bool = false, held: (() async throws -> Void)? = nil) async throws {

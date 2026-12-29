@@ -36,3 +36,17 @@ fn a_pick_keeps_the_shown_value_and_the_note() {
     assert_eq!(picks[0].side, Side::B);
     assert_eq!(picks[0].note, "q7xk2mvp");
 }
+
+#[test]
+fn a_comparison_is_offered_once_for_each_early_build() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.offer_feel(&TRIAL, None).unwrap();
+    assert_eq!(store.feel_open().unwrap(), None);
+    store.offer_feel(&TRIAL, Some("q7xk2mvp")).unwrap();
+    assert!(store.feel_open().unwrap().is_some());
+    store.close_feel().unwrap();
+    store.offer_feel(&TRIAL, Some("q7xk2mvp")).unwrap();
+    assert_eq!(store.feel_open().unwrap(), None);
+    store.offer_feel(&TRIAL, Some("h3nd9wzt")).unwrap();
+    assert!(store.feel_open().unwrap().is_some());
+}

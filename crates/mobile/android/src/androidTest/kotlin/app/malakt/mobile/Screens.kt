@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
@@ -51,6 +52,9 @@ private val PANE_LIST = listOf("pane:", "pane-", "group:", "tab:", "tab-", "term
 const val CAT = "吾輩は猫である。"
 const val NAMELESS = "名前はまだ無い。"
 const val WAIT = 30_000L
+private const val FRAME = 16
+private const val REACTION_FRAMES = 4
+private const val QUIET = 100
 
 
 abstract class Screens {
@@ -378,6 +382,49 @@ abstract class Screens {
         val done = ask(edit(act, *entries))
         on { renew() }
         return done
+    }
+
+    protected fun moving(work: () -> Unit) {
+        fun phone(command: String) = ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+        val speed = "global animator_duration_scale"
+        val before = phone("settings get $speed")
+        try {
+            phone("settings put $speed 1")
+            on { Look.still = false }
+            until { !Look.still }
+            ready()
+            work()
+        } finally {
+            phone(if (before == "null") "settings delete $speed" else "settings put $speed $before")
+        }
+    }
+
+    protected fun feels(what: String, tag: String, longest: Int? = null, act: () -> Unit) {
+        fun place() = ui.onAllNodesWithTag(tag, true).fetchSemanticsNodes().firstOrNull()?.positionInRoot
+        ui.mainClock.autoAdvance = false
+        try {
+            val before = place()
+            act()
+            var frames = 0
+            while (place() == before) {
+                assertTrue("$what: still after $frames frames", frames++ < REACTION_FRAMES)
+                ui.mainClock.advanceTimeByFrame()
+            }
+            if (longest == null) return
+            var last = place()
+            var spent = 0
+            var moved = 0
+            while (spent - moved < QUIET) {
+                ui.mainClock.advanceTimeByFrame()
+                spent += FRAME
+                val now = place()
+                if (now != last) moved = spent
+                last = now
+                assertTrue("$what: moving for over $moved ms, limit $longest", moved <= longest + FRAME * REACTION_FRAMES)
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
     }
 
     protected fun write(title: String) = change("add_task", "scope" to "unfiled", "title" to title).text("id")

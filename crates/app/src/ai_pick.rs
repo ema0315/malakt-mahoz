@@ -50,6 +50,7 @@ impl Entry {
 pub enum PickerEvent {
     Added,
     Picked,
+    Resend,
     Unset(Provider),
 }
 
@@ -275,6 +276,7 @@ pub struct AiPicker {
     cursor: usize,
     aimed: Option<Entry>,
     on_service: bool,
+    resends: bool,
     scroll: UniformListScrollHandle,
     name: &'static str,
     whole: bool,
@@ -315,6 +317,7 @@ impl AiPicker {
             cursor: 0,
             aimed: None,
             on_service: false,
+            resends: false,
             scroll: UniformListScrollHandle::new(),
             name,
             whole: false,
@@ -372,6 +375,7 @@ impl AiPicker {
             .push(cx.observe(&session, |this, _, cx| this.follow(cx)));
         self.session = session;
         self.open = None;
+        self.resends = false;
         self.widest = Pixels::ZERO;
         self.cursor = 0;
         self.aimed = None;
@@ -438,6 +442,11 @@ impl AiPicker {
         cx.notify();
     }
 
+    pub fn show_to_resend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Kind::Model, window, cx);
+        self.resends = true;
+    }
+
     fn reveal(&self, ix: usize) {
         self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
     }
@@ -450,6 +459,7 @@ impl AiPicker {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.widest = Pixels::ZERO;
+        self.resends = false;
         if self.open.take().is_some() {
             cx.notify();
         }
@@ -533,6 +543,7 @@ impl AiPicker {
             cx.emit(PickerEvent::Unset(unset));
             return;
         }
+        let resends = self.resends && matches!(row, Entry::Model { .. } | Entry::Typed(_));
         let added = self.session.update(cx, |s, cx| match &row {
             Entry::Service(p) => {
                 s.set_provider(*p, cx);
@@ -560,6 +571,9 @@ impl AiPicker {
         }
         if service.is_some() {
             cx.emit(PickerEvent::Picked);
+        }
+        if resends {
+            cx.emit(PickerEvent::Resend);
         }
     }
 

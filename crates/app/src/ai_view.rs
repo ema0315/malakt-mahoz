@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::fonts::MonoFont;
 use crate::press::{button, Unpressed};
 use gpui_kit::base::{ElementExt as _, TestSupportExt, TestTextExt, TextSelection};
-use gpui_kit::component::button::{ButtonRounded, ButtonVariants};
+use gpui_kit::component::button::{ButtonCustomVariant, ButtonRounded, ButtonVariants};
 use gpui_kit::component::input::{
     Copy as CopyText, Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp,
     Textarea, TextareaState,
@@ -103,6 +103,92 @@ fn copy_menu(
     .item(PopupMenuItem::new(whole).on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()))
     }))
+}
+
+fn ask_again_here(pane: &WeakEntity<AiPane>, cx: &mut App) {
+    let _ = pane.update(cx, |pane, cx| {
+        pane.session.update(cx, |s, cx| s.ask_again(cx))
+    });
+}
+
+fn ask_elsewhere_here(pane: &WeakEntity<AiPane>, window: &mut Window, cx: &mut App) {
+    let _ = pane.update(cx, |pane, cx| {
+        pane.picker
+            .update(cx, |picker, cx| picker.show_to_resend(window, cx))
+    });
+}
+
+fn again_icons(ix: usize, pane: &WeakEntity<AiPane>, cx: &App) -> Div {
+    let (again, elsewhere) = (pane.clone(), pane.clone());
+    row()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .child(div().w(px(1.)).h_3().mx_1().bg(cx.theme().border))
+        .child(
+            button(("ai-again", ix))
+                .ghost()
+                .xsmall()
+                .icon(app_icon("refresh-cw"))
+                .accessibility_label(say!("もう一度"))
+                .tooltip(say!("もう一度"))
+                .on_click(move |_, _, cx| ask_again_here(&again, cx)),
+        )
+        .child(
+            button(("ai-again-else", ix))
+                .ghost()
+                .xsmall()
+                .icon(app_icon("arrow-left-right"))
+                .accessibility_label(say!("別のサービスで"))
+                .tooltip(say!("別のサービスで"))
+                .on_click(move |_, window, cx| ask_elsewhere_here(&elsewhere, window, cx)),
+        )
+}
+
+fn again_buttons(ix: usize, pane: &WeakEntity<AiPane>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (ink, red) = (theme.danger_foreground, theme.danger);
+    let (again, elsewhere) = (pane.clone(), pane.clone());
+    row()
+        .gap_2()
+        .py_1()
+        .child(
+            button(("ai-again", ix))
+                .icon(app_icon("refresh-cw"))
+                .label(say!("もう一度"))
+                .map_button(|b| {
+                    b.custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(gpui_kit::transparent_black())
+                            .foreground(ink)
+                            .hover(ink.opacity(0.16))
+                            .active(ink.opacity(0.28)),
+                    )
+                    .flex_1()
+                    .border_1()
+                    .border_color(ink.opacity(0.5))
+                })
+                .small()
+                .on_click(move |_, _, cx| ask_again_here(&again, cx)),
+        )
+        .child(
+            button(("ai-again-else", ix))
+                .icon(app_icon("arrow-left-right"))
+                .label(say!("別のサービスで"))
+                .map_button(|b| {
+                    b.custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(ink)
+                            .foreground(red)
+                            .hover(ink.blend(red.opacity(0.14)))
+                            .active(ink.blend(red.opacity(0.3))),
+                    )
+                    .bg(ink)
+                    .flex_1()
+                })
+                .small()
+                .on_click(move |_, window, cx| ask_elsewhere_here(&elsewhere, window, cx)),
+        )
 }
 
 fn tool_line(item: &Item) -> Option<String> {
@@ -1070,6 +1156,10 @@ impl AiPane {
                     &picker,
                     window,
                     |this, _, event: &PickerEvent, window, cx| {
+                        if *event == PickerEvent::Resend {
+                            this.session.update(cx, |s, cx| s.ask_again(cx));
+                            return;
+                        }
                         if *event != PickerEvent::Picked {
                             this.open_settings(window, cx);
                         }
@@ -1078,7 +1168,7 @@ impl AiPane {
                                 s.stop_fitting(cx);
                                 s.focus_custom(window, cx)
                             }
-                            PickerEvent::Picked => {
+                            PickerEvent::Picked | PickerEvent::Resend => {
                                 s.stop_fitting(cx);
                             }
                             PickerEvent::Unset(provider) => s.fit(*provider, cx),
@@ -5134,65 +5224,80 @@ impl AiPane {
                     })
                     .into_any_element()
             }
-            Item::Notice(text) => row()
-                .justify_center()
-                .child(
-                    div()
-                        .id(("ai-notice", ix))
-                        .max_w(relative(0.9))
-                        .px_3()
-                        .py_1()
-                        .rounded(feel::lg())
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .map(|d| match crate::ai::stopped_parts(text) {
-                            Some((head, Some(elapsed))) => d
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(crate::render::selectable_text(
+            Item::Notice(text) => {
+                let stopped = crate::ai::stopped_parts(text);
+                let again = stopped.is_some() && self.offers_again(ix, cx);
+                row()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id(("ai-notice", ix))
+                            .max_w(relative(0.9))
+                            .px_3()
+                            .py_1()
+                            .rounded(feel::lg())
+                            .border_1()
+                            .border_color(theme.border)
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .when(again, |d| d.flex().items_center().gap_1())
+                            .map(|d| match stopped {
+                                Some((head, Some(elapsed))) => d
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(crate::render::selectable_text(
+                                        ("ai-notice-text", ix),
+                                        SharedString::from(head),
+                                        cx,
+                                    ))
+                                    .child(
+                                        div()
+                                            .id(("ai-notice-elapsed", ix))
+                                            .flex_none()
+                                            .mono_font(cx)
+                                            .child(SharedString::from(elapsed.to_owned()))
+                                            .test_support(),
+                                    ),
+                                _ => d.child(crate::render::selectable_text(
                                     ("ai-notice-text", ix),
-                                    SharedString::from(head),
+                                    text.clone(),
                                     cx,
-                                ))
-                                .child(
-                                    div()
-                                        .id(("ai-notice-elapsed", ix))
-                                        .flex_none()
-                                        .mono_font(cx)
-                                        .child(SharedString::from(elapsed.to_owned()))
-                                        .test_support(),
-                                ),
-                            _ => d.child(crate::render::selectable_text(
-                                ("ai-notice-text", ix),
-                                text.clone(),
-                                cx,
-                            )),
-                        })
-                        .test_support(),
-                )
-                .into_any_element(),
-            Item::Error(text) => div()
-                .id(("ai-error", ix))
-                .px_2()
-                .py_1()
-                .rounded(feel::md())
-                .bg(theme.danger)
-                .text_color(theme.danger_foreground)
-                .text_sm()
-                .child(
-                    crate::render::selectable_text(
-                        ("ai-error-text", ix),
-                        crate::ai::brief_note(text),
-                        cx,
+                                )),
+                            })
+                            .when(again, |d| d.child(again_icons(ix, pane, cx)))
+                            .test_support(),
                     )
-                    .selection_color(theme.danger_foreground.opacity(0.35)),
-                )
-                .test_support()
-                .into_any_element(),
+                    .into_any_element()
+            }
+            Item::Error(text) => {
+                let again = self.offers_again(ix, cx);
+                div()
+                    .id(("ai-error", ix))
+                    .px_2()
+                    .py_1()
+                    .rounded(feel::md())
+                    .bg(theme.danger)
+                    .text_color(theme.danger_foreground)
+                    .text_sm()
+                    .child(
+                        crate::render::selectable_text(
+                            ("ai-error-text", ix),
+                            crate::ai::brief_note(text),
+                            cx,
+                        )
+                        .selection_color(theme.danger_foreground.opacity(0.35)),
+                    )
+                    .when(again, |d| d.child(again_buttons(ix, pane, cx)))
+                    .test_support()
+                    .into_any_element()
+            }
         }
+    }
+
+    fn offers_again(&self, ix: usize, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        ix + 1 == session.shown_items().len() && session.can_ask_again(cx)
     }
 
     fn render_agents(

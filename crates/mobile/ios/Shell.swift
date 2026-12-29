@@ -93,6 +93,7 @@ private struct Shown: View {
             .overlay { StopSorting(m: m) }
             .bar(.bottom) {
                 VStack(spacing: 0) {
+                    if !m.shell.obj("feel").isEmpty { FeelBar(m: m, feel: m.shell.obj("feel")) }
                     TutorialCard(m: m)
                     Dock(m: m, window: m.window, lift: m.lift)
                 }
@@ -747,7 +748,7 @@ private struct Page: View {
         let backward = pulled == .back
         let from = window.place
         let target = backward ? window.back.last : window.ahead.last
-        let time = Look.still || beyond == nil ? 0 : 0.2
+        let time = Look.still || beyond == nil ? 0 : m.shell.num("backTime", 0.2)
         settling = true
         withAnimation(time == 0 ? nil : quint(time)) { slide = opens && beyond != nil ? (backward ? Look.wide : -Look.wide) : 0 }
         Task {

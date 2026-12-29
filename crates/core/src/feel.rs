@@ -6,6 +6,12 @@ use crate::{Result, Store};
 const OPEN_KEY: &str = "feel.ab.open";
 const PICK_PREFIX: &str = "feel.ab.pick.";
 
+pub const BACK: Trial = Trial {
+    id: "back-time",
+    a: 0.2,
+    b: 0.15,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Trial {
     pub id: &'static str,
@@ -26,6 +32,8 @@ pub struct Open {
     pub swapped: bool,
     pub second: bool,
     pub shut: bool,
+    #[serde(default)]
+    pub build: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,7 +81,12 @@ impl Store {
     }
 
     pub fn start_feel(&mut self, trial: &Trial) -> Result<()> {
-        let swapped = match self.feel_last()? {
+        let last = self.feel_last()?;
+        let build = last
+            .as_ref()
+            .map(|last| last.build.clone())
+            .unwrap_or_default();
+        let swapped = match last {
             Some(last) if last.trial == trial.id => !last.swapped,
             _ => rand::random(),
         };
@@ -82,7 +95,26 @@ impl Store {
             swapped,
             second: false,
             shut: false,
+            build,
         })
+    }
+
+    pub fn offer_feel(&mut self, trial: &Trial, build: Option<&str>) -> Result<()> {
+        let Some(build) = build.filter(|build| !build.is_empty()) else {
+            return Ok(());
+        };
+        let offered = self.feel_last()?.is_some_and(|last| last.build == build);
+        if offered || self.feel_picks()?.iter().any(|pick| pick.trial == trial.id) {
+            return Ok(());
+        }
+        self.start_feel(trial)?;
+        match self.feel_open()? {
+            Some(open) => self.keep_feel_open(&Open {
+                build: build.to_owned(),
+                ..open
+            }),
+            None => Ok(()),
+        }
     }
 
     pub fn show_feel(&mut self, second: bool) -> Result<()> {
