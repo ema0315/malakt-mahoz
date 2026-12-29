@@ -42,16 +42,17 @@ pub(crate) struct Hint {
     pub id: &'static str,
     pub text: SharedString,
     pub link: Option<String>,
+    pub below: bool,
 }
 
 fn bubble(hint: Hint, close: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> Div {
     let theme = cx.theme();
+    let below = hint.below;
     let shown = row()
         .id(hint.id)
         .gap_3()
         .px_3()
         .py_2()
-        .mb_2()
         .rounded(px(10.))
         .bg(theme.foreground)
         .text_color(theme.background)
@@ -82,11 +83,16 @@ fn bubble(hint: Hint, close: impl Fn(&mut Window, &mut App) + 'static, cx: &App)
                 .test_support(),
         )
         .test_support();
+    let corner = if below {
+        Anchor::TopLeft
+    } else {
+        Anchor::BottomLeft
+    };
     div().child(deferred(
         anchored()
-            .anchor(Anchor::BottomLeft)
+            .anchor(corner)
             .snap_to_window_with_margin(px(8.))
-            .child(shown),
+            .child(div().py_2().child(shown)),
     ))
 }
 
@@ -105,11 +111,17 @@ pub(crate) fn pointed(
         .rounded(px(10.))
         .border_2()
         .border_color(cx.theme().primary);
+    let corner = div().absolute().left_0();
+    let corner = if hint.below {
+        corner.bottom_0()
+    } else {
+        corner.top_0()
+    };
     div()
         .relative()
         .child(target)
         .child(ring)
-        .child(bubble(hint, close, cx).absolute().top_0().left_0())
+        .child(corner.child(bubble(hint, close, cx)))
 }
 
 impl AiPane {
@@ -143,6 +155,7 @@ impl AiPane {
             id,
             text: text.into(),
             link: guide,
+            below: false,
         };
         Some(bubble(
             hint,
@@ -248,6 +261,7 @@ impl MainView {
                 id,
                 text: text.into(),
                 link: None,
+                below: step == Step::CompleteTask,
             },
             move |_, cx| {
                 let _ = view.update(cx, |this, cx| this.close_tutorial(cx));
