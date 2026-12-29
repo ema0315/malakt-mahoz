@@ -15141,3 +15141,61 @@ fn open_services_here(cx: &mut TestAppContext, here: &Here) {
     click_here(cx, here, "ai-pick-model");
     click_here(cx, here, "ai-pick-service");
 }
+
+fn copies_a_tool_call_from_its_menu_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = match spot {
+        Spot::Child => session(cx),
+        _ => on.update(|cx| here.chat.read(cx).session().clone()),
+    };
+    let row = cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items.push(Item::Tool {
+                summary: "吾輩は https://q7xk2mvp.example/a".into(),
+                state: ai::ToolState::Failed("名前はまだ無い".into()),
+                tab: None,
+            });
+            cx.notify();
+            s.items.len() - 1
+        })
+    });
+    cx.run_until_parked();
+    let right_click = |cx: &mut TestAppContext, id: &'static str| {
+        let at = bounds_here(cx, &here, (id, row)).center();
+        let on = here.cx(cx);
+        let mut v = VisualTestContext::from_window(here.window, &on);
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let copied = |cx: &mut TestAppContext, label: &str| {
+        pick_menu_item_here(cx, &here, label);
+        let on = here.cx(cx);
+        on.run_until_parked();
+        on.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
+    };
+    let whole = "吾輩は https://q7xk2mvp.example/a\n名前はまだ無い";
+
+    right_click(cx, "ai-tools");
+    assert_eq!(copied(cx, "コピー").as_deref(), Some(whole), "{spot:?}");
+
+    click_here(cx, &here, ("ai-tools", row));
+    settle(cx, &on);
+    right_click(cx, "ai-tool");
+    assert_eq!(copied(cx, "コピー").as_deref(), Some(whole), "{spot:?}");
+
+    right_click(cx, "ai-tool");
+    assert_eq!(
+        copied(cx, "リンクをコピー").as_deref(),
+        Some("https://q7xk2mvp.example/a"),
+        "{spot:?}"
+    );
+}
+
+every_place!(
+    every_place_copies_a_tool_call_from_its_menu,
+    copies_a_tool_call_from_its_menu_here
+);

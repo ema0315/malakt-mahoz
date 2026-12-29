@@ -533,6 +533,11 @@ fn collect(
     }
 }
 
+pub fn first_url(text: &str) -> Option<&str> {
+    let rest = &text[find_scheme(text)?..];
+    Some(&rest[..url_end(rest)])
+}
+
 fn url_end(text: &str) -> usize {
     let bytes = text.as_bytes();
     let mut end = 0;
@@ -578,6 +583,19 @@ mod tests {
 
     fn text(source: &str) -> String {
         with_line_breaks(source).text
+    }
+
+    #[test]
+    fn the_first_url_of_a_line_ends_before_japanese_and_punctuation() {
+        assert_eq!(
+            first_url("移動: https://q7xk2mvp.example/a/ 吾輩は http://l560ss7h.example"),
+            Some("https://q7xk2mvp.example/a/")
+        );
+        assert_eq!(
+            first_url("https://q7xk2mvp.example/b.吾輩は"),
+            Some("https://q7xk2mvp.example/b")
+        );
+        assert_eq!(first_url("吾輩は猫である。"), None);
     }
 
     #[test]

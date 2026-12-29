@@ -3,14 +3,39 @@ import UIKit
 
 private let PICTURE: CGFloat = 160
 
+func stepText(_ text: String, _ detail: String) -> String {
+    detail.isEmpty ? text : "\(text)\n\(detail)"
+}
+
+@MainActor func stepMenu(_ layers: Layers?, _ rect: CGRect, _ text: String, _ linkFrom: String, _ open: OpenURLAction) {
+    var items = [Choice(tr("コピー"), "copy") { UIPasteboard.general.string = text }]
+    if let found = linkFrom.range(of: "https?://[!#-;=?-\\[\\]-_a-~]+", options: [.regularExpression, .caseInsensitive]) {
+        let link = String(linkFrom[found]).trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?'*_~"))
+        if let url = URL(string: link) { items.append(Choice(tr("ブラウザで開く"), "external-link") { open(url) }) }
+        items.append(Choice(tr("リンクをコピー"), "link") { UIPasteboard.general.string = link })
+    }
+    layers?.menu(rect, items, .free)
+}
+
 struct StepLine: View {
     let text: String
     let state: String
     let detail: String
+    var holds = true
     @Environment(\.look) private var look
+    @Environment(\.layers) private var layers
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let _ = look
+        if holds {
+            line.tap("step", hold: { stepMenu(layers, $0, stepText(text, detail), stepText(text, detail), openURL) }, run: {})
+        } else {
+            line
+        }
+    }
+
+    private var line: some View {
         HStack(alignment: .top, spacing: s(2)) {
             ZStack { mark }.frame(height: letters(Size.XS) * 1.618)
             VStack(alignment: .leading, spacing: 0) {
@@ -303,7 +328,7 @@ private struct Batch: View {
 
     private func line(_ job: Record) -> some View {
         HStack(alignment: .top, spacing: s(2)) {
-            StepLine(text: job.text("name"), state: job.text("state"), detail: job.text("detail"))
+            StepLine(text: job.text("name"), state: job.text("state"), detail: job.text("detail"), holds: false)
             if !job.text("time").isEmpty { Txt(job.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))

@@ -1402,6 +1402,8 @@ private struct Tools: View {
     let spot: Perch
     @State private var seat = HeadSeat()
     @Environment(\.look) private var look
+    @Environment(\.layers) private var layers
+    @Environment(\.openURL) private var openURL
 
     private var at: Int { row.int("at") }
 
@@ -1411,7 +1413,10 @@ private struct Tools: View {
         let rows = row.rows("rows")
         VStack(alignment: .leading, spacing: 0) {
             Folded(open: open, running: false, failed: row.flag("failed"), title: row.text("text"), last: rows.last?.text("text") ?? "", time: row.text("time"))
-            .press("tools:\(at)", state: .folds(open)) {
+            .press("tools:\(at)", state: .folds(open), hold: { rect in
+                let lines = rows.map { stepText($0.text("text"), $0.text("detail")) }
+                stepMenu(layers, rect, lines.joined(separator: "\n"), lines.last ?? "", openURL)
+            }) {
                 if open && seat.lift > 0 { spot.raise(seat.lift) }
                 withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } }
             }
@@ -1480,13 +1485,18 @@ private struct Steps: View {
     @State private var open = false
     @State private var seat = HeadSeat()
     @Environment(\.look) private var look
+    @Environment(\.layers) private var layers
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let _ = look
         let states = steps.map { $0.text("s") }
         VStack(alignment: .leading, spacing: 0) {
             Folded(open: open, running: states.contains("running"), failed: states.contains { $0 == "failed" || $0 == "denied" }, title: tr("ツール {n} 件", ["n": steps.count]), last: steps.last?.text("t") ?? "", time: "")
-                .press("steps", state: .folds(open)) {
+                .press("steps", state: .folds(open), hold: { rect in
+                    let lines = steps.map { stepText($0.text("t"), $0.text("d")) }
+                    stepMenu(layers, rect, lines.joined(separator: "\n"), lines.last ?? "", openURL)
+                }) {
                     if open && seat.lift > 0 { spot.raise(seat.lift) }
                     withAnimation(quint(0.2)) { open.toggle() }
                 }
