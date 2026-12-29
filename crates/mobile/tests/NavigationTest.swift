@@ -4839,7 +4839,7 @@ private let turnLimit = 120
         await capture("pc-steps-open")
         UIPasteboard.general.string = ""
         await hold("step")
-        await tap("コピー")
+        await tap("menu:コピー")
         await wait("copied command") { UIPasteboard.general.string?.isEmpty == false }
         await tap("steps")
         await tap("停止")
