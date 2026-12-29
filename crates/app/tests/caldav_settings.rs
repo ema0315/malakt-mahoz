@@ -418,6 +418,48 @@ fn a_synced_task_edited_here_is_sent_back_and_stays_after_the_account_is_removed
     assert_eq!(server.lock().objects.len(), 2);
 }
 
+fn puts(server: &malakt_caldav::memory::Shared) -> usize {
+    let calls = &server.lock().calls;
+    calls.iter().filter(|call| call.starts_with("put ")).count()
+}
+
+fn pass(cx: &mut TestAppContext, seconds: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(seconds));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_notice_of_a_failure_does_not_send_the_same_tasks_again(cx: &mut TestAppContext) {
+    let server = two_calendars(cx);
+    let (window, view) = open(cx);
+    add(cx, window, &view, "caldav-pick-other");
+    fill(cx, window);
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    let workspace = store(cx, |s| s.workspaces().unwrap())
+        .into_iter()
+        .find(|w| w.name == "h4xq7mzd")
+        .unwrap()
+        .id;
+    server.lock().read_only = true;
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_task_in(Some(&workspace), "名前はまだ無い")
+                .unwrap();
+            cx.notify();
+        })
+    });
+
+    pass(cx, 2);
+    assert_eq!(puts(&server), 1);
+    assert_eq!(faults(cx, &view), 1);
+    pass(cx, 2);
+    pass(cx, 2);
+    assert_eq!(puts(&server), 1);
+}
+
 fn faults(cx: &mut TestAppContext, view: &Entity<MainView>) -> usize {
     cx.update(|cx| view.read(cx).shown_faults().len())
 }
