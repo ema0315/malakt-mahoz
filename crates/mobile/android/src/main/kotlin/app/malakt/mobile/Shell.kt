@@ -84,6 +84,7 @@ fun App(m: Mobile) {
                 ) { key(m.window.key) { Page(m, m.window) } }
             }
             if (!shut) TutorialCard(m, Modifier.align(Alignment.BottomCenter))
+            if (!shut) FeelBar(m, Modifier.align(Alignment.BottomCenter))
             if (!shut) ThreadCover(m)
             AnimatedContent(
                 if (shut) m.locked else null, Modifier.fillMaxSize(),
@@ -485,7 +486,7 @@ private class Turning(private val m: Mobile, private val window: Window, private
         val from = shown
         scope.launch {
             val end = if (!opens || target == from) 0f else if (onward) -wide else wide
-            animate(far, end, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> far = value }
+            animate(far, end, animationSpec = tween(Look.span((m.shell.optDouble("backTime", 0.2) * 1000).toInt()), easing = Quint)) { value, _ -> far = value }
             if (opens && shown == from && next(!onward) == target) when {
                 target == MENU -> window.menu = true
                 from == MENU -> window.menu = false
