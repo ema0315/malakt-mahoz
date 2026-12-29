@@ -38,6 +38,7 @@ use crate::{ClearShell, CloseChats, StopAi};
 use malakt_core::bots::{AiBot, Speaker};
 use malakt_core::carried;
 use malakt_core::mention;
+use malakt_core::tutorial::Step;
 
 pub fn chat_help() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -713,8 +714,8 @@ impl Render for Streaming {
 
 pub struct AiPane {
     pub(crate) panes: Option<Entity<MainView>>,
-    session: Entity<Session>,
-    db: Entity<Db>,
+    pub(crate) session: Entity<Session>,
+    pub(crate) db: Entity<Db>,
     pub mode: PaneMode,
     main: Option<WeakEntity<MainView>>,
     pub hosted: bool,
@@ -2743,6 +2744,7 @@ impl AiPane {
         if self.send_text(&text, false, cx) {
             self.input.update(cx, |s, cx| s.set_value("", window, cx));
             self.talk = None;
+            self.tutorial_sent(cx);
         }
     }
 
@@ -2753,6 +2755,7 @@ impl AiPane {
         if self.send_text(&text, true, cx) {
             self.input.update(cx, |s, cx| s.set_value("", window, cx));
             self.talk = None;
+            self.tutorial_sent(cx);
         }
     }
 
@@ -5937,6 +5940,7 @@ impl AiPane {
     }
 
     fn render_chat(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let tutorial = self.tutorial_step(cx);
         let theme = cx.theme().clone();
         let mut looks = self
             .face_edit
@@ -6490,6 +6494,7 @@ impl AiPane {
                     .pb_3()
                     .pt_1()
                     .children(tray)
+                    .children(self.tutorial_bubble(cx))
                     .child(
                         col()
                             .id("ai-composer")
@@ -6497,6 +6502,9 @@ impl AiPane {
                             .border_1()
                             .border_color(theme.input)
                             .bg(theme.secondary)
+                            .when(tutorial == Some(Step::Send), |d| {
+                                d.border_2().border_color(theme.primary)
+                            })
                             .when(dropping, |d| {
                                 d.border_color(theme.primary)
                                     .bg(theme.primary.opacity(0.15))
@@ -6861,6 +6869,9 @@ impl AiPane {
                             .id("ai-pills")
                             .pt_2p5()
                             .min_w_0()
+                            .when(tutorial == Some(Step::Choose), |d| {
+                                d.rounded(feel::md()).border_2().border_color(theme.primary)
+                            })
                             .child(fit_row(px(28.), move |tight, room, cx| {
                                 let pills = pane
                                     .update(cx, |this, cx| this.render_pills(tight, cx))

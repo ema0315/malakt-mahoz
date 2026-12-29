@@ -766,6 +766,7 @@ pub struct MainView {
     agents_started: bool,
     first_look_waiting: bool,
     pub(crate) update_note: Option<Option<crate::build_label::Build>>,
+    pub(crate) tutorial_offered: bool,
     pub(crate) ai_promo_scroll: ScrollHandle,
     pub(crate) dialog_focus: bool,
     pub sidebar_hidden: bool,
@@ -1031,6 +1032,7 @@ impl MainView {
             ),
             cx.observe(&db, |this, _, cx| {
                 this.reload(cx);
+                this.follow_tutorial(cx);
                 this.check_ai_promo(cx);
             }),
             cx.observe(&bot_focus, |this, _, cx| {
@@ -1559,6 +1561,7 @@ impl MainView {
             agents_started: false,
             first_look_waiting: false,
             update_note: None,
+            tutorial_offered: false,
             ai_promo_scroll: ScrollHandle::new(),
             dialog_focus: false,
             sidebar_hidden: false,
@@ -6696,6 +6699,14 @@ impl MainView {
             && self.detail.is_none()
         {
             self.close_update_note(cx);
+            return;
+        }
+        if self.tutorial_offered
+            && !self.covered(cx)
+            && self.panel.is_none()
+            && self.detail.is_none()
+        {
+            self.close_tutorial(cx);
             return;
         }
         if self.refuse_dismiss(cx) {
