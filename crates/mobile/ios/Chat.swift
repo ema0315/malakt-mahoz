@@ -842,6 +842,11 @@ private struct Placed: Identifiable {
     }
 }
 
+private struct Living: Identifiable {
+    let at: Int
+    var id: String { "live:\(at)" }
+}
+
 private struct History: View {
     @ObservedObject var m: Mobile
     @ObservedObject var talk: Talk
@@ -916,17 +921,17 @@ private struct History: View {
         return ScrollViewReader { reader in
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
-                    opening
+                    opening.background(PerchRow(spot: spot, at: -1))
                     ForEach(Placed.all(rows + talk.unsaved(bot))) { one in row(one.row, one.at, mine, theirs).background(PerchRow(spot: spot, at: one.at)) }
                     if now.isEmpty {
-                        if !talk.steps.isEmpty { Steps(steps: talk.steps, spot: spot) }
-                        Streamed(m: m, live: talk.live, coat: theirs, wide: wide)
+                        if !talk.steps.isEmpty { Steps(steps: talk.steps, spot: spot).background(PerchRow(spot: spot, at: -2)) }
+                        Streamed(m: m, live: talk.live, coat: theirs, wide: wide).background(PerchRow(spot: spot, at: -3))
                     }
-                    ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
+                    ForEach(now.indices.map(Living.init)) { one in live(now[one.at], mine, theirs).background(PerchRow(spot: spot, at: -100 - one.at)) }
                     ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
-                    if let asker = talk.asker, let asks = asker.asks { PcAsk(talk: asker, asks: asks) }
-                    if talk.working { working.background { Brink { edge.status = $0 } }.onDisappear { edge.status = .infinity } }
-                    Color.clear.frame(height: 1 + s(3)).id("end").background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
+                    if let asker = talk.asker, let asks = asker.asks { PcAsk(talk: asker, asks: asks).background(PerchRow(spot: spot, at: -4)) }
+                    if talk.working { working.background(PerchRow(spot: spot, at: -5)).background { Brink { edge.status = $0 } }.onDisappear { edge.status = .infinity } }
+                    Color.clear.frame(height: 1 + s(3)).id("end").background(PerchRow(spot: spot, at: -6)).background { Brink { edge.tail = $0 } }.onDisappear { edge.tail = .infinity }
                 }
                 .padding([.horizontal, .top], s(3))
                 .tall { edge.high = $0; measure() }
@@ -934,7 +939,11 @@ private struct History: View {
             }
             .accessibilityIdentifier("history")
             .onChange(of: over) { if $0 { follow(reader, false, edge.working) } }
-            .onAppear { follow(reader, false, false) }
+            .onAppear {
+                spot.redraw = { bottom(reader) }
+                follow(reader, false, false)
+            }
+            .onDisappear { spot.redraw = nil }
             .onChange(of: "\(talk.id).\(talk.working).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in follow(reader, true, true) }
             .onChange(of: talk.editing) { of in
                 guard let of, let place = talk.history.firstIndex(where: { $0.text("kind") == "me" && of.same(talk.of($0)) }) else { return }

@@ -2841,6 +2841,9 @@ private let turnLimit = 120
         await capture("to-bottom")
         await tap("to-bottom")
         await wait("end of the chat") { button("to-bottom") == nil }
+        await settle(1)
+        page.contentOffset.y += page.bounds.height * 2
+        await wait("rows back on the screen") { page.contentOffset.y <= page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height + 4 }
     }
 
     private func languageKept() async throws {
