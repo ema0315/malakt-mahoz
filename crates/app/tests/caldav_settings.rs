@@ -12,7 +12,8 @@ use malakt_mahoz::{db, MainView};
 
 mod common;
 use common::{
-    click, click_input, click_input_press, look, open_section, pick, store, visible, win,
+    click, click_input, click_input_press, look, open_section, pick,
+    round_corners_show_what_is_around, store, ui, visible, win,
 };
 
 const URL: &str = "https://v8ne3qjd.example/";
@@ -255,7 +256,15 @@ fn sync_now_reads_the_calendars_again(cx: &mut TestAppContext) {
     };
     assert_eq!(calendars(cx), [("h4xq7mzd".to_owned(), false)]);
 
-    click(cx, window, "caldav-sync");
+    ui(cx, window, |window, cx| {
+        window.click("caldav-sync", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("caldav-sync").disabled(), Some(true));
+    });
+    settle(cx, window);
+    look(cx, window, |window, _| {
+        assert_eq!(window.find("caldav-sync").disabled(), Some(false));
+    });
     assert_eq!(asked.load(Ordering::SeqCst), 2);
     assert_eq!(
         calendars(cx),
@@ -577,4 +586,38 @@ fn an_account_of_read_only_calendars_shows_one_lock(cx: &mut TestAppContext) {
         assert!(window.try_find(("caldav-lock", 1usize)).is_none());
         assert!(window.try_find(("caldav-parted", 0usize)).is_none());
     });
+}
+
+#[gpui_kit::test]
+fn a_narrow_calendar_list_stays_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_caldav_account(
+                    URL,
+                    "p2rf6yla",
+                    "",
+                    &[],
+                    &[Found {
+                        href: "/dav/a/".into(),
+                        name: "h4xq7mzd".repeat(8),
+                        read_only: false,
+                    }],
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let (window, view) = common::open(cx, win(800., 800.));
+    cx.run_until_parked();
+    open_section(cx, window, &view, CustomizeSection::Sync);
+    click(cx, window, ("caldav-calendar", 0usize));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("narrow-caldav {choice:?}"));
+    }
 }

@@ -1242,6 +1242,10 @@ fn a_tab_number_that_is_gone_is_answered_with_the_open_tabs(cx: &mut TestAppCont
         assert_eq!(list[0]["tab"], tab);
         assert_eq!(list[0]["url"], "https://ij8nrifm.example/");
     }
+    world.call("read_browser", json!({"tab": tab}), "猫である");
+    say(cx, window, &pane, "吾輩は");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
 }
 
 #[gpui_kit::test]
@@ -8893,6 +8897,9 @@ fn a_plus_follows_the_last_tab_of_the_column_here(cx: &mut TestAppContext, spot:
         assert!(tab.right() <= strip.right() - px(16.), "{spot:?}");
     });
     click(&mut on, window, "term-new-below");
+    ui(&mut on, window, |window, _| {
+        assert_eq!(window.find_all("popup-menu").len(), 1, "{spot:?}");
+    });
     pick_menu_item(&mut on, window, "ブラウザ");
     pump(cx, &mut on);
     assert_eq!(terms(&mut on, |t| t.pages.len()), 31, "{spot:?}");
@@ -8900,6 +8907,33 @@ fn a_plus_follows_the_last_tab_of_the_column_here(cx: &mut TestAppContext, spot:
 every_shell_place!(
     every_shell_place_keeps_a_plus_below_the_last_tab,
     a_plus_follows_the_last_tab_of_the_column_here
+);
+
+fn the_vertical_tabs_keep_inside_the_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    for n in 0..2 {
+        on.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| {
+                t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+            })
+        });
+        pump(cx, &mut on);
+    }
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(true, cx)));
+    pump(cx, &mut on);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_shell_place!(
+    every_shell_place_keeps_the_vertical_tabs_inside_the_round_corners,
+    the_vertical_tabs_keep_inside_the_round_corners_here
 );
 
 fn a_page_shown_by_a_bot_stays_in_the_browser_here(cx: &mut TestAppContext, spot: ShellSpot) {

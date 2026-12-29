@@ -155,6 +155,32 @@ fn the_tutorial_is_offered_beside_a_usable_window_and_guides_one_thing_at_a_time
 }
 
 #[gpui_kit::test]
+fn the_tutorial_hints_keep_their_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    click(cx, window, "nav-all");
+    click(cx, window, "tutorial-start");
+    assert!(has(cx, window, "tutorial-add"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("tutorial-add {choice:?}"));
+    }
+    let task = malakt_core::TaskDraft::titled("q7xk2mvp");
+    write_in(cx, &view, |s| s.create_task(None, &task)).unwrap();
+    assert!(has(cx, window, "tutorial-complete"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("tutorial-complete {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
 fn the_tutorial_offer_is_closed_for_good(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
@@ -7268,6 +7294,57 @@ fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
         assert!(shown.left() >= side.left() && shown.right() <= side.right());
         assert!(shown.bottom() <= side.bottom());
         assert!(shown.top() >= window.find("bots-fold").bounds().bottom());
+    });
+}
+
+#[gpui_kit::test]
+fn the_floating_sidebar_keeps_the_version_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let (window, _) = open(cx, wide());
+    assert!(has(cx, window, "sidebar-version"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("sidebar-version {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
+fn an_early_update_card_shows_the_short_commit_and_opens_it(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let staged = malakt_mahoz::update::Staged {
+        version: commit.into(),
+        ..staged_update(root.path())
+    };
+    updater(cx, Ok(Some(staged)), Ok(()));
+    click(cx, window, "open-settings");
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            window.find("settings-update-commit").label(),
+            Some("0123456")
+        );
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("early-update-card {choice:?}"));
+    }
+    click(cx, window, "settings-update-commit");
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, Modal::None);
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        assert_eq!(
+            terms.active_page().map(|page| page.url.as_str()),
+            Some(format!("{}{commit}", malakt_mahoz::build_label::COMMITS).as_str())
+        );
     });
 }
 
@@ -18902,6 +18979,39 @@ fn due_notices_are_switched_in_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_time_notices_are_kept_stays_as_chosen_here_or_elsewhere(cx: &mut TestAppContext) {
+    use malakt_core::notice::NoticeKeep;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let section = malakt_mahoz::state::CustomizeSection::NoticeList;
+    let kept = |cx: &mut TestAppContext| store(cx, |s| s.notice_keep().unwrap());
+    let show = |cx: &mut TestAppContext| {
+        click(cx, window, "open-settings");
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+        });
+    };
+    let chosen = |cx: &mut TestAppContext, ix: usize| {
+        ui(cx, window, |window, _| {
+            assert_eq!(window.find(("notice-keep", ix)).selected(), Some(true));
+        });
+    };
+    show(cx);
+    click(cx, window, ("notice-keep", 0usize));
+    click(cx, window, "dialog-close");
+    assert_eq!(kept(cx), NoticeKeep::Day);
+    show(cx);
+    chosen(cx, 0);
+    click(cx, window, "dialog-close");
+    assert_eq!(kept(cx), NoticeKeep::Day);
+    show(cx);
+    write_in(cx, &view, |s| s.set_notice_keep(NoticeKeep::Month)).unwrap();
+    chosen(cx, 3);
+    click(cx, window, "dialog-close");
+    assert_eq!(kept(cx), NoticeKeep::Month);
+}
+
+#[gpui_kit::test]
 fn the_window_menu_opens_settings_and_switches_fullscreen_and_on_top(cx: &mut TestAppContext) {
     use malakt_mahoz::on_top;
     start(cx);
@@ -22938,6 +23048,7 @@ fn two_panes_move_rows_between_the_lists_and_undo_brings_them_back(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_long_notice_ends_left_of_the_scrollbar(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -22960,6 +23071,12 @@ fn a_long_notice_ends_left_of_the_scrollbar(cx: &mut TestAppContext) {
         let list = window.find("notices-list").bounds();
         assert!(row.right() <= list.right() - px(16.));
     });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("notices {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]

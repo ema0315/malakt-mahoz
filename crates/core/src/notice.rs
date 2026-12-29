@@ -1018,6 +1018,20 @@ mod tests {
     }
 
     #[test]
+    fn the_time_notices_are_kept_stays_after_the_store_is_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.db");
+        Store::open(&path)
+            .unwrap()
+            .set_notice_keep(NoticeKeep::Month)
+            .unwrap();
+        assert_eq!(
+            Store::open(&path).unwrap().notice_keep().unwrap(),
+            NoticeKeep::Month
+        );
+    }
+
+    #[test]
     fn due_alerts_come_at_the_chosen_times_once() {
         let (mut s, me, phj6yuzl) = setup();
         let mine = task(&mut s, "自分の", Some("2026-12-24"), &[&me, &phj6yuzl]);
