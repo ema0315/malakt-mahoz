@@ -6,7 +6,10 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::os::{runs, MINIMUM};
-use crate::{lock, newer, staged, write_ready, Error, Lock, Release, Source, Staged};
+use crate::{
+    commit_of, lock, newer, staged, title, write_from, write_ready, Error, Lock, Release, Running,
+    Source, Staged,
+};
 
 const SUMS: &str = "SHA256SUMS";
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
@@ -63,6 +66,117 @@ pub enum Looked {
     NoFile(String),
 }
 
+fn asset_url(source: &Source, release: &serde_json::Value, name: &str) -> Option<String> {
+    release["assets"]
+        .as_array()?
+        .iter()
+        .find(|asset| asset["name"] == name)?["browser_download_url"]
+        .as_str()
+        .filter(|url| url.starts_with(&source.downloads))
+        .map(str::to_owned)
+}
+
+fn os_is_enough(
+    source: &Source,
+    release: &serde_json::Value,
+    platform: &str,
+) -> Result<bool, Error> {
+    let Some(url) = asset_url(source, release, MINIMUM) else {
+        return Ok(true);
+    };
+    let (status, minimums) = text(&url)?;
+    if !(200..300).contains(&status) {
+        return Err(Error::Offline(say!(
+            "{url} が {status} を返しました",
+            url,
+            status
+        )));
+    }
+    Ok(runs(&minimums, platform, source.os.as_deref()))
+}
+
+fn json(url: &str) -> Result<Option<serde_json::Value>, Error> {
+    let (status, body) = text(url)?;
+    if status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(Error::Offline(say!(
+            "{url} が {status} を返しました",
+            url,
+            status
+        )));
+    }
+    serde_json::from_str(&body)
+        .map(Some)
+        .map_err(|e| Error::Offline(say!("{url} の返事が読めません: {e}", url, e)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Order {
+    Ahead,
+    Same,
+    Other,
+}
+
+fn order(source: &Source, from: &str, to: &str) -> Result<Order, Error> {
+    let url = format!("{}{from}...{to}?per_page=1", source.compare);
+    Ok(
+        match json(&url)?.as_ref().and_then(|v| v["status"].as_str()) {
+            Some("ahead") => Order::Ahead,
+            Some("identical") => Order::Same,
+            _ => Order::Other,
+        },
+    )
+}
+
+fn early(source: &Source, running: &Running, platform: &str) -> Result<Option<Release>, Error> {
+    let Some(list) = json(&source.releases)? else {
+        return Ok(None);
+    };
+    let archive = archive_name_early(platform);
+    let sums = format!("{archive}.sha256");
+    let found = list.as_array().into_iter().flatten().find_map(|release| {
+        if release["draft"] == true || release["prerelease"] != true {
+            return None;
+        }
+        let commit = commit_of(release["tag_name"].as_str()?.strip_prefix("early-")?)?;
+        Some((
+            release,
+            commit,
+            asset_url(source, release, &archive)?,
+            asset_url(source, release, &sums)?,
+        ))
+    });
+    let Some((release, commit, archive_url, sums_url)) = found else {
+        return Ok(None);
+    };
+    if running.commit.as_deref() == Some(commit)
+        || order(source, &running.position(), commit)? != Order::Ahead
+        || !os_is_enough(source, release, platform)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(Release {
+        version: commit.to_owned(),
+        archive,
+        archive_url,
+        sums_url,
+    }))
+}
+
+pub fn look_from(source: &Source, running: &Running, platform: &str) -> Result<Looked, Error> {
+    let looked = look(source, &running.version, platform)?;
+    let (Looked::Newer(release), Some(commit)) = (&looked, &running.commit) else {
+        return Ok(looked);
+    };
+    let tag = format!("v{}", release.version);
+    Ok(match order(source, commit, &tag)? {
+        Order::Ahead | Order::Same => looked,
+        Order::Other => Looked::Newest,
+    })
+}
+
 pub fn look(source: &Source, current: &str, platform: &str) -> Result<Looked, Error> {
     let (status, body) = text(&source.latest)?;
     if status == 404 {
@@ -93,27 +207,9 @@ pub fn look(source: &Source, current: &str, platform: &str) -> Result<Looked, Er
         return Ok(Looked::Newest);
     }
     let archive = archive_name(version, platform);
-    let url_of = |name: &str| {
-        value["assets"]
-            .as_array()?
-            .iter()
-            .find(|asset| asset["name"] == name)?["browser_download_url"]
-            .as_str()
-            .filter(|url| url.starts_with(&source.downloads))
-            .map(str::to_owned)
-    };
-    if let Some(url) = url_of(MINIMUM) {
-        let (status, minimums) = text(&url)?;
-        if !(200..300).contains(&status) {
-            return Err(Error::Offline(say!(
-                "{url} が {status} を返しました",
-                url,
-                status
-            )));
-        }
-        if !runs(&minimums, platform, source.os.as_deref()) {
-            return Ok(Looked::NeedsNewerOs(version.to_owned()));
-        }
+    let url_of = |name: &str| asset_url(source, &value, name);
+    if !os_is_enough(source, &value, platform)? {
+        return Ok(Looked::NeedsNewerOs(version.to_owned()));
     }
     Ok(match (url_of(&archive), url_of(SUMS)) {
         (Some(archive_url), Some(sums_url)) => Looked::Newer(Release {
@@ -124,6 +220,15 @@ pub fn look(source: &Source, current: &str, platform: &str) -> Result<Looked, Er
         }),
         _ => Looked::NoFile(version.to_owned()),
     })
+}
+
+fn archive_name_early(platform: &str) -> String {
+    let extension = if platform.starts_with("windows") {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    format!("malakt-mahoz-early-{platform}.{extension}")
 }
 
 pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<Release>, Error> {
@@ -143,35 +248,62 @@ fn hold(dir: &Path) -> Result<Option<Lock>, Error> {
     })
 }
 
-pub fn prepare(release: &Release, current: &str, dir: &Path) -> Result<Option<Staged>, Error> {
+fn stage_from(release: &Release, running: &Running, dir: &Path) -> Result<Staged, Error> {
+    let staged = stage(release, dir)?;
+    if let Err(e) = write_from(dir, &running.position()) {
+        let _ = std::fs::remove_dir_all(dir);
+        return Err(Error::Failed(say!(
+            "{version} を入れる準備ができませんでした。{what}: {e}",
+            version = title(&release.version),
+            what = say!("{place} に目印を書けませんでした", place = dir.display()),
+            e
+        )));
+    }
+    Ok(staged)
+}
+
+pub fn prepare(
+    release: &Release,
+    running: impl Into<Running>,
+    dir: &Path,
+) -> Result<Option<Staged>, Error> {
+    let running = running.into();
     let Some(_lock) = hold(dir)? else {
         return Ok(None);
     };
-    match staged(dir, current) {
+    match staged(dir, running.clone()) {
         Some(found) if found.version == release.version => Ok(Some(found)),
-        _ => stage(release, dir).map(Some),
+        _ => stage_from(release, &running, dir).map(Some),
     }
 }
 
 pub fn check(
     source: &Source,
-    current: &str,
+    running: impl Into<Running>,
     platform: &str,
     skipped: Option<&str>,
     dir: &Path,
 ) -> Result<Option<Staged>, Error> {
+    let running = running.into();
     let Some(_lock) = hold(dir)? else {
         return Ok(None);
     };
-    if let Some(found) = staged(dir, current) {
+    if let Some(found) = staged(dir, running.clone()) {
         return Ok(Some(found));
     }
-    match latest(source, current, platform)? {
-        Some(release) if skipped != Some(release.version.as_str()) => {
-            stage(&release, dir).map(Some)
-        }
-        _ => Ok(None),
+    let wanted = |release: &Release| skipped != Some(release.version.as_str());
+    let mut found = None;
+    if running.early {
+        found = early(source, &running, platform)?.filter(wanted);
     }
+    if found.is_none() {
+        if let Looked::Newer(release) = look_from(source, &running, platform)? {
+            found = Some(release).filter(wanted);
+        }
+    }
+    found
+        .map(|release| stage_from(&release, &running, dir))
+        .transpose()
 }
 
 fn expected_hash(sums: &str, name: &str) -> Option<String> {
@@ -261,8 +393,8 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
     let place = dir.display();
     let disk = |what: String, e: std::io::Error| {
         Error::Failed(say!(
-            "v{version} を入れる準備ができませんでした。{what}: {e}",
-            version = release.version,
+            "{version} を入れる準備ができませんでした。{what}: {e}",
+            version = title(&release.version),
             what,
             e
         ))
@@ -283,8 +415,8 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
     }
     let expected = expected_hash(&sums, &release.archive).ok_or_else(|| {
         Error::Failed(say!(
-            "v{version} の {sums} に {file} のハッシュがありません。",
-            version = release.version,
+            "{version} の {sums} に {file} のハッシュがありません。",
+            version = title(&release.version),
             sums = SUMS,
             file = release.archive
         ))
@@ -293,8 +425,8 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
     let actual = download(&release.archive_url, &archive)?;
     if actual != expected {
         return Err(Error::Failed(say!(
-            "v{version} の {file} が {sums} と合いません。更新を取りやめました。",
-            version = release.version,
+            "{version} の {file} が {sums} と合いません。更新を取りやめました。",
+            version = title(&release.version),
             file = release.archive,
             sums = SUMS
         )));
@@ -303,16 +435,16 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
     let unpacked = dir.join("unpacked");
     unpack(&archive, &release.archive, &unpacked).map_err(|e| {
         Error::Failed(say!(
-            "v{version} の {file} を取り出せませんでした: {e}",
-            version = release.version,
+            "{version} の {file} を取り出せませんでした: {e}",
+            version = title(&release.version),
             file = release.archive,
             e
         ))
     })?;
     let found = find_payload(&unpacked).ok_or_else(|| {
         Error::Failed(say!(
-            "v{version} の {file} にアプリが入っていません。",
-            version = release.version,
+            "{version} の {file} にアプリが入っていません。",
+            version = title(&release.version),
             file = release.archive
         ))
     })?;

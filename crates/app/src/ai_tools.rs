@@ -806,7 +806,10 @@ impl MainView {
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
             "early_update": crate::update::early(cx),
-            "update_ready": crate::update::ready_version(cx).map(|v| v.to_string()),
+            "update_ready": crate::update::ready_version(cx).map(|v| {
+                malakt_update::commit_of(&v)
+                    .map_or_else(|| v.to_string(), |_| malakt_update::title(&v))
+            }),
             "terminal_shells": shells,
             "dialog_open": self.modal != Modal::None,
             "on_top": crate::on_top::states(self.on_top, cx),

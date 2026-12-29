@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
-use malakt_update::{check, latest, look, prepare, stage, staged, Error, Looked, Source};
+use malakt_update::{check, latest, look, prepare, stage, staged, Error, Looked, Running, Source};
 use sha2::{Digest, Sha256};
 
 const LINUX: &str = "malakt-mahoz-v0.2.0-linux-x86_64.tar.gz";
@@ -106,6 +106,8 @@ fn release_server(version: &str, archive: &str, data: Vec<u8>, sums: Option<Stri
     serve_on(listener, routes);
     Source {
         latest: format!("{base}/latest"),
+        releases: String::new(),
+        compare: String::new(),
         downloads,
         os: None,
     }
@@ -264,6 +266,8 @@ fn a_release_that_needs_a_newer_os_is_left_alone() {
     let on = |os: &str| {
         let source = Source {
             latest: format!("{base}/latest"),
+            releases: String::new(),
+            compare: String::new(),
             downloads: format!("{base}/"),
             os: Some(os.into()),
         };
@@ -278,6 +282,8 @@ fn no_release_yet_is_not_an_error() {
     let base = serve(HashMap::new());
     let source = Source {
         latest: format!("{base}/latest"),
+        releases: String::new(),
+        compare: String::new(),
         downloads: format!("{base}/download/"),
         os: None,
     };
@@ -293,6 +299,8 @@ fn being_offline_is_quiet() {
         .port();
     let source = Source {
         latest: format!("http://127.0.0.1:{port}/latest"),
+        releases: String::new(),
+        compare: String::new(),
         downloads: format!("http://127.0.0.1:{port}/download/"),
         os: None,
     };
@@ -312,6 +320,8 @@ fn drafts_prereleases_and_files_from_elsewhere_are_ignored() {
         let base = serve(routes);
         let source = Source {
             latest: format!("{base}/latest"),
+            releases: String::new(),
+            compare: String::new(),
             downloads: "https://releases.example/download/".into(),
             os: None,
         };
@@ -433,4 +443,158 @@ fn windows_zips_and_mac_bundles_are_unpacked() {
         std::fs::read(got.payload.join("Contents/MacOS/malakt-mahoz")).unwrap(),
         b"new mac"
     );
+}
+
+const EARLY: &str = "malakt-mahoz-early-linux-x86_64.tar.gz";
+const HERE: &str = "1111111111111111111111111111111111111111";
+const NEXT: &str = "2222222222222222222222222222222222222222";
+
+struct Published {
+    release: &'static str,
+    early: &'static str,
+    compared: &'static [(&'static str, &'static str, &'static str)],
+}
+
+fn published(published: Published) -> Source {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let downloads = format!("{base}/download/");
+    let asset = |tag: &str, name: &str| serde_json::json!({ "name": name, "browser_download_url": format!("{downloads}{tag}/{name}") });
+    let tag = format!("v{}", published.release);
+    let normal = format!("malakt-mahoz-v{}-linux-x86_64.tar.gz", published.release);
+    let early_tag = format!("early-{}", published.early);
+    let latest = serde_json::json!({
+        "tag_name": tag,
+        "assets": [asset(&tag, &normal), asset(&tag, "SHA256SUMS")],
+    });
+    let list = serde_json::json!([
+        latest,
+        {
+            "tag_name": early_tag,
+            "prerelease": true,
+            "assets": [asset(&early_tag, EARLY), asset(&early_tag, &format!("{EARLY}.sha256"))],
+        },
+    ]);
+    let mut routes = HashMap::new();
+    routes.insert("/latest".to_owned(), latest.to_string().into_bytes());
+    routes.insert("/releases".to_owned(), list.to_string().into_bytes());
+    for (from, to, status) in published.compared {
+        routes.insert(
+            format!("/compare/{from}...{to}?per_page=1"),
+            serde_json::json!({ "status": status })
+                .to_string()
+                .into_bytes(),
+        );
+    }
+    for (tag, name) in [(&tag, normal.as_str()), (&early_tag, EARLY)] {
+        let sums = if name == EARLY {
+            format!("{EARLY}.sha256")
+        } else {
+            "SHA256SUMS".to_owned()
+        };
+        routes.insert(format!("/download/{tag}/{name}"), linux_archive());
+        routes.insert(
+            format!("/download/{tag}/{sums}"),
+            format!("{}  {name}\n", sha256(&linux_archive())).into_bytes(),
+        );
+    }
+    serve_on(listener, routes);
+    Source {
+        latest: format!("{base}/latest"),
+        releases: format!("{base}/releases"),
+        compare: format!("{base}/compare/"),
+        downloads,
+        os: None,
+    }
+}
+
+fn running(version: &str, commit: Option<&str>, early: bool) -> Running {
+    Running {
+        version: version.into(),
+        commit: commit.map(str::to_owned),
+        early,
+    }
+}
+
+fn fetched(source: &Source, running: Running) -> Option<String> {
+    let root = tempfile::tempdir().unwrap();
+    check(
+        source,
+        running,
+        "linux-x86_64",
+        None,
+        &root.path().join("update"),
+    )
+    .unwrap()
+    .map(|staged| staged.version)
+}
+
+#[test]
+fn an_early_build_later_on_main_is_fetched_only_when_asked_for() {
+    let source = published(Published {
+        release: "0.1.0",
+        early: NEXT,
+        compared: &[("v0.1.0", NEXT, "ahead"), (HERE, NEXT, "ahead")],
+    });
+    assert_eq!(fetched(&source, running("0.1.0", None, false)), None);
+    assert_eq!(
+        fetched(&source, running("0.1.0", None, true)).as_deref(),
+        Some(NEXT)
+    );
+    assert_eq!(
+        fetched(&source, running("0.1.0", Some(HERE), true)).as_deref(),
+        Some(NEXT)
+    );
+    assert_eq!(fetched(&source, running("0.1.0", Some(NEXT), true)), None);
+}
+
+#[test]
+fn an_early_build_not_later_on_main_is_left_alone() {
+    let source = published(Published {
+        release: "0.1.0",
+        early: NEXT,
+        compared: &[("v0.1.0", NEXT, "behind")],
+    });
+    assert_eq!(fetched(&source, running("0.1.0", None, true)), None);
+}
+
+#[test]
+fn an_early_build_returns_to_releases_once_one_catches_up() {
+    for (status, expected) in [
+        ("behind", None),
+        ("diverged", None),
+        ("identical", Some("0.2.0")),
+        ("ahead", Some("0.2.0")),
+    ] {
+        let compared: &'static [(&str, &str, &str)] =
+            Box::leak(Box::new([(HERE, "v0.2.0", status)]));
+        let source = published(Published {
+            release: "0.2.0",
+            early: HERE,
+            compared,
+        });
+        assert_eq!(
+            fetched(&source, running("0.1.0", Some(HERE), false)).as_deref(),
+            expected,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_fetched_early_build_is_dropped_once_it_is_no_longer_wanted() {
+    let source = published(Published {
+        release: "0.1.0",
+        early: NEXT,
+        compared: &[("v0.1.0", NEXT, "ahead")],
+    });
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("update");
+    let asked = running("0.1.0", None, true);
+    check(&source, asked.clone(), "linux-x86_64", None, &dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(staged(&dir, asked).unwrap().version, NEXT);
+    assert_eq!(staged(&dir, running("0.1.0", None, false)), None);
+    assert!(!dir.exists());
 }
