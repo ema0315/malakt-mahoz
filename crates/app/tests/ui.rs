@@ -7207,6 +7207,7 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn the_update_note_stays_over_a_usable_window_until_closed(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     let (window, view) = open(cx, wide());
     for way in ["update-note-x", "update-note-close", "escape"] {
