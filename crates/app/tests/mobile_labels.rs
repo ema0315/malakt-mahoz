@@ -82,7 +82,6 @@ const WINDOWS_AND_PANES_OF_THE_PC: &[&str] = &[
     "最小化",
     "全画面",
     "メインのウィンドウ",
-    "タブの一覧",
 ];
 
 const KEYBOARD_OF_THE_PC: &[&str] = &[
