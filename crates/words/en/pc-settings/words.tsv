@@ -263,3 +263,4 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 エラーを通知の一覧に残せませんでした: {error}	Couldn’t keep the error in the notifications: {error}
 読むことを許可する	Allow reading
 プラグイン「{name}」が読むファイルを追加する	Add files for plugin "{name}" to read
+作業中かどうかを、アプリに返せませんでした	Couldn't tell the app whether anything is still in progress

@@ -1178,6 +1178,20 @@ impl Terms {
         }
     }
 
+    pub(crate) fn shelled(&self) -> Vec<crate::idle::Shelled> {
+        use crate::idle::Shelled;
+        let live = self.tabs.iter().filter(|tab| tab.exit.is_none());
+        live.map(|tab| match &tab.job {
+            _ if tab.terminal.line_open() => Shelled::Typing,
+            Some(job) => Shelled::Wsl {
+                distro: tab.profile.name.clone(),
+                job: job.clone(),
+            },
+            None => Shelled::Native(tab.terminal.pid()),
+        })
+        .collect()
+    }
+
     pub fn close_all(&mut self, cx: &mut Context<Self>) {
         if self.remote {
             return;

@@ -1,0 +1,358 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+
+pub const AWAY_SECONDS: i64 = 10 * 60;
+const ASK: &str = "idle.ask";
+const ANSWER: &str = "idle.answer";
+const ANSWER_STEP: Duration = Duration::from_millis(100);
+const ANSWER_STEPS: u32 = 100;
+const SHELLS: [&str; 11] = [
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "ksh",
+    "tcsh",
+    "csh",
+    "nu",
+    "pwsh",
+    "powershell",
+];
+const CONSOLE_HOST: &str = "conhost";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    Recent,
+    Terminal,
+    Bot,
+    Draft,
+    Download,
+    Sync,
+    Page,
+    Unsure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shelled {
+    Typing,
+    Native(Option<u32>),
+    Wsl { distro: String, job: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Process {
+    pid: u32,
+    parent: Option<u32>,
+    name: String,
+    started: u64,
+    computing: bool,
+}
+
+#[derive(Default)]
+struct Answers(Vec<(u64, Option<Why>)>);
+
+impl Global for Answers {}
+
+fn program(name: &str) -> String {
+    let name = name.trim_start_matches('-').to_ascii_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_owned()
+}
+
+fn at_prompt(shell: u32, all: &[Process]) -> bool {
+    let Some(root) = all.iter().find(|process| process.pid == shell) else {
+        return false;
+    };
+    let name = program(&root.name);
+    let known = name == "cmd" || SHELLS.contains(&name.as_str());
+    let started_one = all.iter().any(|child| {
+        child.parent == Some(shell)
+            && child.started >= root.started
+            && program(&child.name) != CONSOLE_HOST
+    });
+    known && !root.computing && !started_one
+}
+
+fn processes() -> Vec<Process> {
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    system
+        .processes()
+        .values()
+        .filter(|process| process.thread_kind().is_none())
+        .filter(|process| process.status() != ProcessStatus::Zombie)
+        .map(|process| Process {
+            pid: process.pid().as_u32(),
+            parent: process.parent().map(|parent| parent.as_u32()),
+            name: process.name().to_string_lossy().into_owned(),
+            started: process.start_time(),
+            computing: cfg!(unix) && process.status() == ProcessStatus::Run,
+        })
+        .collect()
+}
+
+fn terminals(
+    tabs: &[Shelled],
+    list: impl FnOnce() -> Vec<Process>,
+    wsl: impl Fn(&str, &[String]) -> std::io::Result<Vec<String>>,
+) -> Option<Why> {
+    if tabs.contains(&Shelled::Typing) {
+        return Some(Why::Draft);
+    }
+    let mut native = Vec::new();
+    let mut jobs = BTreeMap::<&str, Vec<String>>::new();
+    for tab in tabs {
+        match tab {
+            Shelled::Typing => {}
+            Shelled::Native(Some(pid)) => native.push(*pid),
+            Shelled::Native(None) => return Some(Why::Unsure),
+            Shelled::Wsl { distro, job } => jobs.entry(distro).or_default().push(job.clone()),
+        }
+    }
+    if !native.is_empty() {
+        let all = list();
+        if !native.iter().all(|pid| at_prompt(*pid, &all)) {
+            return Some(Why::Terminal);
+        }
+    }
+    for (distro, jobs) in jobs {
+        let Ok(idle) = wsl(distro, &jobs) else {
+            return Some(Why::Unsure);
+        };
+        if !jobs.iter().all(|job| idle.contains(job)) {
+            return Some(Why::Terminal);
+        }
+    }
+    None
+}
+
+fn recent(last_input: i64, now: i64) -> bool {
+    now - last_input < AWAY_SECONDS
+}
+
+fn drafting(cx: &mut App) -> bool {
+    cx.windows().into_iter().any(|window| {
+        let view = crate::main_view_in(window, cx);
+        view.is_some_and(|view| view.read(cx).has_draft(cx))
+    })
+}
+
+fn here_now(cx: &mut App) -> Option<Why> {
+    let db = crate::db::shared(cx);
+    if recent(db.read(cx).last_input, crate::db::unix_now()) {
+        return Some(Why::Recent);
+    }
+    if crate::ai::shared(cx).read(cx).busy_anywhere(cx) {
+        return Some(Why::Bot);
+    }
+    let downloads = crate::downloads::shared(cx);
+    if downloads.read(cx).items.iter().any(|item| item.running()) {
+        return Some(Why::Download);
+    }
+    let syncing = crate::caldav::shared(cx).read(cx).any_busy();
+    if syncing || crate::remote::shared(cx).read(cx).moving() {
+        return Some(Why::Sync);
+    }
+    drafting(cx).then_some(Why::Draft)
+}
+
+async fn elsewhere(cx: &mut AsyncApp) -> Option<Why> {
+    let asked = cx.update(|cx| {
+        cx.set_global(Answers::default());
+        let asked = crate::ipc::child_count(cx);
+        if asked > 0 {
+            crate::ipc::send_note(None, ASK, serde_json::Value::Null, cx);
+        }
+        asked
+    });
+    for _ in 0..ANSWER_STEPS {
+        let (busy, answered) = cx.update(|cx| {
+            let answers = &cx.global::<Answers>().0;
+            (answers.iter().find_map(|(_, why)| *why), answers.len())
+        });
+        if busy.is_some() || answered >= asked {
+            return busy;
+        }
+        cx.background_executor().timer(ANSWER_STEP).await;
+    }
+    Some(Why::Unsure)
+}
+
+pub fn why_busy(cx: &mut App) -> Task<Option<Why>> {
+    if let Some(why) = here_now(cx) {
+        return Task::ready(Some(why));
+    }
+    cx.spawn(async move |cx| {
+        if let Some(why) = elsewhere(cx).await {
+            return Some(why);
+        }
+        if let Some(why) = crate::browser::busy_pages(cx).await {
+            return Some(why);
+        }
+        let tabs = cx.update(|cx| crate::term::shared(cx).read(cx).shelled());
+        let shells = cx
+            .background_executor()
+            .spawn(async move { terminals(&tabs, processes, malakt_ai::shell::wsl_idle) })
+            .await;
+        shells.or_else(|| cx.update(here_now))
+    })
+}
+
+fn answer(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let why = match cx.update(drafting) {
+            true => Some(Why::Draft),
+            false => crate::browser::busy_pages(cx).await,
+        };
+        cx.update(|cx| {
+            let body = serde_json::json!({ "why": why });
+            if !crate::ipc::send_note(Some(0), ANSWER, body, cx) {
+                eprintln!(
+                    "{}",
+                    malakt_words::say!("作業中かどうかを、アプリに返せませんでした")
+                );
+            }
+        });
+    })
+    .detach();
+}
+
+pub(crate) fn init(cx: &mut App) {
+    crate::ipc::on_note(ASK, |_, _, cx| answer(cx), cx);
+    crate::ipc::on_note(
+        ANSWER,
+        |body, from, cx| {
+            let why = match serde_json::from_value::<Option<Why>>(body["why"].clone()) {
+                Ok(why) => why,
+                Err(_) => Some(Why::Unsure),
+            };
+            cx.default_global::<Answers>().0.push((from, why));
+        },
+        cx,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHELL: u32 = 70;
+
+    fn process(pid: u32, parent: u32, name: &str, started: u64) -> Process {
+        Process {
+            pid,
+            parent: Some(parent),
+            name: name.to_owned(),
+            started,
+            computing: false,
+        }
+    }
+
+    fn native(pid: Option<u32>, all: Vec<Process>) -> Option<Why> {
+        terminals(&[Shelled::Native(pid)], || all, |_, _| unreachable!())
+    }
+
+    #[test]
+    fn a_shell_at_its_prompt_is_idle_on_every_os() {
+        for name in ["zsh", "-bash", "pwsh.exe", "PowerShell.exe", "cmd.exe"] {
+            let all = vec![process(SHELL, 1, name, 5)];
+            assert_eq!(native(Some(SHELL), all), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_shell_that_started_something_is_working() {
+        for name in [
+            "ssh",
+            "tmux: client",
+            "claude",
+            "node.exe",
+            "bash",
+            "wsl.exe",
+        ] {
+            let all = vec![process(SHELL, 1, "zsh", 5), process(71, SHELL, name, 5)];
+            assert_eq!(native(Some(SHELL), all), Some(Why::Terminal), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_console_host_and_an_older_process_with_a_reused_parent_id_are_not_its_work() {
+        let all = vec![
+            process(SHELL, 1, "cmd.exe", 5),
+            process(71, SHELL, "conhost.exe", 6),
+            process(72, SHELL, "q7xk2mvp.exe", 4),
+        ];
+        assert_eq!(native(Some(SHELL), all), None);
+    }
+
+    #[test]
+    fn a_shell_that_cannot_be_told_to_be_waiting_is_working() {
+        let replaced = vec![process(SHELL, 1, "ssh", 5)];
+        assert_eq!(native(Some(SHELL), replaced), Some(Why::Terminal));
+        let mut computing = process(SHELL, 1, "bash", 5);
+        computing.computing = true;
+        assert_eq!(native(Some(SHELL), vec![computing]), Some(Why::Terminal));
+        assert_eq!(native(Some(SHELL), Vec::new()), Some(Why::Terminal));
+        assert_eq!(native(None, Vec::new()), Some(Why::Unsure));
+    }
+
+    fn wsl(job: &str) -> Shelled {
+        Shelled::Wsl {
+            distro: "q7xk2mvp".into(),
+            job: job.into(),
+        }
+    }
+
+    #[test]
+    fn a_wsl_shell_is_idle_only_when_the_distribution_says_so() {
+        let ask = |idle: &[&str]| {
+            let idle: Vec<String> = idle.iter().map(|job| (*job).to_owned()).collect();
+            terminals(
+                &[wsl("a"), wsl("b")],
+                || unreachable!(),
+                move |distro, jobs| {
+                    assert_eq!((distro, jobs.len()), ("q7xk2mvp", 2));
+                    Ok(idle.clone())
+                },
+            )
+        };
+        assert_eq!(ask(&["a", "b"]), None);
+        assert_eq!(ask(&["b"]), Some(Why::Terminal));
+        let failed = terminals(
+            &[wsl("a")],
+            || unreachable!(),
+            |_, _| Err(std::io::Error::other("x7pq")),
+        );
+        assert_eq!(failed, Some(Why::Unsure));
+    }
+
+    #[test]
+    fn a_line_left_unsent_is_waited_for_without_looking_at_processes() {
+        let tabs = [Shelled::Native(Some(SHELL)), Shelled::Typing];
+        let why = terminals(&tabs, || unreachable!(), |_, _| unreachable!());
+        assert_eq!(why, Some(Why::Draft));
+    }
+
+    #[test]
+    fn a_touch_within_ten_minutes_is_recent() {
+        assert!(recent(1_000, 1_599));
+        assert!(!recent(1_000, 1_600));
+    }
+
+    #[gpui_kit::test]
+    async fn an_app_left_alone_with_nothing_running_is_idle(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::init(malakt_core::Store::open_in_memory().unwrap(), cx));
+        cx.update(|cx| {
+            crate::db::shared(cx).update(cx, |db, _| db.last_input = 0);
+        });
+        let judged = cx.update(why_busy);
+        assert_eq!(judged.await, None);
+        cx.update(crate::db::note_input);
+        let judged = cx.update(why_busy);
+        assert_eq!(judged.await, Some(Why::Recent));
+    }
+}
