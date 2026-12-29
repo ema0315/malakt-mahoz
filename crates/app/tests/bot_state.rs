@@ -2416,7 +2416,13 @@ fn wraps_a_long_working_line_here(cx: &mut TestAppContext, spot: Spot) {
     };
     work("吾輩は猫である。");
     let short = bounds_here(cx, &here, "ai-working-text");
-    work(&"吾輩は猫である。名前はまだ無い。".repeat(12));
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.job_title = Some("吾輩は猫である。名前はまだ無い。".repeat(12));
+            cx.notify();
+        })
+    });
+    on.run_until_parked();
     let row = bounds_here(cx, &here, "ai-working");
     let long = bounds_here(cx, &here, "ai-working-text");
     assert!(long.right() <= row.right(), "{spot:?}");

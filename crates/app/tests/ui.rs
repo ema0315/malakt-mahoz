@@ -25207,11 +25207,23 @@ fn the_title_of_a_dialog_moves_the_window(cx: &mut TestAppContext) {
     );
     let to = at - gpui_kit::point(px(6.), px(3.));
     let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
-    v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    let left_to_the_platform = v.update(|window, cx| {
+        let down = gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        window.dispatch_event(down, cx).propagate
+    });
+    assert!(left_to_the_platform);
+    v.run_until_parked();
     v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
-    assert_eq!(cx.window_moves_started(window), 1);
+    let started_by_the_app = usize::from(!cfg!(target_os = "windows"));
+    assert_eq!(cx.window_moves_started(window), started_by_the_app);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
     click(cx, window, "dialog-close");
     cx.update(|cx| assert_ne!(view.read(cx).modal, Modal::Appearance));
