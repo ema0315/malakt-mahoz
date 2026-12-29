@@ -273,3 +273,19 @@ API 料金	API cost
 {path} を読めませんでした: {error}	Could not read {path}: {error}
 {path} は空です	{path} is empty
 ファイルを選ぶ画面を開けませんでした。{error}	Could not open the file picker. {error}
+考え中に送ったメッセージを、続きか並列かに振り分ける	Decides whether a message sent while thinking continues the current run or starts a parallel one
+決まった時刻に、bot がワークスペースで指示を実行する	The bot carries out instructions in a workspace at set times
+決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	Creates a new task at set times. If there are AI instructions, the AI carries them out
+タスクを作ると、AI がリンクを読んでタイトルと説明を整える	When you create a task, the AI reads its links and tidies up the title and description
+タスクにコメントを書くと、AI が進捗・状態・期限を更新する	When you comment on a task, the AI updates its progress, status and due date
+gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	Reads GitHub and Slack links that gh and the Slack CLI can't read, using your in-app browser sign-in
+Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	Reads Slack links using your in-app browser sign-in, without the Slack CLI
+AI のコマンドを動かすシェル	Shell that runs the AI's commands
+ACP エージェントを起動する標準のシェル	Default shell for starting ACP agents
+使用量を読む codex を動かすシェル	Shell that runs codex to read usage
+ACP エージェントを起動するシェル	Shell for starting ACP agents
+gh でログインしているアカウント	Account signed in to gh
+タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	When a task's issue or pull request has activity, the AI comments on the task
+ほかのアプリの通知を受け取る	Receives notifications from other apps
+アプリ内ブラウザのページの通知を受け取る	Receives notifications from pages in the in-app browser
+上から順に見て、最初に合ったルールの指示でメイン bot が動く	Rules are checked from the top. The main bot follows the instructions of the first match

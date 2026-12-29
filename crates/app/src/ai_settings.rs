@@ -309,6 +309,28 @@ impl AiRow {
         })
     }
 
+    pub fn former(self) -> &'static [&'static str] {
+        match self {
+            AiRow::Coordinator => &[mark!("考え中に送ったメッセージを、続きか並列かに振り分ける")],
+            AiRow::Shell => &[mark!("AI のコマンドを動かすシェル")],
+            AiRow::AcpShell => &[mark!("ACP エージェントを起動する標準のシェル")],
+            AiRow::UsageShell => &[mark!("使用量を読む codex を動かすシェル")],
+            AiRow::AgentShell => &[mark!("ACP エージェントを起動するシェル")],
+            AiRow::Routines => &[mark!("決まった時刻に、bot がワークスペースで指示を実行する")],
+            AiRow::Schedules => &[mark!("決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する")],
+            AiRow::Arrange => &[mark!("タスクを作ると、AI がリンクを読んでタイトルと説明を整える")],
+            AiRow::Track => &[mark!("タスクにコメントを書くと、AI が進捗・状態・期限を更新する")],
+            AiRow::BrowserLinks => &[mark!("gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む")],
+            AiRow::SlackBrowser => &[mark!("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む")],
+            AiRow::Account => &[mark!("アカウント"), mark!("gh でログインしているアカウント")],
+            AiRow::Watch => &[mark!("タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする")],
+            AiRow::CatchOs => &[mark!("OS の通知"), mark!("ほかのアプリの通知を受け取る")],
+            AiRow::CatchBrowser => &[mark!("アプリ内ブラウザのページの通知を受け取る")],
+            AiRow::CatchRules => &[mark!("上から順に見て、最初に合ったルールの指示でメイン bot が動く")],
+            _ => &[],
+        }
+    }
+
     pub fn words(self) -> &'static str {
         match self {
             AiRow::Bots => say!("AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと"),

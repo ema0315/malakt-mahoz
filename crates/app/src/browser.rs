@@ -5998,11 +5998,33 @@ async fn busy_reason(engine: Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) -> Opt
     };
     match serde_json::from_str::<String>(&raw).as_deref() {
         Ok("") => None,
-        Ok("typing") => Some("入力の途中です"),
+        Ok("typing") => Some(TYPING),
         Ok("playing") => Some("音や動画を再生中です"),
         _ => Some(UNSURE),
     }
 }
+
+pub(crate) async fn busy_pages(cx: &mut gpui_kit::AsyncApp) -> Option<crate::idle::Why> {
+    use crate::idle::Why;
+    let engines: Vec<Rc<dyn Engine>> = cx.update(|cx| {
+        let terms = term::shared(cx);
+        let pages = &terms.read(cx).pages;
+        pages
+            .iter()
+            .filter_map(|page| page.engine.clone())
+            .collect()
+    });
+    for engine in engines {
+        match busy_reason(engine, cx).await {
+            None => {}
+            Some(why) if why == TYPING => return Some(Why::Draft),
+            Some(_) => return Some(Why::Page),
+        }
+    }
+    None
+}
+
+const TYPING: &str = "入力の途中です";
 
 pub async fn finish_pages(
     args: &Value,

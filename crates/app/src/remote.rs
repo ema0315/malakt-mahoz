@@ -263,6 +263,12 @@ pub fn init(cx: &mut App) {
     cx.set_global(SharedRemote(remote));
 }
 
+impl Remote {
+    pub(crate) fn moving(&self) -> bool {
+        self.door.handing.is_some() || self.door.giving.is_some()
+    }
+}
+
 pub fn shared(cx: &App) -> Entity<Remote> {
     cx.global::<SharedRemote>().0.clone()
 }

@@ -68,6 +68,9 @@ pub(crate) fn worded(mut catalog: Value) -> Value {
             section["name"] = json!(heading(text(&section["name"])));
             for row in each(&mut section["rows"]) {
                 let list = LISTS.contains(&text(&row["look"]));
+                for former in each(&mut row["search"]) {
+                    *former = json!(tell(text(former)));
+                }
                 for key in ["name", "note", "words", "phone", "phoneNote"] {
                     let Some(ja) = row[key].as_str().map(str::to_owned) else {
                         continue;
@@ -94,11 +97,13 @@ fn text(value: &Value) -> &str {
 fn matches(words: &[&str], places: &[&Value], line: &Value) -> bool {
     let mut all = String::new();
     let choices = rows(&line["choices"]).iter().map(|c| &c["name"]);
+    let former = rows(&line["search"]).iter();
     for part in places
         .iter()
         .copied()
         .chain([&line["name"], &line["note"], &line["words"]])
         .chain(choices)
+        .chain(former)
     {
         all.push_str(text(part));
         all.push(' ');
@@ -146,6 +151,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     let mut line = json!({
         "id":id,"name":pick("phone", "name"),"note":pick("phoneNote", "note"),
         "look":spec["look"],"nested":spec["nested"] == true,"words":spec["words"],
+        "search":spec["search"],
         "folds":spec["folds"] == true
     });
     let key = native::settings_key(id);
