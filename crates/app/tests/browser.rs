@@ -8595,6 +8595,19 @@ fn many_tabs_shrink_and_list_the_rest_here(cx: &mut TestAppContext, spot: ShellS
     click(&mut on, window, ("term-list-close", near as usize));
     pump(cx, &mut on);
     assert_eq!(terms(&mut on, |t| t.pages.len()), 29, "{spot:?}");
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        let at = format!("{spot:?} {choice:?}");
+        round_corners_show_what_is_around(&mut on, window, &at);
+        click(&mut on, window, "term-list");
+        round_corners_show_what_is_around(&mut on, window, &at);
+        press(&mut on, window, "escape");
+    }
 }
 every_shell_place!(
     every_shell_place_shrinks_many_tabs_and_lists_the_rest,

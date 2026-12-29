@@ -44,7 +44,11 @@ pub fn post_json_with(
     on_text: &dyn Fn(&str),
 ) -> Result<Value, String> {
     let streamed = body.get("stream").and_then(Value::as_bool) == Some(true);
-    let timeout = if streamed { STREAM_TIMEOUT } else { TIMEOUT };
+    let timeout = match streamed {
+        _ if crate::speed::outlasts(body) => crate::speed::PERSISTENT_WAIT,
+        true => STREAM_TIMEOUT,
+        false => TIMEOUT,
+    };
     let mut request = agent_with(timeout).post(url);
     for (name, value) in headers {
         request = request.header(*name, value);

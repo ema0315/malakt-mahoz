@@ -211,6 +211,16 @@ enum Look {
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
     static var signature: String { "\(Words.lang).\(stamp).\(dark).\(system).\(solid).\(sharp).\(bold).\(tall).\(foot).\(grip).\(Art.turn)" }
+    private static var signed = ""
+    private static var editions = 0
+    static var edition: Int {
+        let next = signature
+        if next != signed {
+            signed = next
+            editions += 1
+        }
+        return editions
+    }
 
     static func resize(_ size: Int) {
         Buttons.keep(size)
@@ -323,7 +333,7 @@ enum Round {
 }
 
 private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }
-private struct LookKey: EnvironmentKey { static let defaultValue = "" }
+private struct LookKey: EnvironmentKey { static let defaultValue = 0 }
 private struct MarkKey: EnvironmentKey { static let defaultValue = "" }
 private struct SnugKey: EnvironmentKey { static let defaultValue = false }
 private struct LeadingKey: EnvironmentKey { static let defaultValue: CGFloat = 1.618 }
@@ -349,7 +359,7 @@ extension EnvironmentValues {
         get { self[InkKey.self] }
         set { self[InkKey.self] = newValue }
     }
-    var look: String {
+    var look: Int {
         get { self[LookKey.self] }
         set { self[LookKey.self] = newValue }
     }

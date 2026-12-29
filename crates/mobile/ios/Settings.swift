@@ -259,7 +259,7 @@ private struct SettingsList: View {
         let _ = look
         #if NAVIGATION_TEST
         let _ = Drawn.count("settings")
-        let _ = Drawn.marked("look of the settings", look)
+        let _ = Drawn.marked("look of the settings", String(look))
         let _ = Self._printChanges()
         #endif
         let slots = slots(pages, folding: arrange == "fold" && find.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, opened: opened)
