@@ -2147,6 +2147,14 @@ mod tests {
         assert_eq!(turn.doing(), None);
     }
 
+    #[test]
+    fn a_search_the_agent_runs_itself_is_named_as_a_search() {
+        use crate::shell::Follow;
+        let mut turn = prompted();
+        turn.line(&own_tool("search"));
+        assert_eq!(turn.doing(), Some("検索中"));
+    }
+
     fn prompted() -> Turn {
         let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         started(&mut turn);

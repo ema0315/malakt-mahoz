@@ -1632,4 +1632,12 @@ mod tests {
                 .contains("cursor-agent update")
         );
     }
+
+    #[test]
+    fn writing_and_editing_are_both_edits_of_the_file() {
+        for name in ["writeToolCall", "editToolCall"] {
+            let call = json!({name: {"args": {"path": "q7xk2mvp"}}});
+            assert_eq!(own_call(&call), (Kind::Edit, Some("q7xk2mvp")), "{name}");
+        }
+    }
 }
