@@ -59,7 +59,9 @@ pub fn serve(session: &Entity<Session>, cx: &mut App) -> Rooms {
         })
         .detach();
     });
+    let watched = rooms.clone();
     cx.spawn(async move |cx| {
+        let mut running = Vec::new();
         while let Ok((chat, _)) = changes.recv().await {
             let mut chats = vec![chat];
             while let Ok((chat, _)) = changes.try_recv() {
@@ -67,7 +69,14 @@ pub fn serve(session: &Entity<Session>, cx: &mut App) -> Rooms {
                     chats.push(chat);
                 }
             }
+            let mut now = watched.running();
+            now.sort();
+            let turned = running != now;
+            running = now;
             let shown = root.update(cx, |root, cx| {
+                if turned {
+                    cx.notify();
+                }
                 for chat in chats {
                     if !root.follow_room(&chat, cx) {
                         held.borrow_mut().insert(chat);
@@ -107,6 +116,13 @@ pub(super) fn carried_in(refs: &[Value]) -> [Vec<(String, SharedString)>; 3] {
     carried
 }
 
+pub(crate) fn running(cx: &App) -> Vec<String> {
+    let running = talks(cx).map(|talks| talks.rooms.running());
+    let mut running = running.unwrap_or_default();
+    running.sort();
+    running
+}
+
 pub(super) fn talks(cx: &App) -> Option<Talks> {
     cx.try_global::<Talks>().cloned()
 }
@@ -127,14 +143,18 @@ impl Pending {
 }
 
 impl Session {
-    pub(super) fn holder(&self, chat: &str, cx: &Context<Self>) -> Option<Entity<Session>> {
-        if self.conversation == chat || self.chat_running(chat) {
-            return Some(cx.entity());
-        }
+    pub(crate) fn holding(&self, chat: &str, cx: &App) -> Option<Entity<Session>> {
         let guests = self.guests.iter().map(|guest| &guest.session);
         let parallel = self.parallel.iter().map(|p| &p.session);
         let mut held = guests.chain(parallel);
         held.find(|s| s.read(cx).conversation == chat).cloned()
+    }
+
+    pub(super) fn holder(&self, chat: &str, cx: &Context<Self>) -> Option<Entity<Session>> {
+        if self.conversation == chat || self.chat_running(chat) {
+            return Some(cx.entity());
+        }
+        self.holding(chat, cx)
     }
 
     fn in_holder<R>(
