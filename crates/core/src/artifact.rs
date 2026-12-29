@@ -544,6 +544,10 @@ fn read(conn: &Connection, id: &str) -> Result<Artifact> {
     .ok_or_else(|| Error::NotFound(say!("アーティファクト"; "in").into()))
 }
 
+pub fn found_by(title: &str, task: Option<&str>, query: &str) -> bool {
+    crate::chats::matches(query, &[title, task.unwrap_or_default()])
+}
+
 fn found(conn: &Connection, id: &str) -> Result<Option<Artifact>> {
     match read(conn, id) {
         Ok(artifact) => Ok(Some(artifact)),
@@ -1705,6 +1709,14 @@ pub fn bundle(artifact: &Artifact, files: &Files) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_finds_an_artifact_by_its_title_or_its_task() {
+        assert_eq!(
+            ["Q7X", "k8v", "zzz", ""].map(|query| found_by("q7xk2mvp", Some("k8vz2qpa"), query)),
+            [true, true, false, true]
+        );
+    }
 
     fn task(store: &mut Store) -> crate::Task {
         let draft = crate::TaskDraft::titled("種族");

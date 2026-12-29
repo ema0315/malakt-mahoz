@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::artifact::{Artifact, Info, Kind, Patch, NEW_TITLE};
+use malakt_core::artifact::{found_by, Artifact, Info, Kind, Patch, NEW_TITLE};
 use malakt_core::{view, Id};
 
 use crate::feel::{self, Lit};
@@ -78,7 +78,7 @@ impl MainView {
             .iter()
             .filter(|a| {
                 let task = a.task_id.as_ref().and_then(|t| self.artifact_tasks.get(t));
-                found(&a.title, task.map(String::as_str), &query)
+                found_by(&a.title, task.map(String::as_str), &query)
             })
             .cloned()
             .collect()
@@ -896,14 +896,6 @@ fn periods(listed: &[Info], now: i64) -> usize {
     seen.len()
 }
 
-fn found(title: &str, task: Option<&str>, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    [Some(title), task]
-        .into_iter()
-        .flatten()
-        .any(|text| text.to_lowercase().contains(&query))
-}
-
 fn row_menu(menu: PopupMenu, view: &WeakEntity<MainView>, id: &str) -> PopupMenu {
     let item = |label: &'static str,
                 icon: &'static str,
@@ -949,7 +941,7 @@ fn col() -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{found, language, period, Kind, Period, WEEK};
+    use super::{language, period, Kind, Period, WEEK};
 
     #[test]
     fn a_week_old_artifact_is_listed_as_older() {
@@ -957,14 +949,6 @@ mod tests {
         assert_eq!(
             [0, WEEK - 1, WEEK].map(|age| period(now - age, now)),
             [Period::Today, Period::Week, Period::Older]
-        );
-    }
-
-    #[test]
-    fn typing_finds_an_artifact_by_its_title_or_its_task() {
-        assert_eq!(
-            ["Q7X", "k8v", "zzz", ""].map(|query| found("q7xk2mvp", Some("k8vz2qpa"), query)),
-            [true, true, false, true]
         );
     }
 
