@@ -66,6 +66,7 @@ impl crate::ipc::Shared for Progress {
 
     fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
         cx.defer(move |cx| {
+            crate::faults::recover(KEY, cx);
             let done = match cmd {
                 Cmd::Enabled { on } => turned(on, cx),
                 Cmd::Install => install_and_restart(cx),
@@ -75,20 +76,11 @@ impl crate::ipc::Shared for Progress {
             }
         });
     }
-
-    fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
-        if let Some(text) = event.get("failed").and_then(serde_json::Value::as_str) {
-            cx.emit(Failed(text.to_owned().into()));
-        }
-    }
 }
 
 impl Progress {
     fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        if !self.remote {
-            crate::ipc::send_event(KEY, serde_json::json!({ "failed": text.as_ref() }), cx);
-        }
-        cx.emit(Failed(text));
+        crate::faults::raise(KEY, vec![text.to_string()], text.to_string(), cx);
     }
 }
 
@@ -103,10 +95,6 @@ fn ask_parent(cmd: Cmd, cx: &mut App) -> Result<(), String> {
         Err(say!("アップデートの操作をアプリに頼めませんでした").into())
     }
 }
-
-pub struct Failed(pub SharedString);
-
-impl EventEmitter<Failed> for Progress {}
 
 struct Shared(Entity<Progress>);
 
@@ -377,6 +365,7 @@ pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
     if is_remote(cx) {
         return ask_parent(Cmd::Install, cx);
     }
+    crate::faults::recover(KEY, cx);
     let progress = shared(cx);
     if progress.read(cx).restarting {
         return Ok(());

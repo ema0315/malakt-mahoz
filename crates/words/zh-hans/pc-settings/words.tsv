@@ -259,3 +259,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 一覧を1行	列表单行
 {n} 件	{n} 项
 プラグイン: {value}	插件：{value}
+{n} 件を送れません。{first}	{n} 项无法发送。{first}
+エラーを通知の一覧に残せませんでした: {error}	无法将错误保留到通知列表: {error}

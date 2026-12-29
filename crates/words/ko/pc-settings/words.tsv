@@ -259,3 +259,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 一覧を1行	목록 한 줄
 {n} 件	{n}개
 プラグイン: {value}	플러그인: {value}
+{n} 件を送れません。{first}	{n}건을 보낼 수 없습니다. {first}
+エラーを通知の一覧に残せませんでした: {error}	오류를 알림 목록에 남기지 못했습니다: {error}

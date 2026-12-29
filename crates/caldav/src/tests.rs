@@ -20,6 +20,7 @@ struct App {
     moved: HashSet<String>,
     notices: Vec<String>,
     errors: Vec<String>,
+    held: Vec<String>,
     next: u32,
 }
 
@@ -94,6 +95,7 @@ impl App {
         }
         self.notices.extend(out.notices.clone());
         self.errors.extend(out.errors.clone());
+        self.held.extend(out.held.clone());
     }
 
     fn task(&self, title: &str) -> (&String, &Fields) {
@@ -319,7 +321,8 @@ fn read_only_calendars_take_the_server() {
     app.sync(&mut server);
     assert_eq!(app.tasks[&key].summary, "A");
     assert!(app.notices.iter().any(|n| n.contains("書き込めない")));
-    assert!(app.errors.iter().any(|e| e.contains("新しい")));
+    assert!(app.held.iter().any(|e| e.contains("新しい")));
+    assert!(app.errors.is_empty(), "{:?}", app.errors);
     assert_eq!(puts(&server), 0);
 }
 

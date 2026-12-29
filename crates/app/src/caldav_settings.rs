@@ -1079,6 +1079,10 @@ impl CalDavSettings {
             .filter_map(|c| c.synced_at)
             .max();
         let error = state.error.clone().filter(|_| !state.syncing);
+        let held = state
+            .held
+            .clone()
+            .filter(|_| !state.syncing && error.is_none());
         let said = if state.syncing {
             Some(say!("同期中…").to_owned())
         } else if error.is_some() {
@@ -1125,6 +1129,15 @@ impl CalDavSettings {
                     .child(app_icon("cloud-alert").size_4().text_color(theme.danger))
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
+                    })
+                    .test_support()
+            }))
+            .children(held.map(|held| {
+                div()
+                    .id(("caldav-held", ix))
+                    .child(app_icon("cloud-alert").size_4().text_color(theme.warning))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(held.clone()).build(window, cx)
                     })
                     .test_support()
             }))
