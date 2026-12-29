@@ -465,7 +465,15 @@ impl MainView {
                 say!("フォルダーを追加"),
                 true,
             ));
-        col().gap_2().child(list).child(buttons)
+        let scrolled = div()
+            .id("plugin-files")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .child(list.pr_3());
+        col()
+            .gap_2()
+            .when(!plugin.granted.is_empty(), |d| d.child(scrolled))
+            .child(buttons)
     }
 
     fn open_plugin_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) {
