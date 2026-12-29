@@ -25,6 +25,8 @@ pub struct Talk {
     workspace: Option<Id>,
     routine: Option<Id>,
     thread: Option<Branch>,
+    #[serde(default)]
+    until: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +117,10 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         out["thread"]["seat"] = json!(roots::seat_keys(items).get(of.at));
         let root = items.get(of.at).and_then(|item| item["t"].as_str());
         out["root"] = json!(root.unwrap_or_default());
+    }
+    if let (Some(until), Some(items)) = (talk.until, out["history"].as_array_mut()) {
+        items.truncate(until);
+        out["live"] = json!(true);
     }
     let now = now_ms();
     let mut last = None;

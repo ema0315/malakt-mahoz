@@ -33,7 +33,7 @@ pub(super) struct Talking {
 }
 
 pub(super) fn takes(what: &str) -> bool {
-    matches!(what, "say" | "stop_chat" | "decide" | "waiting")
+    matches!(what, "say" | "follow" | "stop_chat" | "decide" | "waiting")
 }
 
 fn step(item: &Item) -> Option<Value> {
@@ -227,6 +227,9 @@ impl Remote {
         if what == "say" {
             return self.say(line, chat, ask, cx);
         }
+        if what == "follow" {
+            return Ok(self.follow(line, chat, ask["peek"] == true, cx));
+        }
         let mut talks = self.talks.iter().filter(|talk| talk.chat == chat);
         let first = talks.clone().next();
         let own = talks.find(|talk| talk.line.id == line.id);
@@ -271,6 +274,78 @@ impl Remote {
             session.reached_afar(chat, cx, |session, cx| session.answer(decision, cx))
         });
         Ok(Value::Null)
+    }
+
+    fn follow(&mut self, line: &Line, chat: &str, peek: bool, cx: &mut Context<Self>) -> Value {
+        let idle = json!({"running": false});
+        let shared = ai::shared(cx);
+        let held = self.talks.iter().find(|talk| talk.chat == chat);
+        let held = held.map(|talk| talk.session.clone());
+        let session = held.or_else(|| {
+            let shared = shared.read(cx);
+            match shared.chat_id() == chat || shared.chat_running(chat) {
+                true => Some(ai::shared(cx)),
+                false => shared.running_session(chat, cx),
+            }
+        });
+        let shared = ai::shared(cx);
+        let Some(session) = session else {
+            return idle;
+        };
+        let parallel = &shared.read(cx).parallel;
+        let Some(seen) = session.read(cx).glance(chat).filter(Glance::running) else {
+            return idle;
+        };
+        let asked = seen.items.iter().enumerate().rev().find(|(at, item)| {
+            matches!(item, Item::User(_)) && seen.waiting_at(*at, parallel, cx).is_none()
+        });
+        let Some((at, _)) = asked else {
+            return idle;
+        };
+        let from = at + 1;
+        let own = |talk: &Talking| talk.chat == chat && talk.line.id == line.id;
+        if !peek && !self.talks.iter().any(own) {
+            self.attach(line, chat, session, false, from, true, cx);
+        }
+        json!({"running": true, "until": from})
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn attach(
+        &mut self,
+        line: &Line,
+        chat: &str,
+        session: Entity<Session>,
+        guest: bool,
+        from: usize,
+        opened: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let at = chat.to_owned();
+        let watch = [
+            cx.observe(&session, {
+                let at = at.clone();
+                move |this, _, cx| this.tell_chat_later(&at, cx)
+            }),
+            cx.subscribe(&session, move |this, _, _: &TextChanged, cx| {
+                this.tell_chat_later(&at, cx)
+            }),
+        ];
+        self.talks.push(Talking {
+            line: line.clone(),
+            chat: chat.to_owned(),
+            session,
+            guest,
+            from,
+            opened,
+            marks: BTreeMap::new(),
+            asked: None,
+            asks: 0,
+            told: Value::Null,
+            telling: false,
+            _watch: watch,
+        });
+        self.tell_chat_later(chat, cx);
     }
 
     fn say(
@@ -379,31 +454,8 @@ impl Remote {
             return Ok(json!({"taken": true, "shown": shown}));
         }
         let from = said.map_or(before.0, |at| at + 1);
-        let at = chat.to_owned();
-        let watch = [
-            cx.observe(&session, {
-                let at = at.clone();
-                move |this, _, cx| this.tell_chat_later(&at, cx)
-            }),
-            cx.subscribe(&session, move |this, _, _: &TextChanged, cx| {
-                this.tell_chat_later(&at, cx)
-            }),
-        ];
-        self.talks.push(Talking {
-            line: line.clone(),
-            chat: chat.to_owned(),
-            session,
-            guest,
-            from,
-            opened: said.is_some() || rewrites.is_some(),
-            marks: BTreeMap::new(),
-            asked: None,
-            asks: 0,
-            told: Value::Null,
-            telling: false,
-            _watch: watch,
-        });
-        self.tell_chat_later(chat, cx);
+        let opened = said.is_some() || rewrites.is_some();
+        self.attach(line, chat, session, guest, from, opened, cx);
         Ok(Value::Null)
     }
 

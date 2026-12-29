@@ -200,7 +200,7 @@ struct Branch: Equatable {
     }
 
     private func join() {
-        guard !running, !m.mirrored, home == m.profile else { return }
+        guard !running, home == m.profile else { return }
         start(follow: true) { "" }
     }
 
