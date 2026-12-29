@@ -19,6 +19,7 @@
 {name} を始められませんでした。	Couldn't start {name}.
 {name} が理由を知らせずに返事を途中でやめました。もう一度送ってください	{name} stopped replying without giving a reason. Send your message again
 {name} は{what}を許可されなかったため、返事を途中でやめました	{name} stopped replying because it was not allowed to {what}
+{name} は{what}を許可されなかったため、返事を途中でやめました（{operation}）	{name} stopped replying because it was not allowed to {what} ({operation})
 {name} はモデルを選べません。モデルを空にしてください	{name} does not support choosing a model. Clear the model
 {name} に {model} というモデルがありません。モデルを選び直してください	{name} has no model named {model}. Select another model
 {name} にサインインしていません。ターミナルで {app} を開いてサインインしてください	{name} is not signed in. Open {app} in a terminal and sign in

@@ -2345,7 +2345,7 @@ open class NativeTest : Screens() {
         on { openChat(bot) }
         reach("auto")
         val bars = listOf(
-            listOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定"), listOf("会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"), listOf("ファイルを添付", "送信"),
+            listOf("メニュー", "app-menu"), listOf("会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"), listOf("ファイルを添付", "送信"),
         )
         var small = 0f
         for (size in listOf(100, 120, 140, 160)) {
@@ -2356,9 +2356,9 @@ open class NativeTest : Screens() {
                 for ((tag, node) in bar.zip(nodes)) with(ui.density) { assertTrue("$tag at $size: ${node.size}", node.size.width.toDp() >= 47.5.dp && node.size.height.toDp() >= 47.5.dp) }
                 nodes.zipWithNext { left, right -> assertTrue("$bar at $size", left.positionInRoot.x + left.size.width <= right.positionInRoot.x) }
             }
-            ui.onNodeWithTag("設定").assertIsDisplayed()
-            val (menu, settings) = listOf("メニュー", "設定").map { ui.onNodeWithTag(it).fetchSemanticsNode() }
-            assertTrue("icons under the title at $size", menu.positionInRoot.y + menu.size.height <= settings.positionInRoot.y)
+            ui.onNodeWithTag("app-menu").assertIsDisplayed()
+            val (menu, more) = listOf("メニュー", "app-menu").map { ui.onNodeWithTag(it).fetchSemanticsNode() }
+            assertTrue("one row at $size", menu.positionInRoot.y < more.positionInRoot.y + more.size.height && more.positionInRoot.y < menu.positionInRoot.y + menu.size.height)
             val orb = ui.onNodeWithTag("送信").fetchSemanticsNode().size.width.toFloat()
             assertTrue("$small, then $orb at $size", orb >= small)
             small = orb
@@ -3409,6 +3409,45 @@ open class NativeTest : Screens() {
         on { window.go(Place("home")) }
         on { run { load() } }
         until { ask(screen("notices")).rows("rows").any { it.text("text").contains("タイマー") } }
+    }
+
+    @Test fun aNoticeIsFlickedAwayByTheFinger() {
+        ask(native("fault", "text" to CAT))
+        val rows = { ask(screen("notices")).rows("rows") }
+        val row = "notice:${rows().single().text("id")}"
+        on { run { load() } }
+        on { notices() }
+        await(row)
+        ready()
+        ui.onNodeWithTag(row).performTouchInput { swipe(center, center - Offset(30.dp.toPx(), 0f), 1000) }
+        ready()
+        ui.onNodeWithTag(row).assertIsDisplayed()
+        assertEquals(1, rows().size)
+        ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        until { rows().isEmpty() }
+        until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun aFailureFlickedAwayComesBackWhenItChanges() {
+        val failed = { detail: String ->
+            val failure = JSONObject().put("what", "q7xk2mvp").put("target", "m2vx8rjd").put("reason", "w9tz4bnc")
+                .put("count", 1).put("detail", detail).put("place", "Sync")
+            ask(native("fault", "text" to "q7xk2mvp", "failure" to failure))
+        }
+        failed("h5pk7qse")
+        val rows = { ask(screen("notices")).rows("rows") }
+        val row = "notice:${rows().single().text("id")}"
+        on { run { load() } }
+        on { notices() }
+        await(row)
+        ready()
+        ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        until { rows().isEmpty() }
+        until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
+        on { run { load() } }
+        failed("r7kq2mvx")
+        on { run { load() } }
+        await(row)
     }
 
     @Test fun aShellCommandRunsAfterItIsApproved() {

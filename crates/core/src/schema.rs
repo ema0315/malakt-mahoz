@@ -775,6 +775,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     DROP TABLE settings;
     ALTER TABLE settings_by_rowid RENAME TO settings;
     "#,
+    r#"
+    ALTER TABLE notices ADD COLUMN removed_at INTEGER;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

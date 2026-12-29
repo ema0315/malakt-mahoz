@@ -13831,7 +13831,7 @@ impl MainView {
         use malakt_core::notice::NoticeKind;
         let theme = cx.theme().clone();
         let now = malakt_core::now_ms();
-        let mut list = col().gap_1().pr(px(NOTICES_BAR_GUTTER));
+        let mut list = col().pr(px(NOTICES_BAR_GUTTER));
         let mut heading = String::new();
         for (ix, n) in self.notices.iter().enumerate() {
             let id = n.id.clone();
@@ -13858,41 +13858,64 @@ impl MainView {
             let summary = n.summary();
             let place = n.failure().and_then(|failure| failure.place);
             let opened = self.opened_notice.as_deref() == Some(n.id.as_str());
-            let mut words = col()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(div().text_sm().truncate().child(n.title()));
+            let mut words = col().flex_1().min_w_0().child(
+                row()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .when(!opened, |d| d.truncate())
+                            .child(n.title()),
+                    )
+                    .children(n.many().and_then(|count| {
+                        count_bubble(("notice-count", ix), count, Bubble::Nav, None, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(n.when(&self.fresh_notices, now)),
+                    ),
+            );
             if opened {
                 let copied = n.text.clone();
-                words = words.child(div().text_sm().child(n.text.clone())).child(
-                    row()
-                        .gap_1()
-                        .when_some(place, |d, place| {
-                            d.child(feel::gloss(
-                                button(("notice-place", ix))
-                                    .icon(app_icon("settings"))
-                                    .label(place.label())
+                words = words
+                    .child(div().text_sm().child(n.body().to_owned()))
+                    .child(
+                        row()
+                            .justify_end()
+                            .gap_1()
+                            .when_some(place, |d, place| {
+                                d.child(feel::gloss(
+                                    button(("notice-place", ix))
+                                        .icon(app_icon("settings"))
+                                        .label(place.label())
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.open_section(place_section(place), window, cx)
+                                        })),
+                                ))
+                            })
+                            .child(feel::gloss(
+                                button(("notice-copy", ix))
+                                    .icon(app_icon("copy"))
+                                    .tooltip(say!("コピー"))
                                     .ghost()
                                     .xsmall()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                    .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
-                                        this.open_section(place_section(place), window, cx)
-                                    })),
-                            ))
-                        })
-                        .child(feel::gloss(
-                            button(("notice-copy", ix))
-                                .icon(app_icon("copy"))
-                                .tooltip(say!("コピー"))
-                                .ghost()
-                                .xsmall()
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                                }),
-                        )),
-                );
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ))
+                                    }),
+                            )),
+                    );
             } else if !summary.is_empty() {
                 words = words.child(
                     div()
@@ -13907,7 +13930,8 @@ impl MainView {
                     .id(("notice", ix))
                     .gap_2()
                     .items_start()
-                    .p_2()
+                    .px_2()
+                    .py_1()
                     .rounded(feel::md())
                     .cursor_pointer()
                     .lit(theme.secondary_hover, cx)
@@ -13922,21 +13946,6 @@ impl MainView {
                     )
                     .child(lead)
                     .child(words)
-                    .children(n.many().and_then(|count| {
-                        count_bubble(("notice-count", ix), count, Bubble::Nav, None, cx)
-                    }))
-                    .child(
-                        col()
-                            .flex_none()
-                            .items_end()
-                            .child(div().text_sm().child(view::notice_clock(n.created_at)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(view::format_relative(n.created_at, now)),
-                            ),
-                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_notice(&id, window, cx)
                     }))

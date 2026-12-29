@@ -60,3 +60,10 @@ crates/ai/src/talk/work.rs	ユーザーが中止しました
 crates/ai/src/wire.rs	Answer normally unless you need the app tools below. They are not your functions or MCP tools: call them only by ending your reply with blocks in this format, then wait for results. Read and change the app's data only this way. Every round resends the conversation, so put all calls that do not depend on each other in one reply. Never search the whole computer: look only with these tools or in your working folder, and if that fails, say so. If you have your own shell or file tools, every step of yours resends it too, so run related commands together in one step, print only the fields and lines you need, and wait for jobs with quiet commands.\n```malakt-tool\n{"name": "tool_name", "arguments": {}}\n```\n\n# ツール\n
 crates/ai/src/acp.rs	結果は、同じときに呼んだ最初のツールの返事にまとめています。
 crates/ai/src/acp.rs	このツールはまだ実行していません。必要ならもう一度呼んでください。
+crates/ai/src/acp.rs	次の操作は許可していないので実行していません。
+crates/ai/src/acp.rs	同じ操作は繰り返さず、自分のツールではなくアプリのツールを使ってください。
+crates/ai/src/acp.rs	アプリのツールは MCP サーバー malakt_app にあります。
+crates/ai/src/acp.rs	アプリのツールは、返事に malakt-tool のブロックを書いて呼びます。
+crates/ai/src/acp.rs	コマンドの実行やファイルの変更には run_shell を使います。
+crates/ai/src/acp.rs	Web ページや投稿は browser で開き、read_browser で読みます。
+crates/ai/src/acp.rs	直前の依頼を最後まで進めて、答えの続きを書いてください。

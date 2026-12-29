@@ -226,13 +226,6 @@ where
         rest.push(current.to_owned().into());
     }
     rest.retain(|id| !id.as_ref().is_empty() && hit(id.as_ref()));
-    if provider.is_agent() {
-        for id in rest {
-            let maker = id.as_ref().split_once('/').map(|(maker, _)| maker);
-            put(maker.unwrap_or(provider.label()).to_owned(), id);
-        }
-        return groups;
-    }
     let mut presets: Vec<S> = provider
         .recommended(listed)
         .into_iter()
@@ -242,6 +235,16 @@ where
     let mut seen: std::collections::HashSet<String> =
         presets.iter().map(|id| id.as_ref().to_owned()).collect();
     rest.retain(|id| seen.insert(id.as_ref().to_owned()));
+    if provider.is_agent() {
+        for id in presets {
+            put(say!("おすすめ").to_owned(), id);
+        }
+        for id in rest {
+            let maker = id.as_ref().split_once('/').map(|(maker, _)| maker);
+            put(maker.unwrap_or(provider.label()).to_owned(), id);
+        }
+        return groups;
+    }
     rest.sort();
     for id in presets {
         put(say!("おすすめ").to_owned(), id);
@@ -940,6 +943,22 @@ mod tests {
         let loaded = Seats::load(store);
         assert_eq!(loaded.error, None);
         loaded.seats
+    }
+
+    #[test]
+    fn cursor_over_acp_lists_its_recommended_models_first() {
+        let acp = Provider::parse("acp-cursor").unwrap();
+        let listed = ["amazon-ergo", "composer-2.5", "grok-4.7"].map(str::to_owned);
+        assert_eq!(
+            model_groups(acp, "amazon-ergo", &listed, |_| true),
+            [
+                (
+                    "おすすめ".to_owned(),
+                    vec!["grok-4.7".to_owned(), "composer-2.5".to_owned()]
+                ),
+                ("Cursor".to_owned(), vec!["amazon-ergo".to_owned()]),
+            ]
+        );
     }
 
     #[test]

@@ -110,6 +110,9 @@ pub enum Act {
         id: Id,
     },
     ReadNotices,
+    RemoveNotice {
+        id: Id,
+    },
     ReadReports,
     ReadTask {
         id: Id,
@@ -389,6 +392,10 @@ impl Act {
             }
             Act::ReadNotice { id } => {
                 s.mark_notice_read(&id)?;
+                done()
+            }
+            Act::RemoveNotice { id } => {
+                s.remove_notice(&id)?;
                 done()
             }
             Act::ReadNotices => {

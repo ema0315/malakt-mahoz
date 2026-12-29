@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>app.malakt.mobile.activity</string>
+  <key>CFBundleName</key><string>MalaktActivity</string>
+  <key>CFBundleDisplayName</key><string>Malakt Mahoz</string>
+  <key>CFBundleExecutable</key><string>MalaktActivity</string>
+  <key>CFBundleVersion</key><string>@BUILD@</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>MinimumOSVersion</key><string>17.0</string>
+  <key>UIAppFonts</key><array><string>LINESeedJP-Regular.ttf</string><string>LINESeedJP-Bold.ttf</string></array>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
+  </dict>
+</dict>
+</plist>
