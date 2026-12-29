@@ -820,10 +820,12 @@ private fun Tools(talk: Talk, row: JSONObject, seat: HeadSeat) {
     val open = at in talk.opened
     val last = at == talk.history.lastOrNull { it.text("kind") == "tools" }?.optInt("at")
     val rows = row.rows("rows")
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val menu = stepMenu({ bounds }, rows.joinToString("\n") { stepText(it.text("text"), it.text("detail")) }, rows.lastOrNull()?.let { stepText(it.text("text"), it.text("detail")) }.orEmpty())
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md)) {
             Folded(
-                Modifier.fillMaxWidth().stuck(seat).folds(open).press("tools:$at", active = C.accent, run = folding(seat, { at in talk.opened }) { if (at in talk.opened) talk.opened.remove(at) else talk.opened.add(at) }),
+                Modifier.fillMaxWidth().stuck(seat).folds(open).keep { bounds = it }.press("tools:$at", active = C.accent, hold = menu, run = folding(seat, { at in talk.opened }) { if (at in talk.opened) talk.opened.remove(at) else talk.opened.add(at) }),
                 open, false, row.optBoolean("failed"), row.text("text"), rows.lastOrNull()?.text("text").orEmpty(), row.text("time"),
             )
             Unfold(open) {
@@ -856,9 +858,11 @@ private fun Folded(modifier: Modifier, open: Boolean, running: Boolean, failed: 
 @Composable
 private fun Steps(steps: List<JSONObject>, seat: HeadSeat) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val menu = stepMenu({ bounds }, steps.joinToString("\n") { stepText(it.text("t"), it.text("d")) }, steps.lastOrNull()?.let { stepText(it.text("t"), it.text("d")) }.orEmpty())
     Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md).testTag("pc-steps")) {
         Folded(
-            Modifier.fillMaxWidth().stuck(seat).folds(open).press("steps", active = C.accent, run = folding(seat, { open }) { open = !open }),
+            Modifier.fillMaxWidth().stuck(seat).folds(open).keep { bounds = it }.press("steps", active = C.accent, hold = menu, run = folding(seat, { open }) { open = !open }),
             open, steps.any { it.text("s") == "running" }, steps.any { it.text("s") == "failed" || it.text("s") == "denied" },
             tr("ツール {n} 件", "n" to steps.size), steps.lastOrNull()?.text("t").orEmpty(), "",
         )
