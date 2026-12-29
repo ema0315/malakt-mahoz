@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor final class Drafts: ObservableObject {
@@ -12,6 +13,10 @@ import SwiftUI
             let next = newValue.isEmpty ? nil : newValue
             if kept[key] != next { kept[key] = next }
         }
+    }
+
+    func filled(_ key: String) -> AnyPublisher<Bool, Never> {
+        $kept.map { !($0[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0["about:" + key] != nil }.eraseToAnyPublisher()
     }
 
     func about(_ key: String) -> [Record] {

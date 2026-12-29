@@ -1615,10 +1615,15 @@ private struct Message: View {
 private struct SendSpot: View {
     let m: Mobile
     @ObservedObject var talk: Talk
-    @ObservedObject var drafts: Drafts
+    let drafts: Drafts
     let off: Bool
+    @State private var filled = false
 
-    var body: some View { SendOrb(m: m, talk: talk, ready: talk.whole(drafts[talk.draft]), running: talk.running, off: off).equatable() }
+    var body: some View {
+        let _ = filled
+        SendOrb(m: m, talk: talk, ready: talk.whole(drafts[talk.draft]), running: talk.running, off: off).equatable()
+            .onReceive(drafts.filled(talk.draft)) { filled = $0 }
+    }
 }
 
 private struct SendOrb: View {
