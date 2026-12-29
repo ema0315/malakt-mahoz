@@ -70,6 +70,21 @@ pub(super) enum TextViewFormat {
     Html,
 }
 
+static SOURCE_REWRITE: OnceLock<fn(&str) -> String> = OnceLock::new();
+
+/// Set a rewrite applied to every selection copied as Markdown source, and
+/// never to one copied as rendered text.
+pub fn set_source_rewrite(rewrite: fn(&str) -> String) {
+    _ = SOURCE_REWRITE.set(rewrite);
+}
+
+pub(super) fn rewritten_source(source: String) -> String {
+    match SOURCE_REWRITE.get() {
+        Some(rewrite) => rewrite(&source),
+        None => source,
+    }
+}
+
 /// The format of the text returned by
 /// [`TextViewState::selected_text`], which is also what copy writes to the
 /// clipboard.
@@ -503,7 +518,7 @@ impl TextViewState {
 
         if self.select_all {
             if format != SelectionFormat::Plain {
-                return self.source().to_string();
+                return rewritten_source(self.source().to_string());
             }
 
             return self.parsed_content.document.text();

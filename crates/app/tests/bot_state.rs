@@ -7295,6 +7295,84 @@ every_place!(
     copies_markdown_as_written_here
 );
 
+fn copies_a_part_of_one_element_without_its_marks_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::test::{TestEventExt, TestQueryExt};
+    use gpui_kit::{
+        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext,
+    };
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let cx = &mut here.cx(cx);
+    world.say_back("**zr4wh8tn**\n\n```\nq7xk2mvp\n```");
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "q7xk2mvp");
+    let mut found = None;
+    ui(cx, here.window, |window, _| {
+        let reply = ("ai-assistant", 1usize);
+        found = Some(match here.pane {
+            Some(pane) => {
+                let pane = window.within(("pane", pane as usize));
+                (pane.find(reply).bounds(), pane.find("code-copy").bounds())
+            }
+            None => (
+                window.find(reply).bounds(),
+                window.find("code-copy").bounds(),
+            ),
+        })
+    });
+    let (reply, button) = found.unwrap();
+    let bold = gpui_kit::point(reply.left() + px(30.), reply.top() + px(14.));
+    let code = gpui_kit::point(reply.left() + px(40.), button.top() + px(40.));
+    let copy = |cx: &mut TestAppContext| {
+        ui(cx, here.window, |window, cx| {
+            window.press("secondary-c", cx)
+        });
+        cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap_or_default()
+    };
+    let double_click = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        let mut v = VisualTestContext::from_window(here.window, cx);
+        v.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        v.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+        });
+        v.run_until_parked();
+        ui(cx, here.window, |_, _| {});
+    };
+
+    double_click(cx, code);
+    assert_eq!(copy(cx), "q7xk2mvp", "{spot:?}");
+    double_click(cx, bold);
+    assert_eq!(copy(cx), "zr4wh8tn", "{spot:?}");
+
+    let mut v = VisualTestContext::from_window(here.window, cx);
+    v.simulate_mouse_down(bold, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_move(code, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_up(code, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, here.window, |_, _| {});
+    let copied = copy(cx);
+    assert!(
+        copied.contains("**") && copied.contains("```\n"),
+        "{spot:?}: {copied:?}"
+    );
+}
+every_place!(
+    every_place_copies_a_part_of_one_element_without_its_marks,
+    copies_a_part_of_one_element_without_its_marks_here
+);
+
 fn opens_a_link_from_its_menu_over_a_selection_here(cx: &mut TestAppContext, spot: Spot) {
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};

@@ -1,7 +1,7 @@
 use malakt_words::say;
 use std::time::Duration;
 
-use gpui_kit::base::text::CodeBlock;
+use gpui_kit::base::text::{set_source_rewrite, CodeBlock};
 use gpui_kit::base::{input::Copy, Root, RootPlugin, TestSupportExt, TestTextExt, TextSelection};
 use gpui_kit::component::text::{SelectionFormat, TextView};
 use gpui_kit::component::tooltip::Tooltip;
@@ -19,7 +19,7 @@ pub(crate) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) 
 
 pub(crate) fn copies_source(view: TextView) -> TextView {
     view.selectable(true)
-        .selection_format(SelectionFormat::Source)
+        .selection_format(SelectionFormat::SourceAcrossStyles)
         .code_block_actions(code_actions)
         .link_tooltip(link_tip)
 }
@@ -101,8 +101,14 @@ fn copy_code(code: SharedString, copied: Entity<bool>, cx: &mut App) {
 }
 
 pub(crate) fn selected(window: &mut Window, cx: &mut App) -> String {
-    let text = TextSelection::selected_text(window, cx);
-    malakt_core::markdown::copied(text.trim())
+    trimmed(&TextSelection::selected_text(window, cx)).to_owned()
+}
+
+fn trimmed(text: &str) -> &str {
+    if text.trim().is_empty() {
+        return "";
+    }
+    text.trim_matches(['\r', '\n'])
 }
 
 pub(crate) fn copy_selection(window: &mut Window, cx: &mut App) -> bool {
@@ -115,6 +121,7 @@ pub(crate) fn copy_selection(window: &mut Window, cx: &mut App) -> bool {
 }
 
 pub(crate) fn init(cx: &mut App) {
+    set_source_rewrite(malakt_core::markdown::copied);
     Root::register_plugin::<CopyPlugin>(cx, |_, _| CopyPlugin);
 }
 
@@ -149,5 +156,20 @@ impl RootPlugin for CopyPlugin {
                 }
             })
             .child(surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trimmed;
+
+    #[test]
+    fn a_copy_keeps_the_indent_and_drops_the_outer_line_breaks() {
+        assert_eq!(trimmed("\n  q7xk2mvp\r\n"), "  q7xk2mvp");
+    }
+
+    #[test]
+    fn a_selection_of_only_blanks_copies_nothing() {
+        assert_eq!(trimmed(" \n "), "");
     }
 }
