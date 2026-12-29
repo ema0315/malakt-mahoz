@@ -19,13 +19,13 @@ permissions:
 
 jobs:
   lint:
-    name: 書式と clippy
+    name: 書式と API
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: mise run lint
+      - run: mise run fmt-check
       - run: mise run api-check
       - name: 落ちたときもキャッシュを残す
         if: failure()
@@ -57,6 +57,9 @@ jobs:
       - name: テストをビルドする
         timeout-minutes: 45
         run: cargo build --workspace --locked --tests --examples --keep-going
+      - name: clippy を実行する
+        timeout-minutes: 20
+        run: mise run clippy
       - name: スタックの CI で使うビルドもキャッシュに入れる
         if: runner.os == 'Linux' && steps.setup.outputs.cache-hit != 'true'
         timeout-minutes: 15

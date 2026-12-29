@@ -10094,7 +10094,7 @@ impl MainView {
                 Section::Update,
                 SettingKey::EarlyUpdate,
                 say!("アーリーアップデート"),
-                Some(say!("リリース候補版をお届け！")),
+                Some(say!("その OS のテストが通った main のビルドを受け取る")),
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
             all.push(Setting::new(
