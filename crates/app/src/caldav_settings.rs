@@ -23,7 +23,6 @@ use crate::press::button;
 use crate::render::{app_icon, col, px, row, NARROW};
 
 const ROW_HEIGHT: Pixels = px(32.);
-const PICK_WIDTH: Pixels = px(220.);
 
 const LABEL_WIDTH: Pixels = px(96.);
 
@@ -253,6 +252,7 @@ pub struct CalDavSettings {
     add_error: Option<SharedString>,
     error: Option<SharedString>,
     removing: Option<Removing>,
+    opened: Option<Id>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -302,6 +302,7 @@ impl CalDavSettings {
             add_error: None,
             error: None,
             removing: None,
+            opened: None,
             _subscriptions: subs,
         }
     }
@@ -812,6 +813,9 @@ impl CalDavSettings {
         cx: &mut Context<Self>,
     ) {
         let account_id = account.id.as_str();
+        if target == Target::None && self.opened.as_ref() == Some(&calendar.id) {
+            self.opened = None;
+        }
         let result = self.db.update(cx, |db, cx| {
             let store = &mut db.store;
             let result = match &target {
@@ -955,6 +959,7 @@ impl CalDavSettings {
         cal: &Calendar,
         ix: usize,
         Spaces { names, linked }: &Spaces,
+        locked: bool,
         slim: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -990,8 +995,11 @@ impl CalDavSettings {
         let on = cal.workspace_id.is_some();
         let (toggle_account, toggle_cal) = (account.clone(), cal.clone());
         let (account, calendar) = (account.clone(), cal.clone());
+        let synced = current.is_some();
+        let opened = synced && self.opened.as_ref() == Some(&cal.id);
+        let cal_id = cal.id.clone();
         let named = row()
-            .h(ROW_HEIGHT)
+            .min_h(ROW_HEIGHT)
             .gap_2()
             .pl_6()
             .child(
@@ -1007,21 +1015,31 @@ impl CalDavSettings {
                     .id(("caldav-calendar", ix))
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(cal.name.clone())
-                    .when(cal.read_only, |d| {
-                        d.tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(say!("読み取りのみ"))
-                                .build(window, cx)
-                        })
+                    .min_h(ROW_HEIGHT)
+                    .flex()
+                    .items_center()
+                    .child(div().w_full().child(cal.name.clone()))
+                    .when(synced, |d| {
+                        d.cursor_pointer()
+                            .active(|d| d.opacity(0.6))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.opened = (!opened).then(|| cal_id.clone());
+                                cx.notify();
+                            }))
                     })
+                    .when(cal.read_only, |d| d.tooltip(read_only_tip))
                     .test_support(),
             )
-            .when(cal.read_only, |d| {
-                d.child(app_icon("lock").size_4().text_color(theme.muted_foreground))
+            .when(cal.read_only && !locked, |d| {
+                d.child(lock_mark(("caldav-lock", ix), &theme))
             });
-        let Some(current) = current else {
-            return named;
+        let body = col()
+            .rounded(theme.radius)
+            .overflow_hidden()
+            .when(synced, |d| d.hover(|d| d.bg(theme.list_hover)))
+            .when(opened, |d| d.bg(theme.secondary));
+        let Some(current) = current.filter(|_| opened) else {
+            return body.child(named);
         };
         let pick = button(("caldav-link", ix))
             .label(current)
@@ -1031,7 +1049,7 @@ impl CalDavSettings {
         let pick = if slim {
             pick.w_full()
         } else {
-            pick.w(PICK_WIDTH)
+            pick.max_w_full()
         }
         .pop_menu(move |menu, _, _| {
             let mut menu = menu;
@@ -1053,17 +1071,26 @@ impl CalDavSettings {
             }
             menu
         });
-        if slim {
-            col().child(named).child(div().pl_12().pb_1().child(pick))
-        } else {
-            named.child(pick)
-        }
+        body.child(named).child(
+            row()
+                .gap_2()
+                .pl_12()
+                .pr_2()
+                .pb_2()
+                .child(
+                    app_icon("folder")
+                        .size_4()
+                        .text_color(theme.muted_foreground),
+                )
+                .child(div().flex_1().min_w_0().flex().child(pick)),
+        )
     }
 
     fn account_header(
         &self,
         account: &Account,
         ix: usize,
+        locked: bool,
         slim: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1141,6 +1168,9 @@ impl CalDavSettings {
                     })
                     .test_support()
             }))
+            .when(locked, |d| {
+                d.child(lock_mark(("caldav-account-lock", ix), &theme))
+            })
             .children(beside)
             .child(feel::gloss(
                 icon_button("caldav-sync", "refresh-cw", say!("今すぐ同期"))
@@ -1627,6 +1657,19 @@ impl CalDavSettings {
     }
 }
 
+fn read_only_tip(window: &mut Window, cx: &mut App) -> AnyView {
+    gpui_kit::component::tooltip::Tooltip::new(say!("読み取りのみ")).build(window, cx)
+}
+
+fn lock_mark(id: (&'static str, usize), theme: &gpui_kit::component::Theme) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .child(app_icon("lock").size_4().text_color(theme.muted_foreground))
+        .tooltip(read_only_tip)
+        .test_support()
+}
+
 impl Render for CalDavSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -1644,13 +1687,49 @@ impl Render for CalDavSettings {
         if crate::reminders::is_app(cx) && crate::reminders::enabled(cx) {
             list = list.child(self.reminders_row(cx));
         }
-        let mut cal_ix = 0;
+        let mut first = 0;
         for (ix, (account, cals)) in accounts.iter().enumerate() {
-            list = list.child(self.account_header(account, ix, slim, cx));
-            for cal in cals {
-                list = list.child(self.calendar_row(account, cal, cal_ix, &spaces, slim, cx));
-                cal_ix += 1;
+            let locked = !cals.is_empty() && cals.iter().all(|c| c.read_only);
+            list = list.child(self.account_header(account, ix, locked, slim, cx));
+            let (synced, rest): (Vec<_>, Vec<_>) = cals
+                .iter()
+                .enumerate()
+                .partition(|(_, c)| c.workspace_id.is_some());
+            let parted = !synced.is_empty() && !rest.is_empty();
+            for (i, cal) in &synced {
+                list = list.child(self.calendar_row(
+                    account,
+                    cal,
+                    first + i,
+                    &spaces,
+                    locked,
+                    slim,
+                    cx,
+                ));
             }
+            if parted {
+                list = list.child(
+                    div()
+                        .id(("caldav-parted", ix))
+                        .ml_6()
+                        .my_1()
+                        .h(px(1.))
+                        .bg(theme.border)
+                        .test_support(),
+                );
+            }
+            for (i, cal) in &rest {
+                list = list.child(self.calendar_row(
+                    account,
+                    cal,
+                    first + i,
+                    &spaces,
+                    locked,
+                    slim,
+                    cx,
+                ));
+            }
+            first += cals.len();
         }
         list.child(
             row().child(feel::gloss(
