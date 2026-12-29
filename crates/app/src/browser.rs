@@ -3398,6 +3398,63 @@ fn open_link(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
     }
 }
 
+pub fn link_items(menu: PopupMenu, url: &str, task: Option<&str>, cx: &App) -> PopupMenu {
+    let url = url.to_owned();
+    let task = task.map(str::to_owned);
+    let tabs = opens_in_a_tab(&url, cx);
+    let in_app = attachment_shown_inside(&url, cx);
+    let (inside, outside, copy) = (url.clone(), url.clone(), url.clone());
+    let (tab, small) = (url.clone(), url.clone());
+    let (task, tab_task) = (task.clone(), task.clone());
+    let web = is_web(&url);
+    menu.item(
+        PopupMenuItem::new(say!("リンクを開く"))
+            .icon(app_icon("link"))
+            .on_click(move |_, window, cx| open_link(&inside, task.as_deref(), window, cx)),
+    )
+    .when(tabs, |menu| {
+        menu.item(
+            PopupMenuItem::new(say!("リンクを新しいタブで開く"))
+                .icon(app_icon("plus"))
+                .on_click(move |_, window, cx| {
+                    open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
+                }),
+        )
+        .item(
+            PopupMenuItem::new(say!("リンクを新しいウィンドウで開く"))
+                .icon(app_icon("app-window"))
+                .on_click(move |_, window, cx| {
+                    let from = window.window_handle().window_id();
+                    crate::browser_popup::open(&small, Some(from), None, cx)
+                }),
+        )
+    })
+    .when(web, |menu| {
+        menu.item(
+            PopupMenuItem::new(say!("ブラウザで開く"))
+                .icon(app_icon("external-link"))
+                .on_click(move |_, _, cx| cx.open_url(&outside)),
+        )
+    })
+    .when_some(in_app, |menu, id| {
+        menu.item(
+            PopupMenuItem::new(tell(crate::attachment_page::OPEN_IN_APP))
+                .icon(app_icon(crate::attachment_page::OPEN_IN_APP_ICON))
+                .on_click(move |_, window, cx| {
+                    let op = crate::MainOp::OpenAttachment(id.clone());
+                    crate::open_in_place(op, window, cx)
+                }),
+        )
+    })
+    .item(
+        PopupMenuItem::new(say!("リンクをコピー"))
+            .icon(app_icon("copy"))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+            }),
+    )
+}
+
 fn show_link_menu(
     url: String,
     task: Option<String>,
@@ -3406,72 +3463,20 @@ fn show_link_menu(
     cx: &mut App,
 ) {
     let picked = crate::md_copy::selected(window, cx);
-    let tabs = opens_in_a_tab(&url, cx);
-    let in_app = attachment_shown_inside(&url, cx);
     let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
         note_menu(cx);
-        let menu = menu.scrollable(true);
-        let (inside, outside, copy) = (url.clone(), url.clone(), url.clone());
-        let (tab, small) = (url.clone(), url.clone());
-        let (task, tab_task) = (task.clone(), task.clone());
-        let picked = picked.clone();
-        let in_app = in_app.clone();
-        let web = is_web(&url);
-        menu.item(
-            PopupMenuItem::new(say!("リンクを開く"))
-                .icon(app_icon("link"))
-                .on_click(move |_, window, cx| open_link(&inside, task.as_deref(), window, cx)),
+        link_items(menu.scrollable(true), &url, task.as_deref(), cx).when(
+            !picked.is_empty(),
+            |menu| {
+                menu.separator().item(
+                    PopupMenuItem::new(say!("選択をコピー"))
+                        .icon(app_icon("clipboard"))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(picked.clone()))
+                        }),
+                )
+            },
         )
-        .when(tabs, |menu| {
-            menu.item(
-                PopupMenuItem::new(say!("リンクを新しいタブで開く"))
-                    .icon(app_icon("plus"))
-                    .on_click(move |_, window, cx| {
-                        open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
-                    }),
-            )
-            .item(
-                PopupMenuItem::new(say!("リンクを新しいウィンドウで開く"))
-                    .icon(app_icon("app-window"))
-                    .on_click(move |_, window, cx| {
-                        let from = window.window_handle().window_id();
-                        crate::browser_popup::open(&small, Some(from), None, cx)
-                    }),
-            )
-        })
-        .when(web, |menu| {
-            menu.item(
-                PopupMenuItem::new(say!("ブラウザで開く"))
-                    .icon(app_icon("external-link"))
-                    .on_click(move |_, _, cx| cx.open_url(&outside)),
-            )
-        })
-        .when_some(in_app, |menu, id| {
-            menu.item(
-                PopupMenuItem::new(tell(crate::attachment_page::OPEN_IN_APP))
-                    .icon(app_icon(crate::attachment_page::OPEN_IN_APP_ICON))
-                    .on_click(move |_, window, cx| {
-                        let op = crate::MainOp::OpenAttachment(id.clone());
-                        crate::open_in_place(op, window, cx)
-                    }),
-            )
-        })
-        .item(
-            PopupMenuItem::new(say!("リンクをコピー"))
-                .icon(app_icon("copy"))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                }),
-        )
-        .when(!picked.is_empty(), |menu| {
-            menu.separator().item(
-                PopupMenuItem::new(say!("選択をコピー"))
-                    .icon(app_icon("clipboard"))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(picked.clone()))
-                    }),
-            )
-        })
     });
     let dismiss = cx.subscribe(&menu, |_, _: &DismissEvent, cx| {
         cx.remove_global::<LinkMenu>();

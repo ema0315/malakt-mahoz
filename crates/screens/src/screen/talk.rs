@@ -302,12 +302,7 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
             let done = n
                 .task_id
                 .as_ref()
-                .filter(|_| {
-                    matches!(
-                        n.kind,
-                        NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Assigned
-                    )
-                })
+                .filter(|_| n.checkable())
                 .and_then(|id| statuses.get(id))
                 .map(|status| !status.is_open());
             let place = n.failure().and_then(|failure| failure.place);

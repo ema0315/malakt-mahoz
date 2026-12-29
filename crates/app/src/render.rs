@@ -13625,12 +13625,8 @@ impl MainView {
         let mut heading = String::new();
         for (ix, n) in self.notices.iter().enumerate() {
             let id = n.id.clone();
-            let fresh = n.is_unread() || self.fresh_notices.contains(&n.id);
-            let section = if fresh {
-                say!("新着").to_owned()
-            } else {
-                view::notice_day(n.created_at, now)
-            };
+            let fresh = n.is_new(&self.fresh_notices);
+            let section = n.section(&self.fresh_notices, now);
             if section != heading {
                 heading.clone_from(&section);
                 list = list.child(
@@ -13645,12 +13641,7 @@ impl MainView {
             let status = n
                 .task_id
                 .as_ref()
-                .filter(|_| {
-                    matches!(
-                        n.kind,
-                        NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Assigned
-                    )
-                })
+                .filter(|_| n.checkable())
                 .and_then(|t| self.notice_tasks.get(t).copied());
             let lead = div()
                 .w_6()

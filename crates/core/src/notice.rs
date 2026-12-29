@@ -1,6 +1,7 @@
 use malakt_caldav::Trouble;
 use malakt_words::{mark, say};
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::collections::HashSet;
 
 use crate::model::*;
 use crate::{Result, Store};
@@ -162,6 +163,25 @@ pub struct Notice {
 impl Notice {
     pub fn is_unread(&self) -> bool {
         self.read_at.is_none()
+    }
+
+    pub fn checkable(&self) -> bool {
+        matches!(
+            self.kind,
+            NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Assigned
+        )
+    }
+
+    pub fn is_new(&self, fresh: &HashSet<Id>) -> bool {
+        self.is_unread() || fresh.contains(&self.id)
+    }
+
+    pub fn section(&self, fresh: &HashSet<Id>, now_ms: i64) -> String {
+        if self.is_new(fresh) {
+            say!("新着").to_owned()
+        } else {
+            crate::view::notice_day(self.created_at, now_ms)
+        }
     }
 
     pub fn icon(&self) -> &'static str {
@@ -327,6 +347,14 @@ pub struct AlertBasis {
 }
 
 pub const EXCERPT_CHARS: usize = 200;
+
+pub fn unread_ids(notices: &[Notice]) -> HashSet<Id> {
+    notices
+        .iter()
+        .filter(|n| n.is_unread())
+        .map(|n| n.id.clone())
+        .collect()
+}
 
 const DAY_SECS: i64 = 24 * 60 * 60;
 
@@ -1615,6 +1643,18 @@ mod tests {
             (notice.title().as_str(), notice.summary().as_str()),
             ("q7xk2mvp", "c4wn8rtd")
         );
+    }
+
+    #[test]
+    fn a_row_stays_under_new_while_the_list_it_opened_is_shown() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.add_fault_notice("q7xk2mvp").unwrap();
+        let fresh = unread_ids(&s.notices(9).unwrap());
+        s.mark_all_notices_read().unwrap();
+        let read = s.notices(9).unwrap().remove(0);
+        let now = read.created_at;
+        assert_eq!(read.section(&fresh, now), "新着");
+        assert_eq!(read.section(&HashSet::new(), now), "今日");
     }
 
     #[test]
