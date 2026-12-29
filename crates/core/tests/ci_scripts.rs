@@ -553,6 +553,27 @@ fn an_early_build_goes_on_when_another_os_already_put_the_shared_file() {
         .ends_with("dist/malakt-mahoz-early-windows-x86_64.zip.sha256 --clobber\n"));
 }
 
+#[test]
+fn a_shell_variable_before_japanese_text_is_braced_for_the_old_bash_of_the_mac() {
+    let mut found = Vec::new();
+    for folder in ["../scripts", "../.github/workflows", "../.githooks"] {
+        for file in std::fs::read_dir(script(folder)).unwrap() {
+            let path = file.unwrap().path();
+            let text = checked_out(&path);
+            for after in text.split('$').skip(1) {
+                let name = after.len()
+                    - after
+                        .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        .len();
+                if name > 0 && after[name..].starts_with(|c: char| !c.is_ascii()) {
+                    found.push(format!("{}: ${}", path.display(), &after[..name]));
+                }
+            }
+        }
+    }
+    assert_eq!(found, Vec::<String>::new());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_build_that_gave_up_the_mac_is_asked_again_only_while_it_is_the_newest() {

@@ -42,7 +42,7 @@ again() {
   commit=$1
   name=$2
   newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/early.yml/runs?per_page=50" \
-    --jq "[.workflow_runs[] | select(.display_title == \"アーリー版（$name）\")][0].id")
+    --jq "[.workflow_runs[] | select(.display_title == \"アーリー版（${name}）\")][0].id")
   if [ "$newest" != "$GITHUB_RUN_ID" ]; then
     echo "新しいコミットの実行があるので、やり直しません。"
     return
