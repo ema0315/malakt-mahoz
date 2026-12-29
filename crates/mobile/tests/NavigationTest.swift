@@ -3764,6 +3764,11 @@ private let turnLimit = 120
         guard let made = try await m.read(screen("artifacts")).rows("rows").first?.selfID else { throw Failure("artifact") }
         await seek("artifact:" + made)
         await capture("artifacts")
+        await enter("artifact-search", "q7xk2mvp")
+        await wait("no artifact for other words") { button("edit:" + made) == nil }
+        await enter("artifact-search", first)
+        await wait("artifact found by its title") { button("edit:" + made) != nil }
+        await enter("artifact-search", "")
         await tap("edit:" + made)
         await wait("half-written artifact") { typed("artifact-title") == first }
     }
