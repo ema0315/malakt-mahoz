@@ -471,7 +471,7 @@ private struct PluginRun: View {
             PluginLines(plugin: plugin, commands: false)
             Select(
                 rows.first { $0.selfID == target }?.text("name") ?? tr("未選択"), tag: "plugin-target", tip: tr("ワークスペース"),
-                icon: "folder", wide: true
+                icon: "folder", enabled: !rows.isEmpty, wide: true
             ) { rect in
                 m.layers.menu(rect, rows.map { row in Choice(row.text("name"), "", row.selfID == target) { target = row.selfID } })
             }

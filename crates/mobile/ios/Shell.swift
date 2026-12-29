@@ -323,12 +323,10 @@ struct TopRow<Middle: View>: View {
     var terminal: Terminal? = nil
     var page: Browsing? = nil
     @ViewBuilder let middle: () -> Middle
-    @State private var anchor = Anchor()
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        let told = m.far.text("told").isEmpty ? tr("オフライン") : m.far.text("told")
         HStack(spacing: 6) {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }
                 .modifier(Lone())
@@ -338,30 +336,36 @@ struct TopRow<Middle: View>: View {
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
             if let terminal { PaneCount(m: m, window: window, terminal: terminal).modifier(Lone()) }
+            if m.mirrored { SyncButton(m: m).modifier(Lone()) }
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "app-menu", busy: busy, place: { rect in
                 m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect, page: page) }
             })
             .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
             .modifier(Lone())
-            .background(Pin(anchor: anchor))
         }
         .padding(.horizontal, 6)
         .snug()
-        .onChange(of: m.nudges) { _ in m.layers.tip(told, anchor.rect) }
     }
 
     private var busy: Bool { m.talks.values.contains { $0.running } || m.arranging.values.contains { $0.flag("busy") } }
 }
 
 private struct PaneCount: View {
-    let m: Mobile
+    @ObservedObject var m: Mobile
     let window: Window
     @ObservedObject var terminal: Terminal
+    @State private var anchor = Anchor()
 
     var body: some View {
-        Btn(String(terminal.panes.count), fill: .ghost, size: .s, tip: tr("タブの一覧"), tag: "pane-list", place: { rect in
-            m.layers.popup(rect, .topRight) { _ in PaneList(m: m, window: window, terminal: terminal) }
-        })
+        Btn(String(terminal.panes.count), fill: .ghost, size: .s, tip: tr("タブの一覧"), tag: "pane-list", place: { open($0) })
+            .background(Pin(anchor: anchor))
+            .onChange(of: m.naming) { naming in
+                if naming.hasPrefix("group:") || m.windows.contains(where: { $0.key == naming }) { open(anchor.rect) }
+            }
+    }
+
+    private func open(_ rect: CGRect) {
+        m.layers.popup(rect, .topRight) { _ in PaneList(m: m, window: window, terminal: terminal) }
     }
 }
 
@@ -435,7 +439,6 @@ private struct AppMenu: View {
                         .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
                 }
                 cell(tr("プロファイル")) { Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル")) { leave { m.profileMenu(at) } } }
-                if m.mirrored { cell(tr("同期")) { SyncButton(m: m) } }
                 cell(tr("設定")) { Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { leave { m.settings() } } }
                 if page != nil { cell(tr("その他")) { Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("その他"), tag: "header-more") { leave { m.headerMenu(at) } } } }
             }
