@@ -178,6 +178,7 @@ enum Look {
     private(set) static var ready = false
     private(set) static var stamp = 0
     static var dark = false
+    static var overhead: Bool?
     static var system: CGFloat = 1
     static var path = ""
     static var still = false

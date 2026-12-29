@@ -62,6 +62,7 @@ enum Passkeys {
     @Published private(set) var forward = false
     @Published private(set) var missing = false
     @Published private(set) var busy = false
+    @Published private(set) var deep: Bool?
     @Published var fault = ""
     @Published var offer: URL?
     @Published var signed = false
@@ -96,6 +97,7 @@ enum Passkeys {
         seen = [
             made.observe(\.estimatedProgress) { _, _ in change() }, made.observe(\.title) { _, _ in change() }, made.observe(\.url) { _, _ in change() },
             made.observe(\.isLoading) { _, _ in change() }, made.observe(\.canGoBack) { _, _ in change() }, made.observe(\.canGoForward) { _, _ in change() },
+            made.observe(\.underPageBackgroundColor) { _, _ in change() },
         ]
         return made
     }()
@@ -116,6 +118,13 @@ enum Passkeys {
         progress = web.estimatedProgress
         back = web.canGoBack
         forward = web.canGoForward
+        deep = page == nil ? nil : dim(web.underPageBackgroundColor.resolvedColor(with: web.traitCollection))
+    }
+
+    private func dim(_ color: UIColor) -> Bool? {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.5 else { return nil }
+        return 0.299 * red + 0.587 * green + 0.114 * blue < 0.5
     }
 
     func go(_ text: String) {
@@ -362,6 +371,7 @@ struct Browser<Head: View>: View {
             }
             .environment(\.floor, Ground.busy)
             .preference(key: Ground.self, value: Ground.busy)
+            .preference(key: Overhead.self, value: overhead)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
         .onAppear {
@@ -372,6 +382,11 @@ struct Browser<Head: View>: View {
         }
         .onChange(of: notices) { browsing.watch($0) }
         .onChange(of: browsing.title) { window.entitle(Place("browser"), $0) }
+    }
+
+    private var overhead: Bool? {
+        guard #available(iOS 26.0, *), Head.self != EmptyView.self, browsing.away.isEmpty, browsing.fault.isEmpty else { return nil }
+        return browsing.deep
     }
 
     private var notices: String { m.base.obj("jobs").text("notices") }
