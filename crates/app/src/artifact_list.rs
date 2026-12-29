@@ -481,7 +481,7 @@ impl MainView {
                 );
             }
             let active = marked.as_ref() == Some(&artifact.id);
-            list.push(self.artifact_row(ix, artifact, active, beside, now, &theme, cx));
+            list.push(self.artifact_row(ix, artifact, active, beside, now, cx));
         }
         col()
             .gap_3()
@@ -644,9 +644,14 @@ impl MainView {
         active: bool,
         beside: bool,
         now: i64,
-        theme: &gpui_kit::component::Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = cx.theme();
+        let (hover, muted, background) = (
+            theme.secondary_hover,
+            theme.muted_foreground,
+            theme.background,
+        );
         let mut meta = vec![artifact.kind.label().to_owned()];
         if let Some(task) = artifact
             .task_id
@@ -676,13 +681,13 @@ impl MainView {
             .relative()
             .cursor_pointer()
             .aria_selected(active)
-            .when(active, |d| d.bg(theme.secondary_hover))
-            .when(!active, |d| d.lit(theme.secondary_hover, cx))
+            .when(active, |d| d.bg(hover))
+            .when(!active, |d| d.lit(hover, cx))
             .child(
                 app_icon(artifact.kind.icon())
                     .small()
                     .flex_none()
-                    .text_color(theme.muted_foreground),
+                    .text_color(muted),
             )
             .child(
                 col()
@@ -693,7 +698,7 @@ impl MainView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(muted)
                             .truncate()
                             .child(meta.join("　")),
                     ),
@@ -704,7 +709,7 @@ impl MainView {
                     .top_1()
                     .right_1()
                     .rounded(feel::md())
-                    .bg(theme.background)
+                    .bg(background)
                     .gap_0p5()
                     .invisible()
                     .group_hover(group, |s| s.visible())

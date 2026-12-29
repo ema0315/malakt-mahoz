@@ -35,7 +35,7 @@ pub(crate) fn banner_color(look: &AppLook, cx: &App) -> Hsla {
 fn shaded_average(bgra: &[u8]) -> Option<Hsla> {
     let mut sum = [0u64; 3];
     let mut weight = 0u64;
-    for pixel in bgra.chunks_exact(4) {
+    for pixel in bgra.as_chunks::<4>().0 {
         let alpha = u64::from(pixel[3]);
         weight += alpha;
         for (total, value) in sum.iter_mut().zip(pixel) {
