@@ -10632,7 +10632,11 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         .id
         .clone();
     assert!(!server.lock().calls.is_empty());
+    assert!(!found(cx, window, ("caldav-link", 0usize)));
+    click(cx, window, ("caldav-calendar", 0usize));
     assert!(visible(cx, window, ("caldav-link", 0usize)));
+    click(cx, window, ("caldav-calendar", 0usize));
+    assert!(!found(cx, window, ("caldav-link", 0usize)));
 
     click(cx, window, ("caldav-on", 0usize));
     cx.run_until_parked();
@@ -10658,6 +10662,7 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         s.caldav_calendars(&a.id).unwrap()
     });
     assert_eq!(cals[0].workspace_id.as_ref(), Some(&child));
+    click(cx, window, ("caldav-calendar", 0usize));
     click(cx, window, ("caldav-link", 0usize));
     pick(cx, window, "新しいワークスペース");
     let all = store(cx, |s| s.workspaces().unwrap());

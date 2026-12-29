@@ -474,3 +474,69 @@ fn a_calendar_turned_on_and_off_brings_and_keeps_its_own_tasks(cx: &mut TestAppC
     assert!(has_title(cx, "ニャーニャー泣いていた"));
     assert_eq!(server.lock().objects.len(), 2);
 }
+
+#[gpui_kit::test]
+fn synced_calendars_come_first_and_a_row_opens_its_workspace(cx: &mut TestAppContext) {
+    two_calendars(cx);
+    let (window, view) = open(cx);
+    add(cx, window, &view, "caldav-pick-other");
+    fill(cx, window);
+    click(cx, window, ("caldav-new-on", 0usize));
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+    look(cx, window, |window, _| {
+        let off = window.find(("caldav-calendar", 0usize)).bounds();
+        let on = window.find(("caldav-calendar", 1usize)).bounds();
+        assert!(on.bottom() <= off.top(), "{on:?} {off:?}");
+        assert!(window.find(("caldav-parted", 0usize)).visible());
+        assert!(window.try_find(("caldav-link", 1usize)).is_none());
+    });
+    click(cx, window, ("caldav-calendar", 0usize));
+    look(cx, window, |window, _| {
+        assert!(window.try_find(("caldav-link", 0usize)).is_none());
+    });
+    click(cx, window, ("caldav-calendar", 1usize));
+    assert!(visible(cx, window, ("caldav-link", 1usize)));
+    click(cx, window, ("caldav-calendar", 1usize));
+    look(cx, window, |window, _| {
+        assert!(window.try_find(("caldav-link", 1usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn an_account_of_read_only_calendars_shows_one_lock(cx: &mut TestAppContext) {
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_caldav_account(
+                    URL,
+                    "p2rf6yla",
+                    "",
+                    &[],
+                    &[
+                        Found {
+                            href: "/dav/a/".into(),
+                            name: "h4xq7mzd".into(),
+                            read_only: true,
+                        },
+                        Found {
+                            href: "/dav/b/".into(),
+                            name: "t9wk2ncs".into(),
+                            read_only: true,
+                        },
+                    ],
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let (window, view) = open(cx);
+    open_section(cx, window, &view, CustomizeSection::Sync);
+    look(cx, window, |window, _| {
+        assert!(window.find(("caldav-account-lock", 0usize)).visible());
+        assert!(window.try_find(("caldav-lock", 0usize)).is_none());
+        assert!(window.try_find(("caldav-lock", 1usize)).is_none());
+        assert!(window.try_find(("caldav-parted", 0usize)).is_none());
+    });
+}
