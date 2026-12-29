@@ -1586,7 +1586,12 @@ fn a_failed_answer_is_asked_again_without_another_message_of_the_user() {
     let state = ended(&rooms);
     assert_eq!(
         texts(&state),
-        [("user", FIRST), ("error", "q7xk2mvp"), ("bot", REPLY)]
+        [
+            ("user", FIRST),
+            ("bot", "m9z4q"),
+            ("error", "q7xk2mvp"),
+            ("bot", REPLY)
+        ]
     );
     assert!(mock
         .sent()

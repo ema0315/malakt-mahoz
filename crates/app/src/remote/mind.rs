@@ -21,7 +21,7 @@ const LONGEST: usize = 300;
 const LATE: &str = mark!("モデルの一覧が時間内に届きませんでした。");
 const ADD: &str = "add";
 const FITTING: &str = "fit:";
-const UNKNOWN: &str = mark!("このサービスは PC にありません");
+pub(super) const UNKNOWN: &str = mark!("このサービスは PC にありません");
 
 pub(super) struct Seat {
     pub(super) session: Entity<Session>,
@@ -53,6 +53,9 @@ fn services(session: &Session) -> Vec<Value> {
     let rows = ai_pick::services(session).into_iter().map(|provider| {
         let mut row = service(provider);
         row["unset"] = json!(!session.is_set(provider));
+        row["signedOut"] = json!(provider
+            .compat()
+            .is_some_and(|agent| malakt_ai::acp::is_signed_out(agent.name)));
         row["agent"] = json!(Needs::of(provider) == Needs::Agent);
         row
     });
