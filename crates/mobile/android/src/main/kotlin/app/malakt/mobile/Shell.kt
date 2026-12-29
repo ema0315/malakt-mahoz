@@ -580,7 +580,7 @@ private fun Sheet(id: String, leave: () -> Unit, content: @Composable (String) -
         Modifier.fillMaxSize().graphicsLayer {
             alpha = shown.value
             translationX = (1f - shown.value) * 48.dp.toPx() + pulled
-        }.background(C.background).pointerInput(Unit) { detectTapGestures { } }.pulls({ it && id.isNotEmpty() }, { pulled = maxOf(0f, it) }) { far, speed ->
+        }.testTag("task-layer").background(C.background).pointerInput(Unit) { detectTapGestures { } }.pulls({ it && id.isNotEmpty() }, { pulled = maxOf(0f, it) }) { far, speed ->
             if (density.flung(far, speed)) leave()
             else scope.launch { animate(pulled, 0f, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> pulled = value } }
         },

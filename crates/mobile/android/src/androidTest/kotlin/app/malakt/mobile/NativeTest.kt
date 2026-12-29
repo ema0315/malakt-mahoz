@@ -1787,6 +1787,40 @@ open class NativeTest : Screens() {
         until { m.windows.size == 2 && m.window.place.kind == "timer" }
     }
 
+    @Test fun theBackSwipeFollowsTheFingerAndLands() {
+        on { window.go(Place("timer")) }
+        moving {
+            feels("back swipe starts", "beside") { ui.onRoot().performTouchInput { down(center); moveBy(Offset(80.dp.toPx(), 0f)) } }
+            feels("back swipe follows", "beside") { ui.onRoot().performTouchInput { moveBy(Offset(60.dp.toPx(), 0f)) } }
+            feels("back swipe lands", "beside", 200) { ui.onRoot().performTouchInput { up() } }
+        }
+        until { m.window.place.kind == "home" }
+    }
+
+    @Test fun theSheetOfATaskOpensAndClosesInTime() {
+        val id = write("q7xk2mvp")
+        moving {
+            feels("sheet opens", "task-layer", 200) { ui.runOnUiThread { m.window.task = id } }
+            await("detail-close")
+            ready()
+            feels("sheet closes", "task-layer", 150) { ui.onNodeWithTag("detail-close").performClick() }
+        }
+    }
+
+    @Test fun theChatScrollsWithTheFinger() {
+        answering("react")
+        val bot = mainBot()
+        on { openChat(bot) }
+        await("message")
+        for (text in listOf("q7xk2m", "k92cvb")) say(bot, List(24) { text }.joinToString("\n"))
+        ready()
+        moving {
+            feels("chat scroll starts", "said-me") { ui.onNodeWithTag("history").performTouchInput { down(center); moveBy(Offset(0f, 80.dp.toPx())) } }
+            feels("chat scroll follows", "said-me") { ui.onNodeWithTag("history").performTouchInput { moveBy(Offset(0f, 40.dp.toPx())) } }
+            ui.onNodeWithTag("history").performTouchInput { up() }
+        }
+    }
+
     @Test fun swipesOpenTheMenuAndGoForward() {
         on { window.go(Place("timer")) }
         on { back() }
