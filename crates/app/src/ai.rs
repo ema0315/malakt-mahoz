@@ -12536,6 +12536,13 @@ impl Session {
         if name == crate::term::bot::TOOL {
             return crate::term::bot::confirmation_text(&call.args, cx);
         }
+        if name == crate::browser::CALL_TOOL {
+            let asked = crate::ai_tools::confirmation_text(name, &call.args);
+            return match crate::browser::page_url(&call.args, cx) {
+                Some(url) => format!("{asked}\n{url}"),
+                None => asked,
+            };
+        }
         if crate::ai_tools::is_app_tool(name) {
             return crate::ai_tools::confirmation_text(name, &call.args);
         }

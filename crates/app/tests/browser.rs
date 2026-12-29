@@ -4058,6 +4058,50 @@ every_shell_place!(
     a_page_tool_answers_here
 );
 
+fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": true, "result": "null"}));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.svg");
+    std::fs::write(&path, "<svg/>").unwrap();
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    on.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {"k3vb8wza": {"$file": path, "as": "base64"}}});
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, cx).await);
+        })
+        .detach();
+    });
+    for _ in 0..40 {
+        pump(cx, &mut on);
+        if answer.borrow().is_some() {
+            break;
+        }
+        on.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    answer.borrow_mut().take().expect("返事が届く").unwrap();
+    let calls = world.fake(tab).calls.borrow().clone();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.contains(r#"{"k3vb8wza":"PHN2Zy8+"}"#)),
+        "{spot:?} {calls:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_sends_a_file_to_a_page_tool,
+    a_page_tool_receives_a_file_here
+);
+
 const RED_ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E";
 
 fn a_tab_shows_the_icon_of_its_page_here(cx: &mut TestAppContext, spot: ShellSpot) {

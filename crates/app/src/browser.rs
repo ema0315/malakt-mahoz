@@ -5986,6 +5986,13 @@ async fn page_engine(
     Ok((id, engine, loading))
 }
 
+pub fn page_url(args: &Value, cx: &App) -> Option<String> {
+    let terms = term::shared(cx);
+    let terms = terms.read(cx);
+    let id = terms.target_page(args.get("tab").and_then(Value::as_u64))?;
+    terms.page(id).map(|page| page.url.clone())
+}
+
 pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<String, String> {
     let name = args
         .get("name")
@@ -5996,6 +6003,11 @@ pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result
         Some(input @ Value::Object(_)) => input.clone(),
         Some(other) => return Err(format!("input が正しくありません: {other}")),
     };
+    let filled = cx
+        .background_executor()
+        .spawn(async move { malakt_ai::page_files::fill(&input) })
+        .await?;
+    let input = &filled.input;
     let (id, engine, _) = page_engine(args, cx).await?;
     wait_for_page_tools(&engine, cx).await;
     let start = format!(
@@ -6015,10 +6027,11 @@ pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result
             return Ok(json!({"tab": id, "tool": name, "navigated": true}).to_string());
         }
         if let Some(error) = state.get("error").and_then(Value::as_str) {
+            let error = filled.veil(error.to_owned());
             return Err(say!("ページのツールが失敗しました: {e}", e = error));
         }
         if let Some(result) = state.get("result").and_then(Value::as_str) {
-            return Ok(page_tool_result(id, name, result));
+            return Ok(page_tool_result(id, name, &filled.veil(result.to_owned())));
         }
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
