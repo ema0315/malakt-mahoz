@@ -5466,7 +5466,7 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("plane-takeoff"));
 
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         tap(window, "icon-search", cx);
         strike(window, "secondary-a", cx);
         type_text(window, "猫", cx);
@@ -5482,7 +5482,7 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
             Some(malakt_mahoz::icons::Category::Nature)
         )
     });
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         tap(window, "icon-search", cx);
         strike(window, "secondary-a", cx);
         type_text(window, "ぺんぎん", cx);
@@ -5499,7 +5499,7 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     });
     click(cx, window, ("icon-category", 1usize));
     cx.update(|cx| assert_eq!(view.read(cx).icon_category, None));
-    ui(cx, window, |window, cx| {
+    act(cx, window, |window, cx| {
         tap(window, "icon-search", cx);
         strike(window, "secondary-a", cx);
         strike(window, "backspace", cx);
@@ -12709,7 +12709,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     click(cx, window, "nav-all");
     let open_task = |cx: &mut TestAppContext| {
         let (id, view) = (id.clone(), view.clone());
-        ui(cx, window, move |window, cx| {
+        act(cx, window, move |window, cx| {
             view.update(cx, |v, cx| v.open_panel(&id, window, cx))
         });
     };
@@ -12747,7 +12747,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         assert_eq!(v.children[&pane].read(cx).nav, Nav::All);
         assert_eq!(v.shown_nav(cx), Nav::All);
     });
-    ui(cx, window, |window, _| {
+    look(cx, window, |window, _| {
         let scoped = window.within(("pane", pane as usize));
         assert!(scoped.try_find("detail-menu").is_some());
         assert!(scoped.try_find("close-panel").is_some());
@@ -12771,14 +12771,14 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.restore_session(&reread, window, cx))
     })
     .unwrap();
-    ui(cx, window, |_, _| {});
+    look(cx, window, |_, _| {});
     assert_eq!(task_panes(cx), [(pane, Some(id.clone()))]);
     assert_eq!(
         cx.update(|cx| view.read(cx).session_state(cx).panes),
         saved.panes
     );
 
-    ui(cx, window, |window, cx| {
+    look(cx, window, |window, cx| {
         window
             .within(("pane", pane as usize))
             .click("close-panel", cx)
@@ -12793,7 +12793,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), panes));
         let (pane, shown) = task_panes(cx)[0].clone();
         assert_eq!(shown.as_deref(), Some(id.as_str()));
-        ui(cx, window, |window, cx| {
+        look(cx, window, |window, cx| {
             window
                 .within(("pane", pane as usize))
                 .click("close-panel", cx)
@@ -12805,7 +12805,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     click(cx, window, "detail-menu");
     pick(cx, window, "右に分割して出す");
     let (pane, _) = task_panes(cx)[0].clone();
-    ui(cx, window, |window, cx| {
+    look(cx, window, |window, cx| {
         window
             .within(("pane", pane as usize))
             .click("detail-menu", cx)
@@ -12827,7 +12827,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     pick(cx, window, "右に分割して出す");
     let (pane, _) = task_panes(cx)[0].clone();
     let before = cx.update(|cx| cx.windows().len());
-    ui(cx, window, |window, cx| {
+    look(cx, window, |window, cx| {
         window
             .within(("pane", pane as usize))
             .click("detail-menu", cx)
@@ -14646,7 +14646,7 @@ every_task_place!(
 fn open_detail_here(cx: &mut TestAppContext, here: &TaskHere, task: &str) {
     let view = here.view.clone();
     let id = task.to_owned();
-    ui(cx, here.window, move |window, cx| {
+    act(cx, here.window, move |window, cx| {
         view.update(cx, |v, cx| v.open_panel(&id, window, cx))
     });
 }
@@ -15896,7 +15896,7 @@ fn scroll_detail_to(cx: &mut TestAppContext, here: &TaskHere, id: impl Into<gpui
     let id = id.into();
     let pane = here.pane;
     let view = here.view.clone();
-    ui(cx, here.window, move |window, cx| {
+    look(cx, here.window, move |window, cx| {
         let top = match pane {
             Some(pane) => window.within(("pane", pane as usize)),
             None => window.within("main-view"),
@@ -16020,7 +16020,7 @@ fn copies_marks_only_with_a_whole_element_here(cx: &mut TestAppContext, spot: Ta
         open_detail_here(cx, &here, &task.id);
         scroll_detail_to(cx, &here, "detail-description");
         let mut origin = Point::default();
-        ui(cx, here.window, |window, _| {
+        look(cx, here.window, |window, _| {
             let window = match pane {
                 Some(pane) => window.within(("pane", pane as usize)),
                 None => window.within("main-view"),
@@ -16043,7 +16043,7 @@ fn copies_marks_only_with_a_whole_element_here(cx: &mut TestAppContext, spot: Ta
             click_count: 2,
         });
         v.run_until_parked();
-        ui(cx, here.window, |window, cx| {
+        act(cx, here.window, |window, cx| {
             strike(window, "secondary-c", cx)
         });
         assert_eq!(
