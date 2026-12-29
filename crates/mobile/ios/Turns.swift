@@ -7,10 +7,20 @@ func stepText(_ text: String, _ detail: String) -> String {
     detail.isEmpty ? text : "\(text)\n\(detail)"
 }
 
+func trimmedLink(_ found: String) -> String {
+    var link = found
+    while let last = link.last {
+        let unbalanced = last == ")" && link.filter { $0 == "(" }.count < link.filter { $0 == ")" }.count
+        if !".,:;!?'*_~".contains(last) && !unbalanced { break }
+        link.removeLast()
+    }
+    return link
+}
+
 @MainActor func stepMenu(_ layers: Layers?, _ rect: CGRect, _ text: String, _ linkFrom: String, _ open: OpenURLAction) {
     var items = [Choice(tr("コピー"), "copy") { UIPasteboard.general.string = text }]
     if let found = linkFrom.range(of: "https?://[!#-;=?-\\[\\]-_a-~]+", options: [.regularExpression, .caseInsensitive]) {
-        let link = String(linkFrom[found]).trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?'*_~"))
+        let link = trimmedLink(String(linkFrom[found]))
         if let url = URL(string: link) { items.append(Choice(tr("ブラウザで開く"), "external-link") { open(url) }) }
         items.append(Choice(tr("リンクをコピー"), "link") { UIPasteboard.general.string = link })
     }

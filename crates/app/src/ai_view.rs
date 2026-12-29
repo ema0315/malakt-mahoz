@@ -7902,9 +7902,10 @@ impl AiPane {
                    loading: bool,
                    bot: Option<(usize, Option<&AiBot>)>| {
             let bare = shrunk && !on && !named;
+            let squeezed = shrunk && on && loading && selected < px(TAB_CLOSABLE);
             let tip = label.clone();
             let glyph = || {
-                if bare && loading {
+                if (bare || squeezed) && loading {
                     return div().flex_none().child(Spinner::new().xsmall());
                 }
                 div()
@@ -8103,7 +8104,8 @@ impl AiPane {
             };
             let on = active == Some(id);
             let mut item = tab(element_id.into(), icon, favicon, label, on, loading, by_bot);
-            if loading && !(shrunk && !on && !named) {
+            let squeezed = shrunk && on && selected < px(TAB_CLOSABLE);
+            if loading && !(shrunk && !on && !named) && !squeezed {
                 item = item.child(div().flex_none().child(Spinner::new().xsmall()));
             }
             if on {

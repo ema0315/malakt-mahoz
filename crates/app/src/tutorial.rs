@@ -135,20 +135,26 @@ impl AiPane {
     }
 
     pub(crate) fn tutorial_bubble(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let step = self.tutorial_step(cx)?;
+        let step = self.tutorial_step(cx);
         let session = self.session.read(cx);
+        let answered = session
+            .items
+            .iter()
+            .any(|item| matches!(item, crate::ai::Item::Assistant(_)));
+        let failing = progress(&self.db, cx).on && !answered;
         let guide = session
             .error
             .as_ref()
-            .filter(|_| session.provider.is_agent())
+            .filter(|_| session.provider.is_agent() && (step.is_some() || failing))
             .and_then(|_| {
                 let japanese = malakt_words::lang() == malakt_words::Lang::Ja;
                 guide_url(session.provider.as_str(), japanese)
             });
         let (id, text) = match (&guide, step) {
             (Some(_), _) => ("tutorial-trouble", say!("接続できないときは")),
-            (None, Step::Choose) => ("tutorial-choose", say!("下の欄からサービスを選ぶ")),
-            (None, _) => ("tutorial-send", say!("何か送ってみる")),
+            (None, None) => return None,
+            (None, Some(Step::Choose)) => ("tutorial-choose", say!("下の欄からサービスを選ぶ")),
+            (None, Some(_)) => ("tutorial-send", say!("何か送ってみる")),
         };
         let view = cx.entity().downgrade();
         let hint = Hint {

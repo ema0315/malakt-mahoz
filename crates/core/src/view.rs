@@ -1099,11 +1099,17 @@ pub fn notice_day(at_ms: i64, now_ms: i64) -> String {
     let day = day_key(at_ms);
     if day == day_key(now_ms) {
         say!("今日").to_owned()
-    } else if day == day_key(now_ms - 86_400_000) {
+    } else if Some(&day) == day_before(&chrono::Local, now_ms).as_ref() {
         say!("昨日").to_owned()
     } else {
         format_date(&day, &day_key(now_ms))
     }
+}
+
+fn day_before<Zone: chrono::TimeZone>(zone: &Zone, at_ms: i64) -> Option<String> {
+    let at = zone.timestamp_millis_opt(at_ms).single()?;
+    let day = at.date_naive().pred_opt()?;
+    Some(day.format("%Y-%m-%d").to_string())
 }
 
 pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {

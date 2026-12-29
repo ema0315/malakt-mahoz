@@ -267,7 +267,7 @@ private struct SettingsBody: View {
         #endif
         let _ = (sheet.seat, sheet.rail, sheet.pages, sheet.arrange) = (seat, rail, pages, arrange)
         let _ = (sheet.about, sheet.find, sheet.section, sheet.close) = (about, find, aimed, close)
-        let _ = sheet.seek = { find = $0 }
+        let _ = sheet.seek = { [find = $find] in find.wrappedValue = $0 }
         SettingsList(m: m, sheet: sheet, folds: sheet.folds, edition: sheet.stamped(mark)).equatable()
             .animation(quint(0.2), value: m.stance(seat))
     }

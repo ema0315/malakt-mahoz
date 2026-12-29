@@ -571,7 +571,15 @@ impl BlockNode {
                     .iter()
                     .find(|part| part.selection_styles() != SelectionStyles::None)?
                 {
-                    BlockNode::Paragraph(text) if text.is_wholly_selected_text() => source(),
+                    BlockNode::Paragraph(_)
+                        if parts.iter().all(|part| match part {
+                            BlockNode::Paragraph(text) => text.is_wholly_selected_text(),
+                            _ => true,
+                        }) =>
+                    {
+                        source()
+                    }
+                    BlockNode::Paragraph(_) => None,
                     part => part.whole_element_source(),
                 }
             }

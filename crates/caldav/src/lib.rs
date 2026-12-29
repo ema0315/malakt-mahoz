@@ -415,9 +415,13 @@ impl<S: Server + ?Sized> Run<'_, S> {
     }
 
     fn trouble(&mut self, cal: &Calendar, reason: Reason, text: String) {
-        self.out
-            .errors
-            .push(Trouble::new(cal.name.clone(), reason, text));
+        if self.server.lost() {
+            self.out.offline.push(text);
+        } else {
+            self.out
+                .errors
+                .push(Trouble::new(cal.name.clone(), reason, text));
+        }
     }
 
     fn fail(&mut self, cal: &Calendar, local: &Local, reason: Reason, why: &str) {
@@ -755,14 +759,8 @@ pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
     };
     run.out.calendars = input.calendars.iter().map(|c| c.id.clone()).collect();
     for cal in &input.calendars {
-        let before = run.out.errors.len();
         run.calendar(cal);
-        if run.server.lost() {
-            let lost = run.out.errors.split_off(before);
-            run.out
-                .offline
-                .extend(lost.into_iter().map(|trouble| trouble.text));
-        }
+        run.server.lost();
     }
     run.out
 }

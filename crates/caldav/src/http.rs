@@ -293,7 +293,12 @@ impl Http {
                 .with_config()
                 .limit(64 * 1024 * 1024)
                 .read_to_string()
-                .map_err(|e| say!("サーバーの返事を読めませんでした（{e}）", e))?;
+                .map_err(|e| {
+                    if unreachable(&e) {
+                        self.lost.store(true, Ordering::Relaxed);
+                    }
+                    say!("サーバーの返事を読めませんでした（{e}）", e)
+                })?;
             return Ok((Reply { body, ..reply }, url));
         }
         Err(say!("リダイレクトが多すぎます").into())
