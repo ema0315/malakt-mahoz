@@ -46,7 +46,7 @@ import org.junit.rules.RuleChain
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
 
-private val APP_MENU = setOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu")
+private val APP_MENU = setOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu")
 private val PANE_LIST = listOf("pane:", "pane-", "group:", "tab:", "tab-", "terminal-menu")
 
 const val CAT = "吾輩は猫である。"

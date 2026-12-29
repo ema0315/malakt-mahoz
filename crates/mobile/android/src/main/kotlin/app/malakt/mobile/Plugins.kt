@@ -408,7 +408,7 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
         PluginLines(plugin, false)
         Select(
             rows.firstOrNull { it.text("id") == target }?.text("name") ?: tr("未選択"), Modifier.fillMaxWidth(), "plugin-target",
-            tr("ワークスペース"), "folder",
+            tr("ワークスペース"), "folder", enabled = rows.isNotEmpty(),
         ) { at -> m.layers.menu(at, rows.map { row -> Choice(row.text("name"), checked = row.text("id") == target) { target = row.text("id") } }) }
         if (output.isNotEmpty()) {
             val scroll = rememberScrollState()

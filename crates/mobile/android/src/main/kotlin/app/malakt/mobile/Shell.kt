@@ -222,9 +222,11 @@ private fun HeaderBar(m: Mobile) {
 fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle: @Composable RowScope.() -> Unit) {
     val window = m.window
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    var anchor by remember { mutableStateOf(Rect.Zero) }
-    val told = m.far.text("told").ifEmpty { tr("オフライン") }
-    LaunchedEffect(m.nudges) { if (m.nudges > 0) m.layers.tip(told, anchor) }
+    var listed by remember { mutableStateOf(Rect.Zero) }
+    if (terminal != null) LaunchedEffect(m.naming) {
+        val listing = m.naming.startsWith("group:") || m.naming.startsWith("tab:")
+        if (listing) m.layers.popup(listed, Corner.TopRight) { PaneList(m, terminal) }
+    }
     Snug {
         Row(
             Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
@@ -235,11 +237,14 @@ fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle
         ) {
             Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
             Row(Modifier.weight(1f), Arrangement.spacedBy(s(1)), Alignment.CenterVertically, middle)
-            if (terminal != null) Btn(terminal.panes.size.toString(), fill = Fill.Ghost, size = Big.S, tip = tr("タブの一覧"), tag = "pane-list", place = { at ->
-                m.layers.popup(at, Corner.TopRight) { PaneList(m, terminal) }
-            }) {}
+            if (terminal != null) Box(Modifier.keep { listed = it }) {
+                Btn(terminal.panes.size.toString(), fill = Fill.Ghost, size = Big.S, tip = tr("タブの一覧"), tag = "pane-list", place = { at ->
+                    m.layers.popup(at, Corner.TopRight) { PaneList(m, terminal) }
+                }) {}
+            }
+            if (m.mirrored) SyncButton(m)
             val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
-            Box(Modifier.keep { anchor = it }) {
+            Box {
                 Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "app-menu", busy = busy, place = { at ->
                     m.layers.popup(at, Corner.TopRight) { AppMenu(m, at, page) }
                 }) {}
@@ -252,7 +257,14 @@ fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle
 @Composable
 private fun PaneList(m: Mobile, terminal: Terminal) {
     val opened = remember { Triple(terminal.index, terminal.split, m.active) }
-    LaunchedEffect(terminal.index, terminal.split, m.active) { if (opened != Triple(terminal.index, terminal.split, m.active)) m.layers.closeMenus() }
+    val folded = terminal.strip.groups.filter { it.optBoolean("collapsed") }.map { it.optInt("id") }
+    val seen = remember { arrayOf<Any>(opened, folded) }
+    LaunchedEffect(terminal.index, terminal.split, m.active, folded) {
+        val now = Triple(terminal.index, terminal.split, m.active)
+        if (seen[1] == folded && seen[0] != now) m.layers.closeMenus()
+        seen[0] = now
+        seen[1] = folded
+    }
     Popover(Modifier.width(u(340)), gap = s(2)) {
         Tabs(m)
         PaneBar(m, terminal)
@@ -284,7 +296,6 @@ private fun AppMenu(m: Mobile, at: Rect, page: Browsing?) {
             }
         },
         tr("プロファイル") to { Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル")) { leave { m.profileMenu(at) } } },
-        if (m.mirrored) tr("同期") to { SyncButton(m) } else null,
         tr("設定") to { Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { leave { m.settings() } } },
         if (page != null) tr("その他") to { Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("その他"), tag = "header-more") { leave { m.headerMenu(at) } } } else null,
     )
