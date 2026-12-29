@@ -90,6 +90,9 @@ pub trait Server {
         })
     }
     fn carry(&self, _href: &str, _fresh: &mut Fields, _known: &Fields) {}
+    fn lost(&mut self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +158,7 @@ pub struct Outcome {
     pub deletes: Vec<Delete>,
     pub notices: Vec<String>,
     pub errors: Vec<String>,
+    pub offline: Vec<String>,
     pub held: Vec<String>,
 }
 
@@ -716,7 +720,12 @@ pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
     };
     run.out.calendars = input.calendars.iter().map(|c| c.id.clone()).collect();
     for cal in &input.calendars {
+        let before = run.out.errors.len();
         run.calendar(cal);
+        if run.server.lost() {
+            let lost = run.out.errors.split_off(before);
+            run.out.offline.extend(lost);
+        }
     }
     run.out
 }
