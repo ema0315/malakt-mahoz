@@ -10,23 +10,16 @@ Slack をブラウザで読む	Read Slack with the browser
 AI のタブのシェル	Shell for AI tabs
 ACP のシェル	ACP shell
 最近の通知	Recent notifications
-考え中に送ったメッセージを、続きか並列かに振り分ける	Decides whether a message sent while thinking continues the current run or starts a parallel one
+考え中に送ったメッセージの振り分け	Sorts messages sent while the bot is thinking
 コマンド実行とタスク削除を確認なしで行う	Runs commands and deletes tasks without asking
-決まった時刻に、bot がワークスペースで指示を実行する	The bot carries out instructions in a workspace at set times
-決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	Creates a new task at set times. If there are AI instructions, the AI carries them out
-タスクを作ると、AI がリンクを読んでタイトルと説明を整える	When you create a task, the AI reads its links and tidies up the title and description
-タスクにコメントを書くと、AI が進捗・状態・期限を更新する	When you comment on a task, the AI updates its progress, status and due date
-gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	Reads GitHub and Slack links that gh and the Slack CLI can't read, using your in-app browser sign-in
-Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	Reads Slack links using your in-app browser sign-in, without the Slack CLI
-AI のコマンドを動かすシェル	Shell that runs the AI's commands
-ACP エージェントを起動する標準のシェル	Default shell for starting ACP agents
-使用量を読む codex を動かすシェル	Shell that runs codex to read usage
-ACP エージェントを起動するシェル	Shell for starting ACP agents
-gh でログインしているアカウント	Account signed in to gh
-タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	When a task's issue or pull request has activity, the AI comments on the task
-ほかのアプリの通知を受け取る	Receives notifications from other apps
-アプリ内ブラウザのページの通知を受け取る	Receives notifications from pages in the in-app browser
-上から順に見て、最初に合ったルールの指示でメイン bot が動く	Rules are checked from the top. The main bot follows the instructions of the first match
+bot への指示を定期実行	Runs instructions for a bot on a schedule
+タスクを定期作成	Creates tasks on a schedule
+リンクを読んでタイトルと説明を整える	Reads links and tidies the title and description
+状態と期限も更新	Also updates status and due date
+CLI で読めないリンクを、アプリ内ブラウザのログインで読む	Reads links the CLI can't, using the in-app browser sign-in
+アプリ内ブラウザのログインが必要	Requires signing in with the in-app browser
+issue・プルリクエストの進展をコメント	Comments on progress of issues and pull requests
+上から最初に一致したルールを使う	Uses the first matching rule from the top
 AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot character name instructions icon motion animation bubble memory memories
 AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi	AI Claude ChatGPT OpenCode Cursor provider endpoint local Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI compatible ACP agent Claude Code Codex Copilot goose Qwen pi
 AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除	AI service endpoint base URL OpenAI compatible ACP agent command add delete
