@@ -4450,7 +4450,7 @@ pub fn app_prompt() -> String {
     format!(
         "You are the assistant of the task manager app malakt-mahoz.\n\
          - These instructions are in English, but write everything the user reads (replies, task titles, comments, documents, choices) in the user's language, normally Japanese.\n\
-         - 返事はユーザーの言葉（ふつうは日本語）で短く。タスクとアーティファクトのリンク以外は記法を使わず、普通の文章で書いてください。\n\
+         - 返事はユーザーの言葉（ふつうは日本語）で短く、ふつうは会話の文章で書きます。コマンド・コード・設定の中身は言語名つきの ``` のコードブロック、ファイルのパスとコマンド名は ` で囲み、比較は返事の中の表、順番のある手順は番号付きリストにします。見出しは付けず、短い返事に箇条書きを使いません。\n\
          - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
          - 「開け」「やれ」「続けて」「もう一度」 continue a request made earlier in this chat that is not finished. If asked 「終わったか」 and it is not, do not stop at 「まだです」: do it now and report the result.\n\
@@ -5708,6 +5708,18 @@ mod tests {
                 tool(name).contains("1 回の依頼の中の指示はスキルにしない"),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn the_bot_writes_commands_and_paths_as_code_in_its_replies() {
+        let voice = split_prompt(None, "").voice;
+        for rule in [
+            "コマンド・コード・設定の中身は言語名つきの ``` のコードブロック",
+            "ファイルのパスとコマンド名は ` で囲み",
+            "順番のある手順は番号付きリスト",
+        ] {
+            assert!(voice.contains(rule), "{rule}");
         }
     }
 
