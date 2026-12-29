@@ -13,7 +13,8 @@ mod settle;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use alacritty_terminal::event::{Event as AlacEvent, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
@@ -216,6 +217,7 @@ struct Shared {
     exited: AtomicBool,
     typed: AtomicBool,
     line_open: AtomicBool,
+    first_sent: OnceLock<Instant>,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -510,6 +512,7 @@ impl Terminal {
             exited: AtomicBool::new(false),
             typed: AtomicBool::new(false),
             line_open: AtomicBool::new(false),
+            first_sent: OnceLock::new(),
             on_event: Box::new(on_event),
         });
         let config = Config {
@@ -553,6 +556,7 @@ impl Terminal {
             exited: AtomicBool::new(false),
             typed: AtomicBool::new(false),
             line_open: AtomicBool::new(false),
+            first_sent: OnceLock::new(),
             on_event: Box::new(on_event),
         });
         let term = Term::new(
@@ -694,7 +698,15 @@ impl Terminal {
         self.shared.line_open.load(Ordering::SeqCst)
     }
 
+    pub fn sent_ago(&self) -> Option<u64> {
+        let first = self.shared.first_sent.get()?;
+        Some(first.elapsed().as_secs())
+    }
+
     fn note_line(&self, bytes: &[u8]) {
+        if sends_a_line(bytes) {
+            self.shared.first_sent.get_or_init(Instant::now);
+        }
         let open = line_after(self.line_open(), bytes);
         self.shared.line_open.store(open, Ordering::SeqCst);
     }
@@ -1099,9 +1111,14 @@ impl Drop for Terminal {
     }
 }
 
+const PASTE: &[u8] = b"\x1b[200~";
+
+fn sends_a_line(bytes: &[u8]) -> bool {
+    !bytes.starts_with(PASTE) && bytes.iter().any(|b| matches!(b, b'\r' | b'\n'))
+}
+
 fn line_after(open: bool, bytes: &[u8]) -> bool {
     const RECALL: [&[u8]; 4] = [b"\x1b[A", b"\x1b[B", b"\x1bOA", b"\x1bOB"];
-    const PASTE: &[u8] = b"\x1b[200~";
     if bytes.starts_with(PASTE) || RECALL.contains(&bytes) {
         return true;
     }
@@ -1216,6 +1233,16 @@ pub fn block_rects(c: char) -> Option<(Vec<[f32; 4]>, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_is_sent_by_a_return_and_not_by_typing_or_a_bracketed_paste() {
+        for sent in [&b"\r"[..], b"\n", b"q7xk\r", b"q7\rxk"] {
+            assert!(sends_a_line(sent), "{sent:?}");
+        }
+        for held in [&b""[..], b"q7xk", b"\x1b[A", b"\x1b[200~q7\rxk\x1b[201~"] {
+            assert!(!sends_a_line(held), "{held:?}");
+        }
+    }
 
     #[test]
     fn a_line_stays_open_from_the_first_character_until_it_is_sent_or_dropped() {

@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use malakt_core::act::Act;
 use malakt_core::chats;
 use malakt_core::notice::{unread_ids, Notice, NoticeKind};
 use malakt_words::say;
@@ -41,13 +40,6 @@ impl App {
         match key.code {
             KeyCode::PageDown => listed.scroll.set(listed.scroll.get().saturating_add(5)),
             KeyCode::PageUp => listed.scroll.set(listed.scroll.get().saturating_sub(5)),
-            KeyCode::Char(' ') if self.notices[at].checkable() => {
-                let task = self.notices[at].task_id.as_deref().unwrap_or_default();
-                if self.store.task(task).is_ok_and(|t| t.status.is_open()) {
-                    let done = self.change_task(Act::CheckNotice { id }).map(|_| ());
-                    self.note(done);
-                }
-            }
             KeyCode::Char('c') if listed.opened.as_ref() == Some(&id) => {
                 self.copying = Some(self.notices[at].text.clone());
                 self.notice = Some(say!("コピーしました。").into());
@@ -123,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn a_notice_of_a_due_task_completes_the_task() {
+    fn a_notice_of_a_due_task_opens_the_task_and_leaves_it_open() {
         let (_dir, mut app) = open_app();
         let mut draft = TaskDraft::titled("q7xk2m");
         draft.due = Some("2024-02-17 10:00".into());
@@ -133,7 +125,7 @@ mod tests {
         app.go(Go::Notices);
         assert_eq!(app.notices.len(), 1);
         press(&mut app, KeyCode::Char(' '));
-        assert!(!app.store.task(&task.id).unwrap().status.is_open());
+        assert!(app.store.task(&task.id).unwrap().status.is_open());
         app.go(Go::Task(task.id.clone()));
         match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) => {

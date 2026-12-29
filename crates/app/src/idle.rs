@@ -40,8 +40,15 @@ pub enum Why {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shelled {
     Typing,
-    Native(Option<u32>),
-    Wsl { distro: String, job: String },
+    Native {
+        pid: Option<u32>,
+        sent: Option<u64>,
+    },
+    Wsl {
+        distro: String,
+        job: String,
+        sent: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,18 +70,53 @@ fn program(name: &str) -> String {
     name.strip_suffix(".exe").unwrap_or(&name).to_owned()
 }
 
-fn at_prompt(shell: u32, all: &[Process]) -> bool {
+fn at_prompt(
+    shell: u32,
+    sent: Option<u64>,
+    now: u64,
+    all: &[Process],
+    in_front: impl Fn(u32) -> bool,
+) -> bool {
     let Some(root) = all.iter().find(|process| process.pid == shell) else {
         return false;
     };
     let name = program(&root.name);
     let known = name == "cmd" || SHELLS.contains(&name.as_str());
-    let started_one = all.iter().any(|child| {
-        child.parent == Some(shell)
-            && child.started >= root.started
-            && program(&child.name) != CONSOLE_HOST
-    });
-    known && !root.computing && !started_one
+    if !known || root.computing {
+        return false;
+    }
+    let mut children = all
+        .iter()
+        .filter(|child| {
+            child.parent == Some(shell)
+                && child.started >= root.started
+                && program(&child.name) != CONSOLE_HOST
+        })
+        .peekable();
+    if children.peek().is_none() {
+        return true;
+    }
+    let resident = |child: &Process| {
+        sent.is_none_or(|sent| now.saturating_sub(child.started) > sent.saturating_add(1))
+    };
+    children.all(resident) && in_front(shell)
+}
+
+fn same_group(told: &str) -> bool {
+    let mut groups = told.split_whitespace();
+    matches!((groups.next(), groups.next()), (Some(own), Some(front)) if own == front)
+}
+
+fn in_front(shell: u32) -> bool {
+    let asked = || {
+        std::process::Command::new("ps")
+            .args(["-o", "pgid=,tpgid=", "-p", &shell.to_string()])
+            .output()
+    };
+    cfg!(unix)
+        && asked().is_ok_and(|told| {
+            told.status.success() && same_group(&String::from_utf8_lossy(&told.stdout))
+        })
 }
 
 fn processes() -> Vec<Process> {
@@ -97,25 +139,34 @@ fn processes() -> Vec<Process> {
 
 fn terminals(
     tabs: &[Shelled],
+    now: u64,
     list: impl FnOnce() -> Vec<Process>,
-    wsl: impl Fn(&str, &[String]) -> std::io::Result<Vec<String>>,
+    in_front: impl Fn(u32) -> bool,
+    wsl: impl Fn(&str, &[(String, Option<u64>)]) -> std::io::Result<Vec<String>>,
 ) -> Option<Why> {
     if tabs.contains(&Shelled::Typing) {
         return Some(Why::Draft);
     }
     let mut native = Vec::new();
-    let mut jobs = BTreeMap::<&str, Vec<String>>::new();
+    let mut jobs = BTreeMap::<&str, Vec<(String, Option<u64>)>>::new();
     for tab in tabs {
         match tab {
             Shelled::Typing => {}
-            Shelled::Native(Some(pid)) => native.push(*pid),
-            Shelled::Native(None) => return Some(Why::Unsure),
-            Shelled::Wsl { distro, job } => jobs.entry(distro).or_default().push(job.clone()),
+            Shelled::Native {
+                pid: Some(pid),
+                sent,
+            } => native.push((*pid, *sent)),
+            Shelled::Native { pid: None, .. } => return Some(Why::Unsure),
+            Shelled::Wsl { distro, job, sent } => {
+                jobs.entry(distro).or_default().push((job.clone(), *sent))
+            }
         }
     }
     if !native.is_empty() {
         let all = list();
-        if !native.iter().all(|pid| at_prompt(*pid, &all)) {
+        let waiting =
+            |(pid, sent): &(u32, Option<u64>)| at_prompt(*pid, *sent, now, &all, &in_front);
+        if !native.iter().all(waiting) {
             return Some(Why::Terminal);
         }
     }
@@ -123,7 +174,7 @@ fn terminals(
         let Ok(idle) = wsl(distro, &jobs) else {
             return Some(Why::Unsure);
         };
-        if !jobs.iter().all(|job| idle.contains(job)) {
+        if !jobs.iter().all(|(job, _)| idle.contains(job)) {
             return Some(Why::Terminal);
         }
     }
@@ -196,7 +247,11 @@ pub fn why_busy(cx: &mut App) -> Task<Option<Why>> {
         let tabs = cx.update(|cx| crate::term::shared(cx).read(cx).shelled());
         let shells = cx
             .background_executor()
-            .spawn(async move { terminals(&tabs, processes, malakt_ai::shell::wsl_idle) })
+            .spawn(async move {
+                let now = crate::db::unix_now().max(0) as u64;
+                let wsl = malakt_ai::shell::wsl_idle;
+                terminals(&tabs, now, processes, in_front, wsl)
+            })
             .await;
         shells.or_else(|| cx.update(here_now))
     })
@@ -252,8 +307,20 @@ mod tests {
         }
     }
 
+    const NOW: u64 = 100;
+
+    fn judged(pid: Option<u32>, sent: Option<u64>, front: bool, all: Vec<Process>) -> Option<Why> {
+        terminals(
+            &[Shelled::Native { pid, sent }],
+            NOW,
+            || all,
+            |_| front,
+            |_, _| unreachable!(),
+        )
+    }
+
     fn native(pid: Option<u32>, all: Vec<Process>) -> Option<Why> {
-        terminals(&[Shelled::Native(pid)], || all, |_, _| unreachable!())
+        judged(pid, Some(NOW), false, all)
     }
 
     #[test]
@@ -300,10 +367,33 @@ mod tests {
         assert_eq!(native(None, Vec::new()), Some(Why::Unsure));
     }
 
+    #[test]
+    fn a_process_up_since_before_the_first_line_is_not_work_while_the_shell_is_in_front() {
+        let shell = || process(SHELL, 1, "zsh", 5);
+        let ask = |sent, front, started| {
+            let all = vec![shell(), process(71, SHELL, "gitstatusd", started)];
+            judged(Some(SHELL), sent, front, all)
+        };
+        assert_eq!(ask(Some(10), true, 88), None);
+        assert_eq!(ask(Some(10), true, 89), Some(Why::Terminal));
+        assert_eq!(ask(None, true, 99), None);
+        assert_eq!(ask(Some(10), false, 5), Some(Why::Terminal));
+        assert_eq!(ask(None, false, 5), Some(Why::Terminal));
+    }
+
+    #[test]
+    fn a_shell_is_in_front_when_its_group_holds_the_terminal() {
+        assert!(same_group("  812   812\n"));
+        assert!(!same_group("812 904"));
+        assert!(!same_group("812 -1"));
+        assert!(!same_group(""));
+    }
+
     fn wsl(job: &str) -> Shelled {
         Shelled::Wsl {
             distro: "q7xk2mvp".into(),
             job: job.into(),
+            sent: Some(7),
         }
     }
 
@@ -313,7 +403,9 @@ mod tests {
             let idle: Vec<String> = idle.iter().map(|job| (*job).to_owned()).collect();
             terminals(
                 &[wsl("a"), wsl("b")],
+                NOW,
                 || unreachable!(),
+                |_| unreachable!(),
                 move |distro, jobs| {
                     assert_eq!((distro, jobs.len()), ("q7xk2mvp", 2));
                     Ok(idle.clone())
@@ -324,7 +416,9 @@ mod tests {
         assert_eq!(ask(&["b"]), Some(Why::Terminal));
         let failed = terminals(
             &[wsl("a")],
+            NOW,
             || unreachable!(),
+            |_| unreachable!(),
             |_, _| Err(std::io::Error::other("x7pq")),
         );
         assert_eq!(failed, Some(Why::Unsure));
@@ -332,8 +426,17 @@ mod tests {
 
     #[test]
     fn a_line_left_unsent_is_waited_for_without_looking_at_processes() {
-        let tabs = [Shelled::Native(Some(SHELL)), Shelled::Typing];
-        let why = terminals(&tabs, || unreachable!(), |_, _| unreachable!());
+        let quiet = Shelled::Native {
+            pid: Some(SHELL),
+            sent: None,
+        };
+        let why = terminals(
+            &[quiet, Shelled::Typing],
+            NOW,
+            || unreachable!(),
+            |_| unreachable!(),
+            |_, _| unreachable!(),
+        );
         assert_eq!(why, Some(Why::Draft));
     }
 
