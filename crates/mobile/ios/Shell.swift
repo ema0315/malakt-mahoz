@@ -98,11 +98,8 @@ private struct Shown: View {
                 }
             }
             .bar(.top) {
-                VStack(spacing: 0) {
-                    HeaderBar(m: m, window: m.window)
-                    Tabs(m: m)
-                }
-                .environment(\.floor, ground)
+                TopBar(m: m, window: m.window)
+                    .environment(\.floor, ground)
             }
             .overlay { ThreadCover(m: m, window: m.window).id(m.window.key) }
             .overlay { LiftedStop(m.lift) }
@@ -273,9 +270,44 @@ private struct SpotIcon: View {
     }
 }
 
-private struct HeaderBar: View {
+private struct TopBar: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+
+    var body: some View {
+        if !(["terminal", "browser"].contains(window.place.kind) && window.task.isEmpty) {
+            VStack(spacing: 0) {
+                TopRow(m: m, window: window) { HeaderTitle(m: m, window: window) }
+                    .frame(height: HEADER)
+                Tabs(m: m)
+            }
+        }
+    }
+}
+
+private struct HeaderTitle: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let spot = m.spot(window)
+        return HStack(spacing: s(2)) {
+            if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
+            Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, Capped.words(BAR))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct TopRow<Middle: View>: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    var terminal: Terminal? = nil
+    var page: Browsing? = nil
+    @ViewBuilder let middle: () -> Middle
     @State private var anchor = Anchor()
     @Environment(\.look) private var look
 
@@ -285,34 +317,53 @@ private struct HeaderBar: View {
         HStack(spacing: 6) {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }
                 .modifier(Lone())
-            title
-                .padding(.horizontal, Capped.words(BAR))
+            middle()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: BAR)
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
+            if let terminal { PaneCount(m: m, window: window, terminal: terminal).modifier(Lone()) }
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "app-menu", busy: busy, place: { rect in
-                m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect) }
+                m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect, page: page) }
             })
             .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
             .modifier(Lone())
             .background(Pin(anchor: anchor))
         }
         .padding(.horizontal, 6)
-        .frame(height: HEADER)
         .snug()
         .onChange(of: m.nudges) { _ in m.layers.tip(told, anchor.rect) }
     }
 
-    private var title: some View {
-        let spot = m.spot(window)
-        return HStack(spacing: s(2)) {
-            if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
-            Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
-        }
-    }
-
     private var busy: Bool { m.talks.values.contains { $0.running } || m.arranging.values.contains { $0.flag("busy") } }
+}
+
+private struct PaneCount: View {
+    let m: Mobile
+    let window: Window
+    @ObservedObject var terminal: Terminal
+
+    var body: some View {
+        Btn(String(terminal.panes.count), fill: .ghost, size: .s, tip: tr("タブの一覧"), tag: "pane-list", place: { rect in
+            m.layers.popup(rect, .topRight) { _ in PaneList(m: m, window: window, terminal: terminal) }
+        })
+    }
+}
+
+private struct PaneList: View {
+    @ObservedObject var m: Mobile
+    let window: Window
+    @ObservedObject var terminal: Terminal
+
+    var body: some View {
+        Popover(width: s(86), gap: s(2)) {
+            Tabs(m: m)
+            Consoles(m: m, window: window, terminal: terminal, listing: true)
+        }
+        .onChange(of: terminal.index) { _ in m.layers.closeMenus() }
+        .onChange(of: terminal.split) { _ in m.layers.closeMenus() }
+        .onChange(of: m.active) { _ in m.layers.closeMenus() }
+    }
 }
 
 private struct Lone: ViewModifier {
@@ -321,14 +372,41 @@ private struct Lone: ViewModifier {
     }
 }
 
+private struct PageCells: View {
+    let m: Mobile
+    @ObservedObject var browsing: Browsing
+    let at: CGRect
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Group {
+                Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: tr("戻る"), tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
+                Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: tr("進む"), tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
+                Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("ブラウザで開く"), tag: "browser-external", enabled: browsing.page != nil) {
+                    m.layers.closeMenus()
+                    if let url = browsing.page { m.browse(url.absoluteString) }
+                }
+                FetchedButton(m: m, fetched: m.fetched)
+                Btn(icon: "file-search", fill: .ghost, size: .s, tip: tr("ページの操作"), tag: "browser-menu", enabled: browsing.page != nil, place: { _ in
+                    m.layers.closeMenus()
+                    browsing.pageMenu(m, at)
+                })
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
 private struct AppMenu: View {
     @ObservedObject var m: Mobile
     let at: CGRect
+    var page: Browsing? = nil
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         Popover(width: s(72), gap: s(2)) {
+            if let page { PageCells(m: m, browsing: page, at: at) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: s(2)) {
                 cell(tr("配色")) {
                     Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色")) {
@@ -344,6 +422,7 @@ private struct AppMenu: View {
                 cell(tr("プロファイル")) { Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル")) { leave { m.profileMenu(at) } } }
                 if m.mirrored { cell(tr("同期")) { SyncButton(m: m) } }
                 cell(tr("設定")) { Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { leave { m.settings() } } }
+                if page != nil { cell(tr("その他")) { Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("その他"), tag: "header-more") { leave { m.headerMenu(at) } } } }
             }
         }
     }

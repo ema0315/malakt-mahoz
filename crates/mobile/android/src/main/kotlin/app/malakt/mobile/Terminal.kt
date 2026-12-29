@@ -549,29 +549,37 @@ class Terminal {
 }
 
 @Composable
+fun PaneBar(m: Mobile, terminal: Terminal) {
+    val scroll = rememberScrollState()
+    Snug {
+        Line(Modifier.fillMaxWidth().height(TOUCH + 4.dp).bottomLine().padding(horizontal = s(2)), 0.dp) {
+            Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
+                StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
+                Box(Modifier.height(TOUCH), Alignment.Center) {
+                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
+                        m.layers.popup(at) { Places(m, terminal) }
+                    }) {}
+                }
+            }
+            if (terminal.background.isNotEmpty() || terminal.behind.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
+                m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
+            }) {}
+            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = tr("分割"), tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
+            if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("操作"), tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
+        }
+    }
+}
+
+@Composable
 fun TerminalPage(m: Mobile, window: Window) {
     val terminal = window.terminal
-    val scroll = rememberScrollState()
     LoadPcs(m)
     if (m.mirrored) m.remote.pcs.firstOrNull()?.text("id")?.let { pc -> key(pc) { Following(m, terminal, pc) } }
     LaunchedEffect(terminal.pane.kind) { if (window.place.tabbed && window.place.kind != terminal.pane.kind) window.swap(Place(terminal.pane.kind)) }
     Column(Modifier.fillMaxSize().imePadding().testTag("terminal-page")) {
-        Snug {
-            Line(Modifier.fillMaxWidth().height(TOUCH + 4.dp).bottomLine().padding(horizontal = s(2)), 0.dp) {
-                Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
-                    StripRow(m, terminal.strip, s(1)) { index -> terminal.panes.getOrNull(index)?.let { PaneTab(m, terminal, it, index) } }
-                    Box(Modifier.height(TOUCH), Alignment.Center) {
-                        Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = tr("ペインを追加"), tag = "pane-add", place = { at ->
-                            m.layers.popup(at) { Places(m, terminal) }
-                        }) {}
-                    }
-                }
-                if (terminal.background.isNotEmpty() || terminal.behind.isNotEmpty()) Btn(icon = "layers", fill = Fill.Ghost, size = Big.XS, tip = tr("バックグラウンド"), tag = "pane-background", place = { at ->
-                    m.layers.popup(at, Corner.TopRight) { Behind(m, terminal) }
-                }) {}
-                if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = tr("分割"), tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
-                if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = tr("操作"), tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
-            }
+        val web = terminal.pane as? Web
+        if (terminal.split || web == null) TopRow(m, terminal) {
+            Txt(terminal.pane.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
         }
         val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
         for (index in shown) {
@@ -587,7 +595,7 @@ fun TerminalPage(m: Mobile, window: Window) {
                     }
                 when (pane) {
                     is Console -> ConsoleView(m, pane, lowest, modifier)
-                    is Web -> Browser(m, window, pane, if (lowest) modifier.foot() else modifier)
+                    is Web -> Browser(m, window, pane, if (lowest) modifier.foot() else modifier, if (terminal.split) null else terminal)
                     is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, pane), Corner.Free) }, lowest, modifier)
                 }
             }

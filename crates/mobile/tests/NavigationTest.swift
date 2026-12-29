@@ -169,6 +169,7 @@ private let turnLimit = 120
     }
 
     private func hold(_ tag: String) async {
+        await openPanes(tag)
         await seek(tag)
         let found = touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag)
         meter.begin("hold \(sort(tag))")
@@ -431,10 +432,16 @@ private let turnLimit = 120
         }
     }
 
+    private func openPanes(_ tag: String) async {
+        let inside = ["pane:", "pane-", "group:", "tab:", "tab-", "terminal-menu"].contains { tag.hasPrefix($0) }
+        if inside && tag != "pane-list" && !shows(tag) && m.layers.quiet && shows("pane-list") { await tap("pane-list") }
+    }
+
     private func tap(_ tag: String, _ seconds: Int = 10) async {
-        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now"].contains(tag) && !shows(tag) && m.layers.quiet {
+        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) && !shows(tag) && m.layers.quiet {
             await tap("app-menu")
         }
+        await openPanes(tag)
         await seek(tag, seconds)
         let found = button(tag)
         meter.begin("tap \(sort(tag))")

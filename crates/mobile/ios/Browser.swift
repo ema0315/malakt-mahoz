@@ -340,20 +340,20 @@ enum Passkeys {
     }
 }
 
-struct Browser<Head: View>: View {
+struct Browser: View {
     @ObservedObject var m: Mobile
     let window: Window
     @ObservedObject var browsing: Browsing
-    let head: Head
+    let solo: Terminal?
     @State private var typing: String?
     @State private var focus = Focus()
     @Environment(\.look) private var look
 
-    init(m: Mobile, window: Window, browsing: Browsing, head: Head) {
+    init(m: Mobile, window: Window, browsing: Browsing, solo: Terminal? = nil) {
         self.m = m
         self.window = window
         self.browsing = browsing
-        self.head = head
+        self.solo = solo
     }
 
     var body: some View {
@@ -362,8 +362,19 @@ struct Browser<Head: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .bar(.top) {
                 VStack(spacing: 6) {
-                    head
-                    bar.overlay(alignment: .bottom) { reading }.background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false)
+                    if let solo {
+                        TopRow(m: m, window: window, terminal: solo, page: browsing) {
+                            HStack(spacing: 0) {
+                                field
+                                if browsing.loading { stop } else { reload }
+                            }
+                            .padding(.horizontal, Capped.cells)
+                            .overlay(alignment: .bottom) { reading }
+                        }
+                        .padding(.horizontal, -6)
+                    } else {
+                        bar.overlay(alignment: .bottom) { reading }.background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false)
+                    }
                     if let url = browsing.offer { strip(url).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
                     if browsing.finding { FindBar(browsing: browsing).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
                 }
@@ -385,7 +396,7 @@ struct Browser<Head: View>: View {
     }
 
     private var overhead: Bool? {
-        guard #available(iOS 26.0, *), Head.self != EmptyView.self, browsing.away.isEmpty, browsing.fault.isEmpty else { return nil }
+        guard #available(iOS 26.0, *), solo != nil, browsing.away.isEmpty, browsing.fault.isEmpty else { return nil }
         return browsing.deep
     }
 
@@ -404,52 +415,42 @@ struct Browser<Head: View>: View {
     private var bar: some View {
         HStack(spacing: 0) {
             if typing == nil { travel }
-            Entry(
-                typing ?? (browsing.away.isEmpty ? browsing.page?.absoluteString ?? "" : browsing.away), hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
-                kind: .webSearch, action: .go, leave: { typing = nil },
-                done: {
-                    if let text = typing, !text.isEmpty { browsing.go(text) }
-                    focus.leave()
-                }
-            ) { typing = $0 }
-            .padding(.horizontal, s(1))
+            field
             Btn(icon: "external-link", fill: .ghost, size: .s, tip: tr("ブラウザで開く"), tag: "browser-external", enabled: browsing.page != nil) {
                 if let url = browsing.page { m.browse(url.absoluteString) }
             }
             FetchedButton(m: m, fetched: m.fetched)
-            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "browser-menu", enabled: browsing.page != nil, place: menu)
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "browser-menu", enabled: browsing.page != nil, place: { browsing.pageMenu(m, $0) })
         }
         .padding(.horizontal, Capped.cells)
         .frame(height: BAR)
         .snug()
     }
 
+    private var field: some View {
+        Entry(
+            typing ?? (browsing.away.isEmpty ? browsing.page?.absoluteString ?? "" : browsing.away), hint: tr("URL を入力、または検索"), tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
+            kind: .webSearch, action: .go, leave: { typing = nil },
+            done: {
+                if let text = typing, !text.isEmpty { browsing.go(text) }
+                focus.leave()
+            }
+        ) { typing = $0 }
+        .padding(.horizontal, s(1))
+    }
+
+    private var stop: some View {
+        Btn(icon: "x", fill: .ghost, size: .s, tip: tr("読み込みを止める"), tag: "browser-stop") { browsing.web.stopLoading() }
+    }
+
+    private var reload: some View {
+        Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("読み込み直す"), tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
+    }
+
     @ViewBuilder private var travel: some View {
         Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: tr("戻る"), tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
         Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: tr("進む"), tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
-        if browsing.loading {
-            Btn(icon: "x", fill: .ghost, size: .s, tip: tr("読み込みを止める"), tag: "browser-stop") { browsing.web.stopLoading() }
-        } else {
-            Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: tr("読み込み直す"), tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
-        }
-    }
-
-    private func menu(_ rect: CGRect) {
-        guard let page = browsing.page?.absoluteString else { return }
-        m.run { [m] in
-            let translation = try await m.send(native("page_menu", ["url": page]))
-            m.layers.menu(rect, choices(translation), .topRight)
-        }
-    }
-
-    private func choices(_ translation: Record) -> [Choice] {
-        [
-            Choice(tr("ページ内を検索"), "search") { browsing.finding = true },
-            Choice(translation.text("name"), "languages") { browsing.go(translation.text("to")) },
-            Choice(tr("印刷"), "printer") { browsing.print() },
-            Choice(tr("URL をコピー"), "copy") { m.copy(browsing.page?.absoluteString ?? "") },
-            Choice(tr("保存"), "file-down") { browsing.hold(browsing.page) },
-        ]
+        if browsing.loading { stop } else { reload }
     }
 
     private func strip(_ url: URL) -> some View {
@@ -530,6 +531,26 @@ private struct FindBar: View {
         .frame(height: BAR)
         .snug()
         .onAppear { focus.request() }
+    }
+}
+
+@MainActor extension Browsing {
+    func pageMenu(_ m: Mobile, _ rect: CGRect) {
+        guard let page = page?.absoluteString else { return }
+        m.run { [self, m] in
+            let translation = try await m.send(native("page_menu", ["url": page]))
+            m.layers.menu(rect, pageChoices(m, translation), .topRight)
+        }
+    }
+
+    private func pageChoices(_ m: Mobile, _ translation: Record) -> [Choice] {
+        [
+            Choice(tr("ページ内を検索"), "search") { self.finding = true },
+            Choice(translation.text("name"), "languages") { self.go(translation.text("to")) },
+            Choice(tr("印刷"), "printer") { self.print() },
+            Choice(tr("URL をコピー"), "copy") { m.copy(self.page?.absoluteString ?? "") },
+            Choice(tr("保存"), "file-down") { self.hold(self.page) },
+        ]
     }
 }
 

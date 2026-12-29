@@ -594,10 +594,11 @@ private struct PaneTap: UIGestureRecognizerRepresentable {
     }
 }
 
-private struct Consoles: View {
+struct Consoles: View {
     @ObservedObject var m: Mobile
     let window: Window
     @ObservedObject var terminal: Terminal
+    var listing = false
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
 
@@ -606,8 +607,9 @@ private struct Consoles: View {
     var body: some View {
         let _ = look
         Group {
-            if !terminal.split, let web = terminal.pane as? Web {
-                Browser(m: m, window: window, browsing: web.browsing, head: bar).id(web.id)
+            if listing { bar }
+            else if !terminal.split, let web = terminal.pane as? Web {
+                Browser(m: m, window: window, browsing: web.browsing, solo: terminal).id(web.id)
             } else { stacked }
         }
         .loadsPcs(m)
@@ -618,7 +620,8 @@ private struct Consoles: View {
 
     private var stacked: some View {
         VStack(spacing: 6) {
-            bar
+            TopRow(m: m, window: window, terminal: terminal) { PaneName(pane: terminal.pane) }
+                .padding(.horizontal, -6)
             ForEach(shown, id: \.self) { index in
                 inside(terminal.panes[index])
                     .id(terminal.panes[index].id)
@@ -637,7 +640,7 @@ private struct Consoles: View {
     @ViewBuilder private func inside(_ pane: Pane) -> some View {
         if let far = pane as? Far { FarView(m: m, pane: far) { m.layers.menu($0, choices(far), .free) } }
         else if let console = pane as? Console { ConsoleView(m: m, pane: console) }
-        else if let web = pane as? Web { Browser(m: m, window: window, browsing: web.browsing, head: EmptyView()) }
+        else if let web = pane as? Web { Browser(m: m, window: window, browsing: web.browsing) }
     }
 
     private func add(_ rect: CGRect) {
@@ -695,6 +698,14 @@ private struct Consoles: View {
             Choice(tr("出力をコピー"), "copy") { m.copy(pane.output) },
             Choice(tr("画面を消す"), "eraser") { pane.wipe() },
         ]
+    }
+}
+
+private struct PaneName: View {
+    @ObservedObject var pane: Pane
+
+    var body: some View {
+        Txt(pane.title, size: Size.BASE, bold: true, lines: 1).padding(.horizontal, Capped.words(BAR)).accessibilityIdentifier("title")
     }
 }
 
