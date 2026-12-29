@@ -1107,7 +1107,7 @@ fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
         runs,
         [
             "cargo build --workspace --locked --tests --examples --keep-going",
-            "cargo test --workspace --locked --no-fail-fast --lib --bins",
+            "cargo test --workspace --locked --no-fail-fast --lib --bins --test places --test mobile_labels --test mobile_parity --test mobile_tools --test mobile_settings --test layers --test no_comments",
             "cargo build --workspace --locked",
             "cargo check -p malakt-mobile --locked",
         ]

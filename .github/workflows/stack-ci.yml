@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: cargo build --workspace --locked --tests --examples --keep-going
-      - run: cargo test --workspace --locked --no-fail-fast --lib --bins
+      - run: cargo test --workspace --locked --no-fail-fast --lib --bins --test places --test mobile_labels --test mobile_parity --test mobile_tools --test mobile_settings --test layers --test no_comments
       - run: cargo build --workspace --locked
       - run: cargo check -p malakt-mobile --locked
   land:
