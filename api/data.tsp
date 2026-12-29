@@ -971,6 +971,13 @@ op update_catch_rule(
 @writes
 op delete_catch_rule(id: string): void;
 
+@doc("通知の保存期間を返す。keep は 1d が 1 日、3d が 3 日、1w が 1 週間、1m が 1 か月、3m が 3 か月。")
+op get_notice_keep(): void;
+
+@doc("通知の保存期間を変える。届いてから keep の期間がたった通知は、既読でも未読でも自動で消える。keep は 1d が 1 日、3d が 3 日、1w が 1 週間、1m が 1 か月、3m が 3 か月。")
+@writes
+op set_notice_keep(keep: "1d" | "3d" | "1w" | "1m" | "3m"): void;
+
 @doc("ほかの人が完了チケットで完了を報告したときに、通知を作るかの設定を返す。")
 op get_done_notices(): void;
 

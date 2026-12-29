@@ -38,6 +38,8 @@
 | --- | --- | --- |
 | 保存期間 | 1 日 / 3 日 / 1 週間 / 1 か月 / 3 か月 | 1 週間 |
 
+AI bot と MCP からは `get_notice_keep` と `set_notice_keep` で変えます。
+
 ## タイマーとポモドーロ
 
 タイマー（[docs/timer.md](timer.md)）のカウントダウンが 0 になったときと、ポモドーロ（[docs/pomodoro.md](pomodoro.md)）の段が時刻どおりに終わったときも、アプリの通知と OS の通知に 1 回出ます。

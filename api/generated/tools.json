@@ -3242,6 +3242,42 @@
       "writes": true
     },
     {
+      "name": "get_notice_keep",
+      "group": "data",
+      "description": "通知の保存期間を返す。keep は 1d が 1 日、3d が 3 日、1w が 1 週間、1m が 1 か月、3m が 3 か月。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_notice_keep",
+      "group": "data",
+      "description": "通知の保存期間を変える。届いてから keep の期間がたった通知は、既読でも未読でも自動で消える。keep は 1d が 1 日、3d が 3 日、1w が 1 週間、1m が 1 か月、3m が 3 か月。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "keep": {
+            "type": "string",
+            "enum": [
+              "1d",
+              "3d",
+              "1w",
+              "1m",
+              "3m"
+            ]
+          }
+        },
+        "required": [
+          "keep"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
       "name": "get_done_notices",
       "group": "data",
       "description": "ほかの人が完了チケットで完了を報告したときに、通知を作るかの設定を返す。",
