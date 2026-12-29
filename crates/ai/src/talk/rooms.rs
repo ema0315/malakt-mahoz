@@ -1333,6 +1333,31 @@ impl Rooms {
         Ok(())
     }
 
+    pub fn again(&self, chat: &str) -> Result<(), String> {
+        let mut rooms = open(&self.0.rooms);
+        let room = self.0.room(&mut rooms, chat, None)?;
+        if room.run.is_some() || !room.next.is_empty() {
+            return Ok(());
+        }
+        let ended = room.items.last().map(|item| item["k"].as_str());
+        let asked = room.items.iter().rposition(|item| item["k"] == "user");
+        let (Some(Some("error" | "notice")), Some(at)) = (ended, asked) else {
+            return Err(tell(CHANGED).into());
+        };
+        let message = Message {
+            text: said_of(&room.items[at]),
+            row: Some(at),
+            place: room.place.clone(),
+            workspace: room.workspace.clone(),
+            ..Message::default()
+        };
+        let after = tools::AGAIN_NOTE.to_owned();
+        self.0.start(room, chat, Lead { message, after });
+        self.0.touched(room);
+        self.0.told(rooms, chat);
+        Ok(())
+    }
+
     pub fn delete_chat_only(&self, chat: &str) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
         let ids = self.delete_saved(chat)?;

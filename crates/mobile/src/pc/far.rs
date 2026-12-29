@@ -1135,7 +1135,7 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
         false => tell(
             &far,
             json!({
-                "do": "say", "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
+                "do": "say", "again": original["again"], "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
                 "workspace": original["workspace"], "text": text, "files": original["files"],
             }),
         ),

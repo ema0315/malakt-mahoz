@@ -1574,3 +1574,24 @@ fn a_question_is_answered_only_from_the_chat_that_shows_it() {
     rooms.stop(CHAT);
     ended(&rooms);
 }
+
+#[test]
+fn a_failed_answer_is_asked_again_without_another_message_of_the_user() {
+    let (rooms, mock, _) = rooms();
+    mock.fails(FIRST, "q7xk2mvp");
+    say(&rooms, FIRST);
+    ended(&rooms);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    rooms.again(CHAT).unwrap();
+    let state = ended(&rooms);
+    assert_eq!(
+        texts(&state),
+        [("user", FIRST), ("error", "q7xk2mvp"), ("bot", REPLY)]
+    );
+    assert!(mock
+        .sent()
+        .pop()
+        .unwrap()
+        .contains("もう一度答えてください"));
+    assert!(rooms.again(CHAT).is_err());
+}

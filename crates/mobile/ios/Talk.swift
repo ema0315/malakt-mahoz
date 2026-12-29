@@ -444,6 +444,12 @@ struct Branch: Equatable {
         start { option }
     }
 
+    func again() {
+        guard !running, m.writes else { return }
+        sent = ""
+        start(again: true) { "" }
+    }
+
     private func putBack(_ texts: [String]) {
         m.drafts[draft] = (texts + [m.drafts[draft]]).filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -555,7 +561,7 @@ struct Branch: Equatable {
         rescued = nil
     }
 
-    private func start(hears: Bool = false, follow: Bool = false, edit: Rewrite? = nil, files: [Record] = [], lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
+    private func start(hears: Bool = false, again: Bool = false, follow: Bool = false, edit: Rewrite? = nil, files: [Record] = [], lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
         foresight.forget()
         running = true
@@ -598,6 +604,7 @@ struct Branch: Equatable {
                 sent = message()
                 guard var original = form else { return }
                 if hears { original = original.with(["hears": true]) }
+                if again { original = original.with(["again": true]) }
                 if follow { original = original.with(["follow": true]) }
                 if let edit { original = original.with(["edit": json(["at": edit.of.at, "seat": edit.of.seat, "text": edit.text])]) }
                 original = original.with(["files": files])

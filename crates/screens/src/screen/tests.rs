@@ -2403,3 +2403,22 @@ fn the_tutorial_is_offered_until_answered_and_follows_the_tasks_made_after_the_s
     assert_eq!(told(&mut s)["on"], false);
     assert_eq!(told(&mut s)["guides"], json!({}));
 }
+
+#[test]
+fn only_an_answer_that_ended_badly_offers_to_be_asked_again() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
+        {"k":"user","t":"吾輩は猫である。"},
+        {"k":"error","t":"q7xk2m"},
+        {"k":"user","t":"名前はまだ無い。"},
+        {"k":"error","t":"t4hz9w"}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
+    let rows = talk["rows"].as_array().unwrap();
+    let again: Vec<bool> = rows.iter().map(|row| row["again"] == true).collect();
+    assert_eq!(again, [false, false, false, true]);
+}
