@@ -63,7 +63,7 @@ xcrun --sdk "$sdk" swiftc -parse-as-library -module-name Malakt -whole-module-op
     -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/$made/libmalakt_mobile.a" "$gh" -framework AppIntents -Xlinker -weak_framework -Xlinker FoundationModels -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    "target/$rust/$made/libmalakt_mobile.a" "$gh" -framework AppIntents -Xlinker -weak_framework -Xlinker FoundationModels -Xlinker -weak_framework -Xlinker ActivityKit -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -lresolv -o "$out/Malakt"
 ls crates/mobile/ios/*.swift > "$work/sources"
@@ -80,6 +80,16 @@ fi
 if xcrun otool -L "$out/Malakt" | grep libswiftWebKit | grep -v weak; then
     echo "iOS 18 にないライブラリを必須で読み込んでいます" >&2
 fi
+appex="$out/PlugIns/MalaktActivity.appex"
+rm -rf "$out/PlugIns"
+mkdir -p "$appex"
+sed "s/@VERSION@/$version/; s/@BUILD@/${version##*.}/" crates/mobile/ios/activity/Info.plist > "$appex/Info.plist"
+cp crates/app/assets/fonts/LINESeedJP-*.ttf "$appex/"
+sips -z 60 60 crates/app/assets/icon/icon.png --out "$appex/icon.png" >/dev/null
+xcrun --sdk "$sdk" swiftc -parse-as-library -application-extension -module-name MalaktActivity "$speed" -swift-version 5 \
+    -target "$(echo "$triple" | sed "s/ios$least/ios17.0/")" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+    crates/mobile/ios/Activity.swift crates/mobile/ios/activity/Widget.swift -Xlinker -e -Xlinker _NSExtensionMain -o "$appex/MalaktActivity"
 if [ "$sdk" = iphonesimulator ]; then
+    codesign --force --sign - "$appex"
     codesign --force --sign - "$out"
 fi

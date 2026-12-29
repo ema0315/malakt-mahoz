@@ -1,3 +1,4 @@
+import ActivityKit
 import EventKit
 import QuickLook
 import SwiftUI
@@ -724,7 +725,7 @@ private let turnLimit = 120
             ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("open file by its link", openLinkedFile), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
-            ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent),
+            ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent), ("live activity", liveActivity),
             ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings jumps stay level", settingsJumps), ("settings under the finger", settingsUnderFinger), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
             ("smaller text", { [self] in try await zoomStep("縮小", "110") }), ("fonts", fonts), ("larger text", { [self] in try await zoomStep("拡大", "125") }),
@@ -2579,6 +2580,13 @@ private let turnLimit = 120
         await wait("answer to every message", 120) { !m.talks.values.contains { $0.running } }
         check(talk.fault.isEmpty, "end of the answer: \(talk.fault)")
         return talk
+    }
+
+    private func liveActivity() async throws {
+        try await held { _ in
+            await wait("live activity while the bot answers") { Activity<BotActivity>.activities.contains { $0.activityState == .active } }
+        }
+        await wait("live activity closed after the answer") { !Activity<BotActivity>.activities.contains { $0.activityState == .active } }
     }
 
     private func waits(_ talk: Talk, _ text: String) async {
