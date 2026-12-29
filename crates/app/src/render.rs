@@ -1756,7 +1756,7 @@ impl MainView {
         nav: Nav,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.nav_link(id, icon, label, self.shown_nav(cx) == nav, cx)
+        self.nav_link(id, icon, label, self.nav_shown(&nav, cx), cx)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.go(nav.clone(), cx)))
             .test_support()
             .into_any_element()
@@ -2245,7 +2245,7 @@ impl MainView {
                                 cx,
                             ),
                             ws.name.clone(),
-                            self.shown_nav(cx) == nav,
+                            self.nav_shown(&nav, cx),
                             cx,
                         )
                         .pr(px(MORE_ROOM))
@@ -2803,7 +2803,7 @@ impl MainView {
         nav: Nav,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.rail_link(id, icon, label, self.shown_nav(cx) == nav, cx)
+        self.rail_link(id, icon, label, self.nav_shown(&nav, cx), cx)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.go(nav.clone(), cx)))
             .test_support()
             .into_any_element()
@@ -2841,6 +2841,9 @@ impl MainView {
     }
 
     pub(crate) fn header_title(&self, cx: &App) -> (SharedString, Option<AnyElement>) {
+        if self.artifacts_shown() {
+            return (say!("アーティファクト"; "page").into(), None);
+        }
         let bot = self.bot_pane.as_ref().and_then(|pane| {
             let id = pane.read(cx).pane_bot(cx)?;
             self.db.read(cx).store.ai_bot(&id).ok()
@@ -12087,8 +12090,9 @@ impl MainView {
 
     fn tick_dialog_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::motion::Shown;
-        let shown = (self.modal != Modal::None || self.pane_overlay.is_some())
-            .then(|| (self.modal.clone(), self.pane_overlay));
+        let shown = ((self.modal != Modal::None && !self.artifacts_page_alone())
+            || self.pane_overlay.is_some())
+        .then(|| (self.modal.clone(), self.pane_overlay));
         let now = cx.background_executor().now();
         self.motion_now = now;
         for clock in [
@@ -14245,7 +14249,9 @@ fn draw_page(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_PAGE);
     let frame = this.frame;
-    let main = if frame.menu_only {
+    let main = if this.artifacts_shown() {
+        this.artifacts_page(cx).into_any_element()
+    } else if frame.menu_only {
         this.render_sidebar(false, window.rem_size(), cx)
             .w_full()
             .flex_1()
@@ -14383,7 +14389,11 @@ impl Render for MainView {
         let main = self
             .parts
             .place(PART_PAGE, draw_page, crate::part::full(), cx);
-        let panel = (self.detail.is_some() || self.panel_closing.is_some()).then(|| {
+        if !self.artifacts_shown() {
+            self.close_artifact_preview(cx);
+        }
+        let shows_panel = self.detail.is_some() || self.panel_closing.is_some();
+        let panel = (shows_panel && !self.artifacts_shown()).then(|| {
             div()
                 .absolute()
                 .inset_0()
@@ -14570,14 +14580,18 @@ impl Render for MainView {
             .children(self.task_drag_listener(cx))
             .children(self.ws_drag_listener(cx))
             .children(self.panel_drag_layer(cx))
-            .children(self.place_modal(cx))
+            .children(
+                (!self.artifacts_page_alone())
+                    .then(|| self.place_modal(cx))
+                    .flatten(),
+            )
             .children(self.render_pane_overlay(cx))
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .children(self.fault_card(HEADER_HEIGHT + px(8.), cx))
             .child(crate::browser::frame_end_kept(
-                !matches!(self.modal, Modal::None)
+                !matches!(self.modal, Modal::None | Modal::Artifacts)
                     || self.sub_modal.is_some()
                     || self.pane_overlay.is_some()
                     || self.column_menu.is_some()
