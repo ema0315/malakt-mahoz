@@ -34,9 +34,9 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "AiAutonomy" | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser"
         | "AiRules" | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes"
         | "AiWatchInstruction" | "AiCatchOs" | "AiCatchBrowser" | "AiCatchRules"
-        | "AiCatchRecent" | "AlertTimed" | "AlertDate" | "AlertHour" | "DoneOn" | "DoneWhen"
-        | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys" | "McpKeyless"
-        | "CalDav" | "McpHttp" | "Plugins" | "TabsBeside" => Whose::Pc,
+        | "AiCatchRecent" | "NoticeKeep" | "AlertTimed" | "AlertDate" | "AlertHour" | "DoneOn"
+        | "DoneWhen" | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys"
+        | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" | "TabsBeside" => Whose::Pc,
         "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
         | "AiShell" | "AiAcpShell" | "AiAccount" | "AiUsageShell" | "PaneKeys" => Whose::Live,
         _ if TWINS.iter().any(|(_, twin)| *twin == id) => Whose::Live,
@@ -225,6 +225,7 @@ mod tests {
             "density",
             "status",
             "timed",
+            "NoticeKeep",
             "AiAutoRun",
             "DoneWhen",
             "first",
