@@ -11,6 +11,11 @@ import FoundationModels
     static var stand = ProcessInfo.processInfo.environment["MALAKT_FINGER_NEXT"]
     #endif
 
+    func forget() {
+        done = ""
+        text = ""
+    }
+
     func look(_ rows: [Record]) async {
         let said = rows.filter { ["me", "bot"].contains($0.text("kind")) }.suffix(8).map { json(["kind": $0.text("kind"), "text": $0.text("text")]) }
         let ask = (try? Rust.call("", json(["suggest": "next", "rows": Array(said)]))) ?? [:]
