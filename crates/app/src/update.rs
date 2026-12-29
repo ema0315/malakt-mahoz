@@ -554,6 +554,41 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_seen_version_survives_reopening_the_app(
+        first: &mut TestAppContext,
+        second: &mut TestAppContext,
+        third: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("m3qv8kzt.sqlite3");
+        let open = |cx: &mut TestAppContext, version: &'static str| {
+            cx.update(|cx| {
+                crate::init(Store::open(&path).unwrap(), cx);
+                cx.set_global(Build {
+                    version: version.into(),
+                    commit: None,
+                });
+            });
+        };
+        open(first, "1.0.20261207");
+        first.update(|cx| assert_eq!(arrived(true, cx), Some(None)));
+        first.update(|cx| super::seen(cx).unwrap());
+
+        open(second, "1.0.20261208");
+        second.update(|cx| {
+            let from = Build {
+                version: "1.0.20261207".into(),
+                commit: None,
+            };
+            assert_eq!(arrived(true, cx), Some(Some(from)));
+            super::seen(cx).unwrap();
+        });
+
+        open(third, "1.0.20261208");
+        third.update(|cx| assert_eq!(arrived(true, cx), None));
+    }
+
+    #[gpui_kit::test]
     fn data_from_before_the_version_was_recorded_is_announced_without_one(cx: &mut TestAppContext) {
         start(cx);
         cx.update(|cx| assert_eq!(arrived(true, cx), Some(None)));

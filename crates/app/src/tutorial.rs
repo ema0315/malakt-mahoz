@@ -337,6 +337,7 @@ impl MainView {
                 .w(px(WIDTH))
                 .occlude()
                 .child(div().rounded(px(16.)).shadow_lg().child(card))
+                .child(crate::browser::cover_under())
                 .test_support()
                 .into_any_element(),
         )

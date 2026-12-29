@@ -2027,6 +2027,13 @@ impl Terms {
         .detach();
     }
 
+    fn cover_area(&mut self, bounds: Bounds<Pixels>, window: &Window) {
+        let here = window.window_handle().window_id();
+        let frame = *self.frames.entry(here).or_default();
+        self.covering.retain(|(w, f, _)| *w != here || *f == frame);
+        self.covering.push((here, frame, bounds));
+    }
+
     fn cover_page(&mut self, id: u64, window: &Window) {
         let here = window.window_handle().window_id();
         let frame = *self.frames.entry(here).or_default();
@@ -3116,6 +3123,12 @@ impl Terms {
         let printing = self.printing_pages();
         let mut focused_page = false;
         let mut turned: Vec<(u64, bool)> = Vec::new();
+        let areas: Vec<Bounds<Pixels>> = self
+            .covering
+            .iter()
+            .filter(|(w, f, _)| drawn(Some((*w, *f))))
+            .map(|(_, _, area)| *area)
+            .collect();
         for page in &mut self.pages {
             if page.window != Some(here) {
                 continue;
@@ -3128,7 +3141,11 @@ impl Terms {
                 page.wanted = wanted;
                 turned.push((page.id, wanted));
             }
-            let covered = covered || drawn(page.covered);
+            let covered = covered
+                || drawn(page.covered)
+                || page
+                    .bounds
+                    .is_some_and(|bounds| areas.iter().any(|area| area.intersects(&bounds)));
             let mut visible = wanted && !covered;
             if wanted && covered && page.shown && page.shot.is_none() && !page.shot_failed {
                 if let Err(e) = page.shoot(&events) {
@@ -5300,6 +5317,22 @@ pub(crate) fn page_view(id: u64, shot: Option<Arc<RenderImage>>, background: Hsl
         )
         .test_support()
         .into_any_element()
+}
+
+pub(crate) fn cover_under() -> AnyElement {
+    canvas(
+        |bounds, window, cx| {
+            if cx.try_global::<term::SharedTerms>().is_some() {
+                term::shared(cx).update(cx, |terms, _| terms.cover_area(bounds, window));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
 }
 
 pub(crate) fn cover(id: u64) -> AnyElement {
