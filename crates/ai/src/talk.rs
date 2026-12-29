@@ -362,18 +362,28 @@ fn send(
             send(ask.effort, endpoint)?
         }
         Err(error) if endpoint.speed.without_refused(&error).is_some() => {
-            if let Some((speed, name)) = endpoint.speed.without_refused(&error) {
-                tell(Step::Notice(say!(
-                    "ChatGPT が {name} を受け付けなかったので、指定を外して送りました。",
-                    name
-                )));
-                let slower = Endpoint {
-                    speed,
-                    ..endpoint.clone()
-                };
-                send(ask.effort, &slower)?
-            } else {
-                return Err(error);
+            let mut slower = endpoint.clone();
+            let mut error = error;
+            loop {
+                if let Some((speed, name)) = slower.speed.without_refused(&error) {
+                    tell(Step::Notice(say!(
+                        "ChatGPT が {name} を受け付けなかったので、指定を外して送りました。",
+                        name
+                    )));
+                    slower.speed = speed;
+                    match send(ask.effort, &slower) {
+                        Err(_) if line.stopped() => return Err(String::new()),
+                        Err(again) => error = again,
+                        Ok(sent) => break sent,
+                    }
+                } else if wire != Wire::Cursor
+                    && ask.effort != Effort::Default
+                    && reply::refuses_effort(&error)
+                {
+                    break send(Effort::Default, &slower)?;
+                } else {
+                    return Err(error);
+                }
             }
         }
         Err(error)
@@ -545,6 +555,50 @@ mod tests {
         assert!(bodies[1]["messages"][0]
             .to_string()
             .contains(NO_TOOLS_NOTE.trim()));
+    }
+
+    struct Hurried(Mock);
+
+    impl Line for Hurried {
+        fn endpoint(&self) -> Result<Endpoint, String> {
+            let speed = crate::speed::Speed {
+                fast: true,
+                persistent: true,
+            };
+            Ok(Endpoint {
+                speed,
+                ..self.0.endpoint()?
+            })
+        }
+
+        fn send(
+            &self,
+            endpoint: &Endpoint,
+            body: &Value,
+            on_text: &dyn Fn(&str),
+        ) -> Result<Value, String> {
+            self.0.send(endpoint, body, on_text)
+        }
+
+        fn fresh_artifacts(&self, _: &[Turn]) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn speed_switches_refused_one_after_another_are_both_taken_off() {
+        let answers = vec![
+            Err("400 service_tier".to_owned()),
+            Err("400 persistent".to_owned()),
+            chat(TEXT, "stop"),
+        ];
+        let line = Hurried(Mock::new(Wire::Chat, answers));
+        let done = talk().round(&ask("q7xk2mvp"), &line, &|_| {});
+        assert!(done.is_ok());
+        let bodies = line.0.bodies.borrow();
+        assert_eq!(bodies[1].get("service_tier"), None);
+        assert!(bodies[1]["include"].is_array());
+        assert_eq!(bodies[2].get("include"), None);
     }
 
     fn ask(model: &str) -> Ask<'_> {

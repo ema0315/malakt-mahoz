@@ -11850,9 +11850,9 @@ impl Session {
         request.prefix_ttl = endpoint.prefix_ttl;
         request.plan = endpoint.plan;
         let wire = endpoint.wire;
-        let body_of = |request: &wire::Request<'_>| {
+        let body_of = |request: &wire::Request<'_>, speed: Speed| {
             let mut body = wire::body(wire, request);
-            endpoint.speed.put(&mut body);
+            speed.put(&mut body);
             if wire == Wire::Chat {
                 body["stream"] = true.into();
                 if crate::usage::asks_usage(provider) {
@@ -11861,7 +11861,8 @@ impl Session {
             }
             body
         };
-        let mut body = body_of(&request);
+        let mut speed = endpoint.speed;
+        let body = body_of(&request, speed);
         let mut sent = Self::post(
             config,
             endpoint.url.clone(),
@@ -11870,19 +11871,21 @@ impl Session {
             cx,
         )
         .await;
-        if let Err(error) = &sent {
-            if let Some((speed, _)) = endpoint.speed.without_refused(error) {
-                body = wire::body(wire, &request);
-                speed.put(&mut body);
-                sent = Self::post(
-                    config,
-                    endpoint.url.clone(),
-                    endpoint.headers.clone(),
-                    body,
-                    cx,
-                )
-                .await;
-            }
+        while let Err(error) = &sent {
+            let Some((slower, _)) = speed.without_refused(error) else {
+                break;
+            };
+            speed = slower;
+            let mut body = wire::body(wire, &request);
+            speed.put(&mut body);
+            sent = Self::post(
+                config,
+                endpoint.url.clone(),
+                endpoint.headers.clone(),
+                body,
+                cx,
+            )
+            .await;
         }
         let response = match sent {
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
@@ -11894,7 +11897,7 @@ impl Session {
                     && malakt_ai::reply::refuses_effort(&error) =>
             {
                 request.effort = Effort::Default;
-                let body = body_of(&request);
+                let body = body_of(&request, speed);
                 Self::post(config, endpoint.url, endpoint.headers, body, cx).await?
             }
             sent => sent?,

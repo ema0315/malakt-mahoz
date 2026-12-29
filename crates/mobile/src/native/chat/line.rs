@@ -77,6 +77,7 @@ impl Post {
         self.checked().map_err(|why| why.to_string())?;
         let plan = self.endpoint.plan;
         let limit = match self.body["stream"] == true {
+            _ if malakt_ai::speed::outlasts(&self.body) => malakt_ai::speed::PERSISTENT_WAIT,
             true => STREAMED,
             false => WHOLE,
         };
