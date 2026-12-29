@@ -113,7 +113,7 @@ fn trimmed(text: &str) -> &str {
     if text.trim().is_empty() {
         return "";
     }
-    text.trim_matches(['\r', '\n'])
+    text.trim_start_matches(['\r', '\n']).trim_end()
 }
 
 pub(crate) fn copy_selection(window: &mut Window, cx: &mut App) -> bool {
@@ -169,8 +169,8 @@ mod tests {
     use super::trimmed;
 
     #[test]
-    fn a_copy_keeps_the_indent_and_drops_the_outer_line_breaks() {
-        assert_eq!(trimmed("\n  q7xk2mvp\r\n"), "  q7xk2mvp");
+    fn a_copy_keeps_the_indent_and_drops_the_outer_line_breaks_and_the_trailing_space() {
+        assert_eq!(trimmed("\n  q7xk2mvp \r\n"), "  q7xk2mvp");
     }
 
     #[test]
