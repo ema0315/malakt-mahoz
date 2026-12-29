@@ -177,6 +177,31 @@ impl Notice {
         }
     }
 
+    pub fn stamp(&self, now_ms: i64) -> String {
+        let clock = crate::view::notice_clock(self.created_at);
+        if crate::view::day_key(self.created_at) == crate::view::day_key(now_ms) {
+            clock
+        } else {
+            let day = crate::view::notice_day(self.created_at, now_ms);
+            format!("{day} {clock}")
+        }
+    }
+
+    pub fn when(&self, fresh: &HashSet<Id>, now_ms: i64) -> String {
+        if self.is_new(fresh) {
+            self.stamp(now_ms)
+        } else {
+            crate::view::notice_clock(self.created_at)
+        }
+    }
+
+    pub fn body(&self) -> &str {
+        match self.kind {
+            NoticeKind::Fault if self.failure().is_none() => sentences(&self.text).1,
+            _ => &self.text,
+        }
+    }
+
     pub fn icon(&self) -> &'static str {
         match self.kind {
             NoticeKind::DueToday | NoticeKind::Due => "calendar-days",
@@ -1634,6 +1659,22 @@ mod tests {
         task(&mut s, "28 日後", Some(&day(28)), &[&me]);
         let sweep = s.sweep_due_alerts(now).unwrap();
         assert_eq!(sweep.made, 1);
+    }
+
+    #[test]
+    fn a_new_notice_of_another_day_shows_the_day_with_its_time() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.add_fault_notice("q7xk2mvp。c4wn8rtd").unwrap();
+        let mut notice = s.notices(1).unwrap().remove(0);
+        notice.created_at = at("2026-12-23 23:59") * 1000;
+        let fresh = HashSet::new();
+        let today = at("2026-12-23 23:59") * 1000;
+        let next = at("2026-12-24 00:00") * 1000;
+        assert_eq!(notice.when(&fresh, today), "23:59");
+        assert_eq!(notice.when(&fresh, next), "昨日 23:59");
+        notice.read_at = Some(next);
+        assert_eq!(notice.when(&fresh, next), "23:59");
+        assert_eq!(notice.body(), "c4wn8rtd");
     }
 
     #[test]

@@ -981,7 +981,7 @@ private struct Notices: View {
             if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM).padding(.horizontal, s(4)) }
             Limit(min: 460, high: u(420)) {
                 Scroll {
-                    LazyVStack(alignment: .leading, spacing: s(1)) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(rows, id: \.selfID) { notice in
                             if heading(notice, rows) { Quiet(section(notice)).padding(.leading, s(2)).padding(.top, s(2)) }
                             Flicked(ready: { m.layers.top(layer) }, remove: { remove(notice.selfID) }) { line(notice) }
@@ -1030,32 +1030,33 @@ private struct Notices: View {
                 Icon(notice.text("icon"), size: s(4), tint: full.isEmpty ? C.mutedText : C.danger)
             }
             .frame(width: s(6))
-            VStack(alignment: .leading, spacing: s(0.5)) {
-                Txt(notice.text("title"), color: ink, lines: 1)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: s(2)) {
+                    Txt(notice.text("title"), color: ink, lines: opened == id ? nil : 1).wide()
+                    if !notice.isNull("many") {
+                        Txt(String(notice.int("many")), color: C.dangerText)
+                            .padding(.horizontal, s(2))
+                            .background(C.danger, in: Capsule())
+                    }
+                    Quiet(notice.text(new(notice) ? "stamp" : "clock"))
+                }
                 if opened == id {
-                    Txt(full, color: ink)
+                    if !notice.text("body").isEmpty { Txt(notice.text("body"), color: ink) }
                     HStack(spacing: s(1)) {
+                        Spacer(minLength: 0)
                         if !notice.isNull("place") {
                             Btn(notice.text("place_name"), size: .s) { m.settings(notice.text("place")) }
                         }
-                        Btn(tr("コピー"), size: .s) { m.copy(full) }
+                        Btn("", "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(full) }
                     }
                 } else if !notice.text("summary").isEmpty {
                     Quiet(notice.text("summary"), lines: 1)
                 }
             }
             .wide()
-            if !notice.isNull("many") {
-                Txt(String(notice.int("many")), color: C.dangerText)
-                    .padding(.horizontal, s(2))
-                    .background(C.danger, in: Capsule())
-            }
-            VStack(alignment: .trailing, spacing: 0) {
-                Txt(notice.text("clock"), color: ink)
-                Quiet(notice.text("time"))
-            }
         }
-        .padding(s(2))
+        .padding(.horizontal, s(2))
+        .padding(.vertical, s(1))
         .press("notice:\(id)", base: .clear, active: C.secondaryHover, corner: Round.md) {
             m.act("read_notice", ["id": id])
             if !full.isEmpty {
