@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "common/executable.rs"]
+mod executable;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -128,16 +130,16 @@ impl Phone {
     fn tested(&self, phase: &str, env: &[(&str, &str)]) -> Output {
         for name in ["simulator-test.sh", "finger-test.sh"] {
             let file = format!("crates/mobile/ios/{name}");
-            self.write(
-                &file,
+            let script = self.path(&file);
+            std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+            executable::write(
+                &script,
                 r#"echo "${0##*/} ${*:2}|$MALAKT_ONLY|$MALAKT_PART" >> crates/ran
 case "$0 $*" in
 *finger-test.sh*) printf "Test Case '-[Fingers.FingerTest %s]' started.\n" "$2" > fingers.log; test "$2" != testW8dk ;;
 *) echo "Test q7xk2m" > navigation.log; : > navigation-errors.log ;;
 esac"#,
             );
-            std::fs::set_permissions(self.path(&file), std::fs::Permissions::from_mode(0o755))
-                .unwrap();
         }
         std::fs::create_dir_all(self.path("target/phone-tests/taken")).unwrap();
         std::fs::create_dir_all(self.path("phone-results")).unwrap();

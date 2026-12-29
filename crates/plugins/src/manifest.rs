@@ -14,6 +14,7 @@ pub const DEFAULT_WASM: &str = "plugin.wasm";
 pub enum Permission {
     Read,
     Write,
+    Files,
 }
 
 impl Permission {
@@ -21,6 +22,7 @@ impl Permission {
         match self {
             Permission::Read => "read",
             Permission::Write => "write",
+            Permission::Files => "files",
         }
     }
 
@@ -28,6 +30,7 @@ impl Permission {
         match code {
             "read" => Some(Permission::Read),
             "write" => Some(Permission::Write),
+            "files" => Some(Permission::Files),
             _ => None,
         }
     }
@@ -38,6 +41,7 @@ impl Permission {
             Permission::Write => {
                 say!("タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する")
             }
+            Permission::Files => say!("PC で選んだファイルとフォルダーを読む"),
         }
     }
 }
@@ -597,7 +601,12 @@ impl Manifest {
     }
 
     pub fn changes_things(&self) -> bool {
-        self.allows(Permission::Write) || !self.hosts.is_empty()
+        self.allows(Permission::Write) || self.allows(Permission::Files) || !self.hosts.is_empty()
+    }
+
+    pub fn sends_files(&self) -> Option<&'static str> {
+        let sends = self.allows(Permission::Files) && !self.hosts.is_empty();
+        sends.then(|| say!("読んだファイルの中身を接続先に送れます"))
     }
 
     pub fn event_lines(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -656,6 +665,21 @@ on = "task"
         let good = Manifest::parse(&text("\"completed\", \"added\", \"added\"")).unwrap();
         assert_eq!(good.events, TaskEventKind::ALL);
         assert!(Manifest::parse(&text("\"q7xk2mvp\"")).is_err());
+    }
+
+    #[test]
+    fn a_plugin_that_reads_files_changes_things_and_says_when_it_can_send_them() {
+        let parse = |extra: &str| {
+            let text = format!("id = \"a1\"\nname = \"b2\"\nversion = \"1\"\napi = 1\n{extra}\n");
+            Manifest::parse(&text).unwrap()
+        };
+        let reads = parse("permissions = [\"files\"]");
+        assert!(reads.changes_things() && reads.sends_files().is_none());
+        let sends = parse("permissions = [\"files\"]\nhosts = [\"q7xk2mvp.example\"]");
+        assert!(sends.sends_files().is_some());
+        assert!(parse("hosts = [\"q7xk2mvp.example\"]")
+            .sends_files()
+            .is_none());
     }
 
     #[test]

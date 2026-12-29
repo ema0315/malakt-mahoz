@@ -109,7 +109,10 @@ pub enum View {
         id: Id,
     },
     People,
-    Artifacts,
+    Artifacts {
+        #[serde(default)]
+        q: String,
+    },
     Talk(chat::Talk),
     Reactions {
         #[serde(default)]
@@ -169,7 +172,7 @@ impl View {
             View::Bots => bots::list(&Ctx::new(s)?),
             View::Bot { id } => bots::bot(&Ctx::new(s)?, &id)?,
             View::People => people::people(&Ctx::new(s)?),
-            View::Artifacts => chat::artifacts(&Ctx::new(s)?)?,
+            View::Artifacts { q } => chat::artifacts(&Ctx::new(s)?, &q)?,
             View::Reactions { q } => chat::reactions(&q),
             View::Talk(talk) => chat::talk(&Ctx::new(s)?, talk)?,
         })

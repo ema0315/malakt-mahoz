@@ -1,4 +1,6 @@
 mod common;
+
+use common::executable;
 use common::*;
 
 use std::collections::VecDeque;
@@ -4841,16 +4843,13 @@ every_place!(
 
 #[cfg(unix)]
 fn starts_an_agent_once_for_its_models_here(cx: &mut TestAppContext, spot: Spot) {
-    use std::os::unix::fs::PermissionsExt;
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("q7xk2mvp-acp");
-    std::fs::write(
+    executable::write(
         &program,
         "#!/bin/sh\necho x >> \"$(dirname \"$0\")/started\"\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let started = || {
         std::fs::read_to_string(dir.path().join("started"))
             .map(|s| s.lines().count())
@@ -7007,22 +7006,16 @@ every_place!(
 
 #[cfg(unix)]
 fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
-    use std::os::unix::fs::PermissionsExt;
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
-    std::fs::write(
-        &fake,
-        format!(
+    executable::write(&fake, format!(
             "#!/bin/sh\ncat > /dev/null\n\
              while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
              echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
             gate = gate.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ));
     let program = fake.to_string_lossy().into_owned();
     let owner = match spot {
         Spot::WindowPane | Spot::MainPane => cx.update(|cx| here.chat.read(cx).session().clone()),
@@ -7098,7 +7091,6 @@ every_place!(
 
 #[cfg(unix)]
 fn shows_the_jobs_of_the_agents_here(cx: &mut TestAppContext, spot: Spot) {
-    use std::os::unix::fs::PermissionsExt;
     let world = start(cx);
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -7113,8 +7105,7 @@ fn shows_the_jobs_of_the_agents_here(cx: &mut TestAppContext, spot: Spot) {
         "#!/bin/sh\ncat > /dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\necho q7xk2mvp\n",
         gate.display()
     );
-    std::fs::write(&fake, script).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&fake, script);
     let program = fake.to_string_lossy().into_owned();
     let owner = match spot {
         Spot::WindowPane | Spot::MainPane => cx.update(|cx| here.chat.read(cx).session().clone()),
@@ -7296,7 +7287,6 @@ every_place!(
 );
 
 fn copies_a_part_of_one_element_without_its_marks_here(cx: &mut TestAppContext, spot: Spot) {
-    use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{
         Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext,
     };
@@ -15300,4 +15290,57 @@ fn copies_a_tool_call_from_its_menu_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_copies_a_tool_call_from_its_menu,
     copies_a_tool_call_from_its_menu_here
+);
+
+fn start_at_the_bot_step_of_the_tutorial(cx: &mut TestAppContext) -> World {
+    use malakt_core::tutorial::Step;
+    let world = start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let mut progress = db.store.tutorial().unwrap();
+            progress.start(Default::default());
+            progress.mark(Step::AddTask);
+            progress.mark(Step::CompleteTask);
+            db.store.save_tutorial(&progress).unwrap();
+            cx.notify();
+        })
+    });
+    world
+}
+
+fn hints_here(cx: &mut TestAppContext, here: &Here) -> bool {
+    found_here(cx, here, "tutorial-send") || found_here(cx, here, "tutorial-choose")
+}
+
+fn closing_the_bot_hint_here_is_saved(cx: &mut TestAppContext, spot: Spot) {
+    let world = start_at_the_bot_step_of_the_tutorial(cx);
+    let here = place(cx, &world, spot, &world.a.id);
+    assert!(hints_here(cx, &here), "{spot:?}");
+    click_here(cx, &here, "tutorial-hint-close");
+    assert!(!hints_here(cx, &here), "{spot:?}");
+    assert!(!store(cx, |s| s.tutorial().unwrap()).on, "{spot:?}");
+}
+
+every_place!(
+    every_place_saves_the_closed_bot_hint,
+    closing_the_bot_hint_here_is_saved
+);
+
+fn sending_here_finishes_the_bot_steps(cx: &mut TestAppContext, spot: Spot) {
+    let world = start_at_the_bot_step_of_the_tutorial(cx);
+    let here = place(cx, &world, spot, &world.a.id);
+    world.reply(text_reply("名前はまだ無い"));
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    assert_eq!(
+        store(cx, |s| s.tutorial().unwrap().bot_step()),
+        None,
+        "{spot:?}"
+    );
+    assert!(!hints_here(cx, &here), "{spot:?}");
+}
+
+every_place!(
+    every_place_finishes_the_bot_steps_by_sending,
+    sending_here_finishes_the_bot_steps
 );

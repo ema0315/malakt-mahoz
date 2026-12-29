@@ -60,7 +60,9 @@ impl Render for UpdateWindow {
 }
 
 pub(crate) fn open(version: &str, cx: &mut App) -> Option<AnyWindowHandle> {
-    let versions: SharedString = format!("v{} → v{version}", env!("CARGO_PKG_VERSION")).into();
+    let build = crate::build_label::Build::current(cx);
+    let versions: SharedString =
+        format!("{} → {}", build.title(), malakt_update::title(version)).into();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,

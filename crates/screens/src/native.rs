@@ -49,6 +49,8 @@ pub enum Action {
     Alerts,
     Fault {
         text: String,
+        #[serde(default)]
+        failure: Option<malakt_core::notice::Failure>,
     },
     News {
         #[serde(default)]
@@ -523,7 +525,10 @@ impl Action {
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
-            Self::Fault { text } => json!({"made":s.add_fault_notice(&text)?}),
+            Self::Fault { text, failure } => json!({"made":match failure {
+                Some(failure) => s.put_failure_notice(&text, &failure)?,
+                None => s.add_fault_notice(&text)?,
+            }}),
             Self::ChatAttach { path } => {
                 return talk::attached::put(s, std::path::Path::new(&path))
             }

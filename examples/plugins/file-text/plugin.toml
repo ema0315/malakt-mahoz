@@ -1,0 +1,15 @@
+id = "file-text"
+name = "テキストの読み取り"
+version = "1.0.0"
+api = 1
+description = "選んだファイルの文字コードをそろえて、ページのツールに渡す"
+permissions = ["files"]
+
+[[tools]]
+name = "text"
+description = "ファイルを読んで文字を返す。call_page_tool の as に file-text__text と書くと、中身を会話に載せずにページへ渡せる"
+[tools.input]
+type = "object"
+required = ["path"]
+[tools.input.properties.path]
+type = "string"

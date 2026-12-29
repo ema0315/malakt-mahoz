@@ -904,7 +904,20 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                         .aria_label(version.clone())
                         .text_lg()
                         .font_weight(FontWeight::BOLD)
-                        .child(version)
+                        .map(|name| match malakt_update::commit_of(&version) {
+                            Some(commit) => {
+                                let build = crate::build_label::Build {
+                                    version: version.clone(),
+                                    commit: Some(commit.to_owned().into()),
+                                };
+                                name.children(crate::build_label::commit_link(
+                                    "settings-update",
+                                    &build,
+                                    cx,
+                                ))
+                            }
+                            None => name.child(version.clone()),
+                        })
                         .test_support(),
                 )
                 .child(feel::gloss(
@@ -3145,6 +3158,14 @@ impl MainView {
                     self.theme_toggle(cx).into_any_element()
                 })
                 .child(feel::gloss(
+                    button("open-tutorial")
+                        .icon(app_icon("circle-question-mark"))
+                        .tooltip(say!("チュートリアル"))
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.start_tutorial(cx))),
+                ))
+                .child(feel::gloss(
                     button("pane-split")
                         .icon(app_icon("columns-2"))
                         .tooltip(say!("右に分割（Ctrl+B → v）"))
@@ -5070,6 +5091,21 @@ impl MainView {
                 .when(has_chips, |d| d.child(chips))
         };
         let status = self.status_menu(("status", ix), &id, task.status, cx);
+        let completing = self
+            .task_step(cx)
+            .filter(|step| *step == malakt_core::tutorial::Step::CompleteTask)
+            .filter(|_| {
+                let open = self
+                    .visible
+                    .iter()
+                    .map(|&i| &self.tasks[i])
+                    .find(|t| t.status != Status::Completed);
+                open.is_some_and(|open| open.id == id)
+            });
+        let status = match completing {
+            Some(step) => self.task_pointed(status, step, cx).into_any_element(),
+            None => status.into_any_element(),
+        };
         let current = Prio::of(task.priority);
         let priority = {
             let id = id.clone();
@@ -5347,6 +5383,14 @@ impl MainView {
             .aria_label(say!("タスクを追加"))
             .prefix(app_icon("plus").small())
             .flex_1();
+        let input = match self.task_step(cx) {
+            Some(step @ malakt_core::tutorial::Step::AddTask) => self
+                .task_pointed(input, step, cx)
+                .flex()
+                .flex_1()
+                .into_any_element(),
+            _ => input.into_any_element(),
+        };
         let view = cx.entity().downgrade();
         let submit = move || {
             let view = view.clone();
@@ -14274,14 +14318,14 @@ fn draw_page(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_PAGE);
     let frame = this.frame;
-    let main = if this.artifacts_shown() {
-        this.artifacts_page(cx).into_any_element()
-    } else if frame.menu_only {
+    let main = if frame.menu_only {
         this.render_sidebar(false, window.rem_size(), cx)
             .w_full()
             .flex_1()
             .min_h_0()
             .into_any_element()
+    } else if this.artifacts_shown() {
+        this.artifacts_page(cx).into_any_element()
     } else {
         match this.nav {
             Nav::Home => this
@@ -14395,7 +14439,9 @@ impl Render for MainView {
             .map_or(main_width, |(_, rect)| main_width * rect.w);
         self.detail_area = own_width;
         let panel_width = self.panel_split(own_width);
-        let beside = panel_width.filter(|_| self.detail.is_some() && !crate::theme::overlay(cx));
+        let beside = panel_width.filter(|_| {
+            self.detail.is_some() && !crate::theme::overlay(cx) && !self.artifacts_shown()
+        });
         let list_width = own_width - beside.unwrap_or(px(0.));
         let table = list_width >= px(880.) && !crate::theme::cards(cx);
         self.list_width = f32::from(list_width) / crate::UI_SCALE;
@@ -14565,9 +14611,10 @@ impl Render for MainView {
                                             )
                                             .children(panel)
                                             .into_any_element();
+                                        let artifacts = self.artifacts_shown();
                                         let own = match (
-                                            self.bot_pane.clone(),
-                                            self.chats_pane.clone(),
+                                            self.bot_pane.clone().filter(|_| !artifacts),
+                                            self.chats_pane.clone().filter(|_| !artifacts),
                                         ) {
                                             (Some(pane), _) => bot_pane_frame(cx)
                                                 .child(self.parts.view(pane, crate::part::full()))
@@ -14575,14 +14622,15 @@ impl Render for MainView {
                                             (None, Some(pane)) => bot_pane_frame(cx)
                                                 .child(self.parts.view(pane, crate::part::full()))
                                                 .into_any_element(),
-                                            (None, None) if self.task_pane => {
+                                            (None, None) if self.task_pane && !artifacts => {
                                                 self.render_task_pane(cx)
                                             }
                                             (None, None) => own,
                                         };
-                                        let framed = self.bot_pane.is_some()
-                                            || self.chats_pane.is_some()
-                                            || self.task_pane;
+                                        let framed = !artifacts
+                                            && (self.bot_pane.is_some()
+                                                || self.chats_pane.is_some()
+                                                || self.task_pane);
                                         let own = if framed
                                             && crate::theme::floating(cx)
                                             && self.layout.panes().len() == 1
@@ -14606,6 +14654,7 @@ impl Render for MainView {
             .children(self.ws_drag_listener(cx))
             .children(self.panel_drag_layer(cx))
             .children(self.render_update_note(cx))
+            .children(self.render_tutorial_card(cx))
             .children(
                 (!self.artifacts_page_alone())
                     .then(|| self.place_modal(cx))

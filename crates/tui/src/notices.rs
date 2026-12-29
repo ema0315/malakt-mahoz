@@ -21,6 +21,7 @@ pub struct NoticeList {
     pub held: Option<String>,
     pub fresh: HashSet<String>,
     pub opened: Option<String>,
+    pub scroll: std::cell::Cell<usize>,
 }
 
 impl App {
@@ -31,10 +32,15 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => Some((at + 1).min(self.notices.len() - 1)),
             _ => None,
         };
+        if step.is_some() {
+            listed.scroll.set(0);
+        }
         let at = step.unwrap_or(at);
         let id = self.notices[at].id.clone();
         listed.held = Some(id.clone());
         match key.code {
+            KeyCode::PageDown => listed.scroll.set(listed.scroll.get().saturating_add(5)),
+            KeyCode::PageUp => listed.scroll.set(listed.scroll.get().saturating_sub(5)),
             KeyCode::Char(' ') if self.notices[at].checkable() => {
                 let task = self.notices[at].task_id.as_deref().unwrap_or_default();
                 if self.store.task(task).is_ok_and(|t| t.status.is_open()) {
@@ -49,6 +55,7 @@ impl App {
             KeyCode::Enter if self.notices[at].kind == NoticeKind::Fault => {
                 let done = self.write(|s| s.mark_notice_read(&id));
                 self.note(done);
+                listed.scroll.set(0);
                 listed.opened = (listed.opened.as_ref() != Some(&id)).then_some(id);
             }
             KeyCode::Enter => return self.open_notice(at),

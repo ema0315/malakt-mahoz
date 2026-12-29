@@ -1,3 +1,6 @@
+#[path = "../../core/tests/common/executable.rs"]
+mod executable;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -133,7 +136,7 @@ fn an_app_command_typed_here_is_handed_to_the_app_beside_it() {
     let bin = dir.path().join("q7xk2mvp");
     std::fs::create_dir(&bin).unwrap();
     let terminal = bin.join(format!("malakt{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(env!("CARGO_BIN_EXE_malakt"), &terminal).unwrap();
+    executable::copy(env!("CARGO_BIN_EXE_malakt"), &terminal);
     let out = Command::new(&terminal)
         .arg("tasks")
         .env("MALAKT_MAHOZ_DB", dir.path().join("q7.sqlite3"))

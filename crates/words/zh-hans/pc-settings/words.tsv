@@ -225,8 +225,8 @@ Tailscale で接続	通过 Tailscale 连接
 自動アップデートを無効にする	关闭自动更新
 自動アップデートを有効にする	开启自动更新
 設定を保存できませんでした。{e}	无法保存设置。{e}
-取ってきた v{version} を消せませんでした（{dir}）: {e}	无法删除已下载的 v{version}（{dir}）：{e}
-取ってきた v{version} を消せませんでした（{dir}）: {error}	无法删除已下载的 v{version}（{dir}）：{error}
+取ってきた {version} を消せませんでした（{dir}）: {e}	无法删除已下载的 {version}（{dir}）：{e}
+取ってきた {version} を消せませんでした（{dir}）: {error}	无法删除已下载的 {version}（{dir}）：{error}
 アプリが動いている印を付け直せませんでした: {error}	无法恢复应用运行标记：{error}
 見送るバージョンを保存できませんでした: {error}	无法保存跳过的版本：{error}
 {text}（保存できませんでした: {error}）	{text}（无法保存：{error}）
@@ -261,3 +261,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 プラグイン: {value}	插件：{value}
 {n} 件を送れません。{first}	{n} 项无法发送。{first}
 エラーを通知の一覧に残せませんでした: {error}	无法将错误保留到通知列表: {error}
+読むことを許可する	允许读取
+プラグイン「{name}」が読むファイルを追加する	为插件“{name}”添加要读取的文件

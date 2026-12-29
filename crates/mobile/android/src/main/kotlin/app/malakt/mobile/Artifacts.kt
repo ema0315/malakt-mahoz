@@ -119,21 +119,23 @@ fun Mobile.editArtifact(id: String, fresh: Boolean = false, listed: Boolean = fa
 
 @Composable
 private fun Shelf(m: Mobile, layer: DialogLayer) {
-    val list = view(m, screen("artifacts")) ?: return
+    var find by remember { mutableStateOf("") }
+    val list = view(m, screen("artifacts", "q" to find)) ?: return
     val scroll = rememberScrollState()
     val download = downloads(m)
     fun edit(id: String, fresh: Boolean = false) {
         m.layers.close(layer)
         m.editArtifact(id, fresh, true)
     }
-    Foot {
+    Line(gap = s(2)) {
+        Entry(find, { find = it }, Modifier.weight(1f), tr("題名・タスクで絞り込み"), tr("検索"), "artifact-search", "search", clear = true)
         Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = tr("アーティファクトを作る"), tag = "add-artifact", place = { at ->
             m.layers.menu(at, list.rows("kinds").map { kind ->
                 Choice(kind.text("name"), kind.text("icon")) { m.act("new_artifact", "task" to null, "kind" to kind.text("id")) { edit(it.text("id"), true) } }
             })
         }) {}
     }
-    if (list.rows("rows").isEmpty()) Quiet(list.text("empty"), size = Size.SM)
+    if (list.text("empty").isNotEmpty() && list.rows("rows").isEmpty()) Quiet(list.text("empty"), size = Size.SM)
     Stack(Modifier.fillMaxWidth().heightIn(max = u(460)).fadingBar(scroll).verticalScroll(scroll).testTag("artifacts"), s(1)) {
         for (row in list.rows("rows")) key(row.text("id")) {
             ArtifactRow(m, row, download, { edit(row.text("id")) }) {

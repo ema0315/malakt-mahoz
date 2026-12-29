@@ -87,6 +87,14 @@ fn wait(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
     }
 }
 
+fn bot_pane_shows(s: &str) -> bool {
+    s.contains("Enter 送信")
+}
+
+fn settings_show(s: &str, bot: &str, model: &str) -> bool {
+    !bot_pane_shows(s) && s.contains(&format!("{bot} の AI")) && s.contains(model)
+}
+
 fn saved_when_the_model_is(terminal: &Terminal, store: &Store, bot: &str, model: &str) -> Value {
     let saved = || -> Value {
         let saved = store.setting("ai.bot.ai").unwrap().unwrap();
@@ -476,6 +484,34 @@ fn chat_kept(store: &mut Store, bot: &str, items: Value) {
     }
 }
 
+fn opened_within(dir: &Path, limit: Duration) -> Vec<String> {
+    let start = Instant::now();
+    loop {
+        let opened = home::take_opens(dir);
+        if !opened.is_empty() || start.elapsed() >= limit {
+            return opened;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn how_far_the_click_got(
+    terminal: &Terminal,
+    dir: &Path,
+    at: (usize, usize),
+    sent: bool,
+) -> String {
+    let before = screen(terminal);
+    let now = find(terminal, "k3v8x1");
+    click(terminal, at);
+    let again = opened_within(dir, Duration::from_secs(5));
+    press(terminal, &["\t", "\r"]);
+    let keys = opened_within(dir, Duration::from_secs(5));
+    format!(
+        "マウスの報告を送った: {sent}\nクリックした位置: {at:?}、失敗したときの位置: {now:?}\n同じ位置のもう一度のクリックで開いた: {again:?}\nTab と Enter で開いた: {keys:?}\n{before}"
+    )
+}
+
 #[test]
 fn links_in_an_answer_ask_the_app_to_open_them() {
     let desk = Desk::new();
@@ -488,14 +524,24 @@ fn links_in_an_answer_ask_the_app_to_open_them() {
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "名前だけが出る", |s| {
-        s.contains("k3v8x1 と m9z4q") && !s.contains("malakt-mahoz://")
+        bot_pane_shows(s) && s.contains("k3v8x1 と m9z4q") && !s.contains("malakt-mahoz://")
     });
+    let dir = desk.dir.path();
     let asked = |what: &str| {
-        wait(&terminal, what, |_| desk.dir.path().join("open").exists());
-        home::take_opens(desk.dir.path())
+        let opened = opened_within(dir, Duration::from_secs(60));
+        assert!(!opened.is_empty(), "{what}\n{}", screen(&terminal));
+        opened
     };
-    click(&terminal, place(&terminal, "k3v8x1"));
-    assert_eq!(asked("クリックで開く"), ["malakt-mahoz://task/w4n8"]);
+    let at = place(&terminal, "k3v8x1");
+    let sent = terminal.mouse(Button::Left, Action::Press, at, &Key::default());
+    mouse(&terminal, Action::Release, at);
+    let opened = opened_within(dir, Duration::from_secs(60));
+    assert!(
+        !opened.is_empty(),
+        "クリックで開く\n{}",
+        how_far_the_click_got(&terminal, dir, at, sent)
+    );
+    assert_eq!(opened, ["malakt-mahoz://task/w4n8"]);
     press_and_wait(&terminal, &["\t"], "リンクのキーが出る", |s| {
         s.contains("リンクを開く")
     });
@@ -613,7 +659,7 @@ fn the_ai_settings_are_those_of_the_bot_talked_to_last() {
     click(&terminal, place(&terminal, "設定"));
     let heading = format!("{} の AI", bot.name);
     wait(&terminal, "bot のモデルが出る", |s| {
-        s.contains("k3v8x1") && s.contains(&heading)
+        settings_show(s, &bot.name, "k3v8x1")
     });
     click(&terminal, place(&terminal, "k3v8x1"));
     let erase = "\x7f".repeat(6);
@@ -685,7 +731,9 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     click(&terminal, place(&terminal, &first.name));
     wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
     click(&terminal, place(&terminal, "設定"));
-    wait(&terminal, "設定が出る", |s| s.contains("k3v8x1"));
+    wait(&terminal, "設定が出る", |s| {
+        settings_show(s, &first.name, "k3v8x1")
+    });
     click(&terminal, place(&terminal, "k3v8x1"));
     press(&terminal, &["m9z4q", PREFIX, "v"]);
     click(&terminal, place(&terminal, "w5t2n6"));
@@ -697,9 +745,7 @@ fn a_model_being_typed_goes_to_the_bot_it_was_opened_for() {
     press_and_wait(&terminal, &["\r"], last, |s| {
         s.contains("h3vz8n") && s.contains("w5t2n6 の AI")
     });
-    let saved = store.setting("ai.bot.ai").unwrap().unwrap();
-    let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved[&first.id]["model"], "k3v8x1m9z4q");
+    let saved = saved_when_the_model_is(&terminal, &store, &first.id, "k3v8x1m9z4q");
     assert_eq!(saved[&second.id], own[&second.id]);
 }
 
@@ -760,7 +806,9 @@ fn a_kept_chat_starts_below_the_face_and_a_plain_n_is_typed_into_it() {
     let terminal = desk.open();
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
-    wait(&terminal, "bot が開く", |s| s.contains("k3v8x1"));
+    wait(&terminal, "bot が開く", |s| {
+        bot_pane_shows(s) && s.contains("k3v8x1")
+    });
     assert_eq!(place(&terminal, "k3v8x1").1, 5);
     press_and_wait(&terminal, &["n9zt4q"], "入力欄に入る", |s| {
         s.contains("n9zt4q")
@@ -977,7 +1025,7 @@ fn each_bot_keeps_its_own_chat_when_switching_back_and_forth() {
     wait(&terminal, "画面が出る", |s| s.contains(&second.name));
     click(&terminal, place(&terminal, &first.name));
     wait(&terminal, "最初の会話が出る", |s| {
-        s.contains("k3v8x1")
+        bot_pane_shows(s) && s.contains("k3v8x1")
     });
     click(&terminal, place(&terminal, &second.name));
     wait(&terminal, "別の bot が開く", |s| {
@@ -985,7 +1033,7 @@ fn each_bot_keeps_its_own_chat_when_switching_back_and_forth() {
     });
     click(&terminal, place(&terminal, &first.name));
     wait(&terminal, "最初の会話が戻る", |s| {
-        s.contains("k3v8x1")
+        bot_pane_shows(s) && s.contains("k3v8x1")
     });
     click(&terminal, place(&terminal, &second.name));
     wait(&terminal, "二つ目の会話が戻る", |s| {
@@ -1313,7 +1361,7 @@ fn a_new_chat_starts_empty_and_the_model_changed_in_the_settings_shows_for_the_b
     click(&terminal, place(&terminal, "設定"));
     let heading = format!("{} の AI", bot.name);
     wait(&terminal, "設定が出る", |s| {
-        s.contains("k3v8x1") && s.contains(&heading)
+        settings_show(s, &bot.name, "k3v8x1")
     });
     click(&terminal, place(&terminal, "k3v8x1"));
     let erase = "\x7f".repeat(6);

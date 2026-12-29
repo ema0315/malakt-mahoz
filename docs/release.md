@@ -59,15 +59,18 @@ Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きま�
 
 ## アーリー版
 
-main のコミットで OS のテストが通ると、`ci.yml` がその OS の分だけ `.github/workflows/early.yml` を起動します。通常版と同じ設定でビルドし、コミットごとのプレリリースに載せます。
+main のコミットで OS のテストが通ると、`ci.yml` がその OS の分だけ `.github/workflows/early.yml` を起動します。通常版と同じ設定でビルドし、コミットごとのプレリリースに載せます。「アーリーアップデート」をオンにしたアプリが読みます。
 
-| 項目 | 内容 |
+| 項目 | 形 |
 | --- | --- |
-| タグ | `early-<main の 40 桁のハッシュ>`。latest にしない |
-| 配布物 | `malakt-mahoz-early-<OS>.tar.gz`。Windows は `.zip` |
-| ハッシュ | 配布物の名前に `.sha256` を足したファイル |
-| ほか | `minimum-os` |
+| タグ | `early-<main の 40 桁のコミットハッシュ>`。latest にしない |
+| ファイル | `malakt-mahoz-early-<OS>.tar.gz`（Windows は `.zip`）。中身の並びは通常版と同じ |
+| ハッシュ | ファイル名に `.sha256` を足した `sha256sum` の形式 |
+| 下限 | `minimum-os` |
 
+- ビルドには `MALAKT_COMMIT`（40 桁）と `MALAKT_BASE_VERSION`（公開中の番号）を渡します
+- 新旧は GitHub の compare API で、main のコミットの前後を比べます。今のビルドより後のものだけを取ります
+- アーリー版から通常版へは、今のコミットを含むリリースが出てから移ります
 - 待ちは OS ごとに最新の 1 件だけです
 - Rust のキャッシュはリリースのものを読み、保存しません
 - macOS は手元の Mac がほかのジョブに使われていない間にビルドします。ほかのジョブが待ち始めると止めて、あとでやり直します

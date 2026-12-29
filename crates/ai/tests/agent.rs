@@ -1,5 +1,8 @@
 #![cfg(feature = "desktop")]
 
+#[path = "../../core/tests/common/executable.rs"]
+mod executable;
+
 use malakt_ai::agent::{spec, Cli, Run};
 use malakt_ai::shell::Shell;
 #[cfg(unix)]
@@ -43,9 +46,7 @@ fn a_long_prompt_reaches_every_cli_through_stdin() {
     for cli in Cli::ALL {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join(cli.program());
-        std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&program, "#!/bin/sh\nwc -c\n");
         let mut long = run(cli, true);
         long.program = program.display().to_string();
         long.prompt = prompt.clone();

@@ -11,12 +11,12 @@ use gpui_kit::*;
 use malakt_ai::tools;
 use malakt_core::{Id, Store};
 pub use malakt_plugins::shelf::{
-    load, read_settings, save_approved, save_dirs, values, SETTING_APPROVED, SETTING_DEFAULT,
-    SETTING_DIRS,
+    files_key, grant, load, read_settings, revoke, save_approved, save_dirs, values,
+    SETTING_APPROVED, SETTING_DEFAULT, SETTING_DIRS,
 };
 use malakt_plugins::{
-    permit, run::start, run::Asked, Folder, Manifest, OfferedTool, Outcome, Permission, Place,
-    Request, Source, ENV_DIRS,
+    discover::Found, permit, run::start, run::Asked, Folder, Manifest, OfferedTool, Outcome,
+    Permission, Place, Request, Source, ENV_DIRS,
 };
 pub use malakt_plugins::{Approval, Plugins, State};
 use serde_json::{json, Value};
@@ -35,10 +35,17 @@ struct Shelved(Plugins, Choices);
 
 impl Global for Shelved {}
 
-type Choices = [Option<String>; 3];
+type Choices = Vec<Option<String>>;
 
-fn choices(store: &Store) -> Choices {
-    [SETTING_DIRS, SETTING_DEFAULT, SETTING_APPROVED].map(|key| store.setting(key).ok().flatten())
+fn choices(store: &Store, plugins: &Plugins) -> Choices {
+    let shared = [SETTING_DIRS, SETTING_DEFAULT, SETTING_APPROVED].map(str::to_owned);
+    let found = plugins.found.plugins.iter();
+    let files = found.map(|p| files_key(&p.manifest.id));
+    shared
+        .into_iter()
+        .chain(files)
+        .map(|key| store.setting(&key).ok().flatten())
+        .collect()
 }
 
 pub fn init(cx: &mut App) {
@@ -48,7 +55,7 @@ pub fn init(cx: &mut App) {
     };
     let db = shared.0.clone();
     cx.observe(&db, |db, cx| {
-        let now = choices(&db.read(cx).store);
+        let now = choices(&db.read(cx).store, get(cx));
         if cx.try_global::<Shelved>().is_some_and(|had| had.1 != now) {
             refresh(cx);
         }
@@ -67,7 +74,7 @@ pub fn refresh(cx: &mut App) {
         return;
     };
     let plugins = load(&shared.0.read(cx).store);
-    let chosen = choices(&shared.0.read(cx).store);
+    let chosen = choices(&shared.0.read(cx).store, &plugins);
     let store = &shared.0.read(cx).store;
     let locale = malakt_words::os_locale();
     if malakt_plugins::languages::speak(store, &plugins, locale.as_deref()) {
@@ -319,6 +326,154 @@ impl MainView {
             let _ = this.update(cx, |this, cx| this.add_plugin_folders(paths, cx));
         })
         .detach();
+    }
+
+    pub fn add_plugin_files(&mut self, id: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
+        self.write_plugin_files(cx, |store| grant(store, id, paths));
+    }
+
+    pub fn remove_plugin_file(&mut self, id: &str, path: &Path, cx: &mut Context<Self>) {
+        self.write_plugin_files(cx, |store| revoke(store, id, path));
+    }
+
+    fn write_plugin_files(
+        &mut self,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&mut Store) -> Result<(), String>,
+    ) {
+        let saved = self.db.update(cx, |db, cx| {
+            let saved = write(&mut db.store);
+            cx.notify();
+            saved
+        });
+        if let Err(error) = saved {
+            self.error = Some(error.into());
+        }
+        self.plugins_changed(cx);
+    }
+
+    fn ask_plugin_files(
+        &mut self,
+        id: String,
+        directories: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let plugins = get(cx);
+        let on = plugins
+            .plugin(&id)
+            .filter(|p| plugins.state(p) == State::On)
+            .map(|p| p.manifest.name.clone());
+        match on.filter(|_| self.lock_enabled(cx)) {
+            Some(name) => self.with_passkey(
+                &say!("プラグイン「{name}」が読むファイルを追加する", name),
+                window,
+                cx,
+                move |this, cx| this.pick_plugin_files(id, directories, cx),
+            ),
+            None => self.pick_plugin_files(id, directories, cx),
+        }
+    }
+
+    fn pick_plugin_files(&mut self, id: String, directories: bool, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: !directories,
+            directories,
+            multiple: true,
+            prompt: Some(say!("読むことを許可する").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let paths = match chosen.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.error =
+                            Some(say!("ファイルを選べませんでした: {error}", error).into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| this.add_plugin_files(&id, &paths, cx));
+        })
+        .detach();
+    }
+
+    pub(crate) fn plugin_files_editor(&self, plugin: &Found, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let mut list = col().gap_1();
+        for (ix, path) in plugin.granted.iter().enumerate() {
+            let icon = if path.is_dir() { "folder" } else { "file-text" };
+            let (view, id, removed) = (
+                cx.entity().downgrade(),
+                plugin.manifest.id.clone(),
+                path.clone(),
+            );
+            list = list.child(
+                row()
+                    .id(("plugin-file", ix))
+                    .gap_2()
+                    .child(app_icon(icon).size_4().text_color(theme.muted_foreground))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .mono_font(cx)
+                            .child(path.display().to_string()),
+                    )
+                    .child(
+                        remove_x(
+                            ("plugin-file-remove", ix),
+                            say!("外す"),
+                            move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.remove_plugin_file(&id, &removed, cx)
+                                });
+                            },
+                            cx,
+                        )
+                        .test_support(),
+                    )
+                    .test_support(),
+            );
+        }
+        let pick = |element: &'static str, icon, label: &'static str, directories: bool| {
+            let id = plugin.manifest.id.clone();
+            feel::gloss(
+                button(element)
+                    .icon(app_icon(icon))
+                    .framed(cx)
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_plugin_files(id.clone(), directories, window, cx)
+                    })),
+            )
+        };
+        let buttons = row()
+            .gap_2()
+            .child(pick(
+                "plugin-file-add",
+                "file-plus",
+                say!("ファイルを追加"),
+                false,
+            ))
+            .child(pick(
+                "plugin-dir-add",
+                "folder-plus",
+                say!("フォルダーを追加"),
+                true,
+            ));
+        let scrolled = div()
+            .id("plugin-files")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .child(list.pr_3());
+        col()
+            .gap_2()
+            .when(!plugin.granted.is_empty(), |d| d.child(scrolled))
+            .child(buttons)
     }
 
     fn open_plugin_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) {
@@ -749,7 +904,7 @@ impl MainView {
                                 .test_support(),
                         )
                     })
-                    .when(!m.settings.is_empty(), |d| {
+                    .when(!m.settings.is_empty() || m.allows(Permission::Files), |d| {
                         let id = m.id.clone();
                         d.child(feel::gloss(
                             button(("plugin-settings", ix))
@@ -975,7 +1130,8 @@ impl MainView {
         let plugin = self
             .plugin_approving
             .as_ref()
-            .and_then(|(id, _)| get(cx).plugin(id));
+            .and_then(|(id, _)| get(cx).plugin(id))
+            .cloned();
         let Some(plugin) = plugin else {
             return (say!("プラグイン").into(), col());
         };
@@ -987,6 +1143,9 @@ impl MainView {
                 d.child(div().text_sm().child(m.description.clone()))
             })
             .child(lines)
+            .when(m.allows(Permission::Files), |d| {
+                d.child(self.plugin_files_editor(&plugin, cx))
+            })
             .child(
                 div()
                     .text_xs()
@@ -1041,6 +1200,7 @@ pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -
         let icon = match permission {
             Permission::Read => "eye",
             Permission::Write => "pencil",
+            Permission::Files => "folder-open",
         };
         let added = before.is_some_and(|m| !m.allows(*permission));
         let shown = line(
@@ -1064,6 +1224,19 @@ pub(crate) fn allowed_lines(m: &Manifest, before: Option<&Manifest>, cx: &App) -
             d.text_color(theme.danger).child(
                 div()
                     .id(("plugin-host-added", ix))
+                    .flex_none()
+                    .child(say!("追加"; "permission"))
+                    .test_support(),
+            )
+        }));
+    }
+    if let Some(text) = m.sends_files() {
+        let added = before.is_some_and(|old| old.sends_files().is_none());
+        let shown = line(("plugin-sends-files", 0), "globe", text.to_owned());
+        lines = lines.child(shown.when(added, |d| {
+            d.text_color(theme.danger).child(
+                div()
+                    .id("plugin-sends-files-added")
                     .flex_none()
                     .child(say!("追加"; "permission"))
                     .test_support(),

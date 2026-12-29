@@ -3,7 +3,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-const COMMITS: &str = "https://github.com/ema0315/malakt-mahoz/commit/";
+pub const COMMITS: &str = "https://github.com/ema0315/malakt-mahoz/commit/";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Build {
@@ -28,6 +28,13 @@ impl Build {
         Self {
             version: filled(base).unwrap_or(env!("CARGO_PKG_VERSION")).into(),
             commit: filled(commit).map(Into::into),
+        }
+    }
+
+    pub(crate) fn title(&self) -> String {
+        match self.short() {
+            Some(short) => format!("v{}+{short}", self.version),
+            None => format!("v{}", self.version),
         }
     }
 
@@ -68,8 +75,7 @@ pub fn build_label(id: &'static str, prefix: &'static str, cx: &App) -> Div {
 
 pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App) -> Div {
     let version = format!("{prefix}{}", build.version);
-    let link = build.short().zip(build.page());
-    let color = cx.theme().link;
+    let link = build.commit.is_some().then(|| commit_link(id, build, cx));
     crate::render::row()
         .child(
             div()
@@ -78,24 +84,33 @@ pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App)
                 .child(version)
                 .test_support(),
         )
-        .when_some(link, |row, (short, page)| {
-            row.child("+").child(
-                div()
-                    .id(SharedString::from(format!("{id}-commit")))
-                    .aria_label(short.clone())
-                    .text_color(color)
-                    .cursor_pointer()
-                    .hover(|style| style.underline())
-                    .on_click(move |_, window, cx| crate::browser::open(&page, window, cx))
-                    .child(short)
-                    .test_support(),
-            )
-        })
+        .when_some(link.flatten(), |row, link| row.child("+").child(link))
+}
+
+pub fn commit_link(id: &'static str, build: &Build, cx: &App) -> Option<impl IntoElement> {
+    let (short, page) = build.short().zip(build.page())?;
+    Some(
+        div()
+            .id(SharedString::from(format!("{id}-commit")))
+            .aria_label(short.clone())
+            .text_color(cx.theme().link)
+            .cursor_pointer()
+            .hover(|style| style.underline())
+            .on_click(move |_, window, cx| {
+                let page = page.clone();
+                window.defer(cx, move |window, cx| {
+                    crate::ai_tools::leave_settings(window, cx);
+                    crate::browser::open(&page, window, cx);
+                });
+            })
+            .child(short)
+            .test_support(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Build;
+    use super::{Build, COMMITS};
 
     #[test]
     fn a_release_build_shows_only_its_version() {
@@ -116,7 +131,7 @@ mod tests {
         assert_eq!(build.short().as_deref(), Some("0123456"));
         assert_eq!(
             build.page().as_deref(),
-            Some("https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")
+            Some(format!("{COMMITS}0123456789abcdef0123456789abcdef01234567").as_str())
         );
     }
 }

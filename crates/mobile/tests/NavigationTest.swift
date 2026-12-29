@@ -690,7 +690,7 @@ private let turnLimit = 120
             ("new artifact", artifactAdded), ("written artifact", artifactWritten), ("artifact page", artifactShown), ("tone of an artifact", artifactTone), ("answer to an artifact", artifactAnswer), ("page of an artifact saved", artifactSnapshot),
             ("draft on an artifact", artifactDraft), ("text written on an artifact", artifactSaved), ("request of an artifact", artifactAsks), ("certificate of an artifact", artifactCert),
             ("failed check", checkFailed), ("list of runs", runsListed),
-            ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
+            ("failure notice", noticeFailed), ("notices off", noticesOff), ("notices on", noticesOn), ("notice without a rule", noticeUnruled), ("caught notice", noticeCaught),
             ("lock before a PC", pcLock), ("letters of a code", pcLetters), ("joining stopped", pcStopped), ("PC refused", pcRefused), ("PC accepted", pcAccepted),
             ("profile of a PC", mirrorShown), ("sync with a PC", mirrorSynced), ("PC that only shows", mirrorView), ("usage on a PC", mirrorUsage), ("model on a PC", mirrorModel),
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
@@ -1332,6 +1332,20 @@ private let turnLimit = 120
         await tap("notice:" + notice)
         await wait("task of the notice") { m.window.task == late && m.shell.int("unread") == 0 }
         check(Alerts.presents("news.\(key).\(notice)").contains(.banner) && Alerts.presents("alert.\(key).clock-1").isEmpty, "banners in front")
+    }
+
+    private func noticeFailed() async throws {
+        let failure: Record = ["what": "q7xk2mvp", "target": "m2vx8rjd", "reason": "w9tz4bnc", "count": 3, "detail": "h5pk7qse", "place": "Sync"]
+        _ = try await m.send(native("fault", ["text": "q7xk2mvp", "failure": failure]))
+        m.refresh()
+        await wait("failure notice") { m.shell.int("unread") > 0 }
+        guard let row = try await m.read(screen("notices")).rows("rows").first else { throw Failure("notice") }
+        check(row.int("many") == 3, "count of the failure")
+        let notice = row.selfID
+        await tap("通知")
+        await tap("notice:" + notice)
+        await tap("連携と同期")
+        await wait("settings of the failure") { button("peer-scope") != nil }
     }
 
     private func told() async throws -> (profile: String, id: String) {
@@ -2916,6 +2930,14 @@ private let turnLimit = 120
         m.layers.clear()
     }
 
+    private func step(_ from: [CGFloat], _ to: [CGFloat]) -> (gap: CGFloat, move: CGFloat) {
+        (max(abs(from[1] - from[0]), abs(to[1] - from[0])), abs(to[0] - from[0]))
+    }
+
+    private func leap(_ step: (gap: CGFloat, move: CGFloat)) -> (gap: CGFloat, move: CGFloat, jumped: Bool) {
+        (step.gap, step.move, step.gap > 8 && step.move > step.gap * 0.6)
+    }
+
     private func glides() async throws {
         check(Stick.lift(top: 8, height: 300, head: 30, gap: 4) == 0, "heading of a card below the top")
         check(Stick.lift(top: 3, height: 300, head: 30, gap: 4) == 1, "heading held at the top")
@@ -2932,6 +2954,8 @@ private let turnLimit = 120
         check(Glide.snapped(from: 41, to: 0, top: 0), "reset to the top")
         check(!Glide.snapped(from: 40, to: 0, top: 0), "last step of a move to the top")
         check(!Glide.snapped(from: 400, to: 1, top: 0), "move that stops below the top")
+        check(!leap(step([679, 756], [697, 708])).jumped, "step toward the end from before a row left")
+        check(leap(step([756, 756], [708, 708])).jumped, "move at the end as a row left")
         let talk = try await talking("cat")
         await lengthen(talk)
         await settle(1)
@@ -2945,10 +2969,10 @@ private let turnLimit = 120
         await wait("answer that glides", 60) { !talk.running && said(talk, "bot").count == 4 }
         await settle(1)
         film.stop()
-        let steps = zip(film.frames, film.frames.dropFirst()).map { (gap: abs($1[1] - $0[0]), move: abs($1[0] - $0[0])) }
-        let jumps = steps.filter { $0.gap > 8 && $0.move > $0.gap * 0.6 }
+        let steps = zip(film.frames, film.frames.dropFirst()).map { leap(step($0, $1)) }
+        let jumps = steps.filter { $0.jumped }.map { (gap: $0.gap, move: $0.move) }
         check(steps.contains { $0.move > 1 }, "chat moved to the new message")
-        for at in steps.indices.filter({ steps[$0].gap > 8 && steps[$0].move > steps[$0].gap * 0.6 }).prefix(3) {
+        for at in steps.indices.filter({ steps[$0].jumped }).prefix(3) {
             for frame in max(0, at - 3)...min(film.frames.count - 1, at + 4) { say("Jump at \(at), frame \(frame): \(film.frames[frame])") }
         }
         check(jumps.isEmpty, "chat jumped by \(jumps.prefix(8))")
@@ -3761,9 +3785,15 @@ private let turnLimit = 120
         await enter("artifact-title", first)
         await tap("dialog-close")
         await wait("closed editor") { field("artifact-title") == nil }
-        guard let made = try await m.read(screen("artifacts")).rows("rows").first?.selfID else { throw Failure("artifact") }
+        guard let row = try await m.read(screen("artifacts")).rows("rows").first else { throw Failure("artifact") }
+        let made = row.selfID
         await seek("artifact:" + made)
         await capture("artifacts")
+        await enter("artifact-search", "q7xk2mvp")
+        await wait("no artifact for other words") { button("edit:" + made) == nil }
+        await enter("artifact-search", row.text("title"))
+        await wait("artifact found by its title") { button("edit:" + made) != nil }
+        await enter("artifact-search", "")
         await tap("edit:" + made)
         await wait("half-written artifact") { typed("artifact-title") == first }
     }
@@ -4820,7 +4850,7 @@ private let turnLimit = 120
         await capture("pc-steps-open")
         UIPasteboard.general.string = ""
         await hold("step")
-        await tap("コピー")
+        await tap("menu:コピー")
         await wait("copied command") { UIPasteboard.general.string?.isEmpty == false }
         await tap("steps")
         await tap("停止")

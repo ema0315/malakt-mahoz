@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::artifact::{Artifact, Info, Kind, Patch, NEW_TITLE};
+use malakt_core::artifact::{found_by, Artifact, Info, Kind, Patch, NEW_TITLE};
 use malakt_core::{view, Id};
 
 use crate::feel::{self, Lit};
@@ -78,7 +78,7 @@ impl MainView {
             .iter()
             .filter(|a| {
                 let task = a.task_id.as_ref().and_then(|t| self.artifact_tasks.get(t));
-                found(&a.title, task.map(String::as_str), &query)
+                found_by(&a.title, task.map(String::as_str), &query)
             })
             .cloned()
             .collect()
@@ -481,7 +481,7 @@ impl MainView {
                 );
             }
             let active = marked.as_ref() == Some(&artifact.id);
-            list.push(self.artifact_row(ix, artifact, active, beside, now, &theme, cx));
+            list.push(self.artifact_row(ix, artifact, active, beside, now, cx));
         }
         col()
             .gap_3()
@@ -644,9 +644,14 @@ impl MainView {
         active: bool,
         beside: bool,
         now: i64,
-        theme: &gpui_kit::component::Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = cx.theme();
+        let (hover, muted, background) = (
+            theme.secondary_hover,
+            theme.muted_foreground,
+            theme.background,
+        );
         let mut meta = vec![artifact.kind.label().to_owned()];
         if let Some(task) = artifact
             .task_id
@@ -676,13 +681,13 @@ impl MainView {
             .relative()
             .cursor_pointer()
             .aria_selected(active)
-            .when(active, |d| d.bg(theme.secondary_hover))
-            .when(!active, |d| d.lit(theme.secondary_hover, cx))
+            .when(active, |d| d.bg(hover))
+            .when(!active, |d| d.lit(hover, cx))
             .child(
                 app_icon(artifact.kind.icon())
                     .small()
                     .flex_none()
-                    .text_color(theme.muted_foreground),
+                    .text_color(muted),
             )
             .child(
                 col()
@@ -693,7 +698,7 @@ impl MainView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(muted)
                             .truncate()
                             .child(meta.join("　")),
                     ),
@@ -704,7 +709,7 @@ impl MainView {
                     .top_1()
                     .right_1()
                     .rounded(feel::md())
-                    .bg(theme.background)
+                    .bg(background)
                     .gap_0p5()
                     .invisible()
                     .group_hover(group, |s| s.visible())
@@ -896,14 +901,6 @@ fn periods(listed: &[Info], now: i64) -> usize {
     seen.len()
 }
 
-fn found(title: &str, task: Option<&str>, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    [Some(title), task]
-        .into_iter()
-        .flatten()
-        .any(|text| text.to_lowercase().contains(&query))
-}
-
 fn row_menu(menu: PopupMenu, view: &WeakEntity<MainView>, id: &str) -> PopupMenu {
     let item = |label: &'static str,
                 icon: &'static str,
@@ -949,7 +946,7 @@ fn col() -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{found, language, period, Kind, Period, WEEK};
+    use super::{language, period, Kind, Period, WEEK};
 
     #[test]
     fn a_week_old_artifact_is_listed_as_older() {
@@ -957,14 +954,6 @@ mod tests {
         assert_eq!(
             [0, WEEK - 1, WEEK].map(|age| period(now - age, now)),
             [Period::Today, Period::Week, Period::Older]
-        );
-    }
-
-    #[test]
-    fn typing_finds_an_artifact_by_its_title_or_its_task() {
-        assert_eq!(
-            ["Q7X", "k8v", "zzz", ""].map(|query| found("q7xk2mvp", Some("k8vz2qpa"), query)),
-            [true, true, false, true]
         );
     }
 

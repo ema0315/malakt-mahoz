@@ -178,6 +178,7 @@ fn main() {
                         if let Some(from) = malakt_mahoz::update::arrived(existed, cx) {
                             view.offer_update_note(from, cx);
                         }
+                        view.offer_tutorial(cx);
                     })
                 })
                 .expect("開いたばかりのウィンドウがありません");

@@ -293,6 +293,20 @@ pub fn reveal_shell(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub fn leave_settings(window: &Window, cx: &mut App) {
+    let here = window.window_handle();
+    let views: Vec<Entity<MainView>> = cx
+        .default_global::<Views>()
+        .list
+        .iter()
+        .filter(|(w, _)| *w == here)
+        .filter_map(|(_, v)| v.upgrade())
+        .collect();
+    for view in views {
+        view.update(cx, |view, cx| view.leave_settings(cx));
+    }
+}
+
 const REVEAL_SHELL: &str = "ai.reveal_shell";
 
 fn reveal_shell_in_target(cx: &mut App) {
@@ -806,7 +820,10 @@ impl MainView {
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
             "early_update": crate::update::early(cx),
-            "update_ready": crate::update::ready_version(cx).map(|v| v.to_string()),
+            "update_ready": crate::update::ready_version(cx).map(|v| {
+                malakt_update::commit_of(&v)
+                    .map_or_else(|| v.to_string(), |_| malakt_update::title(&v))
+            }),
             "terminal_shells": shells,
             "dialog_open": self.modal != Modal::None,
             "on_top": crate::on_top::states(self.on_top, cx),

@@ -1,7 +1,8 @@
 use extism::{CurrentPlugin, Function, Manifest as Wasms, PluginBuilder, UserData, Val, Wasm, PTR};
 use malakt_words::say;
 
-use super::{answer, Budget, CallTool, HOST_CALL_TOOL, HOST_REQUEST, MEMORY_PAGES};
+use super::{answer, Budget, CallTool, HOST_CALL_TOOL, HOST_READ_FILE, HOST_REQUEST, MEMORY_PAGES};
+use crate::files::Files;
 use crate::web::Web;
 
 fn call_tool(
@@ -36,17 +37,41 @@ fn request(
     Ok(())
 }
 
+fn read_file(
+    plugin: &mut CurrentPlugin,
+    inputs: &[Val],
+    outputs: &mut [Val],
+    data: UserData<Files>,
+) -> Result<(), extism::Error> {
+    let input: String = plugin.memory_get_val(&inputs[0])?;
+    let files = data.get()?;
+    let mut files = files
+        .lock()
+        .map_err(|_| extism::Error::msg(say!("read_file を呼べません")))?;
+    let handle = plugin.memory_new((*files)(&input))?;
+    outputs[0] = plugin.memory_to_val(handle);
+    Ok(())
+}
+
 pub(super) fn call(
     wasm: Vec<u8>,
     export: &str,
     input: &str,
     call: CallTool,
     web: Web,
+    files: Files,
     budget: &std::sync::Arc<Budget>,
 ) -> Result<String, String> {
     let wasms = Wasms::new([Wasm::data(wasm)]).with_memory_max(MEMORY_PAGES);
     let function = Function::new(HOST_CALL_TOOL, [PTR], [PTR], UserData::new(call), call_tool);
     let asks = Function::new(HOST_REQUEST, [PTR], [PTR], UserData::new(web), request);
+    let reads = Function::new(
+        HOST_READ_FILE,
+        [PTR],
+        [PTR],
+        UserData::new(files),
+        read_file,
+    );
     let builder = PluginBuilder::new(wasms);
     #[cfg(target_os = "macos")]
     let builder = {
@@ -57,7 +82,7 @@ pub(super) fn call(
     let mut plugin = builder
         .with_wasi(true)
         .with_cache_disabled()
-        .with_functions([function, asks])
+        .with_functions([function, asks, reads])
         .build()
         .map_err(|e| say!("プラグインを読み込めませんでした: {e}", e))?;
     if !plugin.function_exists(export) {

@@ -21,14 +21,14 @@ v{version} にこの OS 用のファイルがありません	v{version} has no f
 v{version} に更新しました	Updated to v{version}
 v{version} に更新できませんでした。{why}	Couldn't update to v{version}. {why}
 v{version} に更新できませんでした。新しいバージョンを置いた場所（{dir}）を使えませんでした: {e}	Couldn't update to v{version}. Couldn't use the folder with the new version ({dir}): {e}
-v{version} の {file} が {sums} と合いません。更新を取りやめました。	{file} for v{version} doesn't match {sums}. The update was canceled.
-v{version} の {file} にアプリが入っていません。	{file} for v{version} doesn't contain the app.
-v{version} の {file} を取り出せませんでした: {e}	Couldn't extract {file} for v{version}: {e}
-v{version} の {sums} に {file} のハッシュがありません。	{sums} for v{version} has no hash for {file}.
+{version} の {file} が {sums} と合いません。更新を取りやめました。	{file} for {version} doesn't match {sums}. The update was canceled.
+{version} の {file} にアプリが入っていません。	{file} for {version} doesn't contain the app.
+{version} の {file} を取り出せませんでした: {e}	Couldn't extract {file} for {version}: {e}
+{version} の {sums} に {file} のハッシュがありません。	{sums} for {version} has no hash for {file}.
 v{version} はこの OS のバージョンでは動きません。OS を更新してください	v{version} doesn't run on this version of the OS. Update the OS
 v{version} は最新です	v{version} is the latest version
 v{version} をダウンロードしています	Downloading v{version}
-v{version} を入れる準備ができませんでした。{what}: {e}	Couldn't prepare v{version} for installation. {what}: {e}
+{version} を入れる準備ができませんでした。{what}: {e}	Couldn't prepare {version} for installation. {what}: {e}
 {minutes} 分後	After {minutes} min
 {path} がないため更新できません。アプリをインストールし直してください	Can't update because {path} is missing. Install the app again
 {path} に新しいバージョンを置けませんでした	Couldn't put the new version at {path}

@@ -1,6 +1,6 @@
 use anyhow::Result;
 use malakt_core::{
-    artifact::Kind,
+    artifact::{found_by, Kind},
     bots::{AiBot, BubbleLook, Speaker},
     carried,
     chats::{self, ThreadInfo, ThreadOf},
@@ -485,19 +485,26 @@ fn bubble(look: BubbleLook, page: Color, ink: Color, fill: Color, text: Color) -
     })
 }
 
-pub fn artifacts(ctx: &Ctx<'_>) -> Result<Value> {
-    let rows: Vec<Value> = ctx
-        .s
-        .artifacts()?
+pub fn artifacts(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
+    let all = ctx.s.artifacts()?;
+    let rows: Vec<Value> = all
         .iter()
-        .map(|a| {
+        .filter_map(|a| {
             let task = a.task_id.as_deref().and_then(|id| ctx.s.task(id).ok());
+            let title = task.as_ref().map(|t| t.title.as_str());
+            if !found_by(&a.title, title, q) {
+                return None;
+            }
             let mut meta = vec![a.kind.label().to_owned()];
             meta.extend(task.map(|t| t.title));
             meta.push(malakt_core::view::format_relative(a.updated_at, now_ms()));
-            json!({"id":a.id,"title":a.title,"icon":a.kind.icon(),"meta":meta.join("　")})
+            Some(json!({"id":a.id,"title":a.title,"icon":a.kind.icon(),"meta":meta.join("　")}))
         })
         .collect();
     let kinds = Kind::ALL.map(|k| json!({"id":k.as_str(),"name":k.label(),"icon":k.icon()}));
-    Ok(json!({"rows":rows,"kinds":kinds,"empty":say!("アーティファクトはまだありません。")}))
+    let empty = match all.is_empty() {
+        true => say!("アーティファクトはまだありません。").to_string(),
+        false => String::new(),
+    };
+    Ok(json!({"rows":rows,"kinds":kinds,"empty":empty}))
 }

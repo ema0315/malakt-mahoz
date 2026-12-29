@@ -10,9 +10,11 @@ use crate::discover::{
     default_dir, discover, folders, read_one, Discovery, Folder, Found, Source, ENV_DIRS, ORIGIN,
 };
 use crate::fetch::{safe_name, Fetched, Origin};
+use crate::files;
 use crate::manifest::{self, tool_name, Place};
 
 pub const SETTING_APPROVED: &str = "plugins.approved";
+const SETTING_FILES: &str = "plugins.files.";
 pub const SETTING_DIRS: &str = "plugins.dirs";
 pub const SETTING_DEFAULT: &str = "plugins.default";
 pub const CHANGED: &str =
@@ -310,8 +312,65 @@ pub fn read_settings(store: &Store) -> Result<Settings, String> {
     })
 }
 
+pub fn files_key(id: &str) -> String {
+    format!("{SETTING_FILES}{id}")
+}
+
+pub fn granted(store: &Store, id: &str) -> Result<Vec<PathBuf>, String> {
+    let saved = store.setting(&files_key(id)).map_err(|e| e.to_string())?;
+    let Some(saved) = saved else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_str(&saved)
+        .map_err(|e| say!("読むことを許可したパスの設定を読めませんでした: {e}", e))
+}
+
+fn save_granted(store: &mut Store, id: &str, paths: &[PathBuf]) -> Result<(), String> {
+    let text = serde_json::to_string(paths).map_err(|e| e.to_string())?;
+    let value = (!paths.is_empty()).then_some(text.as_str());
+    store
+        .set_setting(&files_key(id), value)
+        .map_err(|e| e.to_string())
+}
+
+pub fn grant(store: &mut Store, id: &str, chosen: &[PathBuf]) -> Result<(), String> {
+    let mut paths = granted(store, id)?;
+    for path in chosen {
+        let real = files::canonical(path).map_err(|e| {
+            say!(
+                "ファイルを読めません（{path}）: {e}",
+                path = path.display(),
+                e
+            )
+        })?;
+        if !paths.contains(&real) {
+            paths.push(real);
+        }
+    }
+    save_granted(store, id, &paths)
+}
+
+pub fn revoke(store: &mut Store, id: &str, path: &Path) -> Result<(), String> {
+    let mut paths = granted(store, id)?;
+    paths.retain(|kept| kept != path);
+    save_granted(store, id, &paths)
+}
+
+fn with_grants(store: &Store, mut plugins: Plugins) -> Plugins {
+    for plugin in &mut plugins.found.plugins {
+        match granted(store, &plugin.manifest.id) {
+            Ok(paths) => plugin.granted = paths,
+            Err(error) => plugins.error = Some(error),
+        }
+    }
+    plugins
+}
+
 pub fn load(store: &Store) -> Plugins {
-    with_settings(read_settings(store), Vec::new(), roots)
+    with_grants(
+        store,
+        with_settings(read_settings(store), Vec::new(), roots),
+    )
 }
 
 pub fn roots(settings: &Settings) -> Vec<Folder> {
@@ -324,7 +383,8 @@ pub fn load_own(store: &Store, dir: Option<PathBuf>, bundled: Vec<Found>) -> Plu
         path,
         from: Source::Default,
     });
-    with_settings(read_settings(store), bundled, |_| own.into_iter().collect())
+    let plugins = with_settings(read_settings(store), bundled, |_| own.into_iter().collect());
+    with_grants(store, plugins)
 }
 
 fn with_settings(
@@ -601,6 +661,7 @@ pub fn change(store: &mut Store, plugins: &Plugins, change: ShelfChange) -> Resu
             let found = plugins.by_hash(&hash)?;
             take_away(found)?;
             approved.remove(&found.manifest.id);
+            save_granted(store, &found.manifest.id, &[])?;
             store
                 .set_setting(&values_key(&found.manifest.id), None)
                 .and_then(|()| save_approved(store, &approved))
@@ -712,6 +773,37 @@ type = "object"
         assert!(!found.dir.exists());
         let now = shelf(&store, dir.path());
         assert!(now.plugin(&id).is_none() && now.approved.is_empty());
+    }
+
+    #[test]
+    fn allowed_paths_are_kept_per_plugin_until_taken_back_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        let id = "q7xk2mvp".to_owned();
+        let now = shelf(&store, dir.path());
+        let add = ShelfChange::Add {
+            id: id.clone(),
+            files: files(),
+        };
+        change(&mut store, &now, add).unwrap();
+        let root = files::canonical(dir.path()).unwrap();
+        let file = root.join("h3nd8wzr");
+        std::fs::write(&file, "").unwrap();
+        grant(&mut store, &id, std::slice::from_ref(&file)).unwrap();
+        grant(&mut store, &id, &[root.clone(), file.clone()]).unwrap();
+        let now = shelf(&store, dir.path());
+        assert_eq!(
+            now.plugin(&id).unwrap().granted,
+            [file.clone(), root.clone()]
+        );
+        assert!(now.plugin("c6wj3n").unwrap().granted.is_empty());
+        revoke(&mut store, &id, &root).unwrap();
+        assert_eq!(granted(&store, &id).unwrap(), [file]);
+        assert!(grant(&mut store, &id, &[root.join("t4hz9w")]).is_err());
+        let hash = now.plugin(&id).unwrap().hash.clone();
+        let now = shelf(&store, dir.path());
+        change(&mut store, &now, ShelfChange::Remove { hash }).unwrap();
+        assert!(granted(&store, &id).unwrap().is_empty());
     }
 
     const WASM: &str = "wasm_base64 = \"AGFzbQ==\"\n";

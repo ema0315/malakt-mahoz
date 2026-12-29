@@ -225,8 +225,8 @@ Tailscale で接続	Connect via Tailscale
 自動アップデートを無効にする	Turn off automatic updates
 自動アップデートを有効にする	Turn on automatic updates
 設定を保存できませんでした。{e}	Couldn't save the settings. {e}
-取ってきた v{version} を消せませんでした（{dir}）: {e}	Couldn't delete the downloaded v{version} ({dir}): {e}
-取ってきた v{version} を消せませんでした（{dir}）: {error}	Couldn't delete the downloaded v{version} ({dir}): {error}
+取ってきた {version} を消せませんでした（{dir}）: {e}	Couldn't delete the downloaded {version} ({dir}): {e}
+取ってきた {version} を消せませんでした（{dir}）: {error}	Couldn't delete the downloaded {version} ({dir}): {error}
 アプリが動いている印を付け直せませんでした: {error}	Couldn't restore the running marker: {error}
 見送るバージョンを保存できませんでした: {error}	Couldn't save the skipped version: {error}
 {text}（保存できませんでした: {error}）	{text} (Couldn't save: {error})
@@ -261,3 +261,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 プラグイン: {value}	Plugin: {value}
 {n} 件を送れません。{first}	{n} {n|task|tasks} can’t be sent. {first}
 エラーを通知の一覧に残せませんでした: {error}	Couldn’t keep the error in the notifications: {error}
+読むことを許可する	Allow reading
+プラグイン「{name}」が読むファイルを追加する	Add files for plugin "{name}" to read

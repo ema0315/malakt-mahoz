@@ -401,6 +401,13 @@ impl Syncer {
             return;
         }
         self.running.insert(account_id.to_owned());
+        if poll {
+            self.states
+                .entry(account_id.to_owned())
+                .or_default()
+                .syncing = true;
+            cx.notify();
+        }
         let id = account_id.to_owned();
         let read = self.store(
             {
@@ -446,6 +453,8 @@ impl Syncer {
         let (account, input, print) = match read {
             Ok(r) => r,
             Err(malakt_core::Error::NotFound(_)) => {
+                self.states.remove(id);
+                cx.notify();
                 self.rest(id, cx);
                 return None;
             }
@@ -465,6 +474,7 @@ impl Syncer {
         };
         if input.calendars.is_empty() {
             self.states.remove(id);
+            cx.notify();
             self.rest(id, cx);
             return None;
         }

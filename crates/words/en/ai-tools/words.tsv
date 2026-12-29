@@ -184,3 +184,12 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 列がありません: {key}	No such column: {key}
 この画面のタスクにないラベルです: {label}（ある: {labels}）	No task on this screen has this label: {label} (available: {labels})
 PC のブラウザのツールを呼ぶ: {name}	Call PC browser page tool: {name}
+ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}	Give the file as an absolute path (a leading ~ is the home folder): {path}
+テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}	This isn't text, so set as to base64, data_url or bytes: {path}
+（送った中身）	(content that was sent)
+ファイルは $file にパス、クリップボードは $clipboard に true を入れ、as の base64・data_url・text・bytes のどれかと 2 項目だけで指定してください: {mark}	Give exactly two fields, a path in $file or true in $clipboard, and base64, data_url, text or bytes in as: {mark}
+クリップボードに、送れる画像・文字・ファイル 1 つがありません	The clipboard has no image, single file or text to send
+クリップボードのファイル: {path}（{size}）	File on the clipboard: {path} ({size})
+クリップボードの画像: {width}×{height}（{size}）	Image on the clipboard: {width}×{height} ({size})
+クリップボードの画像（{size}）	Image on the clipboard ({size})
+クリップボードの文字: {n} 文字（{size}）	Text on the clipboard: {n} {n|character|characters} ({size})

@@ -120,6 +120,104 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_tutorial_is_offered_beside_a_usable_window_and_guides_one_thing_at_a_time(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    click(cx, window, "nav-all");
+    assert!(has(cx, window, "tutorial-welcome"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("tutorial-welcome {choice:?}"));
+    }
+    click(cx, window, "tutorial-start");
+    assert!(!has(cx, window, "tutorial-welcome"));
+    assert!(has(cx, window, "tutorial-add"));
+    let task = malakt_core::TaskDraft::titled("q7xk2mvp");
+    let task = write_in(cx, &view, |s| s.create_task(None, &task)).unwrap();
+    assert!(!has(cx, window, "tutorial-add"));
+    assert!(has(cx, window, "tutorial-complete"));
+    click(cx, window, "tutorial-hint-close");
+    assert!(!has(cx, window, "tutorial-complete"));
+    click(cx, window, "open-tutorial");
+    assert!(has(cx, window, "tutorial-complete"));
+    write_in(cx, &view, |s| {
+        s.set_status_as(&task.id, Status::Completed, None)
+    });
+    assert!(!has(cx, window, "tutorial-complete"));
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    assert!(!has(cx, window, "tutorial-welcome"));
+}
+
+#[gpui_kit::test]
+fn the_tutorial_hints_keep_their_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    click(cx, window, "nav-all");
+    click(cx, window, "tutorial-start");
+    assert!(has(cx, window, "tutorial-add"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("tutorial-add {choice:?}"));
+    }
+    let task = malakt_core::TaskDraft::titled("q7xk2mvp");
+    write_in(cx, &view, |s| s.create_task(None, &task)).unwrap();
+    assert!(has(cx, window, "tutorial-complete"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("tutorial-complete {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
+fn the_tutorial_offer_is_closed_for_good(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    for way in ["tutorial-card-x", "tutorial-dismiss", "escape"] {
+        write_in(cx, &view, |s| {
+            s.set_setting(malakt_core::tutorial::SETTING, None)
+        });
+        cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+        assert!(has(cx, window, "tutorial-welcome"), "{way}");
+        if way == "escape" {
+            press(cx, window, way);
+        } else {
+            click(cx, window, way);
+        }
+        assert!(!has(cx, window, "tutorial-welcome"), "{way}");
+        cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+        assert!(!has(cx, window, "tutorial-welcome"), "{way}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_tutorial_points_at_the_bot_composer_once_bots_are_open(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    click(cx, window, "tutorial-start");
+    click(cx, window, "ai-toggle");
+    assert!(has(cx, window, "tutorial-choose") || has(cx, window, "tutorial-send"));
+    assert!(!has(cx, window, "tutorial-add"));
+    click(cx, window, "tutorial-hint-close");
+    assert!(!has(cx, window, "tutorial-choose") && !has(cx, window, "tutorial-send"));
+}
+
+#[gpui_kit::test]
 fn the_first_look_applies_a_theme_at_once_and_keeps_it(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice, Preset};
     start(cx);
@@ -7022,8 +7120,8 @@ fn updater(
     cx.update(|cx| {
         cx.set_global(Updater {
             available: true,
-            check: std::sync::Arc::new(move |skipped| {
-                check_log.lock().unwrap().push(skipped);
+            check: std::sync::Arc::new(move |wanted: malakt_mahoz::update::Wanted| {
+                check_log.lock().unwrap().push(wanted.skipped);
                 check.clone()
             }),
             install: std::sync::Arc::new(move |staged| {
@@ -7128,16 +7226,24 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
     });
     click(cx, window, "app-version-commit");
     cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, Modal::None);
         let terms = malakt_mahoz::term::shared(cx).read(cx);
-        assert!(terms.tabs.iter().any(|tab| terms
-            .page(tab.id)
-            .is_some_and(|page| page.url
-                == "https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")));
+        assert_eq!(
+            terms.active_page().map(|page| page.url.as_str()),
+            Some(
+                format!(
+                    "{}0123456789abcdef0123456789abcdef01234567",
+                    malakt_mahoz::build_label::COMMITS
+                )
+                .as_str()
+            )
+        );
     });
 }
 
 #[gpui_kit::test]
 fn the_update_note_stays_over_a_usable_window_until_closed(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     let (window, view) = open(cx, wide());
     for way in ["update-note-x", "update-note-close", "escape"] {
@@ -7187,7 +7293,59 @@ fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
         let shown = version.bounds();
         assert!(shown.left() >= side.left() && shown.right() <= side.right());
         assert!(shown.bottom() <= side.bottom());
-        assert!(shown.top() >= window.find("sidebar-nav").bounds().bottom());
+        assert!(shown.top() >= window.find("bots-fold").bounds().bottom());
+    });
+}
+
+#[gpui_kit::test]
+fn the_floating_sidebar_keeps_the_version_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let (window, _) = open(cx, wide());
+    assert!(has(cx, window, "sidebar-version"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("sidebar-version {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
+fn an_early_update_card_shows_the_short_commit_and_opens_it(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let root = tempfile::tempdir().unwrap();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let staged = malakt_mahoz::update::Staged {
+        version: commit.into(),
+        ..staged_update(root.path())
+    };
+    cx.update(|cx| malakt_mahoz::update::set_early(true, cx).unwrap());
+    updater(cx, Ok(Some(staged)), Ok(()));
+    click(cx, window, "open-settings");
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            window.find("settings-update-commit").label(),
+            Some("0123456")
+        );
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("early-update-card {choice:?}"));
+    }
+    click(cx, window, "settings-update-commit");
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, Modal::None);
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        assert_eq!(
+            terms.active_page().map(|page| page.url.as_str()),
+            Some(format!("{}{commit}", malakt_mahoz::build_label::COMMITS).as_str())
+        );
     });
 }
 
@@ -18822,6 +18980,39 @@ fn due_notices_are_switched_in_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_time_notices_are_kept_stays_as_chosen_here_or_elsewhere(cx: &mut TestAppContext) {
+    use malakt_core::notice::NoticeKeep;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let section = malakt_mahoz::state::CustomizeSection::NoticeList;
+    let kept = |cx: &mut TestAppContext| store(cx, |s| s.notice_keep().unwrap());
+    let show = |cx: &mut TestAppContext| {
+        click(cx, window, "open-settings");
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+        });
+    };
+    let chosen = |cx: &mut TestAppContext, ix: usize| {
+        ui(cx, window, |window, _| {
+            assert_eq!(window.find(("notice-keep", ix)).selected(), Some(true));
+        });
+    };
+    show(cx);
+    click(cx, window, ("notice-keep", 0usize));
+    click(cx, window, "dialog-close");
+    assert_eq!(kept(cx), NoticeKeep::Day);
+    show(cx);
+    chosen(cx, 0);
+    click(cx, window, "dialog-close");
+    assert_eq!(kept(cx), NoticeKeep::Day);
+    show(cx);
+    write_in(cx, &view, |s| s.set_notice_keep(NoticeKeep::Month)).unwrap();
+    chosen(cx, 3);
+    click(cx, window, "dialog-close");
+    assert_eq!(kept(cx), NoticeKeep::Month);
+}
+
+#[gpui_kit::test]
 fn the_window_menu_opens_settings_and_switches_fullscreen_and_on_top(cx: &mut TestAppContext) {
     use malakt_mahoz::on_top;
     start(cx);
@@ -19156,7 +19347,9 @@ fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
     click(cx, window, "dialog-close");
     click(cx, window, "rail-artifacts");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
-    click(cx, window, "dialog-close");
+    assert!(found(cx, window, "artifact-search"));
+    press(cx, window, "escape");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
     click(cx, window, ("rail-bot", 0usize));
     cx.update(|cx| {
@@ -22856,6 +23049,7 @@ fn two_panes_move_rows_between_the_lists_and_undo_brings_them_back(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_long_notice_ends_left_of_the_scrollbar(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -22878,6 +23072,12 @@ fn a_long_notice_ends_left_of_the_scrollbar(cx: &mut TestAppContext) {
         let list = window.find("notices-list").bounds();
         assert!(row.right() <= list.right() - px(16.));
     });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("notices {choice:?}"));
+    }
 }
 
 #[gpui_kit::test]
@@ -25442,4 +25642,61 @@ fn the_title_of_a_dialog_moves_the_window(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
     click(cx, window, "dialog-close");
     cx.update(|cx| assert_ne!(view.read(cx).modal, Modal::Appearance));
+}
+
+#[gpui_kit::test]
+fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_settings(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::{CustomizeSection, SubModal};
+    start(cx);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("q7xk2mvp");
+    std::fs::create_dir(&dir).unwrap();
+    let toml =
+        "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\npermissions = [\"files\"]\n";
+    std::fs::write(dir.join("plugin.toml"), toml).unwrap();
+    std::fs::write(dir.join("plugin.wasm"), b"\0asm").unwrap();
+    let chosen = root.path().canonicalize().unwrap().join("k3vn8rtc");
+    std::fs::write(&chosen, "").unwrap();
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            s.set_setting(plugins::SETTING_DEFAULT, Some("off"))
+                .unwrap();
+            s.set_setting(plugins::SETTING_DIRS, Some(&folders))
+                .unwrap();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    let granted = |cx: &mut TestAppContext| {
+        cx.update(|cx| plugins::get(cx).plugin("q7xk2mvp").unwrap().granted.clone())
+    };
+    click(cx, window, ("plugin-switch", 0usize));
+    cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::EnablePlugin)));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("plugin-file", 0usize)).is_none());
+    });
+    click(cx, window, "plugin-file-add");
+    let picked = chosen.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+    cx.run_until_parked();
+    assert_eq!(granted(cx), std::slice::from_ref(&chosen));
+    click(cx, window, "plugin-approve");
+    cx.run_until_parked();
+    assert_eq!(granted(cx), std::slice::from_ref(&chosen));
+
+    click(cx, window, ("plugin-settings", 0usize));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("plugin-file", 0usize)).is_some());
+    });
+    press(cx, window, "escape");
+    assert_eq!(granted(cx), std::slice::from_ref(&chosen));
+    click(cx, window, ("plugin-settings", 0usize));
+    click(cx, window, ("plugin-file-remove", 0usize));
+    cx.run_until_parked();
+    assert!(granted(cx).is_empty());
 }
