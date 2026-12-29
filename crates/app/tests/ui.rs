@@ -22666,6 +22666,32 @@ fn two_panes_move_rows_between_the_lists_and_undo_brings_them_back(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_long_notice_ends_left_of_the_scrollbar(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.set_due_alert_hour(0).unwrap();
+            let me = db.store.create_person("q7xk2mvp", true).unwrap();
+            let draft = malakt_core::TaskDraft {
+                title: "吾輩は猫である。名前はまだ無い。".repeat(4),
+                due: Some(malakt_core::view::today()),
+                assignee_ids: vec![me.id.clone()],
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap();
+        })
+    });
+    let (window, _) = open(cx, wide());
+    cx.run_until_parked();
+    click(cx, window, "open-notices");
+    ui(cx, window, |window, _| {
+        let row = window.find(("notice", 0usize)).bounds();
+        let list = window.find("notices-list").bounds();
+        assert!(row.right() <= list.right() - px(16.));
+    });
+}
+
+#[gpui_kit::test]
 fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut TestAppContext) {
     start(cx);
     let today = malakt_core::view::today();
