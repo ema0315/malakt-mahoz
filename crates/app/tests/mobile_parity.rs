@@ -38,7 +38,6 @@ const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("expire_notices", "beat"),
     ("latest_comment_time", "add_comment"),
     ("latest_comment_written", "add_comment"),
-    ("put_failure_notice", "add_fault_notice"),
     ("put_fault_notice", "add_fault_notice"),
     ("reminder_links", "sync_agenda"),
     ("reminder_snapshot", "sync_agenda"),
