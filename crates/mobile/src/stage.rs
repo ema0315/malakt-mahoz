@@ -933,6 +933,7 @@ impl serve::Ties for Safe {
                 dir: "/n4rj9w/plugins/q7xk2mvp".into(),
                 shadowed: Vec::new(),
                 bundled: None,
+                granted: Vec::new(),
             });
         }
         for (path, from) in [
