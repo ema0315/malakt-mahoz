@@ -7366,7 +7366,7 @@ fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppCont
         );
         assert_eq!(
             window.find("settings-update-now").label(),
-            Some("更新して再起動")
+            Some("再起動して更新")
         );
     });
     click(cx, window, "settings-update-now");

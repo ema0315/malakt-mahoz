@@ -7309,6 +7309,7 @@ bundled_icons! {
     "eraser",
     "square",
     "arrow-up",
+    "circle-arrow-up",
     "refresh-cw",
     "power",
     "github",
