@@ -27,6 +27,7 @@ val Mobile.tutorial get() = base.obj("tutorial")
 
 fun Mobile.startTutorial() {
     tutorialOffered = false
+    tutorialAim = true
     act("tutorial", "step" to "start")
     window.menu = false
     window.go(Place("list", "all"))
@@ -34,6 +35,7 @@ fun Mobile.startTutorial() {
 
 fun Mobile.closeTutorial() {
     tutorialOffered = false
+    tutorialAim = false
     act("tutorial", "step" to "close")
 }
 

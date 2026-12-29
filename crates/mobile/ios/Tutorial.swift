@@ -6,6 +6,7 @@ extension Mobile {
 
     func startTutorial() {
         tutorialOffered = false
+        tutorialAim = true
         act("tutorial", ["step": "start"])
         window.menu = false
         window.go(Place("list", "all"))
@@ -13,6 +14,7 @@ extension Mobile {
 
     func closeTutorial() {
         tutorialOffered = false
+        tutorialAim = false
         act("tutorial", ["step": "close"])
     }
 

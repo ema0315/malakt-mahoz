@@ -103,40 +103,53 @@ private struct ListBody: View {
     var body: some View {
         let _ = look
         let rows = list.rows("rows")
-        Scroll(fill: true) {
-            VStack(alignment: .leading, spacing: s(3)) {
-                Head(m: m, window: window, scope: scope, list: list, add: add)
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        TabStrip(window: window, scope: scope, list: list)
-                        Filters(m: m, window: window, scope: scope, list: list)
-                    }
-                    if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
-                    ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)) }
-                    if rows.isEmpty { blank }
-                    let first = pointed
-                    ForEach(rows, id: \.rowKey) { row in
-                        if row.selfID == first {
-                            TutorialHint(m: m, tag: "tutorial-complete", text: tr("状態を押して完了にする")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+        ScrollViewReader { reader in
+            Scroll(fill: true) {
+                VStack(alignment: .leading, spacing: s(3)) {
+                    Head(m: m, window: window, scope: scope, list: list, add: add)
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            TabStrip(window: window, scope: scope, list: list)
+                            Filters(m: m, window: window, scope: scope, list: list)
                         }
-                        line(row, pointed: row.selfID == first)
-                    }
-                    if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
-                    if m.edits {
-                        if m.tutorial.text("task") == "add" {
-                            TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
+                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)) }
+                        if rows.isEmpty { blank }
+                        let first = pointed
+                        ForEach(rows, id: \.rowKey) { row in
+                            if row.selfID == first {
+                                TutorialHint(m: m, tag: "tutorial-complete", text: tr("状態を押して完了にする")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                            }
+                            line(row, pointed: row.selfID == first)
                         }
-                        QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list)
+                        if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
+                        if m.edits {
+                            if m.tutorial.text("task") == "add" {
+                                TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                            }
+                            QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
+                        }
                     }
+                    .pane(long: true)
                 }
-                .pane(long: true)
+                .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
             }
-            .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
+            .accessibilityIdentifier("list")
+            .onAppear { settle(list.strings("visible")) }
+            .onChange(of: list.strings("visible")) { settle($0) }
+            .onChange(of: window.place) { _ in settle(list.strings("visible")) }
+            .onAppear { point(reader) }
+            .onChange(of: m.tutorialAim) { _ in point(reader) }
+            .onChange(of: m.tutorial.text("task")) { _ in point(reader) }
         }
-        .accessibilityIdentifier("list")
-        .onAppear { settle(list.strings("visible")) }
-        .onChange(of: list.strings("visible")) { settle($0) }
-        .onChange(of: window.place) { _ in settle(list.strings("visible")) }
+    }
+
+    private func point(_ reader: ScrollViewProxy) {
+        guard m.tutorialAim, m.tutorial.text("task") == "add", window.place == Place("list", scope) else { return }
+        DispatchQueue.main.async {
+            m.tutorialAim = false
+            withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo("quick-row", anchor: .bottom) }
+        }
     }
 
     private func add() { m.newTask(window, scope) }

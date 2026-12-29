@@ -119,6 +119,7 @@ private let earlierKeys: [String: String] = [
     var dressing = false
     private(set) var untouched = false
     @Published var tutorialOffered = false
+    @Published var tutorialAim = false
     @Published private(set) var checking = false
     private(set) var why = ""
     @Published private(set) var shortcuts: [String: String]
