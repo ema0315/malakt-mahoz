@@ -1893,6 +1893,17 @@ open class NativeTest : Screens() {
         assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text").startsWith("中止しました") })
     }
 
+    @Test fun aStoppedAnswerIsAskedAgainWithoutRepeatingTheQuestion() {
+        val talk = thinking()
+        tap("停止")
+        until { !talk.running && talk.history.lastOrNull()?.optBoolean("again") == true }
+        stage("go")
+        tap("again")
+        until { !talk.running && talk.history.none { it.optBoolean("again") } }
+        assertEquals("", talk.fault)
+        assertEquals(listOf(CAT), asked(talk))
+    }
+
     @Test fun aBotGoesOnThinkingWhileAnotherChatIsOpen() {
         val talk = thinking()
         val bot = talk.bot

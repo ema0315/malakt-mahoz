@@ -43,6 +43,14 @@ run = "cargo test --locked -p malakt-mahoz --test buttons -- --ignored"
 description = "本物の Claude API に 2 回送り、プロンプトキャッシュが効いているかを確かめる（ANTHROPIC_API_KEY が要る。少しお金がかかる）"
 run = "cargo test --locked -p malakt-ai --test cache_live -- --ignored --nocapture"
 
+[tasks.fmt-check]
+description = "書式を確かめる"
+run = "cargo fmt --all -- --check"
+
+[tasks.clippy]
+description = "clippy を確かめる"
+run = "cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings"
+
 [tasks.lint]
 description = "書式と clippy を確かめる"
 run = [

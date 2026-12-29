@@ -586,7 +586,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         itemsIndexed(rows, key = { index, _ -> index }, contentType = { index, row -> if (row.text("kind") == "tools") "fold:$index" else null }) { index, row ->
             when (row.text("kind")) {
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)
-                "note" -> Noted(row.text("text"))
+                "note" -> Noted(row.text("text"), talk.takeIf { row.optBoolean("again") && m.writes && !talk.running }, m)
                 "tools" -> Tools(talk, row, HeadSeat(scroll, "fold:$index"))
                 "me" -> if (talk.editing?.same(talk.of(row)) == true) Rewriting(talk, row) else Said(m, row, mine, true, talk)
                 in TURNS -> Turned(m, window, talk, bot, row, theirs)
@@ -604,7 +604,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
             when (row.text("kind")) {
                 "me" -> Followed(m, talk, row, row.optJSONObject("wait"), mine)
                 "steps" -> Steps(row.rows("steps"), HeadSeat(scroll, "fold:now$index"))
-                "note" -> Noted(row.text("text"))
+                "note" -> Noted(row.text("text"), null, m)
                 else -> Writing(m, row.text("text"), theirs)
             }
         } }
@@ -645,9 +645,34 @@ private fun Rewriting(talk: Talk, row: JSONObject) = Column(Modifier.fillMaxWidt
 }
 
 @Composable
-private fun Noted(text: String) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-    Box(Modifier.fillMaxWidth(.9f).wrapContentWidth().clip(RoundedCornerShape(Round.lg)).background(glass(C.background)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(1))) { Quiet(text) }
+private fun Noted(text: String, again: Talk?, m: Mobile) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    val layers = LocalLayers.current
+    Row(
+        Modifier.fillMaxWidth(.9f).wrapContentWidth().clip(RoundedCornerShape(Round.lg)).background(glass(C.background)).edge(1.dp, C.border, RoundedCornerShape(Round.lg))
+            .padding(start = s(3), end = if (again == null) s(3) else s(1), top = s(1), bottom = s(1)),
+        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f, fill = false)) { Quiet(text) }
+        if (again != null) {
+            Box(Modifier.width(1.dp).height(u(16)).background(C.border))
+            Line(gap = 0.dp) {
+                NotedKey("refresh-cw", tr("もう一度"), "again") { again.again() }
+                NotedKey("arrow-left-right", tr("別のサービスで"), "again-else") { resendElsewhere(m, layers, again) }
+            }
+        }
+    }
 }
+
+@Composable
+private fun NotedKey(icon: String, tip: String, tag: String, run: () -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val layers = LocalLayers.current
+    Box(Modifier.size(u(32)).keep { bounds = it }.press(tag, tip, true, Color.Transparent, C.pressed, 99.dp, { layers.tip(tip, bounds) }, "", run = run), Alignment.Center) {
+        Icon(icon, size = grip(rem(1)), tint = C.primary)
+    }
+}
+
+fun resendElsewhere(m: Mobile, layers: Layers, talk: Talk) = layers.sheet { layer -> ModelSheet(m, talk, resends = true) { layers.close(layer) } }
 
 @Composable
 private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, look: Triple<Color, Color, Color?>) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
@@ -1014,7 +1039,11 @@ private fun Pills(m: Mobile, talk: Talk) = Row(Modifier.fillMaxWidth().padding(t
 private enum class SheetPage { Main, Tuning, Service, Models }
 
 @Composable
-private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
+private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, resends: Boolean = false, close: () -> Unit) {
+    val pick = { id: String ->
+        close()
+        talk.seat.model(id) { if (resends) talk.again() }
+    }
     var page by remember { mutableStateOf(SheetPage.Main) }
     val served = talk.served()
     val tunedName = if (m.knobs(served).isEmpty()) tr("エフォート") else tr("モデルの設定")
@@ -1024,7 +1053,7 @@ private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
         Txt(when (page) {
             SheetPage.Tuning -> tunedName
             SheetPage.Service -> tr("サービス")
-            else -> tr("モデル")
+            else -> if (resends) tr("別のサービスで") else tr("モデル")
         }, Modifier.align(Alignment.Center).heads(), Size.LG, lines = 1)
         if (page == SheetPage.Main) Btn(icon = "x", size = Big.S, tip = tr("閉じる"), tag = "dialog-close", modifier = Modifier.align(Alignment.CenterStart)) { close() }
         else Btn(icon = "chevron-left", size = Big.S, tip = tr("戻る"), tag = "sheet-back", modifier = Modifier.align(Alignment.CenterStart)) { page = SheetPage.Main }
@@ -1036,10 +1065,7 @@ private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
                 m.choose(id, talk.seat)
             }
             SheetPage.Models -> served.config?.let { config ->
-                ModelPick(m, config, served.model, flat = true) { id ->
-                    close()
-                    talk.seat.model(id)
-                }
+                ModelPick(m, config, served.model, flat = true, pick = pick)
             }
             else -> {
                 val scroll = rememberScrollState()
@@ -1047,7 +1073,7 @@ private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
                     if (page == SheetPage.Tuning) Tuning(m, talk, served) { page = SheetPage.Main }
                     else {
                         Surface { SheetLink("sheet-service", tr("サービス"), served.name, served.mark) { page = SheetPage.Service } }
-                        served.config?.let { Favorites(m, talk, served, it, close) }
+                        served.config?.let { Favorites(m, served, it, pick) }
                         val tuned = if (served.ready) m.tuned(served) else null
                         if (tuned != null) Surface { SheetLink("sheet-effort", tunedName, tuned) { page = SheetPage.Tuning } }
                         if (served.config != null) Surface { SheetLink("sheet-models", tr("他のモデル"), "") { page = SheetPage.Models } }
@@ -1059,7 +1085,7 @@ private fun ColumnScope.ModelSheet(m: Mobile, talk: Talk, close: () -> Unit) {
 }
 
 @Composable
-private fun Favorites(m: Mobile, talk: Talk, served: Served, config: Connection, close: () -> Unit) {
+private fun Favorites(m: Mobile, served: Served, config: Connection, pick: (String) -> Unit) {
     val rows = m.models(config)
     val picks = rows.filter { it.optBoolean("pick") }
     val first = picks.ifEmpty { rows.take(4) }
@@ -1075,10 +1101,7 @@ private fun Favorites(m: Mobile, talk: Talk, served: Served, config: Connection,
         for ((index, row) in shown.withIndex()) {
             val id = row.text("id")
             if (index > 0) Rule()
-            SheetChoice("model:$id", row.text("name"), id == served.model) {
-                close()
-                talk.seat.model(id)
-            }
+            SheetChoice("model:$id", row.text("name"), id == served.model) { pick(id) }
         }
     }
 }
@@ -1205,7 +1228,7 @@ fun ServicePick(m: Mobile, on: String, flat: Boolean = false, pick: (String) -> 
     Picker(find, { find = it }, flat = flat) {
         for (family in Family.front(groups?.let { m.shelved(rows, it) }.orEmpty(), limit)) {
             Heading(family.name)
-            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = remember(row) { Badged.of(row) }) { pick(row.text("id")) }
+            for (row in family.rows) PickRow("service:${row.text("id")}", if (row.optBoolean("signedOut")) tr("{name}・要サインイン", "name" to m.called(row)) else m.called(row), row.text("id") == on, mark = remember(row) { Badged.of(row) }) { pick(row.text("id")) }
         }
         if (rows.isEmpty()) Quiet(tr("見つかりません"), Modifier.padding(s(2)), Size.SM)
         if (m.mirrored && limit >= rows.size) PickRow("service:add", tr("サービスを追加"), false) { pick("add") }

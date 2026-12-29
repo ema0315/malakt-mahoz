@@ -82,7 +82,7 @@ struct Turned: View {
 
     @ViewBuilder private var shape: some View {
         switch row.text("kind") {
-        case "error": Fault(m: m, talk: row.flag("again") && m.writes && !talk.running ? talk : nil, text: row.text("text"))
+        case "error": Fault(m: m, talk: row.flag("again") && m.writes && !talk.running ? talk : nil, signIn: row.text("signIn"), text: row.text("text"))
         case "choices": Options(m: m, talk: talk, row: row)
         case "refs": SentRefs(m: m, talk: talk, rows: row.rows("rows"))
         case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"), seat: row.text("seat"))
@@ -108,6 +108,7 @@ private extension Dictionary where Key == String, Value == Any {
 private struct Fault: View {
     let m: Mobile
     let talk: Talk?
+    let signIn: String
     let text: String
     @Environment(\.look) private var look
 
@@ -117,7 +118,7 @@ private struct Fault: View {
             Txt(text, color: C.dangerText)
                 .wide()
                 .tap("turn-error", hold: { m.layers.menu($0, [Choice(tr("エラーをコピー"), "copy") { m.copy(text) }], .free) }, run: {})
-            if let talk { Again(m: m, talk: talk) }
+            if let talk { Again(m: m, talk: talk, signIn: signIn) }
         }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
             .pane(Round.md, tint: C.danger, inset: false)

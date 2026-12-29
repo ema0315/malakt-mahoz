@@ -1,6 +1,6 @@
 use crate::doing::{Calls, Kind};
 use malakt_words::say;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ use crate::acp_options::{
 use crate::acp_tools::{Call, Desk, SERVER, STIRRED};
 use crate::handing::Handing;
 use crate::provider::CatalogModel;
-use crate::provider::Compat;
+use crate::provider::{signed_out_text, Compat};
 use crate::shell::{self, Event, Follow, Shell, Spec, Voice};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -276,6 +276,7 @@ impl Turn {
             .into_iter()
             .map(|call| Arc::new(Mutex::new(Some(call))))
             .collect();
+        refused_sign_in().remove(self.name.as_str());
         self.outcome = Some(Ok(said));
     }
 
@@ -403,7 +404,8 @@ impl Turn {
 
     fn failed_call(&self, error: &Value, headline: &str) -> String {
         if error.get("code").and_then(Value::as_i64) == Some(AUTH_REQUIRED) {
-            return say!("{name} にサインインしていません。ターミナルで {app} を開いてサインインしてください", name = self.name, app = self.name);
+            refused_sign_in().insert(self.name.to_owned());
+            return signed_out_text(&self.name);
         }
         let message = error
             .get("message")
@@ -772,6 +774,7 @@ impl Turn {
                         )),
                     _ => {
                         self.step = Step::Done;
+                        refused_sign_in().remove(self.name.as_str());
                         self.outcome = Some(Ok(self.reply_text()));
                     }
                 }
@@ -1062,6 +1065,7 @@ impl Follow for Turn {
             );
             let text = format!("{}\n\n{note}", self.reply_text().trim_end());
             self.step = Step::Done;
+            refused_sign_in().remove(self.name.as_str());
             self.outcome = Some(Ok(text));
         } else if let Some(why) = self
             .retry
@@ -1178,6 +1182,86 @@ pub fn hold_to_the_app(spec: &mut Spec) {
     }
 }
 
+static REFUSED_SIGN_IN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn refused_sign_in() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
+    REFUSED_SIGN_IN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn is_signed_out(name: &str) -> bool {
+    refused_sign_in().contains(name)
+}
+
+fn sign_in_of(program: &str) -> &'static str {
+    match program {
+        "cursor-agent" | "agent" | "agent-host" | "codex" | "copilot" | "muse" => " login",
+        "opencode" => " auth login",
+        "goose" => " configure",
+        _ => "",
+    }
+}
+
+fn sign_in_command(command: &str, installed: &dyn Fn(&str) -> bool) -> String {
+    if command.contains("claude-agent-acp") {
+        return match installed("claude") {
+            true => "claude auth login".to_owned(),
+            false => "npx -y @anthropic-ai/claude-code auth login".to_owned(),
+        };
+    }
+    if command.contains("codex-acp") {
+        return match installed("codex") {
+            true => "codex login".to_owned(),
+            false => "npx -y @openai/codex login".to_owned(),
+        };
+    }
+    if command.contains("pi-acp") {
+        return match installed("pi") {
+            true => "pi".to_owned(),
+            false => "npx -y @mariozechner/pi-coding-agent".to_owned(),
+        };
+    }
+    let ways = ways(command);
+    let way = ways
+        .iter()
+        .find(|way| installed(&program(way)))
+        .map_or(command, String::as_str);
+    if way.starts_with(GROK_NPX) {
+        return format!("{GROK_NPX} login");
+    }
+    let program = program(way);
+    format!("{program}{}", sign_in_of(&program))
+}
+
+pub fn sign_in_line(command: &str, shell: &Shell) -> String {
+    if !shell.is_wsl() {
+        return sign_in_command(command, &shell::installed);
+    }
+    let ways = ways(command);
+    match ways.as_slice() {
+        [first, .., last] => {
+            let tries: String = ways[1..ways.len() - 1]
+                .iter()
+                .map(|way| {
+                    format!(
+                        "elif command -v {0} >/dev/null 2>&1; then {1}; ",
+                        program(way),
+                        sign_in_command(way, &|_| true)
+                    )
+                })
+                .collect();
+            format!(
+                "if command -v {} >/dev/null 2>&1; then {}; {tries}else {}; fi",
+                program(first),
+                sign_in_command(first, &|_| true),
+                sign_in_command(last, &|_| true)
+            )
+        }
+        _ => sign_in_command(command, &|_| true),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub spec: Spec,
@@ -1185,6 +1269,7 @@ pub struct Launch {
     pub missing: String,
 }
 
+const GROK_NPX: &str = "npx -y @xai-official/grok@latest";
 const SAME_AGENTS: [(&str, &[&str]); 2] = [
     ("cursor-agent", &["cursor-agent", "agent", "agent-host"]),
     (
@@ -2120,6 +2205,22 @@ mod tests {
         assert_eq!(turn.patience(), None);
         turn.line(&answer);
         assert_eq!(turn.patience(), Some(ANSWERED_PATIENCE));
+    }
+
+    #[test]
+    fn the_sign_in_is_opened_with_the_program_that_is_installed() {
+        let cursor = |have: &'static str| sign_in_command("cursor-agent acp", &move |p| p == have);
+        assert_eq!(cursor("cursor-agent"), "cursor-agent login");
+        assert_eq!(cursor("agent-host"), "agent-host login");
+        let grok = |have: &'static str| {
+            sign_in_command("npx -y @xai-official/grok@latest agent stdio", &move |p| {
+                p == have
+            })
+        };
+        assert_eq!(grok("agent-host"), "agent-host login");
+        assert_eq!(grok("npx"), "npx -y @xai-official/grok@latest login");
+        let claude = "npx -y @agentclientprotocol/claude-agent-acp";
+        assert_eq!(sign_in_command(claude, &|_| true), "claude auth login");
     }
 
     fn own_tool(kind: &str) -> String {

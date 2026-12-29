@@ -432,6 +432,16 @@ fn release_notes_start_at_the_last_release_not_at_an_early_tag() {
 }
 
 #[test]
+fn each_tested_os_runs_clippy_after_its_test_build() {
+    let workflow = checked_out(script("../.github/workflows/ci.yml"));
+    let (_, test) = workflow.split_once("\n  test:\n").unwrap();
+    let (test, _) = test.split_once("\n  bench:\n").unwrap();
+    assert!(test.contains(
+        "cargo build --workspace --locked --tests --examples --keep-going\n      - name: clippy を実行する\n        timeout-minutes: 20\n        run: mise run clippy\n"
+    ));
+}
+
+#[test]
 fn each_tested_os_asks_for_its_early_build_only_from_main() {
     let workflow = checked_out(script("../.github/workflows/ci.yml"));
     let (_, test) = workflow.split_once("\n  test:\n").unwrap();
