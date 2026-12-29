@@ -4095,6 +4095,63 @@ every_place!(
     picks_cursor_effort_and_fast_here
 );
 
+fn picks_chatgpt_fast_and_persistent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_h3nd8wzr".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_v6tn2kcl".into());
+    account.save(&*world.config.keys).unwrap();
+    malakt_ai::chatgpt::access_token(&*world.config.keys, &|_, _| {
+        Ok((
+            200,
+            json!({"access_token": "at_q7xk2mvp", "refresh_token": "rt_v6tn2kcl", "expires_in": 3600}),
+        ))
+    })
+    .unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.set_provider(Provider::ChatGpt, cx);
+            s.set_model("gpt-6.3-astra", cx);
+        })
+    });
+    until_here(cx, &here, "ChatGPT のサインイン", |s| {
+        s.on_chatgpt_plan()
+    });
+
+    click_here(cx, &here, "ai-pick-model");
+    click_here(cx, &here, "ai-pick-switch-fast");
+    click_here(cx, &here, "ai-pick-switch-persistent");
+    press_here(cx, &here, "escape");
+    until_here(cx, &here, "選んだ指定", |s| {
+        let values = s.model_values("gpt-6.3-astra");
+        ["fast", "persistent"]
+            .iter()
+            .all(|id| malakt_ai::cursor::param_value(&values, id) == Some("true"))
+    });
+    world.reply(json!({"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "吾輩は猫である。"}]},
+    ]}));
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "ChatGPT の返事", |s| {
+        !s.busy && matches!(s.items.last(), Some(Item::Assistant(_)))
+    });
+
+    let body = world.sent.lock().unwrap()[0].clone();
+    assert_eq!(body["service_tier"], "fast", "{spot:?}");
+    assert_eq!(
+        body["reasoning"]["experimental"]["persistent"]["deadline"], "24h",
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_sends_the_chatgpt_switches_picked_there,
+    picks_chatgpt_fast_and_persistent_here
+);
+
 #[cfg(unix)]
 fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     cx: &mut TestAppContext,

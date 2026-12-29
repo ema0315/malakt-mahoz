@@ -33,6 +33,14 @@ fn unsent(error: ureq::Error) -> String {
     }
 }
 
+fn wait_for(body: &Value) -> Duration {
+    match body["stream"] == true {
+        _ if malakt_ai::speed::outlasts(body) => malakt_ai::speed::PERSISTENT_WAIT,
+        true => STREAMED,
+        false => WHOLE,
+    }
+}
+
 struct Heard<R> {
     body: R,
     turn: Option<Going>,
@@ -76,10 +84,6 @@ impl Post {
     fn sent(self, says: &dyn Fn(&str)) -> Result<Value, String> {
         self.checked().map_err(|why| why.to_string())?;
         let plan = self.endpoint.plan;
-        let limit = match self.body["stream"] == true {
-            true => STREAMED,
-            false => WHOLE,
-        };
         let mut request = self
             .agent
             .post(&self.endpoint.url)
@@ -88,7 +92,7 @@ impl Post {
             .http_status_as_error(false)
             .max_redirects(0)
             .timeout_connect(Some(CONNECT))
-            .timeout_global(Some(limit))
+            .timeout_global(Some(wait_for(&self.body)))
             .build();
         for (name, value) in &self.endpoint.headers {
             request = request.header(*name, value.as_str());
@@ -463,6 +467,19 @@ mod tests {
     use std::collections::VecDeque;
 
     const TEXT: &str = "吾輩は猫である。";
+
+    #[test]
+    fn a_persistent_request_is_waited_for_longer_than_a_streamed_one() {
+        assert_eq!(wait_for(&json!({})), WHOLE);
+        assert_eq!(wait_for(&json!({"stream": true})), STREAMED);
+        let mut body = json!({"stream": true});
+        malakt_ai::speed::Speed {
+            fast: false,
+            persistent: true,
+        }
+        .put(&mut body);
+        assert_eq!(wait_for(&body), malakt_ai::speed::PERSISTENT_WAIT);
+    }
 
     fn asked() -> Value {
         json!({"model":"rsv9ct","reasoning_effort":"high","messages":[

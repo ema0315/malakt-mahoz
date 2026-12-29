@@ -1,7 +1,7 @@
 mod common;
 use common::{
-    add_tab, click_menu_item, drop_on, drop_text_on, key, pump, round_corners_show_what_is_around,
-    shell_menu, store, wait_for_rooms,
+    add_tab, click_menu_item, drop_on, drop_text_on, key, pick_menu_item, pump,
+    round_corners_show_what_is_around, shell_menu, store, wait_for_rooms,
 };
 
 use std::cell::{Cell, RefCell};
@@ -8595,8 +8595,153 @@ fn many_tabs_shrink_and_list_the_rest_here(cx: &mut TestAppContext, spot: ShellS
     click(&mut on, window, ("term-list-close", near as usize));
     pump(cx, &mut on);
     assert_eq!(terms(&mut on, |t| t.pages.len()), 29, "{spot:?}");
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        let at = format!("{spot:?} {choice:?}");
+        round_corners_show_what_is_around(&mut on, window, &at);
+        click(&mut on, window, "term-list");
+        round_corners_show_what_is_around(&mut on, window, &at);
+        press(&mut on, window, "escape");
+    }
 }
 every_shell_place!(
     every_shell_place_shrinks_many_tabs_and_lists_the_rest,
     many_tabs_shrink_and_list_the_rest_here
+);
+
+fn tabs_line_up_beside_the_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    for n in 0..2 {
+        on.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| {
+                t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+            })
+        });
+        pump(cx, &mut on);
+    }
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(true, cx)));
+    pump(cx, &mut on);
+    let pages: Vec<u64> = terms(&mut on, |t| t.pages.iter().map(|p| p.id).collect());
+    ui(&mut on, window, |window, _| {
+        let one = window.find(("browser-tab", pages[0] as usize)).bounds();
+        let two = window.find(("browser-tab", pages[1] as usize)).bounds();
+        assert_eq!(one.left(), two.left(), "{spot:?}");
+        assert!(two.top() >= one.bottom(), "{spot:?}");
+    });
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, window, &format!("{spot:?} {choice:?}"));
+    }
+    click(&mut on, window, ("browser-tab", pages[0] as usize));
+    pump(cx, &mut on);
+    assert_eq!(
+        terms(&mut on, |t| t.active_page().map(|p| p.id)),
+        Some(pages[0]),
+        "{spot:?}"
+    );
+    click(&mut on, window, ("term-close", pages[0] as usize));
+    pump(cx, &mut on);
+    assert_eq!(terms(&mut on, |t| t.pages.len()), 1, "{spot:?}");
+    assert_eq!(setting(cx, "browser.tab_beside").as_deref(), Some("1"));
+}
+every_shell_place!(
+    every_shell_place_lines_the_tabs_up_beside_the_page,
+    tabs_line_up_beside_the_page_here
+);
+
+fn a_plus_follows_the_last_tab_of_the_column_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    for n in 0..30 {
+        on.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| {
+                t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+            })
+        });
+        pump(cx, &mut on);
+    }
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(true, cx)));
+    pump(cx, &mut on);
+    let last = terms(&mut on, |t| t.pages.last().map(|p| p.id)).expect("q7xk2mvp");
+    ui(&mut on, window, |window, cx| {
+        let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.)));
+        window.scroll("term-tabs", delta, cx);
+    });
+    ui(&mut on, window, |window, _| {
+        let strip = window.find("term-tabs").bounds();
+        let tab = window.find(("browser-tab", last as usize)).bounds();
+        let plus = window.find("term-new-below").bounds();
+        assert!(plus.top() >= tab.bottom(), "{spot:?}");
+        assert!(plus.bottom() <= strip.bottom(), "{spot:?}");
+        assert!(plus.right() < strip.center().x, "{spot:?}");
+        assert!(tab.right() <= strip.right() - px(16.), "{spot:?}");
+    });
+    click(&mut on, window, "term-new-below");
+    pick_menu_item(&mut on, window, "ブラウザ");
+    pump(cx, &mut on);
+    assert_eq!(terms(&mut on, |t| t.pages.len()), 31, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_keeps_a_plus_below_the_last_tab,
+    a_plus_follows_the_last_tab_of_the_column_here
+);
+
+fn a_page_shown_by_a_bot_stays_in_the_browser_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    let pages: Vec<u64> = (0..2)
+        .map(|n| {
+            let url = format!("https://q7xk2mvp.example/{n}");
+            cx.update(|cx| {
+                term::shared(cx).update(cx, |terms, cx| terms.open_page_behind(&url, cx))
+            })
+            .expect("q7xk2mvp")
+        })
+        .collect();
+    pump(cx, &mut on);
+
+    cx.update(|cx| {
+        malakt_mahoz::ai_tools::run_view_tool(
+            "browser",
+            &json!({"action": "show", "tab": pages[1]}),
+            None,
+            cx,
+        )
+    })
+    .unwrap();
+    pump(cx, &mut on);
+
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+        place,
+        "{spot:?}"
+    );
+    assert_eq!(
+        terms(cx, |t| t.active_page().map(|p| p.id)),
+        Some(pages[1]),
+        "{spot:?}"
+    );
+    assert!(
+        visible(&mut on, window, ("browser-tab", pages[1] as usize)),
+        "{spot:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_keeps_a_page_shown_by_a_bot_in_the_browser,
+    a_page_shown_by_a_bot_stays_in_the_browser_here
 );

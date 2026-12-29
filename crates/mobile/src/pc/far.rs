@@ -1100,16 +1100,24 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
 }
 
 fn tell(far: &Far, ask: Value) -> Result<Value> {
+    asked(far, ask, far.edit)
+}
+
+fn read(far: &Far, ask: Value) -> Result<Value> {
+    asked(far, ask, true)
+}
+
+fn asked(far: &Far, ask: Value, allowed: bool) -> Result<Value> {
     let live = live(far).context(Away)?;
     ensure!(live.link().open(), Away);
-    ensure!(far.edit, malakt_words::tell(VIEW_ONLY));
+    ensure!(allowed, malakt_words::tell(VIEW_ONLY));
     let said = live.ask(ask)?;
     Ok(if said.is_object() { said } else { json!({}) })
 }
 
 fn running_until(far: &Far, ask: &Value) -> Option<Value> {
     let chat = ask["id"].as_str().filter(|_| ask["thread"].is_null())?;
-    let said = tell(far, json!({"do": "follow", "chat": chat, "peek": true})).ok()?;
+    let said = read(far, json!({"do": "follow", "chat": chat, "peek": true})).ok()?;
     (said["running"] == true).then(|| said["until"].clone())
 }
 
@@ -1122,16 +1130,16 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let moving = live.moves(Move::Write);
     let edit = &original["edit"];
     let text = edit["text"].as_str().or(ask["values"]["message"].as_str());
-    let said = tell(
-        &far,
-        match original["follow"] == true {
-            true => json!({"do": "follow", "chat": id}),
-            false => json!({
+    let said = match original["follow"] == true {
+        true => read(&far, json!({"do": "follow", "chat": id})),
+        false => tell(
+            &far,
+            json!({
                 "do": "say", "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
                 "workspace": original["workspace"], "text": text, "files": original["files"],
             }),
-        },
-    );
+        ),
+    };
     drop(moving);
     if said.as_ref().is_ok_and(|said| said["running"] != false) {
         loop {

@@ -231,6 +231,7 @@ pub struct Terms {
     pub(crate) saved_page_groups: Option<String>,
     pub task_side: bool,
     pub task_side_width: f32,
+    pub tabs_beside: bool,
     pub(crate) new_windows: crate::browser::NewWindows,
     pub(crate) popups_asked: Vec<String>,
     pub usage: Option<u64>,
@@ -432,6 +433,7 @@ impl Terms {
             saved_page_groups: None,
             task_side: false,
             task_side_width: crate::browser::TASK_SIDE_WIDTH,
+            tabs_beside: false,
             new_windows: Default::default(),
             popups_asked: Vec::new(),
             usage: None,
@@ -455,6 +457,7 @@ impl Terms {
             terms.reload_net(cx);
             terms.restore_pages(cx);
             terms.restore_task_side(cx);
+            terms.restore_tabs_beside(cx);
             terms.settle_active();
             terms.restore_print_setup(cx);
         }

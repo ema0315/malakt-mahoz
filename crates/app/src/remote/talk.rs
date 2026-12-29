@@ -297,7 +297,12 @@ impl Remote {
             return idle;
         };
         let asked = seen.items.iter().enumerate().rev().find(|(at, item)| {
-            matches!(item, Item::User(_)) && seen.waiting_at(*at, parallel, cx).is_none()
+            let sent = match item {
+                Item::User(_) => true,
+                Item::Files(_) => seen.files_alone(*at),
+                _ => false,
+            };
+            sent && seen.waiting_at(*at, parallel, cx).is_none()
         });
         let Some((at, _)) = asked else {
             return idle;

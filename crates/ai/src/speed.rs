@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -8,6 +9,12 @@ use crate::seat;
 
 const PERSISTENT: &str = "persistent";
 const PERSISTENT_MODEL: &str = "gpt-6.3-astra";
+
+pub const PERSISTENT_WAIT: Duration = Duration::from_secs(25 * 60 * 60);
+
+pub fn outlasts(body: &Value) -> bool {
+    !body["reasoning"]["experimental"]["persistent"].is_null()
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Speed {
@@ -151,6 +158,20 @@ mod tests {
         );
         assert!(body["reasoning"]["effort"].is_null());
         assert_eq!(body["tools"], json!([{"type": "clock"}]));
+    }
+
+    #[test]
+    fn only_a_persistent_request_waits_past_its_deadline() {
+        let mut body = json!({});
+        Speed::default().put(&mut body);
+        assert!(!outlasts(&body));
+        let persistent = Speed {
+            fast: false,
+            persistent: true,
+        };
+        persistent.put(&mut body);
+        assert!(outlasts(&body));
+        assert!(PERSISTENT_WAIT > Duration::from_secs(24 * 60 * 60));
     }
 
     #[test]

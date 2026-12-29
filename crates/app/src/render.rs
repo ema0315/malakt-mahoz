@@ -535,6 +535,7 @@ pub(crate) enum SettingKey {
     Import,
     Download(crate::download_settings::DownloadRow),
     BrowserData,
+    TabsBeside,
     AlertTimed,
     AlertDate,
     AlertHour,
@@ -10118,6 +10119,13 @@ impl MainView {
                     mark!("容量"),
                 ]),
             ),
+            Setting::new(
+                Section::Browser,
+                SettingKey::TabsBeside,
+                say!("タブを縦に並べる"),
+                None,
+                list(&[mark!("ブラウザ"), mark!("ターミナル"), mark!("タブ"), mark!("左")]),
+            ),
         ]);
         all
     }
@@ -11009,6 +11017,21 @@ impl MainView {
                         Switch::new("reminders-switch").checked(on).on_click(
                             cx.listener(|this, _: &bool, _, cx| this.toggle_reminders(cx)),
                         ),
+                        cx,
+                    )
+                }
+                SettingKey::TabsBeside => {
+                    let on = crate::term::shared(cx).read(cx).tabs_beside;
+                    on_off(
+                        on,
+                        Switch::new("tabs-beside-switch")
+                            .checked(on)
+                            .on_click(cx.listener(|_, on: &bool, _, cx| {
+                                let on = *on;
+                                crate::term::shared(cx)
+                                    .update(cx, |terms, cx| terms.set_tabs_beside(on, cx));
+                                cx.notify();
+                            })),
                         cx,
                     )
                 }
