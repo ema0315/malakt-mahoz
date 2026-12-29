@@ -24,7 +24,7 @@ pub const WATCH_ASK: &str = "AiWatchInstruction";
 pub const AUTO_UPDATE: &str = "update.auto";
 const UPDATE_OFF: &str = "off";
 
-const IN_A_TERMINAL: [&str; 50] = [
+const IN_A_TERMINAL: [&str; 51] = [
     LANGUAGE,
     "AutoUpdate",
     "TaskStatus",
@@ -49,6 +49,7 @@ const IN_A_TERMINAL: [&str; 50] = [
     "AiWatchMinutes",
     WATCH_ASK,
     "AiCatchOs",
+    "NoticeKeep",
     "AlertTimed",
     "AlertDate",
     "AlertHour",
@@ -385,6 +386,7 @@ mod tests {
                 WATCH_ASK,
                 "AiCatchOs",
                 manage::CATCH,
+                "NoticeKeep",
                 "AlertTimed",
                 "AlertDate",
                 "AlertHour",
@@ -486,6 +488,19 @@ mod tests {
         change(&mut s, LANGUAGE, row.next().unwrap()).unwrap();
         let kept = s.setting(settings::LANGUAGE).unwrap();
         assert_eq!(kept.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn the_keep_of_the_notices_is_chosen_here_for_the_app() {
+        let mut s = Store::open_in_memory().unwrap();
+        let row = named(&mut s, "NoticeKeep");
+        assert_eq!(row.shown(), "1 週間");
+        change(&mut s, row.field.as_deref().unwrap(), row.next().unwrap()).unwrap();
+        assert_eq!(named(&mut s, "NoticeKeep").shown(), "1 か月");
+        assert_eq!(
+            s.notice_keep().unwrap(),
+            malakt_core::notice::NoticeKeep::Month
+        );
     }
 
     #[test]

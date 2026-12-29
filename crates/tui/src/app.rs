@@ -54,7 +54,7 @@ use crate::lookup::{self, Answered, Listed, Lookups, Want};
 use crate::manage::{self, Change, Manage, Page};
 use crate::meter::{self, Meters};
 use crate::model::{self, Around, Chooser, Known, Next};
-use crate::notices;
+use crate::notices::{self, NoticeList};
 use crate::pages;
 use crate::react::{self, React};
 use crate::seat::{self, Seat};
@@ -573,7 +573,7 @@ pub enum Pane {
         react: Option<Box<React>>,
     },
     Shell(u32),
-    Notices(Option<String>),
+    Notices(Box<NoticeList>),
     Home(Landing),
     Pages(Option<String>),
     Settings {
@@ -643,7 +643,7 @@ pub struct App {
     seen_by_someone: bool,
     used_at: i64,
     verifying: Option<Verifying>,
-    copying: Option<String>,
+    pub(crate) copying: Option<String>,
     pub app_open: bool,
     desk: Option<Desk>,
     sent: HashMap<u64, (String, String)>,
@@ -670,6 +670,7 @@ pub struct App {
     pub shells: BTreeMap<u32, Tab>,
     next_shell: u32,
     pub notices: Vec<Notice>,
+    pub notice_tasks: HashMap<String, Status>,
     pub unread: u32,
     pub pages: Vec<Info>,
     pub workspaces: Vec<Workspace>,
@@ -760,6 +761,7 @@ impl App {
             shells: BTreeMap::new(),
             next_shell: 1,
             notices: Vec::new(),
+            notice_tasks: Default::default(),
             unread: 0,
             pages: Vec::new(),
             workspaces: Vec::new(),
@@ -843,6 +845,7 @@ impl App {
         self.workspaces = self.store.workspaces()?;
         self.notices = self.store.notices(notices::SHOWN)?;
         self.unread = self.store.unread_notice_count()?;
+        self.notice_tasks = self.store.notice_task_statuses(notices::SHOWN)?;
         self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
@@ -2353,7 +2356,7 @@ impl App {
                     None => self.key_settings(at, bot, editor, key),
                 },
             },
-            Pane::Notices(held) => next = self.key_notices(held, key),
+            Pane::Notices(listed) => next = self.key_notices(listed, key),
             Pane::Pages(held) => self.key_pages(held, key),
             Pane::Home(home) => next = self.key_home(home, key),
         }
@@ -3658,13 +3661,13 @@ impl App {
                     }) => {
                         *at = (*at + 1).min(self.listed.len().saturating_sub(1));
                     }
-                    Some(Pane::Notices(held)) => {
-                        if let Some(at) = notices::chosen(&self.notices, held.as_deref()) {
+                    Some(Pane::Notices(listed)) => {
+                        if let Some(at) = notices::chosen(&self.notices, listed.held.as_deref()) {
                             let at = match up {
                                 true => at.saturating_sub(1),
                                 false => (at + 1).min(self.notices.len() - 1),
                             };
-                            *held = Some(self.notices[at].id.clone());
+                            listed.held = Some(self.notices[at].id.clone());
                         }
                     }
                     Some(Pane::Home(_)) => {
@@ -3765,8 +3768,8 @@ impl App {
                 home.held = landed.map(|(id, _)| id);
                 true
             }
-            Some(Pane::Notices(held)) => {
-                *held = self.notices.get(ix).map(|n| n.id.clone());
+            Some(Pane::Notices(listed)) => {
+                listed.held = self.notices.get(ix).map(|n| n.id.clone());
                 true
             }
             Some(Pane::Tasks(list)) => {
