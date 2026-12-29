@@ -693,7 +693,7 @@ pub fn base(s: &Store) -> Result<Value> {
         "clockAt":ends,
         "services":services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":pcs::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
         "seats":seat::shown(s)?,"aiPromoHidden":s.setting(saved::AI_PROMO_HIDDEN)?.as_deref() == Some("1"),
-        "arrange":switched(s, saved::ARRANGE)?,"track":switched(s, saved::TRACK)?,"mainBot":main.name,"mainBotId":main.id
+        "arrange":switched(s, saved::ARRANGE)?,"track":switched(s, saved::TRACK)?,"mainBot":main.name,"mainBotId":main.id,"tutorial":crate::tutorial::shown(s)?
     }))
 }
 

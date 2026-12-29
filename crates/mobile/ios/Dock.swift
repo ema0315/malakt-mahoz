@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum Stop: Hashable {
-    case tasks, bots, bot(String), place(Place), notices, artifacts, drafts, opener, more
+    case tasks, bots, bot(String), place(Place), notices, artifacts, drafts, opener, tutorial, more
 
     var tag: String {
         switch self {
@@ -14,6 +14,7 @@ enum Stop: Hashable {
         case .artifacts: return "dock:artifacts"
         case .drafts: return "dock:drafts"
         case .opener: return "dock:opener"
+        case .tutorial: return "dock:tutorial"
         case .more: return "dock:more"
         }
     }
@@ -27,6 +28,7 @@ enum Stop: Hashable {
         case "dock:artifacts": self = .artifacts
         case "dock:drafts": self = .drafts
         case "dock:opener": self = .opener
+        case "dock:tutorial": self = .tutorial
         default:
             let parts = tag.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
             if tag.hasPrefix("dock:bot:") { self = .bot(String(tag.dropFirst("dock:bot:".count))) }
@@ -84,7 +86,7 @@ extension Mobile {
 
     var spareStops: [StopLook] {
         var seen = Set(dock)
-        let menu: [Stop] = [.tasks, .bots, .notices, .artifacts, .drafts, .opener] + panes().map { stop(at: $0.1) } + windows.map { stop(at: $0.place) }
+        let menu: [Stop] = [.tasks, .bots, .notices, .artifacts, .drafts, .opener, .tutorial] + panes().map { stop(at: $0.1) } + windows.map { stop(at: $0.place) }
         return menu.filter { seen.insert($0).inserted }.compactMap(stopLook)
     }
 
@@ -113,6 +115,7 @@ extension Mobile {
         case .artifacts: return StopLook(stop: stop, name: tr("アーティファクト", of: "page"), icon: "panels-top-left")
         case .drafts: return drafts.left.isEmpty ? nil : StopLook(stop: stop, name: tr("書きかけ"), icon: "pen")
         case .opener: return StopLook(stop: stop, name: tr("新しいウィンドウ"), icon: "plus")
+        case .tutorial: return StopLook(stop: stop, name: tr("チュートリアル"), icon: "circle-question-mark")
         case .more: return StopLook(stop: stop, name: tr("その他", of: "dock"), icon: "ellipsis")
         case let .place(place):
             if place.kind == "artifact" {
@@ -206,6 +209,7 @@ extension Mobile {
         case .artifacts: artifacts()
         case .drafts: unfinished()
         case .opener: pickPane()
+        case .tutorial: startTutorial()
         case .more:
             dismissKeyboard()
             window.menu.toggle()

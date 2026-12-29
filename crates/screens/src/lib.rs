@@ -13,6 +13,7 @@ pub mod studio;
 #[path = "../../term/src/palette.rs"]
 pub mod terminal_palette;
 pub mod tui;
+pub mod tutorial;
 
 use anyhow::{ensure, Result};
 use malakt_core::{lock, now_ms, Store};

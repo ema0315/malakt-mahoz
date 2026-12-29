@@ -434,6 +434,7 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
                     History(m, window, talk, bot, Modifier.weight(1f))
                     if (talk.thread == null) Tray(m, talk, bot)
                     if (talk.gone) BotGone(m, talk)
+                    if (m.writes) TutorialTalk(m, talk)
                     if (m.writes || talk.running) Talkbox(m, talk, bot)
                 }
             }

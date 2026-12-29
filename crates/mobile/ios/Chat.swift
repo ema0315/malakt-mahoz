@@ -614,6 +614,7 @@ private struct Conversation<Top: View>: View {
                 VStack(spacing: 0) {
                     if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
                     if talk.gone { BotGone(m: m, talk: talk) }
+                    if m.writes { TutorialTalk(m: m, talk: talk) }
                     if m.writes || talk.running { Talkbox(m: m, talk: talk, bot: bot) }
                 }
             }

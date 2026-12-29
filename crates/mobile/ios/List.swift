@@ -114,9 +114,20 @@ private struct ListBody: View {
                     if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
                     ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)) }
                     if rows.isEmpty { blank }
-                    ForEach(rows, id: \.rowKey) { row in line(row) }
+                    let first = pointed
+                    ForEach(rows, id: \.rowKey) { row in
+                        if row.selfID == first {
+                            TutorialHint(m: m, tag: "tutorial-complete", text: tr("状態を押して完了にする")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                        }
+                        line(row, pointed: row.selfID == first)
+                    }
                     if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
-                    if m.edits { QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list) }
+                    if m.edits {
+                        if m.tutorial.text("task") == "add" {
+                            TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                        }
+                        QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list)
+                    }
                 }
                 .pane(long: true)
             }
@@ -150,11 +161,16 @@ private struct ListBody: View {
         .padding(.vertical, s(8)).wide(.center).bottomLine()
     }
 
-    @ViewBuilder private func line(_ row: Record) -> some View {
+    private var pointed: String? {
+        guard m.tutorial.text("task") == "complete" else { return nil }
+        return list.rows("rows").first { $0.text("kind") != "folder" && !$0.flag("closed") }?.selfID
+    }
+
+    @ViewBuilder private func line(_ row: Record, pointed: Bool) -> some View {
         let cards = Look.cards
         Group {
             if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: cards) }
-            else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : []) }
+            else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
         }
         .padding(.horizontal, cards ? s(2) : 0).padding(.vertical, cards ? s(1) : 0)
     }
@@ -501,6 +517,7 @@ private struct TaskRow: View {
     let row: Record
     let card: Bool
     let among: [String]
+    let pointed: Bool
     @Environment(\.look) private var look
 
     var body: some View {
@@ -564,7 +581,9 @@ private struct TaskRow: View {
         let column = cell.selfID
         let hold = columnMenu(column)
         switch column {
-        case "status": Cell("status:\(id)", hold: hold, { m.menuOf($0, "status", ["id": id]) }) { StatusBadge(cell.obj("status")) }
+        case "status":
+            Cell("status:\(id)", hold: hold, { m.menuOf($0, "status", ["id": id]) }) { StatusBadge(cell.obj("status")) }
+                .overlay { if pointed { Capsule().strokeBorder(C.primary, lineWidth: 2).allowsHitTesting(false) } }
         case "priority": Cell("priority:\(id)", hold: hold, { m.menuOf($0, "priority", ["id": id]) }) { PriorityLabel(cell.obj("priority")) }
         case "assignee": Cell("people:\(id)", hold: hold, { m.menuOf($0, "people", ["id": id]) }) { People(people: cell.rows("people")) }
         case "due":

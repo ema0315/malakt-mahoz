@@ -4861,6 +4861,18 @@ open class NativeTest : Screens() {
         assertTrue(m.layers.stack.isEmpty())
     }
 
+    @Test fun theTutorialCardStartsTheHintsAndTheMenuStartsThemAgain() {
+        on { tutorialOffered = true }
+        await("tutorial-start")
+        tap("tutorial-start")
+        await("tutorial-add")
+        assertFalse(shown("tutorial-card"))
+        tap("tutorial-hint-close")
+        until { !m.tutorial.optBoolean("on") }
+        on { startTutorial() }
+        await("tutorial-add")
+    }
+
     @Test fun theFirstLookFollowsTheAiPromo() {
         on { dressing = true }
         assertTrue(promoted())

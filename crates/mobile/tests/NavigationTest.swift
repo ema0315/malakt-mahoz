@@ -743,7 +743,7 @@ private let turnLimit = 120
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
             ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
-            ("first look", firstLook), ("first look after the promo", firstLookAfterPromo),
+            ("first look", firstLook), ("first look after the promo", firstLookAfterPromo), ("tutorial", tutorial),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
             made.append(("still dock on \(place.kind)", { [self] in try await dockStill(place.kind == "bot" ? Place("bot", bot) : place) }))
@@ -2236,6 +2236,21 @@ private let turnLimit = 120
         check(m.layers.stack.isEmpty, "first look only once")
         if let worn { try await put("settings", "", "preset", worn) }
         try await m.load()
+    }
+
+    private func tutorial() async throws {
+        m.tutorialOffered = true
+        await wait("tutorial card") { shows("tutorial-start") }
+        await capture("tutorial-card")
+        await tap("tutorial-start")
+        await wait("first tutorial hint") { shows("tutorial-add") }
+        check(!shows("tutorial-start"), "card after the start")
+        await capture("tutorial-hint")
+        await tap("tutorial-hint-close")
+        await wait("closed tutorial") { !m.tutorial.flag("on") }
+        m.startTutorial()
+        await wait("tutorial again") { shows("tutorial-add") }
+        m.closeTutorial()
     }
 
     private func firstLookAfterPromo() async throws {
