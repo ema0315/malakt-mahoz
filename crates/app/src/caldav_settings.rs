@@ -254,6 +254,7 @@ pub struct CalDavSettings {
     add_error: Option<SharedString>,
     error: Option<SharedString>,
     removing: Option<Removing>,
+    refreshing: std::collections::HashSet<malakt_core::Id>,
     opened: Option<Id>,
     _subscriptions: Vec<Subscription>,
 }
@@ -304,6 +305,7 @@ impl CalDavSettings {
             add_error: None,
             error: None,
             removing: None,
+            refreshing: Default::default(),
             opened: None,
             _subscriptions: subs,
         }
@@ -857,6 +859,8 @@ impl CalDavSettings {
         };
         let (discover, secrets) = (caldav.discover.clone(), caldav.secrets.clone());
         let account = account.clone();
+        self.refreshing.insert(account.id.clone());
+        cx.notify();
         let task = cx.background_executor().spawn({
             let account = account.clone();
             async move {
@@ -887,6 +891,7 @@ impl CalDavSettings {
                 }
                 let id = account.id.clone();
                 this.syncer.update(cx, |s, cx| s.request(&id, true, cx));
+                this.refreshing.remove(&id);
                 cx.notify();
             });
         })
@@ -1102,7 +1107,8 @@ impl CalDavSettings {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
-        let state = self.syncer.read(cx).state(&account.id);
+        let mut state = self.syncer.read(cx).state(&account.id);
+        state.syncing |= self.refreshing.contains(&account.id);
         let synced = self
             .db
             .read(cx)
