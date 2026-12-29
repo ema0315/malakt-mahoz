@@ -120,6 +120,9 @@ pub enum Cmd {
     SetTaskSide {
         on: bool,
     },
+    SetTabsBeside {
+        on: bool,
+    },
     SetTaskSideWidth {
         width: f32,
         save: bool,
@@ -304,6 +307,7 @@ macro_rules! plain_fields {
             show_downloads,
             task_side,
             task_side_width,
+            tabs_beside,
             usage,
             closed_pages,
             focus_ai,
@@ -463,6 +467,7 @@ impl ipc::Shared for Terms {
                 again,
             } => self.find_in_page(id, &query, backwards, again, cx),
             Cmd::SetTaskSide { on } => self.set_task_side(on, cx),
+            Cmd::SetTabsBeside { on } => self.set_tabs_beside(on, cx),
             Cmd::SetTaskSideWidth { width, save } => self.set_task_side_width(width, save, cx),
             Cmd::ClearBrowserData => {
                 if let Err(error) = self.clear_browser_data(cx) {

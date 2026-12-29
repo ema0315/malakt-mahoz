@@ -37,6 +37,7 @@ const TAB_TASKS_SETTING: &str = "browser.tab_tasks";
 const TAB_ICONS_SETTING: &str = "browser.tab_icons";
 const TAB_GROUPS_SETTING: &str = "browser.tab_groups";
 const TASK_SIDE_SETTING: &str = "browser.task_side";
+const TABS_BESIDE_SETTING: &str = "browser.tab_beside";
 const TASK_SIDE_WIDTH_SETTING: &str = "browser.task_side.width";
 pub const TASK_SIDE_WIDTH: f32 = 420.;
 pub const TASK_SIDE_MIN: f32 = 300.;
@@ -1009,6 +1010,30 @@ impl Terms {
             Err(e) => self.fail(say!("タスクの詳細の表示を保存できませんでした: {e}", e), cx),
         }
         cx.notify();
+    }
+
+    pub fn set_tabs_beside(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::SetTabsBeside { on }) {
+            return;
+        }
+        if self.tabs_beside == on {
+            return;
+        }
+        let saved = self.db.update(cx, |db, _| {
+            db.store.set_setting(TABS_BESIDE_SETTING, on.then_some("1"))
+        });
+        match saved {
+            Ok(()) => self.tabs_beside = on,
+            Err(e) => self.fail(say!("タブの並べ方を保存できませんでした: {e}", e), cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn restore_tabs_beside(&mut self, cx: &mut Context<Self>) {
+        match self.db.read(cx).store.setting(TABS_BESIDE_SETTING) {
+            Ok(on) => self.tabs_beside = on.as_deref() == Some("1"),
+            Err(e) => self.fail(say!("タブの並べ方を読めませんでした: {e}", e), cx),
+        }
     }
 
     pub fn set_task_side_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
