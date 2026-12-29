@@ -1356,7 +1356,7 @@ pub struct Session {
     running: Option<shell::Handle>,
     cli_thinking: bool,
     cli_doing: Option<String>,
-    job_title: Option<String>,
+    pub job_title: Option<String>,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     desk: Option<wired::Desk>,

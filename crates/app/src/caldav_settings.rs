@@ -1082,7 +1082,13 @@ impl CalDavSettings {
                         .size_4()
                         .text_color(theme.muted_foreground),
                 )
-                .child(div().flex_1().min_w_0().flex().child(pick)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!slim, |d| d.flex())
+                        .child(pick),
+                ),
         )
     }
 
