@@ -2593,6 +2593,25 @@ impl MainView {
         }
     }
 
+    pub(crate) fn has_draft(&self, cx: &App) -> bool {
+        let inputs = &self.inputs;
+        let written = |text: SharedString| !text.trim().is_empty();
+        self.holds_typed(cx)
+            || self.attaching > 0
+            || !self.task_typed.is_empty()
+            || written(inputs.comment.read(cx).value())
+            || written(inputs.subtask.read(cx).value())
+            || written(inputs.quick_add.read(cx).value())
+            || [&self.ai_pane, &self.hosted, &self.bot_pane]
+                .into_iter()
+                .flatten()
+                .any(|pane| pane.read(cx).has_draft(cx))
+            || self
+                .children
+                .values()
+                .any(|child| child.read(cx).has_draft(cx))
+    }
+
     pub(crate) fn drop_bot_pane(&mut self, cx: &mut Context<Self>) {
         if let Some(pane) = self.bot_pane.take() {
             crate::ai_view::keep_dropped(pane, cx);

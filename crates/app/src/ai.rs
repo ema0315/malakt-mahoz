@@ -2801,6 +2801,32 @@ impl Session {
             .collect()
     }
 
+    fn holds_work(&self) -> bool {
+        self.busy
+            || self.pending.is_some()
+            || !self.queued.is_empty()
+            || !self.routing.is_empty()
+            || !self.arranging.is_empty()
+            || !self.tracking.is_empty()
+            || self.running.is_some()
+            || self.agent_handles.iter().any(|h| !h.is_done())
+    }
+
+    pub fn busy_anywhere(&self, cx: &App) -> bool {
+        self.holds_work()
+            || self.background.iter().any(|conv| {
+                conv.busy
+                    || conv.pending.is_some()
+                    || !conv.queued.is_empty()
+                    || !conv.routing.is_empty()
+                    || conv.running.is_some()
+                    || conv.agent_handles.iter().any(|h| !h.is_done())
+            })
+            || self.parallel.iter().any(|p| !p.done)
+            || self.guests.iter().any(|g| g.session.read(cx).holds_work())
+            || follow::works(cx)()
+    }
+
     pub fn lit_bots(&self, bots: &[AiBot], main: Option<&str>, cx: &App) -> HashSet<String> {
         self.working_bots(cx)
             .into_iter()

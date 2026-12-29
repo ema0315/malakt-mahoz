@@ -215,6 +215,7 @@ struct Shared {
     place: Arc<Mutex<Option<String>>>,
     exited: AtomicBool,
     typed: AtomicBool,
+    line_open: AtomicBool,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -508,6 +509,7 @@ impl Terminal {
             size: Mutex::new(size),
             exited: AtomicBool::new(false),
             typed: AtomicBool::new(false),
+            line_open: AtomicBool::new(false),
             on_event: Box::new(on_event),
         });
         let config = Config {
@@ -550,6 +552,7 @@ impl Terminal {
             size: Mutex::new(window_size(cols, rows, (8, 16))),
             exited: AtomicBool::new(false),
             typed: AtomicBool::new(false),
+            line_open: AtomicBool::new(false),
             on_event: Box::new(on_event),
         });
         let term = Term::new(
@@ -652,6 +655,7 @@ impl Terminal {
             Out::Write { bytes, typed } => {
                 if typed {
                     self.mark_typed();
+                    self.note_line(&bytes);
                 }
                 self.write(bytes);
             }
@@ -682,6 +686,19 @@ impl Terminal {
         self.shared.typed.store(true, Ordering::SeqCst);
     }
 
+    pub fn pid(&self) -> Option<u32> {
+        self.shared.pid
+    }
+
+    pub fn line_open(&self) -> bool {
+        self.shared.line_open.load(Ordering::SeqCst)
+    }
+
+    fn note_line(&self, bytes: &[u8]) {
+        let open = line_after(self.line_open(), bytes);
+        self.shared.line_open.store(open, Ordering::SeqCst);
+    }
+
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {
         self.shared.write(bytes.into());
     }
@@ -689,6 +706,7 @@ impl Terminal {
     pub fn input(&self, text: &str) {
         self.to_bottom();
         self.mark_typed();
+        self.note_line(text.as_bytes());
         self.write(text.as_bytes());
     }
 
@@ -698,6 +716,7 @@ impl Terminal {
             Some(bytes) => {
                 self.to_bottom();
                 self.mark_typed();
+                self.note_line(&bytes);
                 self.write(bytes);
                 true
             }
@@ -709,7 +728,9 @@ impl Terminal {
         let bracketed = self.mode().contains(TermMode::BRACKETED_PASTE);
         self.to_bottom();
         self.mark_typed();
-        self.write(keys::paste(text, bracketed));
+        let bytes = keys::paste(text, bracketed);
+        self.note_line(&bytes);
+        self.write(bytes);
     }
 
     fn mode(&self) -> TermMode {
@@ -1078,6 +1099,20 @@ impl Drop for Terminal {
     }
 }
 
+fn line_after(open: bool, bytes: &[u8]) -> bool {
+    const RECALL: [&[u8]; 4] = [b"\x1b[A", b"\x1b[B", b"\x1bOA", b"\x1bOB"];
+    const PASTE: &[u8] = b"\x1b[200~";
+    if bytes.starts_with(PASTE) || RECALL.contains(&bytes) {
+        return true;
+    }
+    match bytes {
+        [0x1b, ..] | [0x7f] | [0x08] => open,
+        [.., b'\r' | b'\n' | 0x03 | 0x15] => false,
+        [] => open,
+        _ => true,
+    }
+}
+
 fn drawn_cursor(cells: &[Cell], inverse: &[bool], cols: usize) -> Option<(usize, usize)> {
     let mut found = None;
     for (row, line) in inverse.chunks(cols).enumerate() {
@@ -1181,6 +1216,19 @@ pub fn block_rects(c: char) -> Option<(Vec<[f32; 4]>, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_stays_open_from_the_first_character_until_it_is_sent_or_dropped() {
+        let typed = |keys: &[&[u8]]| keys.iter().fold(false, |open, key| line_after(open, key));
+        assert!(typed(&[b"l"]));
+        assert!(typed(&[b"\x1b[A"]));
+        assert!(typed(&[b"\x1b[200~ls\r\x1b[201~"]));
+        assert!(typed(&[b"l", b"\x1b[D", b"\x7f"]));
+        assert!(!typed(&[b"ls\r"]));
+        assert!(!typed(&[b"l", b"\x03"]));
+        assert!(!typed(&[b"l", b"\x15"]));
+        assert!(!typed(&[b"\x1b[D"]));
+    }
 
     #[test]
     fn powerline_triangles_fill_the_cell() {
