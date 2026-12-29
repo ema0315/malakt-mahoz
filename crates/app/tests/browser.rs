@@ -8553,3 +8553,50 @@ fn a_task_deleted_elsewhere_leaves_its_page_open_and_is_gone_from_the_side(
     });
     assert!(!side_shows_the_task);
 }
+
+fn many_tabs_shrink_and_list_the_rest_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    for n in 0..30 {
+        on.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| {
+                t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+            })
+        });
+        pump(cx, &mut on);
+    }
+    ui(&mut on, window, |_, _| {});
+    let pages: Vec<u64> = terms(&mut on, |t| t.pages.iter().map(|p| p.id).collect());
+    let chosen = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let near = pages[pages.len() - 2];
+    let other = pages[pages.len() - 3];
+    ui(&mut on, window, |window, _| {
+        assert!(window.try_find("scrollbar-term-tabs").is_none(), "{spot:?}");
+        let strip = window.find("term-tabs").bounds();
+        let open = window.find(("browser-tab", chosen as usize)).bounds();
+        let close = window.find(("term-close", chosen as usize)).bounds();
+        assert!(open.left() >= strip.left(), "{spot:?}");
+        assert!(close.right() <= strip.right(), "{spot:?}");
+        let one = window.find(("browser-tab", near as usize)).bounds();
+        let two = window.find(("browser-tab", other as usize)).bounds();
+        assert_eq!(one.size.width, two.size.width, "{spot:?}");
+        assert!(one.size.width < open.size.width, "{spot:?}");
+    });
+    click(&mut on, window, "term-list");
+    click(&mut on, window, ("term-list-tab", near as usize));
+    pump(cx, &mut on);
+    assert_eq!(
+        terms(&mut on, |t| t.active_page().map(|p| p.id)),
+        Some(near),
+        "{spot:?}"
+    );
+    click(&mut on, window, "term-list");
+    click(&mut on, window, ("term-list-close", near as usize));
+    pump(cx, &mut on);
+    assert_eq!(terms(&mut on, |t| t.pages.len()), 29, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_shrinks_many_tabs_and_lists_the_rest,
+    many_tabs_shrink_and_list_the_rest_here
+);
