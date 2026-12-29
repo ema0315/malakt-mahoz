@@ -1,7 +1,7 @@
 mod common;
 use common::{
-    add_tab, click_menu_item, drop_on, drop_text_on, key, pump, round_corners_show_what_is_around,
-    shell_menu, store, wait_for_rooms,
+    add_tab, click_menu_item, drop_on, drop_text_on, key, pick_menu_item, pump,
+    round_corners_show_what_is_around, shell_menu, store, wait_for_rooms,
 };
 
 use std::cell::{Cell, RefCell};
@@ -8659,6 +8659,44 @@ fn tabs_line_up_beside_the_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
 every_shell_place!(
     every_shell_place_lines_the_tabs_up_beside_the_page,
     tabs_line_up_beside_the_page_here
+);
+
+fn a_plus_follows_the_last_tab_of_the_column_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    for n in 0..30 {
+        on.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| {
+                t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+            })
+        });
+        pump(cx, &mut on);
+    }
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(true, cx)));
+    pump(cx, &mut on);
+    let last = terms(&mut on, |t| t.pages.last().map(|p| p.id)).expect("q7xk2mvp");
+    ui(&mut on, window, |window, cx| {
+        let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.)));
+        window.scroll("term-tabs", delta, cx);
+    });
+    ui(&mut on, window, |window, _| {
+        let strip = window.find("term-tabs").bounds();
+        let tab = window.find(("browser-tab", last as usize)).bounds();
+        let plus = window.find("term-new-below").bounds();
+        assert!(plus.top() >= tab.bottom(), "{spot:?}");
+        assert!(plus.bottom() <= strip.bottom(), "{spot:?}");
+        assert!(plus.right() < strip.center().x, "{spot:?}");
+        assert!(tab.right() <= strip.right() - px(16.), "{spot:?}");
+    });
+    click(&mut on, window, "term-new-below");
+    pick_menu_item(&mut on, window, "ブラウザ");
+    pump(cx, &mut on);
+    assert_eq!(terms(&mut on, |t| t.pages.len()), 31, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_keeps_a_plus_below_the_last_tab,
+    a_plus_follows_the_last_tab_of_the_column_here
 );
 
 fn a_page_shown_by_a_bot_stays_in_the_browser_here(cx: &mut TestAppContext, spot: ShellSpot) {

@@ -940,6 +940,7 @@ const TAB_CLOSABLE: f32 = 150.;
 const TAB_ICON: f32 = 36.;
 const TAB_CHIP: f32 = 84.;
 const TAB_COLUMN: f32 = 220.;
+const TAB_BAR_GUTTER: f32 = 16.;
 
 type TabView = (Option<u64>, usize, Pixels);
 
@@ -7979,6 +7980,7 @@ impl AiPane {
                         .flex_1()
                         .min_h_0()
                         .p_1()
+                        .pr(px(TAB_BAR_GUTTER))
                         .overflow_y_scroll()
                 } else if shrunk {
                     d.flex_grow(1000.)
@@ -8254,6 +8256,87 @@ impl AiPane {
                 })
             });
         }
+        let new_tab = |id: &'static str, anchor: Anchor| {
+            let (shared_for_add, profiles, chosen, ai_label) = (
+                shared_for_add.clone(),
+                profiles.clone(),
+                chosen.clone(),
+                ai_label.clone(),
+            );
+            icon_button(id, "plus", say!("新しいタブ")).pop_menu_at(
+                anchor,
+                move |mut menu, window, cx| {
+                    if !ai_visible {
+                        let shared = shared_for_add.clone();
+                        menu = menu
+                            .item(
+                                PopupMenuItem::new(ai_label.clone())
+                                    .icon(app_icon("bot"))
+                                    .on_click(move |_, _, cx| {
+                                        shared.update(cx, |terms, cx| terms.show_ai(cx))
+                                    }),
+                            )
+                            .separator();
+                    }
+                    let (terminal, page) = (shared_for_add.clone(), shared_for_add.clone());
+                    let (shared, profiles, chosen) =
+                        (shared_for_add.clone(), profiles.clone(), chosen.clone());
+                    let menu = menu
+                        .item(
+                            PopupMenuItem::new(say!("ターミナル"))
+                                .icon(app_icon("square-terminal"))
+                                .on_click(move |_, _, cx| {
+                                    terminal.update(cx, |terms, cx| {
+                                        terms.open(None, None, cx);
+                                    })
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(say!("ブラウザ"))
+                                .icon(app_icon("globe"))
+                                .on_click(move |_, _, cx| {
+                                    page.update(cx, |terms, cx| {
+                                        terms.open_page(crate::browser::BLANK, cx);
+                                    })
+                                }),
+                        )
+                        .separator();
+                    menu.submenu_with_icon(
+                        Some(app_icon("terminal")),
+                        say!("シェルを選ぶ"),
+                        window,
+                        cx,
+                        move |mut menu, _, _| {
+                            for (id, name) in &profiles {
+                                let (shared, id) = (shared.clone(), id.clone());
+                                menu = menu.item(
+                                    PopupMenuItem::new(name.clone())
+                                        .icon(app_icon(if chosen.as_ref() == Some(&id) {
+                                            "check"
+                                        } else {
+                                            "terminal"
+                                        }))
+                                        .on_click(move |_, _, cx| {
+                                            shared.update(cx, |terms, cx| {
+                                                terms.open(Some(&id), None, cx);
+                                            })
+                                        }),
+                                );
+                            }
+                            menu
+                        },
+                    )
+                },
+            )
+        };
+        if beside {
+            tabs = tabs.child(
+                row()
+                    .flex_none()
+                    .pl_2()
+                    .child(new_tab("term-new-below", Anchor::TopLeft)),
+            );
+        }
         let area = row()
             .id("term-tab-area")
             .flex_1()
@@ -8296,7 +8379,7 @@ impl AiPane {
                 .absolute()
                 .size_full()
             })
-            .children(ai_tab.map(|tab| tab.when(beside, |d| d.mx_1())))
+            .children(ai_tab.map(|tab| tab.when(beside, |d| d.ml_1().mr(px(TAB_BAR_GUTTER)))))
             .child(tabs)
             .when(!beside, |d| d.child(self.render_strip_grip()))
             .when(beside, |d| {
@@ -8331,73 +8414,7 @@ impl AiPane {
                             }),
                     )
                 })
-                .child(
-                    icon_button("term-new", "plus", say!("新しいタブ")).pop_menu_at(
-                        Anchor::TopRight,
-                        move |mut menu, window, cx| {
-                            if !ai_visible {
-                                let shared = shared_for_add.clone();
-                                menu = menu
-                                    .item(
-                                        PopupMenuItem::new(ai_label.clone())
-                                            .icon(app_icon("bot"))
-                                            .on_click(move |_, _, cx| {
-                                                shared.update(cx, |terms, cx| terms.show_ai(cx))
-                                            }),
-                                    )
-                                    .separator();
-                            }
-                            let (terminal, page) = (shared_for_add.clone(), shared_for_add.clone());
-                            let (shared, profiles, chosen) =
-                                (shared_for_add.clone(), profiles.clone(), chosen.clone());
-                            let menu = menu
-                                .item(
-                                    PopupMenuItem::new(say!("ターミナル"))
-                                        .icon(app_icon("square-terminal"))
-                                        .on_click(move |_, _, cx| {
-                                            terminal.update(cx, |terms, cx| {
-                                                terms.open(None, None, cx);
-                                            })
-                                        }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(say!("ブラウザ"))
-                                        .icon(app_icon("globe"))
-                                        .on_click(move |_, _, cx| {
-                                            page.update(cx, |terms, cx| {
-                                                terms.open_page(crate::browser::BLANK, cx);
-                                            })
-                                        }),
-                                )
-                                .separator();
-                            menu.submenu_with_icon(
-                                Some(app_icon("terminal")),
-                                say!("シェルを選ぶ"),
-                                window,
-                                cx,
-                                move |mut menu, _, _| {
-                                    for (id, name) in &profiles {
-                                        let (shared, id) = (shared.clone(), id.clone());
-                                        menu = menu.item(
-                                            PopupMenuItem::new(name.clone())
-                                                .icon(app_icon(if chosen.as_ref() == Some(&id) {
-                                                    "check"
-                                                } else {
-                                                    "terminal"
-                                                }))
-                                                .on_click(move |_, _, cx| {
-                                                    shared.update(cx, |terms, cx| {
-                                                        terms.open(Some(&id), None, cx);
-                                                    })
-                                                }),
-                                        );
-                                    }
-                                    menu
-                                },
-                            )
-                        },
-                    ),
-                )
+                .child(new_tab("term-new", Anchor::TopRight))
                 .when(!background.is_empty(), |d| {
                     d.child(
                         icon_button("term-background", "layers", say!("バックグラウンド"))
