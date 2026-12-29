@@ -5677,8 +5677,13 @@ mod tests {
 
     #[test]
     fn tools_named_for_a_job_follow_the_unchanged_usual_ones() {
-        let usual = crate::toolbox::worker_in_detail(every_tool(), &[], 17_000);
-        let named = crate::toolbox::worker_in_detail(every_tool(), &["set_appearance"], 17_000);
+        let usual =
+            crate::toolbox::worker_in_detail(every_tool(), &[], crate::compact::FIXED_TOKENS);
+        let named = crate::toolbox::worker_in_detail(
+            every_tool(),
+            &["set_appearance"],
+            crate::compact::FIXED_TOKENS,
+        );
         assert_eq!(&named[..usual.len()], usual.as_slice());
         assert_eq!(named.len(), usual.len() + 1);
     }
