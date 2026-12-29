@@ -416,8 +416,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[0, 1, 2]);
         let told = |mark: Value| fill(&mark, None, &Made::new()).unwrap_err();
-        assert!(told(json!({"$file": path})).contains("\"as\""));
-        assert!(told(json!({"$file": path, "as": "k3vb8wza"})).contains("\"as\""));
+        let forms = "as の base64・data_url・text・bytes";
+        assert!(told(json!({"$file": path})).contains(forms));
+        assert!(told(json!({"$file": path, "as": "k3vb8wza"})).contains(forms));
         assert!(told(json!({"$file": "q7xk2mvp.bin", "as": "base64"})).contains("絶対パス"));
         assert!(told(json!({"$file": path, "as": "text"})).contains("bytes"));
         let missing = dir.path().join("y9fz3wqd").to_string_lossy().into_owned();
