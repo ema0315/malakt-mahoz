@@ -876,10 +876,9 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
         .gap_2()
         .items_start()
         .child(
-            div()
+            crate::build_label::build_label("settings-version-label", "v", cx)
                 .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                .text_color(theme.muted_foreground),
         )
         .children(crate::update::ready_version(cx).map(|version| {
             col()
@@ -923,18 +922,13 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
 }
 
 fn sidebar_version(rem: Pixels, cx: &App) -> impl IntoElement {
-    let version = concat!("v", env!("CARGO_PKG_VERSION"));
-    div()
-        .id("sidebar-version")
-        .aria_label(version)
+    crate::build_label::build_label("sidebar-version", "v", cx)
         .flex_none()
         .px(rem * 0.75)
         .pt_1()
         .pb_2()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(version)
-        .test_support()
 }
 
 fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
@@ -11102,13 +11096,9 @@ impl MainView {
                         cx,
                     )
                 }
-                SettingKey::Version => div()
-                    .id("app-version")
-                    .aria_label(env!("CARGO_PKG_VERSION"))
+                SettingKey::Version => crate::build_label::build_label("app-version", "", cx)
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(env!("CARGO_PKG_VERSION"))
-                    .test_support()
                     .into_any_element(),
                 SettingKey::AutoUpdate => {
                     let on = crate::update::enabled(cx);

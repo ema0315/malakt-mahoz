@@ -22,6 +22,7 @@ mod bot_look;
 pub mod browser;
 pub mod browser_popup;
 pub mod bubbles;
+pub mod build_label;
 pub mod caldav;
 mod caldav_settings;
 mod caret;

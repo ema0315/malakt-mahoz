@@ -7107,6 +7107,36 @@ fn settings_show_the_version_of_the_app_without_an_updater(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::build_label::Build {
+            version: "1.0.20261207".into(),
+            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        })
+    });
+    let (window, view) = open(cx, wide());
+    click(cx, window, "open-settings");
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Update, window, cx)
+        })
+    });
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("app-version").label(), Some("1.0.20261207"));
+        assert_eq!(window.find("app-version-commit").label(), Some("0123456"));
+    });
+    click(cx, window, "app-version-commit");
+    cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        assert!(terms.tabs.iter().any(|tab| terms
+            .page(tab.id)
+            .is_some_and(|page| page.url
+                == "https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")));
+    });
+}
+
+#[gpui_kit::test]
 fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
     start(cx);
     let (window, _) = open(cx, wide());
