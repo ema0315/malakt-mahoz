@@ -2930,6 +2930,14 @@ private let turnLimit = 120
         m.layers.clear()
     }
 
+    private func step(_ from: [CGFloat], _ to: [CGFloat]) -> (gap: CGFloat, move: CGFloat) {
+        (max(abs(from[1] - from[0]), abs(to[1] - from[0])), abs(to[0] - from[0]))
+    }
+
+    private func leap(_ step: (gap: CGFloat, move: CGFloat)) -> (gap: CGFloat, move: CGFloat, jumped: Bool) {
+        (step.gap, step.move, step.gap > 8 && step.move > step.gap * 0.6)
+    }
+
     private func glides() async throws {
         check(Stick.lift(top: 8, height: 300, head: 30, gap: 4) == 0, "heading of a card below the top")
         check(Stick.lift(top: 3, height: 300, head: 30, gap: 4) == 1, "heading held at the top")
@@ -2946,6 +2954,8 @@ private let turnLimit = 120
         check(Glide.snapped(from: 41, to: 0, top: 0), "reset to the top")
         check(!Glide.snapped(from: 40, to: 0, top: 0), "last step of a move to the top")
         check(!Glide.snapped(from: 400, to: 1, top: 0), "move that stops below the top")
+        check(!leap(step([679, 756], [697, 708])).jumped, "step toward the end from before a row left")
+        check(leap(step([756, 756], [708, 708])).jumped, "move at the end as a row left")
         let talk = try await talking("cat")
         await lengthen(talk)
         await settle(1)
@@ -2959,10 +2969,10 @@ private let turnLimit = 120
         await wait("answer that glides", 60) { !talk.running && said(talk, "bot").count == 4 }
         await settle(1)
         film.stop()
-        let steps = zip(film.frames, film.frames.dropFirst()).map { (gap: abs($1[1] - $0[0]), move: abs($1[0] - $0[0])) }
-        let jumps = steps.filter { $0.gap > 8 && $0.move > $0.gap * 0.6 }
+        let steps = zip(film.frames, film.frames.dropFirst()).map { leap(step($0, $1)) }
+        let jumps = steps.filter { $0.jumped }.map { (gap: $0.gap, move: $0.move) }
         check(steps.contains { $0.move > 1 }, "chat moved to the new message")
-        for at in steps.indices.filter({ steps[$0].gap > 8 && steps[$0].move > steps[$0].gap * 0.6 }).prefix(3) {
+        for at in steps.indices.filter({ steps[$0].jumped }).prefix(3) {
             for frame in max(0, at - 3)...min(film.frames.count - 1, at + 4) { say("Jump at \(at), frame \(frame): \(film.frames[frame])") }
         }
         check(jumps.isEmpty, "chat jumped by \(jumps.prefix(8))")
