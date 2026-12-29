@@ -945,6 +945,14 @@ impl SyncWindow {
                 .p_4()
                 .bg(theme.overlay)
                 .child(
+                    crate::render::overlay_grip("sync-removal-grip", cx)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(crate::render::HEADER_HEIGHT),
+                )
+                .child(
                     col()
                         .id("sync-removal")
                         .w_full()
