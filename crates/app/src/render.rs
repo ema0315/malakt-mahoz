@@ -2465,6 +2465,18 @@ impl MainView {
             )
             .when(!self.bots_folded, |d| d.child(self.bot_rows(cx)))
             .child(ws_end);
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        let version = div()
+            .id("sidebar-version")
+            .aria_label(version)
+            .flex_none()
+            .px(rem * 0.75)
+            .pt_1()
+            .pb_2()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(version)
+            .test_support();
         let inner = col()
             .id("sidebar")
             .size_full()
@@ -2475,11 +2487,12 @@ impl MainView {
             .map(|d| {
                 if floating {
                     d.child(floating_card(glass(theme.sidebar, cx), edges, cx))
-                        .child(card_inside(edges).child(nav))
+                        .child(card_inside(edges).child(nav).child(version))
                 } else {
                     d.bg(glass(theme.sidebar, cx))
                         .border_color(theme.sidebar_border)
                         .child(nav)
+                        .child(version)
                 }
             })
             .test_support()
