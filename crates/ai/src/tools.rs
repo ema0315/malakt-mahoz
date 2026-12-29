@@ -2529,7 +2529,7 @@ fn execute_built_in(
         "get_notice_keep" => notice_keep_json(store)?,
         "set_notice_keep" => {
             let code = required(args, "keep")?;
-            let keep = malakt_core::notice::NoticeKeep::parse(&code)
+            let keep = malakt_core::notice::NoticeKeep::parse(code)
                 .ok_or_else(|| format!("keep が正しくありません: {code}"))?;
             store.set_notice_keep(keep).map_err(core)?;
             notice_keep_json(store)?
