@@ -8661,6 +8661,45 @@ every_shell_place!(
     tabs_line_up_beside_the_page_here
 );
 
+fn switch_checked(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<bool> {
+    let mut checked = None;
+    ui(cx, window, |window, _| {
+        checked = window.find("tabs-beside-switch").checked()
+    });
+    checked
+}
+
+#[gpui_kit::test]
+fn the_vertical_tabs_switch_keeps_what_was_chosen_and_shows_changes_from_elsewhere(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    open_browser_settings(cx, window, &view);
+    assert_eq!(switch_checked(cx, window), Some(false));
+    press(cx, window, "escape");
+    assert_eq!(setting(cx, "browser.tab_beside"), None);
+    open_browser_settings(cx, window, &view);
+    click(cx, window, "tabs-beside-switch");
+    assert_eq!(setting(cx, "browser.tab_beside").as_deref(), Some("1"));
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(false, cx)));
+    cx.run_until_parked();
+    assert_eq!(switch_checked(cx, window), Some(false));
+    press(cx, window, "escape");
+    assert_eq!(setting(cx, "browser.tab_beside"), None);
+}
+
+#[gpui_kit::test]
+fn vertical_tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store.set_setting("browser.tab_beside", Some("1")).unwrap();
+    let _world = start(cx, store);
+    let (window, view) = open(cx);
+    assert!(terms(cx, |t| t.tabs_beside));
+    open_browser_settings(cx, window, &view);
+    assert_eq!(switch_checked(cx, window), Some(true));
+}
+
 fn a_plus_follows_the_last_tab_of_the_column_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let _world = start_for(cx, spot);
     let here = shell_place(cx, spot);

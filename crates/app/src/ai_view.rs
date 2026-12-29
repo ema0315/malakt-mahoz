@@ -7772,9 +7772,7 @@ impl AiPane {
                                     .size_full(),
                                 ),
                         )
-                    })
-                    .test_support()
-                    .track_focus(&self.shell_focus);
+                    });
                 match column {
                     Some(column) => d.child(
                         div()
@@ -7788,6 +7786,8 @@ impl AiPane {
                     None => d.child(body),
                 }
             })
+            .test_support()
+            .track_focus(&self.shell_focus)
             .into_any_element()
     }
 

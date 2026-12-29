@@ -3686,6 +3686,56 @@ fn a_phone_follows_an_answer_it_did_not_ask_for(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_view_only_phone_follows_an_answer_to_a_file_sent_alone(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    let (_store, dir, bot, mut here) = start_waiting(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let own = tempfile::tempdir().unwrap();
+    let path = own.path().join("w8dk3r.txt");
+    std::fs::write(&path, "とんと見当がつかぬ").unwrap();
+    let put = json!({"op": "native", "action": "chat_attach", "path": path});
+    let part = phone.ask(cx, put).unwrap();
+    let id = phones(cx)[0].id.clone();
+    with(cx, |remote, cx| remote.can_edit(&id, false, cx));
+    phone.wait(cx, "閲覧のみに変わる", |info| info["can"] == false);
+    let chat = malakt_core::new_id();
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "", "files": [part]});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    here.hears(cx, "書きはじめる", |said| {
+        said["text"] == "書生という"
+    });
+    let follow = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot, "follow": true}, "values": {}});
+    let gate = dir.path().join("gate");
+    let followed = during(cx, || {
+        std::thread::scope(|scope| {
+            let following = scope.spawn(|| phone.now(follow));
+            let start = std::time::Instant::now();
+            let mut after = 0;
+            while !following.is_finished() && start.elapsed() < Duration::from_secs(2) {
+                let watch = json!({"link": "watch", "chat": chat, "after": after});
+                let shown = phone.now(watch).unwrap();
+                if shown["running"] == true && shown["text"] == "書生という" {
+                    break;
+                }
+                after = shown["revision"].as_u64().unwrap_or_default();
+            }
+            let attached = !following.is_finished() && start.elapsed() < Duration::from_secs(2);
+            std::fs::write(&gate, "").unwrap();
+            following.join().unwrap().map(|said| (attached, said))
+        })
+    });
+    let (attached, _) = followed.unwrap();
+    assert!(attached, "途中の返事がスマホに届かない");
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let shown = phone.ask(cx, talk).unwrap();
+    assert!(shown.to_string().contains("書生という人間"), "{shown}");
+}
+
+#[gpui_kit::test]
 fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;
