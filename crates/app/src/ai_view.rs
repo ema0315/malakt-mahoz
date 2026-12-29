@@ -1666,6 +1666,27 @@ impl AiPane {
         }
     }
 
+    pub(crate) fn has_draft(&self, cx: &App) -> bool {
+        let written = |text: SharedString| !text.trim().is_empty();
+        written(self.input.read(cx).value())
+            || written(self.shell_input.read(cx).value())
+            || (self.editing.is_some() && written(self.edit_input.read(cx).value()))
+            || !self.left_texts.is_empty()
+            || !self.session.read(cx).files.is_empty()
+            || self
+                .left_carried
+                .values()
+                .any(|session| !session.read(cx).files.is_empty())
+            || self
+                .branch
+                .as_ref()
+                .is_some_and(|branch| branch.read(cx).has_draft(cx))
+            || self
+                .panes
+                .as_ref()
+                .is_some_and(|panes| panes.read(cx).has_draft(cx))
+    }
+
     fn new_chat_here(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_edit(window, cx);
         if self.holds_own_chat(cx) {
