@@ -302,18 +302,26 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
             let done = n
                 .task_id
                 .as_ref()
-                .filter(|_| n.kind != NoticeKind::BotCheckIn)
+                .filter(|_| {
+                    matches!(
+                        n.kind,
+                        NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Assigned
+                    )
+                })
                 .and_then(|id| statuses.get(id))
                 .map(|status| !status.is_open());
             json!({
-                "id":n.id,"text":n.headline(),"excerpt":n.excerpt,"unread":n.is_unread(),
+                "id":n.id,"text":n.headline(),"title":n.title(),"summary":n.summary(),
+                "full":(n.kind == NoticeKind::Fault).then_some(&n.text),"icon":n.icon(),
+                "unread":n.is_unread(),"day":view::notice_day(n.created_at, now),
+                "clock":view::notice_clock(n.created_at),
                 "time":view::format_relative(n.created_at, now),"done":done,"go":target(n, tab)
             })
         })
         .collect();
     Ok(json!({
         "rows":rows,"unread":ctx.s.unread_notice_count()?,"reports":reports,
-        "empty":say!("通知はまだありません。")
+        "new":say!("新着"),"empty":say!("通知はまだありません。")
     }))
 }
 

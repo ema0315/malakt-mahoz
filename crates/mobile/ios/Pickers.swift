@@ -969,6 +969,8 @@ private struct Notices: View {
     @ObservedObject var m: Mobile
     let layer: DialogLayer
     let shown: Record
+    @State private var fresh: Set<String> = []
+    @State private var opened = ""
     @Environment(\.look) private var look
 
     var body: some View {
@@ -977,30 +979,68 @@ private struct Notices: View {
         VStack(alignment: .leading, spacing: s(3)) {
             if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM).padding(.horizontal, s(4)) }
             Limit(min: 460, high: u(420)) {
-                Scroll { LazyVStack(alignment: .leading, spacing: s(1)) { ForEach(rows, id: \.selfID) { line($0) } }.wide().padding(.horizontal, s(4)) }
+                Scroll {
+                    LazyVStack(alignment: .leading, spacing: s(1)) {
+                        ForEach(rows, id: \.selfID) { notice in
+                            if heading(notice, rows) { Quiet(section(notice)).padding(.leading, s(2)).padding(.top, s(2)) }
+                            line(notice)
+                        }
+                    }
+                    .wide().padding(.horizontal, s(4))
+                }
             }
-            if shown.int("unread") > 0 { Foot { Btn(tr("すべて既読にする"), size: .s) { m.act("read_notices") } }.padding(.horizontal, s(4)) }
         }
-        .onAppear { if shown.flag("reports") { m.act("read_reports") } }
+        .onAppear {
+            fresh = Set(rows.filter { $0.flag("unread") }.map { $0.selfID })
+            if shown.int("unread") > 0 { m.act("read_notices") }
+        }
+    }
+
+    private func new(_ notice: Record) -> Bool { notice.flag("unread") || fresh.contains(notice.selfID) }
+
+    private func section(_ notice: Record) -> String { new(notice) ? shown.text("new") : notice.text("day") }
+
+    private func heading(_ notice: Record, _ rows: [Record]) -> Bool {
+        guard let index = rows.firstIndex(where: { $0.selfID == notice.selfID }), index > 0 else { return true }
+        return section(rows[index - 1]) != section(notice)
     }
 
     private func line(_ notice: Record) -> some View {
         let id = notice.selfID
-        return HStack(alignment: .top, spacing: s(1)) {
+        let full = notice.isNull("full") ? "" : notice.text("full")
+        let ink = new(notice) ? C.foreground : C.mutedText
+        return HStack(alignment: .top, spacing: s(2)) {
+            Circle().fill(new(notice) ? C.primary : .clear).frame(width: s(1.5), height: s(1.5)).padding(.top, s(2))
             ZStack {
-                if !notice.isNull("done") { Check(notice.flag("done"), tip: tr("完了"), tag: "notice-done:\(id)") { m.act("check_notice", ["id": id]) } }
+                if !notice.isNull("done") {
+                    Check(notice.flag("done"), tip: tr("完了"), tag: "notice-done:\(id)") { m.act("check_notice", ["id": id]) }
+                } else {
+                    Icon(notice.text("icon"), size: s(4), tint: full.isEmpty ? C.mutedText : C.danger)
+                }
             }
             .frame(width: s(6))
             VStack(alignment: .leading, spacing: s(0.5)) {
-                Txt(notice.text("text"))
-                if !notice.text("excerpt").isEmpty { Quiet(notice.text("excerpt"), lines: 1) }
-                Quiet(notice.text("time"))
+                Txt(notice.text("title"), color: ink, lines: 1)
+                if opened == id {
+                    Txt(full, color: ink)
+                    Btn(tr("コピー"), size: .s) { m.copy(full) }
+                } else if !notice.text("summary").isEmpty {
+                    Quiet(notice.text("summary"), lines: 1)
+                }
             }
             .wide()
+            VStack(alignment: .trailing, spacing: 0) {
+                Txt(notice.text("clock"), color: ink)
+                Quiet(notice.text("time"))
+            }
         }
         .padding(s(2))
-        .press("notice:\(id)", base: notice.flag("unread") ? C.secondary : .clear, active: C.secondaryHover, corner: Round.md) {
+        .press("notice:\(id)", base: .clear, active: C.secondaryHover, corner: Round.md) {
             m.act("read_notice", ["id": id])
+            if !full.isEmpty {
+                opened = opened == id ? "" : id
+                return
+            }
             m.layers.close(layer)
             if let next = notice.maybe("go") { m.go(next) }
         }

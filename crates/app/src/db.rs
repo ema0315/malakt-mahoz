@@ -770,7 +770,7 @@ mod tests {
 
     #[test]
     fn notices_go_away_a_week_later_looking_at_most_once_an_hour() {
-        let week = malakt_core::notice::NOTICE_LIFE_SECS;
+        let week = malakt_core::notice::NoticeKeep::Week.secs();
         let mut store = Store::open_in_memory().unwrap();
         let now = super::unix_now();
         store

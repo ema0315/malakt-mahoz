@@ -540,6 +540,60 @@ impl BlockNode {
         styles
     }
 
+    /// The source to copy for a selection within one style that takes in a
+    /// whole element: a heading, a list item, a quote, or a marked run.
+    ///
+    /// `None` for a part of an element, and for anything selected inside code.
+    pub(super) fn whole_element_source(&self) -> Option<String> {
+        let selected_child = |children: &[BlockNode]| {
+            children
+                .iter()
+                .find(|child| child.selection_styles() != SelectionStyles::None)
+                .and_then(BlockNode::whole_element_source)
+        };
+        let source = || Some(self.selected_text(SelectionFormat::Source));
+        match self {
+            BlockNode::Root { children, .. } => selected_child(children),
+            BlockNode::Blockquote { children, .. } | BlockNode::Surface { children, .. } => {
+                match children.as_slice() {
+                    [BlockNode::Paragraph(only)] if only.is_wholly_selected_text() => source(),
+                    _ => selected_child(children),
+                }
+            }
+            BlockNode::List { children, .. } => {
+                let item = children
+                    .iter()
+                    .find(|item| item.selection_styles() != SelectionStyles::None)?;
+                let BlockNode::ListItem { children: parts, .. } = item else {
+                    return None;
+                };
+                match parts
+                    .iter()
+                    .find(|part| part.selection_styles() != SelectionStyles::None)?
+                {
+                    BlockNode::Paragraph(text) if text.is_wholly_selected_text() => source(),
+                    part => part.whole_element_source(),
+                }
+            }
+            BlockNode::ListItem { children, .. } => selected_child(children),
+            BlockNode::Heading { children, .. } if children.is_wholly_selected_text() => source(),
+            BlockNode::Heading { children, .. } => children.whole_run_source(),
+            BlockNode::Paragraph(paragraph) => paragraph.whole_run_source(),
+            BlockNode::Table(table) => table
+                .children
+                .iter()
+                .flat_map(|row| row.children.iter())
+                .find(|cell| cell.children.selection_styles() != SelectionStyles::None)
+                .and_then(|cell| cell.children.whole_run_source()),
+            BlockNode::CodeBlock(_)
+            | BlockNode::Custom { .. }
+            | BlockNode::Definition { .. }
+            | BlockNode::Break { .. }
+            | BlockNode::HorizontalRule { .. }
+            | BlockNode::Unknown => None,
+        }
+    }
+
     pub(super) fn selected_source_range(&self) -> SourceRangeSelection {
         let mut selected = SourceRangeSelection::Unselected;
         match self {
@@ -1331,6 +1385,57 @@ fn emit_run(
     selected
 }
 
+/// Whether the selection of this run covers one of its marks from end to end.
+fn run_selects_a_whole_mark(
+    state: &Arc<Mutex<InlineState>>,
+    run: &[(usize, &InlineNode)],
+) -> bool {
+    let Ok(state) = state.lock() else {
+        return false;
+    };
+    let Some(selection) = &state.selection else {
+        return false;
+    };
+    let marks = run
+        .iter()
+        .flat_map(|(offset, child)| {
+            child
+                .marks
+                .iter()
+                .map(move |(range, mark)| (offset + range.start..offset + range.end, mark))
+        })
+        .collect::<Vec<_>>();
+    let kinds: [fn(&TextMark, &TextMark) -> bool; 6] = [
+        |a, b| a.bold && b.bold,
+        |a, b| a.italic && b.italic,
+        |a, b| a.strikethrough && b.strikethrough,
+        |a, b| a.underline && b.underline,
+        |a, b| a.highlight.is_some() && a.highlight == b.highlight,
+        |a, b| a.link.is_some() && a.link == b.link,
+    ];
+    kinds.iter().any(|same| {
+        marks
+            .iter()
+            .filter(|(range, mark)| {
+                same(mark, mark) && range.start < selection.end && selection.start < range.end
+            })
+            .any(|(range, mark)| {
+                let mut extent = range.clone();
+                for (other, _) in marks.iter().rev().filter(|(_, other)| same(mark, other)) {
+                    if other.end == extent.start {
+                        extent.start = other.start;
+                    }
+                }
+                for (other, _) in marks.iter().filter(|(_, other)| same(mark, other)) {
+                    if other.start == extent.end {
+                        extent.end = other.end;
+                    }
+                }
+                selection.start <= extent.start && extent.end <= selection.end
+            })
+    })
+}
+
 /// The Markdown source for an inline image, e.g. `![alt](url "title")`.
 fn image_markdown(image: &ImageNode) -> String {
     let alt = image.alt.clone().unwrap_or_default();
@@ -2022,6 +2127,41 @@ impl Paragraph {
     /// How many styles the selection within this paragraph takes in.
     pub(super) fn selection_styles(&self) -> SelectionStyles {
         self.selected_markdown().styles()
+    }
+
+    fn selects_code(&self) -> bool {
+        self.selected_markdown()
+            .pieces
+            .iter()
+            .any(|(_, layers)| layers.iter().any(|mark| mark.code))
+    }
+
+    /// Whether all of this text is selected, and it is not inline code.
+    fn is_wholly_selected_text(&self) -> bool {
+        !self.selects_code() && self.selected_text() == self.text()
+    }
+
+    /// The source of the selection when it takes in all of a marked run.
+    fn whole_run_source(&self) -> Option<String> {
+        (!self.selects_code() && self.selects_a_whole_mark()).then(|| self.selected_source())
+    }
+
+    fn selects_a_whole_mark(&self) -> bool {
+        let mut run: Vec<(usize, &InlineNode)> = Vec::new();
+        let mut offset = 0;
+        for child in self.children.iter() {
+            if child.custom.is_none() && child.image.is_none() {
+                run.push((offset, child));
+                offset += child.text.len();
+                continue;
+            }
+            if run_selects_a_whole_mark(&child.state, &run) {
+                return true;
+            }
+            run.clear();
+            offset = 0;
+        }
+        run_selects_a_whole_mark(&self.state, &run)
     }
 
     /// The selection as Markdown pieces, before their marks are serialized;
@@ -6363,7 +6503,8 @@ mod tests {
 
         // Inside the bold run, and up to both of its boundaries.
         assert_eq!(copy(10..12), "ol\n");
-        assert_eq!(copy(9..13), "bold\n");
+        assert_eq!(copy(9..13), "**bold**");
+        assert_eq!(copy(9..12), "bol\n");
         // Inside the plain text before it, up to the boundary.
         assert_eq!(copy(0..9), "This has \n");
         // Across the boundary, the selection takes in two styles.
@@ -6372,7 +6513,7 @@ mod tests {
     }
 
     #[test]
-    fn source_across_styles_drops_the_url_of_a_link_selected_alone() {
+    fn source_across_styles_keeps_the_url_only_of_a_whole_link() {
         let link = TextMark::default().link(LinkMark {
             url: "https://example.com".into(),
             ..Default::default()
@@ -6385,7 +6526,13 @@ mod tests {
         set_paragraph_selection(&paragraph, 4..12);
         assert_eq!(
             copy_across_styles(vec![BlockNode::Paragraph(paragraph.clone())]),
-            "the docs\n"
+            "[the docs](https://example.com)"
+        );
+
+        set_paragraph_selection(&paragraph, 4..11);
+        assert_eq!(
+            copy_across_styles(vec![BlockNode::Paragraph(paragraph.clone())]),
+            "the doc\n"
         );
 
         set_paragraph_selection(&paragraph, 0..12);
@@ -6396,13 +6543,13 @@ mod tests {
     }
 
     #[test]
-    fn source_across_styles_drops_the_markup_of_a_single_block() {
+    fn source_across_styles_keeps_the_markup_of_a_whole_block_outside_code() {
         let heading = BlockNode::Heading {
             level: 2,
             children: selected_paragraph("Title"),
             span: None,
         };
-        assert_eq!(copy_across_styles(vec![heading]), "Title\n");
+        assert_eq!(copy_across_styles(vec![heading]), "## Title");
 
         let code = CodeBlock::from_code("let a = 1;\nlet b = 2;", Some("rust"));
         code.set_selection(0..10);
@@ -6433,7 +6580,7 @@ mod tests {
             span: None,
             children: vec![item("one"), unselected_item],
         };
-        assert_eq!(copy_across_styles(vec![list]), "one\n");
+        assert_eq!(copy_across_styles(vec![list]), "- one");
     }
 
     #[test]

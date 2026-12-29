@@ -13157,7 +13157,7 @@ fn opening_the_notices_here_reads_the_bot_reports(cx: &mut TestAppContext, spot:
     cx.update(|cx| {
         let v = here.view.read(cx);
         assert_eq!(v.modal, Modal::Notices);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
     for cx in [cx, &mut parent] {
         let unread = store(cx, |s| s.notices(10).unwrap())
@@ -13165,7 +13165,7 @@ fn opening_the_notices_here_reads_the_bot_reports(cx: &mut TestAppContext, spot:
             .filter(|n| n.is_unread())
             .map(|n| n.kind)
             .collect::<Vec<_>>();
-        assert_eq!(unread, [malakt_core::notice::NoticeKind::Due]);
+        assert_eq!(unread, []);
     }
 }
 every_task_place!(
@@ -15744,6 +15744,82 @@ fn copies_code_blocks_of_the_description_and_comments_here(
 every_task_place!(
     every_task_place_copies_code_blocks_of_the_description_and_comments,
     copies_code_blocks_of_the_description_and_comments_here
+);
+
+fn copies_marks_only_with_a_whole_element_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let pane = here.pane;
+    for (description, x, copied) in [
+        ("## q7xk2mvp", 16., "## q7xk2mvp"),
+        ("## q7xk2mvp zr4wh8tn", 16., "q7xk2mvp"),
+        ("**q7xk2mvp**", 16., "**q7xk2mvp**"),
+        ("**q7xk2mvp zr4wh8tn**", 16., "q7xk2mvp"),
+        (
+            "[q7xk2mvp](https://h8tn3c.example)",
+            16.,
+            "[q7xk2mvp](https://h8tn3c.example)",
+        ),
+        (
+            "[q7xk2mvp zr4wh8tn](https://h8tn3c.example)",
+            16.,
+            "q7xk2mvp",
+        ),
+        ("- q7xk2mvp", 40., "- q7xk2mvp"),
+        ("- q7xk2mvp zr4wh8tn", 40., "q7xk2mvp"),
+        ("`q7xk2mvp`", 16., "q7xk2mvp"),
+    ] {
+        let task = write_in(cx, &here.view, |s| {
+            s.create_task(
+                None,
+                &malakt_core::TaskDraft {
+                    title: "じめした所でニャーニ".into(),
+                    description: description.into(),
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+        open_detail_here(cx, &here, &task.id);
+        scroll_detail_to(cx, &here, "detail-description");
+        let mut origin = Point::default();
+        ui(cx, here.window, |window, _| {
+            let window = match pane {
+                Some(pane) => window.within(("pane", pane as usize)),
+                None => window.within("main-view"),
+            };
+            origin = window.find("detail-description").bounds().origin;
+        });
+        let at = origin + gpui_kit::point(px(x), px(14.));
+        let mut v = gpui_kit::VisualTestContext::from_window(here.window, cx);
+        v.simulate_event(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        v.simulate_event(gpui_kit::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+        });
+        v.run_until_parked();
+        ui(cx, here.window, |window, cx| {
+            strike(window, "secondary-c", cx)
+        });
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .as_deref(),
+            Some(copied),
+            "{spot:?} {description}"
+        );
+    }
+}
+every_task_place!(
+    every_task_place_copies_marks_only_with_a_whole_element,
+    copies_marks_only_with_a_whole_element_here
 );
 
 fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, spot: TaskSpot) {
@@ -18391,7 +18467,7 @@ fn every_notice_is_marked_read_at_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 2));
     click(cx, window, "open-notices");
-    click(cx, window, "notices-read-all");
+    cx.run_until_parked();
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.unread_notices, 0);
@@ -22720,7 +22796,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::None);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
 
     click(cx, window, "due-value");
@@ -22735,7 +22811,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
         store(cx, |s| s.task(&opened).unwrap().due),
         Some("2099-12-28".to_owned())
     );
-    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 0));
 
     click(cx, window, "to-completed");
     assert_eq!(
@@ -22745,7 +22821,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::None);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
 
     click(cx, window, "close-panel");
@@ -22753,7 +22829,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Notices);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
     let other = ids.iter().find(|id| **id != opened).unwrap().clone();
     click(cx, window, ("notice-done", 1usize));

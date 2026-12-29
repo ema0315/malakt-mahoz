@@ -1079,6 +1079,33 @@ pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
+pub fn day_key(at_ms: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(at_ms).single() {
+        Some(t) => t.format("%Y-%m-%d").to_string(),
+        None => String::new(),
+    }
+}
+
+pub fn notice_clock(at_ms: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(at_ms).single() {
+        Some(t) => t.format("%-H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+pub fn notice_day(at_ms: i64, now_ms: i64) -> String {
+    let day = day_key(at_ms);
+    if day == day_key(now_ms) {
+        say!("今日").to_owned()
+    } else if day == day_key(now_ms - 86_400_000) {
+        say!("昨日").to_owned()
+    } else {
+        format_date(&day, &day_key(now_ms))
+    }
+}
+
 pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {
     chat_time_in(&chrono::Local, at_ms, now_ms)
 }

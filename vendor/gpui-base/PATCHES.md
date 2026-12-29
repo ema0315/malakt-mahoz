@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 10 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 12 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -62,9 +62,18 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 10 か所だけ�
 - カーソルのある行だけを分け、単語がなければ前か次の行へ進みます。
 - `vendor/gpui-component` の差分の表示も、`unspaced_word_range_at` で同じ区切りを使います。
 
+選んだ所を Markdown でコピーするときだけ文を直す `set_source_rewrite` を足します（`source-rewrite.patch`）。
+
+- アプリは描く文に手を入れているので、Markdown でコピーするときに元の書き方へ戻します。描いた文字をコピーするとき（コードブロックの中だけを選んだときなど）は直しません。
+
+`SelectionFormat::SourceAcrossStyles` で、要素を丸ごと選んだコピーは Markdown にします（`whole-element.patch`）。
+
+- 元は、1 つの書き方の中に収まる選択は、丸ごとでも描いた文字だけでした。
+- 見出し・箇条書きの項目・引用・太字・斜体・打ち消し・リンクは、丸ごと選ぶと記号（リンクは URL）も入ります。一部だけ、コードブロックの中、インラインコードの中は、描いた文字だけです。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch`・`caret-blink.patch`・`word-segments.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch`・`caret-blink.patch`・`word-segments.patch`・`source-rewrite.patch`・`whole-element.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

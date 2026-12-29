@@ -213,6 +213,7 @@ pub enum CustomizeSection {
     AiSchedules,
     AiGithub,
     AiCatch,
+    NoticeList,
     Notices,
     DoneNotices,
     People,
@@ -230,7 +231,7 @@ impl CustomizeSection {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
 
-    pub const ALL: [CustomizeSection; 36] = [
+    pub const ALL: [CustomizeSection; 37] = [
         CustomizeSection::Language,
         CustomizeSection::Theme,
         CustomizeSection::Layout,
@@ -257,6 +258,7 @@ impl CustomizeSection {
         CustomizeSection::AiSchedules,
         CustomizeSection::AiGithub,
         CustomizeSection::AiCatch,
+        CustomizeSection::NoticeList,
         CustomizeSection::Notices,
         CustomizeSection::DoneNotices,
         CustomizeSection::People,
@@ -295,6 +297,7 @@ impl CustomizeSection {
             CustomizeSection::Lock => say!("ロック"),
             CustomizeSection::AccessKeys => say!("アクセスキー"),
             CustomizeSection::McpConnection => say!("MCP の接続"),
+            CustomizeSection::NoticeList => say!("一覧"),
             CustomizeSection::Notices => say!("期限"; "notices"),
             CustomizeSection::DoneNotices => say!("ほかの人の完了"),
             CustomizeSection::Startup => say!("スタートアップ"),
@@ -336,6 +339,7 @@ impl CustomizeSection {
             CustomizeSection::Lock => "lock",
             CustomizeSection::AccessKeys => "key-round",
             CustomizeSection::McpConnection => "plug",
+            CustomizeSection::NoticeList => "list-checks",
             CustomizeSection::Notices => "bell",
             CustomizeSection::DoneNotices => "check-check",
             CustomizeSection::Startup => "power",
@@ -380,7 +384,9 @@ impl CustomizeSection {
             | CustomizeSection::AiSchedules
             | CustomizeSection::AiGithub
             | CustomizeSection::AiCatch => SettingsPage::Ai,
-            CustomizeSection::Notices | CustomizeSection::DoneNotices => SettingsPage::Notices,
+            CustomizeSection::NoticeList
+            | CustomizeSection::Notices
+            | CustomizeSection::DoneNotices => SettingsPage::Notices,
             CustomizeSection::People => SettingsPage::People,
             CustomizeSection::Sync | CustomizeSection::Remote => SettingsPage::Sync,
             CustomizeSection::Lock
@@ -734,6 +740,8 @@ pub struct MainView {
     pub notice_tasks: HashMap<Id, Status>,
     notices_read_for: Option<Id>,
     pub unread_notices: u32,
+    pub(crate) fresh_notices: std::collections::HashSet<String>,
+    pub(crate) opened_notice: Option<String>,
     pub defaults_draft: TaskDefaults,
     ws_settings_opened: WorkspaceForm,
     pub error: Option<SharedString>,
@@ -1510,6 +1518,8 @@ impl MainView {
             notice_tasks: HashMap::new(),
             notices_read_for: None,
             unread_notices: 0,
+            fresh_notices: Default::default(),
+            opened_notice: None,
             defaults_draft: TaskDefaults::default(),
             ws_settings_opened: WorkspaceForm::default(),
             error: crate::update::take_failure(cx)
@@ -5504,6 +5514,11 @@ impl MainView {
             return;
         };
         self.write(cx, |s| s.mark_notice_read(id));
+        if kind == malakt_core::notice::NoticeKind::Fault {
+            self.opened_notice = (self.opened_notice.as_deref() != Some(id)).then(|| id.to_owned());
+            cx.notify();
+            return;
+        }
         self.modal = Modal::None;
         if kind == malakt_core::notice::NoticeKind::BotCheckIn {
             if let Some(chat) = chat.filter(|chat| !chat.is_empty()) {
@@ -5588,14 +5603,30 @@ impl MainView {
 
     pub fn open_notices(&mut self, cx: &mut Context<Self>) {
         self.modal = Modal::Notices;
-        if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_bot_notices_read()) {
-            self.error = Some(say!("bot の通知を既読にできませんでした: {error}", error).into());
+        self.opened_notice = None;
+        self.fresh_notices = self
+            .notices
+            .iter()
+            .filter(|n| n.is_unread())
+            .map(|n| n.id.clone())
+            .collect();
+        if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_all_notices_read()) {
+            self.error = Some(say!("通知を既読にできませんでした: {error}", error).into());
         }
         cx.notify();
     }
 
-    pub fn mark_all_notices_read(&mut self, cx: &mut Context<Self>) {
-        self.write(cx, |s| s.mark_all_notices_read());
+    pub fn notice_keep(&self, cx: &App) -> malakt_core::notice::NoticeKeep {
+        self.db.read(cx).store.notice_keep().unwrap_or_default()
+    }
+
+    pub fn set_notice_keep(
+        &mut self,
+        keep: malakt_core::notice::NoticeKeep,
+        cx: &mut Context<Self>,
+    ) {
+        self.write(cx, |s| s.set_notice_keep(keep));
+        cx.notify();
     }
 
     pub fn open_workspace_settings(

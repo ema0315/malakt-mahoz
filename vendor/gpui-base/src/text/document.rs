@@ -13,6 +13,7 @@ use std::{
 use crate::text::{
     SelectionFormat,
     node::{BlockNode, NodeContext, SelectionStyles, SourceRangeSelection, Span},
+    state::rewritten_source,
 };
 
 /// What a text view that leaves far blocks out remembers between frames: the
@@ -154,14 +155,18 @@ impl ParsedDocument {
             None => (painted_first, painted_last),
         };
 
-        // A selection within one style copies as the text it renders; one
-        // that is only partly painted cannot tell, and keeps its source.
+        // A selection within one style copies as the text it renders unless it
+        // takes in a whole element outside code; one that is only partly
+        // painted cannot tell, and keeps its source.
         let format = match format {
             SelectionFormat::SourceAcrossStyles
                 if first == last
                     && painted[first]
                     && self.blocks[first].selection_styles() != SelectionStyles::Mixed =>
             {
+                if let Some(source) = self.blocks[first].whole_element_source() {
+                    return rewritten_source(source.trim_end_matches('\n').to_string());
+                }
                 SelectionFormat::Plain
             }
             SelectionFormat::SourceAcrossStyles => SelectionFormat::Source,
@@ -208,7 +213,7 @@ impl ParsedDocument {
                 out.push(trimmed.to_string());
             }
         }
-        out.join("\n\n")
+        rewritten_source(out.join("\n\n"))
     }
 
     /// The whole source of a block the selection covers.
