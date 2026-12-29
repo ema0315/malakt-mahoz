@@ -1405,14 +1405,12 @@ fn reading_the_reports_leaves_a_due_notice_unread() {
 }
 
 #[test]
-fn both_phones_read_the_reports_when_the_notices_open() {
+fn both_phones_read_every_notice_when_the_notices_open() {
     let android =
         include_str!("../../../mobile/android/src/main/kotlin/app/malakt/mobile/Pickers.kt");
     let ios = include_str!("../../../mobile/ios/Pickers.swift");
-    assert!(android.contains(
-        r#"LaunchedEffect(Unit) { if (notices.optBoolean("reports")) m.act("read_reports") }"#
-    ));
-    assert!(ios.contains(r#".onAppear { if shown.flag("reports") { m.act("read_reports") } }"#));
+    assert!(android.contains(r#"if (notices.optInt("unread") > 0) m.act("read_notices")"#));
+    assert!(ios.contains(r#"if shown.int("unread") > 0 { m.act("read_notices") }"#));
 }
 
 #[test]

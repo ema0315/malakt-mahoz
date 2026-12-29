@@ -487,3 +487,22 @@ Web を読み込み中	Loading web page
 タブを縦に並べる	Show tabs on the side
 タブの並べ方を保存できませんでした: {e}	Could not save how tabs are arranged: {e}
 タブの並べ方を読めませんでした: {e}	Could not read how tabs are arranged: {e}
+保存期間	Keep for
+新着	New
+通知を既読にできませんでした: {error}	Couldn't mark notifications as read: {error}
+1 か月@keep	1 month
+1 日@keep	1 day
+1 週間@keep	1 week
+3 か月@keep	3 months
+3 日@keep	3 days
+{who}が「{status}」に変更	{who} changed it to “{status}”
+{who}があなたを担当に追加	{who} assigned you
+{who}が自分の分を完了（{done}/{total} 人）	{who} finished their part ({done}/{total})
+{who}のコメント	Comment from {who}
+{who}のメンション	Mention from {who}
+担当になりました	Assigned to you
+期限 {when}	Due {when}
+期限@notice	Due
+期限は今日	Due today
+期限は今日の {time}	Due today at {time}
+通知 保存 期間 削除	notifications keep retention delete

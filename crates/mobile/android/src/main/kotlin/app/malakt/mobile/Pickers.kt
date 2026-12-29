@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import androidx.compose.foundation.layout.size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.background
@@ -544,36 +545,61 @@ fun Mobile.tickets(id: String) = layers.dialog(tr("完了チケット")) {
 fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
     val m = this@notices
     val notices = view(m, screen("notices")) ?: return@dialog
-    LaunchedEffect(Unit) { if (notices.optBoolean("reports")) m.act("read_reports") }
     val rows = notices.rows("rows")
+    var fresh by remember { mutableStateOf(emptySet<String>()) }
+    var opened by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        fresh = rows.filter { it.optBoolean("unread") }.map { it.text("id") }.toSet()
+        if (notices.optInt("unread") > 0) m.act("read_notices")
+    }
     val scroll = rememberScrollState()
     if (rows.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)
     Column(
         Modifier.weight(1f, false).heightIn(max = u(420)).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)),
         Arrangement.spacedBy(s(1)),
     ) {
+        var heading = ""
         for (notice in rows) {
             val id = notice.text("id")
+            val new = notice.optBoolean("unread") || id in fresh
+            val section = if (new) notices.text("new") else notice.text("day")
+            if (section != heading) {
+                heading = section
+                Quiet(section, Modifier.padding(start = s(2), top = s(2)))
+            }
+            val full = if (notice.isNull("full")) "" else notice.text("full")
+            val ink = if (new) C.foreground else C.mutedText
             Row(
-                Modifier.fillMaxWidth().press("notice:$id", base = if (notice.optBoolean("unread")) C.secondary else Color.Transparent, active = C.secondaryHover, corner = Round.md) {
+                Modifier.fillMaxWidth().press("notice:$id", base = Color.Transparent, active = C.secondaryHover, corner = Round.md) {
                     m.act("read_notice", "id" to id)
-                    layers.close(layer)
-                    notice.optJSONObject("go")?.let { m.go(it) }
+                    if (full.isNotEmpty()) {
+                        opened = if (opened == id) "" else id
+                    } else {
+                        layers.close(layer)
+                        notice.optJSONObject("go")?.let { m.go(it) }
+                    }
                 }.padding(s(2)),
-                Arrangement.spacedBy(s(1)),
+                Arrangement.spacedBy(s(2)),
             ) {
+                Box(Modifier.padding(top = s(2)).size(s(1.5f)).clip(CircleShape).background(if (new) C.primary else Color.Transparent))
                 Box(Modifier.width(s(6))) {
                     if (!notice.isNull("done")) Check(notice.optBoolean("done"), tip = tr("完了"), tag = "notice-done:$id") { m.act("check_notice", "id" to id) }
+                    else Icon(notice.text("icon"), size = s(4), tint = if (full.isEmpty()) C.mutedText else C.danger)
                 }
                 Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
-                    Txt(notice.text("text"))
-                    if (notice.text("excerpt").isNotEmpty()) Quiet(notice.text("excerpt"), lines = 1)
+                    Txt(notice.text("title"), color = ink, lines = 1)
+                    if (opened == id) {
+                        Txt(full, color = ink)
+                        Btn(tr("コピー"), size = Big.S) { m.copy(full) }
+                    } else if (notice.text("summary").isNotEmpty()) Quiet(notice.text("summary"), lines = 1)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Txt(notice.text("clock"), color = ink)
                     Quiet(notice.text("time"))
                 }
             }
         }
     }
-    if (notices.optInt("unread") > 0) Box(Modifier.padding(horizontal = s(4))) { Foot { Btn(tr("すべて既読にする"), size = Big.S) { m.act("read_notices") } } }
 }
 
 fun Mobile.unfinished() = layers.dialog(tr("書きかけ"), bare = true) { layer ->

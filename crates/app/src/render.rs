@@ -545,6 +545,7 @@ pub(crate) enum SettingKey {
     DoneRoles,
     DonePeople,
     DoneWorkspaces,
+    NoticeKeep,
     LockNow,
     McpKeyless,
     McpKeys,
@@ -9814,6 +9815,13 @@ impl MainView {
         ]);
         all.extend([
             Setting::new(
+                Section::NoticeList,
+                SettingKey::NoticeKeep,
+                say!("保存期間"),
+                None,
+                list(&[mark!("通知"), mark!("保存"), mark!("期間"), mark!("削除")]),
+            ),
+            Setting::new(
                 Section::Notices,
                 SettingKey::AlertTimed,
                 say!("時刻つきの期限"),
@@ -10817,6 +10825,28 @@ impl MainView {
                             ))
                     })
                     .child(reset("float-reset", false).placeholder())
+                    .into_any_element(),
+                SettingKey::NoticeKeep => row()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_1()
+                    .children(
+                        malakt_core::notice::NoticeKeep::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, keep)| {
+                                chip(
+                                    ("notice-keep", ix),
+                                    keep.label(),
+                                    self.notice_keep(cx) == keep,
+                                    cx,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.set_notice_keep(keep, cx)
+                                }))
+                                .test_support()
+                            }),
+                    )
                     .into_any_element(),
                 SettingKey::DoneOn => {
                     let on = self.done_notices(cx).enabled;
@@ -12889,100 +12919,7 @@ impl MainView {
                 )
             }
             Modal::Notices => {
-                let theme = cx.theme().clone();
-                let now = malakt_core::now_ms();
-                let mut list = col().gap_1().pr(px(NOTICES_BAR_GUTTER));
-                for (ix, n) in self.notices.iter().enumerate() {
-                    let id = n.id.clone();
-                    let status = n
-                        .task_id
-                        .as_ref()
-                        .filter(|_| n.kind != malakt_core::notice::NoticeKind::BotCheckIn)
-                        .and_then(|t| self.notice_tasks.get(t).copied());
-                    let check = div().w_6().flex_none().when_some(status, |d, status| {
-                        let id = id.clone();
-                        d.child(
-                            Checkbox::new(("notice-done", ix))
-                                .py(px(4.))
-                                .my(px(-4.))
-                                .accessibility_label(say!(
-                                    "「{title}」を完了にする",
-                                    title = n.task_title
-                                ))
-                                .checked(!status.is_open())
-                                .on_click(cx.listener(move |this, _: &bool, _, cx| {
-                                    cx.stop_propagation();
-                                    this.check_notice(&id, cx)
-                                })),
-                        )
-                    });
-                    list = list.child(
-                        row()
-                            .id(("notice", ix))
-                            .gap_1()
-                            .items_start()
-                            .p_2()
-                            .rounded(feel::md())
-                            .cursor_pointer()
-                            .lit(theme.secondary_hover, cx)
-                            .when(n.is_unread(), |d| d.bg(theme.secondary))
-                            .child(check)
-                            .child(
-                                col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(div().text_sm().child(n.headline()))
-                                    .when(!n.excerpt.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(theme.muted_foreground)
-                                                .truncate()
-                                                .child(n.excerpt.clone()),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(view::format_relative(n.created_at, now)),
-                                    ),
-                            )
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_notice(&id, window, cx)
-                            }))
-                            .test_support(),
-                    );
-                }
-                let body =
-                    col()
-                        .gap_3()
-                        .min_h_0()
-                        .when(self.notices.is_empty(), |d| {
-                            d.child(muted(say!("通知はまだありません。").to_owned()))
-                        })
-                        .child(
-                            div()
-                                .id("notices-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .max_h(px(420.))
-                                .overflow_y_scrollbar()
-                                .child(list.id("notices-list").test_support()),
-                        )
-                        .when(self.unread_notices > 0, |d| {
-                            d.child(
-                                row().justify_end().child(feel::gloss(
-                                    button("notices-read-all")
-                                        .label(say!("すべて既読にする"))
-                                        .small()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.mark_all_notices_read(cx)
-                                        })),
-                                )),
-                            )
-                        });
+                let body = self.notices_dialog(cx);
                 self.dialog(say!("通知"), body, cx)
             }
             Modal::BulkDue => {
@@ -13669,6 +13606,162 @@ impl MainView {
                 cx.listener(|this, _, _, cx| this.finish_column_drag(cx)),
             )
         })
+    }
+
+    fn notices_dialog(&self, cx: &mut Context<Self>) -> Div {
+        use malakt_core::notice::NoticeKind;
+        let theme = cx.theme().clone();
+        let now = malakt_core::now_ms();
+        let mut list = col().gap_1().pr(px(NOTICES_BAR_GUTTER));
+        let mut heading = String::new();
+        for (ix, n) in self.notices.iter().enumerate() {
+            let id = n.id.clone();
+            let fresh = n.is_unread() || self.fresh_notices.contains(&n.id);
+            let section = if fresh {
+                say!("新着").to_owned()
+            } else {
+                view::notice_day(n.created_at, now)
+            };
+            if section != heading {
+                heading.clone_from(&section);
+                list = list.child(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(section),
+                );
+            }
+            let status = n
+                .task_id
+                .as_ref()
+                .filter(|_| {
+                    matches!(
+                        n.kind,
+                        NoticeKind::DueToday | NoticeKind::Due | NoticeKind::Assigned
+                    )
+                })
+                .and_then(|t| self.notice_tasks.get(t).copied());
+            let lead = div()
+                .w_6()
+                .flex_none()
+                .flex()
+                .justify_center()
+                .map(|d| match status {
+                    Some(status) => {
+                        let id = id.clone();
+                        d.child(
+                            Checkbox::new(("notice-done", ix))
+                                .py(px(4.))
+                                .my(px(-4.))
+                                .accessibility_label(say!(
+                                    "「{title}」を完了にする",
+                                    title = n.task_title
+                                ))
+                                .checked(!status.is_open())
+                                .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                                    cx.stop_propagation();
+                                    this.check_notice(&id, cx)
+                                })),
+                        )
+                    }
+                    None => d.child(app_icon(n.icon()).text_color(
+                        if n.kind == NoticeKind::Fault {
+                            theme.danger
+                        } else {
+                            theme.muted_foreground
+                        },
+                    )),
+                });
+            let summary = n.summary();
+            let opened = self.opened_notice.as_deref() == Some(n.id.as_str());
+            let mut words = col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().text_sm().truncate().child(n.title()));
+            if opened {
+                let copied = n.text.clone();
+                words = words.child(div().text_sm().child(n.text.clone())).child(
+                    row().child(feel::gloss(
+                        button(("notice-copy", ix))
+                            .icon(app_icon("copy"))
+                            .tooltip(say!("コピー"))
+                            .ghost()
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+                            }),
+                    )),
+                );
+            } else if !summary.is_empty() {
+                words = words.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(summary),
+                );
+            }
+            list = list.child(
+                row()
+                    .id(("notice", ix))
+                    .gap_2()
+                    .items_start()
+                    .p_2()
+                    .rounded(feel::md())
+                    .cursor_pointer()
+                    .lit(theme.secondary_hover, cx)
+                    .when(!fresh, |d| d.text_color(theme.muted_foreground))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(6.))
+                            .mt(px(7.))
+                            .rounded_full()
+                            .when(fresh, |d| d.bg(theme.primary)),
+                    )
+                    .child(lead)
+                    .child(words)
+                    .child(
+                        col()
+                            .flex_none()
+                            .items_end()
+                            .child(div().text_sm().child(view::notice_clock(n.created_at)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(view::format_relative(n.created_at, now)),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_notice(&id, window, cx)
+                    }))
+                    .test_support(),
+            );
+        }
+        col()
+            .gap_3()
+            .min_h_0()
+            .when(self.notices.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(say!("通知はまだありません。")),
+                )
+            })
+            .child(
+                div()
+                    .id("notices-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .max_h(px(420.))
+                    .overflow_y_scrollbar()
+                    .child(list.id("notices-list").test_support()),
+            )
     }
 
     fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {

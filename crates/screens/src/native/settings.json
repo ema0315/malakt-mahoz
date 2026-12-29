@@ -143,6 +143,9 @@
     ]}
   ]},
   {"id": "Notices", "name": "通知", "icon": "bell", "sections": [
+    {"id": "NoticeList", "name": "一覧", "icon": "list-checks", "rows": [
+      {"id": "NoticeKeep", "name": "保存期間", "look": "chips", "words": "通知 保存 期間 削除"}
+    ]},
     {"id": "Notices", "name": "期限", "icon": "bell", "rows": [
       {"id": "AlertTimed", "name": "時刻つきの期限", "look": "chips", "words": "期限 通知 リマインダー 分前 時間前"},
       {"id": "AlertDate", "name": "日付だけの期限", "look": "chips", "words": "期限 通知 リマインダー 当日 前日"},

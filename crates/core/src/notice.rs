@@ -87,6 +87,63 @@ impl Notice {
         self.read_at.is_none()
     }
 
+    pub fn icon(&self) -> &'static str {
+        match self.kind {
+            NoticeKind::DueToday | NoticeKind::Due => "calendar-days",
+            NoticeKind::Assigned => "user",
+            NoticeKind::Commented | NoticeKind::Mentioned => "message-square",
+            NoticeKind::StatusChanged => "circle-check",
+            NoticeKind::Timer | NoticeKind::Pomodoro => "timer",
+            NoticeKind::BotCheckIn => "sparkles",
+            NoticeKind::Missed => "history",
+            NoticeKind::Fault => "circle-alert",
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match self.kind {
+            NoticeKind::Timer
+            | NoticeKind::Pomodoro
+            | NoticeKind::BotCheckIn
+            | NoticeKind::Missed => self.text.clone(),
+            NoticeKind::Fault => sentences(&self.text).0.to_owned(),
+            _ => self.task_title.clone(),
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let who = if self.actor.is_empty() {
+            say!("だれか").to_owned()
+        } else {
+            say!("{name} さん", name = self.actor)
+        };
+        match self.kind {
+            NoticeKind::Timer
+            | NoticeKind::Pomodoro
+            | NoticeKind::BotCheckIn
+            | NoticeKind::Missed => self.excerpt.clone(),
+            NoticeKind::Fault => sentences(&self.text).1.to_owned(),
+            NoticeKind::DueToday => say!("期限は今日").to_owned(),
+            NoticeKind::Due => match self.due.as_deref() {
+                Some(due) => due_summary(due, self.created_at),
+                None => say!("期限"; "notice").to_owned(),
+            },
+            NoticeKind::Assigned if self.actor.is_empty() => say!("担当になりました").to_owned(),
+            NoticeKind::Assigned => say!("{who}があなたを担当に追加", who),
+            NoticeKind::Commented => say!("{who}のコメント", who),
+            NoticeKind::Mentioned => say!("{who}のメンション", who),
+            NoticeKind::StatusChanged => match self.status {
+                Some(status) => say!("{who}が「{status}」に変更", who, status = status.label()),
+                None => say!(
+                    "{who}が自分の分を完了（{done}/{total} 人）",
+                    who,
+                    done = self.done_count,
+                    total = self.total_count
+                ),
+            },
+        }
+    }
+
     pub fn is_read_in(&self, open: &[Id]) -> bool {
         self.kind == NoticeKind::BotCheckIn
             && [&self.task_id, &self.chat_id]
@@ -172,7 +229,64 @@ pub struct AlertBasis {
 
 pub const EXCERPT_CHARS: usize = 200;
 
-pub const NOTICE_LIFE_SECS: i64 = 7 * 24 * 60 * 60;
+const DAY_SECS: i64 = 24 * 60 * 60;
+
+pub const NOTICE_KEEP: &str = "notice.keep";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NoticeKeep {
+    Day,
+    ThreeDays,
+    #[default]
+    Week,
+    Month,
+    Quarter,
+}
+
+impl NoticeKeep {
+    pub const ALL: [NoticeKeep; 5] = [
+        NoticeKeep::Day,
+        NoticeKeep::ThreeDays,
+        NoticeKeep::Week,
+        NoticeKeep::Month,
+        NoticeKeep::Quarter,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            NoticeKeep::Day => "1d",
+            NoticeKeep::ThreeDays => "3d",
+            NoticeKeep::Week => "1w",
+            NoticeKeep::Month => "1m",
+            NoticeKeep::Quarter => "3m",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        NoticeKeep::ALL.into_iter().find(|k| k.code() == code)
+    }
+
+    pub fn secs(self) -> i64 {
+        DAY_SECS
+            * match self {
+                NoticeKeep::Day => 1,
+                NoticeKeep::ThreeDays => 3,
+                NoticeKeep::Week => 7,
+                NoticeKeep::Month => 30,
+                NoticeKeep::Quarter => 90,
+            }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            NoticeKeep::Day => say!("1 日"; "keep").to_owned(),
+            NoticeKeep::ThreeDays => say!("3 日"; "keep").to_owned(),
+            NoticeKeep::Week => say!("1 週間"; "keep").to_owned(),
+            NoticeKeep::Month => say!("1 か月"; "keep").to_owned(),
+            NoticeKeep::Quarter => say!("3 か月"; "keep").to_owned(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Expiry {
@@ -252,6 +366,34 @@ pub(crate) fn insert_plain(
     Ok(n > 0)
 }
 
+fn sentences(text: &str) -> (&str, &str) {
+    ["。", ". "]
+        .iter()
+        .filter_map(|end| text.split_once(end))
+        .max_by_key(|(_, rest)| rest.len())
+        .unwrap_or((text, ""))
+}
+
+fn due_summary(due: &str, created_at: i64) -> String {
+    let day = crate::view::day_key(created_at);
+    if crate::date_of(due) != day {
+        return say!("期限 {when}", when = crate::view::format_date(due, &day));
+    }
+    match crate::time_of(due) {
+        Some(time) => say!("期限は今日の {time}", time),
+        None => say!("期限は今日").to_owned(),
+    }
+}
+
+fn bring_back(conn: &Connection, id: &str, text: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE notices SET text = ?2, created_at = ?3, delivered_at = ?3, read_at = NULL \
+         WHERE id = ?1",
+        params![id, text, now_ms()],
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn add_bot_check_in_notice(
         &mut self,
@@ -297,20 +439,26 @@ impl Store {
 
     pub fn add_fault_notice(&mut self, text: &str) -> Result<bool> {
         let tx = crate::store::writing(&mut self.conn)?;
-        let told: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM notices WHERE kind = ?1 AND text = ?2 AND read_at IS NULL)",
-            params![NoticeKind::Fault.as_str(), text],
-            |r| r.get(0),
-        )?;
-        if told {
-            return Ok(false);
+        let shown: Option<(String, Option<i64>)> = tx
+            .query_row(
+                "SELECT id, read_at FROM notices WHERE kind = ?1 AND text = ?2 \
+                 ORDER BY created_at DESC LIMIT 1",
+                params![NoticeKind::Fault.as_str(), text],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match shown {
+            Some((_, None)) => return Ok(false),
+            Some((id, Some(_))) => bring_back(&tx, &id, text)?,
+            None => {
+                let dedupe = new_id();
+                insert_plain(&tx, NoticeKind::Fault, text, "", &dedupe, now_ms())?;
+                tx.execute(
+                    "UPDATE notices SET delivered_at = created_at WHERE dedupe = ?1",
+                    params![dedupe],
+                )?;
+            }
         }
-        let dedupe = new_id();
-        insert_plain(&tx, NoticeKind::Fault, text, "", &dedupe, now_ms())?;
-        tx.execute(
-            "UPDATE notices SET delivered_at = created_at WHERE dedupe = ?1",
-            params![dedupe],
-        )?;
         tx.commit()?;
         Ok(true)
     }
@@ -318,22 +466,17 @@ impl Store {
     pub fn put_fault_notice(&mut self, key: &str, text: &str) -> Result<bool> {
         let tx = crate::store::writing(&mut self.conn)?;
         let prefix = format!("fault:{key}:");
-        let unread: Option<(String, String)> = tx
+        let shown: Option<(String, String, Option<i64>)> = tx
             .query_row(
-                "SELECT dedupe, text FROM notices WHERE kind = ?1 AND read_at IS NULL \
-                 AND substr(dedupe, 1, length(?2)) = ?2",
+                "SELECT id, text, read_at FROM notices WHERE kind = ?1 \
+                 AND substr(dedupe, 1, length(?2)) = ?2 ORDER BY created_at DESC LIMIT 1",
                 params![NoticeKind::Fault.as_str(), prefix],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        match unread {
-            Some((_, shown)) if shown == text => return Ok(false),
-            Some((dedupe, _)) => {
-                tx.execute(
-                    "UPDATE notices SET text = ?2 WHERE dedupe = ?1",
-                    params![dedupe, text],
-                )?;
-            }
+        match shown {
+            Some((_, shown, None)) if shown == text => return Ok(false),
+            Some((id, _, _)) => bring_back(&tx, &id, text)?,
             None => {
                 let dedupe = format!("{prefix}{}", new_id());
                 insert_plain(&tx, NoticeKind::Fault, text, "", &dedupe, now_ms())?;
@@ -446,13 +589,27 @@ impl Store {
         )?)
     }
 
+    pub fn notice_keep(&self) -> Result<NoticeKeep> {
+        Ok(self
+            .setting(NOTICE_KEEP)?
+            .as_deref()
+            .and_then(NoticeKeep::parse)
+            .unwrap_or_default())
+    }
+
+    pub fn set_notice_keep(&mut self, keep: NoticeKeep) -> Result<()> {
+        let saved = (keep != NoticeKeep::default()).then(|| keep.code());
+        self.set_setting(NOTICE_KEEP, saved)
+    }
+
     pub fn expire_notices(&mut self, now: i64) -> Result<Expiry> {
+        let life = self.notice_keep()?.secs();
         let oldest = |conn: &Connection| -> Result<Option<i64>> {
             Ok(conn
                 .prepare_cached("SELECT MIN(created_at) FROM notices")?
                 .query_row([], |r| r.get(0))?)
         };
-        let cutoff = (now - NOTICE_LIFE_SECS) * 1000;
+        let cutoff = (now - life) * 1000;
         let mut deleted = 0;
         if oldest(&self.conn)?.is_some_and(|at| at <= cutoff) {
             deleted = self
@@ -461,8 +618,8 @@ impl Store {
                 .execute(params![cutoff])?;
         }
         let next = match oldest(&self.conn)? {
-            Some(at) => (at + 999).div_euclid(1000) + NOTICE_LIFE_SECS,
-            None => now + NOTICE_LIFE_SECS,
+            Some(at) => (at + 999).div_euclid(1000) + life,
+            None => now + life,
         };
         Ok(Expiry { deleted, next })
     }
@@ -488,6 +645,7 @@ impl Store {
     }
 
     fn sweep_alerts(&mut self, now: i64, only: Option<&[Id]>) -> Result<Sweep> {
+        let life = self.notice_keep()?.secs();
         use chrono::TimeZone;
         let standard = self.due_alert_standard()?;
         let day = |secs: i64| {
@@ -549,7 +707,7 @@ impl Store {
             let Some(latest) = fires
                 .iter()
                 .copied()
-                .filter(|at| *at <= now && *at > now - NOTICE_LIFE_SECS)
+                .filter(|at| *at <= now && *at > now - life)
                 .max()
             else {
                 continue;
@@ -864,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fault_of_one_key_is_rewritten_until_it_is_read() {
+    fn a_fault_of_one_key_keeps_one_row_and_comes_back_unread() {
         let (mut s, _, _) = setup();
         assert!(s.put_fault_notice("k3vq9m2x", "p7wd1nzs 2").unwrap());
         assert!(!s.put_fault_notice("k3vq9m2x", "p7wd1nzs 2").unwrap());
@@ -874,7 +1032,9 @@ mod tests {
         assert_eq!(listed[0].text, "p7wd1nzs 1");
         s.mark_all_notices_read().unwrap();
         assert!(s.put_fault_notice("k3vq9m2x", "p7wd1nzs 3").unwrap());
-        assert_eq!(s.notices(10).unwrap().len(), 2);
+        let listed = s.notices(10).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].is_unread());
     }
 
     #[test]
@@ -1248,5 +1408,45 @@ mod tests {
         assert!(s.undelivered_notices().unwrap().is_empty());
         s.mark_all_notices_read().unwrap();
         assert!(s.add_fault_notice("q7xk2mvp").unwrap());
+    }
+
+    #[test]
+    fn a_chosen_keep_decides_when_notices_go() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.notice_keep().unwrap(), NoticeKeep::Week);
+        for keep in NoticeKeep::ALL {
+            s.set_notice_keep(keep).unwrap();
+            assert_eq!(s.notice_keep().unwrap(), keep);
+        }
+        s.set_notice_keep(NoticeKeep::Day).unwrap();
+        s.add_fault_notice("q7xk2mvp").unwrap();
+        let came = s.notices(9).unwrap()[0].created_at / 1000;
+        let day = NoticeKeep::Day.secs();
+        assert_eq!(s.expire_notices(came + day - 1).unwrap().deleted, 0);
+        assert_eq!(s.expire_notices(came + day + 1).unwrap().deleted, 1);
+    }
+
+    #[test]
+    fn a_failure_row_splits_its_first_sentence_from_the_rest() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.add_fault_notice("q7xk2mvp。c4wn8rtd").unwrap();
+        let notice = &s.notices(9).unwrap()[0];
+        assert_eq!(
+            (notice.title().as_str(), notice.summary().as_str()),
+            ("q7xk2mvp", "c4wn8rtd")
+        );
+    }
+
+    #[test]
+    fn a_row_says_when_it_came_and_what_happened_to_its_task() {
+        let now = at("2026-12-24 10:00") * 1000;
+        let day = 24 * 60 * 60 * 1000;
+        assert_eq!(crate::view::notice_clock(now), "10:00");
+        assert_eq!(crate::view::notice_day(now, now), "今日");
+        assert_eq!(crate::view::notice_day(now - day, now), "昨日");
+        assert_eq!(crate::view::notice_day(now - 2 * day, now), "12/22");
+        assert_eq!(due_summary("2026-12-24", now), "期限は今日");
+        assert_eq!(due_summary("2026-12-24 18:00", now), "期限は今日の 18:00");
+        assert_eq!(due_summary("2026-12-25", now), "期限 12/25");
     }
 }

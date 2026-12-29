@@ -4,6 +4,7 @@ use malakt_core::{
     appearance::{fonts_text, parse_fonts, STOCK_FONT},
     done_notice::{DoneNotices, When},
     download, lock,
+    notice::NoticeKeep,
     prefs::{
         Arrange, NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref, ARRANGE_SETTING,
         WATCH_INSTRUCTION,
@@ -113,6 +114,14 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
         view::ChatTime::ALL
             .iter()
             .map(|c| option(c.key(), c.label()))
+            .collect(),
+    );
+    f.choice(
+        "NoticeKeep",
+        s.notice_keep()?.code(),
+        NoticeKeep::ALL
+            .into_iter()
+            .map(|k| option(k.code(), &k.label()))
             .collect(),
     );
     let notices = s.done_notices()?;
@@ -251,6 +260,12 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         s.set_setting(
             settings::CHAT_TIME,
             (v["ChatTime"] == "absolute").then_some("absolute"),
+        )?;
+    }
+    if changed("NoticeKeep") {
+        s.set_notice_keep(
+            NoticeKeep::parse(&v["NoticeKeep"])
+                .ok_or_else(|| invalid(say!("通知の設定を選び直してください")))?,
         )?;
     }
     if changed("TaskRemember") {
