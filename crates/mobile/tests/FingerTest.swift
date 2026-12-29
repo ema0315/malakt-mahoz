@@ -385,9 +385,7 @@ final class FingerTest: XCTestCase {
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
         touch("page-nav:General")
-        rollTo(thing("note:Cards"), [down, down, down, down, down, down])
-        touch("note:Cards")
-        wait("note of the cards") { app.staticTexts["タスクの一覧"].exists }
+        rollTo(thing("setting:Cards"), [down, down, down, down, down, down])
         let folded = app.buttons["詳細を畳む"].firstMatch
         rollTo(folded)
         folded.tap()
@@ -398,6 +396,9 @@ final class FingerTest: XCTestCase {
         let shown = thing("setting:Density").frame.minY
         up()
         wait("settings rolled after unfolding") { !thing("setting:Density").exists || thing("setting:Density").frame.minY < shown }
+        rollTo(thing("note:ChatTime"))
+        touch("note:ChatTime")
+        wait("note of the time of a message") { app.staticTexts["会話の発言に乗せたとき"].exists }
         let compact = app.buttons["詰める"].firstMatch
         rollTo(compact)
         compact.tap()

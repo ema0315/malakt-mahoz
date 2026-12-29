@@ -10,23 +10,16 @@ Slack をブラウザで読む	用瀏覽器讀取 Slack
 AI のタブのシェル	AI 分頁的 Shell
 ACP のシェル	ACP Shell
 最近の通知	最近的通知
-考え中に送ったメッセージを、続きか並列かに振り分ける	將思考中傳送的訊息分派為後續或並行
+考え中に送ったメッセージの振り分け	分配思考中傳送的訊息
 コマンド実行とタスク削除を確認なしで行う	執行命令和刪除任務時不再確認
-決まった時刻に、bot がワークスペースで指示を実行する	bot 在設定時間於工作區中執行指示
-決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する	在設定時間建立新任務，如有給 AI 的指示則由 AI 執行
-タスクを作ると、AI がリンクを読んでタイトルと説明を整える	建立任務後，AI 會讀取連結並整理標題和說明
-タスクにコメントを書くと、AI が進捗・状態・期限を更新する	在任務中寫評論後，AI 會更新進度、狀態和截止日期
-gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む	用內建瀏覽器的登入狀態讀取 gh 和 Slack CLI 無法讀取的 GitHub 和 Slack 連結
-Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む	不使用 Slack CLI，用內建瀏覽器的登入狀態讀取 Slack 連結
-AI のコマンドを動かすシェル	執行 AI 命令的 Shell
-ACP エージェントを起動する標準のシェル	啟動 ACP 代理的預設 Shell
-使用量を読む codex を動かすシェル	執行 codex 讀取用量的 Shell
-ACP エージェントを起動するシェル	啟動 ACP 代理的 Shell
-gh でログインしているアカウント	gh 已登入的帳戶
-タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする	任務的 issue 或拉取請求有進展時，AI 會在任務中新增評論
-ほかのアプリの通知を受け取る	接收其他應用程式的通知
-アプリ内ブラウザのページの通知を受け取る	接收內建瀏覽器頁面的通知
-上から順に見て、最初に合ったルールの指示でメイン bot が動く	從上到下匹配，主 bot 按第一條匹配規則的指示行動
+bot への指示を定期実行	定期執行給 bot 的指示
+タスクを定期作成	定期建立任務
+リンクを読んでタイトルと説明を整える	讀取連結並整理標題和說明
+状態と期限も更新	同時更新狀態和期限
+CLI で読めないリンクを、アプリ内ブラウザのログインで読む	用內建瀏覽器的登入讀取 CLI 無法讀取的連結
+アプリ内ブラウザのログインが必要	需要在內建瀏覽器中登入
+issue・プルリクエストの進展をコメント	留言回報 issue 和提取要求的進展
+上から最初に一致したルールを使う	使用由上而下第一個符合的規則
 AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと	AI bot 機器人 角色 名稱 指令 指示 圖示 動效 動畫 氣泡 記憶 已記住的內容
 AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi	AI Claude ChatGPT OpenCode Cursor 提供商 連線位址 本機 Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 相容 ACP 代理 Claude Code Codex Copilot goose Qwen pi
 AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除	AI 服務 連線位址 基礎 URL OpenAI 相容 ACP 代理 命令 新增 刪除
