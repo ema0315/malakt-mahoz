@@ -130,7 +130,7 @@ struct LockScreen: View {
             if !locked { PcNeedsLock() } else if m.lockEnabled {
                 if greeter?.flag("shows") ?? true {
                     LockBot(face: greeter?.obj("face"))
-                    Ellipse().fill(C.foreground.opacity(0.1)).frame(width: s(20), height: s(3))
+                    Ellipse().fill(C.foreground.opacity(0.1)).frame(width: 58, height: 6).background(Probe(tag: "lock-shadow"))
                 }
                 Txt(greeting, size: 2, bold: true).multilineTextAlignment(.center).padding(.horizontal, s(4))
                 Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
@@ -161,21 +161,35 @@ extension LockScreen {
 private struct LockBot: View {
     let face: Record?
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var up = false
+    private let size: CGFloat = 102
 
     var body: some View {
+        if still { placed } else {
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: false)) { time in
+                placed.offset(y: rise(time.date.timeIntervalSinceReferenceDate))
+            }
+        }
+    }
+
+    private var placed: some View {
         look
-            .frame(width: s(32), height: s(32))
-            .offset(y: still ? 0 : up ? -s(2) : s(2))
-            .onAppear { if !still { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { up = true } } }
+            .frame(width: size, height: size)
+            .background(Probe(tag: "lock-bot"))
             .accessibilityHidden(true)
     }
 
+    private func rise(_ time: TimeInterval) -> CGFloat {
+        let turn = time.truncatingRemainder(dividingBy: 2.8) / 1.4
+        let part = turn < 1 ? turn : 2 - turn
+        let eased = part < 0.5 ? 2 * part * part : 1 - 2 * (1 - part) * (1 - part)
+        return size * 0.12 * CGFloat(1 - 2 * eased)
+    }
+
     @ViewBuilder private var look: some View {
-        if let face, !face.text("icon").isEmpty { Face(face, s(32)) }
+        if let face, !face.text("icon").isEmpty { Face(face, size) }
         else if face != nil {
             Circle().fill(C.primary.opacity(0.16))
-                .overlay { Icon("bot", size: s(18), tint: C.primary).rotationEffect(.degrees(-6)) }
+                .overlay { Icon("bot", size: size * 0.5625, tint: C.primary).rotationEffect(.degrees(-6)) }
         } else { Color.clear }
     }
 }
