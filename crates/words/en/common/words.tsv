@@ -484,3 +484,6 @@ Web を読み込み中	Loading web page
 また会えましたね！	Good to see you!
 さあ、始めましょう！	Let's get started!
 タブの一覧	Tab list
+タブを縦に並べる	Show tabs on the side
+タブの並べ方を保存できませんでした: {e}	Could not save how tabs are arranged: {e}
+タブの並べ方を読めませんでした: {e}	Could not read how tabs are arranged: {e}

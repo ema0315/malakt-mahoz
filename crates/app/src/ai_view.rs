@@ -939,6 +939,7 @@ const TAB_NAMED: f32 = 80.;
 const TAB_CLOSABLE: f32 = 150.;
 const TAB_ICON: f32 = 36.;
 const TAB_CHIP: f32 = 84.;
+const TAB_COLUMN: f32 = 220.;
 
 type TabView = (Option<u64>, usize, Pixels);
 
@@ -7360,6 +7361,7 @@ impl AiPane {
             (terms.active.is_none(), terms.active_tab().is_some())
         };
         let term_error = term::shared(cx).read(cx).error.clone();
+        let beside = term::shared(cx).read(cx).tabs_beside;
 
         let header = row()
             .flex_none()
@@ -7370,24 +7372,29 @@ impl AiPane {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .child(self.render_term_tabs(cx))
-            .when(running && on_ai, |d| {
-                d.child(feel::gloss(
+            .when(!beside, |d| {
+                d.child(self.render_term_tabs(false, Vec::new(), cx))
+            });
+        let mut actions: Vec<AnyElement> = Vec::new();
+        if running && on_ai {
+            actions.push(
+                feel::gloss(
                     icon_button("ai-shell-kill", "square", say!("強制終了（Ctrl+C）"))
                         .danger_framed(cx)
                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                ))
-            })
-            .when(on_ai || !in_pane, |d| {
+                )
+                .into_any_element(),
+            );
+        }
+        if on_ai || !in_pane {
+            actions.push({
                 let view = pane.downgrade();
                 let (copied, wide) = (self.copied, self.shell_wide);
                 let (sizable, hideable) =
                     (!detached && !in_pane && !in_bot_pane, !detached && !in_pane);
-                d.child(
-                    icon_button("ai-shell-more", "ellipsis", say!("メニュー")).pop_menu_at(
-                        Anchor::TopRight,
-                        move |mut menu, _, _| {
-                            let item = |label: &'static str,
+                icon_button("ai-shell-more", "ellipsis", say!("メニュー"))
+                    .pop_menu_at(Anchor::TopRight, move |mut menu, _, _| {
+                        let item = |label: &'static str,
                                         icon: &'static str,
                                         run: fn(&mut AiPane, &mut Window, &mut Context<AiPane>)| {
                                 let view = view.clone();
@@ -7397,63 +7404,68 @@ impl AiPane {
                                     },
                                 )
                             };
-                            if on_ai {
-                                menu = menu
-                                    .item(item(
-                                        say!("すべてコピー"),
-                                        if copied { "check" } else { "copy" },
-                                        |this, _, cx| this.copy_shell(cx),
-                                    ))
-                                    .item(item(
-                                        say!("クリア（Ctrl+L）"),
-                                        "eraser",
-                                        |this, _, cx| {
-                                            this.session.update(cx, |s, cx| s.clear_shell(cx));
-                                        },
-                                    ));
-                            }
-                            if sizable {
-                                menu = menu
-                                    .item(item(
-                                        if wide {
-                                            say!("元の大きさに戻す")
-                                        } else {
-                                            say!("チャットの場所まで広げる")
-                                        },
-                                        if wide { "minimize-2" } else { "maximize-2" },
-                                        |this, _, cx| {
-                                            this.shell_wide = !this.shell_wide;
-                                            cx.notify();
-                                        },
-                                    ))
-                                    .item(item(
-                                        say!("別ウィンドウで開く"),
-                                        "picture-in-picture-2",
-                                        |this, _, cx| this.detach(PaneMode::ShellWindow, cx),
-                                    ));
-                            }
-                            if hideable {
-                                menu = menu.separator().item(item(
-                                    say!("パネルを隠す"),
-                                    "chevron-down",
-                                    |this, _, cx| this.close_shell(cx),
-                                ));
-                            }
-                            if detached {
-                                menu = menu.item(item(
-                                    say!("チャットの横に戻す"),
-                                    "panel-right",
-                                    |this, window, _| {
-                                        this.dock_back = true;
-                                        window.remove_window();
+                        if on_ai {
+                            menu = menu
+                                .item(item(
+                                    say!("すべてコピー"),
+                                    if copied { "check" } else { "copy" },
+                                    |this, _, cx| this.copy_shell(cx),
+                                ))
+                                .item(item(
+                                    say!("クリア（Ctrl+L）"),
+                                    "eraser",
+                                    |this, _, cx| {
+                                        this.session.update(cx, |s, cx| s.clear_shell(cx));
                                     },
                                 ));
-                            }
-                            menu
-                        },
-                    ),
-                )
+                        }
+                        if sizable {
+                            menu = menu
+                                .item(item(
+                                    if wide {
+                                        say!("元の大きさに戻す")
+                                    } else {
+                                        say!("チャットの場所まで広げる")
+                                    },
+                                    if wide { "minimize-2" } else { "maximize-2" },
+                                    |this, _, cx| {
+                                        this.shell_wide = !this.shell_wide;
+                                        cx.notify();
+                                    },
+                                ))
+                                .item(item(
+                                    say!("別ウィンドウで開く"),
+                                    "picture-in-picture-2",
+                                    |this, _, cx| this.detach(PaneMode::ShellWindow, cx),
+                                ));
+                        }
+                        if hideable {
+                            menu = menu.separator().item(item(
+                                say!("パネルを隠す"),
+                                "chevron-down",
+                                |this, _, cx| this.close_shell(cx),
+                            ));
+                        }
+                        if detached {
+                            menu = menu.item(item(
+                                say!("チャットの横に戻す"),
+                                "panel-right",
+                                |this, window, _| {
+                                    this.dock_back = true;
+                                    window.remove_window();
+                                },
+                            ));
+                        }
+                        menu
+                    })
+                    .into_any_element()
             });
+        }
+        let (header, column) = if beside {
+            (None, Some(self.render_term_tabs(true, actions, cx)))
+        } else {
+            (Some(header.children(actions)), None)
+        };
 
         let lines = uniform_list(
             "ai-shell-lines",
@@ -7627,139 +7639,163 @@ impl AiPane {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(header)
-            .when_some(term_error, |d, error| {
-                d.child(
-                    div().flex_none().child(
-                        row()
-                            .id("term-error")
-                            .flex_none()
-                            .px_3()
-                            .py_1()
-                            .gap_2()
-                            .text_xs()
-                            .text_color(theme.danger)
-                            .child(div().flex_1().min_w_0().child(error.clone()))
-                            .child(feel::gloss(
-                                button("term-error-copy")
-                                    .icon(app_icon("copy"))
-                                    .tooltip(say!("コピー"))
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            error.to_string(),
-                                        ))
-                                    }),
-                            ))
-                            .child(feel::gloss(
-                                button("term-error-close")
-                                    .icon(app_icon("x"))
-                                    .tooltip(say!("閉じる"))
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(|_, _, cx| {
-                                        term::shared(cx)
-                                            .update(cx, |terms, cx| terms.clear_line(cx))
-                                    }),
-                            ))
-                            .test_support(),
-                    ),
-                )
-            })
-            .when(on_term, |d| d.child(self.term.clone()))
-            .when(!on_ai && !on_term, |d| d.child(self.browser.clone()))
-            .when(on_ai, |d| {
-                d.child(
-                    col()
-                        .id("ai-shell-screen")
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .py_2()
-                        .bg(rgb(TERM_BG))
-                        .text_color(rgb(TERM_FG))
-                        .mono_font(cx)
-                        .text_size(term_font(cx))
-                        .cursor_text()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.shell_input.update(cx, |s, cx| s.focus(window, cx));
-                        }))
-                        .child(
-                            canvas(
-                                move |bounds, window, cx| {
-                                    pane.update(cx, |this, cx| {
-                                        this.shell_left = bounds.left();
-                                        this.set_shell_width(bounds.size.width, window, cx)
-                                    });
-                                    term::measure_place(bounds.size, window, cx);
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full(),
+            .children(header)
+            .map(|d| {
+                let body = col().flex_1().min_w_0().min_h_0();
+                let body = body
+                    .when_some(term_error, |d, error| {
+                        d.child(
+                            div().flex_none().child(
+                                row()
+                                    .id("term-error")
+                                    .flex_none()
+                                    .px_3()
+                                    .py_1()
+                                    .gap_2()
+                                    .text_xs()
+                                    .text_color(theme.danger)
+                                    .child(div().flex_1().min_w_0().child(error.clone()))
+                                    .child(feel::gloss(
+                                        button("term-error-copy")
+                                            .icon(app_icon("copy"))
+                                            .tooltip(say!("コピー"))
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    error.to_string(),
+                                                ))
+                                            }),
+                                    ))
+                                    .child(feel::gloss(
+                                        button("term-error-close")
+                                            .icon(app_icon("x"))
+                                            .tooltip(say!("閉じる"))
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(|_, _, cx| {
+                                                term::shared(cx)
+                                                    .update(cx, |terms, cx| terms.clear_line(cx))
+                                            }),
+                                    ))
+                                    .test_support(),
+                            ),
                         )
-                        .child(lines)
-                        .child(
-                            row()
-                                .flex_none()
-                                .h(px(28.))
-                                .px(TERM_PAD)
-                                .gap_2()
+                    })
+                    .when(on_term, |d| d.child(self.term.clone()))
+                    .when(!on_ai && !on_term, |d| d.child(self.browser.clone()))
+                    .when(on_ai, |d| {
+                        d.child(
+                            col()
+                                .id("ai-shell-screen")
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .py_2()
+                                .bg(rgb(TERM_BG))
+                                .text_color(rgb(TERM_FG))
+                                .mono_font(cx)
+                                .text_size(term_font(cx))
+                                .cursor_text()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.shell_input.update(cx, |s, cx| s.focus(window, cx));
+                                }))
                                 .child(
-                                    div()
-                                        .id("ai-shell-prompt")
+                                    canvas(
+                                        move |bounds, window, cx| {
+                                            pane.update(cx, |this, cx| {
+                                                this.shell_left = bounds.left();
+                                                this.set_shell_width(bounds.size.width, window, cx)
+                                            });
+                                            term::measure_place(bounds.size, window, cx);
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .size_full(),
+                                )
+                                .child(lines)
+                                .child(
+                                    row()
                                         .flex_none()
-                                        .text_color(rgb(if running {
-                                            TERM_DIM
-                                        } else {
-                                            TERM_PROMPT
-                                        }))
-                                        .child(prompt)
-                                        .test_support(),
+                                        .h(px(28.))
+                                        .px(TERM_PAD)
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .id("ai-shell-prompt")
+                                                .flex_none()
+                                                .text_color(rgb(if running {
+                                                    TERM_DIM
+                                                } else {
+                                                    TERM_PROMPT
+                                                }))
+                                                .child(prompt)
+                                                .test_support(),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("ai-shell-input")
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(
+                                                    Input::new(&self.shell_input)
+                                                        .aria_label(say!("コマンド"))
+                                                        .appearance(false)
+                                                        .text_color(rgb(TERM_FG)),
+                                                )
+                                                .test_support(),
+                                        ),
                                 )
                                 .child(
-                                    div()
-                                        .id("ai-shell-input")
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            Input::new(&self.shell_input)
-                                                .aria_label(say!("コマンド"))
-                                                .appearance(false)
-                                                .text_color(rgb(TERM_FG)),
-                                        )
-                                        .test_support(),
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |_, _, window, cx| {
+                                            let state = caret_of.read(cx);
+                                            if !state.focus_handle(cx).is_focused(window) {
+                                                return;
+                                            }
+                                            if let Some(caret) = state.prepaint_caret_geometry() {
+                                                let at = caret.cursor_bounds();
+                                                window.paint_quad(fill(
+                                                    Bounds::new(
+                                                        at.origin,
+                                                        size(px(2.), at.size.height),
+                                                    ),
+                                                    rgb(TERM_FG),
+                                                ));
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .size_full(),
                                 ),
                         )
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |_, _, window, cx| {
-                                    let state = caret_of.read(cx);
-                                    if !state.focus_handle(cx).is_focused(window) {
-                                        return;
-                                    }
-                                    if let Some(caret) = state.prepaint_caret_geometry() {
-                                        let at = caret.cursor_bounds();
-                                        window.paint_quad(fill(
-                                            Bounds::new(at.origin, size(px(2.), at.size.height)),
-                                            rgb(TERM_FG),
-                                        ));
-                                    }
-                                },
-                            )
-                            .absolute()
-                            .size_full(),
-                        ),
-                )
+                    })
+                    .test_support()
+                    .track_focus(&self.shell_focus);
+                match column {
+                    Some(column) => d.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .min_h_0()
+                            .child(column)
+                            .child(body),
+                    ),
+                    None => d.child(body),
+                }
             })
-            .test_support()
-            .track_focus(&self.shell_focus)
             .into_any_element()
     }
 
-    fn render_term_tabs(&self, cx: &mut Context<Self>) -> Div {
+    fn render_term_tabs(
+        &self,
+        beside: bool,
+        actions: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = cx.theme().clone();
         let shared = term::shared(cx);
         let terms = shared.read(cx);
@@ -7772,7 +7808,7 @@ impl AiPane {
             .filter(|id| terms.tab(*id).is_some() || terms.page(*id).is_some())
             .count();
         let shown = count + usize::from(terms.ai_visible());
-        let shrunk = area > px(0.) && area < px(TAB_FULL) * shown as f32;
+        let shrunk = !beside && area > px(0.) && area < px(TAB_FULL) * shown as f32;
         let folded: usize = terms
             .groups
             .iter()
@@ -7783,7 +7819,7 @@ impl AiPane {
         let selected = px(TAB_SELECTED).min(area - px(90.)).max(px(96.));
         let share = (area - selected - px(TAB_CHIP) * terms.groups.len() as f32) / others;
         let named = share >= px(TAB_NAMED);
-        let closable = !shrunk || share >= px(TAB_CLOSABLE);
+        let closable = !beside && (!shrunk || share >= px(TAB_CLOSABLE));
         let bots = if terms
             .order()
             .into_iter()
@@ -7854,6 +7890,7 @@ impl AiPane {
                 .active(|s| s.opacity(0.6))
                 .tab_look(on, cx)
                 .map(|d| match (shrunk, on) {
+                    _ if beside => d.flex_none().w_full(),
                     (false, _) => d.flex_none().max_w(px(TAB_FULL)),
                     (true, true) => d.flex_none().w(selected),
                     (true, false) => d
@@ -7936,7 +7973,14 @@ impl AiPane {
         let mut tabs = row()
             .id("term-tabs")
             .map(|d| {
-                if shrunk {
+                if beside {
+                    d.flex_col()
+                        .items_stretch()
+                        .flex_1()
+                        .min_h_0()
+                        .p_1()
+                        .overflow_y_scroll()
+                } else if shrunk {
                     d.flex_grow(1000.)
                 } else {
                     d.flex_initial()
@@ -7944,7 +7988,7 @@ impl AiPane {
             })
             .min_w_0()
             .gap_1()
-            .overflow_x_scroll()
+            .when(!beside, |d| d.overflow_x_scroll())
             .track_scroll(&self.tab_scroll)
             .test_support();
         let view = (active, count, area);
@@ -8140,7 +8184,8 @@ impl AiPane {
                 chip.into_any_element()
             } else {
                 let color = group_color(group, cx);
-                row()
+                let around = if beside { col().items_stretch() } else { row() };
+                around
                     .id(("term-group-tabs", group.id as usize))
                     .map(|d| {
                         if shrunk {
@@ -8155,7 +8200,11 @@ impl AiPane {
                     .bg(color.opacity(if cx.theme().is_dark() { 0.22 } else { 0.12 }))
                     .border_1()
                     .border_color(color.opacity(0.55))
-                    .child(chip)
+                    .child(if beside {
+                        row().child(chip).into_any_element()
+                    } else {
+                        chip
+                    })
                     .children(items)
                     .test_support()
                     .into_any_element()
@@ -8205,207 +8254,233 @@ impl AiPane {
                 })
             });
         }
-        row()
+        let area = row()
+            .id("term-tab-area")
             .flex_1()
             .min_w_0()
-            .h_full()
-            .gap_0p5()
-            .child(
-                row()
-                    .id("term-tab-area")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .drag_over::<ExternalText>(crate::render::text_tint)
-                    .on_drop({
-                        let shared = shared.clone();
-                        move |text: &ExternalText, _, cx| {
-                            let urls = malakt_core::weblink::found(text.text());
-                            open_dropped_pages(&shared, urls, cx);
-                        }
-                    })
-                    .drag_over::<ExternalPaths>(crate::render::drop_tint)
-                    .on_drop({
-                        let shared = shared.clone();
-                        move |paths: &ExternalPaths, _, cx| {
-                            let pages = paths
-                                .paths()
-                                .iter()
-                                .map(|path| path.to_string_lossy().into_owned())
-                                .collect();
-                            open_dropped_pages(&shared, pages, cx);
-                        }
-                    })
-                    .gap_1p5()
-                    .relative()
-                    .child({
-                        let area = self.tab_area.clone();
-                        canvas(
-                            move |bounds, _, _| area.set(bounds.size.width),
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full()
-                    })
-                    .children(ai_tab)
-                    .child(tabs)
-                    .child(self.render_strip_grip())
-                    .test_support(),
-            )
-            .when_some(listed, |d, listed| {
-                d.child(
-                    icon_button("term-list", "chevron-down", say!("タブの一覧"))
-                        .pop_menu_at(Anchor::TopRight, move |menu, _, _| {
-                            tab_list_menu(menu, &listed, active)
-                        }),
-                )
+            .map(|d| {
+                if beside {
+                    d.flex_col().items_stretch().min_h_0()
+                } else {
+                    d.h_full()
+                }
             })
-            .child(
-                icon_button("term-new", "plus", say!("新しいタブ")).pop_menu_at(
-                    Anchor::TopRight,
-                    move |mut menu, window, cx| {
-                        if !ai_visible {
-                            let shared = shared_for_add.clone();
-                            menu = menu
+            .drag_over::<ExternalText>(crate::render::text_tint)
+            .on_drop({
+                let shared = shared.clone();
+                move |text: &ExternalText, _, cx| {
+                    let urls = malakt_core::weblink::found(text.text());
+                    open_dropped_pages(&shared, urls, cx);
+                }
+            })
+            .drag_over::<ExternalPaths>(crate::render::drop_tint)
+            .on_drop({
+                let shared = shared.clone();
+                move |paths: &ExternalPaths, _, cx| {
+                    let pages = paths
+                        .paths()
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect();
+                    open_dropped_pages(&shared, pages, cx);
+                }
+            })
+            .gap_1p5()
+            .relative()
+            .child({
+                let area = self.tab_area.clone();
+                canvas(
+                    move |bounds, _, _| area.set(bounds.size.width),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
+            .children(ai_tab.map(|tab| tab.when(beside, |d| d.mx_1())))
+            .child(tabs)
+            .when(!beside, |d| d.child(self.render_strip_grip()))
+            .when(beside, |d| {
+                d.child(crate::scroll::bar("term-tabs", &self.tab_scroll))
+            })
+            .test_support();
+        let around = if beside {
+            col()
+                .flex_none()
+                .w(px(TAB_COLUMN))
+                .min_h_0()
+                .border_r_1()
+                .border_color(theme.border)
+        } else {
+            row().flex_1().min_w_0().h_full().gap_0p5()
+        };
+        let buttons =
+            row()
+                .when(beside, |d| {
+                    d.flex_none()
+                        .h_12()
+                        .px_1()
+                        .gap_0p5()
+                        .child(self.render_strip_grip())
+                })
+                .when(!beside, |d| d.flex_none().gap_0p5())
+                .when_some(listed, |d, listed| {
+                    d.child(
+                        icon_button("term-list", "chevron-down", say!("タブの一覧"))
+                            .pop_menu_at(Anchor::TopRight, move |menu, _, _| {
+                                tab_list_menu(menu, &listed, active)
+                            }),
+                    )
+                })
+                .child(
+                    icon_button("term-new", "plus", say!("新しいタブ")).pop_menu_at(
+                        Anchor::TopRight,
+                        move |mut menu, window, cx| {
+                            if !ai_visible {
+                                let shared = shared_for_add.clone();
+                                menu = menu
+                                    .item(
+                                        PopupMenuItem::new(ai_label.clone())
+                                            .icon(app_icon("bot"))
+                                            .on_click(move |_, _, cx| {
+                                                shared.update(cx, |terms, cx| terms.show_ai(cx))
+                                            }),
+                                    )
+                                    .separator();
+                            }
+                            let (terminal, page) = (shared_for_add.clone(), shared_for_add.clone());
+                            let (shared, profiles, chosen) =
+                                (shared_for_add.clone(), profiles.clone(), chosen.clone());
+                            let menu = menu
                                 .item(
-                                    PopupMenuItem::new(ai_label.clone())
-                                        .icon(app_icon("bot"))
+                                    PopupMenuItem::new(say!("ターミナル"))
+                                        .icon(app_icon("square-terminal"))
                                         .on_click(move |_, _, cx| {
-                                            shared.update(cx, |terms, cx| terms.show_ai(cx))
+                                            terminal.update(cx, |terms, cx| {
+                                                terms.open(None, None, cx);
+                                            })
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(say!("ブラウザ"))
+                                        .icon(app_icon("globe"))
+                                        .on_click(move |_, _, cx| {
+                                            page.update(cx, |terms, cx| {
+                                                terms.open_page(crate::browser::BLANK, cx);
+                                            })
                                         }),
                                 )
                                 .separator();
-                        }
-                        let (terminal, page) = (shared_for_add.clone(), shared_for_add.clone());
-                        let (shared, profiles, chosen) =
-                            (shared_for_add.clone(), profiles.clone(), chosen.clone());
-                        let menu = menu
-                            .item(
-                                PopupMenuItem::new(say!("ターミナル"))
-                                    .icon(app_icon("square-terminal"))
-                                    .on_click(move |_, _, cx| {
-                                        terminal.update(cx, |terms, cx| {
-                                            terms.open(None, None, cx);
-                                        })
-                                    }),
+                            menu.submenu_with_icon(
+                                Some(app_icon("terminal")),
+                                say!("シェルを選ぶ"),
+                                window,
+                                cx,
+                                move |mut menu, _, _| {
+                                    for (id, name) in &profiles {
+                                        let (shared, id) = (shared.clone(), id.clone());
+                                        menu = menu.item(
+                                            PopupMenuItem::new(name.clone())
+                                                .icon(app_icon(if chosen.as_ref() == Some(&id) {
+                                                    "check"
+                                                } else {
+                                                    "terminal"
+                                                }))
+                                                .on_click(move |_, _, cx| {
+                                                    shared.update(cx, |terms, cx| {
+                                                        terms.open(Some(&id), None, cx);
+                                                    })
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                },
                             )
-                            .item(
-                                PopupMenuItem::new(say!("ブラウザ"))
-                                    .icon(app_icon("globe"))
-                                    .on_click(move |_, _, cx| {
-                                        page.update(cx, |terms, cx| {
-                                            terms.open_page(crate::browser::BLANK, cx);
-                                        })
-                                    }),
-                            )
-                            .separator();
-                        menu.submenu_with_icon(
-                            Some(app_icon("terminal")),
-                            say!("シェルを選ぶ"),
-                            window,
-                            cx,
-                            move |mut menu, _, _| {
-                                for (id, name) in &profiles {
-                                    let (shared, id) = (shared.clone(), id.clone());
-                                    menu = menu.item(
-                                        PopupMenuItem::new(name.clone())
-                                            .icon(app_icon(if chosen.as_ref() == Some(&id) {
-                                                "check"
-                                            } else {
-                                                "terminal"
-                                            }))
-                                            .on_click(move |_, _, cx| {
-                                                shared.update(cx, |terms, cx| {
-                                                    terms.open(Some(&id), None, cx);
-                                                })
-                                            }),
-                                    );
+                        },
+                    ),
+                )
+                .when(!background.is_empty(), |d| {
+                    d.child(
+                        icon_button("term-background", "layers", say!("バックグラウンド"))
+                            .pop_menu_at(Anchor::TopRight, move |mut menu, _, _| {
+                                for (at, (owner, rows)) in background.iter().enumerate() {
+                                    if at > 0 {
+                                        menu = menu.separator();
+                                    }
+                                    if let Some(owner) = owner {
+                                        menu = menu.label(owner.clone());
+                                    }
+                                    for (id, label) in rows {
+                                        let id = *id;
+                                        menu = menu.item_with_menu(
+                                            PopupMenuItem::new(label.clone())
+                                                .icon(app_icon("terminal"))
+                                                .on_click(move |_, _, cx| {
+                                                    term::shared(cx).update(cx, |terms, cx| {
+                                                        terms.activate(Some(id), cx)
+                                                    })
+                                                }),
+                                            move |menu, _, _| background_tab_menu(menu, id),
+                                        );
+                                    }
                                 }
                                 menu
-                            },
-                        )
-                    },
-                ),
-            )
-            .when(!background.is_empty(), |d| {
-                d.child(
-                    icon_button("term-background", "layers", say!("バックグラウンド")).pop_menu_at(
-                        Anchor::TopRight,
-                        move |mut menu, _, _| {
-                            for (at, (owner, rows)) in background.iter().enumerate() {
-                                if at > 0 {
-                                    menu = menu.separator();
-                                }
-                                if let Some(owner) = owner {
-                                    menu = menu.label(owner.clone());
-                                }
-                                for (id, label) in rows {
-                                    let id = *id;
-                                    menu = menu.item_with_menu(
-                                        PopupMenuItem::new(label.clone())
-                                            .icon(app_icon("terminal"))
-                                            .on_click(move |_, _, cx| {
-                                                term::shared(cx).update(cx, |terms, cx| {
-                                                    terms.activate(Some(id), cx)
-                                                })
-                                            }),
-                                        move |menu, _, _| background_tab_menu(menu, id),
-                                    );
-                                }
-                            }
-                            menu
-                        },
-                    ),
-                )
-            })
-            .when(on_term, |d| {
-                d.child(
-                    icon_button("term-mcp", "plug", say!("MCP に登録")).pop_menu_at(
-                        Anchor::TopRight,
-                        |menu, _, _| {
-                            use crate::mcp_register::Agent;
-                            use crate::state::CustomizeSection;
-                            let typed = |name: &'static str, agent: Agent| {
-                                PopupMenuItem::new(name)
-                                    .icon(app_icon("square-terminal"))
-                                    .on_click(move |_, _, cx| {
-                                        term::shared(cx).update(cx, |terms, cx| {
-                                            terms.type_mcp_command(agent, cx);
+                            }),
+                    )
+                })
+                .when(on_term, |d| {
+                    d.child(
+                        icon_button("term-mcp", "plug", say!("MCP に登録")).pop_menu_at(
+                            Anchor::TopRight,
+                            |menu, _, _| {
+                                use crate::mcp_register::Agent;
+                                use crate::state::CustomizeSection;
+                                let typed = |name: &'static str, agent: Agent| {
+                                    PopupMenuItem::new(name)
+                                        .icon(app_icon("square-terminal"))
+                                        .on_click(move |_, _, cx| {
+                                            term::shared(cx).update(cx, |terms, cx| {
+                                                terms.type_mcp_command(agent, cx);
+                                            })
                                         })
-                                    })
-                            };
-                            let settings = |name: &'static str, icon: &'static str, section| {
-                                PopupMenuItem::new(name)
-                                    .icon(app_icon(icon))
-                                    .on_click(move |_, _, cx| crate::open_section(section, cx))
-                            };
-                            menu.label(say!("MCP に登録"))
-                                .item(typed("Claude Code", Agent::Claude))
-                                .item(typed("Codex", Agent::Codex))
-                                .item(
-                                    PopupMenuItem::new("Cursor")
-                                        .icon(app_icon("file-cog"))
-                                        .on_click(|_, _, cx| {
-                                            term::shared(cx)
-                                                .update(cx, |terms, cx| terms.add_to_cursor(cx))
-                                        }),
-                                )
-                                .separator()
-                                .label(say!("設定"))
-                                .item(settings(
-                                    say!("アクセスキー"),
-                                    "key-round",
-                                    CustomizeSection::AccessKeys,
-                                ))
-                                .item(settings(
-                                    say!("MCP の接続"),
-                                    "plug",
-                                    CustomizeSection::McpConnection,
-                                ))
-                        },
-                    ),
-                )
-            })
+                                };
+                                let settings = |name: &'static str, icon: &'static str, section| {
+                                    PopupMenuItem::new(name)
+                                        .icon(app_icon(icon))
+                                        .on_click(move |_, _, cx| crate::open_section(section, cx))
+                                };
+                                menu.label(say!("MCP に登録"))
+                                    .item(typed("Claude Code", Agent::Claude))
+                                    .item(typed("Codex", Agent::Codex))
+                                    .item(
+                                        PopupMenuItem::new("Cursor")
+                                            .icon(app_icon("file-cog"))
+                                            .on_click(|_, _, cx| {
+                                                term::shared(cx)
+                                                    .update(cx, |terms, cx| terms.add_to_cursor(cx))
+                                            }),
+                                    )
+                                    .separator()
+                                    .label(say!("設定"))
+                                    .item(settings(
+                                        say!("アクセスキー"),
+                                        "key-round",
+                                        CustomizeSection::AccessKeys,
+                                    ))
+                                    .item(settings(
+                                        say!("MCP の接続"),
+                                        "plug",
+                                        CustomizeSection::McpConnection,
+                                    ))
+                            },
+                        ),
+                    )
+                })
+                .children(actions);
+        if beside {
+            around.child(buttons).child(area)
+        } else {
+            around.child(area).child(buttons)
+        }
     }
 }
 
@@ -8864,15 +8939,22 @@ impl AiPane {
                     return;
                 }
                 let strip = scroll.bounds();
-                let shift = if bounds.left() < strip.left() {
-                    strip.left() - bounds.left()
-                } else if bounds.right() > strip.right() {
-                    strip.right() - bounds.right()
-                } else {
-                    return;
+                let into = |from: Pixels, to: Pixels, low: Pixels, high: Pixels| {
+                    if from < low {
+                        low - from
+                    } else if to > high {
+                        high - to
+                    } else {
+                        px(0.)
+                    }
                 };
+                let shift = into(bounds.left(), bounds.right(), strip.left(), strip.right());
+                let drop = into(bounds.top(), bounds.bottom(), strip.top(), strip.bottom());
+                if shift == px(0.) && drop == px(0.) {
+                    return;
+                }
                 let at = scroll.offset();
-                scroll.set_offset(point(at.x + shift, at.y));
+                scroll.set_offset(point(at.x + shift, at.y + drop));
                 window.refresh();
             },
             |_, _, _, _| {},

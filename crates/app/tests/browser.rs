@@ -8600,3 +8600,41 @@ every_shell_place!(
     every_shell_place_shrinks_many_tabs_and_lists_the_rest,
     many_tabs_shrink_and_list_the_rest_here
 );
+
+fn tabs_line_up_beside_the_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    for n in 0..2 {
+        on.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| {
+                t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+            })
+        });
+        pump(cx, &mut on);
+    }
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(true, cx)));
+    pump(cx, &mut on);
+    let pages: Vec<u64> = terms(&mut on, |t| t.pages.iter().map(|p| p.id).collect());
+    ui(&mut on, window, |window, _| {
+        let one = window.find(("browser-tab", pages[0] as usize)).bounds();
+        let two = window.find(("browser-tab", pages[1] as usize)).bounds();
+        assert_eq!(one.left(), two.left(), "{spot:?}");
+        assert!(two.top() >= one.bottom(), "{spot:?}");
+    });
+    click(&mut on, window, ("browser-tab", pages[0] as usize));
+    pump(cx, &mut on);
+    assert_eq!(
+        terms(&mut on, |t| t.active_page().map(|p| p.id)),
+        Some(pages[0]),
+        "{spot:?}"
+    );
+    click(&mut on, window, ("term-close", pages[0] as usize));
+    pump(cx, &mut on);
+    assert_eq!(terms(&mut on, |t| t.pages.len()), 1, "{spot:?}");
+    assert_eq!(setting(cx, "browser.tab_beside").as_deref(), Some("1"));
+}
+every_shell_place!(
+    every_shell_place_lines_the_tabs_up_beside_the_page,
+    tabs_line_up_beside_the_page_here
+);
