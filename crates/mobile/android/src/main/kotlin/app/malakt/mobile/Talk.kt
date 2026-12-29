@@ -292,6 +292,12 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         }
     }
 
+    fun again() {
+        if (running || !m.writes) return
+        sent = ""
+        start(again = true) { "" }
+    }
+
     fun run(routine: String, workspace: String) {
         if (running) return
         turn++
@@ -481,7 +487,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
         }
     }
 
-    private fun start(lost: () -> Unit = {}, hears: Boolean = false, follows: Boolean = false, edit: Rewrite? = null, files: List<JSONObject> = emptyList(), message: () -> String) {
+    private fun start(lost: () -> Unit = {}, hears: Boolean = false, follows: Boolean = false, edit: Rewrite? = null, files: List<JSONObject> = emptyList(), again: Boolean = false, message: () -> String) {
         val target = m.profile
         val turn = ++round
         running = true
@@ -503,7 +509,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
                 sent = message()
                 val original = checkNotNull(form).let {
                     if (hears) it.with("hears" to true) else if (follows) it.with("follow" to true) else if (edit != null) it.with("edit" to json("at" to edit.of.at, "seat" to edit.of.seat, "text" to edit.text)) else it
-                }.with("files" to files)
+                }.let { if (again) it.with("again" to true) else it }.with("files" to files)
                 watcher = m.scope.launch { watch(id) }
                 val news = ask(original, target)
                 watcher.cancel()

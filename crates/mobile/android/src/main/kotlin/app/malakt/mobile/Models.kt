@@ -49,7 +49,7 @@ fun KnowMind(m: Mobile, key: String) = LaunchedEffect(key, m.stamp) { m.askMind(
 
 fun Mobile.mindKey(bot: String = "", chat: String = "") = "$bot/$chat"
 
-fun Mobile.askMind(key: String, vararg entries: Pair<String, Any?>) {
+fun Mobile.askMind(key: String, vararg entries: Pair<String, Any?>, then: () -> Unit = {}) {
     if (!mirrored) return
     val asked = entries.toMap()
     val ask = native("mind", *entries).with("bot" to key.substringBefore('/'), "chat" to key.substringAfter('/'))
@@ -72,6 +72,7 @@ fun Mobile.askMind(key: String, vararg entries: Pair<String, Any?>) {
         val mind = minds[key]?.takeIf { target == profile && it.turn == turn } ?: return@launch
         minds[key] = mind.copy(said = said, fault = if (asked.isEmpty() && mind.known) mind.fault else said.text("fault"), busy = !lists && mind.busy)
         if (chooses && "service" in asked) askMind(key, "models" to true)
+        then()
     }
 }
 
@@ -522,12 +523,13 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val mi
         m.listModels(m.connection(row))
     }
 
-    fun model(id: String) {
-        if (m.mirrored) return m.askMind(place, "model" to id)
+    fun model(id: String, then: () -> Unit = {}) {
+        if (m.mirrored) return m.askMind(place, "model" to id, then = then)
         val served = served()
         if (talk != null) talk.choose("model" to id, "effort" to null)
         if (talk == null || served.own.model.isEmpty()) m.keep(served.row, served.own.copy(model = id))
         else if (served.own.agent) m.listModels(served.own.copy(model = id))
+        then()
     }
 
     fun effort(id: String) {
