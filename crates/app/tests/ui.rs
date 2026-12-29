@@ -7323,6 +7323,7 @@ fn an_early_update_card_shows_the_short_commit_and_opens_it(cx: &mut TestAppCont
         version: commit.into(),
         ..staged_update(root.path())
     };
+    cx.update(|cx| malakt_mahoz::update::set_early(true, cx).unwrap());
     updater(cx, Ok(Some(staged)), Ok(()));
     click(cx, window, "open-settings");
     ui(cx, window, |window, _| {
