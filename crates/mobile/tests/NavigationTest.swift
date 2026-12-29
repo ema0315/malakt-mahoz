@@ -170,6 +170,7 @@ private let turnLimit = 120
     }
 
     private func hold(_ tag: String) async {
+        await openPanes(tag)
         await seek(tag)
         let found = touches(tag).last { $0.hold != nil && reachable($0) } ?? button(tag)
         meter.begin("hold \(sort(tag))")
@@ -432,10 +433,16 @@ private let turnLimit = 120
         }
     }
 
+    private func openPanes(_ tag: String) async {
+        let inside = ["pane:", "pane-", "group:", "tab:", "tab-", "terminal-menu"].contains { tag.hasPrefix($0) }
+        if inside && tag != "pane-list" && !shows(tag) && m.layers.quiet && shows("pane-list") { await tap("pane-list") }
+    }
+
     private func tap(_ tag: String, _ seconds: Int = 10) async {
-        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now"].contains(tag) && !shows(tag) && m.layers.quiet {
+        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) && !shows(tag) && m.layers.quiet {
             await tap("app-menu")
         }
+        await openPanes(tag)
         await seek(tag, seconds)
         let found = button(tag)
         meter.begin("tap \(sort(tag))")
@@ -5437,6 +5444,7 @@ private let turnLimit = 120
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         await wait("lock screen in the middle") { middled() }
         check(marks("app-mark-icon").isEmpty, "icon of the app on the lock screen")
+        await bobbing()
         await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
         check(m.shell.isEmpty && m.base["mainBot"] == nil && m.base.obj("jobs")["waiting"] == nil && !m.base.rows("services").isEmpty && m.minds.isEmpty, "names forgotten behind the lock")
         check(!m.talks.values.contains { !$0.held && $0.thread == nil && $0.editing == nil && $0.routine.isEmpty && $0.later.isEmpty && !$0.history.isEmpty }, "still chats forgotten behind the lock")
@@ -5462,6 +5470,16 @@ private let turnLimit = 120
     }
 
     private func marks(_ tag: String) -> [UIView] { views(window).filter { $0.accessibilityIdentifier == tag } }
+
+    private func bobbing() async {
+        var seen: [CGFloat] = []
+        await wait("face of the lock bobbing", 3) {
+            if let face = marks("lock-bot").last { seen.append(face.convert(face.bounds, to: window).midY) }
+            return (seen.max() ?? 0) - (seen.min() ?? 0) > 18
+        }
+        check(marks("lock-bot").last?.bounds.size == CGSize(width: 102, height: 102), "size of the face on the lock screen")
+        check(marks("lock-shadow").last?.bounds.size == CGSize(width: 58, height: 6), "size of the shadow on the lock screen")
+    }
 
     private func middled() -> Bool {
         guard let mark = marks("app-mark-box").last, let last = button("profile") ?? button("unlock") else { return false }

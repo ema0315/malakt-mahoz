@@ -45,7 +45,8 @@ import org.junit.rules.RuleChain
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
 
-private val APP_MENU = setOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now")
+private val APP_MENU = setOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu")
+private val PANE_LIST = listOf("pane:", "pane-", "group:", "tab:", "tab-", "terminal-menu")
 
 const val CAT = "吾輩は猫である。"
 const val NAMELESS = "名前はまだ無い。"
@@ -326,9 +327,16 @@ abstract class Screens {
         ready()
     }
 
+    protected fun openPanes(tag: String) {
+        ready()
+        if (tag == "pane-list" || PANE_LIST.none(tag::startsWith) || ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) return
+        if (ui.onAllNodesWithTag("pane-list").fetchSemanticsNodes().isNotEmpty()) tap("pane-list")
+    }
+
     protected fun tap(tag: String) {
         ready()
         if (tag in APP_MENU && ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) tap("app-menu")
+        openPanes(tag)
         val node = reach(tag)
         waitForTheKeyboard(node)
         until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }

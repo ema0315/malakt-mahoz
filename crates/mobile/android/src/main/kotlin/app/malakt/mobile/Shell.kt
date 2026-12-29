@@ -3,7 +3,7 @@ package app.malakt.mobile
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
@@ -77,7 +78,6 @@ fun App(m: Mobile) {
             if (!shut) AskWhenOnLan(m)
             if (!shut) Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
-                Tabs(m)
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -129,7 +129,8 @@ fun LockScreen(m: Mobile, locked: Boolean) {
             LaunchedEffect(m.profile) { greeter = m.greeter() }
             if (greeter?.optBoolean("shows") != false) {
                 LockBot(greeter?.optJSONObject("face"))
-                Box(Modifier.size(s(20), s(3)).background(C.foreground.copy(alpha = .1f), CircleShape))
+                val shade = C.foreground.copy(alpha = .1f)
+                Box(Modifier.testTag("lock-shadow").size(58.dp, 6.dp).drawBehind { drawOval(shade) })
             }
             Txt(greeting(m.greeting), Modifier.padding(horizontal = s(4)), size = 2f, bold = true, align = TextAlign.Center)
             Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
@@ -146,17 +147,19 @@ private fun greeting(turn: Int): String {
     return if (all.isEmpty()) tr("おかえりなさい！") else tr(all[turn % all.size])
 }
 
+private val InOut = Easing { if (it < .5f) 2 * it * it else 1 - 2 * (1 - it) * (1 - it) }
+
 @Composable
 private fun LockBot(face: JSONObject?) {
     val at = if (Look.still) null else rememberInfiniteTransition(label = "").animateFloat(
-        1f, -1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "",
+        1f, -1f, infiniteRepeatable(tween(1400, easing = InOut), RepeatMode.Reverse), label = "",
     )
-    val size = s(32)
-    Box(Modifier.size(size).graphicsLayer { translationY = (at?.value ?: 0f) * s(2).toPx() }, Alignment.Center) {
+    val size = 102.dp
+    Box(Modifier.graphicsLayer { translationY = (at?.value ?: 0f) * size.toPx() * .12f }.testTag("lock-bot").size(size), Alignment.Center) {
         if (face == null) return@Box
         if (face.text("icon").isNotEmpty()) Face(face, size)
         else Box(Modifier.size(size).background(C.primary.copy(alpha = .16f), CircleShape), Alignment.Center) {
-            Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = s(18), tint = C.primary)
+            Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = size * .5625f, tint = C.primary)
         }
     }
 }
@@ -205,7 +208,18 @@ private fun SpotIcon(spot: Spot, size: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun HeaderBar(m: Mobile) {
     val window = m.window
+    if (window.place.kind in setOf("terminal", "browser") && window.task.isEmpty()) return
     val spot = m.spot(window)
+    TopRow(m) {
+        if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
+        Txt(spot.title, Modifier.weight(1f).heads().testTag("title"), Size.BASE, bold = true, lines = 1)
+    }
+    Tabs(m)
+}
+
+@Composable
+fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle: @Composable RowScope.() -> Unit) {
+    val window = m.window
     var bounds by remember { mutableStateOf(Rect.Zero) }
     var anchor by remember { mutableStateOf(Rect.Zero) }
     val told = m.far.text("told").ifEmpty { tr("オフライン") }
@@ -219,12 +233,14 @@ private fun HeaderBar(m: Mobile) {
             Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
         ) {
             Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
-            if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
-            Txt(spot.title, Modifier.weight(1f).heads().testTag("title"), Size.BASE, bold = true, lines = 1)
+            Row(Modifier.weight(1f), Arrangement.spacedBy(s(1)), Alignment.CenterVertically, middle)
+            if (terminal != null) Btn(terminal.panes.size.toString(), fill = Fill.Ghost, size = Big.S, tip = tr("タブの一覧"), tag = "pane-list", place = { at ->
+                m.layers.popup(at, Corner.TopRight) { PaneList(m, terminal) }
+            }) {}
             val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
             Box(Modifier.keep { anchor = it }) {
                 Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "app-menu", busy = busy, place = { at ->
-                    m.layers.popup(at, Corner.TopRight) { AppMenu(m, at) }
+                    m.layers.popup(at, Corner.TopRight) { AppMenu(m, at, page) }
                 }) {}
                 Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
             }
@@ -233,7 +249,18 @@ private fun HeaderBar(m: Mobile) {
 }
 
 @Composable
-private fun AppMenu(m: Mobile, at: Rect) {
+private fun PaneList(m: Mobile, terminal: Terminal) {
+    val opened = remember { Triple(terminal.index, terminal.split, m.active) }
+    LaunchedEffect(terminal.index, terminal.split, m.active) { if (opened != Triple(terminal.index, terminal.split, m.active)) m.layers.closeMenus() }
+    Popover(Modifier.width(u(340)), gap = s(2)) {
+        Tabs(m)
+        PaneBar(m, terminal)
+    }
+}
+
+@Composable
+private fun AppMenu(m: Mobile, at: Rect, page: Browsing?) {
+    val context = LocalContext.current
     val theme = Look.data.text("theme")
     val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
     val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
@@ -258,8 +285,20 @@ private fun AppMenu(m: Mobile, at: Rect) {
         tr("プロファイル") to { Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル")) { leave { m.profileMenu(at) } } },
         if (m.mirrored) tr("同期") to { SyncButton(m) } else null,
         tr("設定") to { Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { leave { m.settings() } } },
+        if (page != null) tr("その他") to { Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("その他"), tag = "header-more") { leave { m.headerMenu(at) } } } else null,
     )
     Popover(Modifier.width(u(280)), gap = s(2)) {
+        if (page != null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceAround, Alignment.CenterVertically) {
+            Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = tr("戻る"), tag = "browser-back", enabled = page.back) { page.step(-1) }
+            Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = tr("進む"), tag = "browser-forward", enabled = page.forward) { page.step(1) }
+            Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = tr("ブラウザで開く"), tag = "browser-external", enabled = page.page != null) {
+                leave { page.page?.let(m::browse) }
+            }
+            FetchedButton(m)
+            Btn(icon = "file-search", fill = Fill.Ghost, size = Big.S, tip = tr("ページの操作"), tag = "browser-menu", enabled = page.page != null) {
+                leave { pageMenu(m, page, context, at) }
+            }
+        }
         for (row in cells.chunked(4)) Row(Modifier.fillMaxWidth()) {
             for ((name, button) in row) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 button()
