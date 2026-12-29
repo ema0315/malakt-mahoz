@@ -1533,6 +1533,9 @@ fn tabs_gather_in_a_group_here(cx: &mut TestAppContext, spot: ShellSpot) {
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(1), cx)));
     wait(cx, "薄暗いじめじめ", |t| t.active == Some(1));
     ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-group", group as usize), cx);
+    });
     click(cx, window, ("term-group", group as usize));
     wait(cx, "とんと見当がつかぬ", |t| {
         t.groups[0].collapsed && t.active == Some(2) && t.order() == [1, 3, 2]
