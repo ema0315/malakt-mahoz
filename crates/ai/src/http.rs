@@ -33,6 +33,14 @@ fn agent_with(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+fn wait_for(body: &Value) -> Duration {
+    match body.get("stream").and_then(Value::as_bool) {
+        _ if crate::speed::outlasts(body) => crate::speed::PERSISTENT_WAIT,
+        Some(true) => STREAM_TIMEOUT,
+        _ => TIMEOUT,
+    }
+}
+
 pub fn post_json(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, String> {
     post_json_with(url, headers, body, &|_| {})
 }
@@ -44,12 +52,7 @@ pub fn post_json_with(
     on_text: &dyn Fn(&str),
 ) -> Result<Value, String> {
     let streamed = body.get("stream").and_then(Value::as_bool) == Some(true);
-    let timeout = match streamed {
-        _ if crate::speed::outlasts(body) => crate::speed::PERSISTENT_WAIT,
-        true => STREAM_TIMEOUT,
-        false => TIMEOUT,
-    };
-    let mut request = agent_with(timeout).post(url);
+    let mut request = agent_with(wait_for(body)).post(url);
     for (name, value) in headers {
         request = request.header(*name, value);
     }
@@ -127,6 +130,19 @@ pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_persistent_request_is_waited_for_longer_than_a_streamed_one() {
+        assert_eq!(wait_for(&json!({})), TIMEOUT);
+        assert_eq!(wait_for(&json!({"stream": true})), STREAM_TIMEOUT);
+        let mut body = json!({"stream": true});
+        crate::speed::Speed {
+            fast: false,
+            persistent: true,
+        }
+        .put(&mut body);
+        assert_eq!(wait_for(&body), crate::speed::PERSISTENT_WAIT);
+    }
 
     fn events(list: &[Value]) -> String {
         list.iter()

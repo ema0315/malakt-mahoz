@@ -798,6 +798,54 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn chatgpt_switches_refused_one_after_another_are_both_taken_off(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&*world.keys).unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    menu(cx, window, 0);
+    pick_service(cx, window, Provider::ChatGpt);
+    wait(cx, "ものを見たしかも", |s| {
+        s.key != KeyState::Unknown
+    });
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, cx| {
+            s.set_model("gpt-6.3-astra", cx);
+            s.set_model_param("fast", "true", cx);
+            s.set_model_param("persistent", "true", cx);
+        })
+    });
+
+    world.fail("400 service_tier");
+    world.fail("400 persistent");
+    world.reply(json!({"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "は記憶して"}]},
+    ]}));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait(cx, "かしその当", |s| !s.busy);
+
+    let sent = world.sent();
+    let switches: Vec<(bool, bool)> = sent
+        .iter()
+        .map(|(_, _, body)| {
+            (
+                body["service_tier"] == "fast",
+                !body["reasoning"]["experimental"]["persistent"].is_null(),
+            )
+        })
+        .collect();
+    assert_eq!(switches, [(true, true), (false, true), (false, false)]);
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("は記憶して".into()))
+    );
+}
+
+#[gpui_kit::test]
 fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppContext) {
     let world = start(cx);
     world
