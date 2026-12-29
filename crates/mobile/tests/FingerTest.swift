@@ -32,7 +32,7 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor private func touch(_ tag: String) {
-        if tag == "設定" && !thing(tag).exists { touch("app-menu") }
+        if (tag == "設定" || tag == "通知") && !thing(tag).exists { touch("app-menu") }
         if ["pane:", "pane-", "terminal-menu"].contains(where: { tag.hasPrefix($0) }) && tag != "pane-list" && !thing(tag).exists && thing("pane-list").exists { touch("pane-list") }
         let found = thing(tag)
         wait("see \(tag)") { found.exists && found.frame.midX.isFinite && found.isHittable }
@@ -398,13 +398,13 @@ final class FingerTest: XCTestCase {
         let shown = thing("setting:Density").frame.minY
         up()
         wait("settings rolled after unfolding") { !thing("setting:Density").exists || thing("setting:Density").frame.minY < shown }
-        rollTo(thing("note:ChatTime"))
-        touch("note:ChatTime")
-        wait("note of the time of a message") { app.staticTexts["会話の発言に乗せたとき"].exists }
         let compact = app.buttons["詰める"].firstMatch
         rollTo(compact)
         compact.tap()
         wait("compact settings") { !thing("more:Display").exists }
+        rollTo(thing("note:ChatTime"))
+        touch("note:ChatTime")
+        wait("note of the time of a message") { app.staticTexts["会話の発言に乗せたとき"].exists }
         touch("dialog-close")
         wait("closed settings") { !thing("dialog-title").exists }
     }
@@ -658,7 +658,7 @@ final class FingerTest: XCTestCase {
         let app = self.app
         app.launchEnvironment["MALAKT_FINGER_NOTICES"] = "1"
         app.launch()
-        guard wait("list", 120, { thing("list-search").exists && dock.isHittable }) else { return }
+        guard wait("home", 120, { thing("app-menu").exists && dock.isHittable }) else { return }
         touch("通知")
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'notice:'"))
         guard wait("two notices", 20, { rows.count == 2 && rows.firstMatch.isHittable }) else { return }
