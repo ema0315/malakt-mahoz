@@ -7981,7 +7981,6 @@ impl AiPane {
                         .min_h_0()
                         .p_1()
                         .pr(px(TAB_BAR_GUTTER))
-                        .overflow_y_scroll()
                 } else if shrunk {
                     d.flex_grow(1000.)
                 } else {
@@ -7990,6 +7989,7 @@ impl AiPane {
             })
             .min_w_0()
             .gap_1()
+            .when(beside, |d| d.overflow_y_scroll())
             .when(!beside, |d| d.overflow_x_scroll())
             .track_scroll(&self.tab_scroll)
             .test_support();
