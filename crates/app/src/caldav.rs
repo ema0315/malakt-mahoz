@@ -539,7 +539,7 @@ impl Syncer {
                         }
                     }
                 }
-                if saved.errors.is_empty() && saved.offline.is_empty() {
+                if saved.offline.is_empty() {
                     if let Ok(input) = store.caldav_input(&id) {
                         saved.settled = Some(fingerprint(&input));
                     }
