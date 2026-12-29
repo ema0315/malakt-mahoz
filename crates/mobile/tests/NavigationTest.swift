@@ -3785,12 +3785,13 @@ private let turnLimit = 120
         await enter("artifact-title", first)
         await tap("dialog-close")
         await wait("closed editor") { field("artifact-title") == nil }
-        guard let made = try await m.read(screen("artifacts")).rows("rows").first?.selfID else { throw Failure("artifact") }
+        guard let row = try await m.read(screen("artifacts")).rows("rows").first else { throw Failure("artifact") }
+        let made = row.selfID
         await seek("artifact:" + made)
         await capture("artifacts")
         await enter("artifact-search", "q7xk2mvp")
         await wait("no artifact for other words") { button("edit:" + made) == nil }
-        await enter("artifact-search", first)
+        await enter("artifact-search", row.text("title"))
         await wait("artifact found by its title") { button("edit:" + made) != nil }
         await enter("artifact-search", "")
         await tap("edit:" + made)
