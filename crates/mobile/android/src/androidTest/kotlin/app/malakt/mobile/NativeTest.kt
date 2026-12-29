@@ -3391,6 +3391,28 @@ open class NativeTest : Screens() {
         until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
     }
 
+    @Test fun aFailureFlickedAwayComesBackWhenItChanges() {
+        val failed = { detail: String ->
+            val failure = JSONObject().put("what", "q7xk2mvp").put("target", "m2vx8rjd").put("reason", "w9tz4bnc")
+                .put("count", 1).put("detail", detail).put("place", "Sync")
+            ask(native("fault", "text" to "q7xk2mvp", "failure" to failure))
+        }
+        failed("h5pk7qse")
+        val rows = { ask(screen("notices")).rows("rows") }
+        val row = "notice:${rows().single().text("id")}"
+        on { run { load() } }
+        on { notices() }
+        await(row)
+        ready()
+        ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
+        until { rows().isEmpty() }
+        until { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isEmpty() }
+        on { run { load() } }
+        failed("r7kq2mvx")
+        on { run { load() } }
+        await(row)
+    }
+
     @Test fun aShellCommandRunsAfterItIsApproved() {
         on { window.go(Place("terminal")) }
         type("terminal-input", "sh printf 'q2sg9v' | tr a-z A-Z")
