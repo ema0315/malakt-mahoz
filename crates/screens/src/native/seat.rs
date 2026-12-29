@@ -103,10 +103,23 @@ pub fn menu(mut listed: Value, agent: bool) -> Value {
     let mut rows = models;
     if agent {
         rows.retain(|model| model["id"] != USUAL);
+        let picks = rows.iter().any(|model| model["pick"] == true);
         for model in &mut rows {
-            *model = json!({"id": model["id"], "name": model["name"], "group": say!("利用可能なモデル")});
+            let pick = model["pick"] == true;
+            let group = match pick {
+                true => say!("おすすめ"),
+                false => say!("利用可能なモデル"),
+            };
+            *model = json!({"id": model["id"], "name": model["name"], "group": group});
+            if pick {
+                model["pick"] = json!(true);
+            }
         }
-        let first = json!({"id": USUAL, "name": say!("標準のモデル"), "group": say!("おすすめ")});
+        let mut first =
+            json!({"id": USUAL, "name": say!("標準のモデル"), "group": say!("おすすめ")});
+        if picks {
+            first["pick"] = json!(true);
+        }
         rows.insert(0, first);
     }
     listed["rows"] = rows.into();
@@ -815,6 +828,23 @@ mod tests {
         );
         assert_eq!(told["knobs"], json!({ "y9fz3wqd": knob }));
         assert_eq!(told["current"], "y9fz3wqd");
+    }
+
+    #[test]
+    fn the_recommended_models_of_an_agent_stand_with_the_standard_one() {
+        let models = json!([
+            {"id": "q7xk2mvp", "name": "h8mk45", "pick": true},
+            {"id": "y9fz3wqd", "name": "k5bm8r"},
+        ]);
+        let told = menu(json!({ "models": models }), true);
+        assert_eq!(
+            told["rows"],
+            json!([
+                {"id": "default", "name": "標準のモデル", "group": "おすすめ", "pick": true},
+                {"id": "q7xk2mvp", "name": "h8mk45", "group": "おすすめ", "pick": true},
+                {"id": "y9fz3wqd", "name": "k5bm8r", "group": "利用可能なモデル"},
+            ])
+        );
     }
 
     #[test]

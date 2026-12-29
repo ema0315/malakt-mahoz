@@ -3,6 +3,14 @@ use serde::{Deserialize, Serialize};
 
 pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 
+const CURSOR_PRESETS: [&str; 5] = [
+    "grok-4.7",
+    "gemini-4-neon",
+    "claude-opus-5-6",
+    "gpt-6.2-sol",
+    "composer-2.5",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Wire {
     Messages,
@@ -460,10 +468,20 @@ impl Provider {
         }
     }
 
+    fn presets(self) -> (&'static [&'static str], bool) {
+        let cursor =
+            self == Provider::Cursor || self.compat().is_some_and(|c| c.id == "acp-cursor");
+        match cursor {
+            true => (&CURSOR_PRESETS, true),
+            false => (self.models(), false),
+        }
+    }
+
     pub fn recommended<S: AsRef<str>>(self, listed: &[S]) -> Vec<String> {
-        let only_listed = self == Provider::ChatGpt && !listed.is_empty();
+        let (presets, offered_only) = self.presets();
+        let only_listed = offered_only || self == Provider::ChatGpt && !listed.is_empty();
         let mut out: Vec<String> = Vec::new();
-        for preset in self.models() {
+        for preset in presets {
             let offered = !only_listed || listed.iter().any(|id| id.as_ref() == *preset);
             let mut best = offered.then(|| preset.to_string());
             if let Some((head, version, tail)) = release(preset) {
@@ -1332,6 +1350,40 @@ mod tests {
                 "big-pickle"
             ]
         );
+    }
+
+    #[test]
+    fn cursor_recommends_the_newest_listed_release_of_its_presets_in_order() {
+        let acp = Provider::parse("acp-cursor").unwrap();
+        let listed = [
+            "composer-2.5",
+            "composer-2.5-fast",
+            "claude-fable-5-2",
+            "claude-opus-5-5",
+            "claude-opus-5-6",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "gpt-6.3-sol",
+            "grok-4.6",
+            "grok-4.7",
+        ];
+        for cursor in [Provider::Cursor, acp] {
+            assert_eq!(
+                cursor.recommended(&listed),
+                [
+                    "grok-4.7",
+                    "gemini-4-neon",
+                    "claude-opus-5-6",
+                    "gpt-6.3-sol",
+                    "composer-2.5"
+                ]
+            );
+            assert_eq!(
+                cursor.recommended(&["grok-4.6", "composer-3"]),
+                ["grok-4.6", "composer-3"]
+            );
+            assert!(cursor.recommended::<&str>(&[]).is_empty());
+        }
     }
 
     #[test]
