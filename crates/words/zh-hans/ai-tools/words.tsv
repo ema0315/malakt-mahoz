@@ -185,6 +185,6 @@ bot の指定が間違っていたため、実行できませんでした	bot �
 この画面のタスクにないラベルです: {label}（ある: {labels}）	此界面的任务中没有该标签：{label}（现有：{labels}）
 PC のブラウザのツールを呼ぶ: {name}	调用 PC 浏览器页面工具：{name}
 （送ったファイルの中身）	（已发送文件的内容）
-ファイルは、$file にパス、as に base64・data_url・text・bytes のどれかを入れた 2 項目だけで指定してください: {mark}	请只用两项指定文件：$file 填路径，as 填 base64、data_url、text、bytes 之一：{mark}
+ファイルは、$file にパス、as に base64・data_url・text・bytes かプラグインのツールの名前を入れた 2 項目だけで指定してください: {mark}	请只用两项指定文件：$file 填路径，as 填 base64、data_url、text、bytes 或插件工具名称 之一：{mark}
 ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}	请用绝对路径指定文件（开头的 ~ 表示主目录）：{path}
 テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}	不是文本文件，请将 as 设为 base64、data_url 或 bytes：{path}

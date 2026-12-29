@@ -7,7 +7,7 @@ use malakt_plugins::web::Web;
 use malakt_plugins::{
     column_values, discover, field_markdown, folders, run_command, run_export, split_tool_name,
     tool_name, CallTool, Folder, Found, Manifest, Permission, Request, SettingKind, Source,
-    EXPORT_COLUMN, EXPORT_FIELD,
+    EXPORT_COLUMN, EXPORT_FIELD, EXPORT_TOOL,
 };
 use serde_json::{json, Value};
 
@@ -658,10 +658,76 @@ fn a_plugin_is_handed_the_answer_to_its_request() {
         &json!({"url": "https://q7xk2mvp.example/"}),
         call,
         web,
+        malakt_plugins::files::to(Vec::new()),
         Duration::from_secs(2),
     );
     assert_eq!(
         got.unwrap(),
         r#"t4hz9w {"url":"https://q7xk2mvp.example/"}"#
     );
+}
+
+#[test]
+fn a_plugin_reads_an_allowed_file_through_the_host() {
+    let wat = r#"(module
+        (import "extism:host/env" "input_length" (func $given (result i64)))
+        (import "extism:host/env" "input_load_u8" (func $read (param i64) (result i32)))
+        (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+        (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+        (import "extism:host/env" "length" (func $length (param i64) (result i64)))
+        (import "extism:host/env" "output_set" (func $output (param i64 i64)))
+        (import "extism:host/user" "read_file" (func $request (param i64) (result i64)))
+        (func (export "tool") (result i32) (local $p i64) (local $n i64) (local $a i64)
+            (local.set $p (call $alloc (call $given)))
+            (loop $next
+                (call $store (i64.add (local.get $p) (local.get $n))
+                    (call $read (local.get $n)))
+                (local.set $n (i64.add (local.get $n) (i64.const 1)))
+                (br_if $next (i64.lt_u (local.get $n) (call $given))))
+            (local.set $a (call $request (local.get $p)))
+            (call $output (local.get $a) (call $length (local.get $a)))
+            (i32.const 0)))"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = malakt_plugins::files::canonical(dir.path())
+        .unwrap()
+        .join("q7xk2mvp");
+    std::fs::write(&file, "吾輩は猫である").unwrap();
+    let call: CallTool = Box::new(|_, _| Err("けは記憶し".into()));
+    let got = call_wasm_with(
+        wat.as_bytes().to_vec(),
+        "tool",
+        &json!({ "path": file }),
+        call,
+        Box::new(|_| "けは記憶し".into()),
+        malakt_plugins::files::to(vec![file.clone()]),
+        Duration::from_secs(2),
+    );
+    let got: serde_json::Value = serde_json::from_str(&got.unwrap()).unwrap();
+    assert_eq!(got["ok"]["text"], "吾輩は猫である");
+}
+
+#[test]
+fn the_file_example_gives_the_text_of_an_allowed_file_to_its_tool() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut found = discover(&[Folder {
+        path: dir,
+        from: Source::Setting,
+    }])
+    .plugins
+    .into_iter()
+    .find(|p| p.manifest.id == "file-text")
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let file = malakt_plugins::files::canonical(root.path())
+        .unwrap()
+        .join("q7xk2mvp");
+    std::fs::write(&file, "吾輩は猫である").unwrap();
+    let input = json!({"tool": "text", "args": {"path": file}, "settings": {}});
+    let run = |found: &Found| {
+        let call: CallTool = Box::new(|_, _| Err("けは記憶し".into()));
+        run_export(found, &found.hash, EXPORT_TOOL, &input, call)
+    };
+    assert!(run(&found).unwrap_err().contains("許可"));
+    found.granted = vec![file.clone()];
+    assert_eq!(run(&found).unwrap(), "\"吾輩は猫である\"");
 }

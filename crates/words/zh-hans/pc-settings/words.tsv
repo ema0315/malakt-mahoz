@@ -261,3 +261,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 プラグイン: {value}	插件：{value}
 {n} 件を送れません。{first}	{n} 项无法发送。{first}
 エラーを通知の一覧に残せませんでした: {error}	无法将错误保留到通知列表: {error}
+読むことを許可する	允许读取
+プラグイン「{name}」が読むファイルを追加する	为插件“{name}”添加要读取的文件

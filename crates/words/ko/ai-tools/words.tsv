@@ -185,6 +185,6 @@ bot の指定が間違っていたため、実行できませんでした	bot �
 この画面のタスクにないラベルです: {label}（ある: {labels}）	이 화면의 작업에 없는 라벨입니다: {label}(있음: {labels})
 PC のブラウザのツールを呼ぶ: {name}	PC 브라우저의 페이지 도구 호출: {name}
 （送ったファイルの中身）	(보낸 파일의 내용)
-ファイルは、$file にパス、as に base64・data_url・text・bytes のどれかを入れた 2 項目だけで指定してください: {mark}	파일은 $file에 경로, as에 base64・data_url・text・bytes 중 하나를 넣은 두 항목만으로 지정해 주세요: {mark}
+ファイルは、$file にパス、as に base64・data_url・text・bytes かプラグインのツールの名前を入れた 2 項目だけで指定してください: {mark}	파일은 $file에 경로, as에 base64・data_url・text・bytes 또는 플러그인 도구 이름 중 하나를 넣은 두 항목만으로 지정해 주세요: {mark}
 ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}	파일은 절대 경로로 지정해 주세요(맨 앞의 ~는 홈): {path}
 テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}	텍스트가 아니므로 as를 base64・data_url・bytes 중 하나로 해 주세요: {path}

@@ -20,14 +20,19 @@ fn collect(value: &Value, found: &mut Vec<String>) {
 }
 
 #[cfg(feature = "files")]
-pub use filling::{fill, Filled};
+pub use filling::{conversions, fill, Filled, Made};
+
+fn converts(form: &str) -> bool {
+    form.contains("__")
+}
 
 #[cfg(feature = "files")]
 mod filling {
     use malakt_words::say;
     use serde_json::{json, Map, Value};
+    use std::collections::BTreeMap;
 
-    use super::MARK;
+    use super::{converts, MARK};
     use crate::files;
     use crate::tools::expand_dir;
 
@@ -47,26 +52,62 @@ mod filling {
         }
     }
 
-    pub fn fill(input: &Value) -> Result<Filled, String> {
+    pub type Made = BTreeMap<(String, String), String>;
+
+    pub fn conversions(input: &Value) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        asked(input, &mut found);
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    fn asked(value: &Value, found: &mut Vec<(String, String)>) {
+        match value {
+            Value::Object(map) if map.contains_key(MARK) => {
+                let text = |key: &str| map.get(key).and_then(Value::as_str);
+                if let (Some(path), Some(form), 2) = (text(MARK), text("as"), map.len()) {
+                    if converts(form) {
+                        let path = expand_dir(path).to_string_lossy().into_owned();
+                        found.push((form.to_owned(), path));
+                    }
+                }
+            }
+            Value::Object(map) => map.values().for_each(|v| asked(v, found)),
+            Value::Array(items) => items.iter().for_each(|v| asked(v, found)),
+            _ => {}
+        }
+    }
+
+    fn veiled(value: &Value, encoded: &mut Vec<String>) {
+        match value {
+            Value::String(text) if text.len() >= VEIL_FROM => encoded.push(text.clone()),
+            Value::Object(map) => map.values().for_each(|v| veiled(v, encoded)),
+            Value::Array(items) => items.iter().for_each(|v| veiled(v, encoded)),
+            _ => {}
+        }
+    }
+
+    pub fn fill(input: &Value, made: &Made) -> Result<Filled, String> {
         let mut filled = Filled {
             input: input.clone(),
             encoded: Vec::new(),
         };
-        replace(&mut filled.input, &mut filled.encoded)?;
+        replace(&mut filled.input, made, &mut filled.encoded)?;
         Ok(filled)
     }
 
-    fn replace(value: &mut Value, encoded: &mut Vec<String>) -> Result<(), String> {
+    fn replace(value: &mut Value, made: &Made, encoded: &mut Vec<String>) -> Result<(), String> {
         match value {
-            Value::Object(map) if map.contains_key(MARK) => *value = read(map, encoded)?,
+            Value::Object(map) if map.contains_key(MARK) => *value = read(map, made, encoded)?,
             Value::Object(map) => {
                 for v in map.values_mut() {
-                    replace(v, encoded)?;
+                    replace(v, made, encoded)?;
                 }
             }
             Value::Array(items) => {
                 for v in items {
-                    replace(v, encoded)?;
+                    replace(v, made, encoded)?;
                 }
             }
             _ => {}
@@ -74,10 +115,14 @@ mod filling {
         Ok(())
     }
 
-    fn read(mark: &Map<String, Value>, encoded: &mut Vec<String>) -> Result<Value, String> {
+    fn read(
+        mark: &Map<String, Value>,
+        made: &Made,
+        encoded: &mut Vec<String>,
+    ) -> Result<Value, String> {
         let wrong = || {
             say!(
-                "ファイルは、$file にパス、as に base64・data_url・text・bytes のどれかを入れた 2 項目だけで指定してください: {mark}",
+                "ファイルは、$file にパス、as に base64・data_url・text・bytes かプラグインのツールの名前を入れた 2 項目だけで指定してください: {mark}",
                 mark = Value::Object(mark.clone())
             )
         };
@@ -85,7 +130,7 @@ mod filling {
         let (Some(asked), Some(form), 2) = (text(MARK), text("as"), mark.len()) else {
             return Err(wrong());
         };
-        if !matches!(form, "base64" | "data_url" | "text" | "bytes") {
+        if !converts(form) && !matches!(form, "base64" | "data_url" | "text" | "bytes") {
             return Err(wrong());
         }
         let path = expand_dir(asked);
@@ -94,6 +139,15 @@ mod filling {
                 "ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}",
                 path = asked
             ));
+        }
+        if converts(form) {
+            let key = (form.to_owned(), path.to_string_lossy().into_owned());
+            let told = made
+                .get(&key)
+                .ok_or_else(|| say!("{name} というツールはありません", name = form))?;
+            let value = serde_json::from_str(told).unwrap_or_else(|_| Value::String(told.clone()));
+            veiled(&value, encoded);
+            return Ok(value);
         }
         let failed = |e: std::io::Error| {
             say!(
@@ -160,7 +214,7 @@ mod tests {
             ],
         });
         assert_eq!(
-            fill(&input).unwrap().input,
+            fill(&input, &Made::new()).unwrap().input,
             json!({
                 "k3vb8wza": path,
                 "y9fz3wqd": [
@@ -179,7 +233,7 @@ mod tests {
     fn a_data_url_of_an_image_names_the_type_of_its_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", b"\x89PNG\r\n\x1a\n");
-        let filled = fill(&json!({"$file": path, "as": "data_url"})).unwrap();
+        let filled = fill(&json!({"$file": path, "as": "data_url"}), &Made::new()).unwrap();
         assert_eq!(filled.input, "data:image/png;base64,iVBORw0KGgo=");
     }
 
@@ -187,7 +241,7 @@ mod tests {
     fn a_file_that_cannot_be_sent_tells_what_to_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[0, 1, 2]);
-        let told = |mark: Value| fill(&mark).unwrap_err();
+        let told = |mark: Value| fill(&mark, &Made::new()).unwrap_err();
         assert!(told(json!({"$file": path})).contains("\"as\""));
         assert!(told(json!({"$file": path, "as": "k3vb8wza"})).contains("\"as\""));
         assert!(told(json!({"$file": "q7xk2mvp.bin", "as": "base64"})).contains("絶対パス"));
@@ -200,12 +254,32 @@ mod tests {
     fn an_echo_of_the_sent_content_is_hidden_from_the_answer() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[7; 48]);
-        let filled = fill(&json!({"$file": path, "as": "base64"})).unwrap();
+        let filled = fill(&json!({"$file": path, "as": "base64"}), &Made::new()).unwrap();
         let sent = filled.input.as_str().unwrap().to_owned();
         let told = filled.veil(format!("k3vb8wza {sent}"));
         assert!(
             told.starts_with("k3vb8wza ") && !told.contains(&sent),
             "{told}"
         );
+    }
+
+    #[test]
+    fn a_plugin_tool_named_as_the_form_fills_in_what_it_made() {
+        let tool = "q7xk2mvp__k3vn8rtc";
+        let input = json!({"h3nd8wzr": {"$file": "/t4hz9w", "as": tool}});
+        assert_eq!(
+            conversions(&input),
+            [(tool.to_owned(), "/t4hz9w".to_owned())]
+        );
+        assert!(conversions(&json!({"$file": "/t4hz9w", "as": "base64"})).is_empty());
+        let long = "a".repeat(64);
+        let made = Made::from([(
+            (tool.to_owned(), "/t4hz9w".to_owned()),
+            format!(r#"{{"n4rj9w": "{long}"}}"#),
+        )]);
+        let filled = fill(&input, &made).unwrap();
+        assert_eq!(filled.input, json!({"h3nd8wzr": {"n4rj9w": long}}));
+        assert!(!filled.veil(format!("w2hd5qpe {long}")).contains(&long));
+        assert!(fill(&input, &Made::new()).unwrap_err().contains(tool));
     }
 }

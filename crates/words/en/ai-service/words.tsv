@@ -345,3 +345,4 @@ bot が返事を書かずに終わりました。続きを頼んでも返事が�
 ChatGPT が {name} を受け付けなかったので、指定を外して送りました。	ChatGPT did not accept {name}, so the message was sent without it.
 確認できる人がいない実行では、ページにファイルを送れません	Files can't be sent to a page in a run nobody can confirm
 ページのツール {name} に、次のファイルの中身を送ります。\n{paths}	The content of these files will be sent to the page tool {name}.\n{paths}
+プラグインのツールで変換して送ります: {tools}	Converted by these plugin tools before sending: {tools}

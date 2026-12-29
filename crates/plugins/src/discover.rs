@@ -70,6 +70,7 @@ pub struct Found {
     pub hash: String,
     pub shadowed: Vec<PathBuf>,
     pub bundled: Option<&'static [u8]>,
+    pub granted: Vec<PathBuf>,
 }
 
 pub const BUNDLED: &str = "bundled";
@@ -85,6 +86,7 @@ impl Found {
             hash: BUNDLED.to_owned(),
             shadowed: Vec::new(),
             bundled: Some(wasm),
+            granted: Vec::new(),
         })
     }
 
@@ -178,6 +180,7 @@ pub fn discover(folders: &[Folder]) -> Discovery {
                             hash: read.hash,
                             shadowed: Vec::new(),
                             bundled: None,
+                            granted: Vec::new(),
                         });
                     }
                 }

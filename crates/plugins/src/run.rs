@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::discover::Found;
+use crate::files::{self, Files};
+use crate::manifest::Permission;
 use crate::web::{self, Web};
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -23,6 +25,7 @@ pub const EXPORT_WATCH: &str = "watch";
 pub const EXPORT_EVENT: &str = "event";
 pub const HOST_CALL_TOOL: &str = "call_tool";
 pub const HOST_REQUEST: &str = "request";
+pub const HOST_READ_FILE: &str = "read_file";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Request {
@@ -243,12 +246,24 @@ pub fn run_export(
 ) -> Result<String, String> {
     let code = found.code(approved)?;
     let web = web::to(reached(found, export));
-    call_wasm_with(code, export, input, call, web, TIMEOUT)
+    let files = files::to(granted(found, export));
+    call_wasm_with(code, export, input, call, web, files, TIMEOUT)
+}
+
+fn asked_for(export: &str) -> bool {
+    [EXPORT, EXPORT_TOOL, EXPORT_WATCH, EXPORT_EVENT].contains(&export)
 }
 
 fn reached(found: &Found, export: &str) -> Vec<String> {
-    match [EXPORT, EXPORT_TOOL, EXPORT_WATCH, EXPORT_EVENT].contains(&export) {
+    match asked_for(export) {
         true => found.manifest.hosts.clone(),
+        false => Vec::new(),
+    }
+}
+
+fn granted(found: &Found, export: &str) -> Vec<std::path::PathBuf> {
+    match asked_for(export) && found.manifest.allows(Permission::Files) {
+        true => found.granted.clone(),
         false => Vec::new(),
     }
 }
@@ -260,7 +275,8 @@ pub fn call_wasm(
     call: CallTool,
     limit: Duration,
 ) -> Result<String, String> {
-    call_wasm_with(wasm, export, input, call, web::to(Vec::new()), limit)
+    let (web, files) = (web::to(Vec::new()), files::to(Vec::new()));
+    call_wasm_with(wasm, export, input, call, web, files, limit)
 }
 
 pub fn call_wasm_with(
@@ -269,6 +285,7 @@ pub fn call_wasm_with(
     input: &Value,
     mut call: CallTool,
     mut web: Web,
+    mut files: Files,
     limit: Duration,
 ) -> Result<String, String> {
     let budget = Arc::new(Budget::new(limit));
@@ -286,12 +303,19 @@ pub fn call_wasm_with(
         paused.resume();
         result
     });
+    let paused = budget.clone();
+    let files: Files = Box::new(move |input| {
+        paused.pause();
+        let result = files(input);
+        paused.resume();
+        result
+    });
     let input = input.to_string();
     #[cfg(feature = "compiled")]
     let run = compiled::call;
     #[cfg(not(feature = "compiled"))]
     let run = interpreted::call;
-    run(wasm, export, &input, call, web, &budget)
+    run(wasm, export, &input, call, web, files, &budget)
 }
 
 pub struct Budget {
@@ -469,6 +493,16 @@ mod tests {
             workspace_id: Some("w1".into()),
             settings: json!({}),
         }
+    }
+
+    #[test]
+    fn allowed_paths_reach_only_asking_functions_of_plugins_that_read_files() {
+        let mut found = example();
+        found.granted = vec![std::path::PathBuf::from("/q7xk2mvp")];
+        assert!(granted(&found, EXPORT_TOOL).is_empty());
+        found.manifest.permissions.push(Permission::Files);
+        assert_eq!(granted(&found, EXPORT_TOOL), found.granted);
+        assert!(granted(&found, EXPORT_FIELD).is_empty());
     }
 
     #[test]

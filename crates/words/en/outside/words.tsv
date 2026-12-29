@@ -237,3 +237,11 @@ request を呼べません	Couldn't call request
 タスクの完了で実行する	Runs when a task is completed
 プラグイン「{name}」にタスクの変化を渡せませんでした	Couldn't pass task changes to the plugin "{name}"
 タスクの変化を読めませんでした: {e}	Couldn't read task changes: {e}
+PC で選んだファイルとフォルダーを読む	Read files and folders you choose on the PC
+読んだファイルの中身を接続先に送れます	Can send the content of files it reads to the hosts
+読むことを許可されていないパスです: {path}	You haven't allowed reading this path: {path}
+8 MB を超えるので、offset と length で分けて読んでください: {path}	Over 8 MB. Read it in parts with offset and length: {path}
+テキストではないので、as を base64 にしてください: {path}	Not text. Set as to base64: {path}
+read_file の入力を読めません: {error}	Couldn't read the input of read_file: {error}
+読むことを許可したパスの設定を読めませんでした: {e}	Couldn't read the setting of allowed paths: {e}
+read_file を呼べません	Couldn't call read_file

@@ -539,6 +539,10 @@ impl MainView {
         let body = col()
             .gap_3()
             .child(list)
+            .when(
+                plugin.manifest.allows(malakt_plugins::Permission::Files),
+                |d| d.child(self.plugin_files_editor(&plugin, cx)),
+            )
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().text_sm().text_color(theme.danger).child(e))
             });

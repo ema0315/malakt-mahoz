@@ -185,6 +185,6 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 この画面のタスクにないラベルです: {label}（ある: {labels}）	No task on this screen has this label: {label} (available: {labels})
 PC のブラウザのツールを呼ぶ: {name}	Call PC browser page tool: {name}
 （送ったファイルの中身）	(content of the sent file)
-ファイルは、$file にパス、as に base64・data_url・text・bytes のどれかを入れた 2 項目だけで指定してください: {mark}	Give a file as exactly two fields, the path in $file and base64, data_url, text or bytes in as: {mark}
+ファイルは、$file にパス、as に base64・data_url・text・bytes かプラグインのツールの名前を入れた 2 項目だけで指定してください: {mark}	Give a file as exactly two fields, the path in $file and base64, data_url, text, bytes or a plugin tool name in as: {mark}
 ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}	Give the file as an absolute path (a leading ~ is the home folder): {path}
 テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}	This isn't text, so set as to base64, data_url or bytes: {path}

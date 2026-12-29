@@ -15,7 +15,7 @@ pub const FED: &str = "owner.fed";
 pub const LENT: &str = "owner.lent";
 pub const HEARD: &str = "owner.heard";
 
-const OWN: [&str; 44] = [
+const OWN: [&str; 45] = [
     "lock.*",
     "owner.*",
     "phones.*",
@@ -56,6 +56,7 @@ const OWN: [&str; 44] = [
     "ai.model_names",
     "plugins.dirs",
     "plugins.approved",
+    "plugins.files.*",
     "reminders.enabled",
     "catch.*",
     "app_look.changed",
