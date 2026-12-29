@@ -1,3 +1,5 @@
+use malakt_caldav::{Reason, Trouble};
+use malakt_core::notice::{Failure, Place};
 use malakt_words::say;
 use std::sync::Arc;
 use std::time::Duration;
@@ -191,7 +193,9 @@ impl Mirror {
     }
 
     fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        crate::faults::raise(KEY, vec![text.to_string()], text.to_string(), cx);
+        let text = text.to_string();
+        let failures = failures(std::slice::from_ref(&text));
+        crate::faults::raise_with(KEY, vec![text.clone()], text, failures, cx);
     }
 
     pub fn request(&mut self, poll: bool, cx: &mut Context<Self>) {
@@ -292,12 +296,21 @@ impl Mirror {
             crate::faults::recover(KEY, cx);
         } else {
             let text = failure_text(&errors);
-            crate::faults::raise(KEY, errors, text, cx);
+            let failures = failures(&errors);
+            crate::faults::raise_with(KEY, errors, text, failures, cx);
         }
         if std::mem::take(&mut self.again) && !changed {
             self.request(false, cx);
         }
     }
+}
+
+fn failures(errors: &[String]) -> Vec<Failure> {
+    let troubles: Vec<Trouble> = errors
+        .iter()
+        .map(|e| Trouble::new("", Reason::Failed, e.clone()))
+        .collect();
+    Failure::grouped(say!("リマインダー連携"), Place::Notices, &troubles)
 }
 
 fn failure_text(errors: &[String]) -> String {

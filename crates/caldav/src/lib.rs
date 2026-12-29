@@ -12,8 +12,11 @@ pub mod service;
 pub mod slack;
 #[cfg(test)]
 mod testkit;
+mod trouble;
 
 use std::collections::{HashMap, HashSet};
+
+pub use trouble::{Reason, Trouble};
 
 pub use ical::{Attendee, Fields};
 use jiff::tz::TimeZone;
@@ -93,6 +96,9 @@ pub trait Server {
     fn lost(&mut self) -> bool {
         false
     }
+    fn reason(&self) -> Reason {
+        Reason::Failed
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,7 +163,7 @@ pub struct Outcome {
     pub updates: Vec<Update>,
     pub deletes: Vec<Delete>,
     pub notices: Vec<String>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Trouble>,
     pub offline: Vec<String>,
     pub held: Vec<String>,
 }
@@ -359,7 +365,8 @@ impl<S: Server + ?Sized> Run<'_, S> {
                         Some(item)
                     }
                     Err(e) => {
-                        self.fail(local, &e);
+                        let reason = self.server.reason();
+                        self.fail(cal, local, reason, &e);
                         None
                     }
                 }
@@ -374,31 +381,51 @@ impl<S: Server + ?Sized> Run<'_, S> {
                         ..item
                     }),
                     _ => {
-                        self.fail(local, "同じ名前の、タスクでないものがサーバーにあります");
+                        let why = "同じ名前の、タスクでないものがサーバーにあります";
+                        self.fail(cal, local, Reason::Conflict, why);
                         None
                     }
                 },
                 Ok(None) => {
-                    self.fail(local, &WriteError::Conflict.to_string());
+                    let why = WriteError::Conflict.to_string();
+                    self.fail(cal, local, Reason::Conflict, &why);
                     None
                 }
                 Err(e) => {
-                    self.fail(local, &e);
+                    let reason = self.server.reason();
+                    self.fail(cal, local, reason, &e);
                     None
                 }
             },
             Err(e) => {
-                self.fail(local, &e.to_string());
+                let reason = self.refusal(&e);
+                self.fail(cal, local, reason, &e.to_string());
                 None
             }
         }
     }
 
-    fn fail(&mut self, local: &Local, why: &str) {
-        self.out.errors.push(format!(
+    fn refusal(&self, error: &WriteError) -> Reason {
+        match error {
+            WriteError::Conflict => Reason::Conflict,
+            WriteError::Forbidden(_) => Reason::ReadOnly,
+            WriteError::Gone => Reason::Missing,
+            WriteError::Other(_) => self.server.reason(),
+        }
+    }
+
+    fn trouble(&mut self, cal: &Calendar, reason: Reason, text: String) {
+        self.out
+            .errors
+            .push(Trouble::new(cal.name.clone(), reason, text));
+    }
+
+    fn fail(&mut self, cal: &Calendar, local: &Local, reason: Reason, why: &str) {
+        let text = format!(
             "「{}」をサーバーに送れませんでした。{why}",
             title(&local.fields)
-        ));
+        );
+        self.trouble(cal, reason, text);
     }
 
     fn reconcile(
@@ -433,7 +460,8 @@ impl<S: Server + ?Sized> Run<'_, S> {
                     match self.server.put(&item.href, &ics, Some(&item.etag)) {
                         Ok(etag) => {
                             if let Err(e) = self.after_write(item, ics, etag) {
-                                self.fail(local, &e);
+                                let reason = self.server.reason();
+                                self.fail(cal, local, reason, &e);
                                 return false;
                             }
                             if let Ok(Some((_, after))) =
@@ -448,18 +476,21 @@ impl<S: Server + ?Sized> Run<'_, S> {
                             let fresh = match self.server.get(&item.href) {
                                 Ok(Some(obj)) => obj,
                                 Ok(None) => {
-                                    self.fail(local, &WriteError::Gone.to_string());
+                                    let why = WriteError::Gone.to_string();
+                                    self.fail(cal, local, Reason::Missing, &why);
                                     return false;
                                 }
                                 Err(e) => {
-                                    self.fail(local, &e);
+                                    let reason = self.server.reason();
+                                    self.fail(cal, local, reason, &e);
                                     return false;
                                 }
                             };
                             remote = match self.read_known(&item.href, &fresh.ics, &base) {
                                 Ok(Some((_, f))) => f,
                                 _ => {
-                                    self.fail(local, "サーバーのタスクを読めませんでした");
+                                    let why = "サーバーのタスクを読めませんでした";
+                                    self.fail(cal, local, Reason::Unreadable, why);
                                     return false;
                                 }
                             };
@@ -486,7 +517,8 @@ impl<S: Server + ?Sized> Run<'_, S> {
                             break;
                         }
                         Err(e) => {
-                            self.fail(local, &e.to_string());
+                            let reason = self.refusal(&e);
+                            self.fail(cal, local, reason, &e.to_string());
                             return false;
                         }
                     }
@@ -523,9 +555,8 @@ impl<S: Server + ?Sized> Run<'_, S> {
         let changes = match self.server.changes(&cal.href, cal.token.as_deref()) {
             Ok(c) => c,
             Err(e) => {
-                self.out
-                    .errors
-                    .push(format!("「{}」と同期できませんでした。{e}", cal.name));
+                let text = format!("「{}」と同期できませんでした。{e}", cal.name);
+                self.trouble(cal, self.server.reason(), text);
                 self.out.items.extend(items);
                 return;
             }
@@ -568,9 +599,8 @@ impl<S: Server + ?Sized> Run<'_, S> {
             match self.server.fetch(&cal.href, &wanted) {
                 Ok(o) => o,
                 Err(e) => {
-                    self.out
-                        .errors
-                        .push(format!("「{}」と同期できませんでした。{e}", cal.name));
+                    let text = format!("「{}」と同期できませんでした。{e}", cal.name);
+                    self.trouble(cal, self.server.reason(), text);
                     self.out.items.extend(items);
                     return;
                 }
@@ -605,10 +635,13 @@ impl<S: Server + ?Sized> Run<'_, S> {
                     }
                 }
                 Ok(None) => {}
-                Err(e) => self.out.errors.push(format!(
-                    "「{}」のタスク {} を読めませんでした。{e}",
-                    cal.name, obj.href
-                )),
+                Err(e) => {
+                    let text = format!(
+                        "「{}」のタスク {} を読めませんでした。{e}",
+                        cal.name, obj.href
+                    );
+                    self.trouble(cal, Reason::Unreadable, text);
+                }
             }
         }
 
@@ -658,10 +691,12 @@ impl<S: Server + ?Sized> Run<'_, S> {
                 match self.server.delete(&item.href) {
                     Ok(()) | Err(WriteError::Gone) => {}
                     Err(e) => {
-                        self.out.errors.push(format!(
+                        let text = format!(
                             "「{}」をサーバーから消せませんでした。{e}",
                             title(&item.base)
-                        ));
+                        );
+                        let reason = self.refusal(&e);
+                        self.trouble(cal, reason, text);
                         kept.push(item);
                     }
                 }
@@ -724,7 +759,9 @@ pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
         run.calendar(cal);
         if run.server.lost() {
             let lost = run.out.errors.split_off(before);
-            run.out.offline.extend(lost);
+            run.out
+                .offline
+                .extend(lost.into_iter().map(|trouble| trouble.text));
         }
     }
     run.out

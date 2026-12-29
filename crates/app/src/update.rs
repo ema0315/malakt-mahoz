@@ -1,3 +1,5 @@
+use malakt_caldav::{Reason, Trouble};
+use malakt_core::notice::{Failure, Place};
 use malakt_words::say;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -80,7 +82,9 @@ impl crate::ipc::Shared for Progress {
 
 impl Progress {
     fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        crate::faults::raise(KEY, vec![text.to_string()], text.to_string(), cx);
+        let trouble = [Trouble::new("", Reason::Failed, text.to_string())];
+        let failures = Failure::grouped(say!("アップデート"), Place::Update, &trouble);
+        crate::faults::raise_with(KEY, vec![text.to_string()], text.to_string(), failures, cx);
     }
 }
 

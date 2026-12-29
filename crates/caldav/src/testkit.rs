@@ -78,7 +78,8 @@ impl App {
         for d in &out.deletes {
             self.tasks.remove(&d.key);
         }
-        self.errors.extend(out.errors.clone());
+        self.errors
+            .extend(out.errors.iter().map(ToString::to_string));
         out
     }
 

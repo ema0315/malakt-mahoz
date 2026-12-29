@@ -1023,12 +1023,22 @@ private struct Notices: View {
                 Txt(notice.text("title"), color: ink, lines: 1)
                 if opened == id {
                     Txt(full, color: ink)
-                    Btn(tr("コピー"), size: .s) { m.copy(full) }
+                    HStack(spacing: s(1)) {
+                        if !notice.isNull("place") {
+                            Btn(notice.text("place_name"), size: .s) { m.settings(notice.text("place")) }
+                        }
+                        Btn(tr("コピー"), size: .s) { m.copy(full) }
+                    }
                 } else if !notice.text("summary").isEmpty {
                     Quiet(notice.text("summary"), lines: 1)
                 }
             }
             .wide()
+            if !notice.isNull("many") {
+                Txt(String(notice.int("many")), color: C.dangerText)
+                    .padding(.horizontal, s(2))
+                    .background(C.danger, in: Capsule())
+            }
             VStack(alignment: .trailing, spacing: 0) {
                 Txt(notice.text("clock"), color: ink)
                 Quiet(notice.text("time"))

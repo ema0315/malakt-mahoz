@@ -506,3 +506,15 @@ Web を読み込み中	Loading web page
 期限は今日	Due today
 期限は今日の {time}	Due today at {time}
 通知 保存 期間 削除	notifications keep retention delete
+書き込み不可	Read-only
+認証エラー	Sign-in failed
+権限なし	No permission
+サーバーにない	Not on the server
+接続の回数制限	Rate limited
+サーバーの障害	Server error
+変更の競合	Edit conflict
+読み取りエラー	Couldn't read
+保存エラー	Couldn't save
+失敗@reason	Failed
+{what} の同期	{what} sync
+リマインダー連携	Reminders sync
