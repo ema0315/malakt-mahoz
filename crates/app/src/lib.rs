@@ -110,6 +110,7 @@ pub mod skill_folders;
 pub mod state;
 mod stats_chart;
 mod studio;
+mod sync_mark;
 pub mod sync_window;
 mod task_chip;
 #[cfg(any(windows, test))]

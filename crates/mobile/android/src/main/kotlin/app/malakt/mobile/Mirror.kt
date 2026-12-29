@@ -136,11 +136,11 @@ fun SyncMark(signal: String, size: Dp, modifier: Modifier = Modifier, tint: Colo
 }
 
 @Composable
-private fun finished(signal: String): String {
+fun finished(signal: String, failed: Boolean = false): String {
     var ran by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     LaunchedEffect(signal) {
-        done = ran && signal == "online"
+        done = ran && !failed && signal == "online"
         ran = signal == "updating"
         if (done) {
             delay(Look.data.optLong("settle") + Look.data.optLong("check"))
