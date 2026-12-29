@@ -36,6 +36,8 @@ pub struct Progress {
     restarting: bool,
     closing: bool,
     version: Option<SharedString>,
+    pub asked: bool,
+    pub failed: bool,
 }
 
 pub const KEY: &str = "update";
@@ -45,6 +47,7 @@ pub const KEY: &str = "update";
 pub enum Cmd {
     Enabled { on: bool },
     Early { on: bool },
+    Check,
     Install,
 }
 
@@ -62,6 +65,8 @@ impl crate::ipc::Shared for Progress {
             "ready".into(),
             serde_json::json!(self.ready.as_ref().map(|r| r.version.as_str())),
         );
+        fields.insert("asked".into(), self.asked.into());
+        fields.insert("failed".into(), self.failed.into());
         fields
     }
 
@@ -72,6 +77,12 @@ impl crate::ipc::Shared for Progress {
         if let Some(ready) = crate::ipc::field::<Option<String>>(&fields, "ready") {
             self.version = ready.map(Into::into);
         }
+        if let Some(asked) = crate::ipc::field::<bool>(&fields, "asked") {
+            self.asked = asked;
+        }
+        if let Some(failed) = crate::ipc::field::<bool>(&fields, "failed") {
+            self.failed = failed;
+        }
         cx.notify();
     }
 
@@ -81,6 +92,10 @@ impl crate::ipc::Shared for Progress {
             let done = match cmd {
                 Cmd::Enabled { on } => turned(on, cx),
                 Cmd::Early { on } => turned_early(on, cx),
+                Cmd::Check => {
+                    ask(cx);
+                    Ok(())
+                }
                 Cmd::Install => install_and_restart(cx),
             };
             if let Err(text) = done {
@@ -124,6 +139,7 @@ const FAILURE: &str = "update.failure";
 const SKIPPED: &str = "update.skipped";
 const SEEN: &str = "update.seen";
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const EARLY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const SHOWN: Duration = Duration::from_millis(800);
 
 pub fn init(cx: &mut App) {
@@ -140,6 +156,8 @@ pub fn init(cx: &mut App) {
         restarting: false,
         closing: false,
         version: None,
+        asked: false,
+        failed: false,
     });
     cx.set_global(Shared(progress.clone()));
     if remote {
@@ -149,9 +167,18 @@ pub fn init(cx: &mut App) {
     crate::ipc::share(KEY, &progress, cx);
     cx.observe_global::<Updater>(|cx| crate::ipc::mark(KEY, cx))
         .detach();
-    cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(INTERVAL).await;
-        cx.update(check_now);
+    cx.spawn(async move |cx| {
+        let mut waited = Duration::ZERO;
+        loop {
+            cx.background_executor().timer(EARLY_INTERVAL).await;
+            waited += EARLY_INTERVAL;
+            cx.update(|cx| {
+                if waited >= if early(cx) { EARLY_INTERVAL } else { INTERVAL } {
+                    waited = Duration::ZERO;
+                    check_now(cx);
+                }
+            });
+        }
     })
     .detach();
 }
@@ -287,20 +314,43 @@ fn turned(on: bool, cx: &mut App) -> Result<(), String> {
 }
 
 pub fn check_now(cx: &mut App) {
+    if enabled(cx) {
+        look(false, cx);
+    }
+}
+
+pub fn ask(cx: &mut App) {
+    crate::faults::recover(KEY, cx);
+    if is_remote(cx) {
+        if let Err(text) = ask_parent(Cmd::Check, cx) {
+            shared(cx).update(cx, |progress, cx| progress.failed(text.into(), cx));
+        }
+        return;
+    }
+    look(true, cx);
+}
+
+fn look(asked: bool, cx: &mut App) {
     let updater = cx.global::<Updater>();
-    if !updater.available || is_remote(cx) || !enabled(cx) {
+    if !updater.available || is_remote(cx) {
         return;
     }
     let check = updater.check.clone();
     let wanted = Wanted {
-        skipped: setting(SKIPPED, cx),
+        skipped: setting(SKIPPED, cx).filter(|_| !asked),
         early: early(cx),
     };
     let progress = shared(cx);
-    let start = progress.update(cx, |progress, _| {
-        let start = !progress.running && progress.ready.is_none();
-        progress.running |= start;
-        start
+    let start = progress.update(cx, |progress, cx| {
+        if progress.ready.is_some() {
+            return false;
+        }
+        if asked {
+            progress.asked = true;
+            progress.failed = false;
+            cx.notify();
+        }
+        !std::mem::replace(&mut progress.running, true)
     });
     if !start {
         return;
@@ -315,9 +365,11 @@ pub fn check_now(cx: &mut App) {
             let early = early(cx);
             progress.update(cx, |progress, cx| {
                 progress.running = false;
+                let asked = std::mem::take(&mut progress.asked);
+                let changed = asked || !matches!(result, Ok(None) | Err(Error::Offline(_)));
                 match result {
                     Ok(Some(staged))
-                        if enabled
+                        if (enabled || asked)
                             && (early || malakt_update::commit_of(&staged.version).is_none()) =>
                     {
                         progress.ready = Some(staged)
@@ -336,10 +388,20 @@ pub fn check_now(cx: &mut App) {
                             );
                         }
                     }
-                    Ok(None) | Err(Error::Offline(_)) => {}
-                    Err(Error::Failed(text)) => progress.failed(text.into(), cx),
+                    Ok(None) => {}
+                    Err(Error::Offline(text)) if asked => {
+                        progress.failed = true;
+                        progress.failed(text.into(), cx);
+                    }
+                    Err(Error::Offline(_)) => {}
+                    Err(Error::Failed(text)) => {
+                        progress.failed = asked;
+                        progress.failed(text.into(), cx);
+                    }
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         });
     })
@@ -347,7 +409,7 @@ pub fn check_now(cx: &mut App) {
 }
 
 fn install(cx: &mut App) -> Option<Result<(), String>> {
-    if is_remote(cx) || !enabled(cx) {
+    if is_remote(cx) {
         return None;
     }
     let staged = shared(cx).update(cx, |progress, cx| {
@@ -378,6 +440,9 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
 }
 
 pub fn install_on_quit(cx: &mut App) {
+    if !enabled(cx) {
+        return;
+    }
     if let Some(Err(text)) = install(cx) {
         if let Err(error) = set_setting(FAILURE, Some(&text), cx) {
             eprintln!(
@@ -389,9 +454,6 @@ pub fn install_on_quit(cx: &mut App) {
 }
 
 fn pending(cx: &App) -> Option<String> {
-    if is_remote(cx) || !enabled(cx) {
-        return None;
-    }
     let ready = shared(cx).read(cx).ready.as_ref();
     ready.map(|staged| staged.version.clone())
 }
@@ -409,7 +471,7 @@ pub fn quit_after_install(cx: &mut App) {
     if progress.read(cx).closing {
         return;
     }
-    let Some(version) = pending(cx) else {
+    let Some(version) = pending(cx).filter(|_| !is_remote(cx) && enabled(cx)) else {
         cx.quit();
         return;
     };
@@ -650,6 +712,100 @@ mod tests {
             cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), kept));
             cx.update(|cx| super::set_enabled(false, cx)).unwrap();
         }
+    }
+
+    #[gpui_kit::test]
+    fn releases_are_looked_at_every_six_hours_and_early_builds_every_hour(cx: &mut TestAppContext) {
+        start(cx);
+        let checked = Arc::new(Mutex::new(0));
+        let log = checked.clone();
+        cx.update(|cx| {
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(move |_| {
+                    *log.lock().unwrap() += 1;
+                    Ok(None)
+                }),
+                install: Arc::new(|_| Ok(())),
+            });
+        });
+        let pass = |cx: &mut TestAppContext, hours: u32| {
+            for _ in 0..hours {
+                cx.executor().advance_clock(super::EARLY_INTERVAL);
+                cx.run_until_parked();
+            }
+            std::mem::take(&mut *checked.lock().unwrap())
+        };
+        cx.run_until_parked();
+        assert_eq!(pass(cx, 5), 0);
+        assert_eq!(pass(cx, 1), 1);
+        cx.update(|cx| super::set_early(true, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(pass(cx, 0), 1);
+        assert_eq!(pass(cx, 1), 1);
+        cx.update(|cx| super::set_early(false, cx)).unwrap();
+        assert_eq!(pass(cx, 5), 0);
+        assert_eq!(pass(cx, 1), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_version_found_by_hand_is_installed_only_by_the_button_while_automatic_updates_are_off(
+        cx: &mut TestAppContext,
+    ) {
+        start(cx);
+        let root = tempfile::tempdir().unwrap();
+        let staged = Staged {
+            version: "0.2.0".into(),
+            payload: root.path().join("payload"),
+            dir: root.path().to_owned(),
+        };
+        let installed = Arc::new(Mutex::new(0));
+        let log = installed.clone();
+        cx.update(|cx| {
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(move |_| Ok(Some(staged.clone()))),
+                install: Arc::new(move |_| {
+                    *log.lock().unwrap() += 1;
+                    Ok(())
+                }),
+            });
+            super::set_enabled(false, cx).unwrap();
+            super::ask(cx);
+            assert!(super::shared(cx).read(cx).asked);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(ready_version(cx).as_deref(), Some("0.2.0"));
+            assert!(!super::shared(cx).read(cx).asked);
+            super::install_on_quit(cx);
+        });
+        assert_eq!(*installed.lock().unwrap(), 0);
+        let _restart = cx.expect_restart();
+        cx.update(install_and_restart).unwrap();
+        cx.executor().advance_clock(super::SHOWN);
+        cx.run_until_parked();
+        assert_eq!(*installed.lock().unwrap(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_check_asked_for_by_hand_reports_that_the_releases_were_out_of_reach(
+        cx: &mut TestAppContext,
+    ) {
+        start(cx);
+        cx.update(|cx| {
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(|_| Err(super::Error::Offline("t7qmz2kd".into()))),
+                install: Arc::new(|_| Ok(())),
+            });
+            super::check_now(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert!(!super::shared(cx).read(cx).failed));
+        cx.update(super::ask);
+        cx.run_until_parked();
+        cx.update(|cx| assert!(super::shared(cx).read(cx).failed));
     }
 
     #[gpui_kit::test]
