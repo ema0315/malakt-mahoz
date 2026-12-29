@@ -482,6 +482,8 @@ impl Early {
             "gh",
             r#"echo "$*" >> calls
 case "$*" in
+  *"--json assets"*) echo minimum-os ;;
+  *"dist/minimum-os") [ -z "$TAKEN" ] ;;
   "release view "*) [ -f made ] ;;
   "release create "*) touch made ;;
   *early.yml/runs*) echo "$NEWEST" ;;
@@ -537,9 +539,26 @@ fn an_early_build_is_a_prerelease_of_its_commit_with_the_hash_uploaded_last() {
         early.calls(),
         "release view early-0123456789abcdef\n\
          release create early-0123456789abcdef --target 0123456789abcdef --prerelease --latest=false --title early-0123456 --notes \n\
-         release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz dist/minimum-os --clobber\n\
+         release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz --clobber\n\
+         release upload early-0123456789abcdef dist/minimum-os\n\
          release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz.sha256 --clobber\n"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_build_goes_on_when_another_os_already_put_the_shared_file() {
+    let early = Early::new();
+    let dist = early.place.path().join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("malakt-mahoz-early-windows-x86_64.zip"), "k3vd").unwrap();
+    early.run(
+        &["publish", "0123456789abcdef", "windows-x86_64"],
+        &[("TAKEN", "1")],
+    );
+    assert!(early
+        .calls()
+        .ends_with("dist/malakt-mahoz-early-windows-x86_64.zip.sha256 --clobber\n"));
 }
 
 #[cfg(unix)]

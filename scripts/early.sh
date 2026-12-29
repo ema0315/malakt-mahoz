@@ -29,7 +29,9 @@ publish() {
     gh release view "$tag" >/dev/null
   for archive in "dist/malakt-mahoz-early-$name.tar.gz" "dist/malakt-mahoz-early-$name.zip"; do
     if [ ! -f "$archive" ]; then continue; fi
-    gh release upload "$tag" "$archive" dist/minimum-os --clobber
+    gh release upload "$tag" "$archive" --clobber
+    gh release upload "$tag" dist/minimum-os ||
+      gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx minimum-os
     gh release upload "$tag" "$archive.sha256" --clobber
     return
   done
