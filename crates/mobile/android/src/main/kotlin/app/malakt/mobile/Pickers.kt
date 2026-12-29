@@ -17,6 +17,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -548,18 +559,32 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
     val rows = notices.rows("rows")
     var fresh by remember { mutableStateOf(emptySet<String>()) }
     var opened by remember { mutableStateOf("") }
+    var gone by remember { mutableStateOf(emptySet<String>()) }
+    fun remove(id: String) {
+        gone += id
+        m.run {
+            try {
+                m.send(edit("remove_notice", "id" to id))
+                m.load()
+            } catch (failure: Exception) {
+                gone -= id
+                throw failure
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         fresh = rows.filter { it.optBoolean("unread") }.map { it.text("id") }.toSet()
         if (notices.optInt("unread") > 0) m.act("read_notices")
     }
     val scroll = rememberScrollState()
-    if (rows.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)
+    val left = rows.filter { it.text("id") !in gone }
+    if (left.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)
     Column(
         Modifier.weight(1f, false).heightIn(max = u(420)).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)),
         Arrangement.spacedBy(s(1)),
     ) {
         var heading = ""
-        for (notice in rows) {
+        for (notice in left) key(notice.text("id")) {
             val id = notice.text("id")
             val new = notice.optBoolean("unread") || id in fresh
             val section = if (new) notices.text("new") else notice.text("day")
@@ -569,39 +594,41 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
             }
             val full = if (notice.isNull("full")) "" else notice.text("full")
             val ink = if (new) C.foreground else C.mutedText
-            Row(
-                Modifier.fillMaxWidth().press("notice:$id", base = Color.Transparent, active = C.secondaryHover, corner = Round.md) {
-                    m.act("read_notice", "id" to id)
-                    if (full.isNotEmpty()) {
-                        opened = if (opened == id) "" else id
-                    } else {
-                        layers.close(layer)
-                        notice.optJSONObject("go")?.let { m.go(it) }
-                    }
-                }.padding(s(2)),
-                Arrangement.spacedBy(s(2)),
-            ) {
-                Box(Modifier.padding(top = s(2)).size(s(1.5f)).clip(CircleShape).background(if (new) C.primary else Color.Transparent))
-                Box(Modifier.width(s(6))) {
-                    if (!notice.isNull("done")) Check(notice.optBoolean("done"), tip = tr("完了"), tag = "notice-done:$id") { m.act("check_notice", "id" to id) }
-                    else Icon(notice.text("icon"), size = s(4), tint = if (full.isEmpty()) C.mutedText else C.danger)
-                }
-                Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
-                    Txt(notice.text("title"), color = ink, lines = 1)
-                    if (opened == id) {
-                        Txt(full, color = ink)
-                        Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-                            if (!notice.isNull("place")) Btn(notice.text("place_name"), size = Big.S) { m.settings(notice.text("place")) }
-                            Btn(tr("コピー"), size = Big.S) { m.copy(full) }
+            Flicked(remove = { remove(id) }) {
+                Row(
+                    Modifier.fillMaxWidth().press("notice:$id", base = Color.Transparent, active = C.secondaryHover, corner = Round.md) {
+                        m.act("read_notice", "id" to id)
+                        if (full.isNotEmpty()) {
+                            opened = if (opened == id) "" else id
+                        } else {
+                            layers.close(layer)
+                            notice.optJSONObject("go")?.let { m.go(it) }
                         }
-                    } else if (notice.text("summary").isNotEmpty()) Quiet(notice.text("summary"), lines = 1)
-                }
-                if (!notice.isNull("many")) Box(Modifier.clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
-                    Txt(notice.optInt("many").toString(), color = C.dangerText)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Txt(notice.text("clock"), color = ink)
-                    Quiet(notice.text("time"))
+                    }.semantics { customActions = listOf(CustomAccessibilityAction(tr("削除")) { remove(id); true }) }.padding(s(2)),
+                    Arrangement.spacedBy(s(2)),
+                ) {
+                    Box(Modifier.padding(top = s(2)).size(s(1.5f)).clip(CircleShape).background(if (new) C.primary else Color.Transparent))
+                    Box(Modifier.width(s(6))) {
+                        if (!notice.isNull("done")) Check(notice.optBoolean("done"), tip = tr("完了"), tag = "notice-done:$id") { m.act("check_notice", "id" to id) }
+                        else Icon(notice.text("icon"), size = s(4), tint = if (full.isEmpty()) C.mutedText else C.danger)
+                    }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
+                        Txt(notice.text("title"), color = ink, lines = 1)
+                        if (opened == id) {
+                            Txt(full, color = ink)
+                            Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+                                if (!notice.isNull("place")) Btn(notice.text("place_name"), size = Big.S) { m.settings(notice.text("place")) }
+                                Btn(tr("コピー"), size = Big.S) { m.copy(full) }
+                            }
+                        } else if (notice.text("summary").isNotEmpty()) Quiet(notice.text("summary"), lines = 1)
+                    }
+                    if (!notice.isNull("many")) Box(Modifier.clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
+                        Txt(notice.optInt("many").toString(), color = C.dangerText)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Txt(notice.text("clock"), color = ink)
+                        Quiet(notice.text("time"))
+                    }
                 }
             }
         }
@@ -820,5 +847,36 @@ private fun StatTable(table: org.json.JSONArray) {
                 row.drop(1).forEachIndexed { cell, text -> Txt(text, Modifier.width(u(widths[cell]) * .8f), size, color, head, lines = 1, align = TextAlign.End) }
             }
         }
+    }
+}
+
+@Composable
+private fun Flicked(remove: () -> Unit, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var slide by remember { mutableFloatStateOf(0f) }
+    var high by remember { mutableFloatStateOf(1f) }
+    var wide by remember { mutableIntStateOf(0) }
+    suspend fun settle(to: Float) = animate(slide, to, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> slide = value }
+    Box(
+        Modifier.fillMaxWidth().onSizeChanged { wide = it.width }.layout { inner, limits ->
+            val shown = inner.measure(limits)
+            layout(shown.width, (shown.height * high).roundToInt()) { shown.place(0, 0) }
+        }.clipToBounds().pulls({ right -> !right }, { slide = minOf(0f, it) }) { far, speed ->
+            scope.launch {
+                if (!density.flung(-far, -speed)) return@launch settle(0f)
+                settle(-wide.toFloat())
+                animate(1f, 0f, animationSpec = tween(Look.span(200), easing = Quint)) { value, _ -> high = value }
+                remove()
+            }
+        },
+    ) {
+        if (slide < 0f) Box(Modifier.matchParentSize(), Alignment.CenterEnd) {
+            Box(
+                Modifier.fillMaxHeight().width(with(density) { (-slide).toDp() }).clip(RoundedCornerShape(Round.md)).background(C.danger),
+                Alignment.Center,
+            ) { Icon("trash", size = s(4), tint = C.dangerText) }
+        }
+        Box(Modifier.offset { IntOffset(slide.roundToInt(), 0) }) { content() }
     }
 }

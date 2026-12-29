@@ -971,11 +971,12 @@ private struct Notices: View {
     let shown: Record
     @State private var fresh: Set<String> = []
     @State private var opened = ""
+    @State private var gone: Set<String> = []
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        let rows = shown.rows("rows")
+        let rows = shown.rows("rows").filter { !gone.contains($0.selfID) }
         VStack(alignment: .leading, spacing: s(3)) {
             if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM).padding(.horizontal, s(4)) }
             Limit(min: 460, high: u(420)) {
@@ -983,7 +984,8 @@ private struct Notices: View {
                     LazyVStack(alignment: .leading, spacing: s(1)) {
                         ForEach(rows, id: \.selfID) { notice in
                             if heading(notice, rows) { Quiet(section(notice)).padding(.leading, s(2)).padding(.top, s(2)) }
-                            line(notice)
+                            Flicked(ready: { m.layers.top(layer) }, remove: { remove(notice.selfID) }) { line(notice) }
+                                .transition(.asymmetric(insertion: .identity, removal: .move(edge: .leading).combined(with: .opacity)))
                         }
                     }
                     .wide().padding(.horizontal, s(4))
@@ -993,6 +995,19 @@ private struct Notices: View {
         .onAppear {
             fresh = Set(rows.filter { $0.flag("unread") }.map { $0.selfID })
             if shown.int("unread") > 0 { m.act("read_notices") }
+        }
+    }
+
+    private func remove(_ id: String) {
+        withAnimation(Look.still ? nil : quint(0.2)) { _ = gone.insert(id) }
+        m.run {
+            do {
+                _ = try await m.send(edit("remove_notice", ["id": id]))
+                try await m.load()
+            } catch {
+                gone.remove(id)
+                throw error
+            }
         }
     }
 
@@ -1054,6 +1069,37 @@ private struct Notices: View {
             m.layers.close(layer)
             if let next = notice.maybe("go") { m.go(next) }
         }
+        .accessibilityAction(named: Text(verbatim: tr("削除"))) { remove(id) }
+    }
+}
+
+private struct Flicked<Content: View>: View {
+    let ready: () -> Bool
+    let remove: () -> Void
+    @ViewBuilder let content: Content
+    @State private var slide: CGFloat = 0
+
+    var body: some View {
+        content
+            .offset(x: slide)
+            .background(alignment: .trailing) {
+                if slide < 0 {
+                    Icon("trash", size: s(4), tint: C.dangerText)
+                        .frame(width: -slide)
+                        .frame(maxHeight: .infinity)
+                        .background(C.danger)
+                        .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+                        .accessibilityHidden(true)
+                }
+            }
+            .background(Pull(
+                ready: { way, _ in way == .left && ready() },
+                start: { _, _ in },
+                drag: { slide = min(0, $0) },
+                release: { far, speed in
+                    if Fling.opens(-far, -speed) { remove() } else { withAnimation(Look.still ? nil : quint(0.2)) { slide = 0 } }
+                }
+            ))
     }
 }
 

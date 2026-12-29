@@ -1194,6 +1194,25 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_removed_on_either_side_does_not_come_back() {
+        let mut two = two();
+        for key in ["h3nd8w", "b3xv7t"] {
+            two.phone
+                .add_bot_check_in_notice("q7xk2mvp", "吾輩は猫である", "m5zx82", key)
+                .unwrap();
+        }
+        two.sync();
+        let [first, second] = [0, 1].map(|at| two.phone.notices(10).unwrap()[at].id.clone());
+        two.phone.remove_notice(&first).unwrap();
+        two.sync();
+        assert_eq!(two.pc.notices(10).unwrap().len(), 1);
+        two.pc.remove_notice(&second).unwrap();
+        two.sync();
+        assert!(two.pc.notices(10).unwrap().is_empty());
+        assert!(two.phone.notices(10).unwrap().is_empty());
+    }
+
+    #[test]
     fn the_pc_changes_nothing_after_the_phone_left() {
         let mut two = two();
         two.pc.set_setting(LENT, None).unwrap();

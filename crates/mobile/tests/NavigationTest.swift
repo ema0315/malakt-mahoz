@@ -26,6 +26,11 @@ enum NavigationTest {
             hand.watchFingers()
             return
         }
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_NOTICES"] != nil {
+            do { try await hand.leaveNotices() } catch { hand.flaw("notices for the finger: \(error.localizedDescription)") }
+            hand.watchFingers()
+            return
+        }
         await hand.opened()
         var tests: [(String, @MainActor () async throws -> Void)] = []
         do { tests = try await hand.tests() } catch { hand.flaw("tests: \(error.localizedDescription)") }
@@ -4546,6 +4551,12 @@ private let turnLimit = 120
     func leaveTerminal() async throws {
         TerminalZoom.keep(1)
         _ = try await farPane()
+    }
+
+    func leaveNotices() async throws {
+        for text in ["q7xk2mvp", "m2vx8rjd"] { _ = try await m.send(native("fault", ["text": text])) }
+        m.refresh()
+        await wait("notices for the finger", 60) { m.shell.int("unread") == 2 }
     }
 
     func leavePicker() async throws {
