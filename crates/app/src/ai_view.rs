@@ -1005,161 +1005,150 @@ impl AiPane {
         let stream_text = cx.new(|cx| {
             gpui_kit::component::text::TextViewState::markdown("", cx).cull_far_blocks(true)
         });
-        let mut subscriptions = vec![
-            cx.observe_self(|this, _| this.rows.borrow_mut().redraw()),
-            cx.observe(&stream_text, |this, _, cx| this.catch_up(cx)),
-            cx.observe(&session, |this, _, cx| this.sync(cx)),
-            cx.subscribe(&session, |this, _, _: &ai::TextChanged, cx| {
-                this.text_changed(cx)
-            }),
-            cx.observe(&picker, |this, _, cx| {
-                crate::part::quiet_redraw(&this.pulse, cx)
-            }),
-            cx.subscribe_in(
-                &picker,
-                window,
-                |this, _, event: &PickerEvent, window, cx| {
-                    if *event != PickerEvent::Picked {
-                        this.open_settings(window, cx);
+        let mut subscriptions =
+            vec![
+                cx.observe_self(|this, _| this.rows.borrow_mut().redraw()),
+                cx.observe(&stream_text, |this, _, cx| this.catch_up(cx)),
+                cx.observe(&session, |this, _, cx| this.sync(cx)),
+                cx.subscribe(&session, |this, _, _: &ai::TextChanged, cx| {
+                    this.text_changed(cx)
+                }),
+                cx.observe(&picker, |this, _, cx| {
+                    crate::part::quiet_redraw(&this.pulse, cx)
+                }),
+                cx.subscribe_in(
+                    &picker,
+                    window,
+                    |this, _, event: &PickerEvent, window, cx| {
+                        if *event != PickerEvent::Picked {
+                            this.open_settings(window, cx);
+                        }
+                        this.settings.update(cx, |s, cx| match event {
+                            PickerEvent::Added => {
+                                s.stop_fitting(cx);
+                                s.focus_custom(window, cx)
+                            }
+                            PickerEvent::Picked => {
+                                s.stop_fitting(cx);
+                            }
+                            PickerEvent::Unset(provider) => s.fit(*provider, cx),
+                        });
+                        cx.notify();
+                    },
+                ),
+                cx.observe(&term::shared(cx), |this, _, cx| {
+                    crate::part::quiet_redraw(&this.pulse, cx)
+                }),
+                cx.observe(&db, |this, db, cx| {
+                    if db.read(cx).unlocked {
+                        this.redraw_rows_reading_the_db(cx);
+                    } else {
+                        this.md_cache.take();
+                        this.rows.borrow_mut().redraw();
                     }
-                    this.settings.update(cx, |s, cx| match event {
-                        PickerEvent::Added => {
-                            s.stop_fitting(cx);
-                            s.focus_custom(window, cx)
+                    crate::part::quiet_redraw(&this.pulse, cx)
+                }),
+                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::PressEnter {
+                            secondary: true, ..
+                        } => this.submit_now(window, cx),
+                        InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
+                        InputEvent::Change => {
+                            this.call_active = 0;
+                            this.calls_closed = None;
+                            this.calls_scroll.scroll_to_item(0);
+                            this.absorb_task_links(window, cx);
+                            crate::part::quiet_redraw(&this.pulse, cx);
                         }
-                        PickerEvent::Picked => {
-                            s.stop_fitting(cx);
+                        _ => {}
+                    }
+                }),
+                cx.subscribe_in(
+                    &edit_input,
+                    window,
+                    |this, _, event: &InputEvent, window, cx| match event {
+                        InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
+                            this.commit_edit(window, cx)
                         }
-                        PickerEvent::Unset(provider) => s.fit(*provider, cx),
-                    });
-                    cx.notify();
-                },
-            ),
-            cx.observe(&term::shared(cx), |this, _, cx| {
-                crate::part::quiet_redraw(&this.pulse, cx)
-            }),
-            cx.observe(&db, |this, db, cx| {
-                if db.read(cx).unlocked {
-                    this.redraw_rows_reading_the_db(cx);
-                } else {
-                    this.md_cache.take();
-                    this.rows.borrow_mut().redraw();
-                }
-                crate::part::quiet_redraw(&this.pulse, cx)
-            }),
-            cx.subscribe_in(
-                &input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter {
-                        secondary: true, ..
-                    } => this.submit_now(window, cx),
-                    InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
-                    InputEvent::Change => {
-                        this.call_active = 0;
-                        this.calls_closed = None;
-                        this.calls_scroll.scroll_to_item(0);
-                        this.absorb_task_links(window, cx);
+                        InputEvent::Change => this.redraw_row(this.editing, cx),
+                        _ => {}
+                    },
+                ),
+                cx.observe(&settings, |this, _, cx| {
+                    crate::part::quiet_redraw(&this.pulse, cx)
+                }),
+                cx.subscribe(&chats_search, |this, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
                         crate::part::quiet_redraw(&this.pulse, cx);
                     }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &edit_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
-                        this.commit_edit(window, cx)
-                    }
-                    InputEvent::Change => this.redraw_row(this.editing, cx),
-                    _ => {}
-                },
-            ),
-            cx.observe(&settings, |this, _, cx| {
-                crate::part::quiet_redraw(&this.pulse, cx)
-            }),
-            cx.subscribe(&chats_search, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    crate::part::quiet_redraw(&this.pulse, cx);
-                }
-            }),
-            cx.subscribe(
-                &react_query,
-                |this, _, event: &InputEvent, cx| match event {
-                    InputEvent::Change => this.redraw_row(this.reacting, cx),
-                    InputEvent::PressEnter { .. } => this.react_with_first_found(cx),
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &bot_name,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => {
-                        this.save_bot_name(cx);
-                        this.focus_input(window, cx);
-                    }
-                    InputEvent::Blur => this.save_bot_name(cx),
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &shell_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.run_line(window, cx);
-                    }
-                },
-            ),
-            cx.on_release(|this, cx| this.keep_spot(cx)),
-            cx.on_app_quit(|this, cx| {
-                this.keep_spot(cx);
-                async {}
-            }),
-            cx.on_release({
-                let me = cx.entity_id();
-                let here = crate::ipc::win_ref(window.window_handle(), cx);
-                move |this, cx| {
-                    if crate::session::is_quitting(cx) {
-                        return;
-                    }
-                    let (session, mode, dock_back) =
-                        (this.session.clone(), this.mode, this.dock_back);
-                    cx.defer(move |cx| {
-                        let shell = match mode {
-                            PaneMode::ShellPane => {
-                                Some(ShellPlace::Pane(crate::ipc::view_ref(me, cx)))
-                            }
-                            PaneMode::ShellWindow => Some(ShellPlace::Window(here)),
-                            _ => None,
-                        };
-                        if let Some(shell) = shell {
-                            ai::shared(cx).update(cx, |s, cx| s.leave_shell(shell, dock_back, cx));
+                }),
+                cx.subscribe(
+                    &react_query,
+                    |this, _, event: &InputEvent, cx| match event {
+                        InputEvent::Change => this.redraw_row(this.reacting, cx),
+                        InputEvent::PressEnter { .. } => this.react_with_first_found(cx),
+                        _ => {}
+                    },
+                ),
+                cx.subscribe_in(
+                    &bot_name,
+                    window,
+                    |this, _, event: &InputEvent, window, cx| match event {
+                        InputEvent::PressEnter { .. } => {
+                            this.save_bot_name(cx);
+                            this.focus_input(window, cx);
+                        }
+                        InputEvent::Blur => this.save_bot_name(cx),
+                        InputEvent::Change => cx.notify(),
+                        _ => {}
+                    },
+                ),
+                cx.subscribe_in(
+                    &shell_input,
+                    window,
+                    |this, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.run_line(window, cx);
+                        }
+                    },
+                ),
+                cx.on_release(|this, cx| this.keep_spot(cx)),
+                cx.on_app_quit(|this, cx| {
+                    this.keep_spot(cx);
+                    async {}
+                }),
+                cx.on_release({
+                    let me = cx.entity_id();
+                    let here = crate::ipc::win_ref(window.window_handle(), cx);
+                    move |this, cx| {
+                        if crate::session::is_quitting(cx) {
                             return;
                         }
-                        if mode == PaneMode::Pane {
-                            ai::shared(cx).update(cx, |s, cx| s.release_guest(&session, cx));
-                            return;
-                        }
-                        let session = match mode {
-                            PaneMode::Threads => ai::shared(cx),
-                            _ => session,
-                        };
-                        session.update(cx, |s, cx| match mode {
-                            PaneMode::Threads => s.set_threads(None, None, None, cx),
-                            PaneMode::ChatWindow => s.set_chat_window(None, cx),
-                            PaneMode::Docked
-                            | PaneMode::Pane
-                            | PaneMode::ShellPane
-                            | PaneMode::ShellWindow => {}
-                        })
-                    });
-                }
-            }),
-        ];
+                        let (session, mode, dock_back) =
+                            (this.session.clone(), this.mode, this.dock_back);
+                        cx.defer(move |cx| {
+                            let held = match mode {
+                                PaneMode::ChatWindow => session.clone(),
+                                _ => ai::shared(cx),
+                            };
+                            held.update(cx, |s, cx| match mode {
+                                PaneMode::ShellPane => {
+                                    let place = ShellPlace::Pane(crate::ipc::view_ref(me, cx));
+                                    s.leave_shell(place, dock_back, cx)
+                                }
+                                PaneMode::ShellWindow => {
+                                    s.leave_shell(ShellPlace::Window(here), dock_back, cx)
+                                }
+                                PaneMode::Pane => s.release_guest(&session, cx),
+                                PaneMode::Threads => s.set_threads(None, None, None, cx),
+                                PaneMode::ChatWindow => s.set_chat_window(None, cx),
+                                PaneMode::Docked => {}
+                            })
+                        });
+                    }
+                }),
+            ];
         if mode == PaneMode::Threads {
             subscriptions.push(cx.observe(&shared, |_, _, cx| cx.notify()));
         }

@@ -278,9 +278,9 @@ struct Script {
     let leading: CGFloat
     let color: Color
     let align: NSTextAlignment
-    let key: String
+    let key: Int
 
-    init(_ spans: [Record], size: CGFloat, bold: Bool, leading: CGFloat, color: Color, align: NSTextAlignment, key: String) {
+    init(_ spans: [Record], size: CGFloat, bold: Bool, leading: CGFloat, color: Color, align: NSTextAlignment, key: Int) {
         self.spans = spans
         self.size = size
         self.bold = bold

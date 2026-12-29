@@ -56,7 +56,8 @@
       {"id": "Download0", "name": "ダウンロードの保存先", "look": "folder", "words": "ダウンロード 保存先 フォルダー PDF", "note": "アプリ内ブラウザのダウンロードと PDF の保存先"},
       {"id": "Download1", "name": "保存先を毎回確認する", "look": "switch", "folds": true, "words": "ダウンロード 保存先 確認 名前を付けて保存 PDF"},
       {"id": "Download2", "name": "日付のフォルダ", "look": "pattern", "folds": true, "words": "ダウンロード 日付 フォルダー 形式 yyyy-mm-dd PDF", "note": "保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）"},
-      {"id": "BrowserData", "name": "ブラウザのデータ", "look": "erase", "words": "ブラウザ Cookie キャッシュ ログイン 使用量 容量", "note": "アプリ内ブラウザのログインの情報とキャッシュ"}
+      {"id": "BrowserData", "name": "ブラウザのデータ", "look": "erase", "words": "ブラウザ Cookie キャッシュ ログイン 使用量 容量", "note": "アプリ内ブラウザのログインの情報とキャッシュ"},
+      {"id": "TabsBeside", "name": "タブを縦に並べる", "look": "switch", "phoneHidden": true, "words": "ブラウザ ターミナル タブ 左"}
     ]},
     {"id": "Data", "name": "データ", "icon": "database", "rows": [
       {"id": "Export", "name": "エクスポート", "look": "export", "words": "書き出し バックアップ 保存", "note": "すべてのワークスペースをファイルに書き出す"},
