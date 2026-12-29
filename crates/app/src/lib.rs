@@ -884,23 +884,38 @@ type AskingPane = (EntityId, Option<Entity<MainView>>);
 
 pub(crate) fn show_shell_home(
     of: Option<String>,
-    asking: Option<(AskingPane, &mut Window)>,
+    mut asking: Option<(AskingPane, &mut Window)>,
     cx: &mut App,
 ) -> bool {
     let shared = ai::shared(cx);
-    let place = shared.read(cx).shell_place;
-    let shown = match place {
+    let (place, homes) = {
+        let s = shared.read(cx);
+        (s.shell_place, s.shell_homes())
+    };
+    let shown = homes.into_iter().find(|home| match *home {
         ai::ShellPlace::Window(handle) => ipc::window_op(handle, ipc::WinOp::Activate, cx),
-        ai::ShellPlace::Pane(pane) => match asking {
-            Some((asking, window)) => show_shell_pane_from(pane, asking, window, cx),
+        ai::ShellPlace::Pane(pane) => match asking.as_mut() {
+            Some((asking, window)) => show_shell_pane_from(pane, asking.clone(), window, cx),
+            None if pane.proc == ipc::here(cx) => {
+                cx.defer(move |cx| {
+                    let _ = show_shell_pane(pane, cx);
+                });
+                true
+            }
             None => show_shell_pane(pane, cx),
         },
         ai::ShellPlace::Closed | ai::ShellPlace::Docked => false,
+    });
+    let Some(shown) = shown else {
+        return false;
     };
-    if shown && of.is_some() {
-        shared.update(cx, |s, cx| s.put_shell(place, of, cx));
+    if of.is_some() || shown != place {
+        shared.update(cx, |s, cx| {
+            let of = of.or_else(|| s.shell_of.clone());
+            s.put_shell(shown, of, cx)
+        });
     }
-    shown
+    true
 }
 
 pub(crate) fn show_shell_pane_from(
