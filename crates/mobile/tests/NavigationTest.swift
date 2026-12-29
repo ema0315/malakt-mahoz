@@ -433,14 +433,21 @@ private let turnLimit = 120
         }
     }
 
+    private func arrive(_ tag: String) async {
+        let end = Date(timeIntervalSinceNow: 3)
+        while m.window.place.tabbed && m.layers.quiet && !shows(tag) && !shows("pane-list") && Date() < end { await pause(0.016) }
+    }
+
     private func openPanes(_ tag: String) async {
         let inside = ["pane:", "pane-", "group:", "tab:", "tab-", "terminal-menu"].contains { tag.hasPrefix($0) }
+        if inside { await arrive(tag) }
         if inside && tag != "pane-list" && !shows(tag) && m.layers.quiet && shows("pane-list") { await tap("pane-list") }
     }
 
     private func tap(_ tag: String, _ seconds: Int = 10) async {
-        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) && !shows(tag) && m.layers.quiet {
-            await tap("app-menu")
+        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "browser-back", "browser-forward", "browser-external", "downloads", "browser-menu"].contains(tag) {
+            await arrive(tag)
+            if !shows(tag) && m.layers.quiet { await tap("app-menu") }
         }
         await openPanes(tag)
         await seek(tag, seconds)
@@ -1175,7 +1182,7 @@ private let turnLimit = 120
         await tap("task:" + task)
         await wait("task page") { shows("detail-close") }
         await capture("detail")
-        await feels("sheet closes") { await tap("detail-close") }
+        await feels("sheet closes", most: 48) { await tap("detail-close") }
         await wait("closed task") { m.window.task.isEmpty }
     }
 
@@ -3042,12 +3049,12 @@ private let turnLimit = 120
         await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
         check(!shows("chat-menu"), "thread over the whole chat")
         await capture("thread")
-        await feels("thread closes") { await tap("thread-close") }
+        await feels("thread closes", most: 16) { await tap("thread-close") }
         await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(of.at)") != nil }
         await capture("thread-mark")
         await tap("thread:\(of.at)")
         await wait("thread to pull") { button("thread-close") != nil }
-        try await feels("thread pulled back") { try await pull(.right, 200) }
+        try await feels("thread pulled back", most: 16) { try await pull(.right, 200) }
         await wait("thread folded by the pull") { talk.branch == nil && button("thread-close") == nil }
     }
 

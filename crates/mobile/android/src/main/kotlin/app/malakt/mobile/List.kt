@@ -128,6 +128,16 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     LaunchedEffect(state.canScrollForward, rows.size) {
         if (!state.canScrollForward && list.optBoolean("more")) window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
     }
+    val aim = m.tutorialAim && m.tutorial.text("task") == "add" && window.place == Place("list", scope)
+    LaunchedEffect(aim) {
+        if (!aim) return@LaunchedEffect
+        withFrameNanos {}
+        try {
+            state.animateScrollToItem(state.layoutInfo.totalItemsCount - 1)
+        } finally {
+            m.tutorialAim = false
+        }
+    }
     Box(Modifier.fillMaxSize().clearOfKeys().testTag("list")) {
         LazyColumn(
             Modifier.fillMaxSize().fadingBar(state), state,

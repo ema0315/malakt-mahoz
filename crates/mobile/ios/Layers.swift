@@ -308,7 +308,14 @@ struct Choice {
 
 private struct LayersKey: EnvironmentKey { static let defaultValue: Layers? = nil }
 
+private struct LeavingKey: EnvironmentKey { static let defaultValue = false }
+
 extension EnvironmentValues {
+    var leaving: Bool {
+        get { self[LeavingKey.self] }
+        set { self[LeavingKey.self] = newValue }
+    }
+
     var layers: Layers? {
         get { self[LayersKey.self] }
         set { self[LayersKey.self] = newValue }
@@ -362,7 +369,7 @@ private struct Show: View {
             }
             .ignoresSafeArea()
             .accessibilityHidden(true)
-            inside.environment(\.arrival, layer.arrival)
+            inside.environment(\.arrival, layer.arrival).environment(\.leaving, layer.leaving)
         }
         .allowsHitTesting(!layer.leaving)
         .onAppear {

@@ -120,6 +120,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var base by mutableStateOf(JSONObject())
         private set
     var tutorialOffered by mutableStateOf(false)
+    var tutorialAim by mutableStateOf(false)
     private var spaces = emptySet<String>()
     var far by mutableStateOf(JSONObject())
         private set
