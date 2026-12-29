@@ -7091,8 +7091,8 @@ fn updater(
     cx.update(|cx| {
         cx.set_global(Updater {
             available: true,
-            check: std::sync::Arc::new(move |skipped| {
-                check_log.lock().unwrap().push(skipped);
+            check: std::sync::Arc::new(move |wanted: malakt_mahoz::update::Wanted| {
+                check_log.lock().unwrap().push(wanted.skipped);
                 check.clone()
             }),
             install: std::sync::Arc::new(move |staged| {
@@ -7197,11 +7197,12 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
     });
     click(cx, window, "app-version-commit");
     cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, Modal::None);
         let terms = malakt_mahoz::term::shared(cx).read(cx);
-        assert!(terms.tabs.iter().any(|tab| terms
-            .page(tab.id)
-            .is_some_and(|page| page.url
-                == "https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")));
+        assert_eq!(
+            terms.active_page().map(|page| page.url.as_str()),
+            Some("https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")
+        );
     });
 }
 
@@ -7257,7 +7258,7 @@ fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
         let shown = version.bounds();
         assert!(shown.left() >= side.left() && shown.right() <= side.right());
         assert!(shown.bottom() <= side.bottom());
-        assert!(shown.top() >= window.find("sidebar-nav").bounds().bottom());
+        assert!(shown.top() >= window.find("bots-fold").bounds().bottom());
     });
 }
 

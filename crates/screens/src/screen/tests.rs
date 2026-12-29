@@ -559,6 +559,11 @@ fn a_note_becomes_an_artifact_named_after_its_first_line() {
     );
     let sheet = see(&mut s, json!({"view":"task","id":id}));
     assert_eq!(texts(&sheet["artifacts"], "title"), ["どこで生れたか"]);
+    for (q, found) in [("生れた", 1), ("猫である", 1), ("q7xk2mvp", 0)] {
+        let list = see(&mut s, json!({"view":"artifacts","q":q}));
+        assert_eq!(list["rows"].as_array().map(Vec::len), Some(found), "{q}");
+        assert_eq!(list["empty"], "");
+    }
     act(&mut s, json!({"act":"delete_artifact","id":made["id"]}));
     let list = see(&mut s, json!({"view":"artifacts"}));
     assert_eq!(list["rows"], json!([]));

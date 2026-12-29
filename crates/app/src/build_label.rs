@@ -31,6 +31,13 @@ impl Build {
         }
     }
 
+    pub(crate) fn title(&self) -> String {
+        match self.short() {
+            Some(short) => format!("v{}+{short}", self.version),
+            None => format!("v{}", self.version),
+        }
+    }
+
     pub(crate) fn saved(&self) -> String {
         match &self.commit {
             Some(commit) => format!("{}+{commit}", self.version),
@@ -68,8 +75,7 @@ pub fn build_label(id: &'static str, prefix: &'static str, cx: &App) -> Div {
 
 pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App) -> Div {
     let version = format!("{prefix}{}", build.version);
-    let link = build.short().zip(build.page());
-    let color = cx.theme().link;
+    let link = build.commit.is_some().then(|| commit_link(id, build, cx));
     crate::render::row()
         .child(
             div()
@@ -78,19 +84,28 @@ pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App)
                 .child(version)
                 .test_support(),
         )
-        .when_some(link, |row, (short, page)| {
-            row.child("+").child(
-                div()
-                    .id(SharedString::from(format!("{id}-commit")))
-                    .aria_label(short.clone())
-                    .text_color(color)
-                    .cursor_pointer()
-                    .hover(|style| style.underline())
-                    .on_click(move |_, window, cx| crate::browser::open(&page, window, cx))
-                    .child(short)
-                    .test_support(),
-            )
-        })
+        .when_some(link.flatten(), |row, link| row.child("+").child(link))
+}
+
+pub fn commit_link(id: &'static str, build: &Build, cx: &App) -> Option<impl IntoElement> {
+    let (short, page) = build.short().zip(build.page())?;
+    Some(
+        div()
+            .id(SharedString::from(format!("{id}-commit")))
+            .aria_label(short.clone())
+            .text_color(cx.theme().link)
+            .cursor_pointer()
+            .hover(|style| style.underline())
+            .on_click(move |_, window, cx| {
+                let page = page.clone();
+                window.defer(cx, move |window, cx| {
+                    crate::ai_tools::leave_settings(window, cx);
+                    crate::browser::open(&page, window, cx);
+                });
+            })
+            .child(short)
+            .test_support(),
+    )
 }
 
 #[cfg(test)]
