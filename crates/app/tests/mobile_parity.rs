@@ -25,6 +25,8 @@ const SETTINGS_OF_OLD_DESKTOP_VERSIONS: &[&str] = &["setting_keys"];
 
 const NOT_SHOWN_ON_THE_DESKTOP: &[&str] = &["listed_open_counts", "usage"];
 
+const TUTORIAL_NOT_YET_ON_THE_PHONE: &[&str] = &["save_tutorial", "tutorial", "tutorial_counts"];
+
 const DONE_ON_THE_PHONE_BY: &[(&str, &str)] = &[
     ("ai_skill", "ai_skills"),
     ("all_routines", "next_routine"),
@@ -130,6 +132,7 @@ fn what_the_desktop_does_with_the_data_is_done_on_the_phone() {
         BROWSER_EXTENSIONS,
         SETTINGS_OF_OLD_DESKTOP_VERSIONS,
         NOT_SHOWN_ON_THE_DESKTOP,
+        TUTORIAL_NOT_YET_ON_THE_PHONE,
     ]
     .concat()
     .into_iter()
