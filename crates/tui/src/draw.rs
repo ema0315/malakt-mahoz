@@ -810,11 +810,10 @@ fn notice_lines(app: &App, listed: &NoticeList, width: usize, now: i64) -> Vec<N
             _ => Span::raw("    "),
         };
         let indent = 6;
-        let clock = view::notice_clock(notice.created_at);
-        let title = cut(
-            &notice.title(),
-            width.saturating_sub(indent + 1 + clock.width()),
-        );
+        let when = notice.when(&listed.fresh, now);
+        let whole = notice.title();
+        let title = cut(&whole, width.saturating_sub(indent + 1 + when.width()));
+        let shortened = title != whole;
         lines.push(NoticeLine {
             at: Some(ix),
             left: Line::from(vec![
@@ -822,21 +821,20 @@ fn notice_lines(app: &App, listed: &NoticeList, width: usize, now: i64) -> Vec<N
                 lead,
                 Span::styled(title, ink(color)),
             ]),
-            right: clock,
+            right: when,
         });
-        let ago = view::format_relative(notice.created_at, now);
-        let room = width.saturating_sub(indent + 1 + ago.width());
+        let room = width.saturating_sub(indent + 1);
         let pad = " ".repeat(indent);
         let below = match listed.opened.as_deref() == Some(notice.id.as_str()) {
-            true => wrap(&notice.text, room.max(1)),
+            true if shortened => wrap(&notice.text, room.max(1)),
+            true => wrap(notice.body(), room.max(1)),
             false => vec![cut(&notice.summary(), room)],
         };
-        let mut ago = Some(ago);
         for text in below {
             lines.push(NoticeLine {
                 at: Some(ix),
                 left: Line::styled(format!("{pad}{text}"), ink(MUTED)),
-                right: ago.take().unwrap_or_default(),
+                right: String::new(),
             });
         }
     }

@@ -1886,23 +1886,21 @@ private struct ModelSheet: View {
     private func front(_ served: Served) -> some View {
         let tuned = served.ready ? m.tuned(served) : nil
         return VStack(spacing: s(3)) {
+            surface { link("sheet-service", tr("サービス"), served.name, mark: served.mark) { page = .service } }
             if let config = served.config { favorites(served, config) }
-            surface {
-                if let tuned {
-                    link("sheet-effort", tunedName(served), tuned) { page = .tuning }
-                    Divider()
-                }
-                link("sheet-service", tr("サービス"), served.name, mark: served.mark) { page = .service }
+            if let tuned {
+                surface { link("sheet-effort", tunedName(served), tuned) { page = .tuning } }
             }
             if served.config != nil { surface { link("sheet-models", tr("他のモデル"), "") { page = .models } } }
         }
     }
 
     private func first(_ served: Served, _ config: Connection, _ rows: [Record]) -> [Record] {
-        let shown = Array(rows.prefix(4))
+        let picks = rows.filter { $0.flag("pick") }
+        let shown = picks.isEmpty ? Array(rows.prefix(4)) : picks
         guard !served.model.isEmpty, !shown.contains(where: { $0.selfID == served.model }) else { return shown }
         let chosen = rows.first { $0.selfID == served.model } ?? ["id": served.model, "name": m.modelName(config, served.model)]
-        return [chosen] + shown.prefix(3)
+        return [chosen] + (picks.isEmpty ? Array(shown.prefix(3)) : picks)
     }
 
     @ViewBuilder private func favorites(_ served: Served, _ config: Connection) -> some View {
