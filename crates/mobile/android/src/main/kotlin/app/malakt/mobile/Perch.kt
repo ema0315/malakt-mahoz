@@ -15,6 +15,10 @@ object Glide {
     fun step(left: Float, passed: Float): Float = if (left <= 1f) 1f else maxOf(left * (1 - exp(-minOf(passed, .034f) * 16)), 1f)
 }
 
+object Stick {
+    fun lift(top: Int, height: Int, head: Int, gap: Int): Int = (gap - top).coerceIn(0, maxOf(0, height - head))
+}
+
 class Perch(private val m: Mobile, private val scroll: LazyListState) {
     private var chat = ""
     private var stood = ""

@@ -891,6 +891,7 @@ private struct History: View {
             } else { list(rows) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(name: "history")
         .room { wide = $0 - s(6) }
         .background { Brink(bottom: true, tell: rise) }
         .tall { edge.space = $0; measure() }
@@ -918,7 +919,7 @@ private struct History: View {
                     opening
                     ForEach(Placed.all(rows + talk.unsaved(bot))) { one in row(one.row, one.at, mine, theirs).background(PerchRow(spot: spot, at: one.at)) }
                     if now.isEmpty {
-                        if !talk.steps.isEmpty { Steps(steps: talk.steps) }
+                        if !talk.steps.isEmpty { Steps(steps: talk.steps, spot: spot) }
                         Streamed(m: m, live: talk.live, coat: theirs, wide: wide)
                     }
                     ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
@@ -1025,7 +1026,7 @@ private struct History: View {
         switch row.text("kind") {
         case "time": Dim(row.text("text")).padding(.top, s(2))
         case "note": Noted(text: row.text("text"))
-        case "tools": Tools(talk: talk, row: row)
+        case "tools": Tools(talk: talk, row: row, spot: spot)
         case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row, coat: theirs)
         case "me" where talk.of(row).same(talk.editing): Rewriting(talk: talk, row: row, wide: wide)
         case "me": Said(m: m, talk: talk, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
@@ -1036,7 +1037,7 @@ private struct History: View {
     @ViewBuilder private func live(_ row: Record, _ mine: Dress, _ theirs: Dress) -> some View {
         switch row.text("kind") {
         case "me": followed(row, "\(row.text("mark")).\(row.text("text"))", row.maybe("wait"), mine)
-        case "steps": Steps(steps: row.rows("steps"))
+        case "steps": Steps(steps: row.rows("steps"), spot: spot)
         case "note": Noted(text: row.text("text"))
         default: Writing(m: m, text: row.text("text"), coat: theirs, wide: wide)
         }
@@ -1359,9 +1360,38 @@ private struct Streamed: View {
     }
 }
 
+private final class HeadSeat {
+    var card: CGFloat = 0
+    var lift: CGFloat = 0
+}
+
+private struct HeadStays: ViewModifier {
+    let seat: HeadSeat
+    @State private var lift: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .background { if lift > 0 { Frost() } }
+            .offset(y: lift)
+            .background(GeometryReader { room in
+                let area = room.frame(in: .named("history"))
+                let next = Stick.lift(top: area.minY, height: seat.card, head: area.height, gap: s(1))
+                Color.clear.onAppear { move(next) }.onChange(of: next) { move($0) }
+            })
+            .zIndex(1)
+    }
+
+    private func move(_ next: CGFloat) {
+        seat.lift = next
+        lift = next
+    }
+}
+
 private struct Tools: View {
     @ObservedObject var talk: Talk
     let row: Record
+    let spot: Perch
+    @State private var seat = HeadSeat()
     @Environment(\.look) private var look
 
     private var at: Int { row.int("at") }
@@ -1372,9 +1402,14 @@ private struct Tools: View {
         let rows = row.rows("rows")
         VStack(alignment: .leading, spacing: 0) {
             Folded(open: open, running: false, failed: row.flag("failed"), title: row.text("text"), last: rows.last?.text("text") ?? "", time: row.text("time"))
-            .press("tools:\(at)", state: .folds(open)) { withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } } }
+            .press("tools:\(at)", state: .folds(open)) {
+                if open && seat.lift > 0 { spot.raise(seat.lift) }
+                withAnimation(quint(0.2)) { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } }
+            }
+            .modifier(HeadStays(seat: seat))
             Unfold(open) { inside(rows) }
         }
+        .tall { seat.card = $0 }
         .pane(Round.menu)
         .ink(nil)
         .environment(\.halo, nil)
@@ -1432,7 +1467,9 @@ private struct Folded: View {
 
 private struct Steps: View {
     let steps: [Record]
+    let spot: Perch
     @State private var open = false
+    @State private var seat = HeadSeat()
     @Environment(\.look) private var look
 
     var body: some View {
@@ -1440,7 +1477,11 @@ private struct Steps: View {
         let states = steps.map { $0.text("s") }
         VStack(alignment: .leading, spacing: 0) {
             Folded(open: open, running: states.contains("running"), failed: states.contains { $0 == "failed" || $0 == "denied" }, title: tr("ツール {n} 件", ["n": steps.count]), last: steps.last?.text("t") ?? "", time: "")
-                .press("steps", state: .folds(open)) { withAnimation(quint(0.2)) { open.toggle() } }
+                .press("steps", state: .folds(open)) {
+                    if open && seat.lift > 0 { spot.raise(seat.lift) }
+                    withAnimation(quint(0.2)) { open.toggle() }
+                }
+                .modifier(HeadStays(seat: seat))
             Unfold(open) {
                 VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { StepLine(text: steps[$0].text("t"), state: steps[$0].text("s"), detail: steps[$0].text("d")) } }
                     .wide()
@@ -1448,6 +1489,7 @@ private struct Steps: View {
                     .topLine()
             }
         }
+            .tall { seat.card = $0 }
             .pane(Round.menu)
             .ink(nil)
             .environment(\.halo, nil)
