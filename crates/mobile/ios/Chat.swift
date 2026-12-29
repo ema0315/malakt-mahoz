@@ -1920,7 +1920,9 @@ private struct ModelSheet: View {
 
     private func pick(_ id: String) {
         close()
-        talk.seat.model(id, then: resends ? { talk.again() } : nil)
+        var after: (@MainActor () -> Void)?
+        if resends { after = { [talk] in talk.again() } }
+        talk.seat.model(id, then: after)
     }
 
     private func tunedName(_ served: Served) -> String { m.knobs(served).isEmpty ? tr("エフォート") : tr("モデルの設定") }
