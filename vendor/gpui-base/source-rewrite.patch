@@ -1,0 +1,52 @@
+--- a/src/text/state.rs
++++ b/src/text/state.rs
+@@ -70,6 +70,21 @@
+     Html,
+ }
+ 
++static SOURCE_REWRITE: OnceLock<fn(&str) -> String> = OnceLock::new();
++
++/// Set a rewrite applied to every selection copied as Markdown source, and
++/// never to one copied as rendered text.
++pub fn set_source_rewrite(rewrite: fn(&str) -> String) {
++    _ = SOURCE_REWRITE.set(rewrite);
++}
++
++pub(super) fn rewritten_source(source: String) -> String {
++    match SOURCE_REWRITE.get() {
++        Some(rewrite) => rewrite(&source),
++        None => source,
++    }
++}
++
+ /// The format of the text returned by
+ /// [`TextViewState::selected_text`], which is also what copy writes to the
+ /// clipboard.
+@@ -503,7 +518,7 @@
+ 
+         if self.select_all {
+             if format != SelectionFormat::Plain {
+-                return self.source().to_string();
++                return rewritten_source(self.source().to_string());
+             }
+ 
+             return self.parsed_content.document.text();
+--- a/src/text/document.rs
++++ b/src/text/document.rs
+@@ -13,6 +13,7 @@
+ use crate::text::{
+     SelectionFormat,
+     node::{BlockNode, NodeContext, SelectionStyles, SourceRangeSelection, Span},
++    state::rewritten_source,
+ };
+ 
+ /// What a text view that leaves far blocks out remembers between frames: the
+@@ -208,7 +209,7 @@
+                 out.push(trimmed.to_string());
+             }
+         }
+-        out.join("\n\n")
++        rewritten_source(out.join("\n\n"))
+     }
+ 
+     /// The whole source of a block the selection covers.

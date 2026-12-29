@@ -13,6 +13,7 @@ use std::{
 use crate::text::{
     SelectionFormat,
     node::{BlockNode, NodeContext, SelectionStyles, SourceRangeSelection, Span},
+    state::rewritten_source,
 };
 
 /// What a text view that leaves far blocks out remembers between frames: the
@@ -208,7 +209,7 @@ impl ParsedDocument {
                 out.push(trimmed.to_string());
             }
         }
-        out.join("\n\n")
+        rewritten_source(out.join("\n\n"))
     }
 
     /// The whole source of a block the selection covers.
