@@ -14577,6 +14577,7 @@ impl Render for MainView {
             .children(self.task_drag_listener(cx))
             .children(self.ws_drag_listener(cx))
             .children(self.panel_drag_layer(cx))
+            .children(self.render_update_note(cx))
             .children(self.place_modal(cx))
             .children(self.render_pane_overlay(cx))
             .children(self.render_closing_dialog(cx))

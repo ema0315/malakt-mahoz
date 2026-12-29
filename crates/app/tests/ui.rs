@@ -7137,6 +7137,43 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_update_note_stays_over_a_usable_window_until_closed(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    for way in ["update-note-x", "update-note-close", "escape"] {
+        cx.update_window(window, |_, _, cx| {
+            view.update(cx, |view, cx| view.offer_update_note(None, cx))
+        })
+        .unwrap();
+        ui(cx, window, |window, _| {
+            let note = window.find("update-note").bounds();
+            let side = window.find("sidebar").bounds();
+            assert!(note.size.width > side.size.width);
+            assert!(note.size.height > note.size.width);
+        });
+        click(cx, window, "nav-all");
+        assert!(has(cx, window, "update-note"));
+        if way == "escape" {
+            press(cx, window, way);
+        } else {
+            click(cx, window, way);
+        }
+        assert!(!has(cx, window, "update-note"));
+        cx.update(|cx| assert_eq!(malakt_mahoz::update::arrived(true, cx), None));
+    }
+    cx.update_window(window, |_, _, cx| {
+        view.update(cx, |view, cx| view.offer_update_note(None, cx))
+    })
+    .unwrap();
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("update-note {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
 fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
     start(cx);
     let (window, _) = open(cx, wide());

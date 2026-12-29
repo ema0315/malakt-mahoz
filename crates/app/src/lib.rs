@@ -119,6 +119,7 @@ pub mod theme;
 pub mod timer;
 pub mod timing_view;
 pub mod update;
+mod update_note;
 mod update_window;
 pub mod url_drag;
 pub mod usage;

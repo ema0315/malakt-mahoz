@@ -764,6 +764,7 @@ pub struct MainView {
     agents_known: bool,
     agents_started: bool,
     first_look_waiting: bool,
+    pub(crate) update_note: Option<Option<crate::build_label::Build>>,
     pub(crate) ai_promo_scroll: ScrollHandle,
     pub(crate) dialog_focus: bool,
     pub sidebar_hidden: bool,
@@ -1543,6 +1544,7 @@ impl MainView {
             agents_known: false,
             agents_started: false,
             first_look_waiting: false,
+            update_note: None,
             ai_promo_scroll: ScrollHandle::new(),
             dialog_focus: false,
             sidebar_hidden: false,
@@ -6660,6 +6662,14 @@ impl MainView {
             if left {
                 return;
             }
+        }
+        if self.update_note.is_some()
+            && !self.covered(cx)
+            && self.panel.is_none()
+            && self.detail.is_none()
+        {
+            self.close_update_note(cx);
+            return;
         }
         if self.refuse_dismiss(cx) {
             return;

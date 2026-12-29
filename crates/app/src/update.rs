@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui_kit::*;
 pub use malakt_update::{Error, Source, Staged};
 
+use crate::build_label::Build;
 use crate::{db, update_window};
 
 pub type Check = Arc<dyn Fn(Option<String>) -> Result<Option<Staged>, Error> + Send + Sync>;
@@ -111,6 +112,7 @@ pub fn shared(cx: &App) -> Entity<Progress> {
 const SETTING: &str = "update.auto";
 const FAILURE: &str = "update.failure";
 const SKIPPED: &str = "update.skipped";
+const SEEN: &str = "update.seen";
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 pub const SHOWN: Duration = Duration::from_millis(800);
 
@@ -399,6 +401,27 @@ pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
+pub fn seen(cx: &mut App) -> malakt_core::Result<()> {
+    let current = Build::current(cx).saved();
+    set_setting(SEEN, Some(&current), cx)
+}
+
+pub fn arrived(existed: bool, cx: &mut App) -> Option<Option<Build>> {
+    let current = Build::current(cx);
+    let from = setting(SEEN, cx).map(|saved| Build::from_saved(&saved));
+    let updated = existed
+        && from.as_ref().is_none_or(|from| {
+            *from != current && !malakt_update::newer(&from.version, &current.version)
+        });
+    if updated {
+        return Some(from);
+    }
+    if let Err(error) = seen(cx) {
+        eprintln!("{}", say!("設定を保存できませんでした。{e}", e = error));
+    }
+    None
+}
+
 pub fn take_failure(cx: &mut App) -> Option<SharedString> {
     let text = setting(FAILURE, cx)?;
     if let Err(error) = set_setting(FAILURE, None, cx) {
@@ -417,7 +440,8 @@ mod tests {
     use gpui_kit::TestAppContext;
     use malakt_core::Store;
 
-    use super::{install_and_restart, menu_label, ready_version, Staged, Updater};
+    use super::{arrived, install_and_restart, menu_label, ready_version, Staged, Updater};
+    use crate::build_label::Build;
 
     fn start(cx: &mut TestAppContext) {
         cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
@@ -442,6 +466,40 @@ mod tests {
             );
             assert_eq!(menu_label(cx), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_update_is_announced_only_to_data_an_older_build_has_used(cx: &mut TestAppContext) {
+        start(cx);
+        let build = |version: &'static str, commit: Option<&'static str>| Build {
+            version: version.into(),
+            commit: commit.map(Into::into),
+        };
+        cx.update(|cx| {
+            cx.set_global(build("1.0.20261207", None));
+            assert_eq!(arrived(false, cx), None);
+            assert_eq!(arrived(true, cx), None);
+
+            cx.set_global(build("1.0.20261208", None));
+            let from = Some(Some(build("1.0.20261207", None)));
+            assert_eq!(arrived(true, cx), from);
+            assert_eq!(arrived(true, cx), from);
+            super::seen(cx).unwrap();
+            assert_eq!(arrived(true, cx), None);
+
+            cx.set_global(build("1.0.20261208", Some("q7k2m9dx")));
+            assert_eq!(arrived(true, cx), Some(Some(build("1.0.20261208", None))));
+            super::seen(cx).unwrap();
+
+            cx.set_global(build("1.0.20261207", None));
+            assert_eq!(arrived(true, cx), None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn data_from_before_the_version_was_recorded_is_announced_without_one(cx: &mut TestAppContext) {
+        start(cx);
+        cx.update(|cx| assert_eq!(arrived(true, cx), Some(None)));
     }
 
     #[gpui_kit::test]
