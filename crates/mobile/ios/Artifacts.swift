@@ -23,14 +23,19 @@ extension Mobile {
 private struct Shelf: View {
     @ObservedObject var m: Mobile
     let layer: DialogLayer
+    @State private var find = ""
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        Reading(m, screen("artifacts")) { list in
+        Reading(m, screen("artifacts", ["q": find])) { list in
             VStack(alignment: .leading, spacing: s(3)) {
-                Foot { Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("アーティファクトを作る"), tag: "add-artifact", place: { create($0, list.rows("kinds")) }) }
-                if list.rows("rows").isEmpty { Quiet(list.text("empty"), size: Size.SM) }
+                HStack(spacing: s(2)) {
+                    Entry(find, hint: tr("題名・タスクで絞り込み"), tip: tr("検索"), tag: "artifact-search", icon: "search", clear: true) { find = $0 }
+                        .wide()
+                    Btn(icon: "plus", fill: .ghost, size: .s, tip: tr("アーティファクトを作る"), tag: "add-artifact", place: { create($0, list.rows("kinds")) })
+                }
+                if !list.text("empty").isEmpty && list.rows("rows").isEmpty { Quiet(list.text("empty"), size: Size.SM) }
                 Limit(high: u(460)) {
                     Scroll {
                         VStack(alignment: .leading, spacing: s(1)) {

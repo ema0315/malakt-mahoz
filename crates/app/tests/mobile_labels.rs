@@ -189,11 +189,7 @@ const SAID_IN_OTHER_WORDS_ON_THE_PHONE: &[(&str, &str)] = &[
     ("コメントを付けて状態を変更", "コメントを付けて変更…"),
 ];
 
-const STILL_MISSING_ON_THE_PHONE: &[&str] = &[
-    "チュートリアル",
-    "チュートリアルを始める",
-    "題名・タスクで絞り込み",
-];
+const STILL_MISSING_ON_THE_PHONE: &[&str] = &["チュートリアル", "チュートリアルを始める"];
 
 fn japanese(text: &str) -> bool {
     text.chars()
