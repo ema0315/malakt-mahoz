@@ -5604,12 +5604,7 @@ impl MainView {
     pub fn open_notices(&mut self, cx: &mut Context<Self>) {
         self.modal = Modal::Notices;
         self.opened_notice = None;
-        self.fresh_notices = self
-            .notices
-            .iter()
-            .filter(|n| n.is_unread())
-            .map(|n| n.id.clone())
-            .collect();
+        self.fresh_notices = malakt_core::notice::unread_ids(&self.notices);
         if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_all_notices_read()) {
             self.error = Some(say!("通知を既読にできませんでした: {error}", error).into());
         }

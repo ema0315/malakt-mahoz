@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+
 use crossterm::event::{KeyCode, KeyEvent};
 use malakt_core::act::Act;
 use malakt_core::chats;
-use malakt_core::notice::{Notice, NoticeKind};
+use malakt_core::notice::{unread_ids, Notice, NoticeKind};
+use malakt_words::say;
 
 use crate::app::{App, Go, Pane};
 use crate::bot::Chat;
@@ -13,30 +16,40 @@ pub fn chosen(notices: &[Notice], held: Option<&str>) -> Option<usize> {
     found.or_else(|| (!notices.is_empty()).then_some(0))
 }
 
+#[derive(Default)]
+pub struct NoticeList {
+    pub held: Option<String>,
+    pub fresh: HashSet<String>,
+    pub opened: Option<String>,
+}
+
 impl App {
-    pub(crate) fn key_notices(&mut self, held: &mut Option<String>, key: KeyEvent) -> Option<Go> {
-        let at = chosen(&self.notices, held.as_deref())?;
+    pub(crate) fn key_notices(&mut self, listed: &mut NoticeList, key: KeyEvent) -> Option<Go> {
+        let at = chosen(&self.notices, listed.held.as_deref())?;
         let step = match key.code {
             KeyCode::Up | KeyCode::Char('k') => Some(at.saturating_sub(1)),
             KeyCode::Down | KeyCode::Char('j') => Some((at + 1).min(self.notices.len() - 1)),
             _ => None,
         };
         let at = step.unwrap_or(at);
-        *held = Some(self.notices[at].id.clone());
         let id = self.notices[at].id.clone();
+        listed.held = Some(id.clone());
         match key.code {
-            KeyCode::Char(' ') if self.notices[at].task_id.is_some() => {
+            KeyCode::Char(' ') if self.notices[at].checkable() => {
                 let task = self.notices[at].task_id.as_deref().unwrap_or_default();
-                let closed = self.store.task(task).is_ok_and(|t| !t.status.is_open());
-                let done = match closed {
-                    true => self.write(|s| s.mark_notice_read(&id)).map(|_| ()),
-                    false => self.change_task(Act::CheckNotice { id }).map(|_| ()),
-                };
-                self.note(done);
+                if self.store.task(task).is_ok_and(|t| t.status.is_open()) {
+                    let done = self.change_task(Act::CheckNotice { id }).map(|_| ());
+                    self.note(done);
+                }
             }
-            KeyCode::Char('m') => {
-                let done = self.write(|s| s.mark_all_notices_read()).map(|_| ());
+            KeyCode::Char('c') if listed.opened.as_ref() == Some(&id) => {
+                self.copying = Some(self.notices[at].text.clone());
+                self.notice = Some(say!("コピーしました。").into());
+            }
+            KeyCode::Enter if self.notices[at].kind == NoticeKind::Fault => {
+                let done = self.write(|s| s.mark_notice_read(&id));
                 self.note(done);
+                listed.opened = (listed.opened.as_ref() != Some(&id)).then_some(id);
             }
             KeyCode::Enter => return self.open_notice(at),
             _ => {}
@@ -72,9 +85,14 @@ impl App {
     }
 
     pub(crate) fn open_notices(&mut self) -> Pane {
-        let done = self.write(|s| s.mark_bot_notices_read()).map(|_| ());
-        self.note(done);
-        Pane::Notices(None)
+        let listed = self.store.notices(SHOWN).map(|listed| unread_ids(&listed));
+        let fresh = listed.as_ref().cloned().unwrap_or_default();
+        let done = listed.and_then(|_| self.write(|s| s.mark_all_notices_read()));
+        self.note(done.map(|_| ()));
+        Pane::Notices(Box::new(NoticeList {
+            fresh,
+            ..NoticeList::default()
+        }))
     }
 }
 
@@ -98,18 +116,17 @@ mod tests {
     }
 
     #[test]
-    fn a_notice_of_a_task_completes_the_task_and_is_read() {
+    fn a_notice_of_a_due_task_completes_the_task() {
         let (_dir, mut app) = open_app();
-        let draft = TaskDraft::titled("q7xk2m");
+        let mut draft = TaskDraft::titled("q7xk2m");
+        draft.due = Some("2024-02-17 10:00".into());
         let task = app.store.create_task(None, &draft).unwrap();
-        app.store
-            .add_bot_comment_notice("v8r", "n3w", "", "h5pk", &task.id)
-            .unwrap();
+        let now = malakt_core::alert::due_at("2024-02-17 10:00").unwrap();
+        app.store.sweep_due_alerts(now).unwrap();
         app.go(Go::Notices);
         assert_eq!(app.notices.len(), 1);
         press(&mut app, KeyCode::Char(' '));
         assert!(!app.store.task(&task.id).unwrap().status.is_open());
-        assert_eq!(app.unread, 0);
         app.go(Go::Task(task.id.clone()));
         match app.panes.get(&app.focus()) {
             Some(Pane::Tasks(list)) => {
@@ -121,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn unread_notices_older_than_the_listed_ones_are_counted() {
+    fn opening_the_notices_reads_all_of_them_and_keeps_the_new_ones_apart() {
         let (_dir, mut app) = open_app();
         let mut draft = TaskDraft::titled("q7xk2m");
         draft.due = Some("2024-02-17 10:00".into());
@@ -132,7 +149,31 @@ mod tests {
         app.store.sweep_due_alerts(now).unwrap();
         app.go(Go::Notices);
         assert_eq!(app.notices.len(), SHOWN);
-        assert_eq!(app.unread as usize, SHOWN + 1);
+        assert_eq!(app.unread, 0);
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Notices(listed)) => assert_eq!(listed.fresh.len(), SHOWN),
+            _ => panic!(),
+        }
+        app.go(Go::Notices);
+        match app.panes.get(&app.focus()) {
+            Some(Pane::Notices(listed)) => assert!(listed.fresh.is_empty()),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn enter_opens_and_closes_the_whole_text_of_a_failure() {
+        let (_dir, mut app) = open_app();
+        app.store.add_fault_notice("q7xk2mvp。c4wn8rtd").unwrap();
+        app.go(Go::Notices);
+        let id = app.notices[0].id.clone();
+        for opened in [Some(id), None] {
+            press(&mut app, KeyCode::Enter);
+            match app.panes.get(&app.focus()) {
+                Some(Pane::Notices(listed)) => assert_eq!(listed.opened, opened),
+                _ => panic!(),
+            }
+        }
     }
 
     #[test]
@@ -174,7 +215,7 @@ mod tests {
             for (code, at) in [(down, 1), (KeyCode::Up, 0)] {
                 press(&mut app, code);
                 match app.panes.get(&app.focus()) {
-                    Some(Pane::Notices(held)) => assert_eq!(held.as_ref(), Some(&ids[at])),
+                    Some(Pane::Notices(listed)) => assert_eq!(listed.held.as_ref(), Some(&ids[at])),
                     _ => panic!(),
                 }
             }

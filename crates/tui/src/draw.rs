@@ -29,12 +29,13 @@ use crate::landing::Landing;
 use crate::link::{self, Link};
 use crate::manage::Manage;
 use crate::model::{Chooser, Known};
-use crate::notices;
+use crate::notices::{self, NoticeList};
 use crate::pages;
 use crate::react::{self, React};
 use crate::seat::Seat;
 use crate::wire::Refusal;
 use malakt_ai::talk::WaitingAct;
+use malakt_core::notice::NoticeKind;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
 const CARD: Color = Color::Rgb(0x1b, 0x1a, 0x1d);
@@ -637,7 +638,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
                 terminal(frame, inner, &tab.terminal, on);
             }
         }
-        Some(Pane::Notices(held)) => rows = noticed(app, frame, padded, held.as_deref(), on),
+        Some(Pane::Notices(listed)) => rows = noticed(app, frame, padded, listed, on),
         Some(Pane::Pages(held)) => rows = paged(app, frame, padded, held.as_deref(), on),
         Some(Pane::Home(home)) => rows = landed(app, frame, padded, home, on),
         Some(Pane::Settings {
@@ -782,51 +783,108 @@ fn pick(
     rows
 }
 
+struct NoticeLine {
+    at: Option<usize>,
+    left: Line<'static>,
+    right: String,
+}
+
+fn notice_lines(app: &App, listed: &NoticeList, width: usize, now: i64) -> Vec<NoticeLine> {
+    let mut lines = Vec::new();
+    let mut heading = String::new();
+    for (ix, notice) in app.notices.iter().enumerate() {
+        let section = notice.section(&listed.fresh, now);
+        if section != heading {
+            heading.clone_from(&section);
+            lines.push(NoticeLine {
+                at: None,
+                left: Line::styled(section, ink(MUTED)),
+                right: String::new(),
+            });
+        }
+        let fresh = notice.is_new(&listed.fresh);
+        let color = if fresh { INK } else { MUTED };
+        let dot = if fresh { "● " } else { "  " };
+        let status = notice
+            .task_id
+            .as_ref()
+            .filter(|_| notice.checkable())
+            .and_then(|task| app.notice_tasks.get(task));
+        let lead = match status {
+            Some(status) if status.is_open() => Span::styled("[ ] ", ink(color)),
+            Some(_) => Span::styled("[✓] ", ink(color)),
+            None if notice.kind == NoticeKind::Fault => Span::styled(" !  ", ink(RED)),
+            None => Span::raw("    "),
+        };
+        let indent = 6;
+        let clock = view::notice_clock(notice.created_at);
+        let title = cut(
+            &notice.title(),
+            width.saturating_sub(indent + 1 + clock.width()),
+        );
+        lines.push(NoticeLine {
+            at: Some(ix),
+            left: Line::from(vec![
+                Span::styled(dot, ink(GOLD)),
+                lead,
+                Span::styled(title, ink(color)),
+            ]),
+            right: clock,
+        });
+        let ago = view::format_relative(notice.created_at, now);
+        let room = width.saturating_sub(indent + 1 + ago.width());
+        let pad = " ".repeat(indent);
+        let below = match listed.opened.as_deref() == Some(notice.id.as_str()) {
+            true => wrap(&notice.text, room.max(1)),
+            false => vec![cut(&notice.summary(), room)],
+        };
+        let mut ago = Some(ago);
+        for text in below {
+            lines.push(NoticeLine {
+                at: Some(ix),
+                left: Line::styled(format!("{pad}{text}"), ink(MUTED)),
+                right: ago.take().unwrap_or_default(),
+            });
+        }
+    }
+    lines
+}
+
 fn noticed(
     app: &App,
     frame: &mut Frame,
     area: Rect,
-    held: Option<&str>,
+    listed: &NoticeList,
     on: bool,
 ) -> Vec<(Rect, usize)> {
     let mut rows = Vec::new();
     if app.notices.is_empty() {
-        let empty = say!("通知はありません");
+        let empty = say!("通知はまだありません。");
         put(frame, row(area, 0), Line::styled(empty, ink(MUTED)));
     }
-    let chosen = notices::chosen(&app.notices, held);
-    let skip = (chosen.unwrap_or(0) + 1).saturating_sub(area.height as usize);
-    let now = malakt_core::now_ms();
-    let shown = app.notices.iter().enumerate().skip(skip);
-    for (y, (ix, notice)) in shown.take(area.height as usize).enumerate() {
+    let chosen = notices::chosen(&app.notices, listed.held.as_deref());
+    let lines = notice_lines(app, listed, area.width as usize, malakt_core::now_ms());
+    let height = area.height as usize;
+    let first = lines.iter().position(|l| l.at == chosen).unwrap_or(0);
+    let last = lines.iter().rposition(|l| l.at == chosen).unwrap_or(0);
+    let skip = (last + 1).saturating_sub(height).min(first);
+    for (y, shown) in lines.into_iter().skip(skip).take(height).enumerate() {
         let line = row(area, y as u16);
-        rows.push((line, ix));
-        if chosen == Some(ix) {
-            let back = if on { CHOSEN } else { RAISED };
-            frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+        if let Some(ix) = shown.at {
+            rows.push((line, ix));
+            if chosen == Some(ix) {
+                let back = if on { CHOSEN } else { RAISED };
+                frame.render_widget(Block::new().style(Style::new().bg(back)), line);
+            }
         }
-        let when = view::format_chat_time(notice.created_at, now);
-        let (mark, color) = match notice.is_unread() {
-            true => ("●", INK),
-            false => (" ", MUTED),
-        };
-        let room = (line.width as usize).saturating_sub(4 + when.width());
-        let text = cut(&notice.headline(), room);
-        put(
-            frame,
-            line,
-            Line::from(vec![
-                Span::styled(format!("{mark} "), ink(GOLD)),
-                Span::styled(text, ink(color)),
-            ]),
-        );
-        let side = (wide(&when)).min(line.width);
+        put(frame, line, shown.left);
+        let side = (wide(&shown.right)).min(line.width);
         let right = Rect {
             x: line.right() - side,
             width: side,
             ..line
         };
-        put(frame, right, Line::styled(when, ink(MUTED)));
+        put(frame, right, Line::styled(shown.right, ink(MUTED)));
     }
     rows
 }
@@ -2298,11 +2356,10 @@ fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
             Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
             Some(Pane::Home(_)) => vec![("Enter", say!("開く")), ("m", say!("自分の担当だけ"))],
-            Some(Pane::Notices(_)) => vec![
-                ("Enter", say!("開く")),
-                ("Space", say!("完了")),
-                ("m", say!("すべて既読にする")),
-            ],
+            Some(Pane::Notices(listed)) if listed.opened.is_some() => {
+                vec![("Enter", say!("閉じる")), ("c", say!("コピー"))]
+            }
+            Some(Pane::Notices(_)) => vec![("Enter", say!("開く")), ("Space", say!("完了"))],
             Some(Pane::Pick { .. }) => vec![("↑↓", say!("選ぶ")), ("Enter", say!("開く"))],
             _ => vec![],
         }
