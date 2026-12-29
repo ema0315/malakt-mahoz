@@ -123,11 +123,13 @@ struct Field: View {
     private let leave: (() -> Void)?
     private let done: (() -> Void)?
     private let take: (() -> Void)?
+    private let talked: Talked?
 
     init(
         _ draft: Draft, hint: String = "", tip: String? = nil, tag: String? = nil, icon: String = "", small: Bool = false, clear: Bool = false,
         mono: Bool = false, enabled: Bool = true, focus: Focus? = nil, lines: Int = 1, most: Int? = nil, bare: Bool = false,
-        size: CGFloat = Size.SM, leave: (() -> Void)? = nil, done: (() -> Void)? = nil, take: (() -> Void)? = nil, change: @escaping (Draft) -> Void
+        size: CGFloat = Size.SM, leave: (() -> Void)? = nil, done: (() -> Void)? = nil, take: (() -> Void)? = nil, talked: Talked? = nil,
+        change: @escaping (Draft) -> Void
     ) {
         self.draft = draft
         self.change = change
@@ -138,6 +140,7 @@ struct Field: View {
         if take != nil { made.hintLines = 3 }
         look = made
         self.take = take
+        self.talked = talked
         self.icon = icon
         self.small = small
         self.clear = clear
@@ -149,7 +152,7 @@ struct Field: View {
 
     var body: some View {
         FieldFrame(
-            draft: draft, given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, take: take, change: change
+            draft: draft, given: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, take: take, talked: talked, change: change
         )
     }
 }
@@ -165,6 +168,7 @@ private struct FieldFrame: View {
     let leave: (() -> Void)?
     let done: (() -> Void)?
     var take: (() -> Void)? = nil
+    var talked: Talked? = nil
     let change: (Draft) -> Void
     @State private var lit = false
     @State private var own = Focus()
@@ -200,7 +204,7 @@ private struct FieldFrame: View {
             if single {
                 LineInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)
             } else {
-                AreaInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, take: take, change: change)
+                AreaInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, take: take, talked: talked, change: change)
             }
         }
         .frame(maxWidth: .infinity)
@@ -440,10 +444,12 @@ final class FocusArea: UITextView {
     var focus: Focus?
     var send: (() -> Void)?
     private var taker: NextSwipe?
+    private var row: NextRow?
+    private var talked = Talked()
 
     var offering: Bool { taker?.take != nil }
 
-    func offer(_ take: (() -> Void)?) {
+    func offer(_ take: (() -> Void)?, _ words: String, _ font: UIFont) {
         if taker == nil && take != nil {
             let made = NextSwipe()
             let pan = UIPanGestureRecognizer(target: made, action: #selector(NextSwipe.moved))
@@ -452,12 +458,45 @@ final class FocusArea: UITextView {
             taker = made
         }
         taker?.take = take
+        if row == nil && take != nil {
+            let made = NextRow()
+            row = made
+            inputAccessoryView = made
+            if isFirstResponder { reloadInputViews() }
+        }
+        row?.show(take == nil ? "" : words, font, take)
         accessibilityCustomActions = take.map { take in
             [UIAccessibilityCustomAction(name: tr("下書きを入れる")) { _ in
                 take()
                 return true
             }]
         }
+    }
+
+    func converse(_ next: Talked) {
+        guard #available(iOS 18.4, *), next != talked else { return }
+        talked = next
+        let me = "me", bot = "bot"
+        let context = UIMessageConversationContext()
+        context.threadIdentifier = next.thread
+        context.selfIdentifiers = [me]
+        context.responsePrimaryRecipientIdentifiers = [bot]
+        var mine = PersonNameComponents(), theirs = PersonNameComponents()
+        mine.givenName = me
+        theirs.givenName = bot
+        context.participantNameByIdentifier = [me: mine, bot: theirs]
+        context.entries = next.lines.enumerated().map { index, line -> UIConversationContext.Entry in
+            let entry = UIMessageConversationContext.MessageEntry()
+            entry.entryIdentifier = "\(next.thread).\(index)"
+            entry.text = line.text
+            entry.senderIdentifier = line.mine ? me : bot
+            entry.primaryRecipientIdentifiers = [line.mine ? bot : me]
+            entry.sentDate = Date()
+            entry.wasSentBySelf = line.mine
+            return entry
+        }
+        conversationContext = context
+        if isFirstResponder { inputDelegate?.conversationContext(context, didChange: self) }
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -474,6 +513,56 @@ final class FocusArea: UITextView {
         guard window != nil, let focus, focus.wanted else { return }
         focus.wanted = false
         DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+    }
+}
+
+private final class NextRow: UIView {
+    private static let height: CGFloat = 44
+    private let glass = UIVisualEffectView()
+    private let button = UIButton(type: .system)
+    private var take: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        autoresizingMask = .flexibleHeight
+        clipsToBounds = true
+        if #available(iOS 26.0, *) {
+            let effect = UIGlassEffect()
+            effect.isInteractive = true
+            glass.effect = effect
+        } else {
+            glass.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+        }
+        glass.layer.cornerRadius = (NextRow.height - 8) / 2
+        glass.clipsToBounds = true
+        button.accessibilityIdentifier = "next-draft"
+        button.titleLabel?.lineBreakMode = .byTruncatingTail
+        button.addAction(UIAction { [weak self] _ in
+            InputKeeper.settle()
+            self?.take?()
+        }, for: .touchUpInside)
+        addSubview(glass)
+        glass.contentView.addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: take == nil ? 0 : NextRow.height) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glass.frame = CGRect(x: 8, y: 4, width: max(0, bounds.width - 16), height: NextRow.height - 8)
+        button.frame = glass.bounds.insetBy(dx: 12, dy: 0)
+    }
+
+    func show(_ words: String, _ font: UIFont, _ take: (() -> Void)?) {
+        let changed = (self.take == nil) != (take == nil)
+        self.take = take
+        isHidden = take == nil
+        button.setTitle(words, for: .normal)
+        button.titleLabel?.font = font
+        button.tintColor = UIColor(C.foreground)
+        if changed { invalidateIntrinsicContentSize() }
     }
 }
 
@@ -569,6 +658,7 @@ private struct AreaInput: UIViewRepresentable {
     let leave: (() -> Void)?
     let done: (() -> Void)?
     let take: (() -> Void)?
+    let talked: Talked?
     let change: (Draft) -> Void
 
     func makeCoordinator() -> InputKeeper { InputKeeper() }
@@ -607,7 +697,8 @@ private struct AreaInput: UIViewRepresentable {
         keeper.done = done
         view.focus = focus
         view.send = done
-        view.offer(take)
+        view.offer(take, look.hint, look.font)
+        if let talked { view.converse(talked) }
         focus.view = view
         view.isEditable = look.enabled
         view.accessibilityIdentifier = look.tag
