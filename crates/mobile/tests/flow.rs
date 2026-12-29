@@ -903,6 +903,9 @@ fn a_notice_opens_its_task_where_a_comment_and_a_completion_clear_the_badge() {
     assert_eq!(notice["go"]["id"], task);
     act(&mut phone, json!({"act":"read_notice","id":notice["id"]}));
     assert_eq!(unread(&mut phone), json!([0, 1]));
+    act(&mut phone, json!({"act":"remove_notice","id":notice["id"]}));
+    act(&mut phone, json!({"act":"sweep"}));
+    assert_eq!(unread(&mut phone), json!([0, 0]));
 
     act(
         &mut phone,
