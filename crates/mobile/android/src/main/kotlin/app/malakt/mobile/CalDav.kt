@@ -4,11 +4,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -195,7 +198,11 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
                     m.layers.dialog(name) { layer -> Reenter(m, layer, accounts, account) }
                 }
             }
-            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = tr("今すぐ同期"), tag = "caldav-sync:$id", enabled = !runs) { accounts.sync(id, true) }
+            Box(contentAlignment = Alignment.Center) {
+                Btn(fill = Fill.Ghost, size = Big.XS, tip = tr("今すぐ同期"), tag = "caldav-sync:$id", enabled = !runs) { accounts.sync(id, true) }
+                val signal = if (runs) "updating" else if (state.optBoolean("offline")) "offline" else "online"
+                SyncMark(finished(signal, fault != null), grip(rem(Big.XS.icon)))
+            }
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("アカウントを外す"), tag = "caldav-remove:$id") {
                 m.layers.dialog(tr("アカウントを外す")) { layer ->
                     Quiet(tr("「{name}」を本当に外していいですか？", "name" to name), size = Size.SM)
@@ -211,8 +218,10 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
         }
         val under = Modifier.padding(start = s(6), bottom = s(1))
         if (fault != null) Quiet(fault, under)
-        else if (runs) Quiet(tr("同期中…"), under, Size.SM)
-        else if (at != null) Quiet(tr("{time} に同期", "time" to Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)), under, Size.SM)
+        else {
+            val said = if (runs) tr("同期中…") else at?.let { tr("{time} に同期", "time" to Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(clock)) }
+            if (said != null) Crossfade(said, animationSpec = tween(Look.span(200)), label = "") { Quiet(it, under, Size.SM) }
+        }
     }
 }
 

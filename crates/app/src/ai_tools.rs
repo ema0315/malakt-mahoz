@@ -819,7 +819,11 @@ impl MainView {
             "reminders": crate::reminders::enabled(cx),
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
-            "update_ready": crate::update::ready_version(cx).map(|v| v.to_string()),
+            "early_update": crate::update::early(cx),
+            "update_ready": crate::update::ready_version(cx).map(|v| {
+                malakt_update::commit_of(&v)
+                    .map_or_else(|| v.to_string(), |_| malakt_update::title(&v))
+            }),
             "terminal_shells": shells,
             "dialog_open": self.modal != Modal::None,
             "on_top": crate::on_top::states(self.on_top, cx),
@@ -1196,6 +1200,7 @@ impl MainView {
         let reminders = bool_arg(args, "reminders")?;
         let autostart = bool_arg(args, "autostart")?;
         let auto_update = bool_arg(args, "auto_update")?;
+        let early_update = bool_arg(args, "early_update")?;
         let keys = match str_arg(args, "pane_keys") {
             None => None,
             Some(code) => Some(
@@ -1229,6 +1234,9 @@ impl MainView {
         if let Some(on) = auto_update {
             crate::update::set_enabled(on, cx)?;
         }
+        if let Some(on) = early_update {
+            crate::update::set_early(on, cx)?;
+        }
         if let Some(keys) = keys {
             self.set_pane_keys(keys, cx);
             if self.pane_keys != keys {
@@ -1246,6 +1254,7 @@ impl MainView {
             "reminders": crate::reminders::enabled(cx),
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
+            "early_update": crate::update::early(cx),
             "pane_keys": self.pane_keys.code(),
             "settings_layout": self.settings_arrange.code(),
         }))

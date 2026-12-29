@@ -110,6 +110,7 @@ pub mod skill_folders;
 pub mod state;
 mod stats_chart;
 mod studio;
+mod sync_mark;
 pub mod sync_window;
 mod task_chip;
 #[cfg(any(windows, test))]
@@ -118,6 +119,7 @@ pub mod term;
 pub mod theme;
 pub mod timer;
 pub mod timing_view;
+pub mod tutorial;
 pub mod update;
 mod update_note;
 mod update_window;

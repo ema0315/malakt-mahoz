@@ -6,12 +6,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
+use malakt_update::Running;
 pub use malakt_update::{Error, Source, Staged};
 
 use crate::build_label::Build;
 use crate::{db, update_window};
 
-pub type Check = Arc<dyn Fn(Option<String>) -> Result<Option<Staged>, Error> + Send + Sync>;
+#[derive(Debug, Clone, Default)]
+pub struct Wanted {
+    pub skipped: Option<String>,
+    pub early: bool,
+}
+
+pub type Check = Arc<dyn Fn(Wanted) -> Result<Option<Staged>, Error> + Send + Sync>;
 pub type Install = Arc<dyn Fn(&Staged) -> Result<(), String> + Send + Sync>;
 
 pub struct Updater {
@@ -37,6 +44,7 @@ pub const KEY: &str = "update";
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
     Enabled { on: bool },
+    Early { on: bool },
     Install,
 }
 
@@ -72,6 +80,7 @@ impl crate::ipc::Shared for Progress {
             crate::faults::recover(KEY, cx);
             let done = match cmd {
                 Cmd::Enabled { on } => turned(on, cx),
+                Cmd::Early { on } => turned_early(on, cx),
                 Cmd::Install => install_and_restart(cx),
             };
             if let Err(text) = done {
@@ -110,6 +119,7 @@ pub fn shared(cx: &App) -> Entity<Progress> {
 }
 
 const SETTING: &str = "update.auto";
+const EARLY: &str = "update.early";
 const FAILURE: &str = "update.failure";
 const SKIPPED: &str = "update.skipped";
 const SEEN: &str = "update.seen";
@@ -147,11 +157,18 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn connect(source: Source, platform: &'static str, exe: PathBuf, dir: PathBuf, cx: &mut App) {
-    let current = env!("CARGO_PKG_VERSION");
+    let build = Build::current(cx);
+    let version = build.version.to_string();
+    let commit = build.commit.map(|commit| commit.to_string());
     cx.set_global(Updater {
         available: true,
-        check: Arc::new(move |skipped| {
-            malakt_update::check(&source, current, platform, skipped.as_deref(), &dir)
+        check: Arc::new(move |wanted| {
+            let running = Running {
+                version: version.clone(),
+                commit: commit.clone(),
+                early: wanted.early,
+            };
+            malakt_update::check(&source, running, platform, wanted.skipped.as_deref(), &dir)
         }),
         install: Arc::new(move |staged| malakt_update::install(staged, &exe)),
     });
@@ -186,6 +203,47 @@ fn set_setting(key: &str, value: Option<&str>, cx: &mut App) -> malakt_core::Res
 
 pub fn enabled(cx: &App) -> bool {
     setting(SETTING, cx).as_deref() != Some("off")
+}
+
+pub fn early(cx: &App) -> bool {
+    setting(EARLY, cx).as_deref() == Some("on")
+}
+
+pub fn set_early(on: bool, cx: &mut App) -> Result<(), String> {
+    set_setting(EARLY, on.then_some("on"), cx)
+        .map_err(|e| say!("設定を保存できませんでした。{e}", e))?;
+    if is_remote(cx) {
+        return ask_parent(Cmd::Early { on }, cx);
+    }
+    turned_early(on, cx)
+}
+
+fn turned_early(on: bool, cx: &mut App) -> Result<(), String> {
+    if on {
+        check_now(cx);
+        return Ok(());
+    }
+    let staged = shared(cx).update(cx, |progress, cx| {
+        cx.notify();
+        progress
+            .ready
+            .take_if(|staged| malakt_update::commit_of(&staged.version).is_some())
+    });
+    discard(staged)
+}
+
+fn discard(staged: Option<Staged>) -> Result<(), String> {
+    match staged {
+        Some(staged) => malakt_update::discard(&staged).map_err(|e| {
+            say!(
+                "取ってきた {version} を消せませんでした（{dir}）: {e}",
+                version = malakt_update::title(&staged.version),
+                dir = staged.dir.display(),
+                e
+            )
+        }),
+        None => Ok(()),
+    }
 }
 
 pub fn menu_label(cx: &App) -> Option<&'static str> {
@@ -225,17 +283,7 @@ fn turned(on: bool, cx: &mut App) -> Result<(), String> {
         cx.notify();
         progress.ready.take()
     });
-    match staged {
-        Some(staged) => malakt_update::discard(&staged).map_err(|e| {
-            say!(
-                "取ってきた v{version} を消せませんでした（{dir}）: {e}",
-                version = staged.version,
-                dir = staged.dir.display(),
-                e
-            )
-        }),
-        None => Ok(()),
-    }
+    discard(staged)
 }
 
 pub fn check_now(cx: &mut App) {
@@ -244,7 +292,10 @@ pub fn check_now(cx: &mut App) {
         return;
     }
     let check = updater.check.clone();
-    let skipped = setting(SKIPPED, cx);
+    let wanted = Wanted {
+        skipped: setting(SKIPPED, cx),
+        early: early(cx),
+    };
     let progress = shared(cx);
     let start = progress.update(cx, |progress, _| {
         let start = !progress.running && progress.ready.is_none();
@@ -257,20 +308,26 @@ pub fn check_now(cx: &mut App) {
     cx.spawn(async move |cx| {
         let result = cx
             .background_executor()
-            .spawn(async move { check(skipped) })
+            .spawn(async move { check(wanted) })
             .await;
         cx.update(|cx| {
-            let keep = enabled(cx);
+            let enabled = enabled(cx);
+            let early = early(cx);
             progress.update(cx, |progress, cx| {
                 progress.running = false;
                 match result {
-                    Ok(Some(staged)) if keep => progress.ready = Some(staged),
+                    Ok(Some(staged))
+                        if enabled
+                            && (early || malakt_update::commit_of(&staged.version).is_none()) =>
+                    {
+                        progress.ready = Some(staged)
+                    }
                     Ok(Some(staged)) => {
                         if let Err(error) = malakt_update::discard(&staged) {
                             progress.failed(
                                 say!(
-                                    "取ってきた v{version} を消せませんでした（{dir}）: {error}",
-                                    version = staged.version,
+                                    "取ってきた {version} を消せませんでした（{dir}）: {error}",
+                                    version = malakt_update::title(&staged.version),
                                     dir = staged.dir.display(),
                                     error
                                 )
@@ -453,7 +510,7 @@ mod tests {
         cx.update(|cx| {
             let updater = cx.global::<Updater>();
             assert!(!updater.available);
-            assert!(matches!((updater.check)(None), Ok(None)));
+            assert!(matches!((updater.check)(Default::default()), Ok(None)));
             let root = std::path::PathBuf::from("y4cn7tqe");
             let staged = Staged {
                 version: "0.2.0".into(),
@@ -497,6 +554,41 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_seen_version_survives_reopening_the_app(
+        first: &mut TestAppContext,
+        second: &mut TestAppContext,
+        third: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("m3qv8kzt.sqlite3");
+        let open = |cx: &mut TestAppContext, version: &'static str| {
+            cx.update(|cx| {
+                crate::init(Store::open(&path).unwrap(), cx);
+                cx.set_global(Build {
+                    version: version.into(),
+                    commit: None,
+                });
+            });
+        };
+        open(first, "1.0.20261207");
+        first.update(|cx| assert_eq!(arrived(true, cx), Some(None)));
+        first.update(|cx| super::seen(cx).unwrap());
+
+        open(second, "1.0.20261208");
+        second.update(|cx| {
+            let from = Build {
+                version: "1.0.20261207".into(),
+                commit: None,
+            };
+            assert_eq!(arrived(true, cx), Some(Some(from)));
+            super::seen(cx).unwrap();
+        });
+
+        open(third, "1.0.20261208");
+        third.update(|cx| assert_eq!(arrived(true, cx), None));
+    }
+
+    #[gpui_kit::test]
     fn data_from_before_the_version_was_recorded_is_announced_without_one(cx: &mut TestAppContext) {
         start(cx);
         cx.update(|cx| assert_eq!(arrived(true, cx), Some(None)));
@@ -530,6 +622,34 @@ mod tests {
             assert_eq!(menu_label(cx), Some("自動アップデートを有効にする"));
         });
         assert!(!dir.exists());
+    }
+
+    #[gpui_kit::test]
+    fn turning_early_updates_off_drops_only_an_early_build(cx: &mut TestAppContext) {
+        start(cx);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for (version, kept) in [(commit, None), ("0.2.0", Some("0.2.0"))] {
+            let root = tempfile::tempdir().unwrap();
+            let staged = Staged {
+                version: version.into(),
+                payload: root.path().join("payload"),
+                dir: root.path().to_owned(),
+            };
+            cx.update(|cx| {
+                cx.set_global(Updater {
+                    available: true,
+                    check: Arc::new(move |_| Ok(Some(staged.clone()))),
+                    install: Arc::new(|_| Ok(())),
+                });
+                super::set_enabled(true, cx).unwrap();
+                super::set_early(true, cx).unwrap();
+            });
+            cx.run_until_parked();
+            cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), Some(version)));
+            cx.update(|cx| super::set_early(false, cx)).unwrap();
+            cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), kept));
+            cx.update(|cx| super::set_enabled(false, cx)).unwrap();
+        }
     }
 
     #[gpui_kit::test]

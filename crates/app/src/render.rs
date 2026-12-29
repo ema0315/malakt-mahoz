@@ -532,6 +532,7 @@ pub(crate) enum SettingKey {
     Autostart,
     Version,
     AutoUpdate,
+    EarlyUpdate,
     Export,
     Import,
     Download(crate::download_settings::DownloadRow),
@@ -903,7 +904,20 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                         .aria_label(version.clone())
                         .text_lg()
                         .font_weight(FontWeight::BOLD)
-                        .child(version)
+                        .map(|name| match malakt_update::commit_of(&version) {
+                            Some(commit) => {
+                                let build = crate::build_label::Build {
+                                    version: version.clone(),
+                                    commit: Some(commit.to_owned().into()),
+                                };
+                                name.children(crate::build_label::commit_link(
+                                    "settings-update",
+                                    &build,
+                                    cx,
+                                ))
+                            }
+                            None => name.child(version.clone()),
+                        })
                         .test_support(),
                 )
                 .child(feel::gloss(
@@ -3144,6 +3158,14 @@ impl MainView {
                     self.theme_toggle(cx).into_any_element()
                 })
                 .child(feel::gloss(
+                    button("open-tutorial")
+                        .icon(app_icon("circle-question-mark"))
+                        .tooltip(say!("チュートリアル"))
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.start_tutorial(cx))),
+                ))
+                .child(feel::gloss(
                     button("pane-split")
                         .icon(app_icon("columns-2"))
                         .tooltip(say!("右に分割（Ctrl+B → v）"))
@@ -5069,6 +5091,17 @@ impl MainView {
                 .when(has_chips, |d| d.child(chips))
         };
         let status = self.status_menu(("status", ix), &id, task.status, cx);
+        let completing = self
+            .task_step(cx)
+            .filter(|step| *step == malakt_core::tutorial::Step::CompleteTask)
+            .filter(|_| {
+                let open = self.tasks.iter().find(|t| t.status != Status::Completed);
+                open.is_some_and(|open| open.id == id)
+            });
+        let status = match completing {
+            Some(step) => self.task_pointed(status, step, cx).into_any_element(),
+            None => status.into_any_element(),
+        };
         let current = Prio::of(task.priority);
         let priority = {
             let id = id.clone();
@@ -5346,6 +5379,14 @@ impl MainView {
             .aria_label(say!("タスクを追加"))
             .prefix(app_icon("plus").small())
             .flex_1();
+        let input = match self.task_step(cx) {
+            Some(step @ malakt_core::tutorial::Step::AddTask) => self
+                .task_pointed(input, step, cx)
+                .flex()
+                .flex_1()
+                .into_any_element(),
+            _ => input.into_any_element(),
+        };
         let view = cx.entity().downgrade();
         let submit = move || {
             let view = view.clone();
@@ -9987,6 +10028,13 @@ impl MainView {
                 Some(say!("ウィンドウを閉じたときに新しいバージョンにする")),
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
+            all.push(Setting::new(
+                Section::Update,
+                SettingKey::EarlyUpdate,
+                say!("アーリーアップデート"),
+                Some(say!("CI が通った main のビルドを受け取る")),
+                list(&[mark!("更新"), mark!("バージョン")]),
+            ));
         }
         let mut people = list(&[
             mark!("人"),
@@ -11109,6 +11157,16 @@ impl MainView {
                         on,
                         Switch::new("auto-update-switch").checked(on).on_click(
                             cx.listener(|this, _: &bool, _, cx| this.toggle_auto_update(cx)),
+                        ),
+                        cx,
+                    )
+                }
+                SettingKey::EarlyUpdate => {
+                    let on = crate::update::early(cx);
+                    on_off(
+                        on,
+                        Switch::new("early-update-switch").checked(on).on_click(
+                            cx.listener(|this, _: &bool, _, cx| this.toggle_early_update(cx)),
                         ),
                         cx,
                     )
@@ -14588,6 +14646,7 @@ impl Render for MainView {
             .children(self.ws_drag_listener(cx))
             .children(self.panel_drag_layer(cx))
             .children(self.render_update_note(cx))
+            .children(self.render_tutorial_card(cx))
             .children(
                 (!self.artifacts_page_alone())
                     .then(|| self.place_modal(cx))

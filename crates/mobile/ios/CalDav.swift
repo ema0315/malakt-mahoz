@@ -191,6 +191,31 @@ private func syncedAt(_ value: Any?) -> String {
     }
 }
 
+private struct RowSync: View {
+    let id: String
+    let signal: String
+    let failed: Bool
+    let run: () -> Void
+    @State private var ran = false
+    @State private var done = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        ZStack {
+            Btn(icon: "", fill: .ghost, size: .xs, tip: tr("今すぐ同期"), tag: "caldav-sync:\(id)", enabled: signal != "updating", run: run)
+            SyncMark(signal: done && signal == "online" ? "synced" : signal, size: grip(rem(Big.xs.icon)))
+        }
+        .task(id: signal) {
+            done = ran && !failed && signal == "online"
+            ran = signal == "updating"
+            guard done else { return }
+            try? await Task.sleep(nanoseconds: UInt64((Look.data.num("settle") + Look.data.num("check")) * 1_000_000))
+            if !Task.isCancelled { done = false }
+        }
+    }
+}
+
 struct CalDav: View {
     @ObservedObject var m: Mobile
     @ObservedObject private var accounts: Accounts
@@ -242,13 +267,14 @@ struct CalDav: View {
                         m.layers.dialog(name) { layer in Reenter(layer: layer, accounts: accounts, account: account) }
                     }
                 }
-                Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: tr("今すぐ同期"), tag: "caldav-sync:\(id)", enabled: !running) { accounts.sync(id, fresh: true) }
+                RowSync(id: id, signal: running ? "updating" : state.flag("offline") ? "offline" : "online", failed: fault != nil) { accounts.sync(id, fresh: true) }
                 Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("アカウントを外す"), tag: "caldav-remove:\(id)") { leave(account) }
             }
             .frame(minHeight: TOUCH)
             Group {
-                if let fault { Quiet(fault) } else if !said.isEmpty { Quiet(said, size: Size.SM) }
+                if let fault { Quiet(fault) } else if !said.isEmpty { Quiet(said, size: Size.SM).id(said).transition(.opacity) }
             }
+            .animation(quint(0.2), value: said)
             .padding(.leading, s(6)).padding(.bottom, s(1))
         }
     }

@@ -120,6 +120,75 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_tutorial_is_offered_beside_a_usable_window_and_guides_one_thing_at_a_time(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    click(cx, window, "nav-all");
+    assert!(has(cx, window, "tutorial-welcome"));
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("tutorial-welcome {choice:?}"));
+    }
+    click(cx, window, "tutorial-start");
+    assert!(!has(cx, window, "tutorial-welcome"));
+    assert!(has(cx, window, "tutorial-add"));
+    let task = malakt_core::TaskDraft::titled("q7xk2mvp");
+    let task = write_in(cx, &view, |s| s.create_task(None, &task)).unwrap();
+    assert!(!has(cx, window, "tutorial-add"));
+    assert!(has(cx, window, "tutorial-complete"));
+    click(cx, window, "tutorial-hint-close");
+    assert!(!has(cx, window, "tutorial-complete"));
+    click(cx, window, "open-tutorial");
+    assert!(has(cx, window, "tutorial-complete"));
+    write_in(cx, &view, |s| {
+        s.set_status_as(&task.id, Status::Completed, None)
+    });
+    assert!(!has(cx, window, "tutorial-complete"));
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    assert!(!has(cx, window, "tutorial-welcome"));
+}
+
+#[gpui_kit::test]
+fn the_tutorial_offer_is_closed_for_good(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    for way in ["tutorial-card-x", "tutorial-dismiss", "escape"] {
+        write_in(cx, &view, |s| {
+            s.set_setting(malakt_core::tutorial::SETTING, None)
+        });
+        cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+        assert!(has(cx, window, "tutorial-welcome"), "{way}");
+        if way == "escape" {
+            press(cx, window, way);
+        } else {
+            click(cx, window, way);
+        }
+        assert!(!has(cx, window, "tutorial-welcome"), "{way}");
+        cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+        assert!(!has(cx, window, "tutorial-welcome"), "{way}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_tutorial_points_at_the_bot_composer_once_bots_are_open(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
+    click(cx, window, "tutorial-start");
+    click(cx, window, "ai-toggle");
+    assert!(has(cx, window, "tutorial-choose") || has(cx, window, "tutorial-send"));
+    assert!(!has(cx, window, "tutorial-add"));
+    click(cx, window, "tutorial-hint-close");
+    assert!(!has(cx, window, "tutorial-choose") && !has(cx, window, "tutorial-send"));
+}
+
+#[gpui_kit::test]
 fn the_first_look_applies_a_theme_at_once_and_keeps_it(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice, Preset};
     start(cx);
@@ -7022,8 +7091,8 @@ fn updater(
     cx.update(|cx| {
         cx.set_global(Updater {
             available: true,
-            check: std::sync::Arc::new(move |skipped| {
-                check_log.lock().unwrap().push(skipped);
+            check: std::sync::Arc::new(move |wanted: malakt_mahoz::update::Wanted| {
+                check_log.lock().unwrap().push(wanted.skipped);
                 check.clone()
             }),
             install: std::sync::Arc::new(move |staged| {
@@ -7139,6 +7208,7 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn the_update_note_stays_over_a_usable_window_until_closed(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     let (window, view) = open(cx, wide());
     for way in ["update-note-x", "update-note-close", "escape"] {
@@ -7355,6 +7425,25 @@ fn closing_the_app_leaves_only_the_update_window_until_it_is_installed(cx: &mut 
     assert!(installed.lock().unwrap().is_empty());
     wait_for_update_window(cx);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+}
+
+#[gpui_kit::test]
+fn early_updates_stay_off_until_turned_on_in_settings(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    updater(cx, Ok(None), Ok(()));
+    cx.update(|cx| assert!(!malakt_mahoz::update::early(cx)));
+
+    for on in [true, false] {
+        press_in_settings(
+            cx,
+            window,
+            &view,
+            malakt_mahoz::state::CustomizeSection::Update,
+            "early-update-switch",
+        );
+        cx.update(|cx| assert_eq!(malakt_mahoz::update::early(cx), on));
+    }
 }
 
 #[gpui_kit::test]

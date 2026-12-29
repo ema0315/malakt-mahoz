@@ -19,7 +19,7 @@ const BOTTOM: f32 = 44.;
 const STANDARD_BANNER: u32 = 0x17233a;
 const PICTURE_SHADE: f32 = 0.55;
 
-fn banner_color(look: &AppLook, cx: &App) -> Hsla {
+pub(crate) fn banner_color(look: &AppLook, cx: &App) -> Hsla {
     let standard = rgb(STANDARD_BANNER).into();
     let Some(icon) = look.icon.as_deref() else {
         return standard;
@@ -176,8 +176,30 @@ impl MainView {
                 .occlude()
                 .child(div().rounded(px(16.)).shadow_lg().child(card))
                 .child(tail(theme.background))
+                .child(crate::browser::cover_under())
                 .test_support()
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::Rgba;
+
+    use super::shaded_average;
+
+    #[test]
+    fn the_banner_takes_the_alpha_weighted_picture_color_darkened() {
+        let shade = Rgba::from(shaded_average(&[200, 100, 40, 255, 0, 0, 0, 85]).unwrap());
+        for (got, channel) in [(shade.r, 30.), (shade.g, 75.), (shade.b, 150.)] {
+            assert!((got - channel / 255. * 0.55).abs() < 0.002, "{shade:?}");
+        }
+        assert_eq!(shade.a, 1.);
+    }
+
+    #[test]
+    fn a_fully_clear_picture_gives_no_banner_color() {
+        assert_eq!(shaded_average(&[200, 100, 40, 0]), None);
     }
 }

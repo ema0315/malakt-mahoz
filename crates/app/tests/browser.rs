@@ -915,6 +915,67 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     assert!(terms(cx, |t| t.pages.is_empty() && t.active.is_none()));
 }
 
+fn open_a_bottom_left_card_beside_a_pane(
+    cx: &mut TestAppContext,
+    side: malakt_core::panes::Dir,
+    offer: fn(&mut MainView, &mut gpui_kit::Context<MainView>),
+    close: &'static str,
+    under: bool,
+) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.split_pane(side, window, cx);
+            v.pane_pick = None;
+            v.put_term_in_pane(id, window, cx);
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let first = open_page(cx, window, "https://ij8nrifm.example/a");
+    let second = open_page(cx, window, "https://ij8nrifm.example/b");
+    assert!(world.fake(second).visible.get());
+    cx.update_window(window, |_, _, cx| view.update(cx, offer))
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    assert_eq!(world.fake(second).visible.get(), !under);
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(first), cx)));
+    ui(cx, window, |_, _| {});
+    assert_eq!(world.fake(first).visible.get(), !under);
+    click(cx, window, close);
+    ui(cx, window, |_, _| {});
+    assert!(world.fake(first).visible.get());
+}
+
+fn the_update_note(view: &mut MainView, cx: &mut gpui_kit::Context<MainView>) {
+    view.offer_update_note(None, cx)
+}
+
+#[gpui_kit::test]
+fn a_page_under_the_update_note_hides_until_it_closes(cx: &mut TestAppContext) {
+    let left = malakt_core::panes::Dir::Left;
+    open_a_bottom_left_card_beside_a_pane(cx, left, the_update_note, "update-note-x", true);
+}
+
+#[gpui_kit::test]
+fn a_page_clear_of_the_update_note_stays_on_screen(cx: &mut TestAppContext) {
+    let right = malakt_core::panes::Dir::Right;
+    open_a_bottom_left_card_beside_a_pane(cx, right, the_update_note, "update-note-x", false);
+}
+
+#[gpui_kit::test]
+fn a_page_under_the_tutorial_welcome_hides_until_it_closes(cx: &mut TestAppContext) {
+    let left = malakt_core::panes::Dir::Left;
+    open_a_bottom_left_card_beside_a_pane(
+        cx,
+        left,
+        MainView::offer_tutorial,
+        "tutorial-card-x",
+        true,
+    );
+}
+
 #[gpui_kit::test]
 fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);
