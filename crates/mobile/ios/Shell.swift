@@ -17,7 +17,7 @@ struct App: View {
             Floor()
             if Look.ready { Shown(m: m) } else { hex(scheme == .dark ? "#09090b" : "#f4f3f4").ignoresSafeArea() }
         }
-        .environment(\.look, Look.signature)
+        .environment(\.look, Look.edition)
         .environment(\.mark, line(Look.mark))
         .onChange(of: Look.signature) { _ in m.stage?.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
         .onChange(of: scheme) { _ in m.objectWillChange.send() }
