@@ -227,6 +227,7 @@ pub struct Terms {
     pub(crate) saved_pages: Option<String>,
     pub(crate) saved_page_tasks: Option<String>,
     pub(crate) saved_page_icons: Option<String>,
+    pub(crate) saved_page_ids: Option<String>,
     pub(crate) favicons: std::collections::HashMap<String, crate::favicon::Slot>,
     pub(crate) saved_page_groups: Option<String>,
     pub task_side: bool,
@@ -429,6 +430,7 @@ impl Terms {
             saved_pages: None,
             saved_page_tasks: None,
             saved_page_icons: None,
+            saved_page_ids: None,
             favicons: Default::default(),
             saved_page_groups: None,
             task_side: false,
@@ -455,6 +457,7 @@ impl Terms {
         };
         if !remote {
             terms.reload_net(cx);
+            terms.restore_next_id(cx);
             terms.restore_pages(cx);
             terms.restore_task_side(cx);
             terms.restore_tabs_beside(cx);
@@ -993,7 +996,7 @@ impl Terms {
                 return None;
             }
         };
-        self.next += 1;
+        self.take_id(cx);
         self.tabs.push(Tab {
             id,
             shell: found.name.clone().into(),

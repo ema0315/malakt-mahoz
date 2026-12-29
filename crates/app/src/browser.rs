@@ -36,6 +36,8 @@ const TABS_SETTING: &str = "browser.tabs";
 const TAB_TASKS_SETTING: &str = "browser.tab_tasks";
 const TAB_ICONS_SETTING: &str = "browser.tab_icons";
 const TAB_GROUPS_SETTING: &str = "browser.tab_groups";
+const TAB_IDS_SETTING: &str = "browser.tab_ids";
+const TAB_NEXT_SETTING: &str = "browser.tab_next";
 const TASK_SIDE_SETTING: &str = "browser.task_side";
 const TABS_BESIDE_SETTING: &str = "browser.tab_beside";
 const TASK_SIDE_WIDTH_SETTING: &str = "browser.task_side.width";
@@ -491,6 +493,12 @@ struct SavedGroup {
 struct SavedGroups {
     groups: Vec<SavedGroup>,
     of: Vec<Option<usize>>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct SavedIds {
+    tabs: Vec<u64>,
+    groups: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -980,8 +988,7 @@ impl Terms {
                 return Some(id);
             }
         }
-        let id = self.next;
-        self.next += 1;
+        let id = self.take_id(cx);
         let mut page = Page::new(id, url.clone());
         page.task = task.map(str::to_owned);
         self.pages.push(page);
@@ -993,6 +1000,29 @@ impl Terms {
         self.save_pages(cx);
         cx.notify();
         Some(id)
+    }
+
+    pub(crate) fn take_id(&mut self, cx: &mut Context<Self>) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        let next = self.next.to_string();
+        let saved = self.db.update(cx, |db, _| {
+            db.store.set_setting(TAB_NEXT_SETTING, Some(&next))
+        });
+        if let Err(e) = saved {
+            self.fail(say!("ブラウザのタブを保存できませんでした: {e}", e), cx);
+        }
+        id
+    }
+
+    pub(crate) fn restore_next_id(&mut self, cx: &mut Context<Self>) {
+        match self.db.read(cx).store.setting(TAB_NEXT_SETTING) {
+            Ok(saved) => {
+                let saved = saved.and_then(|next| next.parse::<u64>().ok());
+                self.next = self.next.max(saved.unwrap_or(1));
+            }
+            Err(e) => self.fail(say!("ブラウザのタブを読めませんでした: {e}", e), cx),
+        }
     }
 
     pub fn set_task_side(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1089,8 +1119,7 @@ impl Terms {
         if !self.db.read(cx).unlocked {
             return None;
         }
-        let id = self.next;
-        self.next += 1;
+        let id = self.take_id(cx);
         let mut page = Page::new(id, self.place_of(url, cx));
         page.popup = true;
         self.pages.push(page);
@@ -2009,6 +2038,7 @@ impl Terms {
             .map(|p| crate::artifact::shown_url(&p.url))
             .collect();
         let value = (!urls.is_empty()).then(|| json!(urls).to_string());
+        let any_saved = value.is_some();
         let tasks: Vec<Option<&str>> = self
             .pages
             .iter()
@@ -2059,7 +2089,28 @@ impl Terms {
                 ),
             }
         }
-        let groups = self.saved_groups_text();
+        let (groups, group_ids) = self.saved_groups_text();
+        let ids = any_saved.then(|| {
+            json!(SavedIds {
+                tabs: self
+                    .pages
+                    .iter()
+                    .filter(|p| !p.popup && p.url != BLANK && opens_inside(&p.url))
+                    .map(|p| p.id)
+                    .collect(),
+                groups: group_ids,
+            })
+            .to_string()
+        });
+        if ids != self.saved_page_ids {
+            let saved = self.db.update(cx, |db, _| {
+                db.store.set_setting(TAB_IDS_SETTING, ids.as_deref())
+            });
+            match saved {
+                Ok(()) => self.saved_page_ids = ids,
+                Err(e) => self.fail(say!("ブラウザのタブを保存できませんでした: {e}", e), cx),
+            }
+        }
         if groups != self.saved_page_groups {
             let saved = self.db.update(cx, |db, _| {
                 db.store.set_setting(TAB_GROUPS_SETTING, groups.as_deref())
@@ -2074,7 +2125,7 @@ impl Terms {
         }
     }
 
-    fn saved_groups_text(&self) -> Option<String> {
+    fn saved_groups_text(&self) -> (Option<String>, Vec<u64>) {
         let mut groups: Vec<SavedGroup> = Vec::new();
         let mut of: Vec<Option<usize>> = Vec::new();
         for page in self
@@ -2098,10 +2149,12 @@ impl Terms {
             });
             of.push(at);
         }
-        (!groups.is_empty()).then(|| json!({"groups": groups, "of": of}).to_string())
+        let ids = groups.iter().map(|group| group.id).collect();
+        let text = (!groups.is_empty()).then(|| json!({"groups": groups, "of": of}).to_string());
+        (text, ids)
     }
 
-    fn restore_groups(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+    fn restore_groups(&mut self, ids: &[u64], kept: &[u64], cx: &mut Context<Self>) {
         let saved = match self.db.read(cx).store.setting(TAB_GROUPS_SETTING) {
             Ok(saved) => saved,
             Err(e) => {
@@ -2136,8 +2189,11 @@ impl Terms {
             if tabs.is_empty() {
                 continue;
             }
-            let id = self.next;
-            self.next += 1;
+            let id = match kept.get(at) {
+                Some(id) => *id,
+                None => self.take_id(cx),
+            };
+            self.next = self.next.max(id + 1);
             self.groups.push(crate::term::groups::TabGroup {
                 id,
                 name: group.name,
@@ -2265,13 +2321,37 @@ impl Terms {
         } else {
             vec![None; urls.len()]
         };
+        let saved_ids = match self.db.read(cx).store.setting(TAB_IDS_SETTING) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.fail(say!("ブラウザのタブを読めませんでした: {e}", e), cx);
+                None
+            }
+        };
+        let kept: SavedIds = match saved_ids.as_deref().map(serde_json::from_str) {
+            Some(Ok(kept)) => kept,
+            Some(Err(e)) => {
+                self.fail(say!("ブラウザのタブを読めませんでした: {e}", e), cx);
+                SavedIds::default()
+            }
+            None => SavedIds::default(),
+        };
+        let kept_tabs: Vec<Option<u64>> = if kept.tabs.len() == urls.len() {
+            kept.tabs.iter().copied().map(Some).collect()
+        } else {
+            vec![None; urls.len()]
+        };
+        let used = kept.tabs.iter().chain(&kept.groups).max();
+        self.next = self.next.max(used.map_or(1, |id| id + 1));
         let mut ids = Vec::with_capacity(urls.len());
-        for ((url, task), icon) in urls.into_iter().zip(tasks).zip(icons) {
+        for (((url, task), icon), id) in urls.into_iter().zip(tasks).zip(icons).zip(kept_tabs) {
             if !opens_inside(&url) {
                 continue;
             }
-            let id = self.next;
-            self.next += 1;
+            let id = match id {
+                Some(id) => id,
+                None => self.take_id(cx),
+            };
             let mut page = Page::new(id, url);
             page.task = task;
             page.set_icon(icon);
@@ -2281,7 +2361,8 @@ impl Terms {
         self.saved_pages = Some(saved);
         self.saved_page_tasks = saved_tasks;
         self.saved_page_icons = saved_icons;
-        self.restore_groups(&ids, cx);
+        self.saved_page_ids = saved_ids;
+        self.restore_groups(&ids, &kept.groups, cx);
     }
 
     pub(crate) fn on_page_event(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
@@ -2808,8 +2889,7 @@ impl Terms {
         child: Option<u64>,
         cx: &mut Context<Self>,
     ) {
-        let id = self.next;
-        self.next += 1;
+        let id = self.take_id(cx);
         let mut page = Page::new(id, normalize(url));
         page.opened = Some(token);
         page.host = child;

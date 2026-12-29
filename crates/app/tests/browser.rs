@@ -1004,6 +1004,35 @@ fn tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tab_numbers_continue_after_a_restart(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let _world = start(cx, Store::open(&path).unwrap());
+    let (window, _view) = open(cx);
+    let kept = open_page(cx, window, "https://ij8nrifm.example/a");
+    let closed = open_page(cx, window, "https://ij8nrifm.example/b");
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.group_tabs(vec![kept], None, cx)));
+    let group = terms(cx, |t| t.groups[0].id);
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.end(closed, cx)));
+
+    let mut again = cx.new_app();
+    std::mem::forget(again.clone());
+    let _again = start(&mut again, Store::open(&path).unwrap());
+    let tabs = terms(&mut again, |t| {
+        t.pages
+            .iter()
+            .map(|p| (p.id, p.url.clone()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(tabs, [(kept, "https://ij8nrifm.example/a".to_owned())]);
+    assert_eq!(terms(&mut again, |t| t.groups[0].id), group);
+    let new = again.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| t.open_page("https://ij8nrifm.example/c", cx))
+    });
+    assert!(new.expect("タブが開く") > group.max(closed));
+}
+
+#[gpui_kit::test]
 fn tabs_open_without_a_limit(cx: &mut TestAppContext) {
     let saved: Vec<String> = (0..15)
         .map(|n| format!("https://ij8nrifm.example/{n}"))

@@ -69,7 +69,7 @@ impl Terms {
             self.active.as_ref(),
         );
         if id == self.next {
-            self.next += 1;
+            self.take_id(cx);
         }
         self.groups_changed(cx);
         Some(id)
