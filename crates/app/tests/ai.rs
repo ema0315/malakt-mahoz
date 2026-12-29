@@ -1720,6 +1720,8 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
     world.reply(text_reply("られてぷうわりと浮い。"));
     say(cx, window, &pane, "猫である名前はまだ？");
     wait(cx, "かったただ", |s| !s.busy);
+    assert!(visible(cx, window, ("ai-notice-elapsed", at)));
+    assert!(!found(cx, window, ("ai-again", at)));
     let sent = world.sent();
     let messages = sent[0].2["messages"].to_string();
     assert!(
@@ -16233,6 +16235,37 @@ fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool 
         open = window.try_find("routine-name").is_some()
     });
     open
+}
+
+#[gpui_kit::test]
+fn a_routine_keeps_the_repository_and_the_branch_typed_into_it(cx: &mut TestAppContext) {
+    start_keyed(cx, Store::open_in_memory().unwrap(), "sk-ant-1");
+    let workspace = new_workspace(cx, None, "吾輩は猫である");
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_routines(&workspace, window, cx)
+        })
+    });
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    click(cx, window, "routine-repo");
+    input(cx, window, "q7xk2mvp/w2nq8vkd");
+    press(cx, window, "enter");
+    cx.run_until_parked();
+    click(cx, window, "routine-branch");
+    press(cx, window, "secondary-a");
+    input(cx, window, "h5tz9rbc");
+    press(cx, window, "enter");
+    cx.run_until_parked();
+    let made = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        store.routines(Some(&workspace)).unwrap()[0].clone()
+    });
+    assert_eq!(
+        (made.repo.as_str(), made.branch.as_str()),
+        ("q7xk2mvp/w2nq8vkd", "h5tz9rbc")
+    );
 }
 
 #[gpui_kit::test]

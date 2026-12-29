@@ -3150,6 +3150,33 @@ fn tailscale_starts_off_and_one_switch_tells_its_address_to_every_phone(cx: &mut
 }
 
 #[gpui_kit::test]
+fn turning_tailscale_off_hangs_up_only_the_lines_that_came_over_it(cx: &mut TestAppContext) {
+    if ran_in_its_own_process() {
+        return;
+    }
+    with_tailscale(cx);
+    own_phone(cx);
+    turn_on(cx);
+    with(cx, |remote, cx| remote.set_outside(true, cx));
+    cx.run_until_parked();
+    let inbox = with(cx, |remote, _| remote.inbox());
+    let open = |from: IpAddr| {
+        let hung = Arc::new(Mutex::new(false));
+        let heard = hung.clone();
+        let mut line = Line::here("q7xk2mvp", |_| true, move || *heard.lock().unwrap() = true);
+        line.from = Some(from);
+        inbox.opened(&line);
+        hung
+    };
+    let near = open(IpAddr::from([127, 0, 0, 1]));
+    let far = open(tailscale());
+    cx.run_until_parked();
+    with(cx, |remote, cx| remote.set_outside(false, cx));
+    until(cx, "吾輩は猫である", |_| *far.lock().unwrap());
+    assert!(!*near.lock().unwrap());
+}
+
+#[gpui_kit::test]
 fn a_locked_pc_goes_on_working_for_the_phones_and_stays_locked(cx: &mut TestAppContext) {
     if ran_in_its_own_process() {
         return;

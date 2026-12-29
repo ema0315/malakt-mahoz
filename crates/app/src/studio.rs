@@ -433,7 +433,17 @@ pub fn menu(
 
 #[cfg(test)]
 mod tests {
-    use super::{clip, Cursor, Owner, Paint, FONTS, PACK};
+    use super::{bytes, clip, Cursor, Owner, Paint, FONTS, PACK};
+
+    #[gpui_kit::test]
+    fn each_built_in_sound_is_handed_out_to_be_played(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            for entry in &PACK.sounds {
+                let data = bytes(&PACK, &entry.file, cx);
+                assert_eq!(data.as_deref(), clip(&entry.file), "{}", entry.file);
+            }
+        });
+    }
 
     #[test]
     fn each_sound_decodes_and_each_style_has_an_independent_palette() {
