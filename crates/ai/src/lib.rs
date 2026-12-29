@@ -21,6 +21,7 @@ pub mod cli;
 #[cfg(feature = "files")]
 pub mod compact;
 pub mod context;
+pub mod control;
 #[cfg(feature = "desktop")]
 pub mod cursor;
 pub mod doing;
