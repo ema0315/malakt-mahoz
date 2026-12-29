@@ -20549,3 +20549,26 @@ fn open_services(cx: &mut TestAppContext, window: AnyWindowHandle) {
     click(cx, window, "ai-pick-model");
     click(cx, window, "ai-pick-service");
 }
+
+#[gpui_kit::test]
+fn only_a_refused_sign_in_offers_to_sign_in_from_the_terminal(cx: &mut TestAppContext) {
+    let (world, window, _view, _pane) = chat(cx, "k");
+    world.fail("q7xk2mvp");
+    send(cx, "どこで生れたか");
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && s.items.len() >= 2
+    });
+    assert!(visible(cx, window, ("ai-again", 1usize)));
+    assert!(!found(cx, window, ("ai-sign-in", 1usize)));
+
+    let name = malakt_ai::provider::Compat::AGENTS[0].name;
+    world.fail(&format!(
+        "{name} にサインインしていません。ターミナルで {name} を開いてサインインしてください"
+    ));
+    send(cx, "名前はまだ無い");
+    wait(cx, "薄暗いじめじめ", |s| {
+        !s.busy && s.items.len() >= 4
+    });
+    assert!(visible(cx, window, ("ai-sign-in", 3usize)));
+    assert!(!found(cx, window, ("ai-again", 1usize)));
+}

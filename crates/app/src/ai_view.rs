@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::fonts::MonoFont;
 use crate::press::{button, Unpressed};
 use gpui_kit::base::{ElementExt as _, TestSupportExt, TestTextExt, TextSelection};
-use gpui_kit::component::button::{ButtonCustomVariant, ButtonRounded, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants};
 use gpui_kit::component::input::{
     Copy as CopyText, Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp,
     Textarea, TextareaState,
@@ -145,29 +145,34 @@ fn again_icons(ix: usize, pane: &WeakEntity<AiPane>, cx: &App) -> Div {
         )
 }
 
-fn again_buttons(ix: usize, pane: &WeakEntity<AiPane>, cx: &App) -> Div {
+fn again_buttons(
+    ix: usize,
+    signed_out: Option<&'static str>,
+    pane: &WeakEntity<AiPane>,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let (ink, red) = (theme.danger_foreground, theme.danger);
     let (again, elsewhere) = (pane.clone(), pane.clone());
-    row()
+    let outlined = move |b: Button| {
+        b.custom(
+            ButtonCustomVariant::new(cx)
+                .color(gpui_kit::transparent_black())
+                .foreground(ink)
+                .hover(ink.opacity(0.16))
+                .active(ink.opacity(0.28)),
+        )
+        .flex_1()
+        .border_1()
+        .border_color(ink.opacity(0.5))
+    };
+    let buttons = row()
         .gap_2()
-        .py_1()
         .child(
             button(("ai-again", ix))
                 .icon(app_icon("refresh-cw"))
                 .label(say!("もう一度"))
-                .map_button(|b| {
-                    b.custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(gpui_kit::transparent_black())
-                            .foreground(ink)
-                            .hover(ink.opacity(0.16))
-                            .active(ink.opacity(0.28)),
-                    )
-                    .flex_1()
-                    .border_1()
-                    .border_color(ink.opacity(0.5))
-                })
+                .map_button(outlined)
                 .small()
                 .on_click(move |_, _, cx| ask_again_here(&again, cx)),
         )
@@ -188,7 +193,27 @@ fn again_buttons(ix: usize, pane: &WeakEntity<AiPane>, cx: &App) -> Div {
                 })
                 .small()
                 .on_click(move |_, window, cx| ask_elsewhere_here(&elsewhere, window, cx)),
-        )
+        );
+    col()
+        .gap_2()
+        .py_1()
+        .child(buttons)
+        .children(signed_out.map(|service| {
+            let pane = pane.clone();
+            row().child(
+                button(("ai-sign-in", ix))
+                    .icon(app_icon("terminal"))
+                    .label(say!("ターミナルでサインイン"))
+                    .map_button(outlined)
+                    .small()
+                    .on_click(move |_, window, cx| {
+                        let _ = pane.update(cx, |pane, cx| {
+                            pane.session.update(cx, |s, cx| s.sign_in(service, cx));
+                            pane.show_terminal_here(window, cx);
+                        });
+                    }),
+            )
+        }))
 }
 
 fn tool_line(item: &Item) -> Option<String> {
@@ -5288,7 +5313,10 @@ impl AiPane {
                         )
                         .selection_color(theme.danger_foreground.opacity(0.35)),
                     )
-                    .when(again, |d| d.child(again_buttons(ix, pane, cx)))
+                    .when(again, |d| {
+                        let agent = malakt_ai::provider::signed_out_agent(malakt_ai::brief(text));
+                        d.child(again_buttons(ix, agent.map(|agent| agent.id), pane, cx))
+                    })
                     .test_support()
                     .into_any_element()
             }
