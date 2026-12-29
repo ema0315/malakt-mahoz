@@ -31,6 +31,9 @@ enum Stick {
     @Published private(set) var away = false
     private(set) var held: Held?
     private var rows: [Int: Anchor] = [:]
+    var redraw: (() -> Void)?
+    private var looking: Task<Void, Never>?
+    private var tries = 0
     private weak var page: UIScrollView?
     private var watch: NSKeyValueObservation?
     private var sizes: NSKeyValueObservation?
@@ -117,12 +120,14 @@ enum Stick {
             MainActor.assumeIsolated {
                 self?.followed()
                 self?.moved()
+                self?.look()
             }
         }
         sizes = found.observe(\.contentSize) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.returnToEnd()
                 self?.resized()
+                self?.look()
             }
         }
     }
@@ -279,6 +284,45 @@ enum Stick {
         }
     }
 
+    private var blank: Bool {
+        guard let page, page.window != nil, !rows.isEmpty else { return false }
+        let seen = page.bounds.inset(by: page.adjustedContentInset)
+        return seen.height > 0 && !rows.values.contains { kept in
+            guard let view = kept.view, view.window != nil else { return false }
+            return view.convert(view.bounds, to: page).intersects(seen)
+        }
+    }
+
+    private func look() {
+        guard looking == nil else { return }
+        looking = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self?.looking = nil
+            self?.recover()
+        }
+    }
+
+    private func recover() {
+        guard let page, blank else {
+            tries = 0
+            return
+        }
+        guard !page.isTracking, !page.isDecelerating else { return look() }
+        guard tries < 3 else { return }
+        tries += 1
+        halt()
+        let now = page.contentOffset.y
+        if now > end(page) + 1 {
+            put(page, end(page))
+        } else if tries == 1 {
+            put(page, now - 1)
+            DispatchQueue.main.async { [weak self] in self?.put(page, now) }
+        } else {
+            redraw?()
+        }
+        look()
+    }
+
     private func moved() {
         rest?.cancel()
         rest = Task { [weak self] in
@@ -303,7 +347,7 @@ enum Stick {
             return
         }
         let edge = top(page)
-        let seen = rows.keys.sorted().first { (onPage($0)?.maxY ?? 0) > edge }
+        let seen = rows.keys.filter { $0 >= 0 }.sorted().first { (onPage($0)?.maxY ?? 0) > edge }
         guard let seen, let rect = onPage(seen) else { return }
         prefs?.set("\(seen).\(Int(max(0, edge - rect.minY)))", forKey: key)
     }
