@@ -432,6 +432,9 @@ private let turnLimit = 120
     }
 
     private func tap(_ tag: String, _ seconds: Int = 10) async {
+        if ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now"].contains(tag) && !shows(tag) && m.layers.quiet {
+            await tap("app-menu")
+        }
         await seek(tag, seconds)
         let found = button(tag)
         meter.begin("tap \(sort(tag))")
@@ -555,7 +558,7 @@ private let turnLimit = 120
             return scene.activationState == .foregroundActive && delegate.window === window && window.isKeyWindow
         }
         await wait("dark appearance") { window.traitCollection.userInterfaceStyle == .dark }
-        await wait("first page", 30) { shows("プロファイル") && !m.shell.rows("bots").isEmpty }
+        await wait("first page", 30) { shows("app-menu") && !m.shell.rows("bots").isEmpty }
         await wait("keyboard loaded before the first field") { Keyboard.ready }
         check(field("profile-name") == nil && UIResponder.writing == nil, "nothing to write after the keyboard was loaded")
     }
@@ -1976,11 +1979,11 @@ private let turnLimit = 120
     }
 
     private func lightGlass() async throws {
-        await wait("icons in front of the glass") { inked("fab") && inked("設定") }
-        if let menu = button("メニュー"), let end = button("設定") {
+        await wait("icons in front of the glass") { inked("fab") && inked("app-menu") }
+        if let menu = button("メニュー"), let end = button("app-menu") {
             let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
             check(left.minX + Big.s.margin >= 12 && window.bounds.maxX - right.maxX + Big.s.margin >= 12, "room at the ends of the header")
-            check(left.maxY <= right.minY, "icons in the row under the title")
+            check(abs(left.midY - right.midY) < 1, "one row in the header")
         }
         await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
     }
@@ -2911,7 +2914,7 @@ private let turnLimit = 120
         await enter("message", second)
         dismissKeyboard()
         await seek("auto")
-        let header = ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定"], chat = ["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"], ends = ["ファイルを添付", "送信"]
+        let header = ["メニュー", "app-menu"], chat = ["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"], ends = ["ファイルを添付", "送信"]
         var small: CGFloat = 0
         for size in Buttons.sizes {
             m.resize(size)
@@ -2924,7 +2927,7 @@ private let turnLimit = 120
                     check(rect.width >= TOUCH - 0.5 && rect.height >= TOUCH - 0.5, "\(tag) at \(size) as large as a finger, not \(rect.size)")
                 }
             }
-            check(shows("設定"), "settings on the screen at \(size)")
+            check(shows("app-menu"), "app menu on the screen at \(size)")
             let orb = button("送信")?.rect.width ?? 0
             check(orb >= small, "orb of \(orb) at \(size) after \(small)")
             small = orb
@@ -5387,7 +5390,7 @@ private let turnLimit = 120
     }
 
     private var glassy: CGPoint {
-        guard let view = button("設定") else { return .zero }
+        guard let view = button("app-menu") else { return .zero }
         let area = view.convert(view.bounds, to: window)
         return CGPoint(x: area.midX, y: area.maxY + 5)
     }

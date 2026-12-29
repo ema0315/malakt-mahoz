@@ -29,7 +29,7 @@ private val PARTS = mapOf(
     "AiRules" to 8, "Devices" to 9, "CalDav" to 9, "AiModel" to 4, "AiCoordinator" to 5, "AiEffort" to 5, "Scene" to 4, "Layouts" to 4, "StatsPeriod" to 4,
     "DoneRoles" to 4, "Feel" to 3, "People" to 3, "TaskDue" to 3, "AiRoutines" to 2, "AiSchedules" to 2, "Density" to 2, "TextZoom" to 2, "ButtonSize" to 2, "StatsWeek" to 2, "McpHttp" to 2, "McpKeyless" to 2, "Font" to 4, "MonoFont" to 4, "BrowserData" to 2,
 )
-private val BAR = mapOf("配色" to 2, "タブを追加" to 5, "プロファイル" to 3)
+private val BAR = mapOf("app-menu > 配色" to 2, "app-menu > タブを追加" to 5, "app-menu > プロファイル" to 3)
 private val FACES = mapOf("表示テーマ" to 8, "表示テーマ > menu:背景" to 5, "表示テーマ > menu:配色" to 3, "表示テーマ > menu:フォント" to 2)
 private val TABLE = mapOf(
     "統計" to 2, "統計 > stats-basis" to 3, "filter:status" to 2, "filter:role" to 2, "filter:priority" to 2, "filter:sort" to 5, "filter:sort > menu:列" to 3, "quick-due" to 5,
@@ -247,17 +247,17 @@ open class ControlTest(private val slice: Slice) : Screens() {
                 val again = goBack(path) && standing(one)
                 if (!again && !enter(path)) continue
                 if (here.size > 1 && chosen(one)) continue
-                var layers = m.layers.stack.size
+                var layers = m.layers.stack.toList()
                 val under = handles("").toSet()
                 if (!answered(one)) {
                     val fresh = again && enter(path)
-                    layers = m.layers.stack.size
+                    layers = m.layers.stack.toList()
                     if (!fresh || !answered(one)) {
                         silent += (path + one).joinToString(" > ")
                         continue
                     }
                 }
-                if (one in OTHERS || path.size + 1 >= DEEP || m.layers.stack.size <= layers) continue
+                if (one in OTHERS || path.count { it != "app-menu" } + 1 >= DEEP || m.layers.stack.all { it in layers }) continue
                 while (trail.size > path.size + 1) trail.removeAt(trail.lastIndex)
                 trail += spot()
                 if (next != null) look(path + one, under, part, parts)
