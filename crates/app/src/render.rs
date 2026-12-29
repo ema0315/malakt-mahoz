@@ -921,6 +921,16 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
         }))
 }
 
+fn sidebar_version(rem: Pixels, cx: &App) -> impl IntoElement {
+    crate::build_label::build_label("sidebar-version", "v", cx)
+        .flex_none()
+        .px(rem * 0.75)
+        .pt_1()
+        .pb_2()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+}
+
 fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
     let view = cx.entity();
     let ready = crate::update::ready_version(cx).is_some();
@@ -2464,6 +2474,7 @@ impl MainView {
             )
             .when(!self.bots_folded, |d| d.child(self.bot_rows(cx)))
             .child(ws_end);
+        let version = sidebar_version(rem, cx);
         let inner = col()
             .id("sidebar")
             .size_full()
@@ -2474,11 +2485,12 @@ impl MainView {
             .map(|d| {
                 if floating {
                     d.child(floating_card(glass(theme.sidebar, cx), edges, cx))
-                        .child(card_inside(edges).child(nav))
+                        .child(card_inside(edges).child(nav).child(version))
                 } else {
                     d.bg(glass(theme.sidebar, cx))
                         .border_color(theme.sidebar_border)
                         .child(nav)
+                        .child(version)
                 }
             })
             .test_support()
