@@ -4458,6 +4458,8 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
 
 pub const CARRY_OUT: &str = "Decide the scope, targets, order and method of the requested work yourself and carry it out to the end without asking back. A request with no stated scope, such as 「整理して」「直して」「まとめて」, covers everything that applies: read all of it, merge duplicates, resolve contradictions, classify and rewrite, then say what you changed and how. Never end a reply by listing plans or candidates to pick from, or by asking where to start or whether to proceed. When a request can be read several ways, act on the most likely reading and state that reading in one sentence.";
 
+pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs as news for their tasks, even without a request: for something done, put off, changed or dropped, find the matching open task and apply it in the same reply (complete, reschedule, edit or cancel, never delete), and add a new plan or to-do that no task covers. Then say in one short sentence which task changed and how. Act without asking when one task matches; ask briefly only when several do and none can be chosen; if none matches news about something done or changed, just answer and create nothing.";
+
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
 pub fn app_prompt() -> String {
@@ -4468,6 +4470,7 @@ pub fn app_prompt() -> String {
          - 返事はユーザーの言葉（ふつうは日本語）で短く、ふつうは会話の文章で書きます。コマンド・コード・設定の中身は言語名つきの ``` のコードブロック、ファイルのパスとコマンド名は ` で囲み、比較は返事の中の表、順番のある手順は番号付きリストにします。見出しは付けず、短い返事に箇条書きを使いません。\n\
          - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
+         - {NOTICE_TASKS}\n\
          - 「開け」「やれ」「続けて」「もう一度」 continue a request made earlier in this chat that is not finished. If asked 「終わったか」 and it is not, do not stop at 「まだです」: do it now and report the result.\n\
          - When new information, a question or a correction means a document has to change, do not just append sentences or sections. Decide the title, conclusion and heading order again as if writing from scratch and rewrite the whole. Do not copy the question in; answer it within the document. Edit partially only when the spot is given, such as a typo, a value or a named sentence.\n\
          - 謝る文、反省の文、言い訳の文を書かないでください。結果だけを伝え、途中の失敗やツールの事情は省きます。理由や経緯を聞かれたら、他の作業に移る前に最初の文で自分がしたことと理由を答えてください。\n\
@@ -5736,6 +5739,29 @@ mod tests {
         ] {
             assert!(voice.contains(rule), "{rule}");
         }
+    }
+
+    #[test]
+    fn the_bot_updates_tasks_from_what_the_user_says_without_being_asked() {
+        use crate::toolbox;
+        let system = system_prompt("");
+        let offered = toolbox::offered(every_tool());
+        let names = |tools: &[ToolDef]| -> Vec<String> {
+            tools.iter().map(|t| t.name.to_string()).collect()
+        };
+        for talker in [
+            toolbox::talking(&offered, every_tool()).unwrap(),
+            toolbox::talking_in_detail(&offered, every_tool()).unwrap(),
+        ] {
+            let given = names(&talker);
+            let given: Vec<&str> = given.iter().map(String::as_str).collect();
+            for name in ["list_tasks", "update_task", "create_task"] {
+                assert!(given.contains(&name), "{name}");
+            }
+            assert!(talk_lines(&system, &given).contains(NOTICE_TASKS));
+        }
+        assert!(split_prompt(None, "").work.contains(NOTICE_TASKS));
+        assert!(app_prompt_with(crate::api::is_data_only).contains(NOTICE_TASKS));
     }
 
     #[test]
