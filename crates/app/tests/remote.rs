@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
 mod common;
+
+use common::executable;
 use common::*;
 
 use std::net::IpAddr;
@@ -878,10 +880,8 @@ impl Drop for Paths {
 
 #[cfg(unix)]
 fn acts_as_gh(dir: &std::path::Path, script: &str) -> Paths {
-    use std::os::unix::fs::PermissionsExt;
     let file = dir.join("gh");
-    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&file, format!("#!/bin/sh\n{script}\n"));
     let before = std::env::var_os("PATH");
     let mut all = vec![dir.to_path_buf()];
     all.extend(std::env::split_paths(before.as_ref().unwrap()));
@@ -1289,7 +1289,6 @@ fn a_phone_that_chose_cursor_is_answered_by_the_cursor_of_the_pc(cx: &mut TestAp
 
 #[cfg(unix)]
 fn acp_agent_that_waits_for_a_tool(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let said = |result: Value| json!({"jsonrpc": "2.0", "id": "ID", "result": result}).to_string();
     let call = "```malakt-tool\n{\"name\":\"q7xk2mvp\",\"arguments\":{}}\n```";
     let chunk = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr",
@@ -1315,8 +1314,7 @@ fn acp_agent_that_waits_for_a_tool(dir: &std::path::Path) -> String {
         ended = tell(json!({"stopReason": "end_turn"})),
     );
     let program = dir.join("z4nq8w-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     program.display().to_string()
 }
 

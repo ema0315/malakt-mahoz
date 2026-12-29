@@ -1,4 +1,6 @@
-use std::os::unix::fs::PermissionsExt;
+#[path = "../../../core/tests/common/executable.rs"]
+mod executable;
+
 use std::time::{Duration, Instant};
 
 use malakt_ai::shell::*;
@@ -32,8 +34,7 @@ pub fn ubuntu() -> Shell {
 pub fn fake_wsl(dir: &std::path::Path, mut spec: Spec) -> Spec {
     let program = dir.join("wsl.exe");
     if !program.exists() {
-        std::fs::write(&program, FAKE_WSL).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&program, FAKE_WSL);
     }
     spec.program = program.display().to_string();
     spec

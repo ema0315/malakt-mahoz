@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "common/executable.rs"]
+mod executable;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -25,8 +27,7 @@ impl Target {
         let program = self.path("q7xk2mvp");
         let ran = self.path("ran");
         let text = format!("#!/bin/sh\necho \"$*\" >>'{}'\n{body}\n", ran.display());
-        std::fs::write(&program, text).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&program, text);
     }
 
     fn passes(&self) -> bool {

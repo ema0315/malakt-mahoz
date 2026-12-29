@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
 mod common;
+
+use common::executable;
 use common::*;
 
 use std::time::Duration;
@@ -1100,10 +1102,8 @@ fn agents_are_registered_after_the_shell_has_had_time_to_open(cx: &mut TestAppCo
 }
 
 fn shell_script(dir: &std::path::Path, script: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let program = dir.join("q7xk2mvp");
-    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, format!("#!/bin/sh\n{script}\n"));
     program.display().to_string()
 }
 

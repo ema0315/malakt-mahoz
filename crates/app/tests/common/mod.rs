@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+#[path = "../../../core/tests/common/executable.rs"]
+pub mod executable;
+
 use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -559,7 +562,6 @@ pub fn effort_chip(effort: malakt_ai::Effort) -> gpui_kit::SharedString {
 
 #[cfg(unix)]
 pub fn fake_acp_agent(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let model = json!({"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "%s",
         "options": [{"value": "default", "name": "Default"}, {"value": "y9fz3wqd", "name": "Y9fz"}]});
     let effort = json!({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "%s",
@@ -601,8 +603,7 @@ pub fn fake_acp_agent(dir: &std::path::Path) -> String {
         b = chunk("まだ無い。"),
     );
     let program = dir.join("q7xk2mvp-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     program.display().to_string()
 }
 
@@ -619,7 +620,7 @@ pub fn fake_opencode_acp_agent(dir: &std::path::Path) -> String {
                 "{reading}case \"$line\" in *'\"session/prompt\"'*) printf '%s\\n' \"$OPENCODE_CONFIG_CONTENT\" >> \"$(dirname \"$0\")/config.jsonl\" ;; esac\n"
             ),
         );
-    std::fs::write(&usual, script).unwrap();
+    executable::write(std::path::Path::new(&usual), script);
     let program = dir.join("opencode");
     std::fs::rename(usual, &program).unwrap();
     program.display().to_string()
@@ -627,7 +628,6 @@ pub fn fake_opencode_acp_agent(dir: &std::path::Path) -> String {
 
 #[cfg(unix)]
 pub fn acp_agent_that_looks_things_up(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let update = |update: Value| json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr", "update": update}});
     let chunk = |text: &str| {
         update(
@@ -662,14 +662,12 @@ pub fn acp_agent_that_looks_things_up(dir: &std::path::Path) -> String {
                         {"optionId": "r", "name": "Reject", "kind": "reject_once"}]}}),
     );
     let program = dir.join("h3nd8wzr-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     program.display().to_string()
 }
 
 #[cfg(unix)]
 pub fn acp_agent_that_never_ends(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let answer = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "w6tb9n", "update":
         {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "名前はまだ無い"}}}});
     let script = format!(
@@ -684,14 +682,12 @@ pub fn acp_agent_that_never_ends(dir: &std::path::Path) -> String {
          done\n",
     );
     let program = dir.join("m2vq7c-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     program.display().to_string()
 }
 
 #[cfg(unix)]
 pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let chunk = |text: &str| {
         json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "w6tb9n", "update":
             {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
@@ -717,14 +713,12 @@ pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
         next = chunk("名前はまだ無い"),
     );
     let program = dir.join("w6tb9n-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     program.display().to_string()
 }
 
 #[cfg(unix)]
 pub fn acp_agent_that_uses_a_tool(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let chunk = |text: &str| {
         json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "w6tb9n", "update":
             {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
@@ -749,8 +743,7 @@ pub fn acp_agent_that_uses_a_tool(dir: &std::path::Path) -> String {
         done = chunk("名前はまだ無い"),
     );
     let program = dir.join("r5kd2x-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     program.display().to_string()
 }
 

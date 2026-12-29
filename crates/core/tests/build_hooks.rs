@@ -1,3 +1,6 @@
+#[path = "common/executable.rs"]
+mod executable;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -73,13 +76,9 @@ impl Repo {
     }
 
     fn script(&self, name: &str, text: &str) {
-        self.write(&format!(".githooks/{name}"), text);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let path = self.path(&format!(".githooks/{name}"));
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let path = self.path(&format!(".githooks/{name}"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        executable::write(&path, text);
     }
 
     fn git(&self, args: &[&str]) -> String {
