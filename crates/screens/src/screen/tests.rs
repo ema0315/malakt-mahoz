@@ -2380,3 +2380,26 @@ fn a_chat_of_the_history_is_deleted() {
     assert!(chats::index(&s).unwrap().chats.is_empty());
     assert_eq!(s.setting(&chats::key(&id)).unwrap(), None);
 }
+
+#[test]
+fn the_tutorial_is_offered_until_answered_and_follows_the_tasks_made_after_the_start() {
+    let mut s = store();
+    let told = |s: &mut Store| see(s, json!({"view":"base"}))["tutorial"].clone();
+    assert_eq!(told(&mut s)["offered"], true);
+    assert_eq!(told(&mut s)["task"], Value::Null);
+    act(&mut s, json!({"act":"tutorial","step":"start"}));
+    assert_eq!(told(&mut s)["offered"], false);
+    assert_eq!(told(&mut s)["task"], "add");
+    assert_eq!(told(&mut s)["bot"], "choose");
+    assert!(told(&mut s)["guides"]["acp-codex"]
+        .as_str()
+        .unwrap()
+        .ends_with("/docs/bot-codex"));
+    s.create_task(None, &TaskDraft::titled("q7xk2mvp")).unwrap();
+    assert_eq!(told(&mut s)["task"], "complete");
+    act(&mut s, json!({"act":"tutorial","step":"sent"}));
+    assert_eq!(told(&mut s)["bot"], Value::Null);
+    act(&mut s, json!({"act":"tutorial","step":"close"}));
+    assert_eq!(told(&mut s)["on"], false);
+    assert_eq!(told(&mut s)["guides"], json!({}));
+}

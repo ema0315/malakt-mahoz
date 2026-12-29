@@ -85,7 +85,12 @@ private struct Shown: View {
         Page(m: m, window: m.window, ground: ground).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(Ground.self) { ground = $0 }
             .overlay { StopSorting(m: m) }
-            .bar(.bottom) { Dock(m: m, window: m.window, lift: m.lift) }
+            .bar(.bottom) {
+                VStack(spacing: 0) {
+                    TutorialCard(m: m)
+                    Dock(m: m, window: m.window, lift: m.lift)
+                }
+            }
             .bar(.top) {
                 VStack(spacing: 0) {
                     HeaderBar(m: m, window: m.window)
@@ -716,6 +721,7 @@ private struct MenuPage: View {
                 if !m.drafts.left.isEmpty { NavLink(tr("書きかけ"), "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
                 NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
                 NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
+                NavLink(tr("チュートリアル"), "circle-question-mark", hold: pinning(.tutorial)) { m.startTutorial() }
                 Heading(name: tr("ワークスペース", of: "page"), icon: "layers", add: tr("ワークスペースを追加"), run: { m.act("new_workspace") { m.naming = $0.selfID } })
                 if !spaces.isEmpty {
                     branch { ForEach(spaces.prefix(first), id: \.selfID) { space in

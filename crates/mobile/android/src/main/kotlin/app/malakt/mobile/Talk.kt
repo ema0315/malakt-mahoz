@@ -337,6 +337,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
     fun send(text: String) {
         if (files.any { it.part == null }) return
         deliver(text, files.mapNotNull { it.part }.also { shelves.remove(shelf) })
+        m.tutorialSent()
     }
 
     fun absorb(text: String) {

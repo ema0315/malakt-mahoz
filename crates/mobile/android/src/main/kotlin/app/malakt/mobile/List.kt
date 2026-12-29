@@ -122,6 +122,8 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     val rows = list.rows("rows")
     val cards = Look.cards
     val add = { m.newTask(window, scope) }
+    val pointed = if (m.tutorial.text("task") != "complete") null
+    else rows.firstOrNull { it.text("kind") != "folder" && !it.optBoolean("closed") }?.text("id")
     LaunchedEffect(list, window.place) { if (window.place == Place("list", scope)) window.picked.retainAll(list.strings("visible").toSet()) }
     LaunchedEffect(state.canScrollForward, rows.size) {
         if (!state.canScrollForward && list.optBoolean("more")) window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
@@ -152,10 +154,19 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
             items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
                 Box(Modifier.slice(false, false).then(if (cards) Modifier.padding(horizontal = s(2), vertical = s(1)) else Modifier)) {
                     if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
-                    else TaskRow(m, window, scope, list, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList())
+                    else Column {
+                        val first = row.text("id") == pointed
+                        if (first) Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-complete", tr("状態を押して完了にする")) }
+                        TaskRow(m, window, scope, list, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList(), first)
+                    }
                 }
             }
-            if (m.edits) item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
+            if (m.edits) item("quick") {
+                Column(Modifier.foot().slice(false, true)) {
+                    if (m.tutorial.text("task") == "add") Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-add", tr("ここに書いて Enter")) }
+                    QuickAdd(m, window, scope, list)
+                }
+            }
         }
         if (m.edits) Box(Modifier.align(Alignment.BottomEnd).foot().padding(end = s(6), bottom = u(16))) {
             Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = tr("新しいタスク"), tag = "fab", run = add) }
@@ -361,7 +372,7 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
 }
 
 @Composable
-private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, row: JSONObject, card: Boolean, among: List<String>) {
+private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, row: JSONObject, card: Boolean, among: List<String>, pointed: Boolean) {
     val id = row.text("id")
     val picked = id in window.picked
     val closed = row.optBoolean("closed")
@@ -390,7 +401,7 @@ private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, 
         }
         Row(Modifier.padding(start = s(8)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
             for (cell in row.rows("cells")) key(cell.text("id")) {
-                ColumnCell(m, id, cell, { at -> m.setMenu(at, list.obj("columnMenus").rows(cell.text("id"))) { window.ask(scope, it) } }) {
+                ColumnCell(m, id, cell, pointed, { at -> m.setMenu(at, list.obj("columnMenus").rows(cell.text("id"))) { window.ask(scope, it) } }) {
                     window.comment = it
                     window.task = id
                 }
@@ -400,10 +411,12 @@ private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, 
 }
 
 @Composable
-private fun ColumnCell(m: Mobile, id: String, cell: JSONObject, hold: (Rect) -> Unit, comment: (String) -> Unit) {
+private fun ColumnCell(m: Mobile, id: String, cell: JSONObject, pointed: Boolean, hold: (Rect) -> Unit, comment: (String) -> Unit) {
     val text: @Composable () -> Unit = { Quiet(cell.text("text"), Modifier.widthIn(max = 240.dp), Size.SM, lines = 1) }
     when (val column = cell.text("id")) {
-        "status" -> Cell("status:$id", { m.menuOf(it, "status", "id" to id) }, hold = hold) { StatusBadge(cell.obj("status")) }
+        "status" -> Box(if (pointed) Modifier.border(2.dp, C.primary, CircleShape) else Modifier) {
+            Cell("status:$id", { m.menuOf(it, "status", "id" to id) }, hold = hold) { StatusBadge(cell.obj("status")) }
+        }
         "priority" -> Cell("priority:$id", { m.menuOf(it, "priority", "id" to id) }, hold = hold) { PriorityLabel(cell.obj("priority")) }
         "assignee" -> Cell("people:$id", { m.menuOf(it, "people", "id" to id) }, hold = hold) { People(cell.rows("people")) }
         "due" -> Cell("due:$id", { m.pickDate(it, id, "due", cell.text("value")) }, hold = hold) {

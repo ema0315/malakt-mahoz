@@ -394,6 +394,7 @@ struct Branch: Equatable {
         let parts = files.compactMap(\.part)
         files = []
         deliver(text, parts)
+        m.tutorialSent()
     }
 
     func absorb(_ text: String) {

@@ -61,6 +61,9 @@ pub enum Act {
     HideAiPromo {
         on: bool,
     },
+    Tutorial {
+        step: crate::tutorial::Turn,
+    },
     DeleteArtifact {
         id: Id,
     },
@@ -211,6 +214,12 @@ fn import(s: &mut Store, place: Option<&str>, path: &Path) -> Result<Value> {
 
 impl Act {
     pub fn run(self, s: &mut Store) -> Result<Value> {
+        let done = self.carried_out(s)?;
+        crate::tutorial::watch(s)?;
+        Ok(done)
+    }
+
+    fn carried_out(self, s: &mut Store) -> Result<Value> {
         match self {
             Act::AskUndo { redo } => return asked(s, redo),
             Act::Undo { step } => {
@@ -299,6 +308,10 @@ impl Act {
                 let column = Column::of(&id)
                     .ok_or_else(|| Error::Invalid(say!("列がありません: {id}", id)))?;
                 columns::hide(s, column, hidden)?;
+                done()
+            }
+            Act::Tutorial { step } => {
+                crate::tutorial::turn(s, step)?;
                 done()
             }
             Act::HideAiPromo { on } => {

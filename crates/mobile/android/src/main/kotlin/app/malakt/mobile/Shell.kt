@@ -83,6 +83,7 @@ fun App(m: Mobile) {
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 ) { key(m.window.key) { Page(m, m.window) } }
             }
+            if (!shut) TutorialCard(m, Modifier.align(Alignment.BottomCenter))
             if (!shut) ThreadCover(m)
             AnimatedContent(
                 if (shut) m.locked else null, Modifier.fillMaxSize(),
@@ -609,6 +610,7 @@ private fun MenuPage(m: Mobile, window: Window) {
         if (m.drafts.left.isNotEmpty()) NavLink(tr("書きかけ"), "pen", count = m.drafts.left.size) { m.unfinished() }
         NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), run = go(Place("list", "all")))
         NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), run = go(Place("list", "unfiled")))
+        NavLink(tr("チュートリアル"), "circle-question-mark") { m.startTutorial() }
         Group(tr("ワークスペース"), "layers", tr("ワークスペースを追加")) { m.act("new_workspace") { m.naming = it.text("id") } }
         val spaces = shell.rows("workspaces")
         val hidden = mutableSetOf<String>()

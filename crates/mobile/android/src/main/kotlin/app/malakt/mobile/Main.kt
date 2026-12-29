@@ -99,6 +99,7 @@ class Main : ComponentActivity() {
             if (offersAi) {
                 if (client.untouched) client.offerLook()
                 client.offerAi()
+                client.tutorialOffered = true
             }
         }
     }

@@ -148,6 +148,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #else
         if m.untouched { m.offerLook() }
         m.offerAi()
+        m.tutorialOffered = true
         #endif
     }
 
