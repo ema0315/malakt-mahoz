@@ -3,7 +3,7 @@ package app.malakt.mobile
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
@@ -129,7 +130,8 @@ fun LockScreen(m: Mobile, locked: Boolean) {
             LaunchedEffect(m.profile) { greeter = m.greeter() }
             if (greeter?.optBoolean("shows") != false) {
                 LockBot(greeter?.optJSONObject("face"))
-                Box(Modifier.size(s(20), s(3)).background(C.foreground.copy(alpha = .1f), CircleShape))
+                val shade = C.foreground.copy(alpha = .1f)
+                Box(Modifier.testTag("lock-shadow").size(58.dp, 6.dp).drawBehind { drawOval(shade) })
             }
             Txt(greeting(m.greeting), Modifier.padding(horizontal = s(4)), size = 2f, bold = true, align = TextAlign.Center)
             Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
@@ -146,17 +148,19 @@ private fun greeting(turn: Int): String {
     return if (all.isEmpty()) tr("おかえりなさい！") else tr(all[turn % all.size])
 }
 
+private val InOut = Easing { if (it < .5f) 2 * it * it else 1 - 2 * (1 - it) * (1 - it) }
+
 @Composable
 private fun LockBot(face: JSONObject?) {
     val at = if (Look.still) null else rememberInfiniteTransition(label = "").animateFloat(
-        1f, -1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "",
+        1f, -1f, infiniteRepeatable(tween(1400, easing = InOut), RepeatMode.Reverse), label = "",
     )
-    val size = s(32)
-    Box(Modifier.size(size).graphicsLayer { translationY = (at?.value ?: 0f) * s(2).toPx() }, Alignment.Center) {
+    val size = 102.dp
+    Box(Modifier.graphicsLayer { translationY = (at?.value ?: 0f) * size.toPx() * .12f }.testTag("lock-bot").size(size), Alignment.Center) {
         if (face == null) return@Box
         if (face.text("icon").isNotEmpty()) Face(face, size)
         else Box(Modifier.size(size).background(C.primary.copy(alpha = .16f), CircleShape), Alignment.Center) {
-            Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = s(18), tint = C.primary)
+            Icon("bot", Modifier.graphicsLayer { rotationZ = -6f }, size = size * .5625f, tint = C.primary)
         }
     }
 }

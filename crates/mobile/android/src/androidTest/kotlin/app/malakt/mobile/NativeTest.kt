@@ -1311,6 +1311,43 @@ open class NativeTest : Screens() {
         unlock()
     }
 
+    @Test fun theBotOfTheLockScreenBobsAsOnTheComputer() {
+        fun phone(command: String) = ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString().trim() }
+        val speed = "global animator_duration_scale"
+        val before = phone("settings get $speed")
+        try {
+            phone("settings put $speed 1")
+            on { Look.still = false }
+            until { !Look.still }
+            on {
+                authentication = mine to true
+                verified(true)
+            }
+            ui.mainClock.autoAdvance = false
+            ui.runOnUiThread { m.lock() }
+            ui.waitUntil(WAIT) {
+                ui.mainClock.advanceTimeByFrame()
+                shown("lock-bot")
+            }
+            val tops = (1..28).map {
+                ui.mainClock.advanceTimeBy(100)
+                ui.onNodeWithTag("lock-bot", true).fetchSemanticsNode().boundsInRoot.top
+            }
+            with(ui.density) {
+                assertEquals(24.5.dp.toPx(), tops.max() - tops.min(), 2.dp.toPx())
+                val face = ui.onNodeWithTag("lock-bot", true).fetchSemanticsNode().size
+                assertEquals(102.dp.toPx(), face.width.toFloat(), 1f)
+                val shadow = ui.onNodeWithTag("lock-shadow", true).fetchSemanticsNode().size
+                assertEquals(58.dp.toPx(), shadow.width.toFloat(), 1f)
+            }
+            ui.mainClock.autoAdvance = true
+            unlock()
+        } finally {
+            ui.mainClock.autoAdvance = true
+            phone(if (before == "null") "settings delete $speed" else "settings put $speed $before")
+        }
+    }
+
     @Test fun whatIsBeingWrittenIsStillThereAfterTheLock() {
         val space = change("new_workspace").text("id")
         on { spaceSettings(space) }
