@@ -3,7 +3,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-const COMMITS: &str = "https://github.com/ema0315/malakt-mahoz/commit/";
+pub const COMMITS: &str = "https://github.com/ema0315/malakt-mahoz/commit/";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Build {
@@ -110,7 +110,7 @@ pub fn commit_link(id: &'static str, build: &Build, cx: &App) -> Option<impl Int
 
 #[cfg(test)]
 mod tests {
-    use super::Build;
+    use super::{Build, COMMITS};
 
     #[test]
     fn a_release_build_shows_only_its_version() {
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(build.short().as_deref(), Some("0123456"));
         assert_eq!(
             build.page().as_deref(),
-            Some("https://github.com/ema0315/malakt-mahoz/commit/0123456789abcdef0123456789abcdef01234567")
+            Some(format!("{COMMITS}0123456789abcdef0123456789abcdef01234567").as_str())
         );
     }
 }

@@ -26,6 +26,17 @@ private val PICTURE get() = u(160)
 
 private val LINK = Regex("https?://[!#-;=?-\\[\\]-_a-~]+", RegexOption.IGNORE_CASE)
 
+private fun trimmedLink(found: String): String {
+    var link = found
+    while (link.isNotEmpty()) {
+        val last = link.last()
+        val unbalanced = last == ')' && link.count { it == '(' } < link.count { it == ')' }
+        if (last !in ".,:;!?'*_~" && !unbalanced) break
+        link = link.dropLast(1)
+    }
+    return link
+}
+
 fun stepText(text: String, detail: String) = if (detail.isEmpty()) text else "$text\n$detail"
 
 @Composable
@@ -34,7 +45,7 @@ fun stepMenu(at: () -> Rect, text: String, linkFrom: String = text): () -> Unit 
     val clipboard = LocalClipboardManager.current
     val opener = LocalUriHandler.current
     return {
-        val url = LINK.find(linkFrom)?.value?.trimEnd('.', ',', ':', ';', '!', '?', '\'', '*', '_', '~')
+        val url = LINK.find(linkFrom)?.value?.let(::trimmedLink)
         layers.menu(at(), listOfNotNull(
             Choice(tr("コピー"), "copy") { clipboard.setText(AnnotatedString(text)) },
             url?.let { Choice(tr("ブラウザで開く"), "external-link") { runCatching { opener.openUri(it) } } },

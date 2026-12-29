@@ -62,7 +62,7 @@ impl Progress {
             self.done.clear();
             self.base = None;
         }
-        self.base.get_or_insert(now);
+        self.base = Some(now);
     }
 
     pub fn close(&mut self) {
@@ -225,11 +225,11 @@ mod tests {
     fn each_built_in_agent_of_the_tutorial_has_its_page() {
         assert_eq!(
             guide_url("acp-claude", true).unwrap(),
-            "https://malakt-mahoz.ema0315.link/ja/docs/bot-claude-code"
+            format!("{SITE}/ja/docs/bot-claude-code")
         );
         assert_eq!(
             guide_url("acp-grok", false).unwrap(),
-            "https://malakt-mahoz.ema0315.link/docs/bot-grok"
+            format!("{SITE}/docs/bot-grok")
         );
         assert_eq!(guide_url("acp-qwen", true), None);
     }

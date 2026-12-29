@@ -2254,17 +2254,21 @@ impl Terms {
     }
 
     pub(crate) fn refresh_artifacts(&mut self, cx: &mut Context<Self>) {
-        if self.remote {
+        let remote = self.remote;
+        if !self
+            .pages
+            .iter()
+            .any(|p| (!remote || p.preview) && crate::artifact::is_page(&p.url))
+        {
             return;
         }
-        if !self.pages.iter().any(|p| crate::artifact::is_page(&p.url)) {
-            return;
+        if !remote {
+            self.reload_net(cx);
         }
-        self.reload_net(cx);
         let mut failed = None;
         {
             let store = &self.db.read(cx).store;
-            for page in &mut self.pages {
+            for page in self.pages.iter_mut().filter(|p| !remote || p.preview) {
                 let Some(id) = crate::artifact::id_in(&page.url) else {
                     page.artifact_at = None;
                     continue;

@@ -194,7 +194,7 @@ impl Mirror {
 
     fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
         let text = text.to_string();
-        let failures = failures(std::slice::from_ref(&text));
+        let failures = failures(std::slice::from_ref(&text), cx.global::<Reminders>().target);
         crate::faults::raise_with(KEY, vec![text.clone()], text, failures, cx);
     }
 
@@ -296,7 +296,7 @@ impl Mirror {
             crate::faults::recover(KEY, cx);
         } else {
             let text = failure_text(&errors);
-            let failures = failures(&errors);
+            let failures = failures(&errors, cx.global::<Reminders>().target);
             crate::faults::raise_with(KEY, errors, text, failures, cx);
         }
         if std::mem::take(&mut self.again) && !changed {
@@ -305,12 +305,16 @@ impl Mirror {
     }
 }
 
-fn failures(errors: &[String]) -> Vec<Failure> {
+fn failures(errors: &[String], target: Option<Target>) -> Vec<Failure> {
     let troubles: Vec<Trouble> = errors
         .iter()
         .map(|e| Trouble::new("", Reason::Failed, e.clone()))
         .collect();
-    Failure::grouped(say!("リマインダー連携"), Place::Notices, &troubles)
+    let place = match target {
+        Some(Target::Reminders) => Place::Sync,
+        _ => Place::Notices,
+    };
+    Failure::grouped(say!("リマインダー連携"), place, &troubles)
 }
 
 fn failure_text(errors: &[String]) -> String {

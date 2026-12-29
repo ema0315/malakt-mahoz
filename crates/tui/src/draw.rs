@@ -867,7 +867,14 @@ fn noticed(
     let height = area.height as usize;
     let first = lines.iter().position(|l| l.at == chosen).unwrap_or(0);
     let last = lines.iter().rposition(|l| l.at == chosen).unwrap_or(0);
-    let skip = (last + 1).saturating_sub(height).min(first);
+    let mut skip = (last + 1).saturating_sub(height).min(first);
+    let expanded =
+        chosen.is_some_and(|at| listed.opened.as_deref() == Some(app.notices[at].id.as_str()));
+    if expanded {
+        let below = (last + 1).saturating_sub(height).max(first) - first;
+        listed.scroll.set(listed.scroll.get().min(below));
+        skip = skip.max(first.min(last)) + listed.scroll.get();
+    }
     for (y, shown) in lines.into_iter().skip(skip).take(height).enumerate() {
         let line = row(area, y as u16);
         if let Some(ix) = shown.at {
@@ -2356,7 +2363,12 @@ fn foot_keys(app: &App) -> Vec<(&'static str, &'static str)> {
             Some(Pane::Settings { .. }) => vec![("Enter", say!("変更"))],
             Some(Pane::Pages(_)) => vec![("Enter", say!("アプリで開く"))],
             Some(Pane::Home(_)) => vec![("Enter", say!("開く")), ("m", say!("自分の担当だけ"))],
-            Some(Pane::Notices(listed)) if listed.opened.is_some() => {
+            Some(Pane::Notices(listed))
+                if listed.opened.as_deref()
+                    == notices::chosen(&app.notices, listed.held.as_deref())
+                        .map(|at| app.notices[at].id.as_str())
+                    && listed.opened.is_some() =>
+            {
                 vec![("Enter", say!("閉じる")), ("c", say!("コピー"))]
             }
             Some(Pane::Notices(_)) => vec![("Enter", say!("開く")), ("Space", say!("完了"))],

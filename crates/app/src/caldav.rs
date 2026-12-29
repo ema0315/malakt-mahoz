@@ -454,6 +454,7 @@ impl Syncer {
             Ok(r) => r,
             Err(malakt_core::Error::NotFound(_)) => {
                 self.states.remove(id);
+                cx.notify();
                 self.rest(id, cx);
                 return None;
             }
@@ -473,6 +474,7 @@ impl Syncer {
         };
         if input.calendars.is_empty() {
             self.states.remove(id);
+            cx.notify();
             self.rest(id, cx);
             return None;
         }
