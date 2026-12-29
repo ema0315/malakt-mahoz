@@ -4287,7 +4287,7 @@ open class NativeTest : Screens() {
         until { "> 吾輩は猫" in pane.sheet.text().lines() }
         assertNull(m.layers.notice)
         capture("pc-terminal")
-        val tabs = ui.onNodeWithTag("pane-add").fetchSemanticsNode().boundsInRoot
+        val tabs = ui.onNodeWithTag("pane-list").fetchSemanticsNode().boundsInRoot
         assertNotEquals(PAPER.toArgb(), screenshot().getPixel(tabs.left.toInt(), tabs.top.toInt()))
     }
 
