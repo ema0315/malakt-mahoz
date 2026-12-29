@@ -194,8 +194,11 @@ jobs:
         run: |
           cp packaging/minimum-os dist/
           (cd dist && sha256sum * > SHA256SUMS)
+          last=$(sh scripts/version.sh last)
+          set --
+          if [ -n "$last" ]; then set -- --notes-start-tag "v$last"; fi
           gh release create "v$VERSION" dist/* \
-            --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+            --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes "$@"
       - id: site
         continue-on-error: true
         uses: actions/create-github-app-token@v3

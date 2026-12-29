@@ -412,6 +412,211 @@ fn the_android_app_is_signed_with_the_kept_key() {
     );
 }
 
+#[test]
+fn an_early_tag_leaves_the_version_numbers_alone() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#17)");
+    release.git(&["tag", "v1.4.20261209"]);
+    let head = release.commit("k3vd", "w8pz (#17)");
+    release.git(&["tag", &format!("early-{head}")]);
+    assert_eq!(release.version("last"), "1.4.20261209");
+    assert_eq!(release.version("next"), "1.4.20261210");
+    assert_eq!(release.version("current"), "1.4.20261209");
+}
+
+#[test]
+fn release_notes_start_at_the_last_release_not_at_an_early_tag() {
+    let workflow = checked_out(script("../.github/workflows/release.yml"));
+    assert!(workflow.contains("set -- --notes-start-tag \"v$last\""));
+    assert!(workflow.contains("--generate-notes \"$@\"\n"));
+}
+
+#[test]
+fn each_tested_os_asks_for_its_early_build_only_from_main() {
+    let workflow = checked_out(script("../.github/workflows/ci.yml"));
+    let (_, test) = workflow.split_once("\n  test:\n").unwrap();
+    let (test, _) = test.split_once("\n  bench:\n").unwrap();
+    let (_, after) = test
+        .split_once("run: HOME=\"$MAC_HOME\" mise run test\n")
+        .unwrap();
+    assert!(after.contains("        if: github.ref == 'refs/heads/main'\n"));
+    assert!(after.contains("actions/workflows/early.yml/dispatches"));
+}
+
+#[test]
+fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
+    let early = checked_out(script("../.github/workflows/early.yml"));
+    let release = checked_out(script("../.github/workflows/release.yml"));
+    assert!(early.contains("\n  build:\n") && release.contains("\n  build:\n"));
+    assert!(early.contains("          save-cache: 'false'\n"));
+    assert!(early.contains("mise run dist"));
+    assert!(early
+        .contains("      group: early-build-${{ inputs.os }}\n      cancel-in-progress: false\n"));
+    assert!(
+        early.contains("      group: early-wait-macos-aarch64\n      cancel-in-progress: true\n")
+    );
+    assert!(!early.contains("\n  push:"));
+}
+
+#[cfg(unix)]
+struct Early {
+    place: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Early {
+    fn new() -> Self {
+        let early = Self {
+            place: tempfile::tempdir().unwrap(),
+        };
+        fake_command(
+            early.place.path(),
+            "gh",
+            r#"echo "$*" >> calls
+case "$*" in
+  *"--json assets"*) echo minimum-os ;;
+  *"dist/minimum-os") [ -z "$TAKEN" ] ;;
+  "release view "*) [ -f made ] ;;
+  "release create "*) touch made ;;
+  *early.yml/runs*) echo "$NEWEST" ;;
+esac"#,
+        );
+        early
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) {
+        let done = clean("sh")
+            .arg(script("early.sh"))
+            .args(args)
+            .current_dir(self.place.path())
+            .env("PATH", path_with(self.place.path()))
+            .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.place.path().join("calls")).unwrap_or_default()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_build_is_a_prerelease_of_its_commit_with_the_hash_uploaded_last() {
+    let early = Early::new();
+    let dist = early.place.path().join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::create_dir_all(early.place.path().join("packaging")).unwrap();
+    std::fs::write(early.place.path().join("packaging/minimum-os"), "k3vd").unwrap();
+    std::fs::write(
+        dist.join("malakt-mahoz-v1.4.20261209-linux-x86_64.tar.gz"),
+        "k3vd",
+    )
+    .unwrap();
+    early.run(&["pack", "1.4.20261209", "linux-x86_64"], &[]);
+    let sum = std::fs::read_to_string(dist.join("malakt-mahoz-early-linux-x86_64.tar.gz.sha256"))
+        .unwrap();
+    assert_eq!(
+        sum,
+        "0a1740c6d6f2c60e20556328f879f7f65bdaa2e5fc13cded7666b4aad7230081  malakt-mahoz-early-linux-x86_64.tar.gz\n"
+    );
+    early.run(&["publish", "0123456789abcdef", "linux-x86_64"], &[]);
+    assert_eq!(
+        early.calls(),
+        "release view early-0123456789abcdef\n\
+         release create early-0123456789abcdef --target 0123456789abcdef --prerelease --latest=false --title early-0123456 --notes \n\
+         release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz --clobber\n\
+         release upload early-0123456789abcdef dist/minimum-os\n\
+         release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz.sha256 --clobber\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_build_goes_on_when_another_os_already_put_the_shared_file() {
+    let early = Early::new();
+    let dist = early.place.path().join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("malakt-mahoz-early-windows-x86_64.zip"), "k3vd").unwrap();
+    early.run(
+        &["publish", "0123456789abcdef", "windows-x86_64"],
+        &[("TAKEN", "1")],
+    );
+    assert!(early
+        .calls()
+        .ends_with("dist/malakt-mahoz-early-windows-x86_64.zip.sha256 --clobber\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_that_gave_up_the_mac_is_asked_again_only_while_it_is_the_newest() {
+    for (newest, asked) in [("27", true), ("28", false)] {
+        let early = Early::new();
+        early.run(
+            &["again", "0123456789abcdef", "macos-aarch64"],
+            &[("GITHUB_RUN_ID", "27"), ("NEWEST", newest)],
+        );
+        assert_eq!(early.calls().contains("early.yml/dispatches"), asked);
+    }
+}
+
+#[cfg(unix)]
+fn built_while(job: &str) -> (String, bool) {
+    let place = tempfile::tempdir().unwrap();
+    fake_command(
+        place.path(),
+        "curl",
+        r#"for last; do :; done
+case "$last" in
+  *status=queued*) echo '{"workflow_runs":[{"id":17,"path":".github/workflows/k3vd.yml"}]}' ;;
+  *status=in_progress*) echo '{"workflow_runs":[]}' ;;
+  *runs/17/jobs*) echo "{\"jobs\":[$JOB]}" ;;
+esac"#,
+    );
+    let output = place.path().join("output");
+    std::fs::write(&output, "").unwrap();
+    let done = clean("bash")
+        .arg(script("mac-turn.sh"))
+        .args(["run", "sh", "-c", "sleep 1; touch built"])
+        .current_dir(place.path())
+        .env("PATH", path_with(place.path()))
+        .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
+        .env("GITHUB_OUTPUT", &output)
+        .env("GH_TOKEN", "k3vd")
+        .env("JOB", job)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    (
+        std::fs::read_to_string(&output).unwrap(),
+        place.path().join("built").exists(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_build_stops_when_another_job_waits_for_the_mac() {
+    let waiting = r#"{"id":7,"status":"queued","labels":["self-hosted","macOS"]}"#;
+    assert_eq!(built_while(waiting), ("yielded=true\n".to_owned(), false));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_build_goes_on_while_only_other_runners_are_waited_for() {
+    let elsewhere = r#"{"id":7,"status":"queued","labels":["ubuntu-latest"]}"#;
+    assert_eq!(built_while(elsewhere), (String::new(), true));
+}
+
 const PHONE_PATHS: &str = "on:\n  push:\n    paths:\n      - crates/mobile/**\n      - Cargo.lock\n  workflow_dispatch:\n";
 
 fn tested_on_phones() -> (Release, String) {
@@ -771,7 +976,9 @@ fn a_benchmark_that_fails_fails_its_job() {
 #[test]
 fn only_main_saves_the_build_cache_that_the_stack_restores() {
     let setup = checked_out(script("../.github/actions/setup/action.yml"));
-    assert!(setup.contains("        save-if: ${{ github.ref == 'refs/heads/main' }}\n"));
+    assert!(setup.contains(
+        "        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}\n"
+    ));
     let (before, _) = setup.split_once("Swatinem/rust-cache").unwrap();
     assert!(before.contains("git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain\n"));
     let job = |name: &str| {
@@ -1436,7 +1643,7 @@ fn only_main_and_manual_runs_reach_the_own_mac() {
             .take_while(|line| line.is_empty() || line.starts_with(' '))
             .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
             .collect();
-        if own.last().unwrap() == "release.yml" {
+        if ["early.yml", "release.yml"].contains(&own.last().unwrap().as_str()) {
             assert_eq!(triggers, ["  workflow_dispatch:"]);
         } else {
             assert_eq!(triggers, ["  push:", "  workflow_dispatch:"]);
@@ -1444,7 +1651,7 @@ fn only_main_and_manual_runs_reach_the_own_mac() {
         }
     }
     own.sort();
-    assert_eq!(own, ["ci.yml", "ios.yml", "release.yml"]);
+    assert_eq!(own, ["ci.yml", "early.yml", "ios.yml", "release.yml"]);
 }
 
 #[test]

@@ -36,6 +36,9 @@ jobs:
     name: テスト（${{ matrix.name }}）
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +71,17 @@ jobs:
         if: matrix.own
         timeout-minutes: 25
         run: HOME="$MAC_HOME" mise run test
+      - name: この OS のアーリー版のビルドを起動する
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.name }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/early.yml/dispatches" \
+            -d "{\"ref\":\"main\",\"inputs\":{\"os\":\"$NAME\",\"commit\":\"$GITHUB_SHA\"}}"
       - name: macOS のクラッシュの記録を出す
         if: failure() && runner.os == 'macOS'
         shell: bash

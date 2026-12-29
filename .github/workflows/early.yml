@@ -1,0 +1,133 @@
+name: アーリー版
+run-name: アーリー版（${{ inputs.os }}）
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: テストが通った OS
+        required: true
+        type: choice
+        options: [linux-x86_64, macos-aarch64, windows-x86_64]
+      commit:
+        description: テストが通った main のコミット
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  wait:
+    name: 手元の Mac が空くのを待つ
+    if: inputs.os == 'macos-aarch64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: early-wait-macos-aarch64
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/mac-turn.sh wait
+
+  build:
+    name: ビルド（${{ inputs.os }}）
+    needs: wait
+    if: ${{ !cancelled() && (needs.wait.result == 'success' || needs.wait.result == 'skipped') }}
+    runs-on: ${{ fromJSON(inputs.os == 'macos-aarch64' && '["self-hosted","macOS"]' || inputs.os == 'windows-x86_64' && '"windows-latest"' || '"ubuntu-24.04"') }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: early-build-${{ inputs.os }}
+      cancel-in-progress: false
+    outputs:
+      yielded: ${{ steps.dist.outputs.yielded }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          clean: ${{ inputs.os != 'macos-aarch64' }}
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
+      - name: 公開中のバージョンとコミットを入れる
+        shell: bash
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          base=$(sh scripts/version.sh current)
+          sh scripts/version.sh write "$base"
+          echo "MALAKT_BASE_VERSION=$base" >> "$GITHUB_ENV"
+          echo "MALAKT_COMMIT=$COMMIT" >> "$GITHUB_ENV"
+      - name: ビルドする
+        id: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            bash scripts/mac-turn.sh run mise run dist
+          else
+            mise run dist
+          fi
+      - name: まとめる
+        if: steps.dist.outputs.yielded != 'true'
+        shell: bash
+        env:
+          NAME: ${{ inputs.os }}
+        run: |
+          bin=target/dist/malakt-mahoz
+          if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
+          scripts/package.sh "$MALAKT_BASE_VERSION" "$NAME" "$bin"
+          sh scripts/early.sh pack "$MALAKT_BASE_VERSION" "$NAME"
+      - uses: actions/upload-artifact@v6
+        if: steps.dist.outputs.yielded != 'true'
+        with:
+          name: early
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: プレリリースに載せる
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.yielded != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: early
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          NAME: ${{ inputs.os }}
+        run: sh scripts/early.sh publish "$COMMIT" "$NAME"
+
+  again:
+    name: 手元の Mac を譲ったのでやり直す
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.yielded == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          NAME: ${{ inputs.os }}
+        run: sh scripts/early.sh again "$COMMIT" "$NAME"
