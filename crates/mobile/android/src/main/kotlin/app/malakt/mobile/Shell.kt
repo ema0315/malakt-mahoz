@@ -777,7 +777,7 @@ fun Name(
     m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, boxed: Boolean = false,
     save: (String) -> Unit,
 ) {
-    if (m.naming != id) {
+    if (m.naming != id || LocalLeaving.current) {
         Txt(name, modifier, size, bold = bold, lines = 1)
         return
     }

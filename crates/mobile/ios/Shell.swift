@@ -1090,6 +1090,7 @@ private struct Tinted: View {
 }
 
 struct Name: View {
+    @Environment(\.leaving) private var leaving
     @ObservedObject private var m: Mobile
     private let id: String
     private let name: String
@@ -1114,7 +1115,7 @@ struct Name: View {
     }
 
     var body: some View {
-        if m.naming == id && !id.isEmpty { Naming(m: m, id: id, name: name, size: size, bold: bold, blank: blank, boxed: boxed, save: save) }
+        if m.naming == id && !id.isEmpty && !leaving { Naming(m: m, id: id, name: name, size: size, bold: bold, blank: blank, boxed: boxed, save: save) }
         else { Txt(name, size: size, bold: bold, lines: 1) }
     }
 }
