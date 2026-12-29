@@ -115,6 +115,7 @@ fn index_line(tool: &ToolDef) -> String {
         "get_time_stats" => "estimated vs actual time",
         "set_time_basis" => "duration start and end",
         "create_catch_rule" => "external notifications",
+        "get_notice_keep" | "set_notice_keep" => "how long notifications are kept",
         "get_done_notices" | "set_done_notices" => "completion ticket notifications",
         "navigate" => "open app screen",
         "pane" => "split view",

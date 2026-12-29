@@ -87,6 +87,7 @@ bot の返事を書くエージェント（Cursor のサブスクリプション
 | `create_person` / `update_person` / `delete_person` | 担当者を作る、名前・メモ・使うワークスペースを変える、削除する。`create_person` に `workspace_id` を渡すと、そのワークスペースの担当者になる |
 | `list_categories` / `list_notices` / `mark_notices_read` | ラベルの一覧（ラベルはワークスペースごと。`workspace_id` を省くと、いちばん上のワークスペースごとに分けて返す）、通知の一覧、通知を既読にする |
 | `get_due_alerts` / `set_due_alerts` | 期限をいつ知らせるか（全体の標準と、タスクごとの上書き） |
+| `get_notice_keep` / `set_notice_keep` | 通知の保存期間 |
 | `get_done_notices` / `set_done_notices` | ほかの人が完了を報告したときに知らせるか（オン・オフ、知らせるとき、役、知らせない担当者・ワークスペース） |
 | `set_repeat` | タスクに繰り返し（毎日・毎週◯曜・毎月◯日・毎年、何日・何週間ごと、次の回を作る時刻）を付ける・変える・外す。`ai_instruction` で、回を作ったときにアプリの AI に頼むことを書く（[docs/repeat.md](repeat.md)）。今の繰り返しは `get_task` の `repeat` |
 | `list_schedules` / `create_schedule` / `update_schedule` / `delete_schedule` | 定時タスク（決まった時刻に雛形から新しいタスクを作る。ワークスペースごとと未所属）を読む、追加する、変える、削除する。雛形にはタスクと同じ項目（URL・状態・優先度・開始日・期限・通知・進捗・予想工数・所要時間の基準・担当と役・ラベル・同期先・親タスク・説明・サブタスク）を入れられる。`ai_instruction` で、作ったタスクでアプリの AI に頼むことを書く（[docs/schedule.md](schedule.md)） |

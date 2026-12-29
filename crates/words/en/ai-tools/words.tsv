@@ -143,6 +143,8 @@ bot の指定が間違っていたため、実行できませんでした	Couldn
 外部通知のルールを取得	Get external notification rules
 外部通知のルールを変更	Change external notification rule
 外部通知のルールを追加: {name}	Add external notification rule: {name}
+通知の保存期間を取得	Get how long notifications are kept
+通知の保存期間を変更	Change how long notifications are kept
 完了の通知の設定を取得	Get completion notification settings
 完了の通知の設定を変更	Change completion notification settings
 完了チケットを取り消し	Revoke completion tickets

@@ -544,6 +544,7 @@ fn task_and_people_calls_are_summarized_by_what_they_do() {
         ("mark_notices_read", "通知を既読にする"),
         ("get_workspace_settings", "ワークスペースの設定を取得"),
         ("get_done_notices", "完了の通知の設定を取得"),
+        ("get_notice_keep", "通知の保存期間を取得"),
     ];
     for (name, text) in cases {
         assert_eq!(summary(name, &json!({})), text, "{name}");

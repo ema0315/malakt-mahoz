@@ -1408,6 +1408,11 @@ pub fn workspace_context(store: &Store, id: &str, include_done: bool) -> Result<
     Ok(out)
 }
 
+fn notice_keep_json(store: &Store) -> Result<Value, String> {
+    let keep = store.notice_keep().map_err(|e| e.to_string())?;
+    Ok(json!({"keep": keep.code()}))
+}
+
 fn done_notices_json(store: &Store) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let notices = store.done_notices().map_err(core)?;
@@ -2521,6 +2526,14 @@ fn execute_built_in(
                 json!({"read": ids.len()})
             }
         },
+        "get_notice_keep" => notice_keep_json(store)?,
+        "set_notice_keep" => {
+            let code = required(args, "keep")?;
+            let keep = malakt_core::notice::NoticeKeep::parse(&code)
+                .ok_or_else(|| format!("keep が正しくありません: {code}"))?;
+            store.set_notice_keep(keep).map_err(core)?;
+            notice_keep_json(store)?
+        }
         "get_done_notices" => done_notices_json(store)?,
         "set_done_notices" => {
             let mut notices = store.done_notices().map_err(core)?;
@@ -3893,6 +3906,8 @@ pub fn summary(name: &str, args: &Value) -> String {
         "list_notices" => say!("通知を取得").into(),
         "mark_notices_read" => say!("通知を既読にする").into(),
         "get_workspace_settings" => say!("ワークスペースの設定を取得").into(),
+        "get_notice_keep" => say!("通知の保存期間を取得").into(),
+        "set_notice_keep" => say!("通知の保存期間を変更").into(),
         "get_done_notices" => say!("完了の通知の設定を取得").into(),
         "set_done_notices" => say!("完了の通知の設定を変更").into(),
         "get_pomodoro" => say!("ポモドーロの状態を取得").into(),
@@ -7967,6 +7982,21 @@ mod tests {
                 &json!({"person": "zcqb7stw", "done": false})
             ),
             "担当者の完了を外す: zcqb7stw"
+        );
+    }
+
+    #[test]
+    fn the_keep_of_the_notices_is_read_and_changed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let got = run(&mut store, "get_notice_keep", json!({}));
+        assert_eq!(got, json!({"keep": "1w"}));
+        let set = run(&mut store, "set_notice_keep", json!({"keep": "3m"}));
+        assert_eq!(set, json!({"keep": "3m"}));
+        let bad = json!({"keep": "2w"});
+        assert!(execute(&mut store, None, "set_notice_keep", &bad).is_err());
+        assert_eq!(
+            store.notice_keep().unwrap(),
+            malakt_core::notice::NoticeKeep::Quarter
         );
     }
 
