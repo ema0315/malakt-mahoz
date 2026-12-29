@@ -299,12 +299,17 @@ fn finger_tests_that_need_a_prepared_app_run_on_it_one_at_a_time() {
     let tests = read("crates/mobile/tests/FingerTest.swift");
     let finger = read("crates/mobile/ios/finger-test.sh");
     let phone = read("crates/mobile/ios/phone-test.sh");
+    let prepared: Vec<&str> = finger
+        .lines()
+        .filter_map(|line| line.split_once("case \"$name\" in ")?.1.split_once(')'))
+        .flat_map(|(names, _)| names.split('|').map(str::trim))
+        .collect();
     for test in tests.split("    func test").skip(1) {
         if !test.contains("launchEnvironment[\"MALAKT_FINGER_") {
             continue;
         }
         let name = format!("test{}", test.split('(').next().unwrap());
-        assert!(finger.contains(&format!("{name} ")), "{name}");
+        assert!(prepared.contains(&name.as_str()), "{name}");
         assert!(phone.contains(&format!("={name}\n")), "{name}");
     }
 }
