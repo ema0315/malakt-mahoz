@@ -103,7 +103,13 @@ fn look(s: &mut Store, asked: &Values, web: Web) -> Result<Value> {
 
 fn hosts<'a>(m: &'a Manifest, before: Option<&'a Manifest>) -> impl Iterator<Item = Value> + 'a {
     let lines = m.host_lines(before);
-    lines.map(|(host, name, added)| json!({"id":format!("net:{host}"),"name":name,"added":added}))
+    let added = before.is_some_and(|old| old.sends_files().is_none());
+    let sends = m
+        .sends_files()
+        .map(|name| json!({"id":"net:","name":name,"added":added}));
+    lines
+        .map(|(host, name, added)| json!({"id":format!("net:{host}"),"name":name,"added":added}))
+        .chain(sends)
 }
 
 fn keep(s: &mut Store, token: &str) -> Result<Value> {

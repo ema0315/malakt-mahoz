@@ -61,12 +61,14 @@ dir = "api"
 run = ["npm install --prefer-offline --no-audit --no-fund --silent", "node build.mjs --check", "npm test"]
 
 [tasks.plugin-example]
-description = "見本のプラグイン（examples/plugins/task-markdown）を WASM にビルドして plugin.wasm を作り直す"
-dir = "examples/plugins/task-markdown"
+description = "見本のプラグイン（examples/plugins）を WASM にビルドして plugin.wasm を作り直す"
+dir = "examples/plugins"
 run = [
   "rustup target add wasm32-unknown-unknown",
-  "cargo build --release --locked --target wasm32-unknown-unknown",
-  "node -e \"require('fs').copyFileSync('target/wasm32-unknown-unknown/release/task_markdown.wasm', 'plugin.wasm')\"",
+  "cargo build --release --locked --target wasm32-unknown-unknown --manifest-path task-markdown/Cargo.toml",
+  "node -e \"require('fs').copyFileSync('task-markdown/target/wasm32-unknown-unknown/release/task_markdown.wasm', 'task-markdown/plugin.wasm')\"",
+  "cargo build --release --locked --target wasm32-unknown-unknown --manifest-path file-text/Cargo.toml",
+  "node -e \"require('fs').copyFileSync('file-text/target/wasm32-unknown-unknown/release/file_text.wasm', 'file-text/plugin.wasm')\"",
 ]
 
 [tasks.hooks]

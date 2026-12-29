@@ -8,7 +8,10 @@ use wasmi::{
 };
 use wasmi_wasi::{WasiCtx, WasiCtxBuilder};
 
-use super::{answer, missing, Budget, CallTool, HOST_CALL_TOOL, HOST_REQUEST, MEMORY_PAGES};
+use super::{
+    answer, missing, Budget, CallTool, HOST_CALL_TOOL, HOST_READ_FILE, HOST_REQUEST, MEMORY_PAGES,
+};
+use crate::files::Files;
 use crate::web::Web;
 
 struct Host {
@@ -16,6 +19,7 @@ struct Host {
     wasi: WasiCtx,
     call: CallTool,
     web: Web,
+    files: Files,
     input: Vec<u8>,
     heap: Vec<u8>,
     vars: BTreeMap<String, Vec<u8>>,
@@ -234,6 +238,16 @@ fn link(linker: &mut Linker<Host>) -> Done<()> {
             host.put(out.as_bytes())
         },
     )?;
+    linker.func_wrap(
+        "extism:host/user",
+        HOST_READ_FILE,
+        |mut s: Run, p: u64| -> Done<u64> {
+            let host = s.data_mut();
+            let input = host.text(p)?;
+            let out = (host.files)(&input);
+            host.put(out.as_bytes())
+        },
+    )?;
     Ok(())
 }
 
@@ -268,6 +282,7 @@ pub fn call(
     input: &str,
     call: CallTool,
     web: Web,
+    files: Files,
     budget: &Arc<Budget>,
 ) -> Result<String, String> {
     let failed = |e: wasmi::Error| say!("プラグインを読み込めませんでした: {e}", e);
@@ -286,6 +301,7 @@ pub fn call(
         wasi: WasiCtxBuilder::new().build(),
         call,
         web,
+        files,
         input: input.as_bytes().to_vec(),
         heap: vec![0; 8],
         vars: BTreeMap::new(),
@@ -338,7 +354,8 @@ mod tests {
     fn run(wasm: &[u8], export: &str, input: &str, tool: CallTool) -> Result<String, String> {
         let budget = Arc::new(Budget::new(Duration::from_secs(2)));
         let web = crate::web::to(Vec::new());
-        call(wasm.to_vec(), export, input, tool, web, &budget)
+        let files = crate::files::to(Vec::new());
+        call(wasm.to_vec(), export, input, tool, web, files, &budget)
     }
 
     fn none() -> CallTool {
@@ -367,7 +384,10 @@ mod tests {
         let wasm = wat::parse_str(r#"(module (func (export "command") (result i32) unreachable))"#);
         let budget = Arc::new(Budget::new(Duration::from_secs(1)));
         let web = crate::web::to(Vec::new());
-        let failed = call(wasm.unwrap(), "command", "{}", none(), web, &budget);
+        let failed = {
+            let files = crate::files::to(Vec::new());
+            call(wasm.unwrap(), "command", "{}", none(), web, files, &budget)
+        };
         assert_eq!(
             failed.unwrap_err(),
             "プラグインの実行中にエラーが起きました"
@@ -381,7 +401,10 @@ mod tests {
         );
         let budget = Arc::new(Budget::new(Duration::from_millis(50)));
         let web = crate::web::to(Vec::new());
-        let stopped = call(wasm.unwrap(), "command", "{}", none(), web, &budget);
+        let stopped = {
+            let files = crate::files::to(Vec::new());
+            call(wasm.unwrap(), "command", "{}", none(), web, files, &budget)
+        };
         assert_eq!(stopped.unwrap_err(), "timeout");
     }
 

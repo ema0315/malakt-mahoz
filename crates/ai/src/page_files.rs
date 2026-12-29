@@ -32,16 +32,21 @@ fn collect(value: &Value, found: &mut Vec<String>) {
 }
 
 #[cfg(feature = "files")]
-pub use filling::{fill, Clip, Filled};
+pub use filling::{conversions, fill, Clip, Filled, Made};
+
+fn converts(form: &str) -> bool {
+    form.contains("__")
+}
 
 #[cfg(feature = "files")]
 mod filling {
+    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
     use malakt_words::say;
     use serde_json::{json, Map, Value};
 
-    use super::{CLIPBOARD, MARK};
+    use super::{converts, CLIPBOARD, MARK};
     use crate::files;
     use crate::tools::expand_dir;
 
@@ -124,13 +129,49 @@ mod filling {
         }
     }
 
-    pub fn fill(input: &Value, clip: Option<&Clip>) -> Result<Filled, String> {
+    pub type Made = BTreeMap<(String, String), String>;
+
+    pub fn conversions(input: &Value) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        asked(input, &mut found);
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    fn asked(value: &Value, found: &mut Vec<(String, String)>) {
+        match value {
+            Value::Object(map) if map.contains_key(MARK) => {
+                let text = |key: &str| map.get(key).and_then(Value::as_str);
+                if let (Some(path), Some(form), 2) = (text(MARK), text("as"), map.len()) {
+                    if converts(form) {
+                        let path = expand_dir(path).to_string_lossy().into_owned();
+                        found.push((form.to_owned(), path));
+                    }
+                }
+            }
+            Value::Object(map) => map.values().for_each(|v| asked(v, found)),
+            Value::Array(items) => items.iter().for_each(|v| asked(v, found)),
+            _ => {}
+        }
+    }
+
+    fn veiled(value: &Value, encoded: &mut Vec<String>) {
+        match value {
+            Value::String(text) => veil_later(text.clone(), VEIL_FROM, encoded),
+            Value::Object(map) => map.values().for_each(|v| veiled(v, encoded)),
+            Value::Array(items) => items.iter().for_each(|v| veiled(v, encoded)),
+            _ => {}
+        }
+    }
+
+    pub fn fill(input: &Value, clip: Option<&Clip>, made: &Made) -> Result<Filled, String> {
         let clipboard = clip
             .filter(|_| super::clips(&json!({ "input": input })))
             .map(|clip| json!({"kind": clip.kind(), "size": clip.size()}));
         let mut input = input.clone();
         let mut encoded = Vec::new();
-        replace(&mut input, clip, &mut encoded)?;
+        replace(&mut input, clip, made, &mut encoded)?;
         Ok(Filled {
             input,
             encoded,
@@ -141,20 +182,21 @@ mod filling {
     fn replace(
         value: &mut Value,
         clip: Option<&Clip>,
+        made: &Made,
         encoded: &mut Vec<String>,
     ) -> Result<(), String> {
         match value {
             Value::Object(map) if map.contains_key(MARK) || map.contains_key(CLIPBOARD) => {
-                *value = read(map, clip, encoded)?
+                *value = read(map, clip, made, encoded)?
             }
             Value::Object(map) => {
                 for v in map.values_mut() {
-                    replace(v, clip, encoded)?;
+                    replace(v, clip, made, encoded)?;
                 }
             }
             Value::Array(items) => {
                 for v in items {
-                    replace(v, clip, encoded)?;
+                    replace(v, clip, made, encoded)?;
                 }
             }
             _ => {}
@@ -165,6 +207,7 @@ mod filling {
     fn read(
         mark: &Map<String, Value>,
         clip: Option<&Clip>,
+        made: &Made,
         encoded: &mut Vec<String>,
     ) -> Result<Value, String> {
         let wrong = || {
@@ -176,11 +219,17 @@ mod filling {
         let form = mark
             .get("as")
             .and_then(Value::as_str)
-            .filter(|form| matches!(*form, "base64" | "data_url" | "text" | "bytes"))
+            .filter(|form| {
+                matches!(*form, "base64" | "data_url" | "text" | "bytes")
+                    || converts(form) && mark.contains_key(MARK)
+            })
             .filter(|_| mark.len() == 2)
             .ok_or_else(wrong)?;
         if let Some(asked) = mark.get(MARK) {
             let path = named(asked.as_str().ok_or_else(wrong)?)?;
+            if converts(form) {
+                return converted(made, form, &path, encoded);
+            }
             return shaped(load(&path)?, &path, form, VEIL_FROM, encoded);
         }
         if mark.get(CLIPBOARD) != Some(&Value::Bool(true)) {
@@ -200,6 +249,21 @@ mod filling {
             ),
             Some(Clip::Text(text)) => Ok(typed(text, form, encoded)),
         }
+    }
+
+    fn converted(
+        made: &Made,
+        tool: &str,
+        path: &Path,
+        encoded: &mut Vec<String>,
+    ) -> Result<Value, String> {
+        let key = (tool.to_owned(), path.to_string_lossy().into_owned());
+        let told = made
+            .get(&key)
+            .ok_or_else(|| say!("{name} というツールはありません", name = tool))?;
+        let value = serde_json::from_str(told).unwrap_or_else(|_| Value::String(told.clone()));
+        veiled(&value, encoded);
+        Ok(value)
     }
 
     fn typed(text: &str, form: &str, encoded: &mut Vec<String>) -> Value {
@@ -319,7 +383,7 @@ mod tests {
             ],
         });
         assert_eq!(
-            fill(&input, None).unwrap().input,
+            fill(&input, None, &Made::new()).unwrap().input,
             json!({
                 "k3vb8wza": path,
                 "y9fz3wqd": [
@@ -338,7 +402,12 @@ mod tests {
     fn a_data_url_of_an_image_names_the_type_of_its_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", b"\x89PNG\r\n\x1a\n");
-        let filled = fill(&json!({"$file": path, "as": "data_url"}), None).unwrap();
+        let filled = fill(
+            &json!({"$file": path, "as": "data_url"}),
+            None,
+            &Made::new(),
+        )
+        .unwrap();
         assert_eq!(filled.input, "data:image/png;base64,iVBORw0KGgo=");
     }
 
@@ -346,7 +415,7 @@ mod tests {
     fn a_file_that_cannot_be_sent_tells_what_to_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[0, 1, 2]);
-        let told = |mark: Value| fill(&mark, None).unwrap_err();
+        let told = |mark: Value| fill(&mark, None, &Made::new()).unwrap_err();
         assert!(told(json!({"$file": path})).contains("\"as\""));
         assert!(told(json!({"$file": path, "as": "k3vb8wza"})).contains("\"as\""));
         assert!(told(json!({"$file": "q7xk2mvp.bin", "as": "base64"})).contains("絶対パス"));
@@ -359,7 +428,7 @@ mod tests {
     fn an_echo_of_the_sent_content_is_hidden_from_the_answer() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[7; 48]);
-        let filled = fill(&json!({"$file": path, "as": "base64"}), None).unwrap();
+        let filled = fill(&json!({"$file": path, "as": "base64"}), None, &Made::new()).unwrap();
         let sent = filled.input.as_str().unwrap().to_owned();
         let told = filled.veil(format!("k3vb8wza {sent}"));
         assert!(
@@ -371,7 +440,8 @@ mod tests {
     #[test]
     fn the_clipboard_is_sent_in_the_asked_form_without_encoding_twice() {
         let ask = |form: &str| json!({"$clipboard": true, "as": form});
-        let sent = |clip: &Clip, form: &str| fill(&ask(form), Some(clip)).unwrap().input;
+        let sent =
+            |clip: &Clip, form: &str| fill(&ask(form), Some(clip), &Made::new()).unwrap().input;
         let url = Clip::Text("data:image/png;base64,iVBORw0KGgo=".into());
         assert_eq!(sent(&url, "text"), "data:image/png;base64,iVBORw0KGgo=");
         assert_eq!(sent(&url, "data_url"), "data:image/png;base64,iVBORw0KGgo=");
@@ -384,7 +454,7 @@ mod tests {
             sent(&image, "data_url"),
             "data:image/svg+xml;base64,PHN2Zy8+"
         );
-        assert!(fill(&ask("base64"), None).is_err());
+        assert!(fill(&ask("base64"), None, &Made::new()).is_err());
         assert!(clips(&json!({"input": ask("text")})));
         assert!(!clips(&json!({"input": {"k3vb8wza": "$clipboard"}})));
     }
@@ -392,10 +462,30 @@ mod tests {
     #[test]
     fn the_answer_tells_only_the_kind_and_size_of_the_clipboard() {
         let clip = Clip::Text("y9fz3wqd\nk3vb8wza".into());
-        let filled = fill(&json!({"$clipboard": true, "as": "text"}), Some(&clip)).unwrap();
+        let filled = fill(
+            &json!({"$clipboard": true, "as": "text"}),
+            Some(&clip),
+            &Made::new(),
+        )
+        .unwrap();
         assert_eq!(filled.clipboard, Some(json!({"kind": "text", "size": 17})));
         let told = filled.veil(r#"{"echo":"y9fz3wqd\nk3vb8wza"}"#.into());
         assert!(!told.contains("y9fz3wqd"), "{told}");
         assert!(!clip.described().contains("y9fz3wqd"));
+    }
+
+    #[test]
+    fn a_plugin_tool_named_as_the_form_fills_in_what_it_made() {
+        let tool = "q7xk2mvp__k3vn8rtc";
+        let input = json!({"h3nd8wzr": {"$file": "/t4hz9w", "as": tool}});
+        let asked = (tool.to_owned(), "/t4hz9w".to_owned());
+        assert_eq!(conversions(&input), [asked.clone()]);
+        assert!(conversions(&json!({"$file": "/t4hz9w", "as": "base64"})).is_empty());
+        let long = "a".repeat(64);
+        let made = Made::from([(asked, format!(r#"{{"n4rj9w": "{long}"}}"#))]);
+        let filled = fill(&input, None, &made).unwrap();
+        assert_eq!(filled.input, json!({"h3nd8wzr": {"n4rj9w": long}}));
+        assert!(!filled.veil(format!("w2hd5qpe {long}")).contains(&long));
+        assert!(fill(&input, None, &Made::new()).unwrap_err().contains(tool));
     }
 }

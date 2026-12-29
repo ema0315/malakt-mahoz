@@ -327,6 +327,19 @@ pub fn app_question(name: &str, args: &Value) -> String {
     malakt_words::built_in(|| app_question_built_in(name, args))
 }
 
+#[cfg(feature = "files")]
+fn converting(args: &Value) -> Vec<String> {
+    let found = page_files::conversions(&args["input"]).into_iter();
+    let mut tools: Vec<String> = found.map(|(tool, _)| tool).collect();
+    tools.dedup();
+    tools
+}
+
+#[cfg(not(feature = "files"))]
+fn converting(_: &Value) -> Vec<String> {
+    Vec::new()
+}
+
 fn app_question_built_in(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
@@ -334,6 +347,16 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
             let mut sent = page_files::paths(args);
             if page_files::clips(args) {
                 sent.push(say!("PC のクリップボード").into());
+            }
+            let tools = converting(args);
+            if !tools.is_empty() {
+                sent.push(
+                    say!(
+                        "プラグインのツールで変換して送ります: {tools}",
+                        tools = tools.join(say!("・"; "list"))
+                    )
+                    .into(),
+                );
             }
             say!(
                 "ページのツール {name} に、次の中身を送ります。\n{paths}",

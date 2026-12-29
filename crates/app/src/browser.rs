@@ -6183,9 +6183,19 @@ pub async fn call_page_tool(
         )
         .into());
     }
+    let mut made = page_files::Made::new();
+    for (tool, path) in page_files::conversions(&input) {
+        let args = json!({ "path": path });
+        let ran = cx.update(|cx| crate::plugins::run_tool_from_ai(&tool, &args, cx))?;
+        let told = ran
+            .recv()
+            .await
+            .map_err(|_| malakt_words::tell(malakt_plugins::run::STOPPED).to_owned())??;
+        made.insert((tool, path), told);
+    }
     let filled = cx
         .background_executor()
-        .spawn(async move { page_files::fill(&input, clip.as_ref()) })
+        .spawn(async move { page_files::fill(&input, clip.as_ref(), &made) })
         .await?;
     let input = &filled.input;
     let (id, engine, _) = page_engine(args, cx).await?;

@@ -5102,7 +5102,7 @@ impl MainView {
         action: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-        done: fn(&mut Self, &mut Context<Self>),
+        done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
         let verify = cx.global::<Passkey>().0.clone();
         let request = passkey::Request {
