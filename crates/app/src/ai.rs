@@ -12538,10 +12538,13 @@ impl Session {
         }
         if name == crate::browser::CALL_TOOL {
             let asked = crate::ai_tools::confirmation_text(name, &call.args);
-            return match crate::browser::page_url(&call.args, cx) {
-                Some(url) => format!("{asked}\n{url}"),
-                None => asked,
-            };
+            let clip = crate::browser::show_clip(call, cx);
+            let url = crate::browser::page_url(&call.args, cx);
+            return [Some(asked), clip, url]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n");
         }
         if crate::ai_tools::is_app_tool(name) {
             return crate::ai_tools::confirmation_text(name, &call.args);
@@ -12598,7 +12601,8 @@ impl Session {
             };
         }
         if name == crate::browser::CALL_TOOL {
-            let called = crate::browser::call_page_tool(&call.args, cx).await;
+            let shown = crate::browser::shown_clip(call);
+            let called = crate::browser::call_page_tool(&call.args, shown, cx).await;
             return Ok(called.map_err(ToolError::Failed));
         }
         if name == crate::plugins::RUN_TOOL {

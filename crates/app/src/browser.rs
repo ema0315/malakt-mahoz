@@ -17,6 +17,8 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Placement, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_ai::page_files::{self, Clip};
+use malakt_ai::wire::ToolCall;
 use malakt_link::cookies::Cookie;
 use serde_json::{json, Value};
 
@@ -5993,7 +5995,59 @@ pub fn page_url(args: &Value, cx: &App) -> Option<String> {
     terms.page(id).map(|page| page.url.clone())
 }
 
-pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<String, String> {
+static SHOWN_CLIPS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn clip_key(call: &ToolCall) -> String {
+    format!("{} {}", call.id, call.args)
+}
+
+fn fingerprint(clip: Option<&Clip>) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&clip, &mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
+fn clipboard(cx: &App) -> Option<Clip> {
+    let item = cx.read_from_clipboard()?;
+    match crate::ai_view::pasted_files(&item) {
+        Some((mut paths, _)) if paths.len() == 1 => paths.pop().map(Clip::File),
+        Some((paths, _)) if !paths.is_empty() => None,
+        Some((_, images)) => images
+            .into_iter()
+            .next()
+            .map(|(name, bytes)| Clip::Image { name, bytes }),
+        None => item.text().filter(|text| !text.is_empty()).map(Clip::Text),
+    }
+}
+
+pub fn show_clip(call: &ToolCall, cx: &App) -> Option<String> {
+    if !page_files::clips(&call.args) {
+        return None;
+    }
+    let clip = clipboard(cx);
+    let key = clip_key(call);
+    if let Ok(mut shown) = SHOWN_CLIPS.lock() {
+        shown.retain(|(asked, _)| *asked != key);
+        shown.push((key, fingerprint(clip.as_ref())));
+    }
+    Some(clip.map_or_else(
+        || say!("クリップボードに、送れる画像・文字・ファイル 1 つがありません").into(),
+        |clip| clip.described(),
+    ))
+}
+
+pub fn shown_clip(call: &ToolCall) -> Option<u64> {
+    let key = clip_key(call);
+    let mut shown = SHOWN_CLIPS.lock().ok()?;
+    let at = shown.iter().position(|(asked, _)| *asked == key)?;
+    Some(shown.remove(at).1)
+}
+
+pub async fn call_page_tool(
+    args: &Value,
+    shown: Option<u64>,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<String, String> {
     let name = args
         .get("name")
         .and_then(Value::as_str)
@@ -6003,9 +6057,20 @@ pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result
         Some(input @ Value::Object(_)) => input.clone(),
         Some(other) => return Err(format!("input が正しくありません: {other}")),
     };
+    let clip = if page_files::clips(args) {
+        cx.update(|cx| clipboard(cx))
+    } else {
+        None
+    };
+    if shown.is_some_and(|shown| shown != fingerprint(clip.as_ref())) {
+        return Err(say!(
+            "確認のあとでクリップボードが変わったので、送っていません。もう一度呼んで、確認を取り直してください"
+        )
+        .into());
+    }
     let filled = cx
         .background_executor()
-        .spawn(async move { malakt_ai::page_files::fill(&input) })
+        .spawn(async move { page_files::fill(&input, clip.as_ref()) })
         .await?;
     let input = &filled.input;
     let (id, engine, _) = page_engine(args, cx).await?;
@@ -6031,7 +6096,11 @@ pub async fn call_page_tool(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result
             return Err(say!("ページのツールが失敗しました: {e}", e = error));
         }
         if let Some(result) = state.get("result").and_then(Value::as_str) {
-            return Ok(page_tool_result(id, name, &filled.veil(result.to_owned())));
+            let told = page_tool_result(id, name, &filled.veil(result.to_owned()));
+            return Ok(match &filled.clipboard {
+                Some(sent) => with_clipboard(told, sent),
+                None => told,
+            });
         }
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
@@ -6106,6 +6175,12 @@ fn decoded(raw: &str) -> Value {
         Ok(value) => value,
         Err(_) => Value::Null,
     }
+}
+
+fn with_clipboard(told: String, sent: &Value) -> String {
+    let mut answer: Value = serde_json::from_str(&told).unwrap_or_default();
+    answer["clipboard"] = sent.clone();
+    answer.to_string()
 }
 
 pub fn page_tool_result(id: u64, name: &str, result: &str) -> String {

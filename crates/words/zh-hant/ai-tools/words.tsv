@@ -184,7 +184,12 @@ bot の指定が間違っていたため、実行できませんでした	bot �
 列がありません: {key}	沒有這個列：{key}
 この画面のタスクにないラベルです: {label}（ある: {labels}）	此介面的任務中沒有該標籤：{label}（現有：{labels}）
 PC のブラウザのツールを呼ぶ: {name}	呼叫 PC 瀏覽器頁面工具：{name}
-（送ったファイルの中身）	（已傳送檔案的內容）
-ファイルは、$file にパス、as に base64・data_url・text・bytes のどれかを入れた 2 項目だけで指定してください: {mark}	請只用兩個項目指定檔案：$file 填路徑，as 填 base64、data_url、text、bytes 之一：{mark}
 ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}	請用絕對路徑指定檔案（開頭的 ~ 代表家目錄）：{path}
 テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}	不是文字檔，請將 as 設為 base64、data_url 或 bytes：{path}
+（送った中身）	（已傳送的內容）
+ファイルは $file にパス、クリップボードは $clipboard に true を入れ、as の base64・data_url・text・bytes のどれかと 2 項目だけで指定してください: {mark}	請只用兩個項目指定：檔案在 $file 填路徑，剪貼簿在 $clipboard 填 true，再在 as 填 base64、data_url、text、bytes 之一：{mark}
+クリップボードに、送れる画像・文字・ファイル 1 つがありません	剪貼簿中沒有可傳送的圖片、檔案或文字
+クリップボードのファイル: {path}（{size}）	剪貼簿中的檔案：{path}（{size}）
+クリップボードの画像: {width}×{height}（{size}）	剪貼簿中的圖片：{width}×{height}（{size}）
+クリップボードの画像（{size}）	剪貼簿中的圖片（{size}）
+クリップボードの文字: {n} 文字（{size}）	剪貼簿中的文字：{n} 個字元（{size}）
