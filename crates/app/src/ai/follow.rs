@@ -293,7 +293,7 @@ impl Session {
         self.room_talks(cx).is_some()
     }
 
-    fn in_room<T>(
+    pub(super) fn in_room<T>(
         &mut self,
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut Self, &Talks, &str) -> Result<T, String>,

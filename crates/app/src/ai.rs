@@ -10240,6 +10240,29 @@ impl Session {
         })
     }
 
+    pub fn can_ask_again(&self, cx: &App) -> bool {
+        let items = self.shown_items();
+        let ended_badly = match items.last() {
+            Some(Item::Error(_)) => true,
+            Some(Item::Notice(text)) => stopped_parts(text).is_some(),
+            _ => false,
+        };
+        ended_badly
+            && !self.busy
+            && !self.db.read(cx).only_views()
+            && (self.is_mirror() || self.uses_room(cx))
+            && items.iter().any(|item| matches!(item, Item::User(_)))
+    }
+
+    pub fn ask_again(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::AskAgain) || !self.can_ask_again(cx) {
+            return;
+        }
+        self.leave_phone();
+        self.in_room(cx, |_, talks, chat| talks.rooms.again(chat));
+        cx.notify();
+    }
+
     pub fn send(&mut self, text: &str, place: String, cx: &mut Context<Self>) -> bool {
         if self.is_mirror() {
             let text = text.trim();
