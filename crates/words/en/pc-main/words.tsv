@@ -224,3 +224,6 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 「{name}」の AI の更新（{tracked}）を元に戻しますか？	Undo the AI update ({tracked}) to "{name}"?
 絞り込み {n}	Filter {n}
 ロック bot メイン 表示	lock bot main show
+今週	This week
+以前	Earlier
+題名・タスクで絞り込み	Filter by title or task

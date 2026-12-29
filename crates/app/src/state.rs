@@ -594,6 +594,7 @@ pub struct Inputs {
     pub preset_name: Entity<InputState>,
     pub pane_preset_name: Entity<InputState>,
     pub artifact_title: Entity<InputState>,
+    pub artifact_search: Entity<InputState>,
     pub artifact_body: Entity<gpui_kit::component::input::EditorState>,
     pub key_name: Entity<InputState>,
     pub profile_name: Entity<InputState>,
@@ -823,6 +824,9 @@ pub struct MainView {
     pub artifacts: Vec<malakt_core::artifact::Info>,
     pub artifact_tasks: HashMap<Id, String>,
     pub artifact_edit: Option<crate::artifact_list::ArtifactEdit>,
+    pub artifact_selected: Option<Id>,
+    pub(crate) artifact_preview: Option<u64>,
+    pub(crate) artifact_scroll: gpui_kit::ScrollHandle,
     pub border_drag: Option<crate::panes::BorderDrag>,
     pub task_drag: Option<TaskDrag>,
     pub task_drop: Option<TaskDrop>,
@@ -930,6 +934,7 @@ impl MainView {
             preset_name: input(window, cx, mark!("テーマの名前")),
             pane_preset_name: input(window, cx, mark!("配置の名前")),
             artifact_title: input(window, cx, mark!("題名")),
+            artifact_search: input(window, cx, mark!("題名・タスクで絞り込み")),
             artifact_body: cx.new(|cx| {
                 gpui_kit::component::input::EditorState::new(window, cx)
                     .language("html")
@@ -1261,6 +1266,15 @@ impl MainView {
                     this.appearance_scroll
                         .scroll_to(gpui_kit::ListOffset::default());
                     this.redraw_settings(cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &inputs.artifact_search,
+            window,
+            |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
                 }
             },
         ));
@@ -1627,6 +1641,9 @@ impl MainView {
             artifacts: Vec::new(),
             artifact_tasks: HashMap::new(),
             artifact_edit: None,
+            artifact_selected: None,
+            artifact_preview: None,
+            artifact_scroll: Default::default(),
             border_drag: None,
             window_place: None,
             on_top: false,
@@ -1784,7 +1801,7 @@ impl MainView {
             self.description_view
                 .update(cx, |view, cx| view.set_text(&text, cx));
         }
-        if self.modal == Modal::Artifacts {
+        if self.artifacts_shown() {
             self.load_artifacts(cx);
         }
         self.plugin_views.gen += 1;
@@ -2091,6 +2108,10 @@ impl MainView {
     }
 
     pub fn go(&mut self, nav: Nav, cx: &mut Context<Self>) {
+        if self.modal == Modal::Artifacts {
+            self.modal = Modal::None;
+            cx.notify();
+        }
         if let Some(child) = self.focused_child() {
             self.sidebar_open = false;
             child.update(cx, |c, cx| {

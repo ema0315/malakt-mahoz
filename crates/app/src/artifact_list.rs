@@ -17,7 +17,7 @@ use crate::fonts::MonoFont;
 use crate::press::button;
 use crate::render::{app_icon, NARROW};
 use crate::scroll::Menus;
-use crate::state::{MainView, Modal};
+use crate::state::{MainView, Modal, Nav};
 
 pub(crate) const LIST_WIDTH: f32 = 560.;
 pub(crate) const EDIT_WIDTH: f32 = 820.;
@@ -40,9 +40,75 @@ fn language(kind: Kind) -> &'static str {
 impl MainView {
     pub fn open_artifacts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.artifact_edit = None;
+        self.artifact_selected = None;
         self.modal = Modal::Artifacts;
         self.load_artifacts(cx);
-        self.focus.focus(window, cx);
+        self.inputs.artifact_search.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn artifacts_shown(&self) -> bool {
+        match self.modal {
+            Modal::Artifacts | Modal::ArtifactEdit => true,
+            Modal::ConfirmUndo(..) => self.undo_over_artifacts,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn artifacts_page_alone(&self) -> bool {
+        self.modal == Modal::Artifacts && !self.embedded && self.hosted.is_none()
+    }
+
+    pub(crate) fn nav_shown(&self, nav: &Nav, cx: &App) -> bool {
+        !self.artifacts_shown() && self.shown_nav(cx) == *nav
+    }
+
+    pub(crate) fn close_artifact_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.artifact_preview.take() {
+            crate::term::shared(cx).update(cx, |terms, _| terms.close_reader(id));
+        }
+    }
+
+    fn listed(&self, cx: &App) -> Vec<Info> {
+        let query = self.inputs.artifact_search.read(cx).value();
+        self.artifacts
+            .iter()
+            .filter(|a| {
+                let task = a.task_id.as_ref().and_then(|t| self.artifact_tasks.get(t));
+                found(&a.title, task.map(String::as_str), &query)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn selected_in(&self, listed: &[Info]) -> Option<Info> {
+        listed
+            .iter()
+            .find(|a| Some(&a.id) == self.artifact_selected.as_ref())
+            .or_else(|| listed.first())
+            .cloned()
+    }
+
+    fn step_artifact(&mut self, down: bool, cx: &mut Context<Self>) {
+        let listed = self.listed(cx);
+        let Some(now) = self.selected_in(&listed) else {
+            return;
+        };
+        let Some(at) = listed.iter().position(|a| a.id == now.id) else {
+            return;
+        };
+        let next = if down {
+            (at + 1).min(listed.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        self.artifact_selected = Some(listed[next].id.clone());
+        let today = malakt_core::now_ms();
+        let headers = periods(&listed[..=next], today);
+        self.artifact_scroll.scroll_to_item(next + headers);
         cx.notify();
     }
 
@@ -248,6 +314,7 @@ impl MainView {
     pub fn delete_listed_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
         if self.write(cx, |s| s.delete_artifact(&id)).is_some() {
+            self.dialog_focus = true;
             self.load_artifacts(cx);
             cx.notify();
         }
@@ -318,6 +385,60 @@ impl MainView {
     }
 
     pub(crate) fn artifacts_dialog(&self, cx: &mut Context<Self>) -> Div {
+        self.artifact_column(false, cx).max_h(px(520.))
+    }
+
+    pub(crate) fn artifacts_page(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme().clone();
+        let beside = !self.frame.narrow;
+        let listed = self.listed(cx);
+        let selected = self.selected_in(&listed);
+        let preview = match selected.filter(|_| beside) {
+            Some(artifact) => Some(self.artifact_preview_column(artifact, cx)),
+            None => {
+                self.close_artifact_preview(cx);
+                None
+            }
+        };
+        row()
+            .id("artifacts-page")
+            .size_full()
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.modal != Modal::Artifacts || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let typing = this
+                    .inputs
+                    .artifact_search
+                    .focus_handle(cx)
+                    .is_focused(window);
+                match event.keystroke.key.as_str() {
+                    "down" => this.step_artifact(true, cx),
+                    "up" => this.step_artifact(false, cx),
+                    "enter" if typing => {
+                        let listed = this.listed(cx);
+                        if let Some(artifact) = this.selected_in(&listed) {
+                            this.open_listed_artifact(&artifact.id, window, cx)
+                        }
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(self.artifact_column(beside, cx).p_4().h_full().map(|d| {
+                match beside {
+                    true => d
+                        .flex_none()
+                        .w(px(340.) * crate::UI_SCALE)
+                        .border_r_1()
+                        .border_color(theme.border),
+                    false => d.flex_1().min_w_0(),
+                }
+            }))
+            .children(preview)
+    }
+
+    fn artifact_column(&self, beside: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let now = malakt_core::now_ms();
         let view = cx.entity().downgrade();
@@ -341,14 +462,45 @@ impl MainView {
                 }
                 menu
             });
-        let mut list = col().gap_1();
-        for (ix, artifact) in self.artifacts.iter().enumerate() {
-            list = list.child(self.artifact_row(ix, artifact, now, &theme, cx));
+        let listed = self.listed(cx);
+        let marked = self.selected_in(&listed).filter(|_| beside).map(|a| a.id);
+        let mut list = Vec::new();
+        let mut group = None;
+        for (ix, artifact) in listed.iter().enumerate() {
+            let period = period(artifact.updated_at, now);
+            if group != Some(period) {
+                group = Some(period);
+                list.push(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(period.label())
+                        .into_any_element(),
+                );
+            }
+            let active = marked.as_ref() == Some(&artifact.id);
+            list.push(self.artifact_row(ix, artifact, active, beside, now, &theme, cx));
         }
         col()
             .gap_3()
             .min_h_0()
-            .child(row().justify_end().child(add))
+            .child(
+                row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.inputs.artifact_search)
+                                .id("artifact-search")
+                                .aria_label(say!("検索"))
+                                .prefix(app_icon("search").small())
+                                .cleanable(true),
+                        ),
+                    )
+                    .child(add),
+            )
             .when(self.artifacts.is_empty(), |d| {
                 d.child(
                     div()
@@ -359,22 +511,138 @@ impl MainView {
             })
             .child(
                 div()
-                    .id("artifacts-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .max_h(px(460.))
-                    .overflow_y_scrollbar()
-                    .child(list),
+                    .child(
+                        col()
+                            .id("artifacts-scroll")
+                            .size_full()
+                            .gap_1()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.artifact_scroll)
+                            .children(list),
+                    )
+                    .vertical_scrollbar(&self.artifact_scroll),
             )
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().text_sm().text_color(theme.danger).child(error))
             })
     }
 
+    fn artifact_preview_column(&mut self, artifact: Info, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let url = malakt_core::artifact::url(&artifact.id);
+        let terms = crate::term::shared(cx);
+        let current = self.artifact_preview;
+        let page = terms.update(cx, |terms, _| terms.show_preview(current, &url));
+        self.artifact_preview = Some(page);
+        let (shot, error) = terms
+            .read(cx)
+            .page(page)
+            .map(|p| (p.shot.clone(), p.error.clone()))
+            .unwrap_or_default();
+        let mut meta = vec![artifact.kind.label().to_owned()];
+        meta.extend(
+            artifact
+                .task_id
+                .as_ref()
+                .and_then(|t| self.artifact_tasks.get(t))
+                .cloned(),
+        );
+        let (open, edit, save, delete) = (
+            artifact.id.clone(),
+            artifact.id.clone(),
+            artifact.id.clone(),
+            artifact.id,
+        );
+        let head = row()
+            .gap_1()
+            .items_center()
+            .child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(artifact.title))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .truncate()
+                            .child(meta.join("　")),
+                    ),
+            )
+            .child(feel::gloss(
+                button("artifact-preview-edit")
+                    .icon(app_icon("pencil"))
+                    .ghost()
+                    .small()
+                    .tooltip(say!("編集"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Err(error) = this.edit_artifact(&edit, window, cx) {
+                            this.error = Some(error.into());
+                            cx.notify();
+                        }
+                    })),
+            ))
+            .child(feel::gloss(
+                button("artifact-preview-download")
+                    .icon(app_icon(crate::artifact_save::ICON))
+                    .ghost()
+                    .small()
+                    .tooltip(crate::artifact_save::label())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.download_listed_artifact(&save, window, cx)
+                    })),
+            ))
+            .child(feel::gloss(
+                button("artifact-preview-delete")
+                    .icon(app_icon("trash"))
+                    .ghost()
+                    .small()
+                    .tooltip(say!("削除"))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.delete_listed_artifact(&delete, cx)),
+                    ),
+            ))
+            .child(feel::gloss(
+                button("artifact-preview-open")
+                    .icon(app_icon("external-link"))
+                    .primary()
+                    .small()
+                    .tooltip(say!("開く"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_listed_artifact(&open, window, cx)
+                    })),
+            ));
+        col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .p_4()
+            .gap_3()
+            .child(head)
+            .child(
+                col()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded(feel::md())
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .map(|d| match error {
+                        Some(error) => d.p_3().text_sm().text_color(theme.danger).child(error),
+                        None => d.child(crate::browser::page_view(page, shot, theme.background)),
+                    }),
+            )
+    }
+
     fn artifact_row(
         &self,
         ix: usize,
         artifact: &Info,
+        active: bool,
+        beside: bool,
         now: i64,
         theme: &gpui_kit::component::Theme,
         cx: &mut Context<Self>,
@@ -404,8 +672,12 @@ impl MainView {
             .items_center()
             .p_2()
             .rounded(feel::md())
+            .flex_none()
+            .relative()
             .cursor_pointer()
-            .lit(theme.secondary_hover, cx)
+            .aria_selected(active)
+            .when(active, |d| d.bg(theme.secondary_hover))
+            .when(!active, |d| d.lit(theme.secondary_hover, cx))
             .child(
                 app_icon(artifact.kind.icon())
                     .small()
@@ -428,7 +700,11 @@ impl MainView {
             )
             .child(
                 row()
-                    .flex_none()
+                    .absolute()
+                    .top_1()
+                    .right_1()
+                    .rounded(feel::md())
+                    .bg(theme.background)
                     .gap_0p5()
                     .invisible()
                     .group_hover(group, |s| s.visible())
@@ -469,8 +745,13 @@ impl MainView {
                             })),
                     )),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_listed_artifact(&open, window, cx)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !beside || event.click_count() > 1 {
+                    this.open_listed_artifact(&open, window, cx)
+                } else {
+                    this.artifact_selected = Some(open.clone());
+                    cx.notify();
+                }
             }))
             .test_support()
             .right_menu(move |menu, _, _| row_menu(menu, &menu_view, &menu_id))
@@ -580,6 +861,49 @@ impl MainView {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Period {
+    Today,
+    Week,
+    Older,
+}
+
+impl Period {
+    fn label(self) -> &'static str {
+        match self {
+            Period::Today => say!("今日"),
+            Period::Week => say!("今週"),
+            Period::Older => say!("以前"),
+        }
+    }
+}
+
+const WEEK: i64 = 7 * 24 * 60 * 60 * 1000;
+
+fn period(at: i64, now: i64) -> Period {
+    if view::day_key(at) == view::day_key(now) {
+        Period::Today
+    } else if now - at < WEEK {
+        Period::Week
+    } else {
+        Period::Older
+    }
+}
+
+fn periods(listed: &[Info], now: i64) -> usize {
+    let mut seen: Vec<Period> = listed.iter().map(|a| period(a.updated_at, now)).collect();
+    seen.dedup();
+    seen.len()
+}
+
+fn found(title: &str, task: Option<&str>, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    [Some(title), task]
+        .into_iter()
+        .flatten()
+        .any(|text| text.to_lowercase().contains(&query))
+}
+
 fn row_menu(menu: PopupMenu, view: &WeakEntity<MainView>, id: &str) -> PopupMenu {
     let item = |label: &'static str,
                 icon: &'static str,
@@ -625,7 +949,24 @@ fn col() -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{language, Kind};
+    use super::{found, language, period, Kind, Period, WEEK};
+
+    #[test]
+    fn a_week_old_artifact_is_listed_as_older() {
+        let now = 1_800_000_000_000;
+        assert_eq!(
+            [0, WEEK - 1, WEEK].map(|age| period(now - age, now)),
+            [Period::Today, Period::Week, Period::Older]
+        );
+    }
+
+    #[test]
+    fn typing_finds_an_artifact_by_its_title_or_its_task() {
+        assert_eq!(
+            ["Q7X", "k8v", "zzz", ""].map(|query| found("q7xk2mvp", Some("k8vz2qpa"), query)),
+            [true, true, false, true]
+        );
+    }
 
     #[test]
     fn the_editor_colors_each_kind_of_artifact_in_its_own_language() {

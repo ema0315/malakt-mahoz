@@ -282,6 +282,9 @@ pub type PdfDone = Box<dyn FnOnce(Result<(), String>) + Send + 'static>;
 
 pub trait Engine {
     fn load(&self, url: &str) -> Result<(), String>;
+    fn turn_to(&self, url: &str) -> Result<(), String> {
+        self.load(url)
+    }
     fn back(&self) -> Result<(), String>;
     fn forward(&self) -> Result<(), String>;
     fn reload(&self) -> Result<(), String>;
@@ -444,6 +447,7 @@ pub struct Page {
     pub task: Option<String>,
     pub(crate) popup_window: Option<AnyWindowHandle>,
     pub(crate) reader: Option<Instant>,
+    pub(crate) preview: bool,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
     rereading: bool,
     untitled: bool,
@@ -600,6 +604,7 @@ impl Page {
             task: None,
             popup_window: None,
             reader: None,
+            preview: false,
             artifact_at: None,
             rereading: false,
             untitled: false,
@@ -887,6 +892,8 @@ impl Terms {
             page.take(shown);
             self.pages.push(page);
         }
+        let (previews, old): (Vec<_>, Vec<_>) = old.into_iter().partition(|p| p.preview);
+        self.pages.extend(previews);
         for gone in old {
             if let Some(token) = gone.opened {
                 forget_opened(token);
@@ -1213,7 +1220,7 @@ impl Terms {
         let old: Vec<u64> = self
             .pages
             .iter()
-            .filter(|p| p.reader.is_some_and(|born| born.elapsed() > READER_LIFE))
+            .filter(|p| !p.preview && p.reader.is_some_and(|born| born.elapsed() > READER_LIFE))
             .map(|p| p.id)
             .collect();
         for id in old {
@@ -1232,8 +1239,42 @@ impl Terms {
         Ok(id)
     }
 
-    fn close_reader(&mut self, id: u64) {
+    pub(crate) fn close_reader(&mut self, id: u64) {
         self.pages.retain(|p| p.id != id || p.reader.is_none());
+    }
+
+    pub(crate) fn show_preview(&mut self, current: Option<u64>, url: &str) -> u64 {
+        let url = normalize(url);
+        if let Some(page) = current
+            .and_then(|id| self.page_mut(id))
+            .filter(|page| page.preview)
+        {
+            if page.url != url {
+                page.url = url;
+                page.artifact_at = None;
+                page.error = None;
+                page.forget_shot();
+                match page.engine.clone() {
+                    Some(engine) => {
+                        page.error = engine.turn_to(&page.url).err().map(Into::into);
+                    }
+                    None => page.go_after = Some(page.url.clone()),
+                }
+            }
+            return page.id;
+        }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 62);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut page = Page::new(id, url);
+        page.popup = true;
+        page.preview = true;
+        page.reader = Some(Instant::now());
+        self.pages.push(page);
+        id
+    }
+
+    fn is_preview(&self, id: u64) -> bool {
+        self.page(id).is_some_and(|page| page.preview)
     }
 
     pub fn navigate(&mut self, id: u64, input: &str, cx: &mut Context<Self>) {
@@ -2370,7 +2411,7 @@ impl Terms {
             self.page_opened(id, url, popup, page, cx);
             return;
         }
-        if self.remote {
+        if self.remote && !self.is_preview(id) {
             if let Some(note) = remote::Note::of(&event) {
                 let engine = self.page(id).and_then(|p| p.engine.clone());
                 let url = engine.as_ref().and_then(|e| e.url());
@@ -2397,7 +2438,9 @@ impl Terms {
                 return;
             }
         }
-        if self.page(id).is_some_and(|p| p.reader.is_some())
+        if self
+            .page(id)
+            .is_some_and(|p| p.reader.is_some() && !p.preview)
             && !matches!(event, Event::Load { .. } | Event::Download(_))
         {
             return;

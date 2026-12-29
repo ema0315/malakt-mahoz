@@ -3304,6 +3304,55 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     cx.update(|cx| assert!(view.read(cx).editing.is_none()));
 }
 
+#[gpui_kit::test]
+fn the_artifact_page_shows_what_is_chosen_and_narrows_as_one_types(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let older = make_artifact(cx, None, "q7xk2mvp", "<h1>q7xk2mvp</h1>");
+    let newer = make_artifact(cx, None, "k8vz2qpa", "<h1>k8vz2qpa</h1>");
+    click(cx, window, "nav-artifacts");
+    let shown = |cx: &mut TestAppContext| {
+        terms(cx, |t| {
+            t.pages
+                .iter()
+                .map(|p| (p.id, p.url.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let pages = shown(cx);
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].1, malakt_mahoz::artifact::page_url(&newer));
+    press(cx, window, "down");
+    assert_eq!(
+        shown(cx),
+        [(pages[0].0, malakt_mahoz::artifact::page_url(&older))]
+    );
+    assert_eq!(
+        *world.fake(pages[0].0).url.borrow(),
+        malakt_mahoz::artifact::page_url(&older)
+    );
+    input(cx, window, "k8v");
+    ui(cx, window, |window, _| {
+        assert!(window.find(("artifact-row", 0usize)).visible());
+        assert!(window.try_find(("artifact-row", 1usize)).is_none());
+    });
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("artifacts {choice:?}"));
+    }
+    press(cx, window, "enter");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+    assert_eq!(
+        terms(cx, |t| t.active_page().map(|p| p.url.clone())),
+        Some(malakt_mahoz::artifact::page_url(&newer))
+    );
+}
+
 fn artifact_now(cx: &mut TestAppContext, id: &str) -> Option<malakt_core::artifact::Artifact> {
     store(cx, |s| s.artifact(id).ok())
 }
@@ -3349,7 +3398,7 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     assert_eq!(artifact_now(cx, &id).unwrap(), before);
 
-    click(cx, window, ("artifact-row", 0usize));
+    click(cx, window, "artifact-preview-open");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let url = malakt_mahoz::artifact::page_url(&id);
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");

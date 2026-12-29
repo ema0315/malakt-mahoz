@@ -417,6 +417,7 @@ struct Wry {
     corners: std::cell::Cell<Corners<Pixels>>,
     at: RefCell<String>,
     tone: std::cell::Cell<Option<Tone>>,
+    artifact_host: Rc<RefCell<Option<String>>>,
 }
 
 thread_local! {
@@ -776,6 +777,11 @@ impl Engine for Wry {
         self.view
             .load_url(&crate::artifact::for_engine(url))
             .map_err(text)
+    }
+
+    fn turn_to(&self, url: &str) -> Result<(), String> {
+        self.artifact_host.borrow_mut().take();
+        self.load(url)
     }
 
     fn back(&self) -> Result<(), String> {
@@ -2205,6 +2211,7 @@ fn open_view(
         let context =
             context.get_or_insert_with(|| WebContext::new(Some(crate::browser::profile_dir())));
         let artifact_host: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let shown_host = artifact_host.clone();
         let made: Rc<RefCell<Weak<Wry>>> = Rc::default();
         let served = context.is_custom_protocol_registered(crate::artifact::SCHEME);
         let attachments_served =
@@ -2413,6 +2420,7 @@ fn open_view(
             } else {
                 None
             }),
+            artifact_host: shown_host,
         });
         view.wear_or_report();
         *made.borrow_mut() = Rc::downgrade(&view);
