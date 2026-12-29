@@ -242,6 +242,7 @@ struct Ipc {
     on_child_gone: Vec<OnChildGone>,
     calling: Option<u64>,
     notes: HashMap<String, NoteHandler>,
+    listening: Vec<Task<()>>,
 }
 
 impl Global for Ipc {}
@@ -627,13 +628,13 @@ pub fn add_child_as(id: u64, peer: Peer, inbox: Inbox, cx: &mut App) {
     let state = ipc(cx);
     state.children.push(Child { id, peer });
     broadcast_windows(cx);
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         while let Ok(msg) = inbox.0.recv().await {
             cx.update(|cx| from_child(id, msg, cx));
         }
         cx.update(|cx| remove_child(id, cx));
-    })
-    .detach();
+    });
+    ipc(cx).listening.push(task);
 }
 
 pub fn close(cx: &mut App) {
@@ -778,13 +779,13 @@ pub fn attach_parent(
     let state = ipc(cx);
     state.parent = Some(peer);
     state.me = me;
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         while let Ok(msg) = inbox.0.recv().await {
             cx.update(|cx| from_parent(msg, cx));
         }
         cx.update(on_gone);
-    })
-    .detach();
+    });
+    ipc(cx).listening.push(task);
 }
 
 pub fn when_ready(f: impl FnOnce(&mut App) + 'static, cx: &mut App) {
