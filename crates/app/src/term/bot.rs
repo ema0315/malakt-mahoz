@@ -43,6 +43,7 @@ impl Kept {
 struct Quiet {
     id: u64,
     job: String,
+    sent: Option<u64>,
     screen: u64,
 }
 
@@ -158,7 +159,10 @@ impl Terms {
                 break;
             };
             for (distro, quiet) in asked {
-                let jobs: Vec<String> = quiet.iter().map(|tab| tab.job.clone()).collect();
+                let jobs: Vec<(String, Option<u64>)> = quiet
+                    .iter()
+                    .map(|tab| (tab.job.clone(), tab.sent))
+                    .collect();
                 let idle = cx
                     .background_executor()
                     .spawn(async move { malakt_ai::shell::wsl_idle(&distro, &jobs) })
@@ -194,6 +198,7 @@ impl Terms {
                     .push(Quiet {
                         id: tab.id,
                         job,
+                        sent: tab.terminal.sent_ago(),
                         screen,
                     });
             }

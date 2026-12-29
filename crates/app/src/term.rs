@@ -1198,8 +1198,12 @@ impl Terms {
             Some(job) => Shelled::Wsl {
                 distro: tab.profile.name.clone(),
                 job: job.clone(),
+                sent: tab.terminal.sent_ago(),
             },
-            None => Shelled::Native(tab.terminal.pid()),
+            None => Shelled::Native {
+                pid: tab.terminal.pid(),
+                sent: tab.terminal.sent_ago(),
+            },
         })
         .collect()
     }
