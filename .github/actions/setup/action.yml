@@ -7,6 +7,9 @@ inputs:
   phone:
     description: 手元の Mac で確かめる iPhone のツール。device か iOS のバージョン
     default: ''
+  save-cache:
+    description: false なら、main でも Rust のキャッシュを保存しない
+    default: 'true'
 outputs:
   cache-hit:
     description: Rust のキャッシュが完全に一致したら true
@@ -60,7 +63,7 @@ runs:
           . -> target/none
         cache-directories: ~/.vendor-cache
         cache-on-failure: true
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
     - name: 変わっていないベンダーのクレートを使い回す
       if: runner.environment != 'self-hosted'
       shell: bash
