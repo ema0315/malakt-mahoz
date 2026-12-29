@@ -272,11 +272,11 @@ impl AiRow {
             AiRow::SlackBrowser => say!("Slack をブラウザで読む"),
             AiRow::Shell => say!("AI のタブのシェル"),
             AiRow::AcpShell => say!("ACP のシェル"),
-            AiRow::Account => say!("アカウント"),
+            AiRow::Account => say!("gh のアカウント"),
             AiRow::Watch => say!("定期チェック"),
             AiRow::WatchMinutes => say!("間隔"),
             AiRow::WatchInstruction => say!("AI への指示"),
-            AiRow::CatchOs => say!("OS の通知"),
+            AiRow::CatchOs => say!("ほかのアプリの通知"),
             AiRow::CatchBrowser => say!("アプリ内ブラウザ"),
             AiRow::CatchRules => say!("ルール"; "all"),
             AiRow::CatchRecent => say!("最近の通知"),
@@ -285,32 +285,25 @@ impl AiRow {
 
     pub fn note(self) -> Option<&'static str> {
         Some(match self {
-            AiRow::Coordinator => say!("考え中に送ったメッセージを、続きか並列かに振り分ける"),
+            AiRow::Coordinator => say!("考え中に送ったメッセージの振り分け"),
             AiRow::AutoRun => say!("コマンド実行とタスク削除を確認なしで行う"),
-            AiRow::Routines => say!("決まった時刻に、bot がワークスペースで指示を実行する"),
+            AiRow::Routines => say!("bot への指示を定期実行"),
             AiRow::Schedules => {
-                say!("決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する")
+                say!("タスクを定期作成")
             }
-            AiRow::Arrange => say!("タスクを作ると、AI がリンクを読んでタイトルと説明を整える"),
-            AiRow::Track => say!("タスクにコメントを書くと、AI が進捗・状態・期限を更新する"),
+            AiRow::Arrange => say!("リンクを読んでタイトルと説明を整える"),
+            AiRow::Track => say!("状態と期限も更新"),
             AiRow::BrowserLinks => {
-                say!("gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む")
+                say!("CLI で読めないリンクを、アプリ内ブラウザのログインで読む")
             }
             AiRow::SlackBrowser => {
-                say!("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む")
+                say!("アプリ内ブラウザのログインが必要")
             }
-            AiRow::Shell => say!("AI のコマンドを動かすシェル"),
-            AiRow::AcpShell => say!("ACP エージェントを起動する標準のシェル"),
-            AiRow::UsageShell => say!("使用量を読む codex を動かすシェル"),
-            AiRow::AgentShell => say!("ACP エージェントを起動するシェル"),
-            AiRow::Account => say!("gh でログインしているアカウント"),
             AiRow::Watch => {
-                say!("タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする")
+                say!("issue・プルリクエストの進展をコメント")
             }
-            AiRow::CatchOs => say!("ほかのアプリの通知を受け取る"),
-            AiRow::CatchBrowser => say!("アプリ内ブラウザのページの通知を受け取る"),
             AiRow::CatchRules => {
-                say!("上から順に見て、最初に合ったルールの指示でメイン bot が動く")
+                say!("上から最初に一致したルールを使う")
             }
             _ => return None,
         })

@@ -79,21 +79,19 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 このタスクについて AI と話す	Chat with AI about this task
 このタスクを削除	Delete this task
 このワークスペースから外す	Remove from this workspace
-すべてのワークスペースをファイルに書き出す	Export all workspaces to a file
 ほかのワークスペースと同期	Sync with other workspaces
 ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。	Some tasks are synced with other workspaces. Deleting them removes them from every workspace.
 ほかの担当者はいません。	No other assignees.
 ぼかし	Blur
 もう一度整える	Organize again
 もう一度更新する	Update again
-アプリ内ブラウザのダウンロードと PDF の保存先	Where in-app browser downloads and PDFs are saved
-アプリ内ブラウザのログインの情報とキャッシュ	Sign-in data and cache of the in-app browser
-アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。	This clears the in-app browser's sign-in data and cache. You will be signed out of sites.
+ログイン情報とキャッシュ	Sign-in data and cache
+サイトからログアウトします。元に戻せません。	Signs you out of sites. This can't be undone.
 アラーム	Alarm
-ウィンドウを閉じたときに新しいバージョンにする	Update to the new version when the window closes
+ウィンドウを閉じたときに更新	Updates when the window closes
 エージェント	Agent
 カラー	Color
-カードで表示	Show as cards
+一覧をカードで表示	Show lists as cards
 キャッシュ	Cache
 コメントを付けて状態を変更	Change status with comment
 ショートカット	Shortcut
@@ -127,15 +125,13 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 ログインしたときに起動	Open at login
 ロック中の通知	Notifications while locked
 ロック画面の bot	Bot on the lock screen
-一覧の行の間隔	Spacing between list rows
 並べ方	Arrangement
-乗せたとき・押したときの見え方	Look on hover and press
 人	People
 今のテーマを保存	Save theme
 作業時間	Work time
 使い方: malakt-mahoz redeem <チケット> --message "完了報告"　（{until} まで有効）	Usage: malakt-mahoz redeem <ticket> --message "completion report" (valid until {until})
 使う@count	in use
-保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）	Create dated folders in the download location (yyyy, yy, mm and dd are the date, / nests folders)
+yyyy・yy・mm・dd が日付、/ で入れ子	yyyy, yy, mm and dd are dates; / nests folders
 保存先を毎回確認する	Ask where to save every time
 優先順	Priority order
 再開する@reopen	Reopen
@@ -173,7 +169,6 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 拡張	Add-on
 拡張機能	Extensions
 指定しない	Not specified
-操作がないままこの時間がたつとロックする	Lock after this long without activity
 文字	Text
 文字の大きさ	Text size
 日付だけの期限	Due dates without a time
