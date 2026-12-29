@@ -8006,7 +8006,7 @@ fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
         "AI で生れたかと"
     );
     assert_eq!(
-        drag_across(cx, ("ai-error", 2), 10.).trim(),
+        drag_across(cx, ("ai-error-body", 2), 0.).trim(),
         "名前はまだ無いどこ"
     );
 }
