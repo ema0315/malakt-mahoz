@@ -447,16 +447,24 @@ fn main_is_released_when_every_ci_passed() {
     );
 }
 
-#[test]
-fn a_release_uses_the_phone_app_that_ci_built_while_it_is_kept() {
+fn decided_with_the_phone_run(run: &str) -> String {
     let (release, phone) = tested_on_phones();
     let head = format!("success {}", release.commit("crates/app/w8pz", "w8pz"));
+    release.decide("on", [&head, &phone, &format!("{phone} {run}")])
+}
+
+#[test]
+fn a_release_uses_the_phone_app_that_ci_built_while_it_is_kept() {
     assert_eq!(
-        release.decide("on", [&head, &phone, &format!("{phone} 27")]),
+        decided_with_the_phone_run("27"),
         "version=1.0.20261201\nphone=27\nrelease=true\n"
     );
+}
+
+#[test]
+fn a_release_builds_the_phone_app_again_when_the_ci_one_is_gone() {
     assert_eq!(
-        release.decide("on", [&head, &phone, &format!("{phone} 28")]),
+        decided_with_the_phone_run("28"),
         "version=1.0.20261201\nrelease=true\n"
     );
 }
@@ -485,18 +493,27 @@ fn main_is_not_released_twice() {
     );
 }
 
-#[test]
-fn main_is_not_released_when_a_ci_did_not_pass() {
+fn decided_when_a_ci_ended_with(outcome: &str) -> String {
     let (release, phone) = tested_on_phones();
     let head = release.commit("crates/app/w8pz", "w8pz");
     let passed = format!("success {head}");
-    for stopped in ["failure", "cancelled", "null"] {
-        let stopped = format!("{stopped} {head}");
-        assert_eq!(
-            release.decide("on", [&passed, &phone, &stopped]),
-            "release=false\n"
-        );
-    }
+    let stopped = format!("{outcome} {head}");
+    release.decide("on", [&passed, &phone, &stopped])
+}
+
+#[test]
+fn main_is_not_released_when_a_ci_failed() {
+    assert_eq!(decided_when_a_ci_ended_with("failure"), "release=false\n");
+}
+
+#[test]
+fn main_is_not_released_when_a_ci_was_cancelled() {
+    assert_eq!(decided_when_a_ci_ended_with("cancelled"), "release=false\n");
+}
+
+#[test]
+fn main_is_not_released_while_a_ci_has_no_conclusion() {
+    assert_eq!(decided_when_a_ci_ended_with("null"), "release=false\n");
 }
 
 fn decided_with_a_partial_run(runs: impl Fn(&str, &str) -> [String; 2]) -> String {
@@ -1210,12 +1227,11 @@ fn a_stack_whose_ci_did_not_pass_stays_where_it_is() {
 #[test]
 fn a_run_for_a_commit_already_on_main_lands_nothing() {
     let (stack, first, second) = stacked_twice();
-    stack.run("stack-land.sh", &[&second]);
-    let left = stack.stacks();
+    stack.publish("main");
     let calls = stack.run("stack-land.sh", &[&first]);
     assert!(Stack::started(&calls).is_empty());
     assert_eq!(stack.tip("main"), second);
-    assert_eq!(stack.stacks(), left);
+    assert_eq!(stack.stacks(), [FIRST]);
 }
 
 #[test]

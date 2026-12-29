@@ -90,6 +90,8 @@ async function passes(program, shown) {
     const still = [];
     for (const name of slow) {
       const alone = await test(program, false, STUCK, "--exact", name);
+      const took = alone.text.split("\n").find((line) => line.startsWith(`test ${name} ... `));
+      if (took) console.log(`単独で実行: ${took}`);
       if (!alone.passed) still.push({ name, text: alone.text });
     }
     if (failed.length === 0 || broken.length > 0 || still.length > 0) {
