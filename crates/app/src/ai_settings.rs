@@ -658,7 +658,7 @@ impl AiSettings {
                         this.stop_fitting(cx);
                         this.focus_custom(window, cx)
                     }
-                    PickerEvent::Picked => {
+                    PickerEvent::Picked | PickerEvent::Resend => {
                         this.stop_fitting(cx);
                     }
                     PickerEvent::Unset(provider) => this.fit(*provider, cx),

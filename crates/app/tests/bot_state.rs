@@ -15344,3 +15344,48 @@ every_place!(
     every_place_finishes_the_bot_steps_by_sending,
     sending_here_finishes_the_bot_steps
 );
+
+fn settle_here(cx: &mut TestAppContext, world: &World, here: &Here, sent: usize) {
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    for _ in 0..1500 {
+        let there = &mut here.cx(cx);
+        pump(cx, there);
+        if world.sent_count() > sent && !there.update(|cx| talk.read(cx).busy) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("輩は猫である名前はまだ無: 返事");
+}
+
+fn asks_a_failed_answer_again_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    say_here(cx, &here, "どこで生れたか");
+    settle_here(cx, &world, &here, 0);
+    assert!(found_here(cx, &here, ("ai-again", 1usize)), "{spot:?}");
+
+    let sent = world.sent_count();
+    click_here(cx, &here, ("ai-again", 1usize));
+    settle_here(cx, &world, &here, sent);
+    assert!(!found_here(cx, &here, ("ai-again", 1usize)), "{spot:?}");
+
+    let sent = world.sent_count();
+    let last = 2usize;
+    click_here(cx, &here, ("ai-again-else", last));
+    let there = &mut here.cx(cx);
+    ui(there, here.window, |window, cx| {
+        type_text(window, "w2nq8vkd", cx)
+    });
+    world.say_back("名前はまだ無い。");
+    press_keys(there, here.window, &["enter"]);
+    settle_here(cx, &world, &here, sent);
+    assert_eq!(sent_model(&world), "w2nq8vkd", "{spot:?}");
+    assert!(!found_here(cx, &here, ("ai-again-else", last)), "{spot:?}");
+}
+every_place!(
+    every_place_asks_a_failed_answer_again,
+    asks_a_failed_answer_again_here
+);

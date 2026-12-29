@@ -26,6 +26,7 @@ pub(crate) struct Copied {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
     AddCustom,
+    AskAgain,
     Answer {
         decision: Decision,
     },
@@ -994,6 +995,7 @@ impl ipc::Shared for Session {
             Cmd::RunUserCommand { command } => {
                 self.run_user_command(&command, cx);
             }
+            Cmd::AskAgain => self.ask_again(cx),
             Cmd::SaveKey { key } => self.save_key(&key, cx),
             Cmd::SearchLocal => self.search_local(cx),
             Cmd::Send { text, place } => {
