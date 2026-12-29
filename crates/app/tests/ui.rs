@@ -7107,6 +7107,24 @@ fn settings_show_the_version_of_the_app_without_an_updater(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, _) = open(cx, wide());
+    ui(cx, window, |window, _| {
+        let version = window.find("sidebar-version");
+        assert_eq!(
+            version.label(),
+            Some(concat!("v", env!("CARGO_PKG_VERSION")))
+        );
+        let side = window.find("sidebar").bounds();
+        let shown = version.bounds();
+        assert!(shown.left() >= side.left() && shown.right() <= side.right());
+        assert!(shown.bottom() <= side.bottom());
+        assert!(shown.top() >= window.find("sidebar-nav").bounds().bottom());
+    });
+}
+
+#[gpui_kit::test]
 fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
