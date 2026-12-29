@@ -3672,6 +3672,9 @@ fn a_phone_follows_an_answer_it_did_not_ask_for(cx: &mut TestAppContext) {
     let chat = malakt_core::new_id();
     let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
     here.ask(cx, say);
+    other.hears(cx, "始まった知らせ", |said| {
+        said["event"] == "changed"
+    });
     here.hears(cx, "書きはじめる", |said| {
         said["text"] == "書生という"
     });

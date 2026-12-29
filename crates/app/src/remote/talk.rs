@@ -285,7 +285,7 @@ impl Remote {
             let shared = shared.read(cx);
             match shared.chat_id() == chat || shared.chat_running(chat) {
                 true => Some(ai::shared(cx)),
-                false => shared.running_session(chat, cx),
+                false => shared.holding(chat, cx),
             }
         });
         let shared = ai::shared(cx);
