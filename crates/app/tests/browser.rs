@@ -8635,6 +8635,15 @@ fn tabs_line_up_beside_the_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
         assert_eq!(one.left(), two.left(), "{spot:?}");
         assert!(two.top() >= one.bottom(), "{spot:?}");
     });
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, window, &format!("{spot:?} {choice:?}"));
+    }
     click(&mut on, window, ("browser-tab", pages[0] as usize));
     pump(cx, &mut on);
     assert_eq!(
