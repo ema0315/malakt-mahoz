@@ -576,6 +576,8 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
         fresh = rows.filter { it.optBoolean("unread") }.map { it.text("id") }.toSet()
         if (notices.optInt("unread") > 0) m.act("read_notices")
     }
+    val ids = rows.map { it.text("id") }
+    LaunchedEffect(ids) { gone = gone.filter { it in ids }.toSet() }
     val scroll = rememberScrollState()
     val left = rows.filter { it.text("id") !in gone }
     if (left.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)

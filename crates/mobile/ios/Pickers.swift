@@ -996,6 +996,7 @@ private struct Notices: View {
             fresh = Set(rows.filter { $0.flag("unread") }.map { $0.selfID })
             if shown.int("unread") > 0 { m.act("read_notices") }
         }
+        .onChange(of: shown.rows("rows").map(\.selfID)) { gone.formIntersection($0) }
     }
 
     private func remove(_ id: String) {
@@ -1090,6 +1091,7 @@ private struct Flicked<Content: View>: View {
                 }
             }
             .background(Pull(
+                narrow: true,
                 ready: { way, _ in way == .left && ready() },
                 start: { _, _ in },
                 drag: { slide = min(0, $0) },
