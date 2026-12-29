@@ -581,7 +581,6 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
     if (left.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)
     Column(
         Modifier.weight(1f, false).heightIn(max = u(420)).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)),
-        Arrangement.spacedBy(s(1)),
     ) {
         var heading = ""
         for (notice in left) key(notice.text("id")) {
@@ -604,29 +603,28 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
                             layers.close(layer)
                             notice.optJSONObject("go")?.let { m.go(it) }
                         }
-                    }.semantics { customActions = listOf(CustomAccessibilityAction(tr("削除")) { remove(id); true }) }.padding(s(2)),
+                    }.semantics { customActions = listOf(CustomAccessibilityAction(tr("削除")) { remove(id); true }) }.padding(horizontal = s(2), vertical = s(1)),
                     Arrangement.spacedBy(s(2)),
                 ) {
                     Box(Modifier.padding(top = s(2)).size(s(1.5f)).clip(CircleShape).background(if (new) C.primary else Color.Transparent))
                     Box(Modifier.width(s(6))) {
                         Icon(notice.text("icon"), size = s(4), tint = if (full.isEmpty()) C.mutedText else C.danger)
                     }
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
-                        Txt(notice.text("title"), color = ink, lines = 1)
+                    Column(Modifier.weight(1f)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+                            Txt(notice.text("title"), Modifier.weight(1f), color = ink, lines = if (opened == id) Int.MAX_VALUE else 1)
+                            if (!notice.isNull("many")) Box(Modifier.clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
+                                Txt(notice.optInt("many").toString(), color = C.dangerText)
+                            }
+                            Quiet(notice.text(if (new) "stamp" else "clock"))
+                        }
                         if (opened == id) {
-                            Txt(full, color = ink)
-                            Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+                            if (notice.text("body").isNotEmpty()) Txt(notice.text("body"), color = ink)
+                            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1), Alignment.End)) {
                                 if (!notice.isNull("place")) Btn(notice.text("place_name"), size = Big.S) { m.settings(notice.text("place")) }
-                                Btn(tr("コピー"), size = Big.S) { m.copy(full) }
+                                Btn(icon = "copy", fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(full) }
                             }
                         } else if (notice.text("summary").isNotEmpty()) Quiet(notice.text("summary"), lines = 1)
-                    }
-                    if (!notice.isNull("many")) Box(Modifier.clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
-                        Txt(notice.optInt("many").toString(), color = C.dangerText)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Txt(notice.text("clock"), color = ink)
-                        Quiet(notice.text("time"))
                     }
                 }
             }

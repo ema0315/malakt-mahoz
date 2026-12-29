@@ -304,9 +304,10 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
                 "place_name":place.map(|p| p.label()),
                 "id":n.id,"text":n.headline(),"title":n.title(),"summary":n.summary(),
                 "full":(n.kind == NoticeKind::Fault).then_some(&n.text),"icon":n.icon(),
+                "body":n.body(),"stamp":n.stamp(now),
                 "unread":n.is_unread(),"day":view::notice_day(n.created_at, now),
                 "clock":view::notice_clock(n.created_at),
-                "time":view::format_relative(n.created_at, now),"go":target(n, tab)
+                "go":target(n, tab)
             })
         })
         .collect();
