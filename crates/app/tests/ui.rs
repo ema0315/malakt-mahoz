@@ -158,6 +158,9 @@ fn the_tutorial_is_offered_beside_a_usable_window_and_guides_one_thing_at_a_time
 fn the_tutorial_offer_is_closed_for_good(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
     for way in ["tutorial-card-x", "tutorial-dismiss", "escape"] {
         write_in(cx, &view, |s| {
             s.set_setting(malakt_core::tutorial::SETTING, None)
@@ -19227,7 +19230,9 @@ fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
     click(cx, window, "dialog-close");
     click(cx, window, "rail-artifacts");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
-    click(cx, window, "dialog-close");
+    assert!(found(cx, window, "artifact-search"));
+    press(cx, window, "escape");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
     click(cx, window, ("rail-bot", 0usize));
     cx.update(|cx| {

@@ -274,12 +274,12 @@ impl MainView {
             }));
         let d = d
             .on_action(cx.listener(|this, _: &AskUndo, window, cx| {
-                if !this.undo_keys(window, cx) || !this.ask_undo(false, cx) {
+                if !this.ask_undo_keys(window, cx) || !this.ask_undo(false, cx) {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &AskRedo, window, cx| {
-                if !this.undo_keys(window, cx) || !this.ask_undo(true, cx) {
+                if !this.ask_undo_keys(window, cx) || !this.ask_undo(true, cx) {
                     cx.propagate();
                 }
             }));
@@ -368,6 +368,20 @@ impl MainView {
                     .context_stack()
                     .last()
                     .is_some_and(|context| context.contains("MainView")))
+    }
+
+    fn ask_undo_keys(&self, window: &Window, cx: &App) -> bool {
+        let empty_search = |view: &MainView| {
+            let search = &view.inputs.artifact_search;
+            view.modal == Modal::Artifacts
+                && search.focus_handle(cx).is_focused(window)
+                && search.read(cx).value().is_empty()
+        };
+        self.undo_keys(window, cx)
+            || empty_search(self)
+            || self
+                .focused_child()
+                .is_some_and(|child| empty_search(child.read(cx)))
     }
 
     fn list_keys(&self, window: &Window, cx: &App) -> bool {
