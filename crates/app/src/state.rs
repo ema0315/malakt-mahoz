@@ -5403,6 +5403,12 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn toggle_early_update(&mut self, cx: &mut Context<Self>) {
+        let on = !crate::update::early(cx);
+        self.error = crate::update::set_early(on, cx).err().map(Into::into);
+        cx.notify();
+    }
+
     pub fn update_now(&mut self, cx: &mut Context<Self>) {
         self.error = crate::update::install_and_restart(cx).err().map(Into::into);
         cx.notify();

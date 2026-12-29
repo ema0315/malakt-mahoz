@@ -4338,7 +4338,7 @@
     {
       "name": "set_app_options",
       "group": "app",
-      "description": "アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。",
+      "description": "アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、early_update は CI が通った main のビルドを受け取るアーリーアップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -4349,6 +4349,9 @@
             "type": "boolean"
           },
           "auto_update": {
+            "type": "boolean"
+          },
+          "early_update": {
             "type": "boolean"
           },
           "pane_keys": {

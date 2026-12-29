@@ -7357,6 +7357,25 @@ fn closing_the_app_leaves_only_the_update_window_until_it_is_installed(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn early_updates_stay_off_until_turned_on_in_settings(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    updater(cx, Ok(None), Ok(()));
+    cx.update(|cx| assert!(!malakt_mahoz::update::early(cx)));
+
+    for on in [true, false] {
+        press_in_settings(
+            cx,
+            window,
+            &view,
+            malakt_mahoz::state::CustomizeSection::Update,
+            "early-update-switch",
+        );
+        cx.update(|cx| assert_eq!(malakt_mahoz::update::early(cx), on));
+    }
+}
+
+#[gpui_kit::test]
 fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());

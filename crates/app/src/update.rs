@@ -110,6 +110,7 @@ pub fn shared(cx: &App) -> Entity<Progress> {
 }
 
 const SETTING: &str = "update.auto";
+const EARLY: &str = "update.early";
 const FAILURE: &str = "update.failure";
 const SKIPPED: &str = "update.skipped";
 const SEEN: &str = "update.seen";
@@ -186,6 +187,15 @@ fn set_setting(key: &str, value: Option<&str>, cx: &mut App) -> malakt_core::Res
 
 pub fn enabled(cx: &App) -> bool {
     setting(SETTING, cx).as_deref() != Some("off")
+}
+
+pub fn early(cx: &App) -> bool {
+    setting(EARLY, cx).as_deref() == Some("on")
+}
+
+pub fn set_early(on: bool, cx: &mut App) -> Result<(), String> {
+    set_setting(EARLY, on.then_some("on"), cx)
+        .map_err(|e| say!("設定を保存できませんでした。{e}", e))
 }
 
 pub fn menu_label(cx: &App) -> Option<&'static str> {
