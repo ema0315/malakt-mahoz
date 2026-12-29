@@ -19,7 +19,7 @@ const BOTTOM: f32 = 44.;
 const STANDARD_BANNER: u32 = 0x17233a;
 const PICTURE_SHADE: f32 = 0.55;
 
-fn banner_color(look: &AppLook, cx: &App) -> Hsla {
+pub(crate) fn banner_color(look: &AppLook, cx: &App) -> Hsla {
     let standard = rgb(STANDARD_BANNER).into();
     let Some(icon) = look.icon.as_deref() else {
         return standard;
