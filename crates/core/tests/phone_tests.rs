@@ -291,3 +291,20 @@ fn a_phone_test_that_counts_what_the_others_did_is_not_chosen_alone() {
     phone.record(1, "navigation", log);
     assert_eq!(phone.chosen(), ["", ""]);
 }
+
+#[test]
+fn finger_tests_that_need_a_prepared_app_run_on_it_one_at_a_time() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let tests = read("crates/mobile/tests/FingerTest.swift");
+    let finger = read("crates/mobile/ios/finger-test.sh");
+    let phone = read("crates/mobile/ios/phone-test.sh");
+    for test in tests.split("    func test").skip(1) {
+        if !test.contains("launchEnvironment[\"MALAKT_FINGER_") {
+            continue;
+        }
+        let name = format!("test{}", test.split('(').next().unwrap());
+        assert!(finger.contains(&format!("{name} ")), "{name}");
+        assert!(phone.contains(&format!("={name}\n")), "{name}");
+    }
+}

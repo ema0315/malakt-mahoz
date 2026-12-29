@@ -2468,13 +2468,15 @@ private let turnLimit = 120
         await wait("send button for the words") { shows("送信") }
         await pause(0.3)
         var drawn: [Int] = []
+        var which: [[String]] = []
         for text in ["吾輩", "吾輩は"] {
             Drawn.counts = [:]
             await enter("message", text)
             check(m.drafts[talk.draft] == text && typed("message") == text, "typed message \(text)")
             drawn.append(Drawn.counts["surface"] ?? 0)
+            which.append(Drawn.counts.keys.filter { $0.hasPrefix("surface ") }.sorted())
         }
-        check(drawn.contains(0), "glass drawn again for every word: \(drawn)")
+        check(drawn.contains(0), "glass drawn again for every word: \(drawn) \(which)")
     }
 
     private func chatConverted() async throws {
