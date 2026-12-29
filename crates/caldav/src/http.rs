@@ -1,4 +1,5 @@
 use malakt_words::say;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -31,6 +32,15 @@ pub struct Http {
     agent: ureq::Agent,
     base: String,
     auth: String,
+    lost: AtomicBool,
+}
+
+fn unreachable(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(e) => e.kind() != std::io::ErrorKind::InvalidData,
+        _ => false,
+    }
 }
 
 struct Reply {
@@ -212,6 +222,7 @@ impl Http {
             agent,
             base: base.trim().to_owned(),
             auth: format!("Basic {token}"),
+            lost: AtomicBool::new(false),
         }
     }
 
@@ -244,6 +255,9 @@ impl Http {
                 None => self.agent.run(builder.body(()).map_err(|e| e.to_string())?),
             };
             let mut response = result.map_err(|e| {
+                if unreachable(&e) {
+                    self.lost.store(true, Ordering::Relaxed);
+                }
                 say!(
                     "{name} に接続できませんでした（{e}）",
                     name = origin(&url),
@@ -466,6 +480,10 @@ impl Http {
 }
 
 impl Server for Http {
+    fn lost(&mut self) -> bool {
+        self.lost.swap(false, Ordering::Relaxed)
+    }
+
     fn changes(&mut self, calendar: &str, token: Option<&str>) -> Result<Changes, String> {
         let body = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
@@ -624,6 +642,17 @@ impl Server for Http {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_does_not_resolve_is_unreachable_and_a_bad_certificate_is_not() {
+        use std::io::{Error, ErrorKind};
+        assert!(unreachable(&ureq::Error::Io(Error::other("q7xk2mvp"))));
+        assert!(unreachable(&ureq::Error::HostNotFound));
+        assert!(!unreachable(&ureq::Error::Io(Error::new(
+            ErrorKind::InvalidData,
+            "q7xk2mvp"
+        ))));
+    }
 
     #[test]
     fn resolves_hrefs() {

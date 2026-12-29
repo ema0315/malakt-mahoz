@@ -55,6 +55,10 @@ impl Memory {
 }
 
 impl Server for Memory {
+    fn lost(&mut self) -> bool {
+        self.offline
+    }
+
     fn changes(&mut self, calendar: &str, token: Option<&str>) -> Result<Changes, String> {
         self.check()?;
         self.calls.push(format!("changes {calendar}"));
@@ -176,6 +180,10 @@ impl Shared {
 }
 
 impl Server for Shared {
+    fn lost(&mut self) -> bool {
+        self.lock().lost()
+    }
+
     fn changes(&mut self, calendar: &str, token: Option<&str>) -> Result<Changes, String> {
         self.lock().changes(calendar, token)
     }

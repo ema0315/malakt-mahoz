@@ -6,7 +6,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
-use malakt_mahoz::caldav::{CalDav, MemorySecrets};
+use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::{db, MainView};
 
@@ -407,6 +407,42 @@ fn a_synced_task_edited_here_is_sent_back_and_stays_after_the_account_is_removed
     assert!(has_title(cx, "どこで生れたかとんと見当がつかぬ"));
     assert!(has_title(cx, "ニャーニャー泣いていた"));
     assert_eq!(server.lock().objects.len(), 2);
+}
+
+fn faults(cx: &mut TestAppContext, view: &Entity<MainView>) -> usize {
+    cx.update(|cx| view.read(cx).shown_faults().len())
+}
+
+#[gpui_kit::test]
+fn an_unreachable_server_raises_no_card_and_a_card_leaves_after_a_sync_succeeds(
+    cx: &mut TestAppContext,
+) {
+    let server = serving(cx);
+    let (window, view) = open(cx);
+    add_other(cx, window, &view);
+    click(cx, window, "caldav-finish");
+    settle(cx, window);
+
+    server.lock().offline = true;
+    click(cx, window, "caldav-sync");
+    assert_eq!(faults(cx, &view), 0);
+    assert!(!visible(cx, window, ("caldav-error", 0usize)));
+
+    server.lock().offline = false;
+    let account = store(cx, |s| s.caldav_accounts().unwrap().remove(0).id);
+    cx.update(|cx| {
+        let secrets = cx.global::<CalDav>().secrets.clone();
+        secrets.delete(&account).unwrap();
+    });
+    click(cx, window, "caldav-sync");
+    assert_eq!(faults(cx, &view), 1);
+
+    cx.update(|cx| {
+        let secrets = cx.global::<CalDav>().secrets.clone();
+        secrets.set(&account, "g7bn4ksw").unwrap();
+    });
+    click(cx, window, "caldav-sync");
+    assert_eq!(faults(cx, &view), 0);
 }
 
 fn two_calendars(cx: &mut TestAppContext) -> malakt_caldav::memory::Shared {

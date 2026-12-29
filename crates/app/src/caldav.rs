@@ -15,6 +15,7 @@ use crate::db::{self, Db};
 
 const SETTLE: Duration = Duration::from_millis(1500);
 const POLL: Duration = Duration::from_secs(60);
+const RETRY: [u64; 4] = [5, 10, 20, 40];
 
 pub trait Secrets: Send + Sync {
     fn get(&self, account_id: &str) -> Result<Option<String>, String>;
@@ -157,6 +158,8 @@ pub struct State {
     pub error: Option<String>,
     #[serde(default)]
     pub held: Option<String>,
+    #[serde(default)]
+    pub offline: bool,
 }
 
 #[derive(Clone)]
@@ -168,6 +171,7 @@ struct Beside {
 #[derive(Default)]
 struct Saved {
     errors: Vec<String>,
+    offline: Vec<String>,
     held: Vec<String>,
     notices: Vec<String>,
     changed: bool,
@@ -181,6 +185,8 @@ pub struct Syncer {
     beside: Option<Beside>,
     states: HashMap<Id, State>,
     settled: HashMap<Id, u64>,
+    tries: HashMap<Id, usize>,
+    retries: HashMap<Id, Task<()>>,
     pending: Option<Task<()>>,
     remote: bool,
     _watch: Subscription,
@@ -274,6 +280,8 @@ pub fn init(cx: &mut App) {
         beside,
         states: HashMap::new(),
         settled: HashMap::new(),
+        tries: HashMap::new(),
+        retries: HashMap::new(),
         pending: None,
         remote,
     });
@@ -481,6 +489,7 @@ impl Syncer {
                     Err(e) => saved.errors.push(e),
                     Ok(out) => {
                         saved.errors.extend(out.errors.iter().cloned());
+                        saved.offline.extend(out.offline.iter().cloned());
                         saved.held.extend(out.held.iter().cloned());
                         saved.notices.extend(out.notices.iter().cloned());
                         match store.apply_caldav(&id, &out) {
@@ -495,7 +504,7 @@ impl Syncer {
                         }
                     }
                 }
-                if saved.errors.is_empty() {
+                if saved.errors.is_empty() && saved.offline.is_empty() {
                     if let Ok(input) = store.caldav_input(&id) {
                         saved.settled = Some(fingerprint(&input));
                     }
@@ -528,10 +537,38 @@ impl Syncer {
             crate::faults::raise(&key, vec![n.clone()], n, cx);
         }
         self.hold(id, &saved.held);
-        self.fail(id, saved.errors, cx);
+        match saved.offline.first() {
+            Some(first) if saved.errors.is_empty() => self.wait(id, first.clone(), cx),
+            _ => {
+                self.tries.remove(id);
+                self.retries.remove(id);
+                self.fail(id, saved.errors, cx);
+            }
+        }
         if self.again.remove(id).is_some() {
             self.request(id, false, cx);
         }
+    }
+
+    fn wait(&mut self, id: &str, why: String, cx: &mut Context<Self>) {
+        let state = self.states.entry(id.to_owned()).or_default();
+        state.syncing = false;
+        state.offline = true;
+        state.error = Some(why);
+        cx.notify();
+        let tries = self.tries.entry(id.to_owned()).or_default();
+        let Some(&seconds) = RETRY.get(*tries) else {
+            return;
+        };
+        *tries += 1;
+        let account = id.to_owned();
+        let retry = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(seconds))
+                .await;
+            let _ = this.update(cx, |this, cx| this.request(&account, true, cx));
+        });
+        self.retries.insert(id.to_owned(), retry);
     }
 
     fn hold(&mut self, id: &str, held: &[String]) {
@@ -541,10 +578,11 @@ impl Syncer {
     fn fail(&mut self, id: &str, errors: Vec<String>, cx: &mut Context<Self>) {
         let state = self.states.entry(id.to_owned()).or_default();
         state.syncing = false;
+        state.offline = false;
         state.error = errors.first().cloned();
         let key = fault_key(id);
         if errors.is_empty() {
-            crate::faults::recover(&key, cx);
+            crate::faults::remove(&key, cx);
         } else {
             let what = match self.db.read(cx).store.caldav_account(id) {
                 Ok(a) => a.kind().name(),
@@ -559,6 +597,8 @@ impl Syncer {
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
         self.states.remove(id);
         self.settled.remove(id);
+        self.tries.remove(id);
+        self.retries.remove(id);
         if !self.remote {
             crate::faults::remove(&fault_key(id), cx);
         }
