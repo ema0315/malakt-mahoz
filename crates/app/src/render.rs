@@ -922,6 +922,21 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
         }))
 }
 
+fn sidebar_version(rem: Pixels, cx: &App) -> impl IntoElement {
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    div()
+        .id("sidebar-version")
+        .aria_label(version)
+        .flex_none()
+        .px(rem * 0.75)
+        .pt_1()
+        .pb_2()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(version)
+        .test_support()
+}
+
 fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
     let view = cx.entity();
     let ready = crate::update::ready_version(cx).is_some();
@@ -2465,18 +2480,7 @@ impl MainView {
             )
             .when(!self.bots_folded, |d| d.child(self.bot_rows(cx)))
             .child(ws_end);
-        let version = concat!("v", env!("CARGO_PKG_VERSION"));
-        let version = div()
-            .id("sidebar-version")
-            .aria_label(version)
-            .flex_none()
-            .px(rem * 0.75)
-            .pt_1()
-            .pb_2()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(version)
-            .test_support();
+        let version = sidebar_version(rem, cx);
         let inner = col()
             .id("sidebar")
             .size_full()
