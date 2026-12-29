@@ -371,7 +371,7 @@ fn the_mouse_opens_rows_moves_borders_and_scrolls_lists() {
         s.contains("╭ 中身を選ぶ")
     });
     let edge = place(&terminal, "╭ 中身を選ぶ").0;
-    assert!(line(edge));
+    wait(&terminal, "境目の線が出る", |_| line(edge));
     mouse(&terminal, Action::Press, (edge, 20));
     mouse(&terminal, Action::Move, (edge + 15, 20));
     mouse(&terminal, Action::Release, (edge + 15, 20));
@@ -877,8 +877,10 @@ fn long_names_are_cut_inside_the_menu() {
     assert!(!screen(&terminal).contains(&"v".repeat(17)));
     let (x, y) = place(&terminal, &bot);
     assert_eq!(x, 9);
-    let shot = terminal.snapshot();
-    assert_eq!(shot.cells[y * shot.cols + 27].c, '│');
+    wait(&terminal, "メニューの右の線が出る", |_| {
+        let shot = terminal.snapshot();
+        shot.cells[y * shot.cols + 27].c == '│'
+    });
 }
 
 #[test]
@@ -1183,6 +1185,15 @@ fn a_searched_task_completed_in_the_search_moves_to_the_completed_tab_and_back()
 }
 
 fn sidebar_row(terminal: &Terminal, name: &str) -> (usize, usize) {
+    let at = Cell::new(None);
+    wait(terminal, name, |_| {
+        at.set(find_in_sidebar(terminal, name));
+        at.get().is_some()
+    });
+    at.get().unwrap()
+}
+
+fn find_in_sidebar(terminal: &Terminal, name: &str) -> Option<(usize, usize)> {
     let shot = terminal.snapshot();
     for y in 1..shot.cells.len() / shot.cols {
         let cells: Vec<(usize, char)> = (0..26)
@@ -1191,10 +1202,10 @@ fn sidebar_row(terminal: &Terminal, name: &str) -> (usize, usize) {
             .collect();
         let row: String = cells.iter().map(|(_, c)| c).collect();
         if let Some(at) = row.find(name) {
-            return (cells[row[..at].chars().count()].0, y);
+            return Some((cells[row[..at].chars().count()].0, y));
         }
     }
-    panic!("{name}\n{}", screen(terminal))
+    None
 }
 
 fn sidebar_text(terminal: &Terminal, at: (usize, usize)) -> String {
@@ -1257,7 +1268,9 @@ fn tasks_added_in_each_workspace_and_unfiled_land_there_and_the_command_agrees()
         "コマンドで足した子のタスクが出る",
         |s| s.contains("m2v9x") && s.contains("z4m9c") && !s.contains("y7b3t"),
     );
-    assert!(sidebar_text(&terminal, sidebar_row(&terminal, "w5r8k")).contains('2'));
+    wait(&terminal, "子の件数が出る", |_| {
+        sidebar_text(&terminal, sidebar_row(&terminal, "w5r8k")).contains('2')
+    });
     click(&terminal, sidebar_row(&terminal, "すべてのタスク"));
     wait(&terminal, "すべてに出る", |s| {
         s.contains("q8w3e") && s.contains("y7b3t") && s.contains("m2v9x")
