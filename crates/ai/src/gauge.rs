@@ -809,4 +809,15 @@ mod tests {
             assert_eq!(part_label(Part::Talk), "Chat");
         });
     }
+
+    #[test]
+    fn prices_written_just_now_are_used_without_asking_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PRICES_FILE);
+        std::fs::write(&path, r#"{"h3nd8wzr":{}}"#).unwrap();
+        assert_eq!(
+            fresh_prices(&path).unwrap().keys().collect::<Vec<_>>(),
+            ["h3nd8wzr"]
+        );
+    }
 }

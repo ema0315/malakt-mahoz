@@ -90,3 +90,16 @@ pub(crate) fn retrying(kind: &str) -> &'static str {
         _ => say!("再試行中"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_stopped_for_its_content_says_so() {
+        assert_eq!(
+            known("q7xk2mvp", "provider.content-filter").as_deref(),
+            Some("q7xk2mvp のモデルが内容を理由に返事を止めました")
+        );
+    }
+}

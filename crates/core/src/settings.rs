@@ -413,6 +413,7 @@ mod tests {
             let zoom = TextZoom::new(percent);
             assert_eq!(TextZoom::from_key(zoom.key().as_deref()), zoom);
         }
+        assert_eq!(TextZoom::new(150).factor(), 1.5);
         let shown = |percent| TextZoom::new(percent).percent();
         assert_eq!([shown(49), shown(50)], [50, 50]);
         assert_eq!([shown(200), shown(201)], [200, 200]);

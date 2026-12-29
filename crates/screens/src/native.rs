@@ -1370,7 +1370,14 @@ fn clock(
 
 #[cfg(test)]
 mod tests {
-    use super::only_in;
+    use super::{only_in, settings_values, Store};
+
+    #[test]
+    fn the_settings_that_were_never_touched_are_given_as_their_standards() {
+        let s = Store::open_in_memory().unwrap();
+        let values = settings_values(&s).unwrap();
+        assert_eq!(values["density"], "standard");
+    }
 
     #[test]
     fn only_what_the_other_list_does_not_have_is_left() {

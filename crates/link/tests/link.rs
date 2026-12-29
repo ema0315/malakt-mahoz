@@ -341,6 +341,13 @@ fn silent_connections_from_one_place_leave_room_for_a_phone_elsewhere() {
 }
 
 #[test]
+fn a_door_that_opened_has_no_trouble() {
+    let pc = pc();
+    until("the door", || !pc.host.addresses().is_empty());
+    assert_eq!(pc.host.trouble(), None);
+}
+
+#[test]
 fn stopping_the_pc_closes_the_door() {
     let pc = pc();
     let phone = Keys::generate().unwrap();
