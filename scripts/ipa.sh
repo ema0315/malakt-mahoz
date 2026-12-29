@@ -11,7 +11,8 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/Payload" "$(dirname "$out")"
 cp -R "$app" "$work/Payload/"
-plist="$work/Payload/$(basename "$app")/Info.plist"
+for plist in "$work/Payload/$(basename "$app")/Info.plist" "$work/Payload/$(basename "$app")"/PlugIns/*.appex/Info.plist; do
+[ -f "$plist" ] || continue
 awk -v version="$version" '
   shown { sub(/<string>[^<]*<\/string>/, "<string>" shown "</string>"); shown = "" }
   /<key>CFBundleShortVersionString<\/key>/ { shown = version }
@@ -19,6 +20,7 @@ awk -v version="$version" '
   { print }
 ' "$plist" > "$work/Info.plist"
 mv "$work/Info.plist" "$plist"
+done
 rm -f "$out"
 (cd "$work" && zip -qryX out.zip Payload)
 mv "$work/out.zip" "$out"

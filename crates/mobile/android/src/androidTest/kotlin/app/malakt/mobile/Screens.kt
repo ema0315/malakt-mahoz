@@ -45,6 +45,8 @@ import org.junit.rules.RuleChain
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
 
+private val APP_MENU = setOf("配色", "タブを追加", "bots", "通知", "プロファイル", "設定", "sync-now")
+
 const val CAT = "吾輩は猫である。"
 const val NAMELESS = "名前はまだ無い。"
 const val WAIT = 30_000L
@@ -325,6 +327,8 @@ abstract class Screens {
     }
 
     protected fun tap(tag: String) {
+        ready()
+        if (tag in APP_MENU && ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) tap("app-menu")
         val node = reach(tag)
         waitForTheKeyboard(node)
         until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }

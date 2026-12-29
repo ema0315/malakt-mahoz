@@ -276,56 +276,88 @@ private struct SpotIcon: View {
 private struct HeaderBar: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+    @State private var anchor = Anchor()
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        VStack(spacing: 6) {
+        let told = m.far.text("told").isEmpty ? tr("オフライン") : m.far.text("told")
+        HStack(spacing: 6) {
+            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }
+                .modifier(Lone())
             title
-                .padding(.leading, Capped.cells).padding(.trailing, Capped.buttons)
+                .padding(.horizontal, Capped.words(BAR))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: BAR)
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
-            ViewThatFits(in: .horizontal) {
-                buttons
-                Side(from: .trailing) { buttons }
-            }
-            .frame(height: BAR)
-            .background(Touch { _ in })
-            .pane(BAR / 2, thick: .menu, inset: false)
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "app-menu", busy: busy, place: { rect in
+                m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect) }
+            })
+            .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
+            .modifier(Lone())
+            .background(Pin(anchor: anchor))
         }
         .padding(.horizontal, 6)
         .frame(height: HEADER)
         .snug()
-    }
-
-    private var buttons: some View {
-        HStack(spacing: 0) {
-            Group {
-                Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色"), place: { rect in
-                    m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topLeft)
-                })
-                Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { m.pickPane() })
-                Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
-                Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { m.notices() }
-                    .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
-                Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル"), place: { m.profileMenu($0) })
-                if m.mirrored { SyncButton(m: m) }
-                Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { m.settings() }
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .padding(.horizontal, Capped.cells)
+        .onChange(of: m.nudges) { _ in m.layers.tip(told, anchor.rect) }
     }
 
     private var title: some View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
-            Btn(icon: "menu", fill: .ghost, size: .s, tip: tr("メニュー"), on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(2))
             if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
+    }
+
+    private var busy: Bool { m.talks.values.contains { $0.running } || m.arranging.values.contains { $0.flag("busy") } }
+}
+
+private struct Lone: ViewModifier {
+    func body(content: Content) -> some View {
+        content.frame(width: BAR, height: BAR).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false)
+    }
+}
+
+private struct AppMenu: View {
+    @ObservedObject var m: Mobile
+    let at: CGRect
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Popover(width: s(72), gap: s(2)) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: s(2)) {
+                cell(tr("配色")) {
+                    Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色")) {
+                        leave { m.layers.menu(at, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight) }
+                    }
+                }
+                cell(tr("タブを追加")) { Btn(icon: "columns-2", fill: .ghost, size: .s, tip: tr("タブを追加"), run: { leave { m.pickPane() } }) }
+                cell("bots") { Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { leave { m.toggleBot() } } }
+                cell(tr("通知")) {
+                    Btn(icon: "bell", fill: .ghost, size: .s, tip: tr("通知")) { leave { m.notices() } }
+                        .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
+                }
+                cell(tr("プロファイル")) { Btn(icon: "user", fill: .ghost, size: .s, tip: tr("プロファイル")) { leave { m.profileMenu(at) } } }
+                if m.mirrored { cell(tr("同期")) { SyncButton(m: m) } }
+                cell(tr("設定")) { Btn(icon: "settings", fill: .ghost, size: .s, tip: tr("設定")) { leave { m.settings() } } }
+            }
+        }
+    }
+
+    private func cell<Content: View>(_ name: String, @ViewBuilder button: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            button()
+            Txt(name, size: Size.XS, lines: 1)
+        }
+    }
+
+    private func leave(_ then: () -> Void) {
+        m.layers.closeMenus()
+        then()
     }
 
     private var theme: String { Look.data.text("theme") }
