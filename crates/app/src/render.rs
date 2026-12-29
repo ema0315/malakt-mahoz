@@ -1277,6 +1277,15 @@ impl Bubble {
     }
 }
 
+fn place_section(place: malakt_core::notice::Place) -> crate::state::CustomizeSection {
+    use crate::state::CustomizeSection;
+    match place {
+        malakt_core::notice::Place::Sync => CustomizeSection::Sync,
+        malakt_core::notice::Place::Notices => CustomizeSection::Notices,
+        malakt_core::notice::Place::Update => CustomizeSection::Update,
+    }
+}
+
 pub(crate) fn count_bubble(
     id: impl Into<ElementId>,
     count: u32,
@@ -13666,6 +13675,7 @@ impl MainView {
                     )),
                 });
             let summary = n.summary();
+            let place = n.failure().and_then(|failure| failure.place);
             let opened = self.opened_notice.as_deref() == Some(n.id.as_str());
             let mut words = col()
                 .flex_1()
@@ -13675,17 +13685,32 @@ impl MainView {
             if opened {
                 let copied = n.text.clone();
                 words = words.child(div().text_sm().child(n.text.clone())).child(
-                    row().child(feel::gloss(
-                        button(("notice-copy", ix))
-                            .icon(app_icon("copy"))
-                            .tooltip(say!("コピー"))
-                            .ghost()
-                            .xsmall()
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                            }),
-                    )),
+                    row()
+                        .gap_1()
+                        .when_some(place, |d, place| {
+                            d.child(feel::gloss(
+                                button(("notice-place", ix))
+                                    .icon(app_icon("settings"))
+                                    .label(place.label())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_section(place_section(place), window, cx)
+                                    })),
+                            ))
+                        })
+                        .child(feel::gloss(
+                            button(("notice-copy", ix))
+                                .icon(app_icon("copy"))
+                                .tooltip(say!("コピー"))
+                                .ghost()
+                                .xsmall()
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+                                }),
+                        )),
                 );
             } else if !summary.is_empty() {
                 words = words.child(
@@ -13716,6 +13741,9 @@ impl MainView {
                     )
                     .child(lead)
                     .child(words)
+                    .children(n.many().and_then(|count| {
+                        count_bubble(("notice-count", ix), count, Bubble::Nav, None, cx)
+                    }))
                     .child(
                         col()
                             .flex_none()

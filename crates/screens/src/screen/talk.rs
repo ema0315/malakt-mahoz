@@ -305,7 +305,10 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
                 .filter(|_| n.checkable())
                 .and_then(|id| statuses.get(id))
                 .map(|status| !status.is_open());
+            let place = n.failure().and_then(|failure| failure.place);
             json!({
+                "many":n.many(),"place":place.map(|p| p.code()),
+                "place_name":place.map(|p| p.label()),
                 "id":n.id,"text":n.headline(),"title":n.title(),"summary":n.summary(),
                 "full":(n.kind == NoticeKind::Fault).then_some(&n.text),"icon":n.icon(),
                 "unread":n.is_unread(),"day":view::notice_day(n.created_at, now),

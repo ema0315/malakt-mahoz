@@ -94,7 +94,8 @@ impl App {
             self.tasks.remove(&d.key);
         }
         self.notices.extend(out.notices.clone());
-        self.errors.extend(out.errors.clone());
+        self.errors
+            .extend(out.errors.iter().map(ToString::to_string));
         self.held.extend(out.held.clone());
     }
 

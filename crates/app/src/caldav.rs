@@ -1,3 +1,5 @@
+use malakt_caldav::{Reason, Trouble};
+use malakt_core::notice::{Failure, Place};
 use malakt_words::say;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -170,7 +172,7 @@ struct Beside {
 
 #[derive(Default)]
 struct Saved {
-    errors: Vec<String>,
+    errors: Vec<Trouble>,
     offline: Vec<String>,
     held: Vec<String>,
     notices: Vec<String>,
@@ -353,7 +355,10 @@ impl Syncer {
             }
             Err(e) => {
                 let text = say!("CalDAV のアカウントを読めませんでした。{e}", e);
-                crate::faults::raise(KEY, vec![text.clone()], text, cx);
+                let title = say!("{what} の同期", what = "CalDAV");
+                let trouble = [Trouble::new("", Reason::Unreadable, text.clone())];
+                let failures = Failure::grouped(&title, Place::Sync, &trouble);
+                crate::faults::raise_with(KEY, vec![text.clone()], text, failures, cx);
                 return;
             }
         };
@@ -447,7 +452,11 @@ impl Syncer {
             Err(e) => {
                 self.fail(
                     id,
-                    vec![say!("同期するタスクを読めませんでした。{e}", e)],
+                    vec![Trouble::new(
+                        "",
+                        Reason::Unreadable,
+                        say!("同期するタスクを読めませんでした。{e}", e),
+                    )],
                     cx,
                 );
                 self.rest(id, cx);
@@ -485,8 +494,14 @@ impl Syncer {
         self.store(
             move |store| {
                 let mut saved = Saved::default();
+                let host = store
+                    .caldav_account(&id)
+                    .map(|a| a.host().to_string())
+                    .unwrap_or_default();
                 match result {
-                    Err(e) => saved.errors.push(e),
+                    Err(e) => saved
+                        .errors
+                        .push(Trouble::new(host.clone(), Reason::Failed, e)),
                     Ok(out) => {
                         saved.errors.extend(out.errors.iter().cloned());
                         saved.offline.extend(out.offline.iter().cloned());
@@ -495,12 +510,18 @@ impl Syncer {
                         match store.apply_caldav(&id, &out) {
                             Ok(a) => {
                                 saved.changed = a.changed;
-                                saved.errors.extend(a.errors);
+                                saved.errors.extend(
+                                    a.errors
+                                        .into_iter()
+                                        .map(|e| Trouble::new(host.clone(), Reason::Save, e)),
+                                );
                             }
                             Err(malakt_core::Error::NotFound(_)) => {}
-                            Err(e) => saved
-                                .errors
-                                .push(say!("同期の結果を保存できませんでした。{e}", e)),
+                            Err(e) => saved.errors.push(Trouble::new(
+                                host.clone(),
+                                Reason::Save,
+                                say!("同期の結果を保存できませんでした。{e}", e),
+                            )),
                         }
                     }
                 }
@@ -518,7 +539,11 @@ impl Syncer {
     fn finish(&mut self, id: &str, saved: malakt_core::Result<Saved>, cx: &mut Context<Self>) {
         self.running.remove(id);
         let saved = saved.unwrap_or_else(|e| Saved {
-            errors: vec![say!("同期の結果を保存できませんでした。{e}", e)],
+            errors: vec![Trouble::new(
+                "",
+                Reason::Save,
+                say!("同期の結果を保存できませんでした。{e}", e),
+            )],
             ..Saved::default()
         });
         if saved.changed {
@@ -575,11 +600,11 @@ impl Syncer {
         self.states.entry(id.to_owned()).or_default().held = held_text(held);
     }
 
-    fn fail(&mut self, id: &str, errors: Vec<String>, cx: &mut Context<Self>) {
+    fn fail(&mut self, id: &str, errors: Vec<Trouble>, cx: &mut Context<Self>) {
         let state = self.states.entry(id.to_owned()).or_default();
         state.syncing = false;
         state.offline = false;
-        state.error = errors.first().cloned();
+        state.error = errors.first().map(ToString::to_string);
         let key = fault_key(id);
         if errors.is_empty() {
             crate::faults::remove(&key, cx);
@@ -588,8 +613,11 @@ impl Syncer {
                 Ok(a) => a.kind().name(),
                 Err(_) => "CalDAV",
             };
+            let title = say!("{what} の同期", what);
+            let failures = Failure::grouped(&title, Place::Sync, &errors);
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
             let text = failure_text(what, &errors);
-            crate::faults::raise(&key, errors, text, cx);
+            crate::faults::raise_with(&key, errors, text, failures, cx);
         }
         cx.notify();
     }

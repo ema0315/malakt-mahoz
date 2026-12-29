@@ -590,8 +590,14 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
                     Txt(notice.text("title"), color = ink, lines = 1)
                     if (opened == id) {
                         Txt(full, color = ink)
-                        Btn(tr("コピー"), size = Big.S) { m.copy(full) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+                            if (!notice.isNull("place")) Btn(notice.text("place_name"), size = Big.S) { m.settings(notice.text("place")) }
+                            Btn(tr("コピー"), size = Big.S) { m.copy(full) }
+                        }
                     } else if (notice.text("summary").isNotEmpty()) Quiet(notice.text("summary"), lines = 1)
+                }
+                if (!notice.isNull("many")) Box(Modifier.clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
+                    Txt(notice.optInt("many").toString(), color = C.dangerText)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Txt(notice.text("clock"), color = ink)

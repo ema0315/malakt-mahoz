@@ -1,5 +1,5 @@
 use malakt_words::say;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -33,6 +33,7 @@ pub struct Http {
     base: String,
     auth: String,
     lost: AtomicBool,
+    status: AtomicU16,
 }
 
 fn unreachable(error: &ureq::Error) -> bool {
@@ -223,6 +224,7 @@ impl Http {
             base: base.trim().to_owned(),
             auth: format!("Basic {token}"),
             lost: AtomicBool::new(false),
+            status: AtomicU16::new(0),
         }
     }
 
@@ -277,6 +279,7 @@ impl Http {
                 location: header("location"),
                 body: String::new(),
             };
+            self.status.store(reply.status, Ordering::Relaxed);
             if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
                 if let Some(location) = reply.location {
                     let next = resolve(&url, &location);
@@ -480,6 +483,10 @@ impl Http {
 }
 
 impl Server for Http {
+    fn reason(&self) -> crate::Reason {
+        crate::Reason::of_status(self.status.load(Ordering::Relaxed))
+    }
+
     fn lost(&mut self) -> bool {
         self.lost.swap(false, Ordering::Relaxed)
     }

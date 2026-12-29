@@ -1,3 +1,4 @@
+use malakt_caldav::Trouble;
 use malakt_words::{mark, say};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::collections::HashSet;
@@ -62,6 +63,82 @@ impl NoticeKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Place {
+    Sync,
+    Notices,
+    Update,
+}
+
+impl Place {
+    pub const ALL: [Place; 3] = [Place::Sync, Place::Notices, Place::Update];
+
+    pub fn label(self) -> String {
+        match self {
+            Place::Sync => say!("連携と同期").to_owned(),
+            Place::Notices => say!("通知").to_owned(),
+            Place::Update => say!("アップデート").to_owned(),
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Place::Sync => "Sync",
+            Place::Notices => "Notices",
+            Place::Update => "Update",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        Place::ALL.into_iter().find(|p| p.code() == code)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Failure {
+    pub what: String,
+    pub target: String,
+    pub reason: String,
+    pub count: u32,
+    pub detail: String,
+    pub place: Option<Place>,
+}
+
+impl Failure {
+    pub fn grouped(what: &str, place: Place, troubles: &[Trouble]) -> Vec<Failure> {
+        let mut found: Vec<Failure> = Vec::new();
+        for trouble in troubles {
+            let reason = trouble.reason.label();
+            let same = found
+                .iter_mut()
+                .find(|f| f.target == trouble.target && f.reason == reason);
+            match same {
+                Some(failure) => {
+                    failure.count += 1;
+                    failure.detail.push('\n');
+                    failure.detail.push_str(&trouble.text);
+                }
+                None => found.push(Failure {
+                    what: what.to_owned(),
+                    target: trouble.target.clone(),
+                    reason,
+                    count: 1,
+                    detail: trouble.text.clone(),
+                    place: Some(place),
+                }),
+            }
+        }
+        found
+    }
+
+    pub fn line(&self) -> String {
+        match self.target.is_empty() {
+            true => self.reason.clone(),
+            false => format!("{} · {}", self.target, self.reason),
+        }
+    }
+}
+
 pub const HIDDEN_NOTICE: &str = mark!("新しい通知があります");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,11 +193,30 @@ impl Notice {
             NoticeKind::Timer | NoticeKind::Pomodoro => "timer",
             NoticeKind::BotCheckIn => "sparkles",
             NoticeKind::Missed => "history",
+            NoticeKind::Fault if self.due.as_deref() == Some(Place::Sync.code()) => "cloud-alert",
             NoticeKind::Fault => "circle-alert",
         }
     }
 
+    pub fn failure(&self) -> Option<Failure> {
+        (self.kind == NoticeKind::Fault && !self.task_title.is_empty()).then(|| Failure {
+            what: self.task_title.clone(),
+            target: self.actor.clone(),
+            reason: self.excerpt.clone(),
+            count: self.total_count,
+            detail: self.text.clone(),
+            place: self.due.as_deref().and_then(Place::parse),
+        })
+    }
+
+    pub fn many(&self) -> Option<u32> {
+        self.failure().map(|f| f.count).filter(|count| *count > 1)
+    }
+
     pub fn title(&self) -> String {
+        if let Some(failure) = self.failure() {
+            return failure.what;
+        }
         match self.kind {
             NoticeKind::Timer
             | NoticeKind::Pomodoro
@@ -132,6 +228,9 @@ impl Notice {
     }
 
     pub fn summary(&self) -> String {
+        if let Some(failure) = self.failure() {
+            return failure.line();
+        }
         let who = if self.actor.is_empty() {
             say!("だれか").to_owned()
         } else {
@@ -514,6 +613,55 @@ impl Store {
                 )?;
             }
         }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn put_failure_notice(&mut self, key: &str, failure: &Failure) -> Result<bool> {
+        let tx = crate::store::writing(&mut self.conn)?;
+        let prefix = format!(
+            "fault:{key}:{}\u{1f}{}\u{1f}",
+            failure.target, failure.reason
+        );
+        let shown: Option<(String, String, u32, Option<i64>)> = tx
+            .query_row(
+                "SELECT id, text, total_count, read_at FROM notices WHERE kind = ?1 \
+                 AND substr(dedupe, 1, length(?2)) = ?2 ORDER BY created_at DESC LIMIT 1",
+                params![NoticeKind::Fault.as_str(), prefix],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let id = match shown {
+            Some((_, text, count, None)) if text == failure.detail && count == failure.count => {
+                return Ok(false)
+            }
+            Some((id, ..)) => {
+                bring_back(&tx, &id, &failure.detail)?;
+                id
+            }
+            None => {
+                let dedupe = format!("{prefix}{}", new_id());
+                let kind = NoticeKind::Fault;
+                insert_plain(&tx, kind, &failure.detail, "", &dedupe, now_ms())?;
+                tx.query_row(
+                    "UPDATE notices SET delivered_at = created_at WHERE dedupe = ?1 RETURNING id",
+                    params![dedupe],
+                    |r| r.get(0),
+                )?
+            }
+        };
+        tx.execute(
+            "UPDATE notices SET task_title = ?2, actor = ?3, excerpt = ?4, total_count = ?5, \
+             due = ?6 WHERE id = ?1",
+            params![
+                id,
+                failure.what,
+                failure.target,
+                failure.reason,
+                failure.count,
+                failure.place.map(Place::code)
+            ],
+        )?;
         tx.commit()?;
         Ok(true)
     }
@@ -1063,6 +1211,38 @@ mod tests {
         let listed = s.notices(10).unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].is_unread());
+    }
+
+    #[test]
+    fn failures_of_one_target_and_reason_share_a_row_that_counts_them() {
+        use malakt_caldav::Reason;
+        let mut s = Store::open_in_memory().unwrap();
+        let troubles = |n: usize| -> Vec<Trouble> {
+            (0..n)
+                .map(|i| Trouble::new("k3vq9m2x", Reason::ReadOnly, format!("p7wd{i}")))
+                .chain([Trouble::new("k3vq9m2x", Reason::Auth, "c4wn8rtd")])
+                .collect()
+        };
+        let put = |s: &mut Store, n: usize| -> Vec<bool> {
+            Failure::grouped("q7xk2mvp", Place::Sync, &troubles(n))
+                .iter()
+                .map(|f| s.put_failure_notice("m2cv7dkx", f).unwrap())
+                .collect()
+        };
+        assert_eq!(put(&mut s, 32), [true, true]);
+        assert_eq!(put(&mut s, 32), [false, false]);
+        s.mark_all_notices_read().unwrap();
+        assert_eq!(put(&mut s, 11), [true, true]);
+        let listed = s.notices(9).unwrap();
+        assert_eq!(listed.len(), 2);
+        let row = listed.iter().find(|n| n.many().is_some()).unwrap();
+        assert!(row.is_unread());
+        assert_eq!(row.title(), "q7xk2mvp");
+        assert_eq!(row.summary(), "k3vq9m2x · 書き込み不可");
+        assert_eq!(row.many(), Some(11));
+        assert_eq!(row.text.lines().count(), 11);
+        assert_eq!(row.failure().unwrap().place, Some(Place::Sync));
+        assert_eq!(row.icon(), "cloud-alert");
     }
 
     #[test]

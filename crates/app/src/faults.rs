@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use gpui_kit::*;
+use malakt_core::notice::Failure;
 use malakt_words::say;
 
 use crate::db::{self, Db};
@@ -11,6 +12,8 @@ pub const KEY: &str = "faults";
 pub struct Card {
     pub key: String,
     pub text: String,
+    #[serde(default)]
+    pub failures: Vec<Failure>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -106,7 +109,17 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn raise(key: &str, parts: Vec<String>, text: String, cx: &mut App) {
-    shared(cx).update(cx, |board, cx| board.raise(key, parts, text, cx));
+    raise_with(key, parts, text, Vec::new(), cx);
+}
+
+pub fn raise_with(
+    key: &str,
+    parts: Vec<String>,
+    text: String,
+    failures: Vec<Failure>,
+    cx: &mut App,
+) {
+    shared(cx).update(cx, |board, cx| board.raise(key, parts, text, failures, cx));
 }
 
 pub fn recover(key: &str, cx: &mut App) {
@@ -136,7 +149,14 @@ impl Board {
         }
     }
 
-    fn raise(&mut self, key: &str, parts: Vec<String>, text: String, cx: &mut Context<Self>) {
+    fn raise(
+        &mut self,
+        key: &str,
+        parts: Vec<String>,
+        text: String,
+        failures: Vec<Failure>,
+        cx: &mut Context<Self>,
+    ) {
         let parts: BTreeSet<String> = parts.into_iter().collect();
         if self
             .closed
@@ -150,10 +170,11 @@ impl Board {
         let card = Card {
             key: key.to_owned(),
             text,
+            failures,
         };
         match self.cards.iter_mut().find(|card| card.key == key) {
-            Some(shown) if shown.text == card.text => return,
-            Some(shown) => shown.text.clone_from(&card.text),
+            Some(shown) if *shown == card => return,
+            Some(shown) => shown.clone_from(&card),
             None => self.cards.push(card.clone()),
         }
         self.unrecorded.retain(|waiting| waiting.key != key);
@@ -172,12 +193,20 @@ impl Board {
             db.update(cx, |db, cx| {
                 let mut made = false;
                 for card in &cards {
-                    match db.store.put_fault_notice(&card.key, &card.text) {
-                        Ok(changed) => made |= changed,
-                        Err(error) => eprintln!(
-                            "{}",
-                            say!("エラーを通知の一覧に残せませんでした: {error}", error)
-                        ),
+                    let put = match card.failures.is_empty() {
+                        true => vec![db.store.put_fault_notice(&card.key, &card.text)],
+                        false => (card.failures.iter())
+                            .map(|f| db.store.put_failure_notice(&card.key, f))
+                            .collect(),
+                    };
+                    for put in put {
+                        match put {
+                            Ok(changed) => made |= changed,
+                            Err(error) => eprintln!(
+                                "{}",
+                                say!("エラーを通知の一覧に残せませんでした: {error}", error)
+                            ),
+                        }
                     }
                 }
                 if made {
