@@ -7,7 +7,7 @@ use malakt_core::{
     act::{self, Quick},
     columns::{self, Column},
     estimate::elapsed_label,
-    timing,
+    feel, timing,
     view::{self, AssigneeFilter, ListQuery, ListRow, Priority, Sort, Tab, TimeFilter, Timing},
     Id, Role, Scope, Status, Task, Workspace,
 };
@@ -56,9 +56,15 @@ pub fn shell(ctx: &Ctx<'_>) -> Result<Value> {
         stack.extend(below.into_iter().flatten().rev().map(|w| (*w, depth + 1)));
     }
     let bots: Vec<Value> = ctx.bots.iter().map(|bot| ctx.bot_face(bot)).collect();
+    let compared = ctx
+        .s
+        .feel_open()?
+        .filter(|open| open.trial == feel::BACK.id)
+        .map(|open| json!({"name":say!("戻る速さ"),"second":open.second}));
     Ok(json!({
         "main":ctx.main,"unread":ctx.s.unread_notice_count()?,
-        "workspaces":spaces,"bots":bots
+        "workspaces":spaces,"bots":bots,
+        "feel":compared,"backTime":ctx.s.feel_value(&feel::BACK)?
     }))
 }
 

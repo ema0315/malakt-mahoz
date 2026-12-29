@@ -11,7 +11,7 @@ use malakt_core::{
     columns::{self, Column},
     commentlink,
     face::Owner,
-    intake, settings,
+    feel, intake, settings,
     timing::Basis,
     view, Error, Id, Store,
 };
@@ -27,6 +27,13 @@ const CUSTOM_ICON_PX: u32 = 96;
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
     Sweep,
+    FeelShow {
+        second: bool,
+    },
+    FeelPick {
+        note: String,
+    },
+    FeelClose,
     AskUndo {
         redo: bool,
     },
@@ -254,7 +261,20 @@ impl Act {
                 s.undo_mark()?;
                 let seconds = malakt_core::now_ms() / 1000;
                 malakt_core::pulse::Pulse::default().beat(s, &now, seconds)?;
+                s.offer_feel(&feel::BACK, option_env!("MALAKT_COMMIT"))?;
                 s.undo_skip()?;
+                return Ok(json!({}));
+            }
+            Act::FeelShow { second } => {
+                s.show_feel(second)?;
+                return Ok(json!({}));
+            }
+            Act::FeelPick { note } => {
+                s.pick_feel(&feel::BACK, &note, malakt_core::now_ms())?;
+                return Ok(json!({}));
+            }
+            Act::FeelClose => {
+                s.close_feel()?;
                 return Ok(json!({}));
             }
             Act::Export { path } => {
@@ -274,6 +294,9 @@ impl Act {
     fn write(self, s: &mut Store) -> malakt_core::Result<Value> {
         match self {
             Act::Sweep
+            | Act::FeelShow { .. }
+            | Act::FeelPick { .. }
+            | Act::FeelClose
             | Act::AskUndo { .. }
             | Act::Undo { .. }
             | Act::Redo { .. }
