@@ -4450,7 +4450,7 @@ open class NativeTest : Screens() {
         capture("pc-steps-open")
         ui.onAllNodesWithTag("step").onFirst().performTouchInput { longClick() }
         ui.waitForIdle()
-        tap("コピー")
+        tap("menu:コピー")
         until { m.clipboard().contains(talk.steps.first().text("t")) }
         tap("steps")
         until { !shown("step-lines") }
