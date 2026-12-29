@@ -35,7 +35,7 @@ fn said(data: &[u8], failed: Option<&str>) -> Value {
     if let Some(status) = failed {
         output.push_str(&format!("\n{status}"));
     }
-    json!({"output": crate::tui::render(output)})
+    json!({"output": malakt_screens::tui::render(output)})
 }
 
 pub fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {

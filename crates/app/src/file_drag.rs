@@ -162,7 +162,7 @@ mod os {
             let format = FORMATETC {
                 cfFormat: format,
                 ptd: std::ptr::null_mut(),
-                dwAspect: DVASPECT_CONTENT.0 as u32,
+                dwAspect: DVASPECT_CONTENT.0,
                 lindex: -1,
                 tymed: TYMED_HGLOBAL.0 as u32,
             };
