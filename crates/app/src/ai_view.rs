@@ -5306,12 +5306,17 @@ impl AiPane {
                     .text_color(theme.danger_foreground)
                     .text_sm()
                     .child(
-                        crate::render::selectable_text(
-                            ("ai-error-text", ix),
-                            crate::ai::brief_note(text),
-                            cx,
-                        )
-                        .selection_color(theme.danger_foreground.opacity(0.35)),
+                        div()
+                            .id(("ai-error-body", ix))
+                            .child(
+                                crate::render::selectable_text(
+                                    ("ai-error-text", ix),
+                                    crate::ai::brief_note(text),
+                                    cx,
+                                )
+                                .selection_color(theme.danger_foreground.opacity(0.35)),
+                            )
+                            .test_support(),
                     )
                     .when(again, |d| {
                         let agent = malakt_ai::provider::signed_out_agent(malakt_ai::brief(text));
