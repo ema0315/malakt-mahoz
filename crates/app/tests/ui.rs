@@ -25108,3 +25108,39 @@ fn the_lock_screen_shows_the_main_bot_unless_it_is_turned_off(cx: &mut TestAppCo
     cx.run_until_parked();
     ui(cx, window, |window, _| assert!(unseen(window, "lock-face")));
 }
+
+#[gpui_kit::test]
+fn the_title_of_a_dialog_moves_the_window(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        let grip = window.within("dialog").find("dialog-title-grip").bounds();
+        let close = window.within("dialog").find("dialog-close").bounds();
+        assert!(grip.right() <= close.left());
+        at = Some(grip.center());
+    });
+    let at = at.unwrap();
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, None, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        cx.window_control_under_mouse(window),
+        Some(gpui_kit::WindowControlArea::Drag)
+    );
+    let to = at - gpui_kit::point(px(6.), px(3.));
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    assert_eq!(cx.window_moves_started(window), 1);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    click(cx, window, "dialog-close");
+    cx.update(|cx| assert_ne!(view.read(cx).modal, Modal::Appearance));
+}

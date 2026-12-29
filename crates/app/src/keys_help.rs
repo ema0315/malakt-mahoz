@@ -452,7 +452,7 @@ pub fn overlay(window: &Window, cx: &mut App) -> Option<AnyElement> {
         .elevate(Elevation::High, cx)
         .child(
             row()
-                .child(div().flex_1().text_lg().child(say!("キー操作")))
+                .child(crate::render::dialog_title(say!("キー操作").into(), cx))
                 .child(feel::gloss(
                     button("dialog-close")
                         .icon(app_icon("x"))
@@ -474,6 +474,14 @@ pub fn overlay(window: &Window, cx: &mut App) -> Option<AnyElement> {
         .bg(theme.overlay)
         .occlude()
         .on_click(|_, window, cx| close(window, cx))
+        .child(
+            crate::render::overlay_grip("dialog-top-grip", cx)
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(crate::render::HEADER_HEIGHT),
+        )
         .child(panel);
     Some(if motion {
         backdrop
