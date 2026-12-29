@@ -20,14 +20,14 @@ v{version} にこの OS 用のファイルがありません	v{version} 沒有�
 v{version} に更新しました	已更新到 v{version}
 v{version} に更新できませんでした。{why}	無法更新到 v{version}。{why}
 v{version} に更新できませんでした。新しいバージョンを置いた場所（{dir}）を使えませんでした: {e}	無法更新到 v{version}。無法使用存放新版本的位置（{dir}）：{e}
-v{version} の {file} が {sums} と合いません。更新を取りやめました。	v{version} 的 {file} 與 {sums} 不符。已取消更新。
-v{version} の {file} にアプリが入っていません。	v{version} 的 {file} 中沒有應用程式。
-v{version} の {file} を取り出せませんでした: {e}	無法解壓 v{version} 的 {file}：{e}
-v{version} の {sums} に {file} のハッシュがありません。	v{version} 的 {sums} 中沒有 {file} 的雜湊值。
+{version} の {file} が {sums} と合いません。更新を取りやめました。	{version} 的 {file} 與 {sums} 不符。已取消更新。
+{version} の {file} にアプリが入っていません。	{version} 的 {file} 中沒有應用程式。
+{version} の {file} を取り出せませんでした: {e}	無法解壓 {version} 的 {file}：{e}
+{version} の {sums} に {file} のハッシュがありません。	{version} 的 {sums} 中沒有 {file} 的雜湊值。
 v{version} はこの OS のバージョンでは動きません。OS を更新してください	v{version} 無法在此作業系統版本上執行。請更新作業系統
 v{version} は最新です	v{version} 是最新版本
 v{version} をダウンロードしています	正在下載 v{version}
-v{version} を入れる準備ができませんでした。{what}: {e}	無法準備安裝 v{version}。{what}：{e}
+{version} を入れる準備ができませんでした。{what}: {e}	無法準備安裝 {version}。{what}：{e}
 {minutes} 分後	{minutes} 分鐘後
 {path} がないため更新できません。アプリをインストールし直してください	缺少 {path}，無法更新。請重新安裝應用程式
 {path} に新しいバージョンを置けませんでした	無法將新版本放到 {path}

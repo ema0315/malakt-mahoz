@@ -82,6 +82,8 @@ fn released() -> Source {
     });
     Source {
         latest: format!("{base}/latest"),
+        releases: String::new(),
+        compare: String::new(),
         downloads,
         os: None,
     }

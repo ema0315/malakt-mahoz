@@ -38,6 +38,8 @@ fn connecting_checks_the_releases_for_a_newer_version(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let source = Source {
         latest: format!("{base}/latest"),
+        releases: String::new(),
+        compare: String::new(),
         downloads: format!("{base}/download/"),
         os: None,
     };

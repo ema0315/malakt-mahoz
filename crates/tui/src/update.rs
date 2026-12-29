@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use malakt_core::home;
-use malakt_update::{Error, Looked, Source};
+use malakt_update::{Error, Looked, Running, Source};
 use malakt_words::say;
 
 use crate::wire;
@@ -9,7 +9,7 @@ use crate::wire;
 pub struct Install {
     pub source: Source,
     pub platform: &'static str,
-    pub current: String,
+    pub current: Running,
     pub app: PathBuf,
     pub dir: PathBuf,
     pub databases: Vec<PathBuf>,
@@ -39,28 +39,32 @@ impl Install {
         &self,
         mut agreed: impl FnMut(&str) -> Result<bool, String>,
     ) -> Result<Option<String>, String> {
-        let release =
-            match malakt_update::look(&self.source, &self.current, self.platform).map_err(told)? {
-                Looked::Newer(release) => release,
-                Looked::Newest => {
-                    return Ok(Some(say!("v{version} は最新です", version = self.current)))
-                }
-                Looked::NoRelease => {
-                    return Ok(Some(say!("公開されているバージョンがありません").into()))
-                }
-                Looked::NeedsNewerOs(version) => {
-                    return Err(say!(
-                        "v{version} はこの OS のバージョンでは動きません。OS を更新してください",
-                        version
-                    ))
-                }
-                Looked::NoFile(version) => {
-                    return Err(say!(
-                        "v{version} にこの OS 用のファイルがありません",
-                        version
-                    ))
-                }
-            };
+        let release = match malakt_update::look_from(&self.source, &self.current, self.platform)
+            .map_err(told)?
+        {
+            Looked::Newer(release) => release,
+            Looked::Newest => {
+                return Ok(Some(say!(
+                    "v{version} は最新です",
+                    version = self.current.version
+                )))
+            }
+            Looked::NoRelease => {
+                return Ok(Some(say!("公開されているバージョンがありません").into()))
+            }
+            Looked::NeedsNewerOs(version) => {
+                return Err(say!(
+                    "v{version} はこの OS のバージョンでは動きません。OS を更新してください",
+                    version
+                ))
+            }
+            Looked::NoFile(version) => {
+                return Err(say!(
+                    "v{version} にこの OS 用のファイルがありません",
+                    version
+                ))
+            }
+        };
         let version = &release.version;
         if !self.app.exists() {
             return Err(say!(
@@ -89,7 +93,7 @@ impl Install {
                 "別の更新が進んでいます。終わってから、もう一度実行してください"
             ))
         };
-        let staged = malakt_update::prepare(&release, &self.current, &self.dir)
+        let staged = malakt_update::prepare(&release, self.current.clone(), &self.dir)
             .map_err(told)?
             .ok_or_else(busy)?;
         if !may_end()? {
@@ -122,7 +126,7 @@ pub fn run(db: &Path) -> Result<(), String> {
     let install = Install {
         source: Source::github(),
         platform: malakt_update::platform().ok_or(say!("この OS では更新できません"))?,
-        current: env!("CARGO_PKG_VERSION").into(),
+        current: Running::built(),
         app: exe.with_file_name(format!("malakt-mahoz{}", std::env::consts::EXE_SUFFIX)),
         dir: base.join("update"),
         databases,
