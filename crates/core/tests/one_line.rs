@@ -1,3 +1,6 @@
+#[path = "common/executable.rs"]
+mod executable;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -158,7 +161,7 @@ impl Repo {
     fn check(&self) -> Option<String> {
         std::fs::create_dir_all(self.path("work/.githooks")).unwrap();
         for name in ["one-line", "one-line-commits"] {
-            std::fs::copy(hook(name), self.path("work/.githooks").join(name)).unwrap();
+            executable::copy(hook(name), self.path("work/.githooks").join(name));
         }
         result(
             clean("sh")

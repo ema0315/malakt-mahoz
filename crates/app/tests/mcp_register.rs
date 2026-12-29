@@ -1,7 +1,9 @@
 #![cfg(unix)]
 
+#[path = "../../core/tests/common/executable.rs"]
+mod executable;
+
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -43,8 +45,7 @@ case "$2" in
 esac
 "#;
     let path = dir.join("claude");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&path, script);
 }
 
 fn env(dir: &Path, exe: &str) -> Vec<(String, String)> {
@@ -71,8 +72,7 @@ case "$2" in
 esac
 "#;
     let path = dir.join("codex");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&path, script);
 }
 
 fn by_hand(dir: &Path, enabled: bool) {
@@ -227,8 +227,7 @@ fn install(home: &Path, exe: &str) -> bool {
 }
 
 fn executable(path: &Path, text: &str) {
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(path, text);
 }
 
 #[test]

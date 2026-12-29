@@ -1,4 +1,6 @@
 mod common;
+
+use common::executable;
 use common::*;
 
 use std::collections::VecDeque;
@@ -553,12 +555,7 @@ fn open_chat(
 }
 
 fn fake_agent(cx: &mut TestAppContext, fake: &std::path::Path, script: impl AsRef<[u8]>) {
-    std::fs::write(fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    executable::write(fake, script);
     let program = fake.to_string_lossy().into_owned();
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
 }
@@ -16613,7 +16610,6 @@ fn a_saved_cursor_choice_is_sent_even_before_the_model_list_arrives(cx: &mut Tes
 #[cfg(unix)]
 #[gpui_kit::test]
 fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let delta = |text: &str| {
         json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
@@ -16641,8 +16637,7 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
         result
     );
     let program = dir.path().join("cursor-agent");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
@@ -18022,7 +18017,6 @@ fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppCo
 #[cfg(unix)]
 #[gpui_kit::test]
 fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
@@ -18036,8 +18030,7 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         ("codex", format!("echo \"run codex resume {seen}\"")),
     ] {
         let path = bin.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write(&path, format!("#!/bin/sh\n{body}\n"));
     }
     let runs = |cx: &mut TestAppContext| {
         read(cx, |s| {
@@ -18091,7 +18084,6 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_session_told_while_reading_a_terminal_leaves_a_chip_in_its_folder(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
@@ -18101,14 +18093,12 @@ fn a_session_told_while_reading_a_terminal_leaves_a_chip_in_its_folder(cx: &mut 
     std::fs::create_dir(&work).unwrap();
     let told = "7d1f0c52-9a4e-4b6f-8c3d-2e5a6b7c8d90";
     let agy = bin.join("agy");
-    std::fs::write(
+    executable::write(
         &agy,
         "#!/bin/sh
 echo ready-agy
 ",
-    )
-    .unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let runs = |cx: &mut TestAppContext| {
         read(cx, |s| {
             s.items
@@ -18188,7 +18178,6 @@ echo ready-agy
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
@@ -18197,8 +18186,7 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
     let work = world.files.path().join("h3nd8wzr");
     std::fs::create_dir(&work).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(&claude, "#!/bin/sh\necho ready-q7xk\n").unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&claude, "#!/bin/sh\necho ready-q7xk\n");
     let ask = |cx: &mut TestAppContext, call: &str, tool: &str, args: serde_json::Value| {
         world.tool(call, tool, args);
         world.reply(text_reply("吾輩は猫である。"));
@@ -19643,7 +19631,6 @@ fn models_asked_for_again_while_being_read_are_read_once(cx: &mut TestAppContext
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let gate = dir.path().join("gate");
     let script = format!(
@@ -19652,8 +19639,7 @@ fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut Te
         json!({"type": "result", "subtype": "success", "result": "名前はまだ無い", "session_id": "q7xk2mvp"})
     );
     let program = dir.path().join("cursor-agent");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
     let (world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
@@ -19678,8 +19664,6 @@ fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut Te
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_routine_of_an_agent_is_done_and_reported_without_a_worker(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let asked = dir.path().join("asked");
     let script = format!(
@@ -19688,8 +19672,7 @@ fn a_routine_of_an_agent_is_done_and_reported_without_a_worker(cx: &mut TestAppC
         json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。", "session_id": "q7xk2mvp"})
     );
     let program = dir.path().join("cursor-agent");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
     let mut store = Store::open_in_memory().unwrap();
@@ -19727,8 +19710,6 @@ fn a_routine_of_an_agent_is_done_and_reported_without_a_worker(cx: &mut TestAppC
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_cursor_cli_that_ends_partway_is_resumed_once_without_resending(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let asked = dir.path().join("asked");
     let script = format!(
@@ -19739,8 +19720,7 @@ fn a_cursor_cli_that_ends_partway_is_resumed_once_without_resending(cx: &mut Tes
             "message": {"content": [{"text": "吾輩は猫である。"}]}})
     );
     let program = dir.path().join("cursor-agent");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, script);
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
@@ -19810,12 +19790,10 @@ fn choices_made_in_a_parallel_chat_join_the_ones_of_the_app(cx: &mut TestAppCont
 #[cfg(unix)]
 #[test]
 fn a_long_conversation_starts_the_cursor_cli() {
-    use std::os::unix::fs::PermissionsExt;
     let prompt = "k3vn8rtc吾輩は猫である。".repeat(20_000);
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("agent");
-    std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&program, "#!/bin/sh\nwc -c\n");
     let mut spec = ai::cursor_spec("cursor-agent", "y9fz3wqd", "q7xk2mvp", prompt.clone()).unwrap();
     spec.program = program.display().to_string();
     let (tx, rx) = std::sync::mpsc::channel();

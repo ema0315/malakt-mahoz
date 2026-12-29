@@ -1,3 +1,6 @@
+#[path = "common/executable.rs"]
+mod executable;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,12 +35,7 @@ fn clean(program: &str) -> Command {
 
 fn fake_command(bin: &Path, name: &str, body: &str) {
     let file = bin.join(name);
-    std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    executable::write(&file, format!("#!/bin/sh\n{body}\n"));
 }
 
 fn path_with(bin: &Path) -> std::ffi::OsString {
@@ -347,7 +345,7 @@ fn a_release_build_leaves_the_unsigned_android_app_of_its_version() {
     let root = place.path();
     for file in ["crates/mobile/android/build.sh", "scripts/version.sh"] {
         std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
-        std::fs::copy(ours.join(file), root.join(file)).unwrap();
+        executable::copy(ours.join(file), root.join(file));
     }
     std::fs::create_dir_all(root.join("crates/mobile/gh")).unwrap();
     std::fs::create_dir_all(root.join("crates/app/assets/icon")).unwrap();
@@ -387,15 +385,9 @@ fn a_release_build_leaves_the_unsigned_android_app_of_its_version() {
 #[cfg(unix)]
 #[test]
 fn the_android_app_is_signed_with_the_kept_key() {
-    use std::os::unix::fs::PermissionsExt;
     let place = tempfile::tempdir().unwrap();
     let signer = place.path().join("apksigner");
-    std::fs::write(
-        &signer,
-        "#!/bin/sh\n[ \"$1\" = sign ] || exit 0\ncat \"$3\" > \"$9\"\nprintf ' %s ' \"$ANDROID_KEY_PASSWORD\" >> \"$9\"\ncat \"${10}\" >> \"$9\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&signer, PermissionsExt::from_mode(0o755)).unwrap();
+    executable::write(&signer, "#!/bin/sh\n[ \"$1\" = sign ] || exit 0\ncat \"$3\" > \"$9\"\nprintf ' %s ' \"$ANDROID_KEY_PASSWORD\" >> \"$9\"\ncat \"${10}\" >> \"$9\"\n");
     let app = place.path().join("unsigned.apk");
     std::fs::write(&app, "w8pz").unwrap();
     let signed = clean("sh")
@@ -1670,7 +1662,7 @@ fn phone_screens_after_one_that_ended_the_app_are_still_tested() {
     std::fs::create_dir_all(&ios).unwrap();
     std::fs::create_dir_all(room.path().join("data/tmp")).unwrap();
     for name in ["simulator.sh", "simulator-test.sh", "least"] {
-        std::fs::copy(script("../crates/mobile/ios").join(name), ios.join(name)).unwrap();
+        executable::copy(script("../crates/mobile/ios").join(name), ios.join(name));
     }
     fake_command(
         bin.path(),

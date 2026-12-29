@@ -1,5 +1,8 @@
 #![cfg(all(unix, feature = "desktop"))]
 
+#[path = "../../core/tests/common/executable.rs"]
+mod executable;
+
 use std::time::{Duration, Instant};
 
 use malakt_ai::acp::{launch, list_models};
@@ -21,7 +24,6 @@ fn options() -> Value {
 
 #[test]
 fn models_are_listed_by_starting_the_agent() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("q7xk2mvp-acp");
     let init = reply(0, json!({"protocolVersion": 1}));
@@ -29,12 +31,10 @@ fn models_are_listed_by_starting_the_agent() {
         1,
         json!({"sessionId": "h3nd8wzr", "configOptions": options()}),
     );
-    std::fs::write(
+    executable::write(
         &program,
         format!("#!/bin/sh\nread a\necho '{init}'\nread b\necho '{new}'\nsleep 60\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let here = Shell::Unix {
         program: "sh".into(),
     };
@@ -58,8 +58,7 @@ fn models_are_listed_by_starting_the_agent() {
         "k3vn8rtc のコマンド y9fz3wqd-p2wd7ksn-absent が sh に見つかりません。入れるか、シェルを変えてください"
     );
     let inside = dir.path().join("w8dz-acp");
-    std::fs::write(&inside, "#!/bin/sh\nread a\nexit 127\n").unwrap();
-    std::fs::set_permissions(&inside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&inside, "#!/bin/sh\nread a\nexit 127\n");
     let inside = inside.display().to_string();
     let ended = launch("k3vn8rtc", &inside, dir.path(), &here).unwrap();
     assert_eq!(

@@ -1,4 +1,6 @@
 mod common;
+
+use common::executable;
 use common::*;
 
 use std::collections::VecDeque;
@@ -4841,16 +4843,13 @@ every_place!(
 
 #[cfg(unix)]
 fn starts_an_agent_once_for_its_models_here(cx: &mut TestAppContext, spot: Spot) {
-    use std::os::unix::fs::PermissionsExt;
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("q7xk2mvp-acp");
-    std::fs::write(
+    executable::write(
         &program,
         "#!/bin/sh\necho x >> \"$(dirname \"$0\")/started\"\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let started = || {
         std::fs::read_to_string(dir.path().join("started"))
             .map(|s| s.lines().count())
@@ -7007,22 +7006,16 @@ every_place!(
 
 #[cfg(unix)]
 fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
-    use std::os::unix::fs::PermissionsExt;
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
-    std::fs::write(
-        &fake,
-        format!(
+    executable::write(&fake, format!(
             "#!/bin/sh\ncat > /dev/null\n\
              while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
              echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
             gate = gate.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ));
     let program = fake.to_string_lossy().into_owned();
     let owner = match spot {
         Spot::WindowPane | Spot::MainPane => cx.update(|cx| here.chat.read(cx).session().clone()),
@@ -7098,7 +7091,6 @@ every_place!(
 
 #[cfg(unix)]
 fn shows_the_jobs_of_the_agents_here(cx: &mut TestAppContext, spot: Spot) {
-    use std::os::unix::fs::PermissionsExt;
     let world = start(cx);
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -7113,8 +7105,7 @@ fn shows_the_jobs_of_the_agents_here(cx: &mut TestAppContext, spot: Spot) {
         "#!/bin/sh\ncat > /dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\necho q7xk2mvp\n",
         gate.display()
     );
-    std::fs::write(&fake, script).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write(&fake, script);
     let program = fake.to_string_lossy().into_owned();
     let owner = match spot {
         Spot::WindowPane | Spot::MainPane => cx.update(|cx| here.chat.read(cx).session().clone()),
