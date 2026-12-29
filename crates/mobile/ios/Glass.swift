@@ -267,6 +267,7 @@ private struct Paned: ViewModifier {
     private var surface: some View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("surface")
+        let _ = Drawn.count("surface corner \(Int(corner)) \(thick) long \(long)")
         #endif
         return Film(corner: corner, tint: tint, thick: thick, inside: inside)
             .background { if appeared && !inside && Look.casts { Cast(corner: corner) } }

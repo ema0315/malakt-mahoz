@@ -18,7 +18,7 @@ fi
 built=Malakt.app
 only=()
 for name in "${@:2}"; do
-  case "$name" in testTheEndOfALongChatIsReachedByTheFinger | testTheTerminalOfAPcFollowsTheFinger | testTheModelListOfAPcFollowsTheFinger | testTheUsageOfAPcPutsTheKeyboardAway) built=NavigationTests.app ;; esac
+  case "$name" in testTheEndOfALongChatIsReachedByTheFinger | testTheNextMessageIsTakenByTheFinger | testTheTerminalOfAPcFollowsTheFinger | testTheModelListOfAPcFollowsTheFinger | testTheUsageOfAPcPutsTheKeyboardAway) built=NavigationTests.app ;; esac
   only+=("-only-testing:Fingers/FingerTest/$name")
 done
 told() {
