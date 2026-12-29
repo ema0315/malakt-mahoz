@@ -293,7 +293,7 @@ pub(crate) fn init(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{recent, same_group, terminals, why_busy, Process, Shelled, Why};
 
     const SHELL: u32 = 70;
 

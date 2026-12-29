@@ -211,7 +211,8 @@ pub(crate) fn forget(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{forget, save, with_folders, Kept, Seen, SETTING};
+    use gpui_kit::App;
 
     fn seen(folder: &str, job: Option<&str>) -> Seen {
         Seen {
