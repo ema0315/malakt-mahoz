@@ -7352,7 +7352,7 @@ fn copies_a_part_of_one_element_without_its_marks_here(cx: &mut TestAppContext, 
     double_click(cx, code);
     assert_eq!(copy(cx), "q7xk2mvp", "{spot:?}");
     double_click(cx, bold);
-    assert_eq!(copy(cx), "zr4wh8tn", "{spot:?}");
+    assert_eq!(copy(cx), "**zr4wh8tn**", "{spot:?}");
 
     let mut v = VisualTestContext::from_window(here.window, cx);
     v.simulate_mouse_down(bold, MouseButton::Left, Modifiers::default());

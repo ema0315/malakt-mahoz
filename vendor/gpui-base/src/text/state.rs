@@ -99,18 +99,18 @@ pub enum SelectionFormat {
     /// reconstructed as Markdown from the parsed nodes (e.g. selecting inside
     /// a `**bold**` run yields `**bold**`).
     Source,
-    /// The rendered text while the selection stays within one style, the
-    /// source as soon as it takes in several.
+    /// The rendered text while the selection stays within a part of one
+    /// style, the source as soon as it takes in a whole element or several.
     ///
     /// A style is everything the source would spell out around the selected
     /// text: the marks of an inline run (emphasis, code, a link's URL) and the
-    /// block it sits in (a heading's `#`, a list marker, a code fence). So
-    /// selecting inside a `**bold**` run, a link or a code block yields the
-    /// text alone, also when the selection reaches exactly up to the run's
-    /// boundaries, while a selection across that boundary, into a second
-    /// block, or over an inline object copies like [`Self::Source`]. Two blocks
-    /// count as two styles even when their marks match, since the source of
-    /// either spells out where one ends. Select-all copies the source verbatim.
+    /// block it sits in (a heading's `#`, a list marker, a code fence). So a
+    /// part of a heading, list item, link or `**bold**` run yields the text
+    /// alone, and all of it yields the source. Inside a code block or inline
+    /// code the text is yielded alone, however much of it is selected. A
+    /// selection across a boundary, into a second block, or over an inline
+    /// object copies like [`Self::Source`]. Select-all copies the source
+    /// verbatim.
     SourceAcrossStyles,
 }
 
