@@ -570,6 +570,7 @@ struct Branch: Equatable {
         rows = []
         failed = ""
         going = false
+        if #available(iOS 17.0, *), let who = m.bot(bot) { Live.shared.follow(self, face(who), fail: { self.m.fail($0) }) }
         job = Task {
             var done = false
             var watcher: Task<Void, Never>?
