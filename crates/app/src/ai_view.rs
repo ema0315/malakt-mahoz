@@ -749,7 +749,8 @@ pub struct AiPane {
     chat_bar: Entity<crate::scroll::Bar>,
     tab_scroll: ScrollHandle,
     tab_area: std::rc::Rc<std::cell::Cell<Pixels>>,
-    tab_shown: std::cell::Cell<Option<Option<u64>>>,
+    tab_shown: std::cell::Cell<Option<TabView>>,
+    tab_reveal: std::rc::Rc<std::cell::Cell<bool>>,
     group_edit: Option<GroupEdit>,
     shell_scroll: UniformListScrollHandle,
     shell_input: Entity<InputState>,
@@ -932,7 +933,24 @@ pub fn show_drop_over(
     }
 }
 
-const TAB_READABLE: f32 = 96.;
+const TAB_FULL: f32 = 220.;
+const TAB_SELECTED: f32 = 180.;
+const TAB_NAMED: f32 = 80.;
+const TAB_CLOSABLE: f32 = 150.;
+const TAB_ICON: f32 = 36.;
+const TAB_CHIP: f32 = 84.;
+
+type TabView = (Option<u64>, usize, Pixels);
+
+struct ListedTab {
+    id: Option<u64>,
+    label: SharedString,
+    icon: &'static str,
+    favicon: Option<std::sync::Arc<RenderImage>>,
+    loading: bool,
+}
+
+type ListedGroup = Option<(SharedString, Hsla)>;
 
 impl AiPane {
     pub fn new(
@@ -1281,6 +1299,7 @@ impl AiPane {
             tab_scroll: ScrollHandle::new(),
             tab_area: Default::default(),
             tab_shown: std::cell::Cell::new(None),
+            tab_reveal: Default::default(),
             group_edit: None,
             shell_scroll: UniformListScrollHandle::new(),
             shell_input,
@@ -7752,10 +7771,19 @@ impl AiPane {
             .into_iter()
             .filter(|id| terms.tab(*id).is_some() || terms.page(*id).is_some())
             .count();
-        let compact = area > px(0.)
-            && area
-                < crate::render::px(TAB_READABLE)
-                    * (count + usize::from(terms.ai_visible())) as f32;
+        let shown = count + usize::from(terms.ai_visible());
+        let shrunk = area > px(0.) && area < px(TAB_FULL) * shown as f32;
+        let folded: usize = terms
+            .groups
+            .iter()
+            .filter(|group| group.collapsed)
+            .map(|group| terms.group_shown(group.id).len())
+            .sum();
+        let others = shown.saturating_sub(folded + 1).max(1) as f32;
+        let selected = px(TAB_SELECTED).min(area - px(90.)).max(px(96.));
+        let share = (area - selected - px(TAB_CHIP) * terms.groups.len() as f32) / others;
+        let named = share >= px(TAB_NAMED);
+        let closable = !shrunk || share >= px(TAB_CLOSABLE);
         let bots = if terms
             .order()
             .into_iter()
@@ -7770,10 +7798,14 @@ impl AiPane {
                    favicon: Option<(usize, std::sync::Arc<RenderImage>)>,
                    label: SharedString,
                    on: bool,
+                   loading: bool,
                    bot: Option<(usize, Option<&AiBot>)>| {
-            let small = compact && !on;
+            let bare = shrunk && !on && !named;
             let tip = label.clone();
             let glyph = || {
+                if bare && loading {
+                    return div().flex_none().child(Spinner::new().xsmall());
+                }
                 div()
                     .relative()
                     .flex_none()
@@ -7815,31 +7847,35 @@ impl AiPane {
             };
             row()
                 .id(id)
-                .flex_none()
                 .h_8()
                 .rounded(feel::md())
                 .text_sm()
                 .cursor_pointer()
                 .active(|s| s.opacity(0.6))
                 .tab_look(on, cx)
-                .when(small, |d| {
-                    d.w_9()
-                        .justify_center()
+                .map(|d| match (shrunk, on) {
+                    (false, _) => d.flex_none().max_w(px(TAB_FULL)),
+                    (true, true) => d.flex_none().w(selected),
+                    (true, false) => d
+                        .flex_shrink_0()
+                        .flex_grow(1.)
+                        .w(px(TAB_ICON))
+                        .max_w(px(TAB_FULL)),
+                })
+                .when(bare, |d| {
+                    d.justify_center()
                         .child(glyph())
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                 .build(window, cx)
                         })
                 })
-                .when(!small, |d| {
-                    d.flex_shrink(1.)
-                        .min_w(rems(4.5))
-                        .max_w(px(220.))
-                        .pl_3()
+                .when(!bare, |d| {
+                    d.pl_3()
                         .pr_1p5()
                         .gap_2()
                         .child(glyph())
-                        .child(div().min_w_0().truncate().child(label))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
                 })
         };
         let ai_visible = terms.ai_visible();
@@ -7852,10 +7888,13 @@ impl AiPane {
                 None,
                 ai_label.clone(),
                 active.is_none(),
+                false,
                 None,
             )
-            .when((!compact || active.is_none()) && !ai_closable, |d| d.pr_3())
-            .when(!compact || active.is_none(), |d| d.flex_shrink(1000.))
+            .when(shrunk && active.is_some(), |d| {
+                d.flex_grow(0.).w(share.max(px(TAB_ICON)).min(px(TAB_FULL)))
+            })
+            .when((closable || active.is_none()) && !ai_closable, |d| d.pr_3())
             .on_click({
                 let shared = shared.clone();
                 move |_, _, cx| shared.update(cx, |terms, cx| terms.activate(None, cx))
@@ -7869,7 +7908,7 @@ impl AiPane {
                     }
                 })
             })
-            .when(ai_closable && (!compact || active.is_none()), |d| {
+            .when(ai_closable && (closable || active.is_none()), |d| {
                 d.child(
                     div()
                         .id("term-close-ai")
@@ -7896,14 +7935,22 @@ impl AiPane {
         });
         let mut tabs = row()
             .id("term-tabs")
-            .flex_initial()
+            .map(|d| {
+                if shrunk {
+                    d.flex_grow(1000.)
+                } else {
+                    d.flex_initial()
+                }
+            })
             .min_w_0()
             .gap_1()
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll)
             .test_support();
-        let scroll_to = (self.tab_shown.get() != Some(active)).then_some(active);
-        self.tab_shown.set(Some(active));
+        let view = (active, count, area);
+        if self.tab_shown.replace(Some(view)) != Some(view) {
+            self.tab_reveal.set(true);
+        }
         let pane = cx.entity().downgrade();
         let mut segments: Vec<(Option<u64>, Vec<AnyElement>)> = Vec::new();
         let mut favicons_wanted: Vec<String> = Vec::new();
@@ -7944,19 +7991,13 @@ impl AiPane {
                     None => continue,
                 },
             };
-            if scroll_to == Some(Some(id)) {
-                let joins = group_here.is_some_and(|(group, _)| {
-                    segments
-                        .last()
-                        .is_some_and(|(have, _)| *have == Some(group))
-                });
-                self.tab_scroll
-                    .scroll_to_item(segments.len() - usize::from(joins));
-            }
             let on = active == Some(id);
-            let mut item = tab(element_id.into(), icon, favicon, label, on, by_bot);
-            if loading && !(compact && !on) {
+            let mut item = tab(element_id.into(), icon, favicon, label, on, loading, by_bot);
+            if loading && !(shrunk && !on && !named) {
                 item = item.child(div().flex_none().child(Spinner::new().xsmall()));
+            }
+            if on {
+                item = item.relative().child(self.reveal_selected());
             }
             let is_term = terms.tab(id).is_some();
             let built = item
@@ -7971,7 +8012,7 @@ impl AiPane {
                         shared.update(cx, |terms, cx| terms.close(id, cx));
                     }
                 })
-                .when(!compact || on, |d| {
+                .when(closable || on, |d| {
                     d.child(
                         div()
                             .id(("term-close", id as usize))
@@ -8094,13 +8135,20 @@ impl AiPane {
                 pane.clone(),
                 cx,
             );
+            let growing = group.tabs.iter().filter(|id| active != Some(**id)).count();
             tabs = tabs.child(if group.collapsed {
                 chip.into_any_element()
             } else {
                 let color = group_color(group, cx);
                 row()
                     .id(("term-group-tabs", group.id as usize))
-                    .flex_none()
+                    .map(|d| {
+                        if shrunk {
+                            d.flex_shrink_0().flex_grow(growing as f32)
+                        } else {
+                            d.flex_none()
+                        }
+                    })
                     .gap_1()
                     .p(px(2.))
                     .rounded(feel::md())
@@ -8145,6 +8193,7 @@ impl AiPane {
             }
         }
         background.sort_by_key(|(owner, _)| owner.is_some());
+        let listed = shrunk.then(|| listed_tabs(terms, ai_visible.then(|| ai_label.clone()), cx));
         let shared_for_add = shared.clone();
         if !favicons_wanted.is_empty() {
             let shared = shared.clone();
@@ -8201,9 +8250,16 @@ impl AiPane {
                     .children(ai_tab)
                     .child(tabs)
                     .child(self.render_strip_grip())
-                    .child(crate::scroll::bar_x("term-tabs", &self.tab_scroll))
                     .test_support(),
             )
+            .when_some(listed, |d, listed| {
+                d.child(
+                    icon_button("term-list", "chevron-down", say!("タブの一覧"))
+                        .pop_menu_at(Anchor::TopRight, move |menu, _, _| {
+                            tab_list_menu(menu, &listed, active)
+                        }),
+                )
+            })
             .child(
                 icon_button("term-new", "plus", say!("新しいタブ")).pop_menu_at(
                     Anchor::TopRight,
@@ -8354,6 +8410,138 @@ impl AiPane {
 }
 
 type BackgroundGroup = (Option<SharedString>, Vec<(u64, SharedString)>);
+
+fn listed_tabs(
+    terms: &term::Terms,
+    ai: Option<SharedString>,
+    cx: &App,
+) -> Vec<(ListedGroup, Vec<ListedTab>)> {
+    let mut listed: Vec<(Option<u64>, ListedGroup, Vec<ListedTab>)> = Vec::new();
+    if let Some(label) = ai {
+        let tab = ListedTab {
+            id: None,
+            label,
+            icon: "bot",
+            favicon: None,
+            loading: false,
+        };
+        listed.push((None, None, vec![tab]));
+    }
+    for id in terms.order() {
+        let tab = match (terms.tab(id), terms.page(id)) {
+            (Some(item), _) => ListedTab {
+                id: Some(id),
+                label: item.label(),
+                icon: "terminal",
+                favicon: None,
+                loading: false,
+            },
+            (None, Some(page)) => ListedTab {
+                id: Some(id),
+                label: page.label(),
+                icon: "globe",
+                favicon: terms.favicon(page),
+                loading: page.busy(),
+            },
+            (None, None) => continue,
+        };
+        let group = terms.group_of(id);
+        let key = group.map(|group| group.id);
+        match listed.last_mut() {
+            Some((have, _, tabs)) if *have == key => tabs.push(tab),
+            _ => listed.push((
+                key,
+                group.map(|group| (group.name.clone().into(), group_color(group, cx))),
+                vec![tab],
+            )),
+        }
+    }
+    listed
+        .into_iter()
+        .map(|(_, group, tabs)| (group, tabs))
+        .collect()
+}
+
+fn tab_list_menu(
+    mut menu: PopupMenu,
+    listed: &[(ListedGroup, Vec<ListedTab>)],
+    active: Option<u64>,
+) -> PopupMenu {
+    for (group, tabs) in listed {
+        if let Some((name, color)) = group {
+            let (name, color) = (name.clone(), *color);
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    row()
+                        .gap_2()
+                        .child(div().flex_none().size_3().rounded_full().bg(color))
+                        .child(name.clone())
+                })
+                .disabled(true),
+            );
+        }
+        for tab in tabs {
+            let id = tab.id;
+            let (label, icon, favicon, loading) = (
+                tab.label.clone(),
+                tab.icon,
+                tab.favicon.clone(),
+                tab.loading,
+            );
+            let grouped = group.is_some();
+            let row_of = move |_: &mut Window, cx: &mut App| {
+                let glyph = if loading {
+                    div().child(Spinner::new().xsmall())
+                } else {
+                    match favicon.clone() {
+                        Some(image) => div().child(img(image).size_4()),
+                        None => div().child(app_icon(icon).size_4()),
+                    }
+                };
+                row()
+                    .id(("term-list-tab", id.unwrap_or(0) as usize))
+                    .w(px(280.))
+                    .gap_2()
+                    .when(grouped, |d| d.pl_4())
+                    .child(glyph.flex_none().size_4())
+                    .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                    .when_some(id, |d, id| {
+                        d.child(
+                            div()
+                                .id(("term-list-close", id as usize))
+                                .flex_none()
+                                .size_5()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_sm()
+                                .lit(cx.theme().muted, cx)
+                                .active(|s| s.opacity(0.6))
+                                .child(app_icon("x").size_3())
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    term::shared(cx).update(cx, |terms, cx| terms.close(id, cx));
+                                    window.dispatch_action(
+                                        Box::new(gpui_kit::base::actions::Cancel),
+                                        cx,
+                                    );
+                                })
+                                .test_support(),
+                        )
+                    })
+                    .test_support()
+            };
+            menu = menu.item(
+                PopupMenuItem::element(row_of)
+                    .checked(id == active)
+                    .on_click(move |_, _, cx| {
+                        term::shared(cx).update(cx, |terms, cx| terms.activate(id, cx))
+                    }),
+            );
+        }
+    }
+    menu.scrollable(true)
+}
 
 fn background_tab_menu(menu: PopupMenu, id: u64) -> PopupMenu {
     menu.item(
@@ -8667,10 +8855,36 @@ impl AiPane {
 }
 
 impl AiPane {
+    fn reveal_selected(&self) -> impl IntoElement {
+        let reveal = self.tab_reveal.clone();
+        let scroll = self.tab_scroll.clone();
+        canvas(
+            move |bounds, window, _| {
+                if !reveal.replace(false) {
+                    return;
+                }
+                let strip = scroll.bounds();
+                let shift = if bounds.left() < strip.left() {
+                    strip.left() - bounds.left()
+                } else if bounds.right() > strip.right() {
+                    strip.right() - bounds.right()
+                } else {
+                    return;
+                };
+                let at = scroll.offset();
+                scroll.set_offset(point(at.x + shift, at.y));
+                window.refresh();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
     fn render_strip_grip(&self) -> AnyElement {
         crate::render::window_grip("term-strip-grip", self.strip_pressed.clone())
             .flex_1()
-            .min_w_0()
+            .min_w(px(24.))
             .h_full()
             .test_support()
             .into_any_element()
