@@ -1,3 +1,5 @@
+use crate::remote::feed::Signal;
+use crate::sync_mark::SyncMark;
 use malakt_core::act::Act;
 use malakt_core::prefs::Arrange;
 use std::cell::Cell;
@@ -923,7 +925,7 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                 .child(feel::gloss(
                     button("settings-update-now")
                         .icon(app_icon("refresh-cw"))
-                        .label(say!("更新して再起動"))
+                        .label(say!("再起動して更新"))
                         .primary()
                         .small()
                         .on_click(move |_, _, cx| {
@@ -933,6 +935,41 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                 ))
                 .test_support()
         }))
+}
+
+fn update_button(cx: &mut Context<MainView>) -> Option<AnyElement> {
+    crate::update::menu_label(cx)?;
+    if crate::update::ready_version(cx).is_some() {
+        let restart = button("update-restart")
+            .icon(app_icon("circle-arrow-up"))
+            .primary()
+            .small()
+            .tooltip(say!("再起動して更新"))
+            .on_click(cx.listener(|this, _, _, cx| this.update_now(cx)));
+        return Some(feel::gloss(restart).into_any_element());
+    }
+    let (asked, failed) = {
+        let progress = crate::update::shared(cx);
+        let progress = progress.read(cx);
+        (progress.asked, progress.failed)
+    };
+    let signal = if asked {
+        Signal::Updating
+    } else {
+        Signal::Online
+    };
+    let check = button("update-check")
+        .icon(gpui_kit::component::Icon::empty())
+        .ghost()
+        .small()
+        .tooltip(say!("更新を確認する"))
+        .on_click(|_, _, cx| crate::update::ask(cx));
+    Some(
+        SyncMark::new("update-check-mark", signal)
+            .failed(failed)
+            .over(feel::gloss(check))
+            .into_any_element(),
+    )
 }
 
 fn sidebar_version(rem: Pixels, cx: &App) -> impl IntoElement {
@@ -11199,9 +11236,15 @@ impl MainView {
                         cx,
                     )
                 }
-                SettingKey::Version => crate::build_label::build_label("app-version", "", cx)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
+                SettingKey::Version => row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        crate::build_label::build_label("app-version", "", cx)
+                            .text_sm()
+                            .text_color(theme.muted_foreground),
+                    )
+                    .children(update_button(cx))
                     .into_any_element(),
                 SettingKey::AutoUpdate => {
                     let on = crate::update::enabled(cx);
