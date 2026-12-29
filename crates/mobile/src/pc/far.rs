@@ -900,6 +900,14 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
             said["pc"] = json!(far.pc.id);
             Ok(said)
         }
+        "native:sign_in" => {
+            let mut said = tell(
+                &far,
+                json!({"do": "sign_in", "service": ask["service"], "bot": ask["bot"], "chat": ask["chat"]}),
+            )?;
+            said["pc"] = json!(far.pc.id);
+            Ok(said)
+        }
         "native:mcp" => tell(&far, http(ask)),
         "native:page_open" | "native:page_body" => {
             pass(path, far.clone(), ask, input).or_else(|_| from_copy(path, &far, input))
@@ -1260,6 +1268,7 @@ mod tests {
             "mcp",
             "mind",
             "pc",
+            "sign_in",
             "steer",
             "stop",
             "usage",

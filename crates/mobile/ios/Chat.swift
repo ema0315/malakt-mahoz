@@ -1837,13 +1837,27 @@ private enum SheetPage { case main, tuning, service, models }
 struct Again: View {
     let m: Mobile
     @ObservedObject var talk: Talk
+    var signIn = ""
 
     var body: some View {
-        HStack(spacing: s(2)) {
-            Btn(tr("もう一度"), "refresh-cw", size: .s, tag: "again", wide: true) { talk.again() }
-            Btn(tr("別のサービスで"), "arrow-left-right", size: .s, tag: "again-else", wide: true) {
-                m.layers.sheet { layer in ModelSheet(m: m, talk: talk, resends: true, close: { m.layers.close(layer) }) }
+        VStack(spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                Btn(tr("もう一度"), "refresh-cw", size: .s, tag: "again", wide: true) { talk.again() }
+                Btn(tr("別のサービスで"), "arrow-left-right", size: .s, tag: "again-else", wide: true) {
+                    m.layers.sheet { layer in ModelSheet(m: m, talk: talk, resends: true, close: { m.layers.close(layer) }) }
+                }
             }
+            if m.mirrored && !signIn.isEmpty {
+                Btn(tr("ターミナルでサインイン"), "terminal", size: .s, tag: "sign-in", wide: true) { openSignIn() }
+            }
+        }
+    }
+
+    private func openSignIn() {
+        m.run { [m, talk, signIn] in
+            let made = try await m.send(native("sign_in", ["service": signIn, "bot": talk.bot, "chat": talk.id]))
+            m.window.terminal.show(m, made.text("pc"), made.int("terminal"), tr("サインイン", of: "terminal"))
+            m.window.go(Place("terminal"))
         }
     }
 }
@@ -2185,7 +2199,7 @@ struct ServicePick: View {
             ForEach(Family.front(shelves, limit)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
-                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
+                    PickRow(tag: "service:\(row.selfID)", label: row.flag("signedOut") ? tr("{name}・要サインイン", ["name": m.called(row)]) : m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
                 }
             }
             if rows.isEmpty { Quiet(tr("見つかりません"), size: Size.SM).padding(s(2)) }
