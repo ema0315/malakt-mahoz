@@ -1399,9 +1399,9 @@ fn assert_stopped_notice(item: Option<&Item>, asked: std::time::Instant) {
     };
     let timed = (1..=longest)
         .filter_map(|seconds| malakt_core::view::chat_elapsed_label(seconds * 1000))
-        .any(|label| notice.to_string() == format!("中止しました　{label}"));
+        .any(|label| *notice == format!("中止しました　{label}"));
     assert!(
-        timed || notice.to_string() == "中止しました。",
+        timed || notice == "中止しました。",
         "{longest} 秒以内の中止の通知ではない: {notice}"
     );
 }
