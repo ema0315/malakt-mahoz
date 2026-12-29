@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext, Bounds, Corners, ElementId, Entity, MouseButton,
-    Pixels, Point, RenderImage, TestAppContext, Window,
+    point, px, size, AnyWindowHandle, AppContext, Bounds, ClipboardItem, Corners, ElementId,
+    Entity, MouseButton, Pixels, Point, RenderImage, TestAppContext, Window,
 };
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -44,6 +44,7 @@ struct Fake {
     dropped: Cell<bool>,
     poll: RefCell<Option<Value>>,
     page_tool: RefCell<Option<Value>>,
+    busy: RefCell<String>,
     print_title: RefCell<Option<String>>,
     hold_print_title: Cell<bool>,
     held_print_title: RefCell<Option<TitleDone>>,
@@ -137,6 +138,8 @@ impl Engine for FakeEngine {
             let answer =
                 serde_json::json!({"html": "<p>q7xk2mvp</p>\n", "wants": [], "mark": "h3"});
             done(serde_json::to_string(&answer.to_string()).unwrap());
+        } else if script == browser::BUSY_CHECK {
+            done(serde_json::to_string(&*self.0.busy.borrow()).unwrap());
         } else if script.contains("__malaktWebMcp.ready") {
             done("null".into());
         } else if script.contains("__malaktWebMcp.poll") {
@@ -4037,7 +4040,7 @@ fn a_page_tool_answers_here(cx: &mut TestAppContext, spot: ShellSpot) {
     on.update(|cx| {
         cx.spawn(async move |cx| {
             let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
-            *slot.borrow_mut() = Some(browser::call_page_tool(&args, cx).await);
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
         })
         .detach();
     });
@@ -4076,7 +4079,7 @@ fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {
     on.update(|cx| {
         cx.spawn(async move |cx| {
             let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {"k3vb8wza": {"$file": path, "as": "base64"}}});
-            *slot.borrow_mut() = Some(browser::call_page_tool(&args, cx).await);
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
         })
         .detach();
     });
@@ -4100,6 +4103,54 @@ fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {
 every_shell_place!(
     every_shell_place_sends_a_file_to_a_page_tool,
     a_page_tool_receives_a_file_here
+);
+
+fn a_page_tool_receives_the_clipboard_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": true, "result": "null"}));
+    on.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("q7xk2mvp".into())));
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    on.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {"k3vb8wza": {"$clipboard": true, "as": "text"}}});
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
+        })
+        .detach();
+    });
+    for _ in 0..40 {
+        pump(cx, &mut on);
+        if answer.borrow().is_some() {
+            break;
+        }
+        on.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(
+        told["clipboard"],
+        json!({"kind": "text", "size": 8}),
+        "{spot:?}"
+    );
+    let calls = world.fake(tab).calls.borrow().clone();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.contains(r#"{"k3vb8wza":"q7xk2mvp"}"#)),
+        "{spot:?} {calls:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_sends_the_clipboard_to_a_page_tool,
+    a_page_tool_receives_the_clipboard_here
 );
 
 const RED_ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E";
@@ -8169,6 +8220,66 @@ fn the_ai_gathers_the_tabs_of_a_topic_and_closes_the_group(cx: &mut TestAppConte
     assert_eq!(terms(cx, |t| t.groups.len()), 1);
     assert_eq!(terms(cx, |t| t.groups[0].name.clone()), "p2hw7ncv");
     assert!(terms(cx, |t| t.pages[0].url.contains("x9rt4kzd")));
+}
+
+#[gpui_kit::test]
+fn the_ai_closes_used_up_tabs_and_keeps_the_ones_in_use(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    let urls = ["a", "b", "c", "d", "e"].map(|path| format!("https://q7xk2mvp.example/{path}"));
+    for (url, group) in urls
+        .iter()
+        .zip(["m3vd8wpa", "m3vd8wpa", "m3vd8wpa", "p2hw7ncv", "p2hw7ncv"])
+    {
+        world.call(
+            "browser",
+            json!({"action": "open", "url": url, "group": group}),
+            "吾輩は猫である",
+        );
+        say(cx, window, &pane, "名前はまだ無い");
+    }
+    let tabs = terms(cx, |t| t.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+    world.call(
+        "browser",
+        json!({"action": "open", "url": urls[0], "group": "p2hw7ncv"}),
+        "どこで生れたか",
+    );
+    say(cx, window, &pane, "とんと見当がつかぬ");
+    assert_eq!(
+        terms(cx, |t| t.group_of(tabs[0]).unwrap().name.clone()),
+        "m3vd8wpa"
+    );
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tabs[1]), cx)));
+    cx.run_until_parked();
+    *world.fake(tabs[2]).busy.borrow_mut() = "typing".into();
+    *world.fake(tabs[3]).busy.borrow_mut() = "playing".into();
+    cx.update(|cx| {
+        browser::note_bot(
+            &json!({"tab": tabs[4]}),
+            "{}",
+            ("x9rt4kzd".into(), "h5nq2bfa".into()),
+            cx,
+        )
+    });
+    world.call(
+        "browser",
+        json!({"action": "finish", "tabs": tabs}),
+        "何でも薄暗い",
+    );
+    say(cx, window, &pane, "じめじめした所で");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    let done: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(done["closed"], json!([tabs[0]]));
+    let kept: Vec<_> = done["kept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["tab"].as_u64().unwrap())
+        .collect();
+    assert_eq!(kept, tabs[1..]);
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.reopen_page(cx)));
+    cx.run_until_parked();
+    assert!(terms(cx, |t| t.pages.iter().any(|p| p.url == urls[0])));
 }
 
 #[gpui_kit::test]

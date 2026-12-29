@@ -47,7 +47,7 @@ pub fn asks(name: &str, args: &Value) -> bool {
         "export_data" => export_path(args).is_ok_and(|p| p.exists()),
         "set_ai_settings" => args.get("auto_run").and_then(Value::as_bool) == Some(true),
         TERMINAL => matches!(action(args), "open" | "send"),
-        PAGE_TOOL => !page_files::paths(args).is_empty(),
+        PAGE_TOOL => !page_files::paths(args).is_empty() || page_files::clips(args),
         _ => api::tools()
             .iter()
             .any(|t| t.group != Group::Mcp && t.name == name && t.confirm),
@@ -169,7 +169,7 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     if nobody {
         if name == PAGE_TOOL {
             return Verdict::Refuse(say!(
-                "確認できる人がいない実行では、ページにファイルを送れません"
+                "確認できる人がいない実行では、ページにファイルやクリップボードを送れません"
             ));
         }
         return Verdict::Refuse(if run.instructed {
@@ -344,22 +344,25 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
         PAGE_TOOL => {
-            let asked = say!(
-                "ページのツール {name} に、次のファイルの中身を送ります。\n{paths}",
-                name = arg("name"),
-                paths = page_files::paths(args).join("\n")
-            );
-            let tools: Vec<String> = converting(args);
-            match tools.is_empty() {
-                true => asked,
-                false => format!(
-                    "{asked}\n{}",
+            let mut sent = page_files::paths(args);
+            if page_files::clips(args) {
+                sent.push(say!("PC のクリップボード").into());
+            }
+            let tools = converting(args);
+            if !tools.is_empty() {
+                sent.push(
                     say!(
                         "プラグインのツールで変換して送ります: {tools}",
                         tools = tools.join(say!("・"; "list"))
                     )
-                ),
+                    .into(),
+                );
             }
+            say!(
+                "ページのツール {name} に、次の中身を送ります。\n{paths}",
+                name = arg("name"),
+                paths = sent.join("\n")
+            )
         }
         "delete_theme" => say!(
             "テーマ「{name}」を削除します。元に戻せません。",
@@ -476,6 +479,13 @@ mod tests {
         };
         assert!(refused(judge(nobody, call(PAGE_TOOL, &file))).contains("ファイル"));
         assert!(app_question(PAGE_TOOL, &file).contains("/y9fz3wqd"));
+        let clip =
+            json!({"name": "q7xk2mvp", "input": {"k3vb8wza": {"$clipboard": true, "as": "text"}}});
+        assert_eq!(judge(Run::default(), call(PAGE_TOOL, &clip)), Verdict::Ask);
+        assert!(matches!(
+            judge(nobody, call(PAGE_TOOL, &clip)),
+            Verdict::Refuse(_)
+        ));
     }
 
     fn refused(verdict: Verdict) -> &'static str {

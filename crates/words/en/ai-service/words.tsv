@@ -343,6 +343,8 @@ bot が返事を書かずに終わりました。続きを頼んでも返事が�
 再試行中: 接続の失敗	Retrying: connection failed
 再試行中	Retrying
 ChatGPT が {name} を受け付けなかったので、指定を外して送りました。	ChatGPT did not accept {name}, so the message was sent without it.
-確認できる人がいない実行では、ページにファイルを送れません	Files can't be sent to a page in a run nobody can confirm
-ページのツール {name} に、次のファイルの中身を送ります。\n{paths}	The content of these files will be sent to the page tool {name}.\n{paths}
+確認できる人がいない実行では、ページにファイルやクリップボードを送れません	Files and the clipboard can't be sent to a page in a run nobody can confirm
+ページのツール {name} に、次の中身を送ります。\n{paths}	This content will be sent to the page tool {name}.\n{paths}
+PC のクリップボード	The PC's clipboard
+確認のあとでクリップボードが変わったので、送っていません。もう一度呼んで、確認を取り直してください	The clipboard changed after you were asked, so nothing was sent. Call again to ask again
 プラグインのツールで変換して送ります: {tools}	Converted by these plugin tools before sending: {tools}

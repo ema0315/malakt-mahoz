@@ -184,7 +184,12 @@ bot の指定が間違っていたため、実行できませんでした	bot �
 列がありません: {key}	열이 없습니다: {key}
 この画面のタスクにないラベルです: {label}（ある: {labels}）	이 화면의 작업에 없는 라벨입니다: {label}(있음: {labels})
 PC のブラウザのツールを呼ぶ: {name}	PC 브라우저의 페이지 도구 호출: {name}
-（送ったファイルの中身）	(보낸 파일의 내용)
-ファイルは、$file にパス、as に base64・data_url・text・bytes かプラグインのツールの名前を入れた 2 項目だけで指定してください: {mark}	파일은 $file에 경로, as에 base64・data_url・text・bytes 또는 플러그인 도구 이름 중 하나를 넣은 두 항목만으로 지정해 주세요: {mark}
 ファイルは絶対パスで指定してください（先頭の ~ はホーム）: {path}	파일은 절대 경로로 지정해 주세요(맨 앞의 ~는 홈): {path}
 テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}	텍스트가 아니므로 as를 base64・data_url・bytes 중 하나로 해 주세요: {path}
+（送った中身）	(보낸 내용)
+ファイルは $file にパス、クリップボードは $clipboard に true を入れ、as の base64・data_url・text・bytes のどれかと 2 項目だけで指定してください: {mark}	파일은 $file에 경로, 클립보드는 $clipboard에 true를 넣고, as의 base64・data_url・text・bytes 중 하나와 두 항목만으로 지정해 주세요: {mark}
+クリップボードに、送れる画像・文字・ファイル 1 つがありません	클립보드에 보낼 수 있는 이미지・파일・텍스트가 없습니다
+クリップボードのファイル: {path}（{size}）	클립보드의 파일: {path}({size})
+クリップボードの画像: {width}×{height}（{size}）	클립보드의 이미지: {width}×{height}({size})
+クリップボードの画像（{size}）	클립보드의 이미지({size})
+クリップボードの文字: {n} 文字（{size}）	클립보드의 텍스트: {n}자({size})

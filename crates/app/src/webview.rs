@@ -2260,6 +2260,7 @@ fn open_view(
             .with_initialization_script_for_main_only(key_script(), false)
             .with_initialization_script_for_main_only(crate::artifact::data_script(), true)
             .with_initialization_script_for_main_only(crate::browser::WEBMCP_SCRIPT, true)
+            .with_initialization_script_for_main_only(crate::browser::BUSY_SCRIPT, false)
             .with_initialization_script_for_main_only(
                 malakt_core::catch::page_script(crate::catch::browser_on()),
                 true,
