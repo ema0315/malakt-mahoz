@@ -297,7 +297,8 @@ fn offline_keeps_everything_and_sends_later() {
     app.add("A");
     server.offline = true;
     let out = app.sync(&mut server);
-    assert_eq!(out.errors.len(), 1);
+    assert_eq!(out.offline.len(), 1);
+    assert!(out.errors.is_empty());
     assert!(out.tokens.is_empty());
     assert!(server.objects.is_empty());
     server.offline = false;

@@ -15,7 +15,6 @@ use malakt_core::caldav::{Account, Calendar, Kind};
 use malakt_core::intake::{Batch, FileOptions, Source};
 use malakt_core::{view, Id, Workspace};
 
-use crate::ai_view::icon_button;
 use crate::caldav::{CalDav, Syncer};
 use crate::db::{self, Db};
 use crate::feel;
@@ -1111,13 +1110,18 @@ impl CalDavSettings {
             .filter_map(|c| c.synced_at)
             .max();
         let error = state.error.clone().filter(|_| !state.syncing);
+        let (offline, error) = if state.offline {
+            (error, None)
+        } else {
+            (None, error)
+        };
         let held = state
             .held
             .clone()
-            .filter(|_| !state.syncing && error.is_none());
+            .filter(|_| !state.syncing && error.is_none() && offline.is_none());
         let said = if state.syncing {
             Some(say!("同期中…").to_owned())
-        } else if error.is_some() {
+        } else if error.is_some() || offline.is_some() {
             None
         } else {
             synced.map(|at| say!("{at} に同期", at = view::format_datetime(at)))
@@ -1178,7 +1182,14 @@ impl CalDavSettings {
             })
             .children(beside)
             .child(feel::gloss(
-                icon_button("caldav-sync", "refresh-cw", say!("今すぐ同期"))
+                button("caldav-sync")
+                    .icon(app_icon(if offline.is_some() {
+                        "refresh-cw-off"
+                    } else {
+                        "refresh-cw"
+                    }))
+                    .tooltip(offline.map_or_else(|| say!("今すぐ同期").into(), SharedString::from))
+                    .ghost()
                     .xsmall()
                     .disabled(state.syncing)
                     .on_click(cx.listener(move |this, _, _, cx| this.sync_now(&sync_account, cx))),
