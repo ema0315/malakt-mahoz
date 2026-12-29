@@ -155,6 +155,7 @@ pub struct Outcome {
     pub deletes: Vec<Delete>,
     pub notices: Vec<String>,
     pub errors: Vec<String>,
+    pub held: Vec<String>,
 }
 
 fn changed_labels(base: &Fields, local: &Fields, remote: &Fields) -> (Fields, Vec<&'static str>) {
@@ -682,7 +683,7 @@ impl<S: Server + ?Sized> Run<'_, S> {
                 continue;
             }
             if cal.read_only {
-                self.out.errors.push(format!(
+                self.out.held.push(format!(
                     "「{}」は書き込めないカレンダー「{}」のワークスペースにあるので、サーバーに送れません",
                     title(&local.fields),
                     cal.name

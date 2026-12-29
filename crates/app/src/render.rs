@@ -13648,7 +13648,8 @@ impl MainView {
     }
 
     fn fault_card(&self, top: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let latest = self.faults.last().filter(|_| self.unlocked(cx))?.clone();
+        let faults = self.shown_faults();
+        let latest = faults.last().filter(|_| self.unlocked(cx))?.clone();
         let theme = cx.theme().clone();
         let close = feel::gloss(
             button("fault-close")
@@ -13661,9 +13662,9 @@ impl MainView {
                     this.close_faults(cx);
                 })),
         );
-        let more = self.faults.len() - 1;
+        let more = faults.len() - 1;
         let body = if self.faults_open {
-            let all: Vec<SharedString> = self.faults.iter().rev().cloned().collect();
+            let all: Vec<SharedString> = faults.into_iter().rev().collect();
             let copied = all.join("\n");
             col()
                 .gap_2()

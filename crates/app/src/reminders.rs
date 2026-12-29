@@ -81,17 +81,7 @@ impl crate::ipc::Shared for Mirror {
             Cmd::Resume => self.stopped = false,
         }
     }
-
-    fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
-        if let Some(text) = event.get("failed").and_then(serde_json::Value::as_str) {
-            cx.emit(Failed(text.to_owned().into()));
-        }
-    }
 }
-
-pub struct Failed(pub SharedString);
-
-impl EventEmitter<Failed> for Mirror {}
 
 struct Shared(Entity<Mirror>);
 
@@ -176,6 +166,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn set_enabled(on: bool, cx: &mut App) -> malakt_core::Result<()> {
+    crate::faults::recover(KEY, cx);
     shared(cx).update(cx, |sync, cx| sync.resume(cx))?;
     db::shared(cx).update(cx, |db, cx| {
         db.store.set_reminders_enabled(on)?;
@@ -200,10 +191,7 @@ impl Mirror {
     }
 
     fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        if !self.remote {
-            crate::ipc::send_event(KEY, serde_json::json!({ "failed": text.as_ref() }), cx);
-        }
-        cx.emit(Failed(text));
+        crate::faults::raise(KEY, vec![text.to_string()], text.to_string(), cx);
     }
 
     pub fn request(&mut self, poll: bool, cx: &mut Context<Self>) {
@@ -300,8 +288,11 @@ impl Mirror {
             changed
         });
         self.last = errors.is_empty().then_some(wanted);
-        if !errors.is_empty() {
-            self.failed(failure_text(&errors).into(), cx);
+        if errors.is_empty() {
+            crate::faults::recover(KEY, cx);
+        } else {
+            let text = failure_text(&errors);
+            crate::faults::raise(KEY, errors, text, cx);
         }
         if std::mem::take(&mut self.again) && !changed {
             self.request(false, cx);
