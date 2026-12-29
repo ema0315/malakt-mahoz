@@ -15746,6 +15746,82 @@ every_task_place!(
     copies_code_blocks_of_the_description_and_comments_here
 );
 
+fn copies_marks_only_with_a_whole_element_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let pane = here.pane;
+    for (description, x, copied) in [
+        ("## q7xk2mvp", 16., "## q7xk2mvp"),
+        ("## q7xk2mvp zr4wh8tn", 16., "q7xk2mvp"),
+        ("**q7xk2mvp**", 16., "**q7xk2mvp**"),
+        ("**q7xk2mvp zr4wh8tn**", 16., "q7xk2mvp"),
+        (
+            "[q7xk2mvp](https://h8tn3c.example)",
+            16.,
+            "[q7xk2mvp](https://h8tn3c.example)",
+        ),
+        (
+            "[q7xk2mvp zr4wh8tn](https://h8tn3c.example)",
+            16.,
+            "q7xk2mvp",
+        ),
+        ("- q7xk2mvp", 40., "- q7xk2mvp"),
+        ("- q7xk2mvp zr4wh8tn", 40., "q7xk2mvp"),
+        ("`q7xk2mvp`", 16., "q7xk2mvp"),
+    ] {
+        let task = write_in(cx, &here.view, |s| {
+            s.create_task(
+                None,
+                &malakt_core::TaskDraft {
+                    title: "じめした所でニャーニ".into(),
+                    description: description.into(),
+                    ..Default::default()
+                },
+            )
+        })
+        .unwrap();
+        open_detail_here(cx, &here, &task.id);
+        scroll_detail_to(cx, &here, "detail-description");
+        let mut origin = Point::default();
+        ui(cx, here.window, |window, _| {
+            let window = match pane {
+                Some(pane) => window.within(("pane", pane as usize)),
+                None => window.within("main-view"),
+            };
+            origin = window.find("detail-description").bounds().origin;
+        });
+        let at = origin + gpui_kit::point(px(x), px(14.));
+        let mut v = gpui_kit::VisualTestContext::from_window(here.window, cx);
+        v.simulate_event(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        v.simulate_event(gpui_kit::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+        });
+        v.run_until_parked();
+        ui(cx, here.window, |window, cx| {
+            strike(window, "secondary-c", cx)
+        });
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .as_deref(),
+            Some(copied),
+            "{spot:?} {description}"
+        );
+    }
+}
+every_task_place!(
+    every_task_place_copies_marks_only_with_a_whole_element,
+    copies_marks_only_with_a_whole_element_here
+);
+
 fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
