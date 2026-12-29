@@ -50,17 +50,22 @@ fn code_actions(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElem
     let theme = cx.theme();
     let (muted, sans) = (theme.muted_foreground, theme.font_family.clone());
     div()
+        .w_full()
+        .h_full()
         .flex()
         .items_center()
-        .gap_1()
-        .children(lang.map(|lang| {
+        .justify_between()
+        .pl(px(16.))
+        .pr(px(6.))
+        .child(div().children(lang.map(|lang| {
             div()
-                .pl_2()
+                .id("code-lang")
                 .font_family(sans)
                 .text_xs()
                 .text_color(muted)
+                .test_support()
                 .child(lang)
-        }))
+        })))
         .child(crate::feel::gloss(
             crate::ai_view::icon_button(
                 "code-copy",

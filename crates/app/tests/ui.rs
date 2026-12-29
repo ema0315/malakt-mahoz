@@ -15730,6 +15730,15 @@ fn copies_code_blocks_of_the_description_and_comments_here(
         "{spot:?}"
     );
     cx.update(|cx| assert_eq!(here.view.read(cx).editing, None, "{spot:?}"));
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
+    }
 
     scroll_detail_to(cx, &here, ("comment", 0usize));
     let buttons = code_buttons_in_task_here(cx, &here);

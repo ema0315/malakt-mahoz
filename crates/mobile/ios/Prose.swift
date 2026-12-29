@@ -112,7 +112,7 @@ private struct Block: View {
             Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(C.mutedText)
                 .room(wide).padding(.leading, rem(size * 0.9)).leftLine(2).padding(.bottom, gap)
         case "list": Items(m: m, list: block, size: size, depth: depth, wide: wide).room(wide).padding(.bottom, gap)
-        case "code": Code(m, block.text("text")).padding(.bottom, gap)
+        case "code": Code(m, block.text("lang"), block.text("text")).padding(.bottom, gap)
         case "table": Grid(m: m, block: block, size: size).padding(.bottom, gap)
         case "image": Picture(m, block).padding(.bottom, gap)
         case "rule": Rule().wide().padding(.vertical, rem(size * 1.6))
@@ -212,23 +212,32 @@ private func marker(_ start: Int?, _ at: Int, _ depth: Int) -> String {
 
 struct Code: View {
     private let m: Mobile
+    private let lang: String
     private let text: String
     @Environment(\.look) private var look
 
-    init(_ m: Mobile, _ text: String) {
+    init(_ m: Mobile, _ lang: String, _ text: String) {
         self.m = m
+        self.lang = lang
         self.text = text
     }
 
     var body: some View {
         let _ = look
-        Txt(text, size: MONO, mono: true, leading: 1.6)
-            .wide()
-            .padding(EdgeInsets(top: 36, leading: s(4), bottom: 14, trailing: s(4)))
-            .panel(C.muted, C.border, Round.md)
-            .overlay(alignment: .topTrailing) {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Txt(lang, size: Size.XS, color: C.mutedText, lines: 1)
+                Spacer(minLength: s(2))
                 Btn(icon: "copy", fill: .ghost, size: .s, tip: tr("コピー")) { m.copy(text) }
             }
+            .padding(.leading, s(4))
+            .frame(minHeight: 28)
+            .background(C.border)
+            Txt(text, size: MONO, mono: true, leading: 1.6)
+                .wide()
+                .padding(EdgeInsets(top: 8, leading: s(4), bottom: 14, trailing: s(4)))
+        }
+        .panel(C.muted, C.border, Round.md)
     }
 }
 
