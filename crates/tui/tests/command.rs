@@ -155,3 +155,40 @@ fn the_version_is_one_line_however_it_is_asked() {
         assert_eq!(malakt(&db, &[args], ""), wanted);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn the_app_is_opened_on_the_database_of_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let malakt = dir.path().join(home::TERMINAL_BINARY);
+    executable::copy(env!("CARGO_BIN_EXE_malakt"), &malakt);
+    let told = dir.path().join("told");
+    let part = dir.path().join("part");
+    let script = format!(
+        "#!/bin/sh\nprintf %s \"${}\" > '{}'\nmv '{}' '{}'\n",
+        home::ENV_DB,
+        part.display(),
+        part.display(),
+        told.display()
+    );
+    executable::write(&dir.path().join(home::APP_BINARY), &script);
+    let db = dir.path().join("q7.sqlite3");
+    let opened = Command::new(&malakt)
+        .arg(home::OPEN_APP)
+        .env(home::ENV_DB, &db)
+        .status()
+        .unwrap();
+    assert!(opened.success());
+    let start = std::time::Instant::now();
+    while !told.exists() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(20),
+            "アプリが起動する"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&told).unwrap(),
+        db.to_string_lossy()
+    );
+}

@@ -1941,3 +1941,87 @@ fn the_thinking_mark_keeps_turning_while_the_answer_is_awaited() {
         seen.borrow().len() >= 4
     });
 }
+
+#[test]
+fn down_stops_at_the_last_setting() {
+    let desk = Desk::new();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("設定"));
+    click(&terminal, place(&terminal, "設定"));
+    wait(&terminal, "設定が開く", |s| s.contains("ドット絵"));
+    for _ in 0..80 {
+        terminal.write(b"\x1b[B".to_vec());
+    }
+    press_and_wait(
+        &terminal,
+        &["\r"],
+        "最後の行のプラグインが開く",
+        |s| s.contains("プラグインを追加"),
+    );
+}
+
+#[test]
+fn down_stops_at_the_last_filter() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let terminal = desk.open();
+    wait(&terminal, "一覧が出る", |s| s.contains("k3v8x1"));
+    press_and_wait(&terminal, &["f"], "絞り込みが開く", |s| {
+        s.contains("絞り込みを解除")
+    });
+    press(&terminal, &["\x1b[B"; 9]);
+    press_and_wait(
+        &terminal,
+        &["\x1b[A", "\r"],
+        "最後の一つ上が変わる",
+        |s| s.contains("絞り込み 1"),
+    );
+}
+
+#[test]
+fn the_field_of_a_task_being_changed_is_named() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let terminal = desk.open();
+    wait(&terminal, "一覧が出る", |s| s.contains("k3v8x1"));
+    let chat = place(&terminal, "メッセージ");
+    press_and_wait(&terminal, &["g"], "進捗を選べる", |s| {
+        s.contains("75%")
+    });
+    click(&terminal, chat);
+    wait(&terminal, "進捗の欄の名前", |s| {
+        s.contains("進捗") && !s.contains("タスクを削除")
+    });
+    click(&terminal, place(&terminal, "未完了"));
+    press(&terminal, &["\x1b", "e"]);
+    press(&terminal, &["\x7f"; 6]);
+    click(&terminal, chat);
+    wait(&terminal, "タイトルの欄の名前", |s| {
+        s.contains("タイトル") && !s.contains("タスクを追加")
+    });
+}
+
+#[test]
+fn the_date_of_a_workspace_is_written_at_the_right_of_the_home_screen() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let space = store.create_workspace(None, "w5r8k").unwrap();
+    store
+        .set_workspace_date(&space.id, Some("2001-02-03"))
+        .unwrap();
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains("ホーム"));
+    click(&terminal, place(&terminal, "ホーム"));
+    wait(&terminal, "ホームが開く", |s| {
+        s.contains("期限が近いタスク") && s.contains("2001")
+    });
+    let date = place(&terminal, "2001");
+    let shot = terminal.snapshot();
+    let row: String = shot.cells[date.1 * shot.cols..(date.1 + 1) * shot.cols]
+        .iter()
+        .map(|cell| cell.c)
+        .collect();
+    let name = row.rfind("w5r8k").unwrap();
+    assert!(row[name..].contains("2001"), "{row}");
+    assert!(date.0 > row[..name].chars().count() + 20, "{row}");
+}
