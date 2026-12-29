@@ -75,6 +75,8 @@ class Arrival {
 
 val LocalArrival = compositionLocalOf<Arrival?> { null }
 
+val LocalLeaving = compositionLocalOf { false }
+
 @Composable
 fun Awaited(ready: Boolean) {
     val arrival = LocalArrival.current
@@ -282,7 +284,9 @@ fun Host(layers: Layers, content: @Composable () -> Unit) = CompositionLocalProv
     Box(Modifier.fillMaxSize()) {
         val top = layers.stack.indexOfLast { it !is MenuLayer && !it.leaving && !layers.veiled(it) }
         Box(Modifier.fillMaxSize().covered(top >= 0)) { content() }
-        layers.stack.forEachIndexed { index, layer -> key(layer) { Show(layer, layers, index < top) } }
+        layers.stack.forEachIndexed { index, layer ->
+            key(layer) { CompositionLocalProvider(LocalLeaving provides layer.leaving) { Show(layer, layers, index < top) } }
+        }
         layers.tip?.let { Bubble(it) }
         layers.notice?.let { Toast(it, layers) }
     }
