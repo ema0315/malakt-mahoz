@@ -54,9 +54,9 @@ fn is_place(word: &str) -> bool {
 fn without_particle(word: &str) -> &str {
     let mut before = ' ';
     for (at, c) in word.char_indices() {
-        if "をにでのはがへともや".contains(c)
-            && before.is_ascii_graphic()
-            && !"/\\".contains(before)
+        if before.is_ascii_graphic()
+            && !matches!(before, '/' | '\\')
+            && "をにでのはがへともや".contains(c)
         {
             return &word[..at];
         }
@@ -65,8 +65,46 @@ fn without_particle(word: &str) -> &str {
     word
 }
 
+fn parts_words(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\''
+                | '`'
+                | '<'
+                | '>'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | ','
+                | ';'
+                | '|'
+                | '='
+                | '*'
+                | '、'
+                | '。'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+                | '：'
+                | '・'
+        )
+}
+
 fn places_in(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c.is_whitespace() || "\"'`<>()[]{},;|=*、。「」『』（）：・".contains(c))
+    let any = [b'/', b'\\']
+        .iter()
+        .any(|sign| text.as_bytes().contains(sign))
+        || text.contains("git@");
+    any.then_some(text)
+        .into_iter()
+        .flat_map(|text| text.split(parts_words))
         .map(|word| without_particle(word).trim_end_matches(['.', ':']))
         .filter(|word| is_place(word))
 }

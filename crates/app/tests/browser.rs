@@ -8881,14 +8881,14 @@ fn many_tabs_shrink_and_list_the_rest_here(cx: &mut TestAppContext, spot: ShellS
     let _world = start_for(cx, spot);
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
-    for n in 0..30 {
-        on.update(|cx| {
-            term::shared(cx).update(cx, |t, cx| {
+    on.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| {
+            for n in 0..30 {
                 t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
-            })
-        });
-        pump(cx, &mut on);
-    }
+            }
+        })
+    });
+    pump(cx, &mut on);
     ui(&mut on, window, |_, _| {});
     let pages: Vec<u64> = terms(&mut on, |t| t.pages.iter().map(|p| p.id).collect());
     let chosen = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
