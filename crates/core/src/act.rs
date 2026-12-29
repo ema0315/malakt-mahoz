@@ -305,9 +305,6 @@ pub enum Act {
     TaskOrder {
         ids: Vec<Id>,
     },
-    CheckNotice {
-        id: Id,
-    },
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -399,27 +396,6 @@ fn call_after_status(s: &Store, task: &str, said: &mut Done) -> Result<()> {
 fn calls(s: &Store, made: &Comment) -> Result<Vec<Id>> {
     let calls = botcall::called_by(s, made)?;
     Ok(calls.into_iter().map(|call| call.bot).collect())
-}
-
-fn check_notice(s: &mut Store, id: &str) -> Result<Done> {
-    let task = s
-        .notices(usize::MAX)?
-        .into_iter()
-        .find(|n| n.id == id)
-        .and_then(|n| n.task_id)
-        .ok_or_else(|| invalid(say!("タスクが見つかりません")))?;
-    let status = if s.task(&task)?.status.is_open() {
-        Status::Completed
-    } else {
-        Status::NeedsAction
-    };
-    let me = me(s)?;
-    s.set_status_as(&task, status, me.as_deref())?;
-    s.mark_notice_read(id)?;
-    undoable(say!(
-        "状態を「{status}」にしました。",
-        status = status.label()
-    ))
 }
 
 pub fn from_outside<T>(s: &mut Store, write: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
@@ -882,7 +858,6 @@ impl Act {
                 s.set_task_order(&ids)?;
                 Ok(Done::default())
             }
-            Act::CheckNotice { id } => check_notice(s, &id),
         }
     }
 }

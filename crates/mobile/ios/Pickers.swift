@@ -1012,11 +1012,7 @@ private struct Notices: View {
         return HStack(alignment: .top, spacing: s(2)) {
             Circle().fill(new(notice) ? C.primary : .clear).frame(width: s(1.5), height: s(1.5)).padding(.top, s(2))
             ZStack {
-                if !notice.isNull("done") {
-                    Check(notice.flag("done"), tip: tr("完了"), tag: "notice-done:\(id)") { m.act("check_notice", ["id": id]) }
-                } else {
-                    Icon(notice.text("icon"), size: s(4), tint: full.isEmpty ? C.mutedText : C.danger)
-                }
+                Icon(notice.text("icon"), size: s(4), tint: full.isEmpty ? C.mutedText : C.danger)
             }
             .frame(width: s(6))
             VStack(alignment: .leading, spacing: s(0.5)) {
