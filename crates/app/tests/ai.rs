@@ -1395,6 +1395,20 @@ fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
     assert!(result.contains("agent は claude"), "{result}");
 }
 
+fn assert_stopped_notice(item: Option<&Item>, asked: std::time::Instant) {
+    let longest = asked.elapsed().as_secs() as i64;
+    let Some(Item::Notice(notice)) = item else {
+        panic!("中止の通知がない: {item:?}");
+    };
+    let timed = (1..=longest)
+        .filter_map(|seconds| malakt_core::view::chat_elapsed_label(seconds * 1000))
+        .any(|label| notice.to_string() == format!("中止しました　{label}"));
+    assert!(
+        timed || notice.to_string() == "中止しました。",
+        "{longest} 秒以内の中止の通知ではない: {notice}"
+    );
+}
+
 #[gpui_kit::test]
 fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
@@ -1406,6 +1420,7 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
         "sleep 120"
     };
     world.tool("t1", "run_shell", json!({"command": command}));
+    let asked = std::time::Instant::now();
     say(cx, window, &pane, "待って");
     click(cx, window, "ai-allow");
     wait(cx, "暗いじめじめした所", |s| s.command_running());
@@ -1421,7 +1436,7 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     let lines = read(cx, |s| s.shell.clone());
     assert!(lines.iter().any(|l| l.text == "強制終了しました"));
     let items = read(cx, |s| s.items.clone());
-    assert_eq!(items.last(), Some(&Item::Notice("中止しました。".into())));
+    assert_stopped_notice(items.last(), asked);
     assert!(items.contains(&Item::Tool {
         summary: format!("コマンドを実行: {command}").into(),
         state: ToolState::Failed("中止しました".into()),
@@ -7233,6 +7248,7 @@ fn an_edit_before_a_stop_is_told_with_the_next_message(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
+    let started = std::time::Instant::now();
     let (world, window, pane) = busy_chat(cx);
     let asked = world.sent().len();
     say(cx, window, &pane, "ストップ！");
@@ -7243,7 +7259,7 @@ fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
     assert_eq!(queued, 0);
     let n = items.len();
     assert_eq!(items[n - 2], Item::User("ストップ！".into()));
-    assert_eq!(items[n - 1], Item::Notice("中止しました。".into()));
+    assert_stopped_notice(items.last(), started);
     assert!(world.routed.lock().unwrap().is_empty());
     assert_eq!(world.sent().len(), asked);
     assert_eq!(task_count(cx), 1);
