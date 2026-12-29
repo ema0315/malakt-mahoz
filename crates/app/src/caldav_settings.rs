@@ -955,8 +955,7 @@ impl CalDavSettings {
 
     fn calendar_row(
         &self,
-        account: &Account,
-        cal: &Calendar,
+        (account, cal): (&Account, &Calendar),
         ix: usize,
         Spaces { names, linked }: &Spaces,
         locked: bool,
@@ -1704,8 +1703,7 @@ impl Render for CalDavSettings {
             let parted = !synced.is_empty() && !rest.is_empty();
             for (i, cal) in &synced {
                 list = list.child(self.calendar_row(
-                    account,
-                    cal,
+                    (account, cal),
                     first + i,
                     &spaces,
                     locked,
@@ -1726,8 +1724,7 @@ impl Render for CalDavSettings {
             }
             for (i, cal) in &rest {
                 list = list.child(self.calendar_row(
-                    account,
-                    cal,
+                    (account, cal),
                     first + i,
                     &spaces,
                     locked,
