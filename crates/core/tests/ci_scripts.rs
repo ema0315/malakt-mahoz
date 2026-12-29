@@ -444,6 +444,19 @@ fn each_tested_os_asks_for_its_early_build_only_from_main() {
 }
 
 #[test]
+fn the_own_mac_runs_half_as_many_tests_at_once_as_it_has_cores() {
+    let workflow = checked_out(script("../.github/workflows/ci.yml"));
+    let (before, _) = workflow
+        .split_once("      - name: ホームを分けてテストを実行する\n")
+        .unwrap();
+    let (_, step) = before.rsplit_once("      - name: ").unwrap();
+    assert!(step.contains("        if: matrix.own\n"));
+    assert!(step.contains(
+        "echo \"RUST_TEST_THREADS=$(($(sysctl -n hw.physicalcpu) / 2))\" >> \"$GITHUB_ENV\"\n"
+    ));
+}
+
+#[test]
 fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
     let early = checked_out(script("../.github/workflows/early.yml"));
     let release = checked_out(script("../.github/workflows/release.yml"));
