@@ -48,6 +48,7 @@ struct App: View {
 private struct Shown: View {
     @ObservedObject var m: Mobile
     @State private var ground: Double = 0
+    @State private var overhead: Bool?
     @Environment(\.look) private var look
 
     var body: some View {
@@ -71,6 +72,11 @@ private struct Shown: View {
                 .accessibilityHidden(!shut)
             }
             .environment(\.floor, 0)
+            .onPreferenceChange(Overhead.self) { overhead = $0 }
+            .onChange(of: overhead) {
+                Look.overhead = $0
+                m.stage?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+            }
         }
         .environment(\.floor, shut ? 0 : ground)
         .environment(\.colorScheme, C.deep ? .dark : .light)
@@ -549,6 +555,7 @@ private struct Page: View {
         .animation(Look.still ? nil : quint(0.2), value: window.menu)
         .animation(quint(window.task.isEmpty ? 0.15 : 0.2), value: window.task.isEmpty)
         .background(Pull(ready: { pulling($0, $1) != .none }, start: start, drag: drag, release: release))
+        .transformPreference(Overhead.self) { if window.menu || !window.task.isEmpty { $0 = nil } }
     }
 
     private var beside: Bool { Look.beside && window.place.kind == "list" && Look.wide >= 700 }
