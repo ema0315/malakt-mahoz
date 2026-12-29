@@ -2073,6 +2073,22 @@ fn the_clock_starts_with_a_whole_focus_and_takes_a_chosen_length() {
         json!({"action":"clock","command":"length","length":420}),
     );
     assert_eq!(set["length"], 420);
+    assert_eq!(set["seconds"], 420);
+}
+
+#[test]
+fn only_delete_in_the_menu_of_a_workspace_is_marked_as_dangerous() {
+    let mut s = store();
+    let id = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let menu = see(&mut s, json!({"view":"menu","of":"workspace","id":id}));
+    let marked: Vec<&Value> = menu["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["danger"] == true)
+        .map(|item| &item["name"])
+        .collect();
+    assert_eq!(marked, ["削除"]);
 }
 
 #[test]

@@ -1144,6 +1144,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_half_written_answer_stays_while_the_chat_has_not_grown_elsewhere() {
+        let mut desk = Desk::new();
+        let mut chat = Chat::new("c4", "b2");
+        desk.say(&mut chat, "k3");
+        let mut other = Chat::load("b2", chat.saved.clone());
+        other.choose(json!({"provider": "claude", "model": "k3v8", "effort": "high"}));
+        let db = desk.db();
+        other.save(&mut desk.store, &db).unwrap();
+        chat.writing = "w5".into();
+        chat.reread(&desk.store).unwrap();
+        assert_eq!(chat.writing, "w5");
+        assert!(!chat.has_own_ai());
+    }
+
+    #[test]
     fn stopping_is_asked_of_the_app_only_while_the_app_answers() {
         let mut chat = Chat::new("c4", "b2");
         assert_eq!(chat.app_stop(), None);

@@ -651,6 +651,20 @@ mod tests {
     }
 
     #[test]
+    fn words_list_the_models_of_a_found_service_first() {
+        let known = known(&[]);
+        let now = sits(Provider::OpenAi, "gpt-6.2-sol", Effort::Default);
+        let found = Found::from([(None, vec!["claude".to_owned()])]);
+        let around = Around {
+            found: Some(&found),
+            ..OPEN
+        };
+        let chooser = Chooser::open(now, "Sonnet 5.6", &known, around);
+        let rows = chooser.rows(&known, around);
+        assert!(matches!(rows[0].pick, Pick::Model(Provider::Claude, _)));
+    }
+
+    #[test]
     fn a_model_that_is_not_listed_is_chosen_by_its_id() {
         let known = known(&[]);
         let now = sits(Provider::Local, "", Effort::Default);

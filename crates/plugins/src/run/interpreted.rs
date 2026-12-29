@@ -486,4 +486,30 @@ mod tests {
         assert_eq!(keeps(fits).unwrap(), "");
         assert_eq!(keeps(fits + 1).unwrap_err(), FULL);
     }
+
+    #[test]
+    fn a_freed_block_is_used_again_only_for_what_fits_in_it() {
+        let mut host = Host {
+            limits: StoreLimitsBuilder::new().build(),
+            wasi: WasiCtxBuilder::new().build(),
+            call: none(),
+            web: crate::web::to(Vec::new()),
+            files: crate::files::to(Vec::new()),
+            input: Vec::new(),
+            heap: vec![0; 8],
+            vars: BTreeMap::new(),
+            kept: 0,
+            spans: BTreeMap::new(),
+            rooms: BTreeMap::new(),
+            output: Vec::new(),
+            error: None,
+        };
+        let first = host.alloc(16).unwrap();
+        host.spans.remove(&first);
+        let larger = host.alloc(32).unwrap();
+        assert_ne!(larger, first);
+        assert_eq!(host.alloc(16).unwrap(), first);
+        host.spans.remove(&larger);
+        assert_eq!(host.alloc(8).unwrap(), larger);
+    }
 }
