@@ -15300,3 +15300,63 @@ every_place!(
     every_place_copies_a_tool_call_from_its_menu,
     copies_a_tool_call_from_its_menu_here
 );
+
+fn start_at_the_bot_step_of_the_tutorial(cx: &mut TestAppContext) -> World {
+    use malakt_core::tutorial::Step;
+    let world = start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let mut progress = db.store.tutorial().unwrap();
+            progress.start(Default::default());
+            progress.mark(Step::AddTask);
+            progress.mark(Step::CompleteTask);
+            db.store.save_tutorial(&progress).unwrap();
+            cx.notify();
+        })
+    });
+    world
+}
+
+fn hints_here(cx: &mut TestAppContext, here: &Here) -> bool {
+    let mut on = here.cx(cx);
+    let mut found = false;
+    look(&mut on, here.window, |window, _| {
+        found = window.try_find("tutorial-send").is_some()
+            || window.try_find("tutorial-choose").is_some();
+    });
+    found
+}
+
+fn closing_the_bot_hint_here_is_saved(cx: &mut TestAppContext, spot: Spot) {
+    let world = start_at_the_bot_step_of_the_tutorial(cx);
+    let here = place(cx, &world, spot, &world.a.id);
+    assert!(hints_here(cx, &here), "{spot:?}");
+    let mut on = here.cx(cx);
+    click(&mut on, here.window, "tutorial-hint-close");
+    assert!(!hints_here(cx, &here), "{spot:?}");
+    assert!(!store(cx, |s| s.tutorial().unwrap()).on, "{spot:?}");
+}
+
+every_place!(
+    every_place_saves_the_closed_bot_hint,
+    closing_the_bot_hint_here_is_saved
+);
+
+fn sending_here_finishes_the_bot_steps(cx: &mut TestAppContext, spot: Spot) {
+    let world = start_at_the_bot_step_of_the_tutorial(cx);
+    let here = place(cx, &world, spot, &world.a.id);
+    world.reply(text_reply("名前はまだ無い"));
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    assert_eq!(
+        store(cx, |s| s.tutorial().unwrap().bot_step()),
+        None,
+        "{spot:?}"
+    );
+    assert!(!hints_here(cx, &here), "{spot:?}");
+}
+
+every_place!(
+    every_place_finishes_the_bot_steps_by_sending,
+    sending_here_finishes_the_bot_steps
+);
