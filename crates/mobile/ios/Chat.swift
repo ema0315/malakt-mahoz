@@ -1618,7 +1618,7 @@ private struct Message: View {
         let _ = look
         let next = turn < 0 || !now.text.isEmpty ? "" : foresight.text
         let take: (() -> Void)? = next.isEmpty ? nil : { put(Draft(next, NSRange(location: (next as NSString).length, length: 0))) }
-        return Field(now, hint: next.isEmpty ? hint : next, tip: hint, tag: "message", focus: focus, most: max(2, Int(180 / (letters(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, take: take, change: put)
+        return Field(now, hint: next.isEmpty ? hint : next, tip: hint, tag: "message", focus: focus, most: max(2, Int(180 / (letters(Size.SM) * 1.618))), bare: true, done: { talk.submit(m, off: off) }, take: take, talked: Talked(thread: talk.draft, lines: foresight.lines), change: put)
             .task(id: "\(ObjectIdentifier(talk)) \(turn)") { if turn >= 0 { await foresight.look(talk.history) } }
     }
 }
