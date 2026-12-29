@@ -1035,9 +1035,7 @@ private struct History: View {
         let mark = "\(ObjectIdentifier(talk)).\(talk.edition).\(at).\(row.text("mark"))"
         switch row.text("kind") {
         case "time": Dim(row.text("text")).padding(.top, s(2))
-        case "note":
-            Noted(text: row.text("text"))
-            if row.flag("again") && m.writes && !talk.running { Again(m: m, talk: talk).padding(.horizontal, s(8)) }
+        case "note": Noted(m: m, talk: row.flag("again") && m.writes && !talk.running ? talk : nil, text: row.text("text"))
         case "tools": Tools(talk: talk, row: row, spot: spot)
         case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row, coat: theirs)
         case "me" where talk.of(row).same(talk.editing): Rewriting(talk: talk, row: row, wide: wide)
@@ -1050,7 +1048,7 @@ private struct History: View {
         switch row.text("kind") {
         case "me": followed(row, "\(row.text("mark")).\(row.text("text"))", row.maybe("wait"), mine)
         case "steps": Steps(steps: row.rows("steps"), spot: spot)
-        case "note": Noted(text: row.text("text"))
+        case "note": Noted(m: m, talk: nil, text: row.text("text"))
         default: Writing(m: m, text: row.text("text"), coat: theirs, wide: wide)
         }
     }
@@ -1186,13 +1184,22 @@ private struct Dim: View {
 }
 
 private struct Noted: View {
+    let m: Mobile
+    let talk: Talk?
     let text: String
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        Quiet(text)
-            .padding(.horizontal, s(3)).padding(.vertical, s(1))
+        HStack(spacing: s(2)) {
+            Quiet(text)
+            if let talk {
+                Rectangle().fill(C.border).frame(width: 1, height: s(4))
+                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: tr("もう一度"), tag: "again", tint: C.primary) { talk.again() }
+                Btn(icon: "arrow-left-right", fill: .ghost, size: .s, tip: tr("別のサービスで"), tag: "again-else", tint: C.primary) { resendElsewhere(m, talk) }
+            }
+        }
+            .padding(.horizontal, s(3)).padding(.vertical, talk == nil ? s(1) : 0)
             .pane(Round.menu)
             .environment(\.halo, nil)
             .padding(.horizontal, s(4))
@@ -1837,15 +1844,31 @@ private enum SheetPage { case main, tuning, service, models }
 struct Again: View {
     let m: Mobile
     @ObservedObject var talk: Talk
+    var signIn = ""
 
     var body: some View {
-        HStack(spacing: s(2)) {
-            Btn(tr("もう一度"), "refresh-cw", size: .s, tag: "again", wide: true) { talk.again() }
-            Btn(tr("別のサービスで"), "arrow-left-right", size: .s, tag: "again-else", wide: true) {
-                m.layers.sheet { layer in ModelSheet(m: m, talk: talk, resends: true, close: { m.layers.close(layer) }) }
+        VStack(spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                Btn(tr("もう一度"), "refresh-cw", size: .s, tag: "again", wide: true) { talk.again() }
+                Btn(tr("別のサービスで"), "arrow-left-right", size: .s, tag: "again-else", wide: true) { resendElsewhere(m, talk) }
+            }
+            if m.mirrored && !signIn.isEmpty {
+                Btn(tr("ターミナルでサインイン"), "terminal", size: .s, tag: "sign-in", wide: true) { openSignIn() }
             }
         }
     }
+
+    private func openSignIn() {
+        m.run { [m, talk, signIn] in
+            let made = try await m.send(native("sign_in", ["service": signIn, "bot": talk.bot, "chat": talk.id]))
+            m.window.terminal.show(m, made.text("pc"), made.int("terminal"), tr("サインイン", of: "terminal"))
+            m.window.go(Place("terminal"))
+        }
+    }
+}
+
+@MainActor private func resendElsewhere(_ m: Mobile, _ talk: Talk) {
+    m.layers.sheet { layer in ModelSheet(m: m, talk: talk, resends: true, close: { m.layers.close(layer) }) }
 }
 
 private struct ModelSheet: View {
@@ -2185,7 +2208,7 @@ struct ServicePick: View {
             ForEach(Family.front(shelves, limit)) { family in
                 Heading(family.id)
                 ForEach(family.rows, id: \.selfID) { row in
-                    PickRow(tag: "service:\(row.selfID)", label: m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
+                    PickRow(tag: "service:\(row.selfID)", label: row.flag("signedOut") ? tr("{name}・要サインイン", ["name": m.called(row)]) : m.called(row), on: row.selfID == on, mark: Badged(row)) { pick(row.selfID) }
                 }
             }
             if rows.isEmpty { Quiet(tr("見つかりません"), size: Size.SM).padding(s(2)) }

@@ -2422,3 +2422,27 @@ fn only_an_answer_that_ended_badly_offers_to_be_asked_again() {
     let again: Vec<bool> = rows.iter().map(|row| row["again"] == true).collect();
     assert_eq!(again, [false, false, false, true]);
 }
+
+#[test]
+fn a_refused_sign_in_offers_the_sign_in_of_that_service() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let agent = &malakt_ai::provider::Compat::AGENTS[0];
+    let refused = malakt_words::say!(
+        "{name} にサインインしていません。ターミナルで {app} を開いてサインインしてください",
+        name = agent.name,
+        app = agent.name
+    );
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
+        {"k":"user","t":"吾輩は猫である。"},
+        {"k":"error","t":refused}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
+    assert_eq!(
+        talk["rows"].as_array().unwrap().last().unwrap()["signIn"],
+        agent.id
+    );
+}

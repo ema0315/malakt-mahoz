@@ -1251,6 +1251,30 @@ impl Remote {
         answer
     }
 
+    fn sign_in(
+        &mut self,
+        ask: &Value,
+        size: (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let seat = self.seat(ask, cx)?;
+        let session = seat.session.read(cx);
+        let found = ask["service"]
+            .as_str()
+            .and_then(|id| session.provider_named(id))
+            .and_then(|provider| Some((provider.compat()?, session.shell_beside(provider))));
+        seat.leave(cx);
+        let (agent, chosen) = found.ok_or(tell(mind::UNKNOWN))?;
+        let shell = term::agent_shell(chosen.as_deref(), cx);
+        let line = malakt_ai::acp::sign_in_line(agent.base, &shell);
+        let launch = self.launch;
+        term::shared(cx).update(cx, |terms, cx| {
+            let id = terms.open_to_type(chosen.as_deref(), &shell, &line, size, cx)?;
+            terms.turn_strip(&json!({"strip": "show", "tab": launch | id}), launch, cx)?;
+            Ok(id)
+        })
+    }
+
     fn terminal(
         &mut self,
         line: &Line,
@@ -1288,6 +1312,10 @@ impl Remote {
         if what == "strip" {
             let launch = self.launch;
             return terms.update(cx, |terms, cx| terms.turn_strip(ask, launch, cx));
+        }
+        if what == "sign_in" {
+            let id = self.sign_in(ask, size().unwrap_or((80, 24)), cx)?;
+            return Ok(json!({ "terminal": self.launch | id }));
         }
         if what == "resume" {
             let run = serde_json::from_value(ask["run"].clone()).map_err(|_| tell(NOT_RESUMED))?;

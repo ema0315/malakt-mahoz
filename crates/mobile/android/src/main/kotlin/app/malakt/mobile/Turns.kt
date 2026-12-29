@@ -81,7 +81,7 @@ private fun Step(modifier: Modifier, text: String, state: String, detail: String
 @Composable
 fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObject, look: Triple<Color, Color, Color?>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
     when (row.text("kind")) {
-        "error" -> Fault(m, row.text("text"), talk.takeIf { row.optBoolean("again") && m.writes && !talk.running })
+        "error" -> Fault(m, window, row.text("text"), talk.takeIf { row.optBoolean("again") && m.writes && !talk.running }, row.text("signIn"))
         "choices" -> Options(m, talk, row)
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
         "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"))
@@ -96,7 +96,7 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
 }
 
 @Composable
-private fun Fault(m: Mobile, text: String, again: Talk?) {
+private fun Fault(m: Mobile, window: Window, text: String, again: Talk?, signIn: String) {
     val layers = LocalLayers.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Column(Modifier.fillMaxWidth().keep { bounds = it }.clip(RoundedCornerShape(Round.md)).background(C.danger)) {
@@ -108,6 +108,15 @@ private fun Fault(m: Mobile, text: String, again: Talk?) {
         if (again != null) Row(Modifier.fillMaxWidth().padding(start = s(2), end = s(2), bottom = s(2)), Arrangement.spacedBy(s(2))) {
             FaultKey("refresh-cw", tr("もう一度"), "again", false) { again.again() }
             FaultKey("arrow-left-right", tr("別のサービスで"), "again-else", true) { resendElsewhere(m, layers, again) }
+        }
+        if (again != null && m.mirrored && signIn.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(start = s(2), end = s(2), bottom = s(2))) {
+            FaultKey("terminal", tr("ターミナルでサインイン"), "sign-in", false) {
+                m.run {
+                    val made = m.send(native("sign_in", "service" to signIn, "bot" to again.bot, "chat" to again.id))
+                    window.terminal.show(m, made.text("pc"), made.getLong("terminal"), tr("サインイン", "terminal"))
+                    window.go(Place("terminal"))
+                }
+            }
         }
     }
 }

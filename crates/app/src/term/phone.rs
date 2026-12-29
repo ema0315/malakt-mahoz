@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::*;
+use malakt_ai::shell::Shell;
 use malakt_term::{Key, Terminal};
 use serde_json::{json, Value};
 
@@ -39,6 +40,26 @@ impl Terms {
         let opened = self.open_behind(shell, dir, Gate::Open { tag: 0 }, cx);
         self.place = place;
         opened
+    }
+
+    pub(crate) fn open_to_type(
+        &mut self,
+        chosen: Option<&str>,
+        shell: &Shell,
+        line: &str,
+        size: (usize, usize),
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        if self.profiles.is_none() {
+            self.profiles = Some(malakt_term::profile::detect());
+        }
+        let mut profiles = self.profiles().iter();
+        let found = profiles.find(|profile| Shell::of_profile(profile) == *shell);
+        let profile = chosen.map(str::to_owned).or(found.map(|p| p.id.clone()));
+        let id = self.open_for_phone(profile.as_deref(), None, size, cx)?;
+        let (_, terminal) = self.phone_terminal(id)?;
+        type_text(&terminal, &format!("{line}\n"));
+        Ok(id)
     }
 
     pub(crate) fn phone_terminal(&self, id: u64) -> Result<(u64, Arc<Terminal>), String> {

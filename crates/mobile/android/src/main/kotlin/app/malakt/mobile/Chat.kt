@@ -1228,7 +1228,7 @@ fun ServicePick(m: Mobile, on: String, flat: Boolean = false, pick: (String) -> 
     Picker(find, { find = it }, flat = flat) {
         for (family in Family.front(groups?.let { m.shelved(rows, it) }.orEmpty(), limit)) {
             Heading(family.name)
-            for (row in family.rows) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, mark = remember(row) { Badged.of(row) }) { pick(row.text("id")) }
+            for (row in family.rows) PickRow("service:${row.text("id")}", if (row.optBoolean("signedOut")) tr("{name}・要サインイン", "name" to m.called(row)) else m.called(row), row.text("id") == on, mark = remember(row) { Badged.of(row) }) { pick(row.text("id")) }
         }
         if (rows.isEmpty()) Quiet(tr("見つかりません"), Modifier.padding(s(2)), Size.SM)
         if (m.mirrored && limit >= rows.size) PickRow("service:add", tr("サービスを追加"), false) { pick("add") }
