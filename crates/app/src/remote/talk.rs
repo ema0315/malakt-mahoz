@@ -423,7 +423,9 @@ impl Remote {
         };
         let before = counts(&session, cx);
         let files = ask["files"].as_array().map_or(&[][..], Vec::as_slice);
+        let again = ask["again"] == true;
         let send = |session: &mut Session, cx: &mut Context<Session>| match rewrites {
+            None if again => session.again_from_phone(workspace, cx),
             Some(at) => session.edit_from_phone(at, text, place.into(), workspace, cx),
             None => session.with_files_from_phone(files, cx, |session, cx| {
                 session.send_from_phone(text, place.into(), workspace, cx)
@@ -459,7 +461,7 @@ impl Remote {
             return Ok(json!({"taken": true, "shown": shown}));
         }
         let from = said.map_or(before.0, |at| at + 1);
-        let opened = said.is_some() || rewrites.is_some();
+        let opened = said.is_some() || rewrites.is_some() || again;
         self.attach(line, chat, session, guest, from, opened, cx);
         Ok(Value::Null)
     }

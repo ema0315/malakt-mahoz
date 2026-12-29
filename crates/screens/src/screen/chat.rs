@@ -209,6 +209,7 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     if let Some((from, run)) = tools {
         rows.push(tool_row(from, &run));
     }
+    offer_again(&mut rows, &said);
     out["stamp"] = json!(if chat_time_break(last, now) {
         format_chat_time(now, now)
     } else {
@@ -218,6 +219,18 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     let id = out["id"].as_str().unwrap_or_default();
     out["unread"] = json!(ctx.s.unread_chat_notices(id)?);
     Ok(out)
+}
+
+fn offer_again(rows: &mut [Value], said: &[Value]) {
+    let ended = said.last().and_then(|turn| turn["k"].as_str());
+    if !matches!(ended, Some("error" | "notice")) {
+        return;
+    }
+    if let Some(row) = rows.last_mut() {
+        if matches!(row["kind"].as_str(), Some("error" | "note")) {
+            row["again"] = json!(true);
+        }
+    }
 }
 
 fn thread_on<'a>(

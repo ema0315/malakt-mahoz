@@ -1035,7 +1035,9 @@ private struct History: View {
         let mark = "\(ObjectIdentifier(talk)).\(talk.edition).\(at).\(row.text("mark"))"
         switch row.text("kind") {
         case "time": Dim(row.text("text")).padding(.top, s(2))
-        case "note": Noted(text: row.text("text"))
+        case "note":
+            Noted(text: row.text("text"))
+            if row.flag("again") && m.writes && !talk.running { Again(m: m, talk: talk).padding(.horizontal, s(8)) }
         case "tools": Tools(talk: talk, row: row, spot: spot)
         case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row, coat: theirs)
         case "me" where talk.of(row).same(talk.editing): Rewriting(talk: talk, row: row, wide: wide)
@@ -1832,9 +1834,24 @@ private struct Pills: View {
 
 private enum SheetPage { case main, tuning, service, models }
 
+struct Again: View {
+    let m: Mobile
+    @ObservedObject var talk: Talk
+
+    var body: some View {
+        HStack(spacing: s(2)) {
+            Btn(tr("もう一度"), "refresh-cw", size: .s, tag: "again", wide: true) { talk.again() }
+            Btn(tr("別のサービスで"), "arrow-left-right", size: .s, tag: "again-else", wide: true) {
+                m.layers.sheet { layer in ModelSheet(m: m, talk: talk, resends: true, close: { m.layers.close(layer) }) }
+            }
+        }
+    }
+}
+
 private struct ModelSheet: View {
     @ObservedObject var m: Mobile
     @ObservedObject var talk: Talk
+    var resends = false
     let close: () -> Void
     @State private var page = SheetPage.main
     @Environment(\.look) private var look
@@ -1854,10 +1871,7 @@ private struct ModelSheet: View {
                 }
             case .models:
                 if let config = served.config {
-                    ModelPick(m: m, config: config, on: served.model, flat: true) { id in
-                        close()
-                        talk.seat.model(id)
-                    }
+                    ModelPick(m: m, config: config, on: served.model, flat: true) { pick($0) }
                 }
             }
         }
@@ -1866,7 +1880,7 @@ private struct ModelSheet: View {
 
     private func head(_ served: Served) -> some View {
         let title = switch page {
-        case .main, .models: tr("モデル")
+        case .main, .models: resends ? tr("別のサービスで") : tr("モデル")
         case .tuning: tunedName(served)
         case .service: tr("サービス")
         }
@@ -1879,6 +1893,11 @@ private struct ModelSheet: View {
             }
         }
         .padding(.horizontal, s(4))
+    }
+
+    private func pick(_ id: String) {
+        close()
+        talk.seat.model(id, then: resends ? { talk.again() } : nil)
     }
 
     private func tunedName(_ served: Served) -> String { m.knobs(served).isEmpty ? tr("エフォート") : tr("モデルの設定") }
@@ -1915,8 +1934,7 @@ private struct ModelSheet: View {
                 ForEach(shown, id: \.selfID) { row in
                     if row.selfID != shown.first?.selfID { Divider() }
                     choice("model:\(row.selfID)", row.text("name"), row.selfID == served.model) {
-                        close()
-                        talk.seat.model(row.selfID)
+                        pick(row.selfID)
                     }
                 }
             }

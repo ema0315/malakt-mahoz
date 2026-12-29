@@ -63,7 +63,7 @@ extension View {
 extension Mobile {
     func mindKey(_ bot: String = "", _ chat: String = "") -> String { "\(bot)/\(chat)" }
 
-    func askMind(_ key: String, _ entries: [String: Any?] = [:]) {
+    func askMind(_ key: String, _ entries: [String: Any?] = [:], then: (@MainActor () -> Void)? = nil) {
         guard mirrored else { return }
         let parts = key.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         let ask = native("mind", entries).with(["bot": parts.first ?? "", "chat": parts.last ?? ""])
@@ -85,6 +85,7 @@ extension Mobile {
                 if lists || chooses || first { minds[key]?.fault = said.text("fault") }
                 if lists { minds[key]?.busy = false }
                 if chooses && entries["service"] != nil { askMind(key, ["models": true]) }
+                then?()
             } catch {
                 guard target == profile, minds[key]?.turn == turn, !(error is CancellationError) else { return }
                 if lists { minds[key]?.busy = false }
@@ -560,8 +561,9 @@ extension Mobile {
         m.listModels(m.connection(row))
     }
 
-    func model(_ id: String) {
-        if m.mirrored { return m.askMind(place, ["model": id]) }
+    func model(_ id: String, then: (@MainActor () -> Void)? = nil) {
+        if m.mirrored { return m.askMind(place, ["model": id], then: then) }
+        defer { then?() }
         let served = served()
         if let talk { talk.choose(["model": id, "effort": nil]) }
         if talk == nil || served.own.model.isEmpty {

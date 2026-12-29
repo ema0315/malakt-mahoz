@@ -578,6 +578,28 @@ impl Session {
         edited.is_some()
     }
 
+    pub(crate) fn again_from_phone(
+        &mut self,
+        workspace: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.take_back(cx);
+        let idle = !self.busy;
+        if idle {
+            self.phone_workspace = Some(workspace);
+        }
+        self.from_phone = true;
+        let done = self.in_room(cx, |_, talks, chat| talks.rooms.again(chat));
+        self.from_phone = false;
+        if done.is_some() {
+            return Ok(());
+        }
+        if idle {
+            self.leave_phone();
+        }
+        Err(say!("送り直せませんでした").into())
+    }
+
     pub(super) fn react_in_room(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
         self.in_room(cx, |_, talks, chat| talks.rooms.react(chat, ix, emoji));
     }

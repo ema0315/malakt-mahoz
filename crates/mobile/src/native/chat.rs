@@ -374,6 +374,14 @@ fn respond_with(
     if hears {
         v.insert("message".into(), reactions::TURN.into());
     }
+    let again = original["again"] == true;
+    if again {
+        let items = items_now(s, id, bot)?;
+        let asked = items.iter().rev().find(|item| item["k"] == "user");
+        let text = asked.and_then(|item| item["t"].as_str());
+        let text = text.context(malakt_words::tell(CHANGED))?;
+        v.insert("message".into(), format!("{text}{}", tools::AGAIN_NOTE));
+    }
     let edits = original["edit"].is_object();
     if edits {
         let Some(asked) = rewrite(s, &original["edit"], id, bot)? else {
@@ -429,7 +437,7 @@ fn respond_with(
     let model = seat::model(s, bot, &v)?;
     let effort = seat::effort(s, &v, &model)?;
     let mut added = Vec::new();
-    if !hears && !edits {
+    if !hears && !edits && !again {
         added = attached::items(&v["message"], &files);
         if let Some(said) = added.last_mut().filter(|said| said["k"] == "user") {
             said["said"] = original["shown"].clone();
