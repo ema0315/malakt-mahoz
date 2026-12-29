@@ -9723,14 +9723,14 @@ impl MainView {
                 Section::Display,
                 SettingKey::Density,
                 say!("密度"),
-                Some(say!("一覧の行の間隔")),
+                None,
                 crate::theme::Density::ALL.map(|d| d.label()).join(" "),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Feel,
                 say!("ホバー"),
-                Some(say!("乗せたとき・押したときの見え方")),
+                None,
                 crate::theme::Feel::ALL.map(|f| f.label()).join(" "),
             ),
             Setting::new(
@@ -9743,8 +9743,8 @@ impl MainView {
             Setting::new(
                 Section::Display,
                 SettingKey::Cards,
-                say!("カードで表示"),
-                Some(say!("タスクの一覧")),
+                say!("一覧をカードで表示"),
+                None,
                 list(&[mark!("カード")]),
             ),
             Setting::new(
@@ -9806,8 +9806,8 @@ impl MainView {
             all.push(Setting::new(
                 Section::Lock,
                 SettingKey::AutoLock,
-                say!("自動でロック"),
-                Some(say!("操作がないままこの時間がたつとロックする")),
+                say!("無操作で自動ロック"),
+                None,
                 list(&[mark!("時間")]),
             ));
             all.push(Setting::new(
@@ -10029,7 +10029,7 @@ impl MainView {
                 Section::Update,
                 SettingKey::AutoUpdate,
                 say!("自動アップデート"),
-                Some(say!("ウィンドウを閉じたときに新しいバージョンにする")),
+                Some(say!("ウィンドウを閉じたときに更新")),
                 list(&[mark!("更新"), mark!("バージョン")]),
             ));
             all.push(Setting::new(
@@ -10055,7 +10055,13 @@ impl MainView {
         let keys = list(&[mark!("キー"), mark!("ショートカット"), mark!("一覧")])
             + &crate::keys_help::search_words();
         all.extend([
-            Setting::new(Section::People, SettingKey::People, say!("担当者"), None, people),
+            Setting::new(
+                Section::People,
+                SettingKey::People,
+                say!("担当者"),
+                None,
+                people,
+            ),
             Setting::new(
                 Section::Sync,
                 SettingKey::CalDav,
@@ -10063,7 +10069,10 @@ impl MainView {
                 None,
                 list(&[
                     mark!("同期"),
-                    mark!("端末間同期"), mark!("スマホ"), mark!("ペアリング"), mark!("照合コード"),
+                    mark!("端末間同期"),
+                    mark!("スマホ"),
+                    mark!("ペアリング"),
+                    mark!("照合コード"),
                     mark!("連携"),
                     mark!("取り込み"),
                     mark!("インポート"),
@@ -10126,7 +10135,13 @@ impl MainView {
                 SettingKey::Pomodoro,
                 say!("ポモドーロ"),
                 None,
-                list(&[mark!("ウィンドウ"), mark!("タイマー"), mark!("作業時間"), mark!("休憩"), mark!("音楽")]),
+                list(&[
+                    mark!("ウィンドウ"),
+                    mark!("タイマー"),
+                    mark!("作業時間"),
+                    mark!("休憩"),
+                    mark!("音楽"),
+                ]),
             ),
             Setting::new(
                 Section::Window,
@@ -10145,20 +10160,32 @@ impl MainView {
                 SettingKey::Plugins,
                 say!("プラグイン"),
                 None,
-                list(&[mark!("拡張"), mark!("拡張機能"), mark!("プラグイン"), "WASM", mark!("有効"), mark!("無効")]),
+                list(&[
+                    mark!("拡張"),
+                    mark!("拡張機能"),
+                    mark!("プラグイン"),
+                    "WASM",
+                    mark!("有効"),
+                    mark!("無効"),
+                ]),
             ),
             Setting::new(
                 Section::Plugins,
                 SettingKey::PluginFolders,
                 say!("フォルダー"),
                 None,
-                list(&[mark!("プラグイン"), mark!("フォルダー"), mark!("場所"), malakt_plugins::ENV_DIRS]),
+                list(&[
+                    mark!("プラグイン"),
+                    mark!("フォルダー"),
+                    mark!("場所"),
+                    malakt_plugins::ENV_DIRS,
+                ]),
             ),
             Setting::new(
                 Section::Data,
                 SettingKey::Export,
                 say!("エクスポート"),
-                Some(say!("すべてのワークスペースをファイルに書き出す")),
+                Some(say!("すべてのワークスペース")),
                 list(&[mark!("書き出し"), mark!("バックアップ"), mark!("保存")]),
             ),
             Setting::new(
@@ -10172,28 +10199,46 @@ impl MainView {
                 Section::Browser,
                 SettingKey::Download(crate::download_settings::DownloadRow::Folder),
                 say!("ダウンロードの保存先"),
-                Some(say!("アプリ内ブラウザのダウンロードと PDF の保存先")),
-                list(&[mark!("ダウンロード"), mark!("保存先"), mark!("フォルダー"), "PDF"]),
+                None,
+                list(&[
+                    mark!("ダウンロード"),
+                    mark!("保存先"),
+                    mark!("フォルダー"),
+                    "PDF",
+                ]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::Download(crate::download_settings::DownloadRow::Ask),
                 say!("保存先を毎回確認する"),
                 None,
-                list(&[mark!("ダウンロード"), mark!("保存先"), mark!("確認"), mark!("名前を付けて保存"), "PDF"]),
+                list(&[
+                    mark!("ダウンロード"),
+                    mark!("保存先"),
+                    mark!("確認"),
+                    mark!("名前を付けて保存"),
+                    "PDF",
+                ]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::Download(crate::download_settings::DownloadRow::Subfolder),
                 say!("日付のフォルダ"),
-                Some(say!("保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）")),
-                list(&[mark!("ダウンロード"), mark!("日付"), mark!("フォルダー"), mark!("形式"), "yyyy-mm-dd", "PDF"]),
+                Some(say!("yyyy・yy・mm・dd が日付、/ で入れ子")),
+                list(&[
+                    mark!("ダウンロード"),
+                    mark!("日付"),
+                    mark!("フォルダー"),
+                    mark!("形式"),
+                    "yyyy-mm-dd",
+                    "PDF",
+                ]),
             ),
             Setting::new(
                 Section::Browser,
                 SettingKey::BrowserData,
                 say!("ブラウザのデータ"),
-                Some(say!("アプリ内ブラウザのログインの情報とキャッシュ")),
+                Some(say!("ログイン情報とキャッシュ")),
                 list(&[
                     mark!("ブラウザ"),
                     "Cookie",
@@ -10208,7 +10253,12 @@ impl MainView {
                 SettingKey::TabsBeside,
                 say!("タブを縦に並べる"),
                 None,
-                list(&[mark!("ブラウザ"), mark!("ターミナル"), mark!("タブ"), mark!("左")]),
+                list(&[
+                    mark!("ブラウザ"),
+                    mark!("ターミナル"),
+                    mark!("タブ"),
+                    mark!("左"),
+                ]),
             ),
         ]);
         all
@@ -10216,35 +10266,33 @@ impl MainView {
 
     fn clear_browser_question(&self, cx: &mut Context<Self>) -> Div {
         col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(say!("アプリ内ブラウザのログインの情報とキャッシュを消します。サイトからはログアウトします。")),
-                    )
-                    .child(
-                        row()
-                            .gap_2()
-                            .justify_end()
-                            .child(feel::gloss(
-                                button("browser-clear-cancel")
-                                    .label(say!("キャンセル"))
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.sub_modal = None;
-                                        cx.notify();
-                                    })),
-                            ))
-                            .child(feel::gloss(
-                                button("browser-clear-confirm")
-                                    .label(say!("消す"))
-                                    .danger()
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.clear_browser_data(cx)),
-                                    ),
-                            )),
-                    )
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(say!("サイトからログアウトします。元に戻せません。")),
+            )
+            .child(
+                row()
+                    .gap_2()
+                    .justify_end()
+                    .child(feel::gloss(
+                        button("browser-clear-cancel")
+                            .label(say!("キャンセル"))
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sub_modal = None;
+                                cx.notify();
+                            })),
+                    ))
+                    .child(feel::gloss(
+                        button("browser-clear-confirm")
+                            .label(say!("消す"))
+                            .danger()
+                            .on_click(cx.listener(|this, _, _, cx| this.clear_browser_data(cx))),
+                    )),
+            )
     }
 
     fn ai_editor_dialog(&mut self, editor: AiEditor, cx: &mut Context<Self>) -> Div {

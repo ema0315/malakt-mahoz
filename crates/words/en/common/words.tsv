@@ -292,6 +292,7 @@ API キーを設定	Set API key
 HTTP 接続	HTTP connection
 MCP の接続	MCP connections
 OS の通知	System notifications
+ほかのアプリの通知	Notifications from other apps
 Slack リスト	Slack list
 URL をコピー	Copy URL
 AI bot	AI bot
@@ -304,6 +305,7 @@ AI bot	AI bot
 アイコンを変更	Change icon
 アイコンを変える	Change icon
 アカウント	Account
+gh のアカウント	gh account
 アカウントを外す	Remove account
 アドレス	Address
 アプリ	App
@@ -436,7 +438,7 @@ bot がタスクを追加・管理・更新します。	Your bot adds, manages a
 相手	Contact
 省略可	Optional
 背景なし	No background
-自動でロック	Auto-lock
+無操作で自動ロック	Auto-lock when idle
 複製	Duplicate
 見た目を選ぶ	Choose your look
 覚えたこと	Memories
