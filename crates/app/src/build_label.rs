@@ -86,7 +86,13 @@ pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App)
                     .text_color(color)
                     .cursor_pointer()
                     .hover(|style| style.underline())
-                    .on_click(move |_, window, cx| crate::browser::open(&page, window, cx))
+                    .on_click(move |_, window, cx| {
+                        let page = page.clone();
+                        window.defer(cx, move |window, cx| {
+                            crate::ai_tools::leave_settings(window, cx);
+                            crate::browser::open(&page, window, cx);
+                        });
+                    })
                     .child(short)
                     .test_support(),
             )

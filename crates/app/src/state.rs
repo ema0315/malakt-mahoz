@@ -6909,6 +6909,18 @@ impl MainView {
         }
     }
 
+    pub(crate) fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        if self.modal != Modal::Appearance {
+            return;
+        }
+        self.close_modal(cx);
+        self.settings_list = None;
+        self.issued_ticket = None;
+        self.drop_dialog_pick();
+        self.issued_access_key = None;
+        cx.notify();
+    }
+
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
