@@ -1154,6 +1154,32 @@ impl Terms {
             .filter(|id| self.page(*id).is_some_and(|p| p.reader.is_none()))
     }
 
+    fn page_rows(&self) -> Vec<Value> {
+        self.pages
+            .iter()
+            .filter(|p| p.reader.is_none())
+            .map(|p| {
+                let mut row = p.json(self.active == Some(p.id));
+                if let Some(group) = self.group_of(p.id) {
+                    row["group"] = json!(group.id);
+                    row["group_name"] = json!(group.name);
+                }
+                row
+            })
+            .collect()
+    }
+
+    fn no_page(&self, asked: Option<u64>) -> String {
+        let what = match asked {
+            Some(tab) => format!("タブ {tab} はありません"),
+            None => "ブラウザのタブを見ていません".to_owned(),
+        };
+        format!(
+            "{what}\n今開いているブラウザのタブから選び、tab を渡して呼び直してください: {}",
+            Value::Array(self.page_rows())
+        )
+    }
+
     fn open_reader(&mut self, url: &str) -> Result<u64, String> {
         let old: Vec<u64> = self
             .pages
@@ -5618,29 +5644,10 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
     let terms = term::shared(cx);
     let target = |cx: &App| -> Result<u64, String> {
         let terms = terms.read(cx);
-        terms.target_page(tab).ok_or_else(|| match tab {
-            Some(tab) => format!("タブ {tab} はありません"),
-            None => "ブラウザのタブを見ていません。tab を渡してください".to_owned(),
-        })
-    };
-    let list = |cx: &App| -> Value {
-        let terms = terms.read(cx);
-        json!(terms
-            .pages
-            .iter()
-            .filter(|p| p.reader.is_none())
-            .map(|p| {
-                let mut row = p.json(terms.active == Some(p.id));
-                if let Some(group) = terms.group_of(p.id) {
-                    row["group"] = json!(group.id);
-                    row["group_name"] = json!(group.name);
-                }
-                row
-            })
-            .collect::<Vec<_>>())
+        terms.target_page(tab).ok_or_else(|| terms.no_page(tab))
     };
     match action {
-        "list" => Ok(json!({"tabs": list(cx)})),
+        "list" => Ok(json!({"tabs": terms.read(cx).page_rows()})),
         "open" => {
             let url = url_arg()?;
             let id = terms
@@ -5779,15 +5786,9 @@ async fn page_engine(
         ),
     };
     let terms = cx.update(|cx| term::shared(cx));
-    let id = terms
-        .read_with(cx, |terms, _| terms.target_page(tab))
-        .ok_or_else(|| match tab {
-            Some(tab) => format!("タブ {tab} はありません"),
-            None => {
-                "ブラウザのタブを見ていません。browser の list でタブを調べて、tab を渡してください"
-                    .to_owned()
-            }
-        })?;
+    let id = terms.read_with(cx, |terms, _| {
+        terms.target_page(tab).ok_or_else(|| terms.no_page(tab))
+    })?;
     let mut waited = Duration::ZERO;
     let (engine, loading) = loop {
         let (engine, loading, error, creating) = terms

@@ -1130,6 +1130,31 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_tab_number_that_is_gone_is_answered_with_the_open_tabs(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
+    let gone = tab + 100;
+    for (name, args) in [
+        ("read_browser", json!({"tab": gone})),
+        ("browser", json!({"action": "reload", "tab": gone})),
+    ] {
+        world.call(name, args, "という考も");
+        say(cx, window, &pane, "名前はまだ無いどこで");
+        let (result, failed) = world.last_result();
+        assert!(failed, "{result}");
+        let (head, rest) = result.split_once('\n').expect("一覧は 2 行目");
+        assert!(
+            head.ends_with(&format!("タブ {gone} はありません")),
+            "{head}"
+        );
+        let list = &rest[rest.find('[').expect("一覧がある")..=rest.rfind(']').unwrap()];
+        let list: Value = serde_json::from_str(list).unwrap();
+        assert_eq!(list[0]["tab"], tab);
+        assert_eq!(list[0]["url"], "https://ij8nrifm.example/");
+    }
+}
+
+#[gpui_kit::test]
 fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");

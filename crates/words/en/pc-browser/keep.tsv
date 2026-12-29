@@ -14,8 +14,8 @@ crates/app/src/browser.rs	タブ {id} はまだ表示していません。show �
 crates/app/src/browser.rs	タブ {tab} はありません
 crates/app/src/browser.rs	PC のブラウザのタブ 
 crates/app/src/browser.rs	ブラウザのタブ 
-crates/app/src/browser.rs	ブラウザのタブを見ていません。browser の list でタブを調べて、tab を渡してください
-crates/app/src/browser.rs	ブラウザのタブを見ていません。tab を渡してください
+crates/app/src/browser.rs	ブラウザのタブを見ていません
+crates/app/src/browser.rs	{what}\n今開いているブラウザのタブから選び、tab を渡して呼び直してください: {}
 crates/app/src/browser.rs	ページを閉じたことを、シェルを動かしているウィンドウに送れませんでした
 crates/app/src/browser.rs	ユーザーはアプリ内ブラウザでタブ {}「{}」（{}）を見ています。ページの中身が要るときは {READ_TOOL} で読めます。
 crates/app/src/browser/remote.rs	ページの操作の答えを送れる形にできませんでした: {error}
