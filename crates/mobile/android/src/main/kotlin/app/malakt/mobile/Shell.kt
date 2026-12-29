@@ -207,40 +207,65 @@ private fun HeaderBar(m: Mobile) {
     val window = m.window
     val spot = m.spot(window)
     var bounds by remember { mutableStateOf(Rect.Zero) }
+    var anchor by remember { mutableStateOf(Rect.Zero) }
+    val told = m.far.text("told").ifEmpty { tr("オフライン") }
+    LaunchedEffect(m.nudges) { if (m.nudges > 0) m.layers.tip(told, anchor) }
     Snug {
-        Column(
+        Row(
             Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds) }) }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-                .bottomLine().padding(horizontal = 4.dp),
+                .bottomLine().padding(horizontal = 4.dp).height(HEADER),
+            Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
         ) {
-            Row(Modifier.fillMaxWidth().height(HEADER).padding(end = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
-                Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
-                if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
-                Txt(spot.title, Modifier.weight(1f).heads().testTag("title"), Size.BASE, bold = true, lines = 1)
-            }
-            val theme = Look.data.text("theme")
-            val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
+            Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = tr("メニュー"), on = window.menu) { window.menu = !window.menu }
+            if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
+            Txt(spot.title, Modifier.weight(1f).heads().testTag("title"), Size.BASE, bold = true, lines = 1)
             val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
-            BoxWithConstraints(Modifier.fillMaxWidth().height(HEADER), contentAlignment = Alignment.Center) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)).widthIn(min = maxWidth),
-                    Arrangement.SpaceAround, Alignment.CenterVertically,
-                ) {
-                    Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = tr("配色"), place = { at ->
-                        m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopLeft)
-                    }) {}
-                    Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), run = { m.pickPane() })
-                    Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
-                    Box {
-                        Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = tr("通知")) { m.notices() }
-                        Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
-                    }
-                    Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル"), place = { m.profileMenu(it) }) {}
-                    if (m.mirrored) SyncButton(m)
-                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { m.settings() }
-                }
+            Box(Modifier.keep { anchor = it }) {
+                Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "app-menu", busy = busy, place = { at ->
+                    m.layers.popup(at, Corner.TopRight) { AppMenu(m, at) }
+                }) {}
+                Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
             }
+        }
+    }
+}
+
+@Composable
+private fun AppMenu(m: Mobile, at: Rect) {
+    val theme = Look.data.text("theme")
+    val icons = listOf(Triple("light", tr("ライト"), "sun"), Triple("dark", tr("ダーク"), "moon"), Triple("system", tr("システムに合わせる"), "monitor"))
+    val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
+    fun leave(then: () -> Unit) {
+        m.layers.closeMenus()
+        then()
+    }
+    val cells = listOfNotNull<Pair<String, @Composable () -> Unit>>(
+        tr("配色") to {
+            Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = tr("配色")) {
+                leave { m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight) }
+            }
+        },
+        tr("タブを追加") to { Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = tr("タブを追加"), run = { leave { m.pickPane() } }) },
+        "bots" to { Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { leave { m.toggleBot() } } },
+        tr("通知") to {
+            Box {
+                Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = tr("通知")) { leave { m.notices() } }
+                Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
+            }
+        },
+        tr("プロファイル") to { Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = tr("プロファイル")) { leave { m.profileMenu(at) } } },
+        if (m.mirrored) tr("同期") to { SyncButton(m) } else null,
+        tr("設定") to { Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = tr("設定")) { leave { m.settings() } } },
+    )
+    Popover(Modifier.width(u(280)), gap = s(2)) {
+        for (row in cells.chunked(4)) Row(Modifier.fillMaxWidth()) {
+            for ((name, button) in row) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                button()
+                Txt(name, size = Size.XS, lines = 1)
+            }
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

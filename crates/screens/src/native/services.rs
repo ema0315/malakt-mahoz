@@ -105,7 +105,11 @@ pub fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
                 family
             }
         };
-        rows.push(json!({"id":id,"name":name,"group":group,"listed":names.contains_key(id)}));
+        let mut row = json!({"id":id,"name":name,"group":group,"listed":names.contains_key(id)});
+        if recommended.contains(id) {
+            row["pick"] = json!(true);
+        }
+        rows.push(row);
     }
     rows
 }

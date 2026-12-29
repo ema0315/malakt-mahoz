@@ -65,9 +65,15 @@ fn models(session: &Session) -> Vec<Value> {
     for entry in ai_pick::entries(Kind::Model, "", session) {
         match entry {
             Entry::Head(name) => group = name,
-            Entry::Model { id, .. } => rows.push(json!({
-                "id": id.as_ref(), "name": session.model_label(&id).as_ref(), "group": group.as_ref(),
-            })),
+            Entry::Model { id, .. } => {
+                let mut row = json!({
+                    "id": id.as_ref(), "name": session.model_label(&id).as_ref(), "group": group.as_ref(),
+                });
+                if group.as_ref() == say!("おすすめ") {
+                    row["pick"] = json!(true);
+                }
+                rows.push(row);
+            }
             _ => {}
         }
     }

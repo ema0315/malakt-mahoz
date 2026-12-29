@@ -32,6 +32,7 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor private func touch(_ tag: String) {
+        if tag == "設定" && !thing(tag).exists { touch("app-menu") }
         let found = thing(tag)
         wait("see \(tag)") { found.exists && found.frame.midX.isFinite && found.isHittable }
         if found.exists { found.tap() }
@@ -648,6 +649,30 @@ final class FingerTest: XCTestCase {
         wait("keyboard put away by the usage") { !keyboard.exists }
         touch("usage-close")
         wait("usage closed") { !thing("usage-close").exists }
+    }
+
+    @MainActor
+    func testTheNoticeIsFlickedAwayByTheFinger() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_NOTICES"] = "1"
+        app.launch()
+        guard wait("list", 120, { thing("list-search").exists && dock.isHittable }) else { return }
+        touch("通知")
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'notice:'"))
+        guard wait("two notices", 20, { rows.count == 2 && rows.firstMatch.isHittable }) else { return }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        let row = rows.firstMatch
+        let tag = row.identifier
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -40, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        XCTAssert(rows.count == 2, "row kept after a short drag")
+        from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -220, dy: 0)), withVelocity: .default, thenHoldForDuration: 0)
+        wait("notice flicked away") { !thing(tag).exists && rows.count == 1 }
+        touch("dialog-close")
+        touch("通知")
+        wait("notice still away") { rows.count == 1 && !thing(tag).exists }
     }
 
     @MainActor
