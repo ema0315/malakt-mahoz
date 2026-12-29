@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext, Bounds, Corners, ElementId, Entity, MouseButton,
-    Pixels, Point, RenderImage, TestAppContext, Window,
+    point, px, size, AnyWindowHandle, AppContext, Bounds, ClipboardItem, Corners, ElementId,
+    Entity, MouseButton, Pixels, Point, RenderImage, TestAppContext, Window,
 };
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -4037,7 +4037,7 @@ fn a_page_tool_answers_here(cx: &mut TestAppContext, spot: ShellSpot) {
     on.update(|cx| {
         cx.spawn(async move |cx| {
             let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
-            *slot.borrow_mut() = Some(browser::call_page_tool(&args, cx).await);
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
         })
         .detach();
     });
@@ -4076,7 +4076,7 @@ fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {
     on.update(|cx| {
         cx.spawn(async move |cx| {
             let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {"k3vb8wza": {"$file": path, "as": "base64"}}});
-            *slot.borrow_mut() = Some(browser::call_page_tool(&args, cx).await);
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
         })
         .detach();
     });
@@ -4100,6 +4100,54 @@ fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {
 every_shell_place!(
     every_shell_place_sends_a_file_to_a_page_tool,
     a_page_tool_receives_a_file_here
+);
+
+fn a_page_tool_receives_the_clipboard_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": true, "result": "null"}));
+    on.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("q7xk2mvp".into())));
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    on.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {"k3vb8wza": {"$clipboard": true, "as": "text"}}});
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
+        })
+        .detach();
+    });
+    for _ in 0..40 {
+        pump(cx, &mut on);
+        if answer.borrow().is_some() {
+            break;
+        }
+        on.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(
+        told["clipboard"],
+        json!({"kind": "text", "size": 8}),
+        "{spot:?}"
+    );
+    let calls = world.fake(tab).calls.borrow().clone();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.contains(r#"{"k3vb8wza":"q7xk2mvp"}"#)),
+        "{spot:?} {calls:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_sends_the_clipboard_to_a_page_tool,
+    a_page_tool_receives_the_clipboard_here
 );
 
 const RED_ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E";

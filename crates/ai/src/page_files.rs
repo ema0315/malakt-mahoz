@@ -1,6 +1,18 @@
 use serde_json::Value;
 
 pub const MARK: &str = "$file";
+pub const CLIPBOARD: &str = "$clipboard";
+
+pub fn clips(args: &Value) -> bool {
+    fn within(value: &Value) -> bool {
+        match value {
+            Value::Object(map) => map.contains_key(CLIPBOARD) || map.values().any(within),
+            Value::Array(items) => items.iter().any(within),
+            _ => false,
+        }
+    }
+    within(&args["input"])
+}
 
 pub fn paths(args: &Value) -> Vec<String> {
     let mut found = Vec::new();
@@ -20,53 +32,129 @@ fn collect(value: &Value, found: &mut Vec<String>) {
 }
 
 #[cfg(feature = "files")]
-pub use filling::{fill, Filled};
+pub use filling::{fill, Clip, Filled};
 
 #[cfg(feature = "files")]
 mod filling {
+    use std::path::{Path, PathBuf};
+
     use malakt_words::say;
     use serde_json::{json, Map, Value};
 
-    use super::MARK;
+    use super::{CLIPBOARD, MARK};
     use crate::files;
     use crate::tools::expand_dir;
 
     const VEIL_FROM: usize = 64;
+    const VEIL_CLIPPED_FROM: usize = 4;
+
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    pub enum Clip {
+        File(PathBuf),
+        Image { name: String, bytes: Vec<u8> },
+        Text(String),
+    }
+
+    impl Clip {
+        fn kind(&self) -> &'static str {
+            match self {
+                Clip::File(_) => "file",
+                Clip::Image { .. } => "image",
+                Clip::Text(_) => "text",
+            }
+        }
+
+        fn size(&self) -> u64 {
+            match self {
+                Clip::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
+                Clip::Image { bytes, .. } => bytes.len() as u64,
+                Clip::Text(text) => text.len() as u64,
+            }
+        }
+
+        pub fn described(&self) -> String {
+            let size = files::size_label(self.size());
+            match self {
+                Clip::File(path) => say!(
+                    "クリップボードのファイル: {path}（{size}）",
+                    path = path.display(),
+                    size
+                ),
+                Clip::Image { bytes, .. } => match dimensions(bytes) {
+                    Some((width, height)) => say!(
+                        "クリップボードの画像: {width}×{height}（{size}）",
+                        width,
+                        height,
+                        size
+                    ),
+                    None => say!("クリップボードの画像（{size}）", size),
+                },
+                Clip::Text(text) => say!(
+                    "クリップボードの文字: {n} 文字（{size}）",
+                    n = text.chars().count(),
+                    size
+                ),
+            }
+        }
+    }
+
+    fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()
+    }
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct Filled {
         pub input: Value,
         encoded: Vec<String>,
+        pub clipboard: Option<Value>,
     }
 
     impl Filled {
         pub fn veil(&self, told: String) -> String {
             self.encoded.iter().fold(told, |told, sent| {
-                told.replace(sent.as_str(), say!("（送ったファイルの中身）"))
+                let veiled = say!("（送った中身）");
+                let quoted = Value::String(sent.clone()).to_string();
+                told.replace(sent.as_str(), veiled)
+                    .replace(&quoted[1..quoted.len() - 1], veiled)
             })
         }
     }
 
-    pub fn fill(input: &Value) -> Result<Filled, String> {
-        let mut filled = Filled {
-            input: input.clone(),
-            encoded: Vec::new(),
-        };
-        replace(&mut filled.input, &mut filled.encoded)?;
-        Ok(filled)
+    pub fn fill(input: &Value, clip: Option<&Clip>) -> Result<Filled, String> {
+        let clipboard = clip
+            .filter(|_| super::clips(&json!({ "input": input })))
+            .map(|clip| json!({"kind": clip.kind(), "size": clip.size()}));
+        let mut input = input.clone();
+        let mut encoded = Vec::new();
+        replace(&mut input, clip, &mut encoded)?;
+        Ok(Filled {
+            input,
+            encoded,
+            clipboard,
+        })
     }
 
-    fn replace(value: &mut Value, encoded: &mut Vec<String>) -> Result<(), String> {
+    fn replace(
+        value: &mut Value,
+        clip: Option<&Clip>,
+        encoded: &mut Vec<String>,
+    ) -> Result<(), String> {
         match value {
-            Value::Object(map) if map.contains_key(MARK) => *value = read(map, encoded)?,
+            Value::Object(map) if map.contains_key(MARK) || map.contains_key(CLIPBOARD) => {
+                *value = read(map, clip, encoded)?
+            }
             Value::Object(map) => {
                 for v in map.values_mut() {
-                    replace(v, encoded)?;
+                    replace(v, clip, encoded)?;
                 }
             }
             Value::Array(items) => {
                 for v in items {
-                    replace(v, encoded)?;
+                    replace(v, clip, encoded)?;
                 }
             }
             _ => {}
@@ -74,20 +162,74 @@ mod filling {
         Ok(())
     }
 
-    fn read(mark: &Map<String, Value>, encoded: &mut Vec<String>) -> Result<Value, String> {
+    fn read(
+        mark: &Map<String, Value>,
+        clip: Option<&Clip>,
+        encoded: &mut Vec<String>,
+    ) -> Result<Value, String> {
         let wrong = || {
             say!(
-                "ファイルは、$file にパス、as に base64・data_url・text・bytes のどれかを入れた 2 項目だけで指定してください: {mark}",
+                "ファイルは $file にパス、クリップボードは $clipboard に true を入れ、as の base64・data_url・text・bytes のどれかと 2 項目だけで指定してください: {mark}",
                 mark = Value::Object(mark.clone())
             )
         };
-        let text = |key: &str| mark.get(key).and_then(Value::as_str);
-        let (Some(asked), Some(form), 2) = (text(MARK), text("as"), mark.len()) else {
-            return Err(wrong());
-        };
-        if !matches!(form, "base64" | "data_url" | "text" | "bytes") {
+        let form = mark
+            .get("as")
+            .and_then(Value::as_str)
+            .filter(|form| matches!(*form, "base64" | "data_url" | "text" | "bytes"))
+            .filter(|_| mark.len() == 2)
+            .ok_or_else(wrong)?;
+        if let Some(asked) = mark.get(MARK) {
+            let path = named(asked.as_str().ok_or_else(wrong)?)?;
+            return shaped(load(&path)?, &path, form, VEIL_FROM, encoded);
+        }
+        if mark.get(CLIPBOARD) != Some(&Value::Bool(true)) {
             return Err(wrong());
         }
+        match clip {
+            None => {
+                Err(say!("クリップボードに、送れる画像・文字・ファイル 1 つがありません").into())
+            }
+            Some(Clip::File(path)) => shaped(load(path)?, path, form, VEIL_CLIPPED_FROM, encoded),
+            Some(Clip::Image { name, bytes }) => shaped(
+                bytes.clone(),
+                Path::new(name),
+                form,
+                VEIL_CLIPPED_FROM,
+                encoded,
+            ),
+            Some(Clip::Text(text)) => Ok(typed(text, form, encoded)),
+        }
+    }
+
+    fn typed(text: &str, form: &str, encoded: &mut Vec<String>) -> Value {
+        let url = text.trim();
+        let payload = url
+            .strip_prefix("data:")
+            .and_then(|rest| rest.split_once(";base64,"))
+            .map(|(_, data)| data);
+        let sent = match (form, payload) {
+            ("bytes", _) => {
+                veil_later(text.to_owned(), VEIL_CLIPPED_FROM, encoded);
+                return json!(text.as_bytes());
+            }
+            ("text", _) => text.to_owned(),
+            ("data_url", Some(_)) => url.to_owned(),
+            ("base64", Some(data)) => data.to_owned(),
+            ("data_url", None) => files::data_url("text/plain", text.as_bytes()),
+            _ => files::base64(text.as_bytes()),
+        };
+        veil_later(sent.clone(), VEIL_CLIPPED_FROM, encoded);
+        Value::String(sent)
+    }
+
+    fn veil_later(sent: String, from: usize, encoded: &mut Vec<String>) {
+        if sent.len() >= from {
+            encoded.push(sent);
+        }
+    }
+
+    fn named(asked: &str) -> Result<PathBuf, String> {
         let path = expand_dir(asked);
         if !path.is_absolute() {
             return Err(say!(
@@ -95,6 +237,10 @@ mod filling {
                 path = asked
             ));
         }
+        Ok(path)
+    }
+
+    fn load(path: &Path) -> Result<Vec<u8>, String> {
         let failed = |e: std::io::Error| {
             say!(
                 "ファイルを読めません（{path}）: {e}",
@@ -102,26 +248,39 @@ mod filling {
                 e
             )
         };
-        if !std::fs::metadata(&path).map_err(failed)?.is_file() {
+        if !std::fs::metadata(path).map_err(failed)?.is_file() {
             return Err(say!(
                 "ファイルではありません: {path}",
                 path = path.display()
             ));
         }
-        let bytes = std::fs::read(&path).map_err(failed)?;
+        std::fs::read(path).map_err(failed)
+    }
+
+    fn shaped(
+        bytes: Vec<u8>,
+        path: &Path,
+        form: &str,
+        veil_from: usize,
+        encoded: &mut Vec<String>,
+    ) -> Result<Value, String> {
         Ok(match form {
             "bytes" => json!(bytes),
-            "text" => Value::String(files::decode_text(&bytes).ok_or_else(|| {
-                say!(
-                    "テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}",
-                    path = path.display()
-                )
-            })?),
+            "text" => {
+                let text = files::decode_text(&bytes).ok_or_else(|| {
+                    say!(
+                        "テキストではないので、as を base64・data_url・bytes のどれかにしてください: {path}",
+                        path = path.display()
+                    )
+                })?;
+                if veil_from == VEIL_CLIPPED_FROM {
+                    veil_later(text.clone(), veil_from, encoded);
+                }
+                Value::String(text)
+            }
             _ => {
                 let data = files::base64(&bytes);
-                if data.len() >= VEIL_FROM {
-                    encoded.push(data.clone());
-                }
+                veil_later(data.clone(), veil_from, encoded);
                 Value::String(if form == "base64" {
                     data
                 } else {
@@ -160,7 +319,7 @@ mod tests {
             ],
         });
         assert_eq!(
-            fill(&input).unwrap().input,
+            fill(&input, None).unwrap().input,
             json!({
                 "k3vb8wza": path,
                 "y9fz3wqd": [
@@ -179,7 +338,7 @@ mod tests {
     fn a_data_url_of_an_image_names_the_type_of_its_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", b"\x89PNG\r\n\x1a\n");
-        let filled = fill(&json!({"$file": path, "as": "data_url"})).unwrap();
+        let filled = fill(&json!({"$file": path, "as": "data_url"}), None).unwrap();
         assert_eq!(filled.input, "data:image/png;base64,iVBORw0KGgo=");
     }
 
@@ -187,7 +346,7 @@ mod tests {
     fn a_file_that_cannot_be_sent_tells_what_to_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[0, 1, 2]);
-        let told = |mark: Value| fill(&mark).unwrap_err();
+        let told = |mark: Value| fill(&mark, None).unwrap_err();
         assert!(told(json!({"$file": path})).contains("\"as\""));
         assert!(told(json!({"$file": path, "as": "k3vb8wza"})).contains("\"as\""));
         assert!(told(json!({"$file": "q7xk2mvp.bin", "as": "base64"})).contains("絶対パス"));
@@ -200,12 +359,43 @@ mod tests {
     fn an_echo_of_the_sent_content_is_hidden_from_the_answer() {
         let dir = tempfile::tempdir().unwrap();
         let path = file(&dir, "q7xk2mvp.bin", &[7; 48]);
-        let filled = fill(&json!({"$file": path, "as": "base64"})).unwrap();
+        let filled = fill(&json!({"$file": path, "as": "base64"}), None).unwrap();
         let sent = filled.input.as_str().unwrap().to_owned();
         let told = filled.veil(format!("k3vb8wza {sent}"));
         assert!(
             told.starts_with("k3vb8wza ") && !told.contains(&sent),
             "{told}"
         );
+    }
+
+    #[test]
+    fn the_clipboard_is_sent_in_the_asked_form_without_encoding_twice() {
+        let ask = |form: &str| json!({"$clipboard": true, "as": form});
+        let sent = |clip: &Clip, form: &str| fill(&ask(form), Some(clip)).unwrap().input;
+        let url = Clip::Text("data:image/png;base64,iVBORw0KGgo=".into());
+        assert_eq!(sent(&url, "text"), "data:image/png;base64,iVBORw0KGgo=");
+        assert_eq!(sent(&url, "data_url"), "data:image/png;base64,iVBORw0KGgo=");
+        assert_eq!(sent(&url, "base64"), "iVBORw0KGgo=");
+        let image = Clip::Image {
+            name: "q7xk2mvp.svg".into(),
+            bytes: b"<svg/>".to_vec(),
+        };
+        assert_eq!(
+            sent(&image, "data_url"),
+            "data:image/svg+xml;base64,PHN2Zy8+"
+        );
+        assert!(fill(&ask("base64"), None).is_err());
+        assert!(clips(&json!({"input": ask("text")})));
+        assert!(!clips(&json!({"input": {"k3vb8wza": "$clipboard"}})));
+    }
+
+    #[test]
+    fn the_answer_tells_only_the_kind_and_size_of_the_clipboard() {
+        let clip = Clip::Text("y9fz3wqd\nk3vb8wza".into());
+        let filled = fill(&json!({"$clipboard": true, "as": "text"}), Some(&clip)).unwrap();
+        assert_eq!(filled.clipboard, Some(json!({"kind": "text", "size": 17})));
+        let told = filled.veil(r#"{"echo":"y9fz3wqd\nk3vb8wza"}"#.into());
+        assert!(!told.contains("y9fz3wqd"), "{told}");
+        assert!(!clip.described().contains("y9fz3wqd"));
     }
 }
