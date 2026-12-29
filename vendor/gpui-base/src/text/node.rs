@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Axis, Bounds, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
+    AnyElement, App, Axis, Bounds, CornersRefinement, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
     GlobalElementId, HighlightStyle, Hsla, Image, ImageFormat, ImageSource, InspectorElementId,
     InteractiveElement as _, IntoElement, IsZero as _, LayoutId, ObjectFit, Overflow,
     ParentElement, Pixels, Point, Refineable as _, Rems, ScrollHandle, SharedString, SharedUri,
@@ -2909,10 +2909,19 @@ impl CodeBlock {
             div()
                 .id("actions")
                 .absolute()
-                .top(px(6.))
-                .right(px(6.))
-                .bg(style.code_background())
-                .rounded(cx.theme().tokens.radius.md)
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(28.))
+                .bg(style.border())
+                .refine_style(&StyleRefinement {
+                    corner_radii: CornersRefinement {
+                        bottom_left: None,
+                        bottom_right: None,
+                        ..style.code_block().corner_radii.clone()
+                    },
+                    ..Default::default()
+                })
                 .child(actions(&self, window, cx))
         });
         // The id scopes the caller's action ids per code block, so plain ids
@@ -2952,7 +2961,11 @@ impl CodeBlock {
         } else {
             // Without actions nothing under the block needs element state.
             match actions {
-                Some(actions) => block.id(id).child(actions).into_any_element(),
+                Some(actions) => block
+                    .overflow_hidden()
+                    .id(id)
+                    .child(actions)
+                    .into_any_element(),
                 None => block.children(lang_label).into_any_element(),
             }
         };

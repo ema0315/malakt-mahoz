@@ -77,7 +77,7 @@ private fun Blocks(m: Mobile, blocks: List<JSONObject>, size: Float, depth: Int,
                 Column(Modifier.padding(bottom = gap).then(room).leftLine(2.dp).padding(start = rem(size * .9f))) { Blocks(m, block.rows("blocks"), size, depth, false, wide) }
             }
             "list" -> Column(Modifier.padding(bottom = gap).then(room)) { Items(m, block, size, depth, wide) }
-            "code" -> Code(m, block.text("text"), Modifier.padding(bottom = gap))
+            "code" -> Code(m, block.text("lang"), block.text("text"), Modifier.padding(bottom = gap))
             "table" -> Grid(m, block, size, Modifier.padding(bottom = gap))
             "image" -> Picture(m, block, Modifier.padding(bottom = gap))
             "rule" -> Box(Modifier.padding(vertical = rem(size * 1.6f)).fillMaxWidth().height(1.dp).background(C.border))
@@ -139,9 +139,12 @@ private fun marker(start: Int?, at: Int, depth: Int): String {
 }
 
 @Composable
-fun Code(m: Mobile, text: String, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().panel(C.muted, C.border, Round.md)) {
-    Txt(text, Modifier.padding(start = s(4), end = s(4), top = 36.dp, bottom = 14.dp), MONO, mono = true, leading = 1.6f)
-    Btn(icon = "copy", modifier = Modifier.align(Alignment.TopEnd), fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(text) }
+fun Code(m: Mobile, lang: String, text: String, modifier: Modifier = Modifier) = Column(modifier.fillMaxWidth().panel(C.muted, C.border, Round.md)) {
+    Row(Modifier.fillMaxWidth().background(C.border).heightIn(min = 28.dp).padding(start = s(4)), verticalAlignment = Alignment.CenterVertically) {
+        Txt(lang, Modifier.weight(1f), Size.XS, color = C.mutedText, lines = 1)
+        Btn(icon = "copy", fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(text) }
+    }
+    Txt(text, Modifier.padding(start = s(4), end = s(4), top = 8.dp, bottom = 14.dp), MONO, mono = true, leading = 1.6f)
 }
 
 private class Laid(var text: TextLayoutResult? = null)

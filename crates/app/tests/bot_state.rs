@@ -7747,6 +7747,30 @@ fn copies_each_code_block_from_its_button_here(cx: &mut TestAppContext, spot: Sp
     let buttons = code_buttons_here(cx, &here);
     assert_eq!(buttons.len(), 2, "{spot:?}");
     assert!(buttons[0].top() < buttons[1].top(), "{spot:?}");
+    let mut lang = Vec::new();
+    look(cx, here.window, |window, _| {
+        lang = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)).find_all("code-lang"),
+            None => window.find_all("code-lang"),
+        }
+        .into_iter()
+        .map(|name| name.bounds())
+        .collect();
+    });
+    assert_eq!(lang.len(), 1, "{spot:?}");
+    assert!(lang[0].right() < buttons[0].left(), "{spot:?}");
+    assert!(lang[0].center().y > buttons[0].top(), "{spot:?}");
+    assert!(lang[0].center().y < buttons[0].bottom(), "{spot:?}");
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
+    }
+    let buttons = code_buttons_here(cx, &here);
 
     assert_eq!(
         code_labels_here(cx, &here),

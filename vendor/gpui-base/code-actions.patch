@@ -1,8 +1,15 @@
 diff --git a/src/text/node.rs b/src/text/node.rs
-index 1168644..a89e02d 100644
 --- a/src/text/node.rs
 +++ b/src/text/node.rs
-@@ -2729,7 +2729,9 @@ impl CodeBlock {
+@@ -6,7 +6,8 @@
+ };
+ 
+ use gpui::{
+-    AnyElement, App, Axis, Bounds, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
++    AnyElement, App, Axis, Bounds, CornersRefinement, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
+     GlobalElementId, HighlightStyle, Hsla, Image, ImageFormat, ImageSource, InspectorElementId,
+     InteractiveElement as _, IntoElement, IsZero as _, LayoutId, ObjectFit, Overflow,
+@@ -2869,7 +2870,9 @@
              .w_full()
              .min_w_0()
              .px_4()
@@ -13,14 +20,40 @@ index 1168644..a89e02d 100644
                  px(28.)
              } else {
                  px(14.)
-@@ -2767,8 +2769,8 @@ impl CodeBlock {
+@@ -2907,10 +2910,19 @@
              div()
                  .id("actions")
                  .absolute()
 -                .top_2()
 -                .right_2()
-+                .top(px(6.))
-+                .right(px(6.))
-                 .bg(style.code_background())
-                 .rounded(cx.theme().tokens.radius.md)
+-                .bg(style.code_background())
+-                .rounded(cx.theme().tokens.radius.md)
++                .top_0()
++                .left_0()
++                .right_0()
++                .h(px(28.))
++                .bg(style.border())
++                .refine_style(&StyleRefinement {
++                    corner_radii: CornersRefinement {
++                        bottom_left: None,
++                        bottom_right: None,
++                        ..style.code_block().corner_radii.clone()
++                    },
++                    ..Default::default()
++                })
                  .child(actions(&self, window, cx))
+         });
+         // The id scopes the caller's action ids per code block, so plain ids
+@@ -2950,7 +2962,11 @@
+         } else {
+             // Without actions nothing under the block needs element state.
+             match actions {
+-                Some(actions) => block.id(id).child(actions).into_any_element(),
++                Some(actions) => block
++                    .overflow_hidden()
++                    .id(id)
++                    .child(actions)
++                    .into_any_element(),
+                 None => block.children(lang_label).into_any_element(),
+             }
+         };
