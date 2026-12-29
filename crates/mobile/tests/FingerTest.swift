@@ -32,6 +32,7 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor private func touch(_ tag: String) {
+        if tag == "設定" && !thing(tag).exists { touch("app-menu") }
         let found = thing(tag)
         wait("see \(tag)") { found.exists && found.frame.midX.isFinite && found.isHittable }
         if found.exists { found.tap() }
