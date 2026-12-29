@@ -628,7 +628,7 @@ fn put(live: &Live, path: &str) -> Result<Value> {
 fn reads_notices(ask: &Value) -> bool {
     matches!(
         ask["act"].as_str(),
-        Some("read_reports" | "read_task" | "read_chat")
+        Some("read_reports" | "read_notices" | "read_task" | "read_chat")
     )
 }
 

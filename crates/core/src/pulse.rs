@@ -220,6 +220,7 @@ impl Begun {
 pub struct Pulse {
     pub next_alert: Option<i64>,
     pub next_expiry: Option<i64>,
+    kept: Option<crate::notice::NoticeKeep>,
     swept: Option<(u64, AlertBasis, String)>,
 }
 
@@ -287,7 +288,9 @@ impl Pulse {
     }
 
     pub fn expire(&mut self, store: &mut Store, now: i64) -> Result<usize> {
-        if self.next_expiry.is_some_and(|at| now < at) {
+        let keep = store.notice_keep()?;
+        let same = self.kept.replace(keep) == Some(keep);
+        if same && self.next_expiry.is_some_and(|at| now < at) {
             return Ok(0);
         }
         let expiry = store.expire_notices(now);

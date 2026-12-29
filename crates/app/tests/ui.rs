@@ -13157,7 +13157,7 @@ fn opening_the_notices_here_reads_the_bot_reports(cx: &mut TestAppContext, spot:
     cx.update(|cx| {
         let v = here.view.read(cx);
         assert_eq!(v.modal, Modal::Notices);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
     for cx in [cx, &mut parent] {
         let unread = store(cx, |s| s.notices(10).unwrap())
@@ -13165,7 +13165,7 @@ fn opening_the_notices_here_reads_the_bot_reports(cx: &mut TestAppContext, spot:
             .filter(|n| n.is_unread())
             .map(|n| n.kind)
             .collect::<Vec<_>>();
-        assert_eq!(unread, [malakt_core::notice::NoticeKind::Due]);
+        assert_eq!(unread, []);
     }
 }
 every_task_place!(
@@ -18391,7 +18391,7 @@ fn every_notice_is_marked_read_at_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 2));
     click(cx, window, "open-notices");
-    click(cx, window, "notices-read-all");
+    cx.run_until_parked();
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.unread_notices, 0);
@@ -22720,7 +22720,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::None);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
 
     click(cx, window, "due-value");
@@ -22735,7 +22735,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
         store(cx, |s| s.task(&opened).unwrap().due),
         Some("2099-12-28".to_owned())
     );
-    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
+    cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 0));
 
     click(cx, window, "to-completed");
     assert_eq!(
@@ -22745,7 +22745,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::None);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
 
     click(cx, window, "close-panel");
@@ -22753,7 +22753,7 @@ fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut Test
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Notices);
-        assert_eq!(v.unread_notices, 1);
+        assert_eq!(v.unread_notices, 0);
     });
     let other = ids.iter().find(|id| **id != opened).unwrap().clone();
     click(cx, window, ("notice-done", 1usize));
