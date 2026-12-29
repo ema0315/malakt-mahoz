@@ -1369,6 +1369,7 @@ pub struct Session {
     pub to_type: Option<String>,
     pub shell_place: ShellPlace,
     pub shell_of: Option<String>,
+    shell_views: Vec<ShellPlace>,
     pub(crate) conversation: String,
     task: Option<Task<()>>,
     pub error: Option<SharedString>,
@@ -2327,6 +2328,7 @@ impl Session {
                 ShellPlace::Closed
             },
             shell_of: None,
+            shell_views: Vec::new(),
             conversation: malakt_core::new_id(),
             task: None,
             error,

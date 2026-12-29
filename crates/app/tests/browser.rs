@@ -6215,6 +6215,46 @@ fn put_shell_in_a_pane(cx: &mut TestAppContext, window: AnyWindowHandle, view: &
 }
 
 #[gpui_kit::test]
+fn a_page_shown_by_a_bot_stays_in_the_terminal_pane_of_the_window_its_tools_act_on(
+    cx: &mut TestAppContext,
+) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    put_shell_in_a_pane(cx, window, &view);
+    let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(place, ShellPlace::Pane(_)), "{place:?}");
+    let bots = cx.update(|cx| {
+        let bots = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap();
+        let at = malakt_mahoz::ipc::win_ref(bots, cx);
+        ai::shared(cx).update(cx, |s, cx| s.set_chat_window(Some(at), cx));
+        bots
+    });
+    cx.run_until_parked();
+    let tab = cx
+        .update(|cx| {
+            term::shared(cx).update(cx, |terms, cx| {
+                terms.open_page_behind("https://q7xk2mvp.example/a", cx)
+            })
+        })
+        .expect("q7xk2mvp");
+
+    cx.update(|cx| {
+        malakt_mahoz::ai_tools::run_view_tool(
+            "browser",
+            &json!({"action": "show", "tab": tab}),
+            None,
+            cx,
+        )
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+
+    assert_eq!(cx.update(|cx| ai::shared(cx).read(cx).shell_place), place);
+    assert!(visible(cx, window, ("browser-tab", tab as usize)));
+    assert!(!found(cx, bots, "browser-page"));
+}
+
+#[gpui_kit::test]
 fn a_task_link_brings_the_window_with_the_browser_pane_to_the_front(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
     let (browser_window, browser_view) = open(cx);

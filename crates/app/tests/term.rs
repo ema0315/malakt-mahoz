@@ -2142,6 +2142,60 @@ fn a_closed_terminal_window_does_not_come_back_beside_the_bot(cx: &mut TestAppCo
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 }
 
+fn open_another_shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    let shell = cx.update(|cx| {
+        let shell = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ShellWindow, cx).unwrap();
+        let at = malakt_mahoz::ipc::win_ref(shell, cx);
+        ai::shared(cx).update(cx, |s, cx| s.put_shell(ShellPlace::Window(at), None, cx));
+        shell
+    });
+    cx.run_until_parked();
+    shell
+}
+
+fn close_window(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn closing_one_of_two_terminal_windows_leaves_the_other_as_the_home(cx: &mut TestAppContext) {
+    let (_window, _view) = start(cx);
+    let first = open_another_shell_window(cx);
+    let second = open_another_shell_window(cx);
+
+    close_window(cx, second);
+    assert_eq!(shell_window(cx), first);
+    let third = open_another_shell_window(cx);
+    close_window(cx, first);
+    assert_eq!(shell_window(cx), third);
+
+    close_window(cx, third);
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+        ShellPlace::Closed
+    );
+}
+
+#[gpui_kit::test]
+fn closing_a_terminal_window_hands_the_terminal_back_to_a_terminal_pane(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+            v.pane_pick = None;
+            v.put_term_in_pane(id, window, cx);
+        })
+    });
+    let pane = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(pane, ShellPlace::Pane(_)), "{pane:?}");
+
+    let shell = open_another_shell_window(cx);
+    close_window(cx, shell);
+    assert_eq!(cx.update(|cx| ai::shared(cx).read(cx).shell_place), pane);
+}
+
 #[gpui_kit::test]
 fn the_terminal_of_a_gone_process_closes_instead_of_moving_beside_the_bot(
     a: &mut TestAppContext,

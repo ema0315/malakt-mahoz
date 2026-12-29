@@ -1101,6 +1101,7 @@ impl AiPane {
             }),
             cx.on_release({
                 let me = cx.entity_id();
+                let here = crate::ipc::win_ref(window.window_handle(), cx);
                 move |this, cx| {
                     if crate::session::is_quitting(cx) {
                         return;
@@ -1108,12 +1109,15 @@ impl AiPane {
                     let (session, mode, dock_back) =
                         (this.session.clone(), this.mode, this.dock_back);
                     cx.defer(move |cx| {
-                        if mode == PaneMode::ShellPane {
-                            ai::shared(cx).update(cx, |s, cx| {
-                                if s.shell_place == ShellPlace::Pane(crate::ipc::view_ref(me, cx)) {
-                                    s.put_shell(ShellPlace::Closed, None, cx);
-                                }
-                            });
+                        let shell = match mode {
+                            PaneMode::ShellPane => {
+                                Some(ShellPlace::Pane(crate::ipc::view_ref(me, cx)))
+                            }
+                            PaneMode::ShellWindow => Some(ShellPlace::Window(here)),
+                            _ => None,
+                        };
+                        if let Some(shell) = shell {
+                            ai::shared(cx).update(cx, |s, cx| s.leave_shell(shell, dock_back, cx));
                             return;
                         }
                         if mode == PaneMode::Pane {
@@ -1121,24 +1125,16 @@ impl AiPane {
                             return;
                         }
                         let session = match mode {
-                            PaneMode::Threads | PaneMode::ShellWindow => ai::shared(cx),
+                            PaneMode::Threads => ai::shared(cx),
                             _ => session,
                         };
                         session.update(cx, |s, cx| match mode {
                             PaneMode::Threads => s.set_threads(None, None, None, cx),
                             PaneMode::ChatWindow => s.set_chat_window(None, cx),
-                            PaneMode::ShellWindow => {
-                                if matches!(s.shell_place, ShellPlace::Window(_)) {
-                                    let of = s.shell_of.clone();
-                                    let place = if dock_back {
-                                        ShellPlace::Docked
-                                    } else {
-                                        ShellPlace::Closed
-                                    };
-                                    s.put_shell(place, of, cx);
-                                }
-                            }
-                            PaneMode::Docked | PaneMode::Pane | PaneMode::ShellPane => {}
+                            PaneMode::Docked
+                            | PaneMode::Pane
+                            | PaneMode::ShellPane
+                            | PaneMode::ShellWindow => {}
                         })
                     });
                 }

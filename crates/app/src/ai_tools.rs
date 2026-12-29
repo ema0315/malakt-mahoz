@@ -884,10 +884,15 @@ impl MainView {
         }
         if let Some(shell) = shell {
             let place = self.ai_session.read(cx).shell_place;
+            let elsewhere = shell
+                && place != crate::ai::ShellPlace::Docked
+                && crate::show_shell_home(crate::ai_tools::asking(cx), None, cx);
             match (shell, place) {
-                (true, crate::ai::ShellPlace::Closed) => self.ai_session.update(cx, |s, cx| {
-                    s.put_shell(crate::ai::ShellPlace::Docked, None, cx);
-                }),
+                (true, crate::ai::ShellPlace::Closed) if !elsewhere => {
+                    self.ai_session.update(cx, |s, cx| {
+                        s.put_shell(crate::ai::ShellPlace::Docked, None, cx);
+                    })
+                }
                 (false, crate::ai::ShellPlace::Docked | crate::ai::ShellPlace::Pane(_)) => {
                     self.ai_session.update(cx, |s, cx| {
                         s.put_shell(crate::ai::ShellPlace::Closed, None, cx);
@@ -901,7 +906,7 @@ impl MainView {
                 }
                 _ => {}
             }
-            if shell && chat.is_none() && !self.ai_open {
+            if shell && !elsewhere && chat.is_none() && !self.ai_open {
                 self.toggle_ai(window, cx);
             }
         }
