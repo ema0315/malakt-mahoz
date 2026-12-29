@@ -46,7 +46,7 @@
     {"id": "Update", "name": "アップデート", "icon": "refresh-cw", "rows": [
       {"id": "Version", "name": "バージョン", "look": "version", "words": "更新 アップデート"},
       {"id": "AutoUpdate", "name": "自動アップデート", "look": "update", "words": "更新 バージョン アップデート", "note": "ウィンドウを閉じたときに更新", "phone": "新しいバージョンの確認", "phoneNote": ""},
-      {"id": "EarlyUpdate", "name": "アーリーアップデート", "look": "switch", "words": "更新 バージョン アップデート", "note": "CI が通った main のビルドを受け取る", "phoneHidden": true}
+      {"id": "EarlyUpdate", "name": "アーリーアップデート", "look": "switch", "words": "更新 バージョン アップデート", "note": "リリース候補版をお届け！", "phoneHidden": true}
     ]},
     {"id": "Window", "name": "ウィンドウ", "icon": "app-window", "rows": [
       {"id": "NewWindow", "name": "新しいウィンドウ", "look": "open", "words": "ウィンドウ 開く", "phone": "新しいタブ"},
