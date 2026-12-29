@@ -77,7 +77,7 @@ jobs:
       - name: ホームを分けてテストを実行する
         if: matrix.own
         timeout-minutes: 25
-        run: HOME="$MAC_HOME" mise run test
+        run: HOME="$MAC_HOME" sh scripts/mac-load.sh mise run test
       - name: この OS のアーリー版のビルドを起動する
         if: github.ref == 'refs/heads/main'
         continue-on-error: true
