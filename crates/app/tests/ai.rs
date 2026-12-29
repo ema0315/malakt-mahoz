@@ -20552,9 +20552,9 @@ fn open_services(cx: &mut TestAppContext, window: AnyWindowHandle) {
 
 #[gpui_kit::test]
 fn only_a_refused_sign_in_offers_to_sign_in_from_the_terminal(cx: &mut TestAppContext) {
-    let (world, window, _view, _pane) = chat(cx, "k");
+    let (world, window, _view, pane) = chat(cx, "k");
     world.fail("q7xk2mvp");
-    send(cx, "どこで生れたか");
+    say(cx, window, &pane, "どこで生れたか");
     wait(cx, "とんと見当がつかぬ", |s| {
         !s.busy && s.items.len() >= 2
     });
@@ -20565,7 +20565,7 @@ fn only_a_refused_sign_in_offers_to_sign_in_from_the_terminal(cx: &mut TestAppCo
     world.fail(&format!(
         "{name} にサインインしていません。ターミナルで {name} を開いてサインインしてください"
     ));
-    send(cx, "名前はまだ無い");
+    say(cx, window, &pane, "名前はまだ無い");
     wait(cx, "薄暗いじめじめ", |s| {
         !s.busy && s.items.len() >= 4
     });
