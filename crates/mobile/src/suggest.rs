@@ -35,7 +35,8 @@ impl Suggest {
     }
 }
 
-const NEXT: &str = "You predict the next message the user will send to their assistant. Answer with that message only: one short sentence, written as the user, in the language of the conversation. No quotes, labels or explanation.";
+const NEXT: &str = "You write the next message the user will send to their assistant. It must be a request to the assistant, a question for it, or an answer to what it asked, in the user's own voice. Never write a message that accepts or promises to do the work yourself, comments on your own progress, or speaks as the assistant. Answer with that message only: one short sentence in the language of the conversation. No quotes, labels or explanation. If no such message fits, answer NONE.";
+const NONE: &str = "NONE";
 const TURNS: usize = 4;
 const LETTERS: usize = 400;
 
@@ -75,10 +76,15 @@ fn offered(text: &str) -> &str {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default();
-    [('「', '」'), ('"', '"'), ('“', '”')]
+    let words = [('「', '」'), ('"', '"'), ('“', '”')]
         .iter()
         .find_map(|&(open, close)| line.strip_prefix(open)?.strip_suffix(close))
-        .unwrap_or(line)
+        .unwrap_or(line);
+    if words.trim_end_matches(['.', '。']) == NONE {
+        ""
+    } else {
+        words
+    }
 }
 
 fn calls(before: &str, names: &[String]) -> Value {
@@ -153,5 +159,8 @@ mod tests {
         assert_eq!(offered("\"吾輩は猫である。\""), "吾輩は猫である。");
         assert_eq!(offered("「吾輩」は猫"), "「吾輩」は猫");
         assert_eq!(offered(""), "");
+        assert_eq!(offered("NONE"), "");
+        assert_eq!(offered("\"NONE.\""), "");
+        assert_eq!(offered("NONE は猫"), "NONE は猫");
     }
 }
