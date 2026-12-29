@@ -476,6 +476,34 @@ fn chat_kept(store: &mut Store, bot: &str, items: Value) {
     }
 }
 
+fn opened_within(dir: &Path, limit: Duration) -> Vec<String> {
+    let start = Instant::now();
+    loop {
+        let opened = home::take_opens(dir);
+        if !opened.is_empty() || start.elapsed() >= limit {
+            return opened;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn how_far_the_click_got(
+    terminal: &Terminal,
+    dir: &Path,
+    at: (usize, usize),
+    sent: bool,
+) -> String {
+    let before = screen(terminal);
+    let now = find(terminal, "k3v8x1");
+    click(terminal, at);
+    let again = opened_within(dir, Duration::from_secs(5));
+    press(terminal, &["\t", "\r"]);
+    let keys = opened_within(dir, Duration::from_secs(5));
+    format!(
+        "マウスの報告を送った: {sent}\nクリックした位置: {at:?}、失敗したときの位置: {now:?}\n同じ位置のもう一度のクリックで開いた: {again:?}\nTab と Enter で開いた: {keys:?}\n{before}"
+    )
+}
+
 #[test]
 fn links_in_an_answer_ask_the_app_to_open_them() {
     let desk = Desk::new();
@@ -490,12 +518,22 @@ fn links_in_an_answer_ask_the_app_to_open_them() {
     wait(&terminal, "名前だけが出る", |s| {
         s.contains("k3v8x1 と m9z4q") && !s.contains("malakt-mahoz://")
     });
+    let dir = desk.dir.path();
     let asked = |what: &str| {
-        wait(&terminal, what, |_| desk.dir.path().join("open").exists());
-        home::take_opens(desk.dir.path())
+        let opened = opened_within(dir, Duration::from_secs(60));
+        assert!(!opened.is_empty(), "{what}\n{}", screen(&terminal));
+        opened
     };
-    click(&terminal, place(&terminal, "k3v8x1"));
-    assert_eq!(asked("クリックで開く"), ["malakt-mahoz://task/w4n8"]);
+    let at = place(&terminal, "k3v8x1");
+    let sent = terminal.mouse(Button::Left, Action::Press, at, &Key::default());
+    mouse(&terminal, Action::Release, at);
+    let opened = opened_within(dir, Duration::from_secs(60));
+    assert!(
+        !opened.is_empty(),
+        "クリックで開く\n{}",
+        how_far_the_click_got(&terminal, dir, at, sent)
+    );
+    assert_eq!(opened, ["malakt-mahoz://task/w4n8"]);
     press_and_wait(&terminal, &["\t"], "リンクのキーが出る", |s| {
         s.contains("リンクを開く")
     });

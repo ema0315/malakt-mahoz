@@ -1,7 +1,7 @@
 use malakt_words::say;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const APP_NAME: &str = "Malakt Mahoz";
 pub const APP_ID: &str = "io.github.ema0315.malakt-mahoz";
@@ -14,8 +14,8 @@ pub const FRONT: &str = "front";
 
 const DATA_DIR: &str = "malakt-mahoz";
 const DIR: &str = "profiles";
-const OPEN: &str = "open";
-const OPENING: &str = "opening";
+const OPEN: &str = "open-";
+const ASKED: &str = ".asked";
 
 pub const APP_BINARY: &str = "malakt-mahoz";
 pub const TERMINAL_BINARY: &str = "malakt";
@@ -140,25 +140,39 @@ pub fn base_dir() -> PathBuf {
 pub const SYNC_LINK: &str = "malakt-mahoz://sync";
 
 pub fn ask_open(dir: &Path, url: &str) -> std::io::Result<()> {
-    let mut asked = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(OPEN))?;
-    asked.write_all(format!("{url}\n").as_bytes())?;
+    static COUNT: AtomicU64 = AtomicU64::new(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("{OPEN}{now:020}-{count:020}-{}", std::process::id());
+    let writing = dir.join(format!("{name}.writing"));
+    std::fs::write(&writing, url)?;
+    std::fs::rename(writing, dir.join(format!("{name}{ASKED}")))?;
     std::fs::write(dir.join(FRONT), now.to_string())
 }
 
 pub fn take_opens(dir: &Path) -> Vec<String> {
-    let taken = dir.join(OPENING);
-    if std::fs::rename(dir.join(OPEN), &taken).is_err() {
-        return Vec::new();
-    }
-    let asked = std::fs::read_to_string(&taken).unwrap_or_default();
-    let _ = std::fs::remove_file(taken);
-    asked.lines().map(str::to_owned).collect()
+    let mut asked: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(OPEN) && name.ends_with(ASKED)
+        })
+        .map(|entry| entry.path())
+        .collect();
+    asked.sort();
+    asked
+        .into_iter()
+        .filter_map(|path| {
+            let url = std::fs::read_to_string(&path).ok()?;
+            std::fs::remove_file(path).ok()?;
+            Some(url)
+        })
+        .collect()
 }
 
 pub fn dir_in(base: &Path, id: &str) -> PathBuf {
@@ -320,6 +334,41 @@ mod tests {
             ["malakt-mahoz://task/w4n8", "malakt-mahoz://pomodoro"]
         );
         assert!(take_opens(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn what_is_still_being_written_is_left_until_it_is_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let writing = dir.path().join("open-q7xk2mvp.writing");
+        std::fs::write(&writing, "malakt-mahoz://ta").unwrap();
+        assert!(take_opens(dir.path()).is_empty());
+        std::fs::write(&writing, "malakt-mahoz://task/w4n8").unwrap();
+        std::fs::rename(writing, dir.path().join("open-q7xk2mvp.asked")).unwrap();
+        assert_eq!(take_opens(dir.path()), ["malakt-mahoz://task/w4n8"]);
+    }
+
+    #[test]
+    fn every_link_asked_while_being_taken_arrives_whole_and_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked: Vec<String> = (0..200)
+            .map(|n| format!("malakt-mahoz://task/w4n8{n}"))
+            .collect();
+        let mut taken = Vec::new();
+        std::thread::scope(|scope| {
+            let asking = scope.spawn(|| {
+                for url in &asked {
+                    ask_open(dir.path(), url).unwrap();
+                }
+            });
+            while !asking.is_finished() {
+                taken.extend(take_opens(dir.path()));
+            }
+        });
+        taken.extend(take_opens(dir.path()));
+        let mut expected = asked;
+        expected.sort();
+        taken.sort();
+        assert_eq!(taken, expected);
     }
 
     #[test]
