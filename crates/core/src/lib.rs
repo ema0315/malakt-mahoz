@@ -40,6 +40,7 @@ mod error;
 pub mod estimate;
 pub mod face;
 pub mod feed;
+pub mod feel;
 pub mod folders;
 pub mod from_html;
 pub mod glyph;
