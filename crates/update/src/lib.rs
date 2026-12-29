@@ -4,12 +4,14 @@ mod place;
 
 use std::path::{Path, PathBuf};
 
-pub use fetch::{check, latest, look, prepare, stage, Looked};
+pub use fetch::{check, latest, look, look_from, prepare, stage, Looked};
 pub use place::{clear_leftovers, install, place};
 
 #[derive(Debug, Clone)]
 pub struct Source {
     pub latest: String,
+    pub releases: String,
+    pub compare: String,
     pub downloads: String,
     pub os: Option<String>,
 }
@@ -18,6 +20,9 @@ impl Source {
     pub fn github() -> Self {
         Self {
             latest: "https://api.github.com/repos/ema0315/malakt-mahoz/releases/latest".into(),
+            releases: "https://api.github.com/repos/ema0315/malakt-mahoz/releases?per_page=100"
+                .into(),
+            compare: "https://api.github.com/repos/ema0315/malakt-mahoz/compare/".into(),
             downloads: "https://github.com/ema0315/malakt-mahoz/releases/download/".into(),
             os: os::version(),
         }
@@ -43,6 +48,53 @@ pub struct Staged {
     pub version: String,
     pub dir: PathBuf,
     pub payload: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Running {
+    pub version: String,
+    pub commit: Option<String>,
+    pub early: bool,
+}
+
+impl Running {
+    pub fn built() -> Self {
+        let filled = |value: Option<&'static str>| value.filter(|value| !value.is_empty());
+        Self {
+            version: filled(option_env!("MALAKT_BASE_VERSION"))
+                .unwrap_or(env!("CARGO_PKG_VERSION"))
+                .into(),
+            commit: filled(option_env!("MALAKT_COMMIT")).map(str::to_owned),
+            early: false,
+        }
+    }
+
+    pub(crate) fn position(&self) -> String {
+        match &self.commit {
+            Some(commit) => commit.clone(),
+            None => format!("v{}", self.version),
+        }
+    }
+}
+
+impl From<&str> for Running {
+    fn from(version: &str) -> Self {
+        Self {
+            version: version.into(),
+            ..Self::default()
+        }
+    }
+}
+
+pub fn commit_of(version: &str) -> Option<&str> {
+    (version.len() == 40 && version.bytes().all(|b| b.is_ascii_hexdigit())).then_some(version)
+}
+
+pub fn title(version: &str) -> String {
+    match commit_of(version) {
+        Some(commit) => commit.chars().take(7).collect(),
+        None => format!("v{version}"),
+    }
 }
 
 pub fn platform() -> Option<&'static str> {
@@ -109,17 +161,41 @@ pub(crate) fn still_staged(staged: &Staged) -> bool {
     read_ready(&staged.dir).as_ref() == Some(staged) && staged.payload.exists()
 }
 
-pub fn staged(dir: &Path, current: &str) -> Option<Staged> {
-    let found = read_ready(dir).filter(|s| newer(&s.version, current) && s.payload.exists());
+pub fn staged(dir: &Path, running: impl Into<Running>) -> Option<Staged> {
+    let running = running.into();
+    let here = fetched_from(dir).as_deref() == Some(running.position().as_str());
+    let found = read_ready(dir).filter(|s| {
+        let wanted = match commit_of(&s.version) {
+            Some(_) => running.early && here,
+            None => newer(&s.version, &running.version) && (running.commit.is_none() || here),
+        };
+        wanted && s.payload.exists()
+    });
     if found.is_none() && dir.exists() {
         let _ = std::fs::remove_dir_all(dir);
     }
     found
 }
 
-fn read_ready(dir: &Path) -> Option<Staged> {
+fn marker(dir: &Path) -> Option<serde_json::Value> {
     let text = std::fs::read_to_string(dir.join(READY)).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn fetched_from(dir: &Path) -> Option<String> {
+    marker(dir)?["from"].as_str().map(str::to_owned)
+}
+
+pub(crate) fn write_from(dir: &Path, from: &str) -> std::io::Result<()> {
+    let Some(mut value) = marker(dir) else {
+        return Ok(());
+    };
+    value["from"] = from.into();
+    std::fs::write(dir.join(READY), value.to_string())
+}
+
+fn read_ready(dir: &Path) -> Option<Staged> {
+    let value = marker(dir)?;
     let name = value["payload"].as_str()?;
     if name.contains(['/', '\\']) || name.starts_with('.') {
         return None;
@@ -162,6 +238,16 @@ mod tests {
         assert!(!newer("0.2.0-beta", "0.1.0"));
         assert!(!newer("0.2.0.1", "0.1.0"));
         assert!(!newer("latest", "0.1.0"));
+    }
+
+    #[test]
+    fn a_commit_is_titled_by_its_short_hash_and_a_release_by_its_number() {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(commit_of(commit), Some(commit));
+        assert_eq!(commit_of(&commit[..39]), None);
+        assert_eq!(commit_of("1.0.20261207"), None);
+        assert_eq!(title(commit), "0123456");
+        assert_eq!(title("1.0.20261207"), "v1.0.20261207");
     }
 
     #[test]

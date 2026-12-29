@@ -904,7 +904,20 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                         .aria_label(version.clone())
                         .text_lg()
                         .font_weight(FontWeight::BOLD)
-                        .child(version)
+                        .map(|name| match malakt_update::commit_of(&version) {
+                            Some(commit) => {
+                                let build = crate::build_label::Build {
+                                    version: version.clone(),
+                                    commit: Some(commit.to_owned().into()),
+                                };
+                                name.children(crate::build_label::commit_link(
+                                    "settings-update",
+                                    &build,
+                                    cx,
+                                ))
+                            }
+                            None => name.child(version.clone()),
+                        })
                         .test_support(),
                 )
                 .child(feel::gloss(
