@@ -61,6 +61,7 @@ pub mod hangs;
 pub mod here;
 mod history_view;
 pub mod icons;
+pub mod idle;
 pub mod image_view;
 pub mod ipc;
 pub mod keys_help;
@@ -232,6 +233,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     caldav::init(cx);
     catch::init(cx);
     update::init(cx);
+    idle::init(cx);
     mcp_http::init(cx);
     remote::init(cx);
     autostart::init(cx);

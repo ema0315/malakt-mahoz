@@ -263,3 +263,8 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 エラーを通知の一覧に残せませんでした: {error}	Couldn’t keep the error in the notifications: {error}
 読むことを許可する	Allow reading
 プラグイン「{name}」が読むファイルを追加する	Add files for plugin "{name}" to read
+作業中かどうかを、アプリに返せませんでした	Couldn't tell the app whether anything is still in progress
+開いていたターミナルを保存できませんでした: {error}	Couldn't save the open terminals: {error}
+開いていたターミナルを読めませんでした: {e}	Couldn't read the open terminals: {e}
+開いていたターミナルの控えを消せませんでした: {e}	Couldn't delete the record of the open terminals: {e}
+WSL のターミナルの場所を調べられませんでした: {error}	Couldn't find the folders of the WSL terminals: {error}

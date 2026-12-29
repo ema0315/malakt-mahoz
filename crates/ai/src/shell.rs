@@ -395,7 +395,7 @@ const ENV_WSL_END_JOB: &str = "MALAKT_MAHOZ_END_JOB";
 const WSL_END_JOB: &str = r#"t=$(printf 'MALAKT_MAHOZ_JOB=%s\n' $MALAKT_MAHOZ_END_JOB)
 p=
 for d in /proc/[0-9]*; do
-  if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF -- "$t"; then p="$p ${d#/proc/}"; fi
+  if tr '\0' '\n' 2>/dev/null < "$d/environ" | grep -qxF -- "$t"; then p="$p ${d#/proc/}"; fi
 done
 [ -n "$p" ] || exit 0
 kill -TERM $p 2>/dev/null
@@ -580,18 +580,49 @@ static WSL_BATCHES: Batches = Batches::new();
 
 const ENV_WSL_IDLE_JOBS: &str = "MALAKT_MAHOZ_IDLE_JOBS";
 const WSL_IDLE_MARK: &str = "malakt-mahoz:idle ";
+const WSL_AT_MARK: &str = "malakt-mahoz:at ";
 
-const WSL_IDLE: &str = r#"for j in $MALAKT_MAHOZ_IDLE_JOBS; do
-  n=0
+const WSL_IDLE: &str = r#"up=$(cut -d. -f1 /proc/uptime)
+hz=$(getconf CLK_TCK)
+born() {
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  set -- ${s##*\) }
+  echo "${20}"
+}
+for pair in $MALAKT_MAHOZ_IDLE_JOBS; do
+  j=${pair%:*}
+  sent=${pair##*:}
+  marked=
   p=
+  first=
   for d in /proc/[0-9]*; do
-    if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF -- "MALAKT_MAHOZ_JOB=$j"; then n=$((n + 1)); p=${d#/proc/}; fi
+    tr '\0' '\n' 2>/dev/null < "$d/environ" | grep -qxF -- "MALAKT_MAHOZ_JOB=$j" || continue
+    q=${d#/proc/}
+    b=$(born "$q") || continue
+    marked="$marked $q"
+    if [ -z "$p" ] || [ "$b" -lt "$first" ]; then p=$q; first=$b; fi
   done
-  [ "$n" -eq 1 ] || continue
+  [ -n "$p" ] || continue
   case "$(cat "/proc/$p/comm" 2>/dev/null)" in sh|bash|zsh|fish|dash|ksh) ;; *) continue ;; esac
-  grep -qsE "^PPid:[[:space:]]+$p\$" /proc/[0-9]*/status && continue
   grep -qsE "^State:[[:space:]]+S" "/proc/$p/status" || continue
+  children=$(grep -lsE "^PPid:[[:space:]]+$p\$" /proc/[0-9]*/status | cut -d/ -f3)
+  others=
+  busy=
+  for q in $marked $children; do
+    [ "$q" = "$p" ] && continue
+    others=1
+    [ "$sent" = - ] && continue
+    b=$(born "$q") || continue
+    [ $((up - b / hz)) -gt $((sent + 1)) ] || busy=1
+  done
+  [ -z "$busy" ] || continue
+  if [ -n "$others" ]; then
+    s=$(cat "/proc/$p/stat" 2>/dev/null) || continue
+    set -- ${s##*\) }
+    [ "$3" = "$6" ] || continue
+  fi
   echo "malakt-mahoz:idle $j"
+  echo "malakt-mahoz:at $j $(readlink "/proc/$p/cwd")"
 done
 exit 0
 "#;
@@ -600,14 +631,21 @@ pub fn wsl_terminal_env(tag: &str) -> (String, String) {
     (ENV_WSL_JOB.to_owned(), tag.to_owned())
 }
 
-fn wsl_idle_spec(distro: &str, tags: &[String]) -> Spec {
+fn wsl_idle_spec(distro: &str, jobs: &[(String, Option<u64>)]) -> Spec {
+    let pairs: Vec<String> = jobs
+        .iter()
+        .map(|(tag, sent)| match sent {
+            Some(sent) => format!("{tag}:{sent}"),
+            None => format!("{tag}:-"),
+        })
+        .collect();
     Spec {
         program: "wsl.exe".into(),
         args: ["-d", distro, "--", "sh"]
             .iter()
             .map(|a| (*a).to_owned())
             .collect(),
-        env: vec![(ENV_WSL_IDLE_JOBS.to_owned(), tags.join(" "))],
+        env: vec![(ENV_WSL_IDLE_JOBS.to_owned(), pairs.join(" "))],
         stdin: Some(WSL_IDLE.to_owned()),
         ..Default::default()
     }
@@ -621,8 +659,24 @@ fn parse_idle(output: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn wsl_idle(distro: &str, tags: &[String]) -> std::io::Result<Vec<String>> {
-    let (_, stdout, _) = run(&wsl_idle_spec(distro, tags))?;
+fn parse_folders(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|line| line.trim_end_matches('\r').strip_prefix(WSL_AT_MARK))
+        .filter_map(|told| told.split_once(' '))
+        .filter(|(_, folder)| folder.starts_with('/'))
+        .map(|(tag, folder)| (tag.to_owned(), folder.to_owned()))
+        .collect()
+}
+
+pub fn wsl_folders(distro: &str, tags: &[String]) -> std::io::Result<Vec<(String, String)>> {
+    let jobs: Vec<(String, Option<u64>)> = tags.iter().map(|tag| (tag.clone(), None)).collect();
+    let (_, stdout, _) = run(&wsl_idle_spec(distro, &jobs))?;
+    Ok(parse_folders(&stdout))
+}
+
+pub fn wsl_idle(distro: &str, jobs: &[(String, Option<u64>)]) -> std::io::Result<Vec<String>> {
+    let (_, stdout, _) = run(&wsl_idle_spec(distro, jobs))?;
     Ok(parse_idle(&stdout))
 }
 
@@ -2090,10 +2144,19 @@ mod tests {
 
     #[test]
     fn idle_wsl_terminals_are_asked_for_together_and_read_by_their_tag() {
-        let spec = wsl_idle_spec("q7xk2mvp", &["a".into(), "b".into()]);
+        let spec = wsl_idle_spec("q7xk2mvp", &[("a".into(), Some(12)), ("b".into(), None)]);
         assert_eq!(spec.args, ["-d", "q7xk2mvp", "--", "sh"]);
-        assert_eq!(spec.env, [(ENV_WSL_IDLE_JOBS.to_owned(), "a b".to_owned())]);
+        assert_eq!(
+            spec.env,
+            [(ENV_WSL_IDLE_JOBS.to_owned(), "a:12 b:-".to_owned())]
+        );
         assert_eq!(parse_idle("malakt-mahoz:idle b\r\nq7xk2mvp\n"), ["b"]);
+        assert_eq!(
+            parse_folders(
+                "malakt-mahoz:idle b\nmalakt-mahoz:at b /q7xk2mvp/h3 nd\r\nmalakt-mahoz:at a \n"
+            ),
+            [("b".to_owned(), "/q7xk2mvp/h3 nd".to_owned())]
+        );
     }
 
     #[test]

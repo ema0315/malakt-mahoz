@@ -67,6 +67,10 @@ jobs:
         if: ${{ !matrix.own }}
         timeout-minutes: 25
         run: mise run test
+      - name: 同時に走らせるテストを物理コアの半分にする
+        if: matrix.own
+        shell: bash
+        run: echo "RUST_TEST_THREADS=$(($(sysctl -n hw.physicalcpu) / 2))" >> "$GITHUB_ENV"
       - name: ホームを分けてテストを実行する
         if: matrix.own
         timeout-minutes: 25

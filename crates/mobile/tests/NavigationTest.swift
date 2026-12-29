@@ -2449,6 +2449,10 @@ private let turnLimit = 120
         await wait("next message in the empty field") { talk.foresight.text == third }
         check(m.drafts[talk.draft].isEmpty, "next message written before it was taken")
         await capture("next-message")
+        Foresight.stand = second
+        talk.send(first)
+        check(talk.foresight.text.isEmpty, "next message kept after sending")
+        await wait("next message written again after the answer", 120) { !talk.running && talk.foresight.text == second }
     }
 
     private func chatList() async throws {

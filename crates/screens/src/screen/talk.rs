@@ -283,7 +283,6 @@ fn target(n: &Notice, tab: impl Fn(&str) -> &'static str) -> Option<Value> {
 
 pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
     let now = malakt_core::now_ms();
-    let statuses = ctx.s.notice_task_statuses(NOTICES)?;
     let tab = |id: &str| {
         ctx.s
             .task(id)
@@ -299,12 +298,6 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
     let rows: Vec<Value> = notices
         .iter()
         .map(|n| {
-            let done = n
-                .task_id
-                .as_ref()
-                .filter(|_| n.checkable())
-                .and_then(|id| statuses.get(id))
-                .map(|status| !status.is_open());
             let place = n.failure().and_then(|failure| failure.place);
             json!({
                 "many":n.many(),"place":place.map(|p| p.code()),
@@ -313,7 +306,7 @@ pub fn notices(ctx: &Ctx<'_>, id: Option<&str>) -> Result<Value> {
                 "full":(n.kind == NoticeKind::Fault).then_some(&n.text),"icon":n.icon(),
                 "unread":n.is_unread(),"day":view::notice_day(n.created_at, now),
                 "clock":view::notice_clock(n.created_at),
-                "time":view::format_relative(n.created_at, now),"done":done,"go":target(n, tab)
+                "time":view::format_relative(n.created_at, now),"go":target(n, tab)
             })
         })
         .collect();

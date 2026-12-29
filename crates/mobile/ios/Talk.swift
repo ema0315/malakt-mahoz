@@ -557,6 +557,7 @@ struct Branch: Equatable {
 
     private func start(hears: Bool = false, follow: Bool = false, edit: Rewrite? = nil, files: [Record] = [], lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
+        foresight.forget()
         running = true
         replied = false
         since = Date()

@@ -160,7 +160,14 @@ mod tests {
             let id = spec["id"].as_str().unwrap();
             assert_eq!(
                 row(id).is_none(),
-                ["Autostart", "EarlyUpdate", "PhoneAccess", "PluginFolders"].contains(&id),
+                [
+                    "Autostart",
+                    "EarlyUpdate",
+                    "SmartUpdate",
+                    "PhoneAccess",
+                    "PluginFolders"
+                ]
+                .contains(&id),
                 "{id}"
             );
         }

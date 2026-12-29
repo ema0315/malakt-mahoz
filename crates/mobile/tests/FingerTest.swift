@@ -504,6 +504,12 @@ final class FingerTest: XCTestCase {
         let from = field.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 180, dy: 0)), withVelocity: .default, thenHoldForDuration: 0)
         wait("next message taken") { (thing("message").value as? String)?.contains("とんと見当がつかぬ。") == true }
+        thing("message").coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.8)).tap()
+        wait("keyboard for the taken message") { keyboard.exists }
+        thing("message").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        wait("next message in the row over the keyboard") { thing("next-draft").exists && thing("next-draft").isHittable }
+        touch("next-draft")
+        wait("next message taken from the row") { (thing("message").value as? String) == "とんと見当がつかぬ。" }
     }
 
     @MainActor

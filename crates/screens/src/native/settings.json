@@ -26,10 +26,10 @@
     {"id": "Display", "name": "表示", "icon": "rows-3", "rows": [
       {"id": "TextZoom", "name": "文字の大きさ", "look": "zoom", "words": "文字 大きさ 拡大 縮小 ズーム"},
       {"id": "ButtonSize", "name": "ボタンの大きさ", "look": "buttons", "words": "ボタン アイコン 大きさ 拡大 縮小"},
-      {"id": "Density", "name": "密度", "look": "chips", "folds": true},
-      {"id": "Feel", "name": "ホバー", "look": "chips", "folds": true},
+      {"id": "Density", "name": "密度", "look": "chips", "folds": true, "search": ["一覧の行の間隔"]},
+      {"id": "Feel", "name": "ホバー", "look": "chips", "folds": true, "search": ["乗せたとき・押したときの見え方"]},
       {"id": "ChatTime", "name": "発言の時間", "look": "chips", "folds": true, "words": "発言 時間 相対 絶対", "note": "会話の発言に乗せたとき"},
-      {"id": "Cards", "name": "一覧をカードで表示", "look": "switch", "words": "カード"},
+      {"id": "Cards", "name": "一覧をカードで表示", "look": "switch", "words": "カード", "search": ["カードで表示", "タスクの一覧"]},
       {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル"},
       {"id": "SettingsArrange", "name": "設定の並べ方", "look": "chips", "words": "設定 並び 段組 レイアウト"}
     ]},
@@ -45,8 +45,9 @@
     ]},
     {"id": "Update", "name": "アップデート", "icon": "refresh-cw", "rows": [
       {"id": "Version", "name": "バージョン", "look": "version", "words": "更新 アップデート"},
-      {"id": "AutoUpdate", "name": "自動アップデート", "look": "update", "words": "更新 バージョン アップデート", "note": "ウィンドウを閉じたときに更新", "phone": "新しいバージョンの確認", "phoneNote": ""},
-      {"id": "EarlyUpdate", "name": "アーリーアップデート", "look": "switch", "words": "更新 バージョン アップデート", "note": "リリース候補版をお届け！", "phoneHidden": true}
+      {"id": "AutoUpdate", "name": "自動アップデート", "look": "update", "words": "更新 バージョン アップデート", "note": "ウィンドウを閉じたときに更新", "phone": "新しいバージョンの確認", "phoneNote": "", "search": ["ウィンドウを閉じたときに新しいバージョンにする"]},
+      {"id": "EarlyUpdate", "name": "アーリーアップデート", "look": "switch", "words": "更新 バージョン アップデート", "note": "リリース候補版をお届け！", "phoneHidden": true},
+      {"id": "SmartUpdate", "name": "スマートアップデート", "look": "switch", "words": "更新 再起動 バージョン", "note": "作業がないときに再起動して更新", "phoneHidden": true}
     ]},
     {"id": "Window", "name": "ウィンドウ", "icon": "app-window", "rows": [
       {"id": "NewWindow", "name": "新しいウィンドウ", "look": "open", "words": "ウィンドウ 開く", "phone": "新しいタブ"},
@@ -54,14 +55,14 @@
       {"id": "Timer", "name": "タイマー", "look": "open", "words": "ウィンドウ カウントダウン ストップウォッチ アラーム"}
     ]},
     {"id": "Browser", "name": "ブラウザ", "icon": "globe", "rows": [
-      {"id": "Download0", "name": "ダウンロードの保存先", "look": "folder", "words": "ダウンロード 保存先 フォルダー PDF"},
+      {"id": "Download0", "name": "ダウンロードの保存先", "look": "folder", "words": "ダウンロード 保存先 フォルダー PDF", "search": ["アプリ内ブラウザのダウンロードと PDF の保存先"]},
       {"id": "Download1", "name": "保存先を毎回確認する", "look": "switch", "folds": true, "words": "ダウンロード 保存先 確認 名前を付けて保存 PDF"},
-      {"id": "Download2", "name": "日付のフォルダ", "look": "pattern", "folds": true, "words": "ダウンロード 日付 フォルダー 形式 yyyy-mm-dd PDF", "note": "yyyy・yy・mm・dd が日付、/ で入れ子"},
-      {"id": "BrowserData", "name": "ブラウザのデータ", "look": "erase", "words": "ブラウザ Cookie キャッシュ ログイン 使用量 容量", "note": "ログイン情報とキャッシュ"},
+      {"id": "Download2", "name": "日付のフォルダ", "look": "pattern", "folds": true, "words": "ダウンロード 日付 フォルダー 形式 yyyy-mm-dd PDF", "note": "yyyy・yy・mm・dd が日付、/ で入れ子", "search": ["保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）"]},
+      {"id": "BrowserData", "name": "ブラウザのデータ", "look": "erase", "words": "ブラウザ Cookie キャッシュ ログイン 使用量 容量", "note": "ログイン情報とキャッシュ", "search": ["アプリ内ブラウザのログインの情報とキャッシュ"]},
       {"id": "TabsBeside", "name": "タブを縦に並べる", "look": "switch", "phoneHidden": true, "words": "ブラウザ ターミナル タブ 左"}
     ]},
     {"id": "Data", "name": "データ", "icon": "database", "rows": [
-      {"id": "Export", "name": "エクスポート", "look": "export", "words": "書き出し バックアップ 保存", "note": "すべてのワークスペース"},
+      {"id": "Export", "name": "エクスポート", "look": "export", "words": "書き出し バックアップ 保存", "note": "すべてのワークスペース", "search": ["すべてのワークスペースをファイルに書き出す"]},
       {"id": "Import", "name": "インポート", "look": "import", "words": "読み込み 復元"}
     ]}
   ]},
@@ -104,42 +105,42 @@
       {"id": "AiCustom", "name": "名前と接続先", "look": "custom", "folds": true, "words": "AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除"},
       {"id": "AiServer", "name": "サーバー", "look": "server", "folds": true, "words": "AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost"},
       {"id": "AiChatGpt", "name": "ChatGPT アカウント", "look": "plan", "words": "AI ChatGPT OpenAI サインイン ログイン プラン SSO"},
-      {"id": "AiUsageShell", "name": "使用量のシェル", "look": "text", "folds": true, "phoneHidden": true, "words": "AI ChatGPT codex 使用量 ターミナル シェル WSL"},
+      {"id": "AiUsageShell", "name": "使用量のシェル", "look": "text", "folds": true, "phoneHidden": true, "words": "AI ChatGPT codex 使用量 ターミナル シェル WSL", "search": ["使用量を読む codex を動かすシェル"]},
       {"id": "AiKey", "name": "API キー", "look": "key", "words": "AI キー 鍵"},
       {"id": "AiModel", "name": "モデル", "look": "model"},
       {"id": "AiEffort", "name": "考える深さ", "look": "effort", "words": "AI 考える"},
-      {"id": "AiAgentShell", "name": "シェル", "look": "agent", "folds": true, "words": "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell", "phoneHidden": true},
-      {"id": "AiCoordinator", "name": "振り分けのモデル", "look": "coordinator", "folds": true, "note": "考え中に送ったメッセージの振り分け"}
+      {"id": "AiAgentShell", "name": "シェル", "look": "agent", "folds": true, "words": "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell", "phoneHidden": true, "search": ["ACP エージェントを起動するシェル"]},
+      {"id": "AiCoordinator", "name": "振り分けのモデル", "look": "coordinator", "folds": true, "note": "考え中に送ったメッセージの振り分け", "search": ["考え中に送ったメッセージを、続きか並列かに振り分ける"]}
     ]},
     {"id": "AiBehavior", "name": "動作", "icon": "bot", "rows": [
       {"id": "AiAutoRun", "name": "オート実行", "look": "switch", "note": "コマンド実行とタスク削除を確認なしで行う"},
       {"id": "AiAutonomy", "name": "自動の範囲", "look": "autonomy", "folds": true, "words": "AI 許可 確認 拒否 コマンド 権限"},
-      {"id": "AiArrange", "name": "新しいタスクを整える", "look": "switch", "note": "リンクを読んでタイトルと説明を整える"},
-      {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "状態と期限も更新"},
-      {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "folds": true, "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "CLI で読めないリンクを、アプリ内ブラウザのログインで読む"},
-      {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "folds": true, "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "アプリ内ブラウザのログインが必要"},
-      {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "folds": true, "words": "ターミナル シェル PC パソコン リモート", "phone": "シェル"},
-      {"id": "AiAcpShell", "name": "ACP のシェル", "look": "text", "folds": true, "words": "AI ACP エージェント ターミナル シェル WSL PowerShell", "phoneHidden": true}
+      {"id": "AiArrange", "name": "新しいタスクを整える", "look": "switch", "note": "リンクを読んでタイトルと説明を整える", "search": ["タスクを作ると、AI がリンクを読んでタイトルと説明を整える"]},
+      {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "状態と期限も更新", "search": ["タスクにコメントを書くと、AI が進捗・状態・期限を更新する"]},
+      {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "folds": true, "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "CLI で読めないリンクを、アプリ内ブラウザのログインで読む", "search": ["gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"]},
+      {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "folds": true, "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "アプリ内ブラウザのログインが必要", "search": ["Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"]},
+      {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "folds": true, "words": "ターミナル シェル PC パソコン リモート", "phone": "シェル", "search": ["AI のコマンドを動かすシェル"]},
+      {"id": "AiAcpShell", "name": "ACP のシェル", "look": "text", "folds": true, "words": "AI ACP エージェント ターミナル シェル WSL PowerShell", "phoneHidden": true, "search": ["ACP エージェントを起動する標準のシェル"]}
     ]},
     {"id": "AiRules", "name": "スキル", "icon": "scroll-text", "rows": [
       {"id": "AiRules", "name": "スキル", "look": "rule", "words": "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース"}
     ]},
     {"id": "AiRoutines", "name": "ルーティン", "icon": "calendar-clock", "rows": [
-      {"id": "AiRoutines", "name": "ルーティン", "look": "routine", "words": "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース", "note": "bot への指示を定期実行"}
+      {"id": "AiRoutines", "name": "ルーティン", "look": "routine", "words": "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース", "note": "bot への指示を定期実行", "search": ["決まった時刻に、bot がワークスペースで指示を実行する"]}
     ]},
     {"id": "AiSchedules", "name": "定時タスク", "icon": "alarm-clock", "rows": [
-      {"id": "AiSchedules", "name": "定時タスク", "look": "schedule", "words": "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース", "note": "タスクを定期作成"}
+      {"id": "AiSchedules", "name": "定時タスク", "look": "schedule", "words": "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース", "note": "タスクを定期作成", "search": ["決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"]}
     ]},
     {"id": "AiGithub", "name": "GitHub", "icon": "github", "rows": [
-      {"id": "AiAccount", "name": "gh のアカウント", "look": "github", "words": "gh ログイン PC パソコン リモート"},
-      {"id": "AiWatch", "name": "定期チェック", "look": "watch", "note": "issue・プルリクエストの進展をコメント"},
+      {"id": "AiAccount", "name": "gh のアカウント", "look": "github", "words": "gh ログイン PC パソコン リモート", "search": ["アカウント", "gh でログインしているアカウント"]},
+      {"id": "AiWatch", "name": "定期チェック", "look": "watch", "note": "issue・プルリクエストの進展をコメント", "search": ["タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"]},
       {"id": "AiWatchMinutes", "name": "間隔", "look": "chips", "folds": true},
       {"id": "AiWatchInstruction", "name": "AI への指示", "look": "area", "folds": true}
     ]},
     {"id": "AiCatch", "name": "外部通知", "icon": "inbox", "rows": [
-      {"id": "AiCatchOs", "name": "ほかのアプリの通知", "look": "catch_os", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"},
-      {"id": "AiCatchBrowser", "name": "アプリ内ブラウザ", "look": "switch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"},
-      {"id": "AiCatchRules", "name": "ルール", "look": "catch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "note": "上から最初に一致したルールを使う"},
+      {"id": "AiCatchOs", "name": "ほかのアプリの通知", "look": "catch_os", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "search": ["OS の通知", "ほかのアプリの通知を受け取る"]},
+      {"id": "AiCatchBrowser", "name": "アプリ内ブラウザ", "look": "switch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "search": ["アプリ内ブラウザのページの通知を受け取る"]},
+      {"id": "AiCatchRules", "name": "ルール", "look": "catch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "note": "上から最初に一致したルールを使う", "search": ["上から順に見て、最初に合ったルールの指示でメイン bot が動く"]},
       {"id": "AiCatchRecent", "name": "最近の通知", "look": "caught", "folds": true, "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"}
     ]}
   ]},
@@ -181,7 +182,7 @@
   {"id": "Security", "name": "セキュリティ", "icon": "shield", "sections": [
     {"id": "Lock", "name": "ロック", "icon": "lock", "rows": [
       {"id": "LockOn", "name": "ロック", "look": "lock", "words": "パスキー Windows Hello Touch ID"},
-      {"id": "AutoLock", "name": "無操作で自動ロック", "look": "chips", "words": "時間", "nested": true},
+      {"id": "AutoLock", "name": "無操作で自動ロック", "look": "chips", "words": "時間", "nested": true, "search": ["自動でロック", "操作がないままこの時間がたつとロックする"]},
       {"id": "LockNow", "name": "今すぐロック", "look": "lock_now", "words": "ロック", "nested": true},
       {"id": "LockedNotices", "name": "ロック中の通知", "look": "chips", "words": "ロック 通知", "nested": true},
       {"id": "LockBot", "name": "ロック画面の bot", "look": "switch", "words": "ロック bot メイン 表示", "nested": true}

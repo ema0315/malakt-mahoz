@@ -738,7 +738,6 @@ pub struct MainView {
     pub outside_busy: bool,
     pub issued_ticket: Option<IssuedTicket>,
     pub notices: Vec<Notice>,
-    pub notice_tasks: HashMap<Id, Status>,
     notices_read_for: Option<Id>,
     pub unread_notices: u32,
     pub(crate) fresh_notices: std::collections::HashSet<String>,
@@ -1532,7 +1531,6 @@ impl MainView {
             outside_busy: false,
             issued_ticket: None,
             notices: Vec::new(),
-            notice_tasks: HashMap::new(),
             notices_read_for: None,
             unread_notices: 0,
             fresh_notices: Default::default(),
@@ -1828,7 +1826,6 @@ impl MainView {
         self.people = Vec::new();
         self.categories = Vec::new();
         self.notices = Vec::new();
-        self.notice_tasks = HashMap::new();
         self.unread_notices = 0;
         self.tasks = Default::default();
         self.visible = Rc::default();
@@ -1884,7 +1881,6 @@ impl MainView {
             Nav::Workspace(id) => store.listed_categories(id.as_str())?,
         };
         self.notices = store.notices(NOTICES_SHOWN)?;
-        self.notice_tasks = store.notice_task_statuses(NOTICES_SHOWN)?;
         self.unread_notices = store.unread_notice_count()?;
         self.tasks = match &self.nav {
             Nav::Home => Arc::new(Vec::new()),
@@ -2591,6 +2587,25 @@ impl MainView {
         for child in self.children.values().cloned().collect::<Vec<_>>() {
             child.update(cx, |child, cx| child.keep_own_typed(window, cx));
         }
+    }
+
+    pub(crate) fn has_draft(&self, cx: &App) -> bool {
+        let inputs = &self.inputs;
+        let written = |text: SharedString| !text.trim().is_empty();
+        self.holds_typed(cx)
+            || self.attaching > 0
+            || !self.task_typed.is_empty()
+            || written(inputs.comment.read(cx).value())
+            || written(inputs.subtask.read(cx).value())
+            || written(inputs.quick_add.read(cx).value())
+            || [&self.ai_pane, &self.hosted, &self.bot_pane]
+                .into_iter()
+                .flatten()
+                .any(|pane| pane.read(cx).has_draft(cx))
+            || self
+                .children
+                .values()
+                .any(|child| child.read(cx).has_draft(cx))
     }
 
     pub(crate) fn drop_bot_pane(&mut self, cx: &mut Context<Self>) {
@@ -5412,6 +5427,12 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn toggle_smart_update(&mut self, cx: &mut Context<Self>) {
+        let on = !crate::update::smart(cx);
+        self.error = crate::update::set_smart(on, cx).err().map(Into::into);
+        cx.notify();
+    }
+
     pub fn update_now(&mut self, cx: &mut Context<Self>) {
         self.error = crate::update::install_and_restart(cx).err().map(Into::into);
         cx.notify();
@@ -5588,20 +5609,6 @@ impl MainView {
         self.query.tab = tab.unwrap_or(view::Tab::Closed);
         self.go(Nav::All, cx);
         self.open_panel(&task_id, window, cx);
-    }
-
-    pub fn check_notice(&mut self, id: &str, cx: &mut Context<Self>) {
-        let known = self
-            .notices
-            .iter()
-            .find(|n| n.id == id)
-            .and_then(|n| n.task_id.as_ref())
-            .is_some_and(|task| self.notice_tasks.contains_key(task));
-        if !known {
-            return;
-        }
-        let act = Act::CheckNotice { id: id.to_owned() };
-        self.act(act, cx);
     }
 
     fn read_shown_task_notices(&mut self, cx: &mut Context<Self>) {

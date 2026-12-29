@@ -73,7 +73,6 @@ Ctrl+B のあとに押すキー	Keys pressed after Ctrl+B
 「{name}」の設定	Settings for "{name}"
 「{name}」を本当に削除していいですか？	Delete "{name}"?
 「{text}」にレビューコメントを付けます	Adding a review comment on "{text}"
-「{title}」を完了にする	Mark "{title}" as done
 この PC にありません	Not on this PC
 この PC のみ	This PC only
 このタスクでターミナルを開く	Open terminal for this task
@@ -233,3 +232,14 @@ yyyy・yy・mm・dd が日付、/ で入れ子	yyyy, yy, mm and dd are dates; / 
 何か送ってみる	Send a message
 アーリーアップデート	Early updates
 リリース候補版をお届け！	Get release candidates!
+すべてのワークスペースをファイルに書き出す	Export all workspaces to a file
+アプリ内ブラウザのダウンロードと PDF の保存先	Where in-app browser downloads and PDFs are saved
+アプリ内ブラウザのログインの情報とキャッシュ	Sign-in data and cache of the in-app browser
+ウィンドウを閉じたときに新しいバージョンにする	Update to the new version when the window closes
+カードで表示	Show as cards
+一覧の行の間隔	Spacing between list rows
+乗せたとき・押したときの見え方	Look on hover and press
+保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）	Create dated folders in the download location (yyyy, yy, mm and dd are the date, / nests folders)
+操作がないままこの時間がたつとロックする	Lock after this long without activity
+スマートアップデート	Smart updates
+作業がないときに再起動して更新	Restart and update when nothing is in progress

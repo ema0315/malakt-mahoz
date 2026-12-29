@@ -820,6 +820,7 @@ impl MainView {
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
             "early_update": crate::update::early(cx),
+            "smart_update": crate::update::smart(cx),
             "update_ready": crate::update::ready_version(cx).map(|v| {
                 malakt_update::commit_of(&v)
                     .map_or_else(|| v.to_string(), |_| malakt_update::title(&v))
@@ -1201,6 +1202,7 @@ impl MainView {
         let autostart = bool_arg(args, "autostart")?;
         let auto_update = bool_arg(args, "auto_update")?;
         let early_update = bool_arg(args, "early_update")?;
+        let smart_update = bool_arg(args, "smart_update")?;
         let keys = match str_arg(args, "pane_keys") {
             None => None,
             Some(code) => Some(
@@ -1237,6 +1239,9 @@ impl MainView {
         if let Some(on) = early_update {
             crate::update::set_early(on, cx)?;
         }
+        if let Some(on) = smart_update {
+            crate::update::set_smart(on, cx)?;
+        }
         if let Some(keys) = keys {
             self.set_pane_keys(keys, cx);
             if self.pane_keys != keys {
@@ -1255,6 +1260,7 @@ impl MainView {
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
             "early_update": crate::update::early(cx),
+            "smart_update": crate::update::smart(cx),
             "pane_keys": self.pane_keys.code(),
             "settings_layout": self.settings_arrange.code(),
         }))

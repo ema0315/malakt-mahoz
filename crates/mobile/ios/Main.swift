@@ -13,7 +13,7 @@ final class Launch: UIResponder, UIApplicationDelegate {
 }
 
 final class Stage: UIHostingController<App> {
-    override var preferredStatusBarStyle: UIStatusBarStyle { Look.ready ? (C.deep ? .lightContent : .darkContent) : .default }
+    override var preferredStatusBarStyle: UIStatusBarStyle { Look.ready ? (Look.overhead ?? C.deep ? .lightContent : .darkContent) : .default }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()

@@ -327,6 +327,10 @@ impl Syncer {
         self.running.contains(account_id)
     }
 
+    pub(crate) fn any_busy(&self) -> bool {
+        !self.running.is_empty()
+    }
+
     pub fn state(&self, account_id: &str) -> State {
         self.states.get(account_id).cloned().unwrap_or_default()
     }
@@ -535,7 +539,7 @@ impl Syncer {
                         }
                     }
                 }
-                if saved.errors.is_empty() && saved.offline.is_empty() {
+                if saved.offline.is_empty() {
                     if let Ok(input) = store.caldav_input(&id) {
                         saved.settled = Some(fingerprint(&input));
                     }

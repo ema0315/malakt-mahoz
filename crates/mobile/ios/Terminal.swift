@@ -655,6 +655,7 @@ private struct Consoles: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .clipShape(Capsule())
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             if !terminal.background.isEmpty || !terminal.behind.isEmpty {
                 Btn(icon: "layers", fill: .ghost, size: .xs, tip: tr("バックグラウンド"), tag: "pane-background", place: { rect in

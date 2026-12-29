@@ -39,6 +39,12 @@ extension EnvironmentValues {
 
 func faded(_ shown: Bool, _ settled: Bool) -> Double { !shown ? 0.02 : settled ? 1 : 0.999 }
 
+struct Overhead: PreferenceKey {
+    static let defaultValue: Bool? = nil
+
+    static func reduce(value: inout Bool?, nextValue: () -> Bool?) { value = value ?? nextValue() }
+}
+
 struct Ground: PreferenceKey {
     static let busy = 0.62
     static let defaultValue: Double = 0

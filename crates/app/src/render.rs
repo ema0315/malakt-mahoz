@@ -535,6 +535,7 @@ pub(crate) enum SettingKey {
     Version,
     AutoUpdate,
     EarlyUpdate,
+    SmartUpdate,
     Export,
     Import,
     Download(crate::download_settings::DownloadRow),
@@ -9761,14 +9762,22 @@ impl MainView {
                 SettingKey::Density,
                 say!("密度"),
                 None,
-                crate::theme::Density::ALL.map(|d| d.label()).join(" "),
+                format!(
+                    "{} {}",
+                    crate::theme::Density::ALL.map(|d| d.label()).join(" "),
+                    list(&[mark!("一覧の行の間隔")])
+                ),
             ),
             Setting::new(
                 Section::Display,
                 SettingKey::Feel,
                 say!("ホバー"),
                 None,
-                crate::theme::Feel::ALL.map(|f| f.label()).join(" "),
+                format!(
+                    "{} {}",
+                    crate::theme::Feel::ALL.map(|f| f.label()).join(" "),
+                    list(&[mark!("乗せたとき・押したときの見え方")])
+                ),
             ),
             Setting::new(
                 Section::Display,
@@ -9782,7 +9791,11 @@ impl MainView {
                 SettingKey::Cards,
                 say!("一覧をカードで表示"),
                 None,
-                list(&[mark!("カード")]),
+                list(&[
+                    mark!("カードで表示"),
+                    mark!("タスクの一覧"),
+                    mark!("カード"),
+                ]),
             ),
             Setting::new(
                 Section::Display,
@@ -9828,7 +9841,7 @@ impl MainView {
                 SettingKey::Ai(row_kind),
                 row_kind.name(),
                 row_kind.note(),
-                row_kind.words().to_owned(),
+                format!("{} {}", row_kind.words(), list(row_kind.former())),
             ));
         }
         all.push(Setting::new(
@@ -9845,7 +9858,11 @@ impl MainView {
                 SettingKey::AutoLock,
                 say!("無操作で自動ロック"),
                 None,
-                list(&[mark!("時間")]),
+                list(&[
+                    mark!("自動でロック"),
+                    mark!("操作がないままこの時間がたつとロックする"),
+                    mark!("時間"),
+                ]),
             ));
             all.push(Setting::new(
                 Section::Lock,
@@ -10067,7 +10084,11 @@ impl MainView {
                 SettingKey::AutoUpdate,
                 say!("自動アップデート"),
                 Some(say!("ウィンドウを閉じたときに更新")),
-                list(&[mark!("更新"), mark!("バージョン")]),
+                list(&[
+                    mark!("ウィンドウを閉じたときに新しいバージョンにする"),
+                    mark!("更新"),
+                    mark!("バージョン"),
+                ]),
             ));
             all.push(Setting::new(
                 Section::Update,
@@ -10075,6 +10096,13 @@ impl MainView {
                 say!("アーリーアップデート"),
                 Some(say!("リリース候補版をお届け！")),
                 list(&[mark!("更新"), mark!("バージョン")]),
+            ));
+            all.push(Setting::new(
+                Section::Update,
+                SettingKey::SmartUpdate,
+                say!("スマートアップデート"),
+                Some(say!("作業がないときに再起動して更新")),
+                list(&[mark!("更新"), mark!("再起動"), mark!("バージョン")]),
             ));
         }
         let mut people = list(&[
@@ -10223,7 +10251,12 @@ impl MainView {
                 SettingKey::Export,
                 say!("エクスポート"),
                 Some(say!("すべてのワークスペース")),
-                list(&[mark!("書き出し"), mark!("バックアップ"), mark!("保存")]),
+                list(&[
+                    mark!("すべてのワークスペースをファイルに書き出す"),
+                    mark!("書き出し"),
+                    mark!("バックアップ"),
+                    mark!("保存"),
+                ]),
             ),
             Setting::new(
                 Section::Data,
@@ -10238,6 +10271,7 @@ impl MainView {
                 say!("ダウンロードの保存先"),
                 None,
                 list(&[
+                    mark!("アプリ内ブラウザのダウンロードと PDF の保存先"),
                     mark!("ダウンロード"),
                     mark!("保存先"),
                     mark!("フォルダー"),
@@ -10263,6 +10297,7 @@ impl MainView {
                 say!("日付のフォルダ"),
                 Some(say!("yyyy・yy・mm・dd が日付、/ で入れ子")),
                 list(&[
+                    mark!("保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）"),
                     mark!("ダウンロード"),
                     mark!("日付"),
                     mark!("フォルダー"),
@@ -10277,6 +10312,7 @@ impl MainView {
                 say!("ブラウザのデータ"),
                 Some(say!("ログイン情報とキャッシュ")),
                 list(&[
+                    mark!("アプリ内ブラウザのログインの情報とキャッシュ"),
                     mark!("ブラウザ"),
                     "Cookie",
                     mark!("キャッシュ"),
@@ -11262,6 +11298,16 @@ impl MainView {
                         on,
                         Switch::new("early-update-switch").checked(on).on_click(
                             cx.listener(|this, _: &bool, _, cx| this.toggle_early_update(cx)),
+                        ),
+                        cx,
+                    )
+                }
+                SettingKey::SmartUpdate => {
+                    let on = crate::update::smart(cx);
+                    on_off(
+                        on,
+                        Switch::new("smart-update-switch").checked(on).on_click(
+                            cx.listener(|this, _: &bool, _, cx| this.toggle_smart_update(cx)),
                         ),
                         cx,
                     )
@@ -13802,42 +13848,13 @@ impl MainView {
                         .child(section),
                 );
             }
-            let status = n
-                .task_id
-                .as_ref()
-                .filter(|_| n.checkable())
-                .and_then(|t| self.notice_tasks.get(t).copied());
-            let lead = div()
-                .w_6()
-                .flex_none()
-                .flex()
-                .justify_center()
-                .map(|d| match status {
-                    Some(status) => {
-                        let id = id.clone();
-                        d.child(
-                            Checkbox::new(("notice-done", ix))
-                                .py(px(4.))
-                                .my(px(-4.))
-                                .accessibility_label(say!(
-                                    "「{title}」を完了にする",
-                                    title = n.task_title
-                                ))
-                                .checked(!status.is_open())
-                                .on_click(cx.listener(move |this, _: &bool, _, cx| {
-                                    cx.stop_propagation();
-                                    this.check_notice(&id, cx)
-                                })),
-                        )
-                    }
-                    None => d.child(app_icon(n.icon()).text_color(
-                        if n.kind == NoticeKind::Fault {
-                            theme.danger
-                        } else {
-                            theme.muted_foreground
-                        },
-                    )),
-                });
+            let lead = div().w_6().flex_none().flex().justify_center().child(
+                app_icon(n.icon()).text_color(if n.kind == NoticeKind::Fault {
+                    theme.danger
+                } else {
+                    theme.muted_foreground
+                }),
+            );
             let summary = n.summary();
             let place = n.failure().and_then(|failure| failure.place);
             let opened = self.opened_notice.as_deref() == Some(n.id.as_str());

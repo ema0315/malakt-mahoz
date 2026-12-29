@@ -444,6 +444,19 @@ fn each_tested_os_asks_for_its_early_build_only_from_main() {
 }
 
 #[test]
+fn the_own_mac_runs_half_as_many_tests_at_once_as_it_has_cores() {
+    let workflow = checked_out(script("../.github/workflows/ci.yml"));
+    let (before, _) = workflow
+        .split_once("      - name: ホームを分けてテストを実行する\n")
+        .unwrap();
+    let (_, step) = before.rsplit_once("      - name: ").unwrap();
+    assert!(step.contains("        if: matrix.own\n"));
+    assert!(step.contains(
+        "echo \"RUST_TEST_THREADS=$(($(sysctl -n hw.physicalcpu) / 2))\" >> \"$GITHUB_ENV\"\n"
+    ));
+}
+
+#[test]
 fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
     let early = checked_out(script("../.github/workflows/early.yml"));
     let release = checked_out(script("../.github/workflows/release.yml"));
@@ -551,6 +564,27 @@ fn an_early_build_goes_on_when_another_os_already_put_the_shared_file() {
     assert!(early
         .calls()
         .ends_with("dist/malakt-mahoz-early-windows-x86_64.zip.sha256 --clobber\n"));
+}
+
+#[test]
+fn a_shell_variable_before_japanese_text_is_braced_for_the_old_bash_of_the_mac() {
+    let mut found = Vec::new();
+    for folder in ["../scripts", "../.github/workflows", "../.githooks"] {
+        for file in std::fs::read_dir(script(folder)).unwrap() {
+            let path = file.unwrap().path();
+            let text = checked_out(&path);
+            for after in text.split('$').skip(1) {
+                let name = after.len()
+                    - after
+                        .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        .len();
+                if name > 0 && after[name..].starts_with(|c: char| !c.is_ascii()) {
+                    found.push(format!("{}: ${}", path.display(), &after[..name]));
+                }
+            }
+        }
+    }
+    assert_eq!(found, Vec::<String>::new());
 }
 
 #[cfg(unix)]
