@@ -15318,21 +15318,14 @@ fn start_at_the_bot_step_of_the_tutorial(cx: &mut TestAppContext) -> World {
 }
 
 fn hints_here(cx: &mut TestAppContext, here: &Here) -> bool {
-    let mut on = here.cx(cx);
-    let mut found = false;
-    look(&mut on, here.window, |window, _| {
-        found = window.try_find("tutorial-send").is_some()
-            || window.try_find("tutorial-choose").is_some();
-    });
-    found
+    found_here(cx, here, "tutorial-send") || found_here(cx, here, "tutorial-choose")
 }
 
 fn closing_the_bot_hint_here_is_saved(cx: &mut TestAppContext, spot: Spot) {
     let world = start_at_the_bot_step_of_the_tutorial(cx);
     let here = place(cx, &world, spot, &world.a.id);
     assert!(hints_here(cx, &here), "{spot:?}");
-    let mut on = here.cx(cx);
-    click(&mut on, here.window, "tutorial-hint-close");
+    click_here(cx, &here, "tutorial-hint-close");
     assert!(!hints_here(cx, &here), "{spot:?}");
     assert!(!store(cx, |s| s.tutorial().unwrap()).on, "{spot:?}");
 }

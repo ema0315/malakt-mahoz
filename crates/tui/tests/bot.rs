@@ -321,7 +321,8 @@ impl Table {
             let store = &mut self.room.store;
             match self.inbox.recv_timeout(Duration::from_secs(2)).unwrap() {
                 Msg::Bot(id) => {
-                    self.errands.hear(&id, store, &self.minds).unwrap().unwrap();
+                    let heard = self.errands.hear(&id, store, &self.minds);
+                    heard.transpose().unwrap();
                 }
                 Msg::Errand(told) => {
                     self.errands.told(told, store, &self.minds, &db).unwrap();

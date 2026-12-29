@@ -263,7 +263,7 @@ fn sync_now_reads_the_calendars_again(cx: &mut TestAppContext) {
     });
     settle(cx, window);
     look(cx, window, |window, _| {
-        assert_eq!(window.find("caldav-sync").disabled(), Some(false));
+        assert_eq!(window.find("caldav-sync").disabled(), None);
     });
     assert_eq!(asked.load(Ordering::SeqCst), 2);
     assert_eq!(
