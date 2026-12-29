@@ -538,7 +538,7 @@ impl MainView {
         }
         let body = col()
             .gap_3()
-            .child(list)
+            .when(!plugin.manifest.settings.is_empty(), |d| d.child(list))
             .when(
                 plugin.manifest.allows(malakt_plugins::Permission::Files),
                 |d| d.child(self.plugin_files_editor(&plugin, cx)),
