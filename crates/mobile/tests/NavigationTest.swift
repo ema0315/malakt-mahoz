@@ -2313,7 +2313,7 @@ private let turnLimit = 120
     }
 
     private func modelSheet() async throws {
-        _ = try await talking("cat")
+        let talk = try await talking("cat")
         let chosen = try recommending()
         func served() -> Served { Seat(m: m, fit: m.fitting).served() }
         func height(_ tag: String) -> CGFloat { button(tag).map { $0.convert($0.bounds, to: window).minY } ?? -1 }
@@ -2326,7 +2326,7 @@ private let turnLimit = 120
         check(order == order.sorted() && order.first ?? -1 >= 0, "service, models, effort and other models: \(order)")
         let last = picks.last ?? ""
         await tap("model:" + last)
-        await wait("chosen recommended model") { served().model == last && button("sheet-models") == nil }
+        await wait("chosen recommended model") { talk.served().model == last && button("sheet-models") == nil }
     }
 
     private func promoted() async -> Bool {
