@@ -66,6 +66,48 @@ pub struct Places<'a> {
     pub scratch: Option<&'a str>,
 }
 
+const FILE_DELETERS: [&str; 8] = [
+    "rm",
+    "rmdir",
+    "unlink",
+    "del",
+    "erase",
+    "rd",
+    "remove-item",
+    "ri",
+];
+
+fn first_program(words: &[String]) -> Option<usize> {
+    words.iter().position(|word| {
+        let skipped = BEFORE.contains(&program(word).as_str())
+            || word.starts_with('-')
+            || word.contains('=')
+            || word
+                .chars()
+                .all(|c| c.is_ascii_digit() || "smhd.".contains(c))
+                && word.contains(|c: char| c.is_ascii_digit());
+        !skipped
+    })
+}
+
+pub fn deletes_files(line: &str) -> bool {
+    parts(line).iter().any(|words| {
+        let Some(start) = first_program(words) else {
+            return false;
+        };
+        let name = program(&words[start]);
+        if SHELLS.contains(&name.as_str()) {
+            let inner: Vec<&str> = words[start + 1..]
+                .iter()
+                .map(String::as_str)
+                .filter(|w| !w.starts_with('-') && !matches!(*w, "/c" | "/k"))
+                .collect();
+            return deletes_files(&inner.join(" "));
+        }
+        FILE_DELETERS.contains(&name.as_str())
+    })
+}
+
 pub fn command(line: &str, places: Places) -> Harm {
     command_in(None, line, places)
 }
@@ -101,7 +143,7 @@ fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -
         }
     };
     let mut worst = Harm::None;
-    let mut rest: Vec<&str> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
     let mut words_left = words.iter().map(String::as_str);
     while let Some(word) = words_left.next() {
         if word == ">" {
@@ -109,24 +151,15 @@ fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -
                 worst = worst.max(touches(target));
             }
         } else {
-            rest.push(word);
+            rest.push(word.to_owned());
         }
     }
-    let start = rest.iter().position(|word| {
-        let skipped = BEFORE.contains(&program(word).as_str())
-            || word.starts_with('-')
-            || word.contains('=')
-            || word
-                .chars()
-                .all(|c| c.is_ascii_digit() || "smhd.".contains(c))
-                && word.contains(|c: char| c.is_ascii_digit());
-        !skipped
-    });
-    let Some(start) = start else {
+    let Some(start) = first_program(&rest) else {
         return worst;
     };
-    let name = program(rest[start]);
-    let args = &rest[start + 1..];
+    let name = program(&rest[start]);
+    let args: Vec<&str> = rest[start + 1..].iter().map(String::as_str).collect();
+    let args = args.as_slice();
     let lower: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
     let has = |flag: &str| lower.iter().any(|a| a == flag);
     let windows = WINDOWS_FLAGGED.contains(&name.as_str());
@@ -551,6 +584,28 @@ mod tests {
             scratch: Some("/tmp/malakt-mahoz-staged-7"),
         };
         command(line, places)
+    }
+
+    #[test]
+    fn a_command_that_deletes_files_is_told_apart_from_other_losses() {
+        for line in [
+            "rm -rf /y9fz3wqd",
+            "if (Test-Path -LiteralPath $a) { Remove-Item -LiteralPath $a -Recurse -Force }; New-Item $a",
+            "sudo rm k3vb8wza",
+            "cmd /c del /q k3vb8wza",
+            "bash -lc 'rm k3vb8wza'",
+        ] {
+            assert!(deletes_files(line), "{line}");
+        }
+        for line in [
+            "git reset --hard",
+            "git rm k3vb8wza",
+            "wsl -- rm k3vb8wza",
+            "echo rm",
+            "New-Item -ItemType Directory k3vb8wza",
+        ] {
+            assert!(!deletes_files(line), "{line}");
+        }
     }
 
     #[test]
