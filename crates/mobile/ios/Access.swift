@@ -406,7 +406,7 @@ private struct KeyName: View {
     }
 
     private func leave() {
-        if access.wording == nil && InputKeeper.removed { return }
+        if access.wording == nil && InputKeeper.removed { return focus.request() }
         save(access.wording ?? name)
     }
 }
