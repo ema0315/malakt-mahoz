@@ -379,7 +379,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                     .into(),
                 theme.foreground,
             ),
-            Item::Files(files) => (
+            Item::Files(files) | Item::Made(files) => (
                 files
                     .iter()
                     .map(|f| say!("「{name}」", name = f.name))
@@ -5056,6 +5056,17 @@ impl AiPane {
                         ),
                 )
                 .children(self.waiting_mark(ix, pane, cx))
+                .into_any_element(),
+            Item::Made(files) => row()
+                .id(("ai-made", ix))
+                .flex_wrap()
+                .gap_1()
+                .children(
+                    files
+                        .iter()
+                        .enumerate()
+                        .map(|(n, file)| sent_file(n, file, &self.session, cx)),
+                )
                 .into_any_element(),
             Item::User(_) if self.editing == Some(ix) => {
                 let value = self.edit_input.read(cx).value();

@@ -559,6 +559,12 @@ impl Host for Desk {
     }
 
     fn made(&self, _: &str, call: &ToolCall, output: &str) -> Vec<Value> {
+        if call.name == malakt_ai::tools::GENERATE_IMAGE {
+            return made_image(output)
+                .map(|item| item_json(&item))
+                .into_iter()
+                .collect();
+        }
         if call.name != crate::term::bot::TOOL {
             return Vec::new();
         }

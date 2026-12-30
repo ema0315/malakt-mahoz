@@ -114,6 +114,69 @@ pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String>
     Ok(text)
 }
 
+pub struct CursorWeb;
+
+impl crate::cursor_api::Web for CursorWeb {
+    fn call(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: Option<&Value>,
+    ) -> Result<crate::cursor_api::Answered, String> {
+        let response = match body {
+            Some(body) => {
+                let mut request = agent().post(url);
+                for (name, value) in headers {
+                    request = request.header(*name, value);
+                }
+                request.send_json(body)
+            }
+            None => {
+                let mut request = agent().get(url);
+                for (name, value) in headers {
+                    request = request.header(*name, value);
+                }
+                request.call()
+            }
+        };
+        let mut response = response.map_err(|e| unreached(url, &e))?;
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok());
+        Ok(crate::cursor_api::Answered {
+            status: response.status().as_u16(),
+            retry_after,
+            body: response.body_mut().read_to_string().map_err(unreadable)?,
+        })
+    }
+
+    fn listen(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        line: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<u16, String> {
+        let mut request = agent_with(STREAM_TIMEOUT).get(url);
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        let mut response = request.call().map_err(|e| unreached(url, &e))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Ok(status);
+        }
+        let reader = std::io::BufReader::new(response.body_mut().as_reader());
+        for read in std::io::BufRead::lines(reader) {
+            if !line(&read.map_err(unreadable)?) {
+                break;
+            }
+        }
+        Ok(status)
+    }
+}
+
 pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), String> {
     let here = url.starts_with("http://127.0.0.1:");
     let timeout = if here { PROBE_HERE } else { PROBE_AWAY };

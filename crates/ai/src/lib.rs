@@ -24,6 +24,10 @@ pub mod context;
 pub mod control;
 #[cfg(feature = "desktop")]
 pub mod cursor;
+#[cfg(feature = "desktop")]
+pub mod cursor_api;
+#[cfg(feature = "desktop")]
+pub mod cursor_hook;
 pub mod doing;
 
 #[cfg(feature = "files")]
@@ -42,6 +46,8 @@ mod handing;
 pub mod harm;
 #[cfg(feature = "desktop")]
 pub mod http;
+#[cfg(feature = "desktop")]
+pub mod imagine;
 #[cfg(feature = "desktop")]
 pub mod inputs;
 #[cfg(all(feature = "desktop", any(windows, test)))]
