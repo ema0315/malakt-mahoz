@@ -3,6 +3,15 @@ use serde_json::Value;
 
 const TARGET: usize = 40;
 
+pub fn since_here(told: &Value, now: i64) -> Option<i64> {
+    let since = told["since"].as_i64()?;
+    Some(
+        told["now"]
+            .as_i64()
+            .map_or(since, |then| now - (then - since)),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Read,
@@ -187,6 +196,18 @@ mod tests {
         assert_eq!(calls.now(), Some("考え中"));
         calls.wrote();
         assert_eq!(calls.now(), None);
+    }
+
+    #[test]
+    fn a_start_told_by_another_clock_keeps_the_time_it_has_run() {
+        let told = serde_json::json!({"since": 500_000, "now": 530_000});
+        assert_eq!(since_here(&told, 9_000_000), Some(8_970_000));
+        let own = serde_json::json!({"since": 500_000});
+        assert_eq!(since_here(&own, 9_000_000), Some(500_000));
+        assert_eq!(
+            since_here(&serde_json::json!({"since": null}), 9_000_000),
+            None
+        );
     }
 
     #[test]

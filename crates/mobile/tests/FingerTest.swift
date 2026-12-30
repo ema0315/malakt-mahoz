@@ -668,6 +668,21 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheLastEntryOfTheModelSheetIsReachedByTheFinger() {
+        continueAfterFailure = true
+        let app = self.app
+        app.launchEnvironment["MALAKT_FINGER_PICKER"] = "recommended"
+        app.launch()
+        guard wait("bot with a service", 120, { thing("model").exists }) else { return }
+        touch("model")
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'model:'"))
+        guard wait("recommended models", 30, { Set(rows.allElementsBoundByIndex.map(\.identifier)).count > 4 }) else { return }
+        up()
+        touch("sheet-models")
+        wait("other models opened from the last entry") { thing("sheet-back").exists }
+    }
+
+    @MainActor
     func testTheUsageOfAPcPutsTheKeyboardAway() {
         continueAfterFailure = true
         let app = self.app

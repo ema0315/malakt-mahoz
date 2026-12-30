@@ -1500,6 +1500,7 @@ macro_rules! glance {
         Glance {
             items: &$from.items,
             busy: $from.busy,
+            since: $from.busy_since,
             streaming: $from.streaming.as_ref(),
             cli_doing: $from
                 .cli_doing
@@ -1533,6 +1534,7 @@ fn running_tool(items: &[Item]) -> Option<SharedString> {
 pub(crate) struct Glance<'a> {
     pub items: &'a [Item],
     pub busy: bool,
+    pub since: Option<i64>,
     pub streaming: Option<&'a String>,
     cli_doing: Option<&'a str>,
     shelling: bool,
@@ -10298,7 +10300,9 @@ impl Session {
         let Some((agent, chosen)) = found else {
             return;
         };
-        let shell = crate::term::agent_shell(chosen.as_deref(), cx);
+        let shell = malakt_ai::acp::sign_in_shell(agent.name)
+            .unwrap_or_else(|| crate::term::agent_shell(chosen.as_deref(), cx));
+        let chosen = chosen.filter(|id| crate::term::agent_shell(Some(id.as_str()), cx) == shell);
         let line = malakt_ai::acp::sign_in_line(agent.base, &shell);
         crate::term::shared(cx).update(cx, |terms, cx| {
             terms.open_to_sign_in(chosen.as_deref(), &shell, &line, cx)
@@ -12054,7 +12058,13 @@ impl Session {
             let (provider, value) = match cli {
                 Cli::Acp(provider, compat) => (
                     provider,
-                    Self::ask_acp(this, provider, compat, &seat, ask, cx).await?,
+                    Self::ask_acp(this, provider, compat, &seat, ask, cx)
+                        .await
+                        .inspect_err(|_| {
+                            if malakt_ai::acp::is_signed_out(compat.name) {
+                                malakt_ai::acp::signed_out_in(compat.name, &seat.shell);
+                            }
+                        })?,
                 ),
                 Cli::Cursor => (
                     Provider::Cursor,
@@ -12629,7 +12639,7 @@ impl Session {
         }
         if name == crate::browser::CALL_TOOL {
             let asked = crate::ai_tools::confirmation_text(name, &call.args);
-            let clip = crate::browser::show_clip(call, cx);
+            let clip = crate::browser::show_call(&self.conversation, call, cx);
             let url = crate::browser::page_url(&call.args, cx);
             return [Some(asked), clip, url]
                 .into_iter()
@@ -12722,7 +12732,10 @@ impl Session {
             };
         }
         if name == crate::browser::CALL_TOOL {
-            let shown = crate::browser::shown_clip(call);
+            let conversation = this
+                .read_with(cx, |s, _| s.conversation.clone())
+                .map_err(gone)?;
+            let shown = crate::browser::shown_call(&conversation, call);
             let called = crate::browser::call_page_tool(&call.args, shown, cx).await;
             if let Ok(output) = &called {
                 Self::note_page(this, call, output, cx)?;

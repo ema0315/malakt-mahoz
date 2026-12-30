@@ -3706,7 +3706,10 @@ fn a_phone_follows_an_answer_it_did_not_ask_for(cx: &mut TestAppContext) {
     let follow = json!({"do": "follow", "chat": chat});
     assert_eq!(other.ask(cx, follow)["ok"]["running"], true);
     other.hears(cx, "途中の返事が届く", |said| {
-        said["text"] == "書生という" && said["running"] == true
+        said["text"] == "書生という"
+            && said["running"] == true
+            && said["now"].as_i64() >= said["since"].as_i64()
+            && said["since"].is_i64()
     });
 }
 

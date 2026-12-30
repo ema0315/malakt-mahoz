@@ -531,6 +531,8 @@ pub struct PageShown {
     opened: Option<u64>,
     #[serde(default)]
     rereading: bool,
+    #[serde(default)]
+    bot: Option<(String, String)>,
 }
 
 impl Page {
@@ -557,6 +559,7 @@ impl Page {
             },
             opened: self.opened,
             rereading: self.rereading,
+            bot: self.bot.clone(),
         })
     }
 
@@ -593,6 +596,7 @@ impl Page {
         self.find_missing = shown.find_missing;
         self.held = shown.held;
         self.opened = shown.opened;
+        self.bot = shown.bot;
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -5935,6 +5939,19 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
 }
 
 impl Terms {
+    pub(crate) fn note_page_bot(&mut self, id: u64, bot: (String, String), cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::PageBot {
+            id,
+            bot: bot.clone(),
+        }) {
+            return;
+        }
+        if let Some(page) = self.page_mut(id) {
+            page.bot = Some(bot);
+            cx.notify();
+        }
+    }
+
     fn closable(&self, id: u64, bot: &str) -> Result<Option<Rc<dyn Engine>>, &'static str> {
         let Some(page) = self.page(id).filter(|page| page.reader.is_none()) else {
             return Err(match self.tab(id) {
@@ -5966,11 +5983,9 @@ pub fn note_bot(args: &Value, output: &str, bot: (String, String), cx: &mut App)
         .or_else(|| args.get("tab"))
         .and_then(Value::as_u64);
     let terms = term::shared(cx);
-    terms.update(cx, |terms, _| {
-        if let Some(page) = id.and_then(|id| terms.page_mut(id)) {
-            page.bot = Some(bot);
-        }
-    });
+    if let Some(id) = id {
+        terms.update(cx, |terms, cx| terms.note_page_bot(id, bot, cx));
+    }
 }
 
 async fn busy_reason(engine: Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) -> Option<&'static str> {
@@ -6132,10 +6147,16 @@ pub fn page_url(args: &Value, cx: &App) -> Option<String> {
     terms.page(id).map(|page| page.url.clone())
 }
 
-static SHOWN_CLIPS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+static SHOWN_CALLS: std::sync::Mutex<Vec<(String, Shown)>> = std::sync::Mutex::new(Vec::new());
 
-fn clip_key(call: &ToolCall) -> String {
-    format!("{} {}", call.id, call.args)
+#[derive(Debug, Clone)]
+pub struct Shown {
+    clip: Option<u64>,
+    page: Option<(u64, String)>,
+}
+
+fn clip_key(conversation: &str, call: &ToolCall) -> String {
+    format!("{conversation} {} {}", call.id, call.args)
 }
 
 fn fingerprint(clip: Option<&Clip>) -> u64 {
@@ -6157,32 +6178,41 @@ fn clipboard(cx: &App) -> Option<Clip> {
     }
 }
 
-pub fn show_clip(call: &ToolCall, cx: &App) -> Option<String> {
-    if !page_files::clips(&call.args) {
-        return None;
+pub fn show_call(conversation: &str, call: &ToolCall, cx: &App) -> Option<String> {
+    let clips = page_files::clips(&call.args);
+    let clip = clips.then(|| clipboard(cx));
+    let tab = call.args.get("tab").and_then(Value::as_u64);
+    let terms = term::shared(cx);
+    let terms = terms.read(cx);
+    let shown = Shown {
+        clip: clip.as_ref().map(|clip| fingerprint(clip.as_ref())),
+        page: terms
+            .target_page(tab)
+            .and_then(|id| terms.page(id).map(|page| (id, page.url.clone()))),
+    };
+    let key = clip_key(conversation, call);
+    if let Ok(mut calls) = SHOWN_CALLS.lock() {
+        calls.retain(|(asked, _)| *asked != key);
+        calls.push((key, shown));
     }
-    let clip = clipboard(cx);
-    let key = clip_key(call);
-    if let Ok(mut shown) = SHOWN_CLIPS.lock() {
-        shown.retain(|(asked, _)| *asked != key);
-        shown.push((key, fingerprint(clip.as_ref())));
-    }
-    Some(clip.map_or_else(
-        || say!("クリップボードに、送れる画像・文字・ファイル 1 つがありません").into(),
-        |clip| clip.described(),
-    ))
+    clip.map(|clip| {
+        clip.map_or_else(
+            || say!("クリップボードに、送れる画像・文字・ファイル 1 つがありません").into(),
+            |clip| clip.described(),
+        )
+    })
 }
 
-pub fn shown_clip(call: &ToolCall) -> Option<u64> {
-    let key = clip_key(call);
-    let mut shown = SHOWN_CLIPS.lock().ok()?;
-    let at = shown.iter().position(|(asked, _)| *asked == key)?;
-    Some(shown.remove(at).1)
+pub fn shown_call(conversation: &str, call: &ToolCall) -> Option<Shown> {
+    let key = clip_key(conversation, call);
+    let mut calls = SHOWN_CALLS.lock().ok()?;
+    let at = calls.iter().position(|(asked, _)| *asked == key)?;
+    Some(calls.remove(at).1)
 }
 
 pub async fn call_page_tool(
     args: &Value,
-    shown: Option<u64>,
+    shown: Option<Shown>,
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<String, String> {
     let name = args
@@ -6199,7 +6229,8 @@ pub async fn call_page_tool(
     } else {
         None
     };
-    if shown.is_some_and(|shown| shown != fingerprint(clip.as_ref())) {
+    let asked = shown.as_ref().and_then(|shown| shown.clip);
+    if asked.is_some_and(|asked| asked != fingerprint(clip.as_ref())) {
         return Err(say!(
             "確認のあとでクリップボードが変わったので、送っていません。もう一度呼んで、確認を取り直してください"
         )
@@ -6215,13 +6246,25 @@ pub async fn call_page_tool(
             .map_err(|_| malakt_words::tell(malakt_plugins::run::STOPPED).to_owned())??;
         made.insert((tool, path), told);
     }
+    let told = malakt_words::held();
     let filled = cx
         .background_executor()
-        .spawn(async move { page_files::fill(&input, clip.as_ref(), &made) })
+        .spawn(async move { told.run(|| page_files::fill(&input, clip.as_ref(), &made)) })
         .await?;
     let input = &filled.input;
-    let (id, engine, _) = page_engine(args, cx).await?;
+    let approved = shown.and_then(|shown| shown.page);
+    let mut aimed = args.clone();
+    if let Some((tab, _)) = &approved {
+        aimed["tab"] = json!(tab);
+    }
+    let (id, engine, _) = page_engine(&aimed, cx).await?;
     wait_for_page_tools(&engine, cx).await;
+    if approved.is_some_and(|(_, url)| cx.update(|cx| page_url(&aimed, cx)) != Some(url)) {
+        return Err(say!(
+            "確認のあとでページが変わったので、送っていません。もう一度呼んで、確認を取り直してください"
+        )
+        .into());
+    }
     let start = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}) : null))()",
         json!(name)

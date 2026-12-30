@@ -52,7 +52,7 @@ pub struct Branch {
     pub thread: Option<ThreadOf>,
 }
 
-fn since(room: &Room) -> Option<i64> {
+pub(super) fn since(room: &Room) -> Option<i64> {
     let run = room.run.as_ref()?;
     (!run.stopping || !room.next.is_empty()).then_some(run.since)
 }

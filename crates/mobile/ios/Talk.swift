@@ -676,6 +676,8 @@ struct Branch: Equatable {
             after = news.int("revision")
             guard news.flag("running") else { continue }
             going = true
+            let started = news.int("since")
+            if started > 0 { since = Date(timeIntervalSince1970: Double(started) / 1000) }
             follow(news["apart"] as? [Int] ?? [])
             rows = news.rows("rows")
             let shown = rows.map { $0.text("mark") }
