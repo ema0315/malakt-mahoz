@@ -5709,52 +5709,6 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
     assert!(cell <= row, "{cell:?} > {row:?}");
 }
 
-fn counts_the_people_a_row_cannot_hold_here(cx: &mut TestAppContext, spot: TaskSpot) {
-    let names: Vec<String> = (0..6)
-        .map(|at| format!("{}{at}", "吾輩は猫である".repeat(3)))
-        .collect();
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| {
-            let s = &mut db.store;
-            let ids = names
-                .iter()
-                .map(|name| s.create_person(name, false).unwrap().id)
-                .collect();
-            let draft = malakt_core::TaskDraft {
-                title: "こで".into(),
-                assignee_ids: ids,
-                ..Default::default()
-            };
-            s.create_task(None, &draft).unwrap();
-        })
-    });
-    let here = task_place_sized(cx, spot, win(2400., 900.));
-    let cx = &mut here.cx(cx);
-    click_task_here(cx, &here, "tab-others");
-    let cell = place_here(cx, &here, ("assignee", 0usize));
-    let more = place_here(cx, &here, "assignee-more");
-    assert!(more.right() <= cell.right(), "{spot:?} {more:?} {cell:?}");
-    assert!(more.bottom() <= cell.bottom(), "{spot:?} {more:?} {cell:?}");
-    assert!(
-        !found_here(cx, &here, ("assignee-name", 5usize)),
-        "{spot:?}"
-    );
-    ui(cx, here.window, |window, cx| {
-        window.pointer_move(more.center(), None, cx)
-    });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    ui(cx, here.window, |window, _| {
-        let shown = gpui_kit::base::test_support::texts(window)
-            .into_iter()
-            .any(|t| t.visible() && names.iter().all(|name| t.text().contains(name)));
-        assert!(shown, "{spot:?}");
-    });
-}
-every_task_place!(
-    every_task_place_counts_the_people_a_row_cannot_hold_here,
-    counts_the_people_a_row_cannot_hold_here
-);
 #[gpui_kit::test]
 fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MIN};
@@ -26060,4 +26014,51 @@ fn shortens_long_labels_inside_the_task_row_here(cx: &mut TestAppContext, spot: 
 every_task_place!(
     every_task_place_shortens_long_labels_inside_the_task_row_here,
     shortens_long_labels_inside_the_task_row_here
+);
+
+fn counts_the_people_a_row_cannot_hold_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let names: Vec<String> = (0..6)
+        .map(|at| format!("{}{at}", "吾輩は猫である".repeat(3)))
+        .collect();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let ids = names
+                .iter()
+                .map(|name| s.create_person(name, false).unwrap().id)
+                .collect();
+            let draft = malakt_core::TaskDraft {
+                title: "こで".into(),
+                assignee_ids: ids,
+                ..Default::default()
+            };
+            s.create_task(None, &draft).unwrap();
+        })
+    });
+    let here = task_place_sized(cx, spot, win(2400., 900.));
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, "tab-others");
+    let cell = place_here(cx, &here, ("assignee", 0usize));
+    let more = place_here(cx, &here, "assignee-more");
+    assert!(more.right() <= cell.right(), "{spot:?} {more:?} {cell:?}");
+    assert!(more.bottom() <= cell.bottom(), "{spot:?} {more:?} {cell:?}");
+    assert!(
+        !found_here(cx, &here, ("assignee-name", 5usize)),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| {
+        window.pointer_move(more.center(), None, cx)
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    ui(cx, here.window, |window, _| {
+        let shown = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .any(|t| t.visible() && names.iter().all(|name| t.text().contains(name)));
+        assert!(shown, "{spot:?}");
+    });
+}
+every_task_place!(
+    every_task_place_counts_the_people_a_row_cannot_hold_here,
+    counts_the_people_a_row_cannot_hold_here
 );
