@@ -720,3 +720,27 @@ fn a_long_chat_is_cut_down_before_it_is_sent_on_every_wire() {
         assert!(sent < 100_000, "{wire:?} {sent}");
     }
 }
+
+#[test]
+fn only_the_tools_cut_since_the_last_message_are_told_as_interrupted() {
+    let cut = |id: &str| Turn::Tool {
+        id: id.into(),
+        name: "q7xk2mvp".into(),
+        output: STOPPED.into(),
+        is_error: true,
+    };
+    let mut turns = vec![
+        cut("y9fz3wqd"),
+        Turn::User("吾輩は猫である".into()),
+        cut("m9z4q"),
+    ];
+    interrupted(&mut turns);
+    let outputs: Vec<&str> = turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::Tool { output, .. } => Some(output.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outputs, [STOPPED, INTERRUPTED]);
+}

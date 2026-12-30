@@ -21,6 +21,7 @@ const SILENT: &str =
     mark!("bot が返事を書かずに終わりました。続きを頼んでも返事がありませんでした");
 const DENIED: &str = "ユーザーが拒否しました";
 const STOPPED: &str = "ユーザーが中止しました";
+const INTERRUPTED: &str = "途中で新しい指示が来たので止めました";
 const ALREADY_WORKING: &str = "You are already the worker: do the job with the tools.";
 const STOPPED_SHOWN: &str = mark!("中止しました");
 const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
@@ -386,6 +387,21 @@ impl Talk {
             output,
             is_error,
         });
+    }
+}
+
+pub fn interrupted(turns: &mut [Turn]) {
+    let made = turns.iter_mut().rev();
+    for turn in made.take_while(|turn| !matches!(turn, Turn::User(_))) {
+        let Turn::Tool {
+            output, is_error, ..
+        } = turn
+        else {
+            continue;
+        };
+        if let Some(rest) = output.strip_prefix(STOPPED).filter(|_| *is_error) {
+            *output = format!("{INTERRUPTED}{rest}");
+        }
     }
 }
 

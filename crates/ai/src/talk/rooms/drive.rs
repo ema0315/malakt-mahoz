@@ -19,8 +19,8 @@ use crate::local::Lack;
 use crate::provider::{Effort, Endpoint};
 use crate::route::{Route, PROMPT};
 use crate::talk::{
-    ended_report, Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools, HEARD_GRACE, REACT,
-    STILL_RUNNING,
+    ended_report, interrupted, Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools,
+    HEARD_GRACE, REACT, STILL_RUNNING,
 };
 use crate::wire::{Media, ToolCall, Turn};
 use crate::{clip_tail, permit, tools, MAX_TOOL_OUTPUT_CHARS};
@@ -267,6 +267,17 @@ fn show_unread_links(room: &mut Room, failed: Vec<String>) {
     room.items.extend(failed);
 }
 
+fn show_interrupted(room: &mut Room, since: i64) {
+    for item in &mut room.items {
+        super::end_jobs(item, tell(INTERRUPTED), Some(now_ms()));
+        let ended = item["span"][1].as_i64();
+        if ended.is_some_and(|ended| ended >= since) && item["d"] == tell(STOPPED) {
+            item["d"] = tell(INTERRUPTED).into();
+        }
+    }
+    interrupted(&mut room.turns);
+}
+
 fn add_to_last(turns: &mut [Turn], more: &str) {
     if let Some(Turn::User(text)) = turns.last_mut() {
         text.push_str(more);
@@ -428,7 +439,12 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
         room.turns = talk.turns;
         room.squeezed = talk.squeezed;
     }
-    let since = room.run.take().map_or(0, |run| run.since);
+    let run = room.run.take();
+    let since = run.as_ref().map_or(0, |run| run.since);
+    let redirected = done == Err(Halt::Stopped)
+        && !room.next.is_empty()
+        && run.is_some_and(|run| run.redirected);
+    room.carried = redirected.then_some(since);
     room.writing.clear();
     room.title = None;
     room.close_own_ask();
@@ -443,11 +459,12 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     }
     let made = room.items.iter_mut().rev();
     let mut made = made.take_while(|item| item["k"] != "user");
-    if let Some(said) = made.find(|item| item["k"] == "assistant") {
+    if let Some(said) = made.find(|item| !redirected && item["k"] == "assistant") {
         said["elapsed"] = (now_ms() - since).max(0).into();
     }
     match &done {
         Ok(()) => {}
+        Err(Halt::Stopped) if redirected => show_interrupted(room, since),
         Err(Halt::Failed(why)) => room.items.push(json!({"k": "error", "t": brief(why)})),
         Err(Halt::Stopped) => {
             for item in &mut room.items {

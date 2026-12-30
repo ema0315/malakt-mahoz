@@ -376,13 +376,10 @@ impl<P> Queue<P> {
     }
 
     pub fn interrupt_with(&mut self, id: u64) -> Option<Said<P>> {
-        let said = self.cancel(id)?;
-        self.stopped = true;
-        Some(said)
+        self.cancel(id)
     }
 
     pub fn interrupt_with_new(&mut self, text: &str, body: P) -> Said<P> {
-        self.stopped = true;
         self.said(text, body)
     }
 
@@ -765,14 +762,14 @@ mod tests {
         let second = follow(&mut queue, "どこで生れたか");
         assert_eq!(queue.interrupt_with(second).unwrap().id, second);
         assert_eq!(queue.wait_of(first), Some(Wait::Queued));
-        assert_eq!(queue.take_notes(), [STOPPED_NOTE]);
+        assert!(queue.take_notes().is_empty());
         let new = queue.interrupt_with_new("吾輩は猫である", "y9fz3wqd");
         assert_eq!(
             (new.text.as_str(), new.body),
             ("吾輩は猫である", "y9fz3wqd")
         );
         assert_eq!(queue.wait_of(first), Some(Wait::Queued));
-        assert_eq!(queue.take_notes(), [STOPPED_NOTE]);
+        assert!(queue.take_notes().is_empty());
         queue.leave_unread();
         assert_eq!(queue.wait_of(first), Some(Wait::Unread));
         let id = new.id;

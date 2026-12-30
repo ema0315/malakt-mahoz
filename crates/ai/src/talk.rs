@@ -29,7 +29,7 @@ pub use rooms::{
 };
 #[cfg(feature = "desktop")]
 pub use service::Service;
-pub use using::{options, ToolState, Tools, CHOICE, REACT};
+pub use using::{interrupted, options, ToolState, Tools, CHOICE, REACT};
 pub use work::is_worker_prompt;
 
 pub const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";

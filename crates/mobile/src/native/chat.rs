@@ -524,17 +524,22 @@ fn respond_with(
             anyhow::bail!(why);
         }
         let told = match &done {
-            Ok(()) => work::heard(&turn, true, None),
-            Err(_) if work::resumed(&turn) => work::heard(&turn, false, Some(tell(CUT))),
+            Ok(()) => work::heard(&turn, true),
+            Err(_) if work::resumed(&turn) => work::heard(&turn, false),
             Err(_) => None,
         };
         let Some(told) = told else {
             break done;
         };
+        let mut heard = speech.hears(&told)?;
         if done.is_err() {
-            log.push(json!({"k":"notice","t":tell(CUT)}));
+            malakt_ai::talk::interrupted(&mut talk.turns);
+            if let Some(malakt_ai::Turn::User(text)) = heard.last_mut() {
+                text.push_str("\n\n");
+                text.push_str(route::REDIRECT_NOTE);
+            }
         }
-        talk.turns.extend(speech.hears(&told)?);
+        talk.turns.extend(heard);
     };
     drop(speech);
     let answered = log.any(|row| matches!(row["k"].as_str(), Some("assistant" | "error")));
@@ -1053,7 +1058,9 @@ mod tests {
                 .iter()
                 .map(|message| message["content"].as_str().unwrap())
                 .collect();
-            assert_eq!(last, ["書生という", "名前はまだ無い。"]);
+            assert_eq!(last[0], "書生という");
+            assert!(last[1].starts_with("名前はまだ無い。"));
+            assert!(last[1].ends_with(route::REDIRECT_NOTE));
             "とんと見当がつかぬ".to_owned()
         };
         let reach = Writes(std::cell::RefCell::new(sends));
@@ -1061,7 +1068,6 @@ mod tests {
         let told = [
             ("user", "吾輩は猫である。"),
             ("assistant", "書生という"),
-            ("notice", CUT),
             ("user", "名前はまだ無い。"),
             ("assistant", "とんと見当がつかぬ"),
         ];

@@ -216,7 +216,7 @@ pub(super) struct Told {
     pub files: Vec<Value>,
 }
 
-pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Option<Vec<Told>> {
+pub(super) fn heard(turn: &super::Turn, ends: bool) -> Option<Vec<Told>> {
     change(&turn.chat, |work| {
         if work.turn != turn.number() {
             return None;
@@ -228,8 +228,6 @@ pub(super) fn heard(turn: &super::Turn, ends: bool, note: Option<&str>) -> Optio
         }
         let rows = work.unsaid(&words_before_call(&work.text));
         work.past.extend(rows);
-        work.past
-            .extend(note.map(|text| json!({"kind": "note", "text": text})));
         work.seen = work.steps.len();
         work.before.clear();
         work.text.clear();
@@ -757,7 +755,7 @@ mod tests {
         write(&turn, Some("名前は`q7xk2m`"));
         assert!(steer("k3v9mt", "m9z4q", "まだ無い。", &[]));
         assert_eq!(watch("k3v9mt", 0)["rows"][0]["text"], "名前は`q7xk2m");
-        assert_eq!(heard(&turn, false, None).unwrap().len(), 1);
+        assert_eq!(heard(&turn, false).unwrap().len(), 1);
         assert_eq!(watch("k3v9mt", 0)["rows"][0]["text"], "名前は`q7xk2m`");
         drop(speaking);
     }

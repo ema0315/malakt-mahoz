@@ -2801,7 +2801,7 @@ private let turnLimit = 120
         }
         check(talk.later.isEmpty && talk.rows.isEmpty, "nothing left to answer")
         check(talk.history.filter { $0.text("kind") == "me" }.map { $0.text("text") } == [first, "どこで生れたか", third], "messages in their order")
-        check(talk.history.contains { $0.text("text").hasPrefix("中止しました") }, "mark of the answer that was stopped")
+        check(!talk.history.contains { $0.text("text").hasPrefix("中止しました") }, "no mark of a stop when a message is sent now")
     }
 
     private func heldBehind() async throws {

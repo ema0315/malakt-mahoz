@@ -3803,7 +3803,11 @@ fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppCo
     let texts: Vec<&str> = said.iter().map(|(_, text)| text.as_str()).collect();
     assert!(!texts.contains(&"どこで生れたか"), "{texts:?}");
     let at = |text: &str| texts.iter().position(|own| own.starts_with(text)).unwrap();
-    assert!(at("書生という") < at("中止しました"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|own| own.starts_with("中止しました")),
+        "{texts:?}"
+    );
+    assert!(at("書生という") < at("名前はまだ無い"), "{texts:?}");
     assert!(at("見当がつかぬ") < at("名前はまだ無い"), "{texts:?}");
 }
 
