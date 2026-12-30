@@ -6210,6 +6210,31 @@ pub fn shown_call(conversation: &str, call: &ToolCall) -> Option<Shown> {
     Some(calls.remove(at).1)
 }
 
+struct PageRun {
+    run: u64,
+    tab: u64,
+    filled: page_files::Filled,
+}
+
+static PAGE_RUNS: std::sync::Mutex<Vec<PageRun>> = std::sync::Mutex::new(Vec::new());
+
+fn next_run() -> u64 {
+    static NEXT: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
+        std::sync::LazyLock::new(|| {
+            let since = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as u64);
+            std::sync::atomic::AtomicU64::new(since)
+        });
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn take_run(run: u64) -> Option<PageRun> {
+    let mut runs = PAGE_RUNS.lock().ok()?;
+    let at = runs.iter().position(|held| held.run == run)?;
+    Some(runs.remove(at))
+}
+
 pub async fn call_page_tool(
     args: &Value,
     shown: Option<Shown>,
@@ -6219,6 +6244,18 @@ pub async fn call_page_tool(
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| "name が必要です".to_owned())?;
+    if let Some(run) = args.get("run").filter(|run| !run.is_null()) {
+        let held = run.as_u64().and_then(take_run).ok_or_else(|| {
+            say!(
+                "結果を待っているページのツールに、この run はありません: {run}",
+                run
+            )
+        })?;
+        let mut aimed = args.clone();
+        aimed["tab"] = json!(held.tab);
+        let (_, engine, _) = page_engine(&aimed, cx).await?;
+        return page_run(name, held, engine, Duration::ZERO, cx).await;
+    }
     let input = match args.get("input") {
         None | Some(Value::Null) => json!({}),
         Some(input @ Value::Object(_)) => input.clone(),
@@ -6265,29 +6302,58 @@ pub async fn call_page_tool(
         )
         .into());
     }
+    let run = next_run();
     let start = format!(
-        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}) : null))()",
+        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}, {run}) : null))()",
         json!(name)
     );
-    let Some(run) = page_answer(&engine, &start, cx).await?.as_u64() else {
-        return Err(say!("このページでは、ページのツールを呼べません").into());
+    let mut waited = Duration::ZERO;
+    let started = page_reply(&engine, &start, &mut waited, PAGE_WAIT, cx).await?;
+    let run = match started {
+        Some(started) => started
+            .as_u64()
+            .ok_or_else(|| say!("このページでは、ページのツールを呼べません").to_owned())?,
+        None => run,
     };
+    let mut filled = filled;
+    filled.input = Value::Null;
+    let held = PageRun {
+        run,
+        tab: id,
+        filled,
+    };
+    page_run(name, held, engine, waited, cx).await
+}
+
+async fn page_run(
+    name: &str,
+    held: PageRun,
+    engine: Rc<dyn Engine>,
+    mut waited: Duration,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<String, String> {
+    let (run, id) = (held.run, held.tab);
     let poll = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.poll({run}) : {{ gone: true }}))()"
     );
-    let mut waited = Duration::ZERO;
-    while waited < CALL_WAIT {
-        let state = page_answer(&engine, &poll, cx).await?;
+    let forget =
+        format!("(() => {{ window.__malaktWebMcp && window.__malaktWebMcp.forget({run}); }})()");
+    while waited < PAGE_WAIT {
+        let Some(state) = page_reply(&engine, &poll, &mut waited, PAGE_WAIT, cx).await? else {
+            break;
+        };
         if state.get("gone").is_some() {
             return Ok(json!({"tab": id, "tool": name, "navigated": true}).to_string());
         }
         if let Some(error) = state.get("error").and_then(Value::as_str) {
-            let error = filled.veil(error.to_owned());
+            engine.eval(&forget, Box::new(|_| {}))?;
+            let error = held.filled.veil(error.to_owned());
             return Err(say!("ページのツールが失敗しました: {e}", e = error));
         }
         if let Some(result) = state.get("result").and_then(Value::as_str) {
-            let told = page_tool_result(id, name, &filled.veil(result.to_owned()));
-            return Ok(match &filled.clipboard {
+            engine.eval(&forget, Box::new(|_| {}))?;
+            let told = page_tool_result(id, name, &held.filled.veil(result.to_owned()));
+            return Ok(match &held.filled.clipboard {
                 Some(sent) => with_clipboard(told, sent),
                 None => told,
             });
@@ -6295,7 +6361,8 @@ pub async fn call_page_tool(
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
     }
-    Err(say!("ページのツールが終わりませんでした").into())
+    PAGE_RUNS.lock().map_err(|e| e.to_string())?.push(held);
+    Ok(json!({"tab": id, "tool": name, "running": run}).to_string())
 }
 
 async fn wait_for_page_tools(engine: &Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) {
@@ -6313,6 +6380,19 @@ async fn page_answer(
     script: &str,
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<Value, String> {
+    let mut waited = Duration::ZERO;
+    page_reply(engine, script, &mut waited, CALL_WAIT, cx)
+        .await?
+        .ok_or_else(|| say!("ページのツールが終わりませんでした").into())
+}
+
+async fn page_reply(
+    engine: &Rc<dyn Engine>,
+    script: &str,
+    waited: &mut Duration,
+    limit: Duration,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<Option<Value>, String> {
     let (tx, rx) = async_channel::bounded::<String>(1);
     engine.eval(
         script,
@@ -6320,19 +6400,19 @@ async fn page_answer(
             let _ = tx.try_send(raw);
         }),
     )?;
-    let mut waited = Duration::ZERO;
     loop {
         match rx.try_recv() {
-            Ok(raw) => return Ok(decoded(&raw)),
-            Err(async_channel::TryRecvError::Closed) => break,
-            Err(async_channel::TryRecvError::Empty) if waited >= CALL_WAIT => break,
+            Ok(raw) => return Ok(Some(decoded(&raw))),
+            Err(async_channel::TryRecvError::Closed) => {
+                return Err(say!("ページのツールが終わりませんでした").into())
+            }
+            Err(async_channel::TryRecvError::Empty) if *waited >= limit => return Ok(None),
             Err(async_channel::TryRecvError::Empty) => {
                 cx.background_executor().timer(READER_STEP).await;
-                waited += READER_STEP;
+                *waited += READER_STEP;
             }
         }
     }
-    Err(say!("ページのツールが終わりませんでした").into())
 }
 
 async fn shown_page(
@@ -6453,6 +6533,8 @@ const READER_STEP: Duration = Duration::from_millis(50);
 const READER_SETTLE: Duration = Duration::from_millis(800);
 
 const CALL_WAIT: Duration = Duration::from_secs(60);
+
+const PAGE_WAIT: Duration = Duration::from_secs(45);
 
 pub async fn read_hidden(
     read: malakt_ai::page::Read,
