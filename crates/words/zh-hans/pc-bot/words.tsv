@@ -123,12 +123,12 @@ workspace_id {id} のワークスペースがありません	没有 workspace_id
 作った URL をタスクの URL 欄に貼れませんでした（{urls}）: {e}	无法将创建的 URL 添加到任务的 URL 栏（{urls}）：{e}
 {service} の API キーが設定されていません。「設定」で API キーを保存してください。	未设置 {service} 的 API 密钥。请在“设置”中保存 API 密钥。
 {name} （{shown}、会話 {chars} 文字）	{name} （{shown}，会话 {chars} 个字符）
-Cursor のモデルの一覧を取得できませんでした。{e}	无法获取 Cursor 的模型列表。{e}
-Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	找不到 Cursor 的 CLI（cursor-agent 命令）。请按 https://cursor.com/docs/cli 的步骤安装
-Cursor の CLI を起動できませんでした。	无法启动 Cursor 的 CLI。
-Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。	未收到 Cursor CLI 的回复。请重新发送。
-Cursor の CLI が返事の途中で終わりました。もう一度送ってください。	Cursor CLI 在回复途中结束了。请重新发送。
-Cursor の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。	Cursor CLI 在执行 {tool} 时结束了。请重新发送。
+Grok Build のモデルの一覧を取得できませんでした。{e}	无法获取 Grok Build 的模型列表。{e}
+Grok Build の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	找不到 Grok Build 的 CLI（cursor-agent 命令）。请按 https://cursor.com/docs/cli 的步骤安装
+Grok Build の CLI を起動できませんでした。	无法启动 Grok Build 的 CLI。
+Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。	未收到 Grok Build CLI 的回复。请重新发送。
+Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。	Grok Build CLI 在回复途中结束了。请重新发送。
+Grok Build の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。	Grok Build CLI 在执行 {tool} 时结束了。请重新发送。
 ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	请在“设置”的“模型”中选择本地 AI 模型
 コメントからの更新では、コメントが書かれたタスクの更新だけができます	通过评论更新时，只能更新评论所在的任务
 コマンドが終わる前に、ウィンドウが閉じられました	命令结束前窗口已关闭

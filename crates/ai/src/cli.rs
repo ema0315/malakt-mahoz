@@ -51,7 +51,7 @@ impl Cli {
             Cli::Agy => "Antigravity",
             Cli::Pi => "pi",
             Cli::Codex => "Codex",
-            Cli::Cursor => "Cursor",
+            Cli::Cursor => "Grok Build (Unified)",
             Cli::OpenCode => "opencode",
         }
     }

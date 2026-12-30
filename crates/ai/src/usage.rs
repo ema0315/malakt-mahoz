@@ -25,7 +25,8 @@ pub const AGY_USAGE: &str = "agy usage --json";
 pub const MUSE_PAGE: &str = "https://dev.meta.ai/usage";
 pub const MUSE_USAGE: &str = "muse usage --json";
 const MUSE_WINDOW_MINUTES: i64 = 300;
-pub const GROK_USAGE: &str = "agent-host usage --json";
+pub const GROK_USAGE: &str = "npx -y @xai-official/grok@latest usage --json";
+pub const UNIFIED_USAGE: &str = "agent-host usage --json";
 pub const CURSOR_USAGE: &str = "cursor-agent usage --json";
 pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 pub const CLAUDE_KEYCHAIN: [&str; 4] = [
@@ -546,7 +547,7 @@ pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
     let included = usage
         .get("planUsage")
         .filter(|p| p.is_object())
-        .ok_or(say!("この Cursor のプランでは使用量を読めません"))?;
+        .ok_or(say!("この Grok Build のプランでは使用量を読めません"))?;
     let resets_at = number(&usage["billingCycleEnd"])
         .map(|ms| (ms / 1000.) as i64)
         .filter(|s| *s > 0);
@@ -581,7 +582,7 @@ pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
             .map(|l| l / 100.),
     });
     Ok(Meter {
-        service: "Cursor".into(),
+        service: "Grok Build".into(),
         plan: plan["planInfo"]["planName"]
             .as_str()
             .filter(|n| !n.is_empty())
@@ -618,15 +619,15 @@ fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, St
     )
     .map_err(|e| {
         if key_rejected(&e) {
-            say!("Cursor の API キーが無効です").to_owned()
+            say!("Grok Build の API キーが無効です").to_owned()
         } else {
-            say!("Cursor に接続できません").to_owned()
+            say!("Grok Build に接続できません").to_owned()
         }
     })?;
     let token = reply["accessToken"]
         .as_str()
         .filter(|t| !t.is_empty())
-        .ok_or(say!("Cursor の API キーでログインできません"))?
+        .ok_or(say!("Grok Build の API キーでログインできません"))?
         .to_owned();
     tokens.insert(key.to_owned(), token.clone());
     Ok(token)
@@ -650,7 +651,7 @@ pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
         Err(_) => {
             token = cursor_token(key, post, true)?;
             cursor_call(&token, "GetCurrentPeriodUsage", post)
-                .map_err(|_| say!("Cursor の使用量を読めません").to_owned())?
+                .map_err(|_| say!("Grok Build の使用量を読めません").to_owned())?
         }
     };
     let plan = cursor_call(&token, "GetPlanInfo", post).unwrap_or(Value::Null);
@@ -659,19 +660,19 @@ pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
 
 pub fn cursor_signed_in(credentials: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
     let saved: Value = serde_json::from_str(credentials.trim())
-        .map_err(|_| say!("Cursor のサインインの情報を読めませんでした").to_owned())?;
+        .map_err(|_| say!("Grok Build のサインインの情報を読めませんでした").to_owned())?;
     let token = saved["accessToken"]
         .as_str()
         .filter(|t| !t.is_empty())
         .ok_or(say!(
-            "Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください"
+            "Grok Build がサインインしていません。Grok Build の CLI を開いてサインインしてください"
         ))?;
     let usage = cursor_call(token, "GetCurrentPeriodUsage", post).map_err(|e| {
         if key_rejected(&e) {
-            say!("Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください")
+            say!("Grok Build のサインインの期限が切れています。Grok Build の CLI を一度開いてください")
                 .to_owned()
         } else {
-            say!("Cursor の使用量を読めません").to_owned()
+            say!("Grok Build の使用量を読めません").to_owned()
         }
     })?;
     let plan = cursor_call(token, "GetPlanInfo", post).unwrap_or(Value::Null);
@@ -870,7 +871,7 @@ pub const CURSOR_SIGN_IN: SignIn = SignIn {
     env: "XDG_CONFIG_HOME",
     dir: ".config",
     file: "cursor/auth.json",
-    name: "Cursor",
+    name: "Grok Build",
 };
 
 #[cfg(feature = "desktop")]
@@ -1534,12 +1535,12 @@ mod tests {
         let post: &PostDyn<'_> = &|_, _, _| Err("サーバーがエラーを返しました（401）。q7xk".into());
         assert_eq!(
             cursor("k9vb3rmt", post).unwrap_err(),
-            "Cursor の API キーが無効です"
+            "Grok Build の API キーが無効です"
         );
         let post: &PostDyn<'_> = &|_, _, _| Err("r4tn".into());
         assert_eq!(
             cursor("w3pq8zkd", post).unwrap_err(),
-            "Cursor に接続できません"
+            "Grok Build に接続できません"
         );
         let get: &GetDyn<'_> = &|_, _| Err("サーバーがエラーを返しました（403）。q7xk".into());
         assert_eq!(

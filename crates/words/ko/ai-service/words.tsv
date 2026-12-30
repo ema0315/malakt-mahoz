@@ -3,6 +3,7 @@
 {name} が返事の途中で終わりました。	{name}이(가) 답장 도중에 종료되었습니다.
 {name} を起動できませんでした。	{name}을(를) 실행할 수 없었습니다.
 {name} のコマンド {program} が {shell} に見つかりません。入れるか、シェルを変えてください	{name}의 명령 {program}을(를) {shell}에서 찾을 수 없습니다. 설치하거나 셸을 바꿔 주세요
+{name} が {shell} に見つかりません。{install} で入れて、agent-host login でサインインしてください	{shell}에서 {name}을(를) 찾을 수 없습니다. {install}(으)로 설치한 뒤 agent-host login으로 로그인해 주세요
 {name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください	{name}의 명령이 입력되어 있지 않습니다. "설정"의 "이름과 연결 대상"에 입력해 주세요
 ツールの使用@refused	도구 사용
 ファイルの変更@refused	파일 변경
@@ -65,21 +66,21 @@ ChatGPT の ID トークンを読めませんでした	ChatGPT ID 토큰을 읽�
 保存されている ChatGPT のサインインを読めませんでした。	저장된 ChatGPT 로그인을 읽을 수 없었습니다.
 ChatGPT のサインイン	ChatGPT 로그인
 なし@exit code	없음
-Cursor の CLI が失敗しました。	Cursor CLI가 실패했습니다.
-Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	Cursor에서는 모델 {model}을(를) 사용할 수 없습니다. "설정"의 "모델"에서 다시 선택해 주세요
-Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確認してください	Cursor CLI 로그인에 실패했습니다. "설정"의 Cursor API 키를 확인해 주세요
-Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください	Cursor CLI가 오래되어 실행할 수 없었습니다. cursor-agent update로 업데이트해 주세요
-Cursor の CLI が作業フォルダーを信頼済みにできませんでした	Cursor CLI가 작업 폴더를 신뢰할 수 있음으로 설정할 수 없었습니다
+Grok Build の CLI が失敗しました。	Grok Build CLI가 실패했습니다.
+Grok Build ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	Grok Build에서는 모델 {model}을(를) 사용할 수 없습니다. "설정"의 "모델"에서 다시 선택해 주세요
+Grok Build の CLI のログインが通りませんでした。「設定」の Grok Build の API キーを確認してください	Grok Build CLI 로그인에 실패했습니다. "설정"의 Grok Build API 키를 확인해 주세요
+Grok Build の CLI が古いため起動できませんでした。cursor-agent update で更新してください	Grok Build CLI가 오래되어 실행할 수 없었습니다. cursor-agent update로 업데이트해 주세요
+Grok Build の CLI が作業フォルダーを信頼済みにできませんでした	Grok Build CLI가 작업 폴더를 신뢰할 수 있음으로 설정할 수 없었습니다
 {label} なし	{label} 없음
-Cursor のモデルの一覧を読めませんでした。	Cursor 모델 목록을 읽을 수 없었습니다.
-Cursor の返事が途中で終わりました。もう一度送ってください。	Cursor의 답변이 도중에 끝났습니다. 다시 보내 주세요.
-Cursor の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。	Cursor의 API 키가 올바르지 않습니다. cursor.com/dashboard에서 다시 만들어 「설정」에 입력하세요.
-Cursor の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。	Cursor 무료 플랜에서는 클라우드 에이전트를 사용할 수 없습니다. cursor.com/dashboard에서 유료 플랜으로 바꾸세요.
-Cursor のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Cursor 클라우드 에이전트가 꺼져 있습니다. cursor.com/dashboard에서 켜거나 팀 관리자에게 요청하세요.
-Cursor の利用の上限に達しました。時間をおいて送ってください。	Cursor 사용 한도에 도달했습니다. 잠시 후에 보내 주세요.
+Grok Build のモデルの一覧を読めませんでした。	Grok Build 모델 목록을 읽을 수 없었습니다.
+Grok Build の返事が途中で終わりました。もう一度送ってください。	Grok Build의 답변이 도중에 끝났습니다. 다시 보내 주세요.
+Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。	Grok Build의 API 키가 올바르지 않습니다. cursor.com/dashboard에서 다시 만들어 「설정」에 입력하세요.
+Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。	Grok Build 무료 플랜에서는 클라우드 에이전트를 사용할 수 없습니다. cursor.com/dashboard에서 유료 플랜으로 바꾸세요.
+Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Grok Build 클라우드 에이전트가 꺼져 있습니다. cursor.com/dashboard에서 켜거나 팀 관리자에게 요청하세요.
+Grok Build の利用の上限に達しました。時間をおいて送ってください。	Grok Build 사용 한도에 도달했습니다. 잠시 후에 보내 주세요.
 リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。	리포지토리 없는 클라우드 에이전트가 꺼져 있습니다. cursor.com/dashboard에서 켜거나 관리자에게 요청하고, 리포지토리가 제한되지 않은 API 키를 사용하세요.
-Cursor の API がエラーを返しました。	Cursor API가 오류를 반환했습니다.
-Cursor の API キーを「設定」に入れてください。	Cursor의 API 키를 「설정」에 입력하세요.
+Grok Build の API がエラーを返しました。	Grok Build API가 오류를 반환했습니다.
+Grok Build の API キーを「設定」に入れてください。	Grok Build의 API 키를 「설정」에 입력하세요.
 コンテキスト	컨텍스트
 添付ファイル	첨부 파일
 ツールの結果	도구 결과
@@ -153,7 +154,7 @@ OpenAI 互換	OpenAI 호환
 {name} は ACP のコマンドで呼び出します	{name}은(는) ACP 명령으로 호출합니다
 {name} の URL が入っていません。「設定」の「名前と接続先」に入れてください	{name}의 URL이 입력되어 있지 않습니다. "설정"의 "이름과 연결 대상"에 입력해 주세요
 ローカル AI の送り先は、サーバーから決めます	로컬 AI의 보낼 곳은 서버에서 정합니다
-Cursor は CLI（agent コマンド）で呼び出します	Cursor는 CLI(agent 명령)로 호출합니다
+Grok Build は CLI（agent コマンド）で呼び出します	Grok Build는 CLI(agent 명령)로 호출합니다
 OpenCode の送り先は、モデルの一覧から決めます	OpenCode의 보낼 곳은 모델 목록에서 정합니다
 ChatGPT にサインインしてください	ChatGPT에 로그인해 주세요
 {model} で選べる effort は {efforts} です。effort を選び直してください	{model}에서 선택할 수 있는 effort는 {efforts}입니다. effort를 다시 선택해 주세요
@@ -219,7 +220,7 @@ ChatGPT のサインインが切れました。設定の「ChatGPT アカウン�
 botごとの AI @read	bot별 AI 
 保存したモデルの一覧@read	저장한 모델 목록
 追加したサービス@read	추가한 서비스
-Cursor のモデルごとの effort と Fast @read	Cursor의 모델별 effort와 Fast 
+Grok Build のモデルごとの effort と Fast @read	Grok Build의 모델별 effort와 Fast 
 モデルごとの考える深さ@read	모델별 생각 깊이
 コマンドの終わりを受け取れませんでした	명령 종료를 받을 수 없었습니다
 起動できませんでした: {error}	실행할 수 없었습니다: {error}
@@ -271,15 +272,15 @@ OpenCode Go の API キーが無効です	OpenCode Go API 키가 유효하지 �
 週間	주간
 5 時間	5시간
 OpenCode Go の返事に使用量がありません	OpenCode Go 응답에 사용량이 없습니다
-Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください	Cursor 로그인이 만료되었습니다. Cursor CLI를 한 번 열어 주세요
-Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください	Cursor에 로그인되어 있지 않습니다. Cursor CLI를 열고 로그인해 주세요
-Cursor のサインインの情報を読めませんでした	Cursor 로그인 정보를 읽을 수 없었습니다
-Cursor の使用量を読めません	Cursor 사용량을 읽을 수 없습니다
-Cursor の API キーでログインできません	Cursor API 키로 로그인할 수 없습니다
-Cursor に接続できません	Cursor에 연결할 수 없습니다
-Cursor の API キーが無効です	Cursor API 키가 유효하지 않습니다
+Grok Build のサインインの期限が切れています。Grok Build の CLI を一度開いてください	Grok Build 로그인이 만료되었습니다. Grok Build CLI를 한 번 열어 주세요
+Grok Build がサインインしていません。Grok Build の CLI を開いてサインインしてください	Grok Build에 로그인되어 있지 않습니다. Grok Build CLI를 열고 로그인해 주세요
+Grok Build のサインインの情報を読めませんでした	Grok Build 로그인 정보를 읽을 수 없었습니다
+Grok Build の使用量を読めません	Grok Build 사용량을 읽을 수 없습니다
+Grok Build の API キーでログインできません	Grok Build API 키로 로그인할 수 없습니다
+Grok Build に接続できません	Grok Build에 연결할 수 없습니다
+Grok Build の API キーが無効です	Grok Build API 키가 유효하지 않습니다
 プラン	요금제
-この Cursor のプランでは使用量を読めません	이 Cursor 요금제에서는 사용량을 읽을 수 없습니다
+この Grok Build のプランでは使用量を読めません	이 Grok Build 요금제에서는 사용량을 읽을 수 없습니다
 {place} の codex を起動できません	{place}의 codex를 실행할 수 없습니다
 {place} の codex の応答がありません	{place}의 codex가 응답하지 않습니다
 {place} の codex が途中で終了しました	{place}의 codex가 중간에 종료되었습니다
@@ -299,8 +300,8 @@ codex のアカウントの応答がありません	codex 계정 응답이 없�
 1 日	1일
 API 料金の記録を読めませんでした: {e}	API 요금 기록을 읽을 수 없었습니다: {e}
 API 料金を記録できませんでした: {e}	API 요금을 기록할 수 없었습니다: {e}
-Cursor の返事のツール呼び出しが、途中で切れています	Cursor 응답의 도구 호출이 중간에 끊겨 있습니다
-Cursor の出力に result がありません	Cursor 출력에 result가 없습니다
+Grok Build の返事のツール呼び出しが、途中で切れています	Grok Build 응답의 도구 호출이 중간에 끊겨 있습니다
+Grok Build の出力に result がありません	Grok Build 출력에 result가 없습니다
 返事に candidates がありません	응답에 candidates가 없습니다
 返事が途中で終わりました。	답장이 중간에 끝났습니다.
 モデルがこの依頼への回答を断りました。{refusal}	모델이 이 요청에 대한 답변을 거절했습니다. {refusal}

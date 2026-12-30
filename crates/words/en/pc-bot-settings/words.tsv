@@ -239,7 +239,7 @@ Claude Code に HTTP で登録するコマンドをコピーしました。	Comm
 {shown} の mcpServers の形が違います	mcpServers in {shown} has an unexpected format
 {shown} に書けません（{e}）	Couldn't write to {shown} ({e})
 {e}。agy を最新にして、サインインしてください	{e}. Update agy to the latest version and sign in
-Cursor の API キーがありません	No Cursor API key
+Grok Build の API キーがありません	No Grok Build API key
 OpenCode の API キーがありません	No OpenCode API key
 使用量 {left}	Usage {left}
 API 料金 {text}	API cost {text}

@@ -98,6 +98,16 @@ impl Shape {
     }
 }
 
+pub const UNIFIED: &str = "acp-cursor";
+pub const FORMER_GROK_BUILD: &str = "acp-grok";
+
+pub fn current_id(id: &str) -> &str {
+    match id {
+        FORMER_GROK_BUILD => UNIFIED,
+        id => id,
+    }
+}
+
 #[derive(Debug)]
 pub struct Compat {
     pub id: &'static str,
@@ -180,10 +190,10 @@ impl Compat {
         ),
         Compat::agent("acp-agy", "Antigravity", "agy acp"),
         Compat::agent("acp-copilot", "GitHub Copilot", "copilot --acp"),
-        Compat::agent("acp-cursor", "Cursor", "cursor-agent acp"),
+        Compat::agent("acp-cursor", "Grok Build (Unified)", "cursor-agent acp"),
         Compat::agent(
-            "acp-grok",
-            "Grok Build",
+            "acp-grok-v1",
+            "Grok Build (v1)",
             "npx -y @xai-official/grok@latest agent stdio",
         ),
         Compat::agent("acp-opencode", "OpenCode", "opencode acp"),
@@ -369,7 +379,7 @@ impl Provider {
 
     pub fn access(self) -> Access {
         match self {
-            Provider::ChatGpt | Provider::OpenCodeGo | Provider::Cursor => Access::Plan,
+            Provider::ChatGpt | Provider::OpenCodeGo => Access::Plan,
             Provider::Local => Access::Local,
             provider if provider.is_agent() => Access::Acp,
             _ => Access::Api,
@@ -403,6 +413,7 @@ impl Provider {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
+        let s = current_id(s);
         Self::ALL.into_iter().find(|p| p.as_str() == s)
     }
 
@@ -413,7 +424,7 @@ impl Provider {
             Provider::OpenAi => "ChatGPT",
             Provider::OpenCode => "OpenCode",
             Provider::OpenCodeGo => "OpenCode Go",
-            Provider::Cursor => "Cursor",
+            Provider::Cursor => "Grok Build",
             Provider::Local => say!("ローカル AI"),
             Provider::Compat(compat) => compat.name,
         }
@@ -905,7 +916,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
         Provider::OpenCode | Provider::OpenCodeGo => {
             Err(say!("OpenCode の送り先は、モデルの一覧から決めます").into())
         }
-        Provider::Cursor => Err(say!("Cursor は CLI（agent コマンド）で呼び出します").into()),
+        Provider::Cursor => Err(say!("Grok Build は CLI（agent コマンド）で呼び出します").into()),
         Provider::Local => Err(say!("ローカル AI の送り先は、サーバーから決めます").into()),
         Provider::Compat(compat) => {
             if compat.base.is_empty() {
@@ -1314,7 +1325,7 @@ mod tests {
                     "claude-sonnet-5-6"
                 ),
                 ("opencode-go", "OpenCode Go", "OPENCODE_API_KEY", "glm-5.4"),
-                ("cursor", "Cursor", "CURSOR_API_KEY", ""),
+                ("cursor", "Grok Build", "CURSOR_API_KEY", ""),
                 ("local", "ローカル AI", "LOCAL_AI_API_KEY", ""),
                 ("gemini", "Gemini", "GEMINI_API_KEY", ""),
                 ("openrouter", "OpenRouter", "OPENROUTER_API_KEY", ""),
@@ -1326,8 +1337,8 @@ mod tests {
                 ("acp-codex", "Codex", "", ""),
                 ("acp-agy", "Antigravity", "", ""),
                 ("acp-copilot", "GitHub Copilot", "", ""),
-                ("acp-cursor", "Cursor", "", ""),
-                ("acp-grok", "Grok Build", "", ""),
+                ("acp-cursor", "Grok Build (Unified)", "", ""),
+                ("acp-grok-v1", "Grok Build (v1)", "", ""),
                 ("acp-opencode", "OpenCode", "", ""),
                 ("acp-goose", "goose", "", ""),
                 ("acp-qwen", "Qwen Code", "", ""),
@@ -1510,7 +1521,7 @@ mod tests {
                     Access::Plan,
                     "OpenCode Go　サブスク".to_owned()
                 ),
-                ("cursor", Access::Plan, "Cursor　サブスク".to_owned()),
+                ("cursor", Access::Api, "Grok Build　API".to_owned()),
                 ("local", Access::Local, "ローカル AI".to_owned()),
                 ("gemini", Access::Api, "Gemini　API".to_owned()),
                 ("acp-claude", Access::Acp, "Claude Code　ACP".to_owned()),

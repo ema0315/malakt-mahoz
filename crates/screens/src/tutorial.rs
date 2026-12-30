@@ -11,7 +11,7 @@ const AGENTS: [&str; 5] = [
     "acp-codex",
     "acp-agy",
     "acp-cursor",
-    "acp-grok",
+    "acp-grok-v1",
 ];
 
 #[derive(Debug, Clone, Copy, Deserialize)]

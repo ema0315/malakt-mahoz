@@ -123,12 +123,12 @@ workspace_id {id} のワークスペースがありません	No workspace with w
 作った URL をタスクの URL 欄に貼れませんでした（{urls}）: {e}	Couldn't add the created URLs to the task ({urls}): {e}
 {service} の API キーが設定されていません。「設定」で API キーを保存してください。	No API key is set for {service}. Save an API key in Settings.
 {name} （{shown}、会話 {chars} 文字）	{name} ({shown}, chat of {chars} characters)
-Cursor のモデルの一覧を取得できませんでした。{e}	Couldn't get the Cursor model list. {e}
-Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	The Cursor CLI (cursor-agent command) wasn't found. Install it by following https://cursor.com/docs/cli
-Cursor の CLI を起動できませんでした。	Couldn't start the Cursor CLI.
-Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。	No reply came from the Cursor CLI. Send the message again.
-Cursor の CLI が返事の途中で終わりました。もう一度送ってください。	The Cursor CLI ended partway through the reply. Send the message again.
-Cursor の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。	The Cursor CLI ended while running {tool}. Send the message again.
+Grok Build のモデルの一覧を取得できませんでした。{e}	Couldn't get the Grok Build model list. {e}
+Grok Build の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	The Grok Build CLI (cursor-agent command) wasn't found. Install it by following https://cursor.com/docs/cli
+Grok Build の CLI を起動できませんでした。	Couldn't start the Grok Build CLI.
+Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。	No reply came from the Grok Build CLI. Send the message again.
+Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。	The Grok Build CLI ended partway through the reply. Send the message again.
+Grok Build の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。	The Grok Build CLI ended while running {tool}. Send the message again.
 ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	Choose a local AI model under "Model" in Settings
 コメントからの更新では、コメントが書かれたタスクの更新だけができます	An update from a comment can only change the task the comment is on
 コマンドが終わる前に、ウィンドウが閉じられました	The window was closed before the command finished

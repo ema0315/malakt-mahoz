@@ -123,12 +123,12 @@ workspace_id {id} のワークスペースがありません	workspace_id {id}�
 作った URL をタスクの URL 欄に貼れませんでした（{urls}）: {e}	만든 URL을 작업의 URL 칸에 붙이지 못했습니다({urls}): {e}
 {service} の API キーが設定されていません。「設定」で API キーを保存してください。	{service}의 API 키가 설정되어 있지 않습니다. "설정"에서 API 키를 저장해 주세요.
 {name} （{shown}、会話 {chars} 文字）	{name}({shown}, 대화 {chars}자)
-Cursor のモデルの一覧を取得できませんでした。{e}	Cursor의 모델 목록을 가져오지 못했습니다. {e}
-Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	Cursor CLI(cursor-agent 명령)를 찾을 수 없습니다. https://cursor.com/docs/cli 의 절차에 따라 설치해 주세요
-Cursor の CLI を起動できませんでした。	Cursor CLI를 실행하지 못했습니다.
-Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。	Cursor CLI에서 답변을 받지 못했습니다. 다시 보내 주세요.
-Cursor の CLI が返事の途中で終わりました。もう一度送ってください。	Cursor CLI가 답변 도중에 종료되었습니다. 다시 보내 주세요.
-Cursor の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。	Cursor CLI가 {tool} 실행 중에 종료되었습니다. 다시 보내 주세요.
+Grok Build のモデルの一覧を取得できませんでした。{e}	Grok Build의 모델 목록을 가져오지 못했습니다. {e}
+Grok Build の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください	Grok Build CLI(cursor-agent 명령)를 찾을 수 없습니다. https://cursor.com/docs/cli 의 절차에 따라 설치해 주세요
+Grok Build の CLI を起動できませんでした。	Grok Build CLI를 실행하지 못했습니다.
+Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。	Grok Build CLI에서 답변을 받지 못했습니다. 다시 보내 주세요.
+Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。	Grok Build CLI가 답변 도중에 종료되었습니다. 다시 보내 주세요.
+Grok Build の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。	Grok Build CLI가 {tool} 실행 중에 종료되었습니다. 다시 보내 주세요.
 ローカル AI のモデルを選んでください。「設定」の「モデル」で選べます	로컬 AI 모델을 선택해 주세요. "설정"의 "모델"에서 선택할 수 있습니다
 コメントからの更新では、コメントが書かれたタスクの更新だけができます	댓글을 통한 업데이트에서는 댓글이 달린 작업만 업데이트할 수 있습니다
 コマンドが終わる前に、ウィンドウが閉じられました	명령이 끝나기 전에 창이 닫혔습니다

@@ -3935,7 +3935,7 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
     wait_label_here(cx, &here, "使用量", true, spot);
     click_here(cx, &here, "ai-usage");
-    wait_label_here(cx, &here, "Cursor に接続できません", false, spot);
+    wait_label_here(cx, &here, "Grok Build に接続できません", false, spot);
     let reading = |cx: &mut TestAppContext| {
         here.cx(cx).update(|cx| {
             malakt_mahoz::usage::shared(cx)
@@ -3963,13 +3963,13 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     settle(cx);
     assert!(reading(cx), "{spot:?}");
     assert!(
-        labeled_here(cx, &here, "Cursor に接続できません", false),
+        labeled_here(cx, &here, "Grok Build に接続できません", false),
         "{spot:?}"
     );
     shown(cx);
     settle(cx);
     assert!(!reading(cx), "{spot:?}");
-    wait_label_here(cx, &here, "Cursor に接続できません", false, spot);
+    wait_label_here(cx, &here, "Grok Build に接続できません", false, spot);
     CURSOR_DOWN.lock().unwrap().remove(&key);
     ui(&mut here.cx(cx), here.window, |window, cx| {
         window.click("ai-usage-retry", cx)

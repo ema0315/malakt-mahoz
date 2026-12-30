@@ -14,7 +14,7 @@ const GUIDES: [(&str, &str); 5] = [
     ("acp-codex", "bot-codex"),
     ("acp-agy", "bot-antigravity"),
     ("acp-cursor", "bot-cursor"),
-    ("acp-grok", "bot-grok"),
+    ("acp-grok-v1", "bot-grok"),
 ];
 
 pub fn guide_url(service: &str, japanese: bool) -> Option<String> {
@@ -228,7 +228,7 @@ mod tests {
             format!("{SITE}/ja/docs/bot-claude-code")
         );
         assert_eq!(
-            guide_url("acp-grok", false).unwrap(),
+            guide_url("acp-grok-v1", false).unwrap(),
             format!("{SITE}/docs/bot-grok")
         );
         assert_eq!(guide_url("acp-qwen", true), None);

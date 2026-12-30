@@ -239,7 +239,7 @@ Claude Code に HTTP で登録するコマンドをコピーしました。	透�
 {shown} の mcpServers の形が違います	{shown} 中 mcpServers 的格式不正確
 {shown} に書けません（{e}）	無法寫入 {shown}（{e}）
 {e}。agy を最新にして、サインインしてください	{e}。請將 agy 更新到最新版本並登入
-Cursor の API キーがありません	沒有 Cursor 的 API 金鑰
+Grok Build の API キーがありません	沒有 Grok Build 的 API 金鑰
 OpenCode の API キーがありません	沒有 OpenCode 的 API 金鑰
 使用量 {left}	用量 {left}
 API 料金 {text}	API 費用 {text}
