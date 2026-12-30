@@ -1832,6 +1832,46 @@ END"#,
 
 #[cfg(unix)]
 #[test]
+fn a_simulator_started_before_the_build_is_not_erased_again() {
+    let room = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let ios = room.path().join("crates/mobile/ios");
+    std::fs::create_dir_all(&ios).unwrap();
+    for name in ["simulator.sh", "simulator-test.sh", "least"] {
+        executable::copy(script("../crates/mobile/ios").join(name), ios.join(name));
+    }
+    fake_command(bin.path(), "defaults", ":");
+    fake_command(
+        bin.path(),
+        "xcrun",
+        r#"case "$*" in
+  *"list devices"*) echo '{"devices":{"x.iOS-27-3":[{"name":"malakt-ci-27","udid":"m5zx82"}]}}' ;;
+  "simctl shutdown"*|"simctl erase"*|"simctl boot"*) echo "$2" >> told ;;
+esac"#,
+    );
+    let ran = |phase: &str, booted: &str| {
+        let _ = std::fs::remove_file(room.path().join("told"));
+        let done = clean("bash")
+            .args(["crates/mobile/ios/simulator-test.sh", "27", phase])
+            .current_dir(room.path())
+            .env("PATH", path_with(bin.path()))
+            .env("RUNNER_ENVIRONMENT", "self-hosted")
+            .env("GITHUB_ENV", room.path().join("env"))
+            .env("MALAKT_BOOTED", booted)
+            .env("MALAKT_BUSY", "1")
+            .env_remove("MALAKT_LANE")
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        checked_out(room.path().join("told"))
+    };
+    assert_eq!(ran("boot", ""), "shutdown\nerase\nboot\n");
+    assert_eq!(ran("prepare", "1"), "bootstatus\n");
+    assert_eq!(ran("prepare", ""), "shutdown\nerase\nbootstatus\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_simulator_older_than_the_app_supports_is_not_used() {
     let bin = tempfile::tempdir().unwrap();
     let phone = |name: &str, udid: &str| format!(r#"[{{"name":"{name}","udid":"{udid}"}}]"#);
