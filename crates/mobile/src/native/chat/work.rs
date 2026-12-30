@@ -628,8 +628,14 @@ pub(super) fn visible(text: &str) -> String {
 
 pub(super) fn words(name: &str, args: &Value) -> String {
     visible(&malakt_words::built_in(|| match name {
-        RUN_SHELL => command_words(args),
-        _ => told(name, args),
+        RUN_SHELL => match malakt_ai::permit::warning(name, args) {
+            Some(warning) => format!("{warning}\n{}", command_words(args)),
+            None => command_words(args),
+        },
+        _ => match malakt_ai::permit::warning(name, args) {
+            Some(warning) => format!("{warning}\n{}", told(name, args)),
+            None => told(name, args),
+        },
     }))
 }
 

@@ -309,6 +309,30 @@ fn action(args: &Value) -> &str {
     args.get("action").and_then(Value::as_str).unwrap_or("")
 }
 
+pub fn warning(name: &str, args: &Value) -> Option<&'static str> {
+    let line = match name {
+        RUN_SHELL => args.get("command"),
+        TERMINAL if action(args) == "open" => args.get("command"),
+        TERMINAL if action(args) == "send" => args.get("text"),
+        _ => None,
+    }
+    .and_then(Value::as_str)?;
+    if harm(name, args) != Harm::Lasting {
+        None
+    } else if harm::deletes_files(line) {
+        Some(say!("ファイルを削除するコマンドです。元に戻せません。"))
+    } else {
+        Some(say!("ファイルや変更が消えることがあるコマンドです。"))
+    }
+}
+
+fn warned(name: &str, args: &Value, asked: String) -> String {
+    match warning(name, args) {
+        Some(warning) => format!("{warning}\n{asked}"),
+        None => asked,
+    }
+}
+
 pub fn question(store: &Store, name: &str, args: &Value, shell: &str) -> String {
     malakt_words::built_in(|| question_built_in(store, name, args, shell))
 }
@@ -389,11 +413,12 @@ fn question_built_in(store: &Store, name: &str, args: &Value, shell: &str) -> St
                 .get("command")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            say!(
+            let asked = say!(
                 "次のコマンドを {shell} で実行します。\n{command}",
                 shell,
                 command
-            )
+            );
+            warned(name, args, asked)
         }
         #[cfg(feature = "desktop")]
         RUN_AGENT => {
@@ -519,7 +544,10 @@ pub fn terminal_question(
     lent: Option<&str>,
     named: Option<&str>,
 ) -> String {
-    malakt_words::built_in(|| terminal_question_built_in(args, typed, lent, named))
+    malakt_words::built_in(|| {
+        let asked = terminal_question_built_in(args, typed, lent, named);
+        warned(TERMINAL, args, asked)
+    })
 }
 
 fn terminal_question_built_in(
@@ -580,6 +608,26 @@ mod tests {
             relayed: false,
             always: false,
             ruled: None,
+        }
+    }
+
+    #[test]
+    fn a_card_for_a_command_that_loses_something_starts_by_saying_so() {
+        for (command, first) in [
+            (
+                "rm /q7xk2mvp/y9fz3wqd",
+                "ファイルを削除するコマンドです。元に戻せません。",
+            ),
+            (
+                "git reset --hard",
+                "ファイルや変更が消えることがあるコマンドです。",
+            ),
+            ("ls /q7xk2mvp", "次のコマンドを k3v で実行します。"),
+        ] {
+            let args = json!({ "command": command });
+            let text = question(&Store::open_in_memory().unwrap(), RUN_SHELL, &args, "k3v");
+            assert_eq!(text.lines().next(), Some(first), "{command}");
+            assert!(text.ends_with(command), "{command}");
         }
     }
 

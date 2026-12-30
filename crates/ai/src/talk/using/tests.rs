@@ -49,11 +49,12 @@ struct Mock {
     together: Option<Barrier>,
     stop: Option<&'static Mutex<bool>>,
     trashes: bool,
+    bot: Option<&'static str>,
 }
 
 impl Tools for Mock {
     fn bot(&self) -> String {
-        "b7m2q".into()
+        self.bot.unwrap_or("b7m2q").into()
     }
 
     fn all(&self) -> Vec<ToolDef> {
@@ -241,26 +242,38 @@ fn a_tool_the_run_may_not_use_is_refused_without_asking() {
     assert!(results(&turns)[0].0.contains("定期チェックからは"));
 }
 
-#[cfg(feature = "desktop")]
 #[test]
-fn a_command_that_deletes_goes_to_the_trash_tool_before_it_asks() {
+fn the_same_delete_command_again_still_does_not_ask() {
     let tools = Mock {
         trashes: true,
         ..Mock::default()
     };
     let call = || {
-        reply(
-            "",
-            &[("run_shell", json!({"command": "rm /q7xk2mvp/y9fz3wqd"}))],
-        )
+        let command = json!({"command": "rm /q7xk2mvp/y9fz3wqd"});
+        reply("", &[("run_shell", command)])
     };
     let (_, turns, _) = answer(&tools, vec![call(), call(), reply(TEXT, &[])]);
+    assert!(tools.asked.lock().unwrap().is_empty());
+    assert!(tools.ran.lock().unwrap().is_empty());
+    assert!(results(&turns)[1].0.contains("trash_files"));
+}
+
+#[test]
+fn a_delete_command_asks_after_the_trash_tool_failed() {
+    let tools = Mock {
+        trashes: true,
+        bot: Some("q7xk2mvp"),
+        ..Mock::default()
+    };
+    let calls = [
+        ("trash_files", json!({"fails": "m9z4q"})),
+        ("run_shell", json!({"command": "rm /q7xk2mvp/k3vb8wza"})),
+    ];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
     assert_eq!(*tools.asked.lock().unwrap(), ["run_shell"]);
-    assert!(results(&turns)[0].0.contains("trash_files"));
     assert_eq!(results(&turns)[1], (DENIED, true));
 }
 
-#[cfg(feature = "desktop")]
 #[test]
 fn a_script_that_rebuilds_a_work_folder_does_not_ask_the_user() {
     let tools = Mock {
