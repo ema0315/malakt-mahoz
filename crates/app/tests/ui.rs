@@ -16063,29 +16063,11 @@ every_task_place!(
     copies_code_blocks_of_the_description_and_comments_here
 );
 
-fn copies_marks_only_with_a_whole_element_here(cx: &mut TestAppContext, spot: TaskSpot) {
+fn copies_marks_of_each(cx: &mut TestAppContext, spot: TaskSpot, cases: &[(&str, f32, &str)]) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
     let pane = here.pane;
-    for (description, x, copied) in [
-        ("## q7xk2mvp", 16., "## q7xk2mvp"),
-        ("## q7xk2mvp zr4wh8tn", 16., "q7xk2mvp"),
-        ("**q7xk2mvp**", 16., "**q7xk2mvp**"),
-        ("**q7xk2mvp zr4wh8tn**", 16., "q7xk2mvp"),
-        (
-            "[q7xk2mvp](https://h8tn3c.example)",
-            16.,
-            "[q7xk2mvp](https://h8tn3c.example)",
-        ),
-        (
-            "[q7xk2mvp zr4wh8tn](https://h8tn3c.example)",
-            16.,
-            "q7xk2mvp",
-        ),
-        ("- q7xk2mvp", 40., "- q7xk2mvp"),
-        ("- q7xk2mvp zr4wh8tn", 40., "q7xk2mvp"),
-        ("`q7xk2mvp`", 16., "q7xk2mvp"),
-    ] {
+    for &(description, x, copied) in cases {
         let task = write_in(cx, &here.view, |s| {
             s.create_task(
                 None,
@@ -16134,9 +16116,48 @@ fn copies_marks_only_with_a_whole_element_here(cx: &mut TestAppContext, spot: Ta
         );
     }
 }
+
+fn copies_heading_and_bold_marks_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    copies_marks_of_each(
+        cx,
+        spot,
+        &[
+            ("## q7xk2mvp", 16., "## q7xk2mvp"),
+            ("## q7xk2mvp zr4wh8tn", 16., "q7xk2mvp"),
+            ("**q7xk2mvp**", 16., "**q7xk2mvp**"),
+            ("**q7xk2mvp zr4wh8tn**", 16., "q7xk2mvp"),
+        ],
+    );
+}
 every_task_place!(
-    every_task_place_copies_marks_only_with_a_whole_element,
-    copies_marks_only_with_a_whole_element_here
+    every_task_place_copies_heading_and_bold_marks_only_with_a_whole_element,
+    copies_heading_and_bold_marks_here
+);
+
+fn copies_link_list_and_code_marks_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    copies_marks_of_each(
+        cx,
+        spot,
+        &[
+            (
+                "[q7xk2mvp](https://h8tn3c.example)",
+                16.,
+                "[q7xk2mvp](https://h8tn3c.example)",
+            ),
+            (
+                "[q7xk2mvp zr4wh8tn](https://h8tn3c.example)",
+                16.,
+                "q7xk2mvp",
+            ),
+            ("- q7xk2mvp", 40., "- q7xk2mvp"),
+            ("- q7xk2mvp zr4wh8tn", 40., "q7xk2mvp"),
+            ("`q7xk2mvp`", 16., "q7xk2mvp"),
+        ],
+    );
+}
+every_task_place!(
+    every_task_place_copies_link_list_and_code_marks_only_with_a_whole_element,
+    copies_link_list_and_code_marks_here
 );
 
 fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, spot: TaskSpot) {
