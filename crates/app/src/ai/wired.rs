@@ -423,6 +423,11 @@ impl Host for Desk {
             remembers: true,
         });
         let local = provider == Provider::Local;
+        let media = if local {
+            Media::Images
+        } else {
+            Media::for_model(provider, &model)
+        };
         Ok(Setup {
             model,
             effort,
@@ -431,7 +436,7 @@ impl Host for Desk {
             tools: toolbox::offered(all),
             plugins,
             window,
-            media: if local { Media::Images } else { Media::All },
+            media,
             chat_stream: match (local, malakt_ai::usage::asks_usage(provider)) {
                 (true, _) => ChatStream::Off,
                 (false, true) => ChatStream::TextAndUsage,

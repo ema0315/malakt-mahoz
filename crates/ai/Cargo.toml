@@ -10,10 +10,11 @@ repository.workspace = true
 default = ["desktop"]
 reach = ["dep:base64", "dep:p12-keystore", "dep:regex", "dep:rustls", "dep:ureq", "dep:url"]
 files = ["dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip"]
-desktop = ["reach", "files", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc", "dep:trash"]
+desktop = ["reach", "files", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc", "dep:trash", "dep:hayro"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
+hayro = { version = "0.9", optional = true }
 encoding_rs = { version = "0.8", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 roxmltree = { version = "0.20", optional = true }
