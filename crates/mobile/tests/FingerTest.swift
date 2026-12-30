@@ -2,6 +2,18 @@ import UIKit
 import XCTest
 
 final class FingerTest: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        let asked = NSSelectorFromString("_supportsAnimationsIdleNotifications")
+        guard let process = NSClassFromString("XCUIApplicationProcess"), let method = class_getInstanceMethod(process, asked) else {
+            print("FINGER animations are waited for by XCTest")
+            return
+        }
+        let none: @convention(block) (AnyObject) -> Bool = { _ in false }
+        method_setImplementation(method, imp_implementationWithBlock(none))
+        print("FINGER animations are not waited for by XCTest")
+    }
+
     @MainActor private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "app.malakt.mobile") }
 
     @MainActor private func thing(_ tag: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", tag)).firstMatch }
@@ -35,8 +47,26 @@ final class FingerTest: XCTestCase {
         if (tag == "設定" || tag == "通知") && !thing(tag).exists { touch("app-menu") }
         if ["pane:", "pane-", "terminal-menu"].contains(where: { tag.hasPrefix($0) }) && tag != "pane-list" && !thing(tag).exists && thing("pane-list").exists { touch("pane-list") }
         let found = thing(tag)
-        wait("see \(tag)") { found.exists && found.frame.midX.isFinite && found.isHittable }
+        settled("see \(tag)", found)
         if found.exists { found.tap() }
+    }
+
+    @MainActor private func settled(_ label: String, _ found: XCUIElement) {
+        var last = CGRect.null
+        var shown: Date?
+        wait(label) {
+            guard found.exists, found.frame.midX.isFinite, found.isHittable else {
+                shown = nil
+                return false
+            }
+            let now = found.frame
+            let since = shown ?? Date()
+            defer {
+                last = now
+                shown = since
+            }
+            return now == last || Date().timeIntervalSince(since) > 1
+        }
     }
 
     @MainActor private static var met = false
@@ -69,7 +99,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func choose(_ name: String) {
         let next = stop(name)
-        wait("see the stop \(name)") { next.exists && next.frame.midX.isFinite && next.isHittable }
+        settled("see the stop \(name)", next)
         if next.exists { next.tap() }
     }
 
