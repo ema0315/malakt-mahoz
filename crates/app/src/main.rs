@@ -15,6 +15,13 @@ fn main() {
         }
         return;
     }
+    if args == [malakt_ai::cursor_hook::HOOK_ARG] {
+        if let Err(error) = malakt_ai::cursor_hook::run() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let [mark, link] = args.as_slice() {
         if mark == malakt_ai::github::LINK_MARK {
             println!("{mark} {link}");
