@@ -522,6 +522,10 @@ enum Art {
         return made
     }
 
+    static func symbols() -> [CGImage] {
+        lock.withLock { stencils.values.flatMap { $0.values }.compactMap(\.cgImage) }
+    }
+
     static func own(_ name: String) -> Bool { lock.withLock { drawings[name]?.image != nil } }
 
     private static func collect(_ value: Any, _ names: inout Set<String>) {

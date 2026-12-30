@@ -64,7 +64,7 @@ struct Shot {
         let fine = blocks(shot, tile)
         let coarse = blocks(shot, pageTile)
         let webs = pages(window).map { $0.convert($0.bounds, to: window) }
-        let areas = written(shot, window).map { $0.insetBy(dx: -2, dy: -2) }
+        let areas = hidden(shot, window)
         let whole = CGSize(width: bounds.width, height: bounds.height + band)
         func framed(hiding: Bool) -> Shot? {
             let image = UIGraphicsImageRenderer(size: whole, format: format).image { context in
@@ -107,7 +107,7 @@ struct Shot {
         return CGImageDestinationFinalize(file) ? Shot(picture: picture, data: data as Data) : nil
     }
 
-    private static func written(_ shot: UIImage, _ window: UIWindow) -> [CGRect] {
+    static func hidden(_ shot: UIImage, _ window: UIWindow) -> [CGRect] {
         let look = VNDetectTextRectanglesRequest()
         guard let image = shot.cgImage, (try? VNImageRequestHandler(cgImage: image).perform([look])) != nil else { return [window.bounds] }
         let size = window.bounds.size
@@ -115,16 +115,37 @@ struct Shot {
             let box = found.boundingBox
             return CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
         }
-        return seen + drawn(window.layer, window.layer)
+        return (seen + drawn(window.layer, window.layer)).map { $0.insetBy(dx: -2, dy: -2) }
     }
 
     static func drawn(_ layer: CALayer, _ root: CALayer) -> [CGRect] {
-        guard !layer.isHidden, layer.opacity > 0.01 else { return [] }
+        let harmless = Set((Art.symbols() + Scenery.shown()).map { ObjectIdentifier($0) })
+        return painted(layer, root, harmless, bare(layer, root))
+    }
+
+    private static func painted(_ layer: CALayer, _ root: CALayer, _ harmless: Set<ObjectIdentifier>, _ grounds: [CGRect]) -> [CGRect] {
+        guard !layer.isHidden, layer.opacity > 0.01, !(layer.delegate is MotesView) else { return [] }
+        let below = (layer.sublayers ?? []).flatMap { painted($0, root, harmless, grounds) }
         let kind = String(describing: type(of: layer))
-        let pictured = layer.contents != nil && layer.contentsCenter == CGRect(x: 0, y: 0, width: 1, height: 1)
-        let painted = pictured || layer is CATextLayer || layer is CAMetalLayer || kind.contains("Drawing")
-        let own = painted ? [layer.convert(layer.bounds, to: root)] : []
-        return own + (layer.sublayers ?? []).flatMap { drawn($0, root) }
+        let contents = layer.contents.map { $0 as AnyObject }
+        let pictured = contents != nil && layer.contentsCenter == CGRect(x: 0, y: 0, width: 1, height: 1)
+        guard pictured || layer is CATextLayer || layer is CAMetalLayer || kind.contains("Drawing") else { return below }
+        let place = layer.convert(layer.bounds, to: root)
+        if let contents, CFGetTypeID(contents) == CGImage.typeID {
+            if harmless.contains(ObjectIdentifier(contents)) { return below }
+        } else if grounds.contains(where: { same($0, place) }) {
+            return below
+        }
+        return [place] + below
+    }
+
+    private static func bare(_ layer: CALayer, _ root: CALayer) -> [CGRect] {
+        let own = layer.delegate is BareView ? [layer.convert(layer.bounds, to: root)] : []
+        return own + (layer.sublayers ?? []).flatMap { bare($0, root) }
+    }
+
+    private static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
     private static func blocks(_ image: UIImage, _ tile: CGFloat) -> UIImage {
@@ -148,6 +169,18 @@ struct Shot {
         if view is WKWebView { return [view] }
         return view.subviews.flatMap(pages)
     }
+}
+
+final class BareView: UIView {}
+
+struct Bare: UIViewRepresentable {
+    func makeUIView(context: Context) -> BareView {
+        let view = BareView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: BareView, context: Context) {}
 }
 
 private struct ReportSheet: View {
