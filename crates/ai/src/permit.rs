@@ -4,6 +4,7 @@ use malakt_words::{say, tell};
 use serde_json::Value;
 
 use crate::api::{self, Group};
+use crate::harm::{self, Harm};
 use crate::page_files;
 use crate::tools::{expand_dir, person_by_id, short, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL};
 
@@ -72,6 +73,42 @@ pub fn widens(name: &str, args: &Value) -> bool {
             && args.get("auto_run").and_then(Value::as_bool) == Some(true))
 }
 
+fn harm(name: &str, args: &Value) -> Harm {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let home = dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
+    let command = |line: &str| harm::command(line, home.as_deref());
+    let lasting = |yes: bool| if yes { Harm::Lasting } else { Harm::None };
+    match name {
+        RUN_SHELL => command(text("command")),
+        TERMINAL if action(args) == "open" => command(text("command")),
+        TERMINAL if action(args) == "send" => command(text("text")),
+        GH => {
+            let words = args.get("args").and_then(Value::as_array);
+            let words = words.into_iter().flatten().filter_map(Value::as_str);
+            command(
+                &std::iter::once("gh")
+                    .chain(words)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        }
+        PAGE_TOOL => lasting(harm::page_tool(args)),
+        "export_data" => export_path(args).map_or(Harm::None, |path| {
+            if harm::system_path(&path.to_string_lossy(), home.as_deref()) {
+                Harm::System
+            } else {
+                lasting(path.exists())
+            }
+        }),
+        "import_data" => Harm::Lasting,
+        other => lasting(removes(other)),
+    }
+}
+
+fn holds_back(name: &str) -> bool {
+    matches!(name, RUN_SHELL | TERMINAL | GH | PAGE_TOOL)
+}
+
 fn runs_commands(call: &Call) -> bool {
     matches!(
         call.name,
@@ -83,6 +120,7 @@ pub fn must_ask(run: &Run, call: &Call) -> bool {
     (run.confirms && runs_commands(call))
         || widens(call.name, call.args)
         || call.borrows
+        || (holds_back(call.name) && harm(call.name, call.args) == Harm::Lasting)
         || call
             .ruled
             .is_some_and(|r| r.level == Level::Ask && r.by_command)
@@ -95,6 +133,12 @@ pub fn judge(run: Run, call: Call) -> Verdict {
 fn judge_built_in(run: Run, call: Call) -> Verdict {
     let Call { name, args, .. } = call;
     let nobody = run.automatic || run.instructed;
+    let harm = harm(name, args);
+    if harm == Harm::System {
+        return Verdict::Refuse(say!(
+            "OS のファイルと、ドライブやホーム全体は、削除も上書きもできません"
+        ));
+    }
     if run.read_only && !reads(name) && call.plugin_reads != Some(true) {
         return Verdict::Refuse(say!(
             "毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください"
@@ -132,6 +176,19 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
             ..
         })
     );
+    let lasting = harm == Harm::Lasting;
+    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
+    if lasting && !denied {
+        let allowed = call
+            .ruled
+            .is_some_and(|r| r.level == Level::Auto && (r.by_command || !works));
+        return match (nobody, allowed) {
+            (false, true) => Verdict::Run,
+            (false, false) if call.always && !holds_back(name) => Verdict::Run,
+            (false, false) => Verdict::Ask,
+            (true, _) => Verdict::Refuse(unwatched(&run, name)),
+        };
+    }
     if run.confirms && !nobody && !denied && runs_commands(&call) {
         return Verdict::Ask;
     }
@@ -162,28 +219,28 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     if !gated {
         return Verdict::Run;
     }
-    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if works && (run.instructed || (run.parallel && !run.strict)) {
         return Verdict::Run;
     }
     if nobody {
-        if name == PAGE_TOOL {
-            return Verdict::Refuse(say!(
-                "確認できる人がいない実行では、ページにファイルやクリップボードを送れません"
-            ));
-        }
-        return Verdict::Refuse(if run.instructed {
-            say!("定期実行とルーティンからは、削除と取り込みはできません")
-        } else if run.caught {
-            say!("外部通知からの実行では、削除とコマンドの実行はできません")
-        } else {
-            say!("定期チェックからは、タスクの削除とコマンドの実行はできません")
-        });
+        return Verdict::Refuse(unwatched(&run, name));
     }
     if !call.borrows && (run.auto_run || call.always) {
         return Verdict::Run;
     }
     Verdict::Ask
+}
+
+fn unwatched(run: &Run, name: &str) -> &'static str {
+    if name == PAGE_TOOL {
+        say!("確認できる人がいない実行では、ページの削除や、ファイルとクリップボードの送信はできません")
+    } else if run.instructed {
+        say!("定期実行とルーティンからは、削除と取り込みはできません")
+    } else if run.caught {
+        say!("外部通知からの実行では、削除とコマンドの実行はできません")
+    } else {
+        say!("定期チェックからは、タスクの削除とコマンドの実行はできません")
+    }
 }
 
 fn action(args: &Value) -> &str {
@@ -343,6 +400,11 @@ fn converting(_: &Value) -> Vec<String> {
 fn app_question_built_in(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
+        PAGE_TOOL if page_files::paths(args).is_empty() && !page_files::clips(args) => say!(
+            "ページのツール {name} を呼びます。消した内容は元に戻せないことがあります。\n{input}",
+            name = arg("name"),
+            input = args["input"]
+        ),
         PAGE_TOOL => {
             let mut sent = page_files::paths(args);
             if page_files::clips(args) {
@@ -375,7 +437,7 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
         ),
         AUTO_RULES => malakt_core::autonomy::question(args),
         "set_ai_settings" => {
-            say!("オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。")
+            say!("オート実行をオンにします。オンの間、コマンドの実行を確認なしで行います。削除は確認します。")
                 .into()
         }
         other if removes(other) => {
@@ -491,7 +553,15 @@ mod tests {
         }
     }
 
-    const PC_ASKS: [&str; 12] = [
+    const PC_ASKS: [&str; 20] = [
+        "delete_artifact",
+        "delete_ai_bot",
+        "delete_ai_skill",
+        "delete_schedule",
+        "delete_routine",
+        "delete_catch_rule",
+        "restore_default_ai_skills",
+        "forget_for_bot",
         "delete_task",
         "delete_workspace",
         "delete_person",
@@ -593,7 +663,16 @@ mod tests {
             ..Run::default()
         };
         let args = json!({"action": "send", "id": 7});
-        assert_eq!(judge(auto, call("delete_task", &args)), Verdict::Run);
+        assert_eq!(judge(auto, call("update_task", &args)), Verdict::Run);
+        assert_eq!(judge(auto, call("delete_task", &args)), Verdict::Ask);
+        let mut removed = call("delete_task", &args);
+        removed.always = true;
+        assert_eq!(judge(Run::default(), removed), Verdict::Run);
+        let rm = json!({"command": "rm k3vb8wza"});
+        let mut command = call(RUN_SHELL, &rm);
+        command.always = true;
+        assert_eq!(judge(auto, command), Verdict::Ask);
+        assert!(must_ask(&Run::default(), &command));
         let mut one = call(TERMINAL, &args);
         one.always = true;
         assert_eq!(judge(Run::default(), one), Verdict::Run);
@@ -676,6 +755,27 @@ mod tests {
         assert_eq!(judge(plain, ask), Verdict::Ask);
         assert_eq!(judge(parallel, ask), Verdict::Ask);
         assert_eq!(judge(auto, ask), Verdict::Run);
+        let rm = json!({"command": "rm k3vb8wza"});
+        let mut removing = call(RUN_SHELL, &rm);
+        for run in [plain, auto, parallel] {
+            assert_eq!(judge(run, removing), Verdict::Ask);
+        }
+        assert!(refused(judge(routine, removing)).contains("ルーティン"));
+        removing.ruled = Some(Ruled {
+            level: Level::Auto,
+            by_command: false,
+        });
+        assert_eq!(judge(auto, removing), Verdict::Ask);
+        removing.ruled = Some(Ruled {
+            level: Level::Auto,
+            by_command: true,
+        });
+        assert_eq!(judge(auto, removing), Verdict::Run);
+        let gone_all = json!({"command": "rm -rf /etc"});
+        assert!(matches!(
+            judge(auto, call(RUN_SHELL, &gone_all)),
+            Verdict::Refuse(_)
+        ));
         assert!(refused(judge(routine, ask)).contains("確認する操作"));
         let mut allowed = ask;
         allowed.always = true;
