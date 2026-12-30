@@ -947,6 +947,10 @@ impl Inner {
 
     fn aside(self: &Arc<Self>, room: &mut Room, chat: &str, said: Said<Message>) {
         room.asides += 1;
+        let row = room.row_of(said.id);
+        if let Some(item) = row.and_then(|at| room.items.get_mut(at)) {
+            item["aside"] = true.into();
+        }
         let question = route::aside_question(&room.items, now_ms(), &said.text);
         let (inner, chat, bot) = (self.clone(), chat.to_owned(), room.bot.clone());
         std::thread::spawn(move || {
@@ -1308,7 +1312,9 @@ impl Rooms {
 
     pub fn rests(&self, chat: &str) -> bool {
         let rooms = open(&self.0.rooms);
-        rooms.get(chat).is_none_or(Room::rests)
+        rooms
+            .get(chat)
+            .is_none_or(|room| room.rests() && room.asides == 0)
     }
 
     pub fn branch(&self, chat: &str, at: usize) -> Option<String> {
@@ -1422,7 +1428,10 @@ impl Rooms {
         }
         let ended = room.items.iter().rfind(|item| item["aside"].is_null());
         let ended = ended.map(|item| item["k"].as_str());
-        let asked = room.items.iter().rposition(|item| item["k"] == "user");
+        let asked = room
+            .items
+            .iter()
+            .rposition(|item| item["k"] == "user" && item["aside"].is_null());
         let (Some(Some("error" | "notice")), Some(at)) = (ended, asked) else {
             return Err(tell(CHANGED).into());
         };
