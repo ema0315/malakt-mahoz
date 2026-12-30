@@ -376,6 +376,7 @@ fn seen_as(desk: &Desk, chat: &str, state: &ChatState, base: usize) -> Value {
     json!({
         "revision": state.version + FIRST,
         "running": !desk.rooms.rests(chat),
+        "since": state.since,
         "steps": own.iter().flat_map(|row| steps(row)).collect::<Vec<_>>(),
         "asks": asks,
         "doing": state.doing,

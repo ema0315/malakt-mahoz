@@ -204,7 +204,7 @@ impl Talking {
             _ => None,
         };
         json!({
-            "event": "chat", "chat": self.chat, "running": seen.running(),
+            "event": "chat", "chat": self.chat, "running": seen.running(), "since": seen.since,
             "steps": items.iter().filter_map(step).collect::<Vec<_>>(),
             "asks": asks, "text": seen.streaming.cloned().or(spoken).unwrap_or_default(),
             "doing": seen.doing(),
@@ -561,7 +561,9 @@ impl Remote {
             talk.telling = false;
             let shown = talk.shown(cx);
             if shown != talk.told {
-                talk.line.say(&shown);
+                let mut told = shown.clone();
+                told["now"] = json!(malakt_core::now_ms());
+                talk.line.say(&told);
             }
             if shown["running"] == false {
                 done.push(at);
