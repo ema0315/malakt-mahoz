@@ -30,6 +30,7 @@ pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
 pub const STAGE_FILES: &str = "stage_files";
 pub const TRASH_FILES: &str = "trash_files";
+pub const VIEW_IMAGE: &str = "view_image";
 pub const IMPORT_STAGED: &str = "import_staged_artifacts";
 pub use crate::peers::ASK_BOT;
 pub const RUN_AGENT: &str = "run_agent";
@@ -4003,6 +4004,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         SLACK_FETCH => say!("Slack から取得: {url}", url = arg("url")),
         RUN_SHELL => say!("コマンドを実行: {command}", command = arg("command")),
         TRASH_FILES => say!("ごみ箱へ移す").into(),
+        VIEW_IMAGE => say!("画像を見る: {path}", path = arg("path")),
         #[cfg(feature = "desktop")]
         STAGE_FILES => crate::stage::summary(args),
         #[cfg(feature = "desktop")]

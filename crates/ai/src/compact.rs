@@ -218,7 +218,8 @@ fn aged(turn: &Turn) -> Turn {
 
 fn starts_message(turns: &[Turn], ix: usize) -> bool {
     match &turns[ix] {
-        Turn::Files(_) | Turn::Assistant { .. } => true,
+        Turn::Assistant { .. } => true,
+        Turn::Files(_) => ix == 0 || !matches!(turns[ix - 1], Turn::Tool { .. }),
         Turn::User(_) => ix == 0 || !matches!(turns[ix - 1], Turn::Files(_)),
         Turn::Tool { .. } => false,
     }

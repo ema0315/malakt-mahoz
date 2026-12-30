@@ -998,20 +998,16 @@ fn cursor_prompt(request: &Request) -> String {
         Media::All | Media::Images => Media::Images,
     };
     let flags = inline_of(request.turns, media);
-    let mut texts: Vec<String> = Vec::new();
     each_turn(request.turns, &flags, |step| {
-        if let Step::User(message) = step {
-            texts.push(user_text(&message, true));
-        }
-    });
-    let mut texts = texts.into_iter();
-    for turn in request.turns {
-        match turn {
-            Turn::Files(_) => {}
-            Turn::User(_) => {
-                let text = texts.next().unwrap_or_default();
-                prompt.says(script::USER, &text)
+        let turn = match step {
+            Step::User(message) => {
+                prompt.says(script::USER, &user_text(&message, true));
+                return;
             }
+            Step::Other(turn) => turn,
+        };
+        match turn {
+            Turn::User(_) | Turn::Files(_) => {}
             Turn::Assistant { text, calls, .. } => {
                 prompt.says(script::ASSISTANT, &cursor_said(text, calls));
             }
@@ -1025,7 +1021,7 @@ fn cursor_prompt(request: &Request) -> String {
                 prompt.says(&format!("ツール {name} の{kind}"), output);
             }
         }
-    }
+    });
     prompt.finish()
 }
 
