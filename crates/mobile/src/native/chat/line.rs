@@ -375,6 +375,11 @@ impl Script {
     }
 }
 
+pub(super) fn media(v: &Values, model: &str) -> Media {
+    let provider = v.get("provider").and_then(|id| Provider::parse(id));
+    provider.map_or(Media::All, |p| Media::for_model(p, model))
+}
+
 pub(super) fn stream(v: &Values) -> ChatStream {
     let provider = v.get("provider").and_then(|id| Provider::parse(id));
     match provider.is_some_and(asks_usage) {
@@ -430,7 +435,7 @@ fn heard(
         tools: &[],
         plugins: &[],
         window: usage::seen_window(v, model),
-        media: Media::All,
+        media: media(v, model),
         chat_stream: stream(v),
         show_writing: true,
     };

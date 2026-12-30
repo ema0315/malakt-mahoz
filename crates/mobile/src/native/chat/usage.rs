@@ -133,6 +133,12 @@ fn get(url: &str, headers: &[(&'static str, String)]) -> Result<String, String> 
     services::get(url, headers, false, reply::describe)
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(super) fn know_models(db: &std::path::Path) {
+    let file = db.with_file_name("model-inputs.json");
+    malakt_ai::inputs::start_with(file, Box::new(|url| get(url, &[])));
+}
+
 fn email(token: &str) -> Option<String> {
     let claims = URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?;
     let claims: Value = serde_json::from_slice(&claims).ok()?;

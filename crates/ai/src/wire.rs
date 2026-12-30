@@ -22,7 +22,7 @@ pub enum Media {
 }
 
 impl Media {
-    #[cfg(feature = "desktop")]
+    #[cfg(feature = "reach")]
     pub fn for_model(provider: crate::provider::Provider, model: &str) -> Media {
         use crate::provider::Provider;
         let native = matches!(
@@ -280,17 +280,10 @@ fn text_of(value: &Value, key: &str) -> String {
         .to_owned()
 }
 
-#[cfg(not(feature = "desktop"))]
-fn readable(turns: &[Turn], _: Media, _: Wire) -> Cow<'_, [Turn]> {
-    Cow::Borrowed(turns)
-}
-
-#[cfg(feature = "desktop")]
 fn av(part: &FilePart) -> bool {
     part.kind == Kind::Other && (part.mime.starts_with("video/") || part.mime.starts_with("audio/"))
 }
 
-#[cfg(feature = "desktop")]
 fn sent_whole(part: &FilePart, media: Media, wire: Wire) -> Option<Vec<u8>> {
     let Media::Takes { video, audio, .. } = media else {
         return None;
@@ -308,6 +301,35 @@ fn sent_whole(part: &FilePart, media: Media, wire: Wire) -> Option<Vec<u8>> {
 }
 
 #[cfg(feature = "desktop")]
+fn framed(part: &FilePart, shown: &mut Vec<FilePart>) {
+    match crate::av::frames(part) {
+                    Ok(frames) => {
+                        shown.push(FilePart {
+                            text: Some("".into()),
+                            note: Some(format!(
+                                "コマは {} 枚で、ファイル名の秒がその時刻です。音は入っていません",
+                                frames.len()
+                            )),
+                            ..part.clone()
+                        });
+                        shown.extend(frames.iter().cloned());
+                    }
+                    Err(crate::av::Fault::Missing) => shown.push(FilePart {
+                        note: Some(format!(
+                            "ffmpeg がないのでコマを抜き出せません。ユーザーには「{}」で入れられると伝えてください",
+                            crate::av::INSTALL
+                        )),
+                        ..part.clone()
+                    }),
+                    Err(crate::av::Fault::Unreadable) => shown.push(part.clone()),
+                }
+}
+
+#[cfg(not(feature = "desktop"))]
+fn framed(part: &FilePart, shown: &mut Vec<FilePart>) {
+    shown.push(part.clone());
+}
+
 fn readable(turns: &[Turn], media: Media, wire: Wire) -> Cow<'_, [Turn]> {
     let pdf = |part: &FilePart| part.kind == Kind::Pdf && part.data.is_some();
     let converted = |part: &FilePart| (pdf(part) && !media.pdf()) || av(part);
@@ -344,27 +366,7 @@ fn readable(turns: &[Turn], media: Media, wire: Wire) -> Cow<'_, [Turn]> {
                     ..part.clone()
                 });
             } else if part.mime.starts_with("video/") && media != Media::None {
-                match crate::av::frames(part) {
-                    Ok(frames) => {
-                        shown.push(FilePart {
-                            text: Some("".into()),
-                            note: Some(format!(
-                                "コマは {} 枚で、ファイル名の秒がその時刻です。音は入っていません",
-                                frames.len()
-                            )),
-                            ..part.clone()
-                        });
-                        shown.extend(frames.iter().cloned());
-                    }
-                    Err(crate::av::Fault::Missing) => shown.push(FilePart {
-                        note: Some(format!(
-                            "ffmpeg がないのでコマを抜き出せません。ユーザーには「{}」で入れられると伝えてください",
-                            crate::av::INSTALL
-                        )),
-                        ..part.clone()
-                    }),
-                    Err(crate::av::Fault::Unreadable) => shown.push(part.clone()),
-                }
+                framed(part, &mut shown);
             } else {
                 shown.push(part.clone());
             }

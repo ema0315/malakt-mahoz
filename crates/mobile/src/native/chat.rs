@@ -5,7 +5,6 @@ use malakt_ai::{
     route,
     talk::{Ask, Halt, Stopped, Talk},
     tools,
-    wire::Media,
 };
 use malakt_core::chats::{self, key};
 use malakt_core::{lock, now_ms, reactions, roots, talks, Store};
@@ -40,6 +39,12 @@ const HOOKED: &str = "hooked";
 const UNWATCHED: &str = "unwatched";
 
 const NO_TEXT: &str = mark!("bot から返事が届きませんでした。もう一度送ってください");
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn know_models(db: &std::path::Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| usage::know_models(db));
+}
 
 fn spoken(items: &[Value]) -> Vec<&Value> {
     items
@@ -503,7 +508,7 @@ fn respond_with(
         tools: &offered,
         plugins: &plugins,
         window,
-        media: Media::All,
+        media: line::media(&seat.values, &model),
         chat_stream,
         show_writing: true,
     };
