@@ -24,7 +24,16 @@ pub(super) fn list(s: &Store, args: &Value) -> Result<Value> {
     let people = s.people()?;
     let people: Vec<&str> = people.iter().map(|p| p.id.as_str()).collect();
     let mut q = ListQuery::default();
-    arrange_list(&mut q, args, &people, &s.categories(Scope::All)?).map_err(refused)?;
+    let workspaces = s.workspaces()?;
+    let workspaces: Vec<&str> = workspaces.iter().map(|w| w.id.as_str()).collect();
+    arrange_list(
+        &mut q,
+        args,
+        &people,
+        &s.categories(Scope::All)?,
+        &workspaces,
+    )
+    .map_err(refused)?;
     let cleared = bool_arg(args, "clear_filters").map_err(refused)? == Some(true);
     let mine = bool_arg(args, "home_mine_only").map_err(refused)?;
     let assignee = match &q.assignee {
@@ -56,6 +65,7 @@ pub(super) fn list(s: &Store, args: &Value) -> Result<Value> {
         ),
         ("category", "label", true, json!(q.category)),
         ("time", "time", true, json!(time)),
+        ("workspace", "workspace", true, json!(q.workspace.as_str())),
         ("sort", "sort", false, json!(sort)),
         ("descending", "descending", false, json!(q.descending)),
     ] {

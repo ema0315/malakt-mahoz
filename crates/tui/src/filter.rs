@@ -1,6 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent};
-use malakt_core::view::{AssigneeFilter, KeptFilters, ListQuery, Priority, Sort, TimeFilter};
-use malakt_core::{Person, Role, Scope, Status};
+use malakt_core::view::{
+    workspace_choices, AssigneeFilter, KeptFilters, ListQuery, Priority, Sort, TimeFilter,
+    WorkspaceFilter,
+};
+use malakt_core::{Person, Role, Scope, Status, Workspace};
 use malakt_words::say;
 
 use crate::app::{App, Cursor, Place, TaskList, Typing};
@@ -16,19 +19,29 @@ pub enum Field {
     Priority,
     Label,
     Time,
+    Workspace,
     Clear,
 }
 
 impl Field {
-    pub const ALL: [Field; 7] = [
+    pub const ALL: [Field; 8] = [
         Field::Status,
         Field::Assignee,
         Field::Role,
         Field::Priority,
         Field::Label,
         Field::Time,
+        Field::Workspace,
         Field::Clear,
     ];
+
+    pub fn shown(place: &Place) -> Vec<Field> {
+        let every = *place == Place::All;
+        Field::ALL
+            .into_iter()
+            .filter(|field| every || *field != Field::Workspace)
+            .collect()
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -38,11 +51,12 @@ impl Field {
             Field::Priority => say!("優先度"),
             Field::Label => say!("ラベル"),
             Field::Time => say!("予想工数"),
+            Field::Workspace => say!("ワークスペース"),
             Field::Clear => say!("絞り込みを解除"),
         }
     }
 
-    pub fn value(self, query: &ListQuery, people: &[Person]) -> String {
+    pub fn value(self, query: &ListQuery, people: &[Person], workspaces: &[Workspace]) -> String {
         let text = match self {
             Field::Status => query.status.map(|s| s.label().to_owned()),
             Field::Assignee => match &query.assignee {
@@ -57,6 +71,10 @@ impl Field {
             Field::Priority => query.priority.map(|p| p.label().to_owned()),
             Field::Label => query.category.clone(),
             Field::Time => query.time.map(|t| t.label().to_owned()),
+            Field::Workspace => workspace_choices(workspaces)
+                .into_iter()
+                .find(|(value, _)| *value == query.workspace)
+                .map(|(_, name)| name),
             Field::Clear => return String::new(),
         };
         text.unwrap_or_else(|| say!("すべて").into())
@@ -80,7 +98,14 @@ fn turned<T: Clone + PartialEq>(all: &[T], now: Option<&T>, back: bool) -> Optio
     next.and_then(|at| all.get(at)).cloned()
 }
 
-pub fn turn(query: &mut ListQuery, field: Field, people: &[Person], labels: &[String], back: bool) {
+pub fn turn(
+    query: &mut ListQuery,
+    field: Field,
+    people: &[Person],
+    labels: &[String],
+    workspaces: &[Workspace],
+    back: bool,
+) {
     match field {
         Field::Status => query.status = turned(&Status::ALL, query.status.as_ref(), back),
         Field::Assignee => {
@@ -93,6 +118,11 @@ pub fn turn(query: &mut ListQuery, field: Field, people: &[Person], labels: &[St
         Field::Priority => query.priority = turned(&Priority::ALL, query.priority.as_ref(), back),
         Field::Label => query.category = turned(labels, query.category.as_ref(), back),
         Field::Time => query.time = turned(&TimeFilter::ALL, query.time.as_ref(), back),
+        Field::Workspace => {
+            let choices = workspace_choices(workspaces).into_iter();
+            let all: Vec<WorkspaceFilter> = choices.map(|(value, _)| value).collect();
+            query.workspace = turned(&all, Some(&query.workspace), back).unwrap_or_default();
+        }
         Field::Clear => query.clear_filters(),
     }
 }
@@ -154,15 +184,16 @@ impl App {
             KeyCode::Esc | KeyCode::Char('f') => list.typing = Typing::None,
             KeyCode::Up | KeyCode::Char('k') => filtering.at = filtering.at.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                filtering.at = (filtering.at + 1).min(Field::ALL.len() - 1)
+                filtering.at = (filtering.at + 1).min(Field::shown(&list.place).len() - 1)
             }
             KeyCode::Enter | KeyCode::Left | KeyCode::Right => {
-                let field = Field::ALL[filtering.at];
+                let field = Field::shown(&list.place)[filtering.at];
                 turn(
                     &mut list.query,
                     field,
                     &self.people,
                     &filtering.labels,
+                    &self.workspaces,
                     back,
                 );
                 self.save_filters(&list.query);
@@ -185,13 +216,13 @@ mod tests {
     fn a_filter_goes_through_its_values_and_back_to_all() {
         let mut query = ListQuery::default();
         let labels = vec!["q7k".to_owned()];
-        turn(&mut query, Field::Label, &[], &labels, false);
+        turn(&mut query, Field::Label, &[], &labels, &[], false);
         assert_eq!(query.category.as_deref(), Some("q7k"));
-        turn(&mut query, Field::Label, &[], &labels, false);
+        turn(&mut query, Field::Label, &[], &labels, &[], false);
         assert_eq!(query.category, None);
-        turn(&mut query, Field::Priority, &[], &[], true);
+        turn(&mut query, Field::Priority, &[], &[], &[], true);
         assert_eq!(query.priority, Some(Priority::Low));
-        turn(&mut query, Field::Clear, &[], &[], false);
+        turn(&mut query, Field::Clear, &[], &[], &[], false);
         assert_eq!(query.active_count(), 0);
     }
 

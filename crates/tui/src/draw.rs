@@ -969,7 +969,8 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let skip = (at + 1).saturating_sub(usize::from(inner.height));
-    for (y, (ix, field)) in Field::ALL.iter().enumerate().skip(skip).enumerate() {
+    let fields = Field::shown(&list.place);
+    for (y, (ix, field)) in fields.iter().enumerate().skip(skip).enumerate() {
         let line = row(inner, y as u16);
         if line.height == 0 {
             break;
@@ -977,7 +978,7 @@ fn filters_of(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, at: usi
         if ix == at {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), line);
         }
-        let value = field.value(&list.query, &app.people);
+        let value = field.value(&list.query, &app.people, &app.workspaces);
         let text = format!("{}  {value}", field.label());
         put(frame, line, Line::raw(cut(&text, line.width as usize)));
     }
@@ -1069,7 +1070,7 @@ fn tasks(
             let (rows, _) = list.editor.rows(area.width.saturating_sub(4) as usize);
             rows.len().min(10) as u16 + 2
         }
-        Typing::Filter(_) => Field::ALL.len() as u16 + 2,
+        Typing::Filter(_) => Field::shown(&list.place).len() as u16 + 2,
         Typing::Choose(picking) => {
             let about = told(picking, area.width as usize).len();
             (picking.shown(&list.editor.text()).len().min(8) + about) as u16 + 3
@@ -1104,7 +1105,8 @@ fn tasks(
             ink(GOLD),
         ));
     }
-    let filters = list.query.active_count() - usize::from(!list.query.q.trim().is_empty());
+    let shown = list.query.in_place(list.place == Place::All);
+    let filters = shown.active_count() - usize::from(!list.query.q.trim().is_empty());
     if filters > 0 {
         let told = format!("  {} {filters}", say!("絞り込み"));
         line.push(Span::styled(told, ink(GOLD)));

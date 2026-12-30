@@ -844,7 +844,8 @@ impl MainView {
     ) -> Result<(), String> {
         let mut q = self.query.clone();
         let people: Vec<_> = self.people.iter().map(|p| p.id.as_str()).collect();
-        view_args::arrange_list(&mut q, args, &people, &self.categories)?;
+        let workspaces: Vec<_> = self.workspaces.iter().map(|w| w.id.as_str()).collect();
+        view_args::arrange_list(&mut q, args, &people, &self.categories, &workspaces)?;
         let mine = bool_arg(args, "home_mine_only")?;
         if q.q != self.query.q {
             let text = q.q.clone();

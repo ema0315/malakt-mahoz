@@ -28,6 +28,7 @@ pub struct WindowState {
     pub priority: Option<String>,
     pub category: Option<String>,
     pub time: Option<String>,
+    pub workspace: String,
     pub sort: String,
     pub descending: bool,
     pub list_open: Vec<String>,
@@ -60,6 +61,7 @@ impl WindowState {
             priority: self.priority.clone(),
             category: self.category.clone(),
             time: self.time.clone(),
+            workspace: self.workspace.clone(),
         }
     }
 
@@ -70,6 +72,7 @@ impl WindowState {
         self.priority = filters.priority;
         self.category = filters.category;
         self.time = filters.time;
+        self.workspace = filters.workspace;
     }
 
     pub fn window_bounds(&self, cx: &App) -> Option<WindowBounds> {
@@ -473,6 +476,7 @@ impl MainView {
             priority: kept.priority,
             category: kept.category,
             time: kept.time,
+            workspace: kept.workspace,
             sort: name(q.sort),
             descending: q.descending,
             list_open: {
