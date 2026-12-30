@@ -251,7 +251,7 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
     val lost = shown.rows("lost")
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) m.importRules(it, place) }
     Stack(Modifier.fillMaxWidth()) {
-        Line(Modifier.fillMaxWidth(), s(1)) {
+        Shared(s(1), roomy(u(120)), Modifier.fillMaxWidth(), {
             Box(Modifier.weight(1f)) {
                 if (picker && chosen.length() > 0) Central(chosen.text("name"), Modifier.widthIn(max = CONTROL).fillMaxWidth(), "$kind-scope", tr("ワークスペース")) { at ->
                     m.setMenu(at, chosen.rows("menu")) {
@@ -261,7 +261,8 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
                     }
                 }
             }
-            if (shown.text("import").isNotEmpty()) Btn(label = shown.text("import"), icon = "upload", fill = Fill.Ghost, size = Big.S, tag = "$kind-import") {
+        }, {
+            if (shown.text("import").isNotEmpty()) Btn(label = shown.text("import"), icon = "upload", fill = Fill.Ghost, size = Big.S, tag = "$kind-import", wraps = true) {
                 blur.clearFocus()
                 files.launch(arrayOf("*/*"))
             }
@@ -272,7 +273,7 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
                     fresh = open
                 }
             }
-        }
+        })
         if (rows.isNotEmpty() || lost.isNotEmpty()) Column(Modifier.fillMaxWidth().panel(Color.Transparent, C.border, Round.md)) {
             rows.forEachIndexed { index, row ->
                 val id = row.text("id")
@@ -305,7 +306,7 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
         }
         else Wrap(Modifier.weight(1f), gapY = 0.dp) {
             if (fixed) Icon("folder", size = rem(.875f), tint = C.mutedText)
-            Txt(row.text("name"), color = if (on) ink() else C.mutedText, lines = 1)
+            Txt(row.text("name"), color = if (on) ink() else C.mutedText)
             if (row.text("note").isNotEmpty()) Quiet(row.text("note"), lines = 1)
         }
     }, {

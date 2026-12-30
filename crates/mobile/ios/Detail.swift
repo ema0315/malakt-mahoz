@@ -395,9 +395,16 @@ private struct Prop: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("task prop")
         #endif
-        HStack(alignment: .firstTextBaseline, spacing: s(2)) {
-            Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(96), alignment: .leading).padding(.top, s(1))
-            value.wide()
+        if Look.wide - s(16) - u(96) < rem(9) {
+            VStack(alignment: .leading, spacing: s(1)) {
+                Txt(prop.text("name"), color: C.mutedText, bold: true)
+                value.wide()
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: s(2)) {
+                Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(96), alignment: .leading).padding(.top, s(1))
+                value.wide()
+            }
         }
     }
 
@@ -657,7 +664,7 @@ private struct Spent: View {
                 .background(over ? C.danger.opacity(0.12) : C.secondary)
                 .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
         }
-        if prop.has("span") { Quiet(prop.text("span"), lines: 1) }
+        if prop.has("span") { Quiet(prop.text("span")) }
     }
 
     private func bar(_ meter: Record) -> some View {
