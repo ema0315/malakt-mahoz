@@ -61,7 +61,8 @@ impl Talk {
             let turns = said.as_deref().unwrap_or(turns);
             let parts = compact::parts(ask.system, ask.tools, ask.plugins, turns);
             let estimate = parts.iter().sum();
-            match request(ask, turns, &endpoint, line, tell, written) {
+            let shown = super::seeing::seen(turns, line, tell, &mut self.unseen);
+            match request(ask, &shown, &endpoint, line, tell, written) {
                 Err(error) if !line.stopped() && compact::is_overflow(&error) => {
                     if !compact::retries_left(attempt) {
                         return Err(malakt_words::tell(compact::TOO_LONG).into());

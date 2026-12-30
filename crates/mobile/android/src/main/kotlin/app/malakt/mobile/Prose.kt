@@ -50,6 +50,18 @@ import kotlin.math.ceil
 import org.json.JSONArray
 import org.json.JSONObject
 
+val LocalCoated = staticCompositionLocalOf { false }
+
+@Composable
+private fun faint() = if (LocalCoated.current) ink() else C.mutedText
+
+@Composable
+private fun Solid(content: @Composable () -> Unit) =
+    if (LocalCoated.current) CompositionLocalProvider(LocalInk provides C.foreground, LocalCoated provides false, content = content) else content()
+
+@Composable
+private fun backing() = if (LocalCoated.current) Modifier.background(C.background, RoundedCornerShape(Round.md)) else Modifier
+
 private val heads = listOf(
     Triple(1.8f, 1.25f, 1.1f), Triple(4f / 3f, 1.35f, 1.6f), Triple(17f / 15f, 1.35f, 1.4f),
     Triple(1f, 1.35f, 1.4f), Triple(14f / 15f, 1.35f, 1.4f), Triple(13f / 15f, 1.35f, 1.4f),
@@ -73,12 +85,12 @@ private fun Blocks(m: Mobile, blocks: List<JSONObject>, size: Float, depth: Int,
         when (block.text("k")) {
             "heading" -> Heading(m, block, size, depth, blocks.getOrNull(at - 1), last)
             "text" -> Spans(m, block.rows("spans"), style(size), room.padding(bottom = gap), wide)
-            "quote" -> Ink(C.mutedText) {
-                Column(Modifier.padding(bottom = gap).then(room).leftLine(2.dp).padding(start = rem(size * .9f))) { Blocks(m, block.rows("blocks"), size, depth, false, wide) }
+            "quote" -> Ink(if (LocalCoated.current) ink().copy(alpha = .85f) else C.mutedText) {
+                Column(Modifier.padding(bottom = gap).then(room).leftLine(2.dp, if (LocalCoated.current) ink().copy(alpha = .6f) else C.border).padding(start = rem(size * .9f))) { Blocks(m, block.rows("blocks"), size, depth, false, wide) }
             }
             "list" -> Column(Modifier.padding(bottom = gap).then(room)) { Items(m, block, size, depth, wide) }
             "code" -> Code(m, block.text("lang"), block.text("text"), Modifier.padding(bottom = gap))
-            "table" -> Grid(m, block, size, Modifier.padding(bottom = gap))
+            "table" -> Solid { Grid(m, block, size, Modifier.padding(bottom = gap)) }
             "image" -> Picture(m, block, Modifier.padding(bottom = gap))
             "rule" -> Box(Modifier.padding(vertical = rem(size * 1.6f)).fillMaxWidth().height(1.dp).background(C.border))
         }
@@ -96,7 +108,7 @@ private fun Heading(m: Mobile, block: JSONObject, size: Float, depth: Int, befor
         before.text("k") == "rule" -> (big * section - size * 1.6f).coerceAtLeast(0f)
         else -> (big * section - PARAGRAPH).coerceAtLeast(0f)
     }
-    val color = if (level >= 6) C.mutedText else ink()
+    val color = if (level >= 6) faint() else ink()
     Spans(
         m, block.rows("spans"), style(big, color, bold = true, leading = leading),
         Modifier.padding(top = rem(top), bottom = if (last) 0.dp else rem(big * HEAD_GAP)),
@@ -110,14 +122,16 @@ private fun Items(m: Mobile, list: JSONObject, size: Float, depth: Int, wide: Bo
     list.rows("items").forEachIndexed { at, item ->
         val checked = if (item.has("checked")) item.optBoolean("checked") else null
         Row(Modifier.padding(top = if (at > 0) rem(size * .25f) else 0.dp)) {
-            if (checked == null) Txt(marker(start, at, depth), Modifier.widthIn(min = indent).padding(end = indent * .3f), size, C.mutedText, lines = 1, align = TextAlign.End)
+            if (checked == null) Txt(marker(start, at, depth), Modifier.widthIn(min = indent).padding(end = indent * .3f), size, faint(), lines = 1, align = TextAlign.End)
             else Box(Modifier.padding(end = s(2)).height(letters(size) * 1.618f), contentAlignment = Alignment.Center) {
                 val shape = RoundedCornerShape(4.dp)
+                val coated = LocalCoated.current
+                val filled = checked && !coated
                 Box(
-                    Modifier.size(rem(.9375f)).clip(shape).background(if (checked) C.link else Color.Transparent)
-                        .border(1.5.dp, if (checked) C.link else C.mutedText, shape),
+                    Modifier.size(rem(.9375f)).clip(shape).background(if (filled) C.link else Color.Transparent)
+                        .border(1.5.dp, if (filled) C.link else faint(), shape),
                     contentAlignment = Alignment.Center,
-                ) { if (checked) Icon("check", size = rem(.75f), tint = C.background) }
+                ) { if (checked) Icon("check", size = rem(.75f), tint = if (coated) ink() else C.background) }
             }
             Ink(if (checked == true) C.mutedText else ink()) { Column(Modifier.weight(1f, fill = wide)) { Blocks(m, item.rows("blocks"), size, depth + 1, true, wide) } }
         }
@@ -139,12 +153,15 @@ private fun marker(start: Int?, at: Int, depth: Int): String {
 }
 
 @Composable
-fun Code(m: Mobile, lang: String, text: String, modifier: Modifier = Modifier) = Column(modifier.fillMaxWidth().panel(C.muted, C.border, Round.md)) {
+fun Code(m: Mobile, lang: String, text: String, modifier: Modifier = Modifier) {
+    val under = backing()
+    Solid { Column(modifier.fillMaxWidth().then(under).panel(C.muted, C.border, Round.md)) {
     Row(Modifier.fillMaxWidth().background(C.border).heightIn(min = 28.dp).padding(start = s(4)), verticalAlignment = Alignment.CenterVertically) {
         Txt(lang, Modifier.weight(1f), Size.XS, color = C.mutedText, lines = 1)
         Btn(icon = "copy", fill = Fill.Ghost, size = Big.S, tip = tr("コピー")) { m.copy(text) }
     }
     Txt(text, Modifier.padding(start = s(4), end = s(4), top = 8.dp, bottom = 14.dp), MONO, mono = true, leading = 1.6f)
+    } }
 }
 
 private class Laid(var text: TextLayoutResult? = null)
@@ -167,7 +184,10 @@ fun Spans(m: Mobile, spans: List<JSONObject>, look: TextStyle, modifier: Modifie
     val density = LocalDensity.current
     val most = minOf(CHIP, LocalConfiguration.current.screenWidthDp - 96).dp
     val code = SpanStyle(fontFamily = Look.mono, fontSize = look.fontSize * .93f)
-    val link = SpanStyle(color = C.link, textDecoration = TextDecoration.Underline)
+    val coated = LocalCoated.current
+    val tone = if (coated) look.color else C.link
+    val behind = if (coated) look.color.copy(alpha = .22f) else C.accent
+    val link = SpanStyle(color = tone, textDecoration = TextDecoration.Underline)
     val text = buildAnnotatedString {
         spans.forEachIndexed { at, span ->
             val chip = span.optJSONObject("chip")
@@ -201,7 +221,7 @@ fun Spans(m: Mobile, spans: List<JSONObject>, look: TextStyle, modifier: Modifie
     }
     val shape = if (wide) modifier else modifier.snug(sized)
     BasicText(
-        text, shape.drawBehind { laid?.takeIf { it.layoutInput.text == text }?.let { underline(it, marks) } }, look,
+        text, shape.drawBehind { laid?.takeIf { it.layoutInput.text == text }?.let { underline(it, marks, behind) } }, look,
         onTextLayout = {
             sized.text = it
             laid = it
@@ -210,7 +230,7 @@ fun Spans(m: Mobile, spans: List<JSONObject>, look: TextStyle, modifier: Modifie
     )
 }
 
-private fun DrawScope.underline(laid: TextLayoutResult, marks: List<IntRange>) {
+private fun DrawScope.underline(laid: TextLayoutResult, marks: List<IntRange>, color: Color) {
     val side = 3.dp.toPx()
     val high = 7.dp.toPx()
     for (mark in marks) {
@@ -221,7 +241,7 @@ private fun DrawScope.underline(laid: TextLayoutResult, marks: List<IntRange>) {
             if (to < from) continue
             val left = laid.getBoundingBox(from).left - side
             val wide = laid.getBoundingBox(to).right + side - left
-            drawRoundRect(C.accent, Offset(left, laid.getLineBaseline(line) - side), androidx.compose.ui.geometry.Size(wide, high), CornerRadius(high / 2))
+            drawRoundRect(color, Offset(left, laid.getLineBaseline(line) - side), androidx.compose.ui.geometry.Size(wide, high), CornerRadius(high / 2))
         }
     }
 }

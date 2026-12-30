@@ -1251,19 +1251,24 @@ private struct Said: View {
     }
 
     private var bubble: some View {
-        let blocks = row.rows("prose")
+        let blocks = row.has("prose") || !mine ? row.rows("prose") : unsaved(row.text("text"))
         let corner = u(18)
         return VStack(alignment: .leading, spacing: 0) {
             if blocks.isEmpty { Txt(row.text("text")) } else { Prose(m, blocks, color: coat.text, wide: !mine) }
         }
         .frame(maxWidth: mine ? nil : .infinity, alignment: .leading)
         .ink(coat.text)
+        .environment(\.coated, mine)
         .environment(\.halo, nil)
         .environment(\.tapped, Tapped(tap: nil, hold: { tools(anchor.rect) }))
         .padding(.horizontal, s(4)).padding(.vertical, s(mine ? 2 : 3))
         .background(Pin(anchor: anchor))
         .tap(mine ? "said-me" : "said-bot", hold: tools, run: {})
         .pane(corner, tint: coat.fill, line: coat.line, long: true, inset: false)
+    }
+
+    private func unsaved(_ text: String) -> [Record] {
+        (try? Rust.call("", json(["prose": text])))?.rows("blocks") ?? []
     }
 
     private func tools(_ rect: CGRect) {

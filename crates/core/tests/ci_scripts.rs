@@ -218,6 +218,20 @@ fn a_release_build_gets_its_version_in_the_manifest_and_the_lock_file() {
 }
 
 #[test]
+fn the_version_of_an_msi_keeps_the_order_of_the_releases() {
+    let release = Release::new();
+    for (version, msi) in [
+        ("1.0.20261201", "1.0.1101"),
+        ("1.0.20261207", "1.0.1107"),
+        ("1.1.20261208", "1.1.1108"),
+        ("1.2.20261299", "1.2.1199"),
+        ("1.2.20270100", "1.2.1200"),
+    ] {
+        assert_eq!(release.script("version.sh", &["msi", version], &[]), msi);
+    }
+}
+
+#[test]
 fn a_release_build_for_the_phone_shows_the_number_being_released() {
     let release = Release::new();
     release.commit("k3vd", "k3vd (#7)");
@@ -662,6 +676,20 @@ fn an_early_build_goes_on_when_another_os_already_put_the_shared_file() {
     assert!(early
         .calls()
         .ends_with("dist/malakt-mahoz-early-windows-x86_64.zip.sha256 --clobber\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_build_for_windows_also_puts_the_installer() {
+    let early = Early::new();
+    let dist = early.place.path().join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("malakt-mahoz-early-windows-x86_64.zip"), "k3vd").unwrap();
+    std::fs::write(dist.join("malakt-mahoz-early-windows-x86_64.msi"), "k3vd").unwrap();
+    early.run(&["publish", "0123456789abcdef", "windows-x86_64"], &[]);
+    assert!(early.calls().contains(
+        "dist/malakt-mahoz-early-windows-x86_64.msi dist/malakt-mahoz-early-windows-x86_64.msi.sha256 --clobber\n"
+    ));
 }
 
 #[cfg(unix)]
