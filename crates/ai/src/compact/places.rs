@@ -241,13 +241,27 @@ pub fn said_talk(turns: &[Turn], room: u64) -> String {
     said[skipped..].join("\n")
 }
 
+fn holds(text: &str, item: &str) -> bool {
+    text.contains(item) || (text.contains('\n') && text.replace('\n', "; ").contains(item))
+}
+
+fn holds_in(value: &Value, item: &str) -> bool {
+    match value {
+        Value::String(text) => holds(text, item),
+        Value::Array(values) => values.iter().any(|value| holds_in(value, item)),
+        Value::Object(fields) => fields.values().any(|value| holds_in(value, item)),
+        _ => false,
+    }
+}
+
 fn shows(turn: &Turn, item: &str) -> bool {
+    let item = item.strip_suffix('…').unwrap_or(item);
     match turn {
-        Turn::User(text) => text.contains(item),
+        Turn::User(text) => holds(text, item),
         Turn::Assistant { text, calls, .. } => {
-            text.contains(item) || calls.iter().any(|c| c.args.to_string().contains(item))
+            holds(text, item) || calls.iter().any(|c| holds_in(&c.args, item))
         }
-        Turn::Tool { output, .. } => output.contains(item),
+        Turn::Tool { output, .. } => holds(output, item),
         Turn::Files(_) => false,
     }
 }
@@ -376,6 +390,26 @@ mod tests {
         let mut whole = turns.to_vec();
         remind(&turns, &mut whole);
         assert_eq!(whole, turns);
+    }
+
+    #[test]
+    fn a_command_still_in_the_request_is_not_told_again_however_it_is_written() {
+        for command in [
+            "k".repeat(ITEM_CHARS),
+            "k".repeat(ITEM_CHARS + 1),
+            "cd /mnt/q7xk/zr4n\necho \"w4n9zt\"".to_owned(),
+            r"dir G:\q7xk\zr4n".to_owned(),
+        ] {
+            let turns = [
+                Turn::User("q7xk2mvp".into()),
+                ran("c1", &command),
+                got("c1", false),
+                Turn::User("y3fj6ukd".into()),
+            ];
+            let mut sent = turns.to_vec();
+            remind(&turns, &mut sent);
+            assert_eq!(sent, turns, "{command}");
+        }
     }
 
     #[test]
