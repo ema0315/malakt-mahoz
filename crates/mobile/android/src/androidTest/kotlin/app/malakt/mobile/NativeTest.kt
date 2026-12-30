@@ -5048,6 +5048,13 @@ open class NativeTest : Screens() {
         until { m.talk(m.base.text("mainBotId")).seat.served().id == "local" }
     }
 
+    @Test fun theNamesOfTheThemesAreWholeAtTheLargestText() {
+        change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "200")
+        on { offerLook() }
+        await("theme:midnight")
+        shownWhole("ダークフォレスト")
+    }
+
     @Test fun theFirstLookAppliesAThemeAtOnce() {
         on { offerLook() }
         await("theme:midnight")

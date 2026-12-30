@@ -166,7 +166,7 @@ struct Themes: View {
 
     @ViewBuilder private func label(_ choice: Record) -> some View {
         let id = choice.selfID
-        let name = Name(m, id, choice.text("name")) { put("rename.\(id)", $0) }.wide().frame(minHeight: s(6))
+        let name = Name(m, id, choice.text("name"), whole: true) { put("rename.\(id)", $0) }.wide().frame(minHeight: s(6))
         if choice.flag("own") { name.tap("theme-name:\(id)") { m.naming = id } } else { name }
     }
 

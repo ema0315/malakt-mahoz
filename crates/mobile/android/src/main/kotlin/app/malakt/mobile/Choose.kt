@@ -142,7 +142,7 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Tiles(u(124)) {
         Box {
             Tile(on, "theme:$id", { m.act("put", "kind" to "settings", "id" to "", "key" to "preset", "value" to id) }, { ThemePicture(choice) }) {
                 Box(Modifier.heightIn(min = s(6)).then(if (own) Modifier.tap(tag = "theme-name:$id") { m.naming = id } else Modifier), contentAlignment = Alignment.CenterStart) {
-                    Name(m, id, name, Modifier.fillMaxWidth()) {
+                    Name(m, id, name, Modifier.fillMaxWidth(), whole = true) {
                         m.act("put", "kind" to "settings", "id" to "", "key" to "rename.$id", "value" to it)
                     }
                 }
