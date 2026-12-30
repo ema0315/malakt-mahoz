@@ -4150,6 +4150,8 @@ pub fn save_note(shell: &Shell, folder: &str) -> String {
     save_rule(&place)
 }
 
+const INSTRUCTIONS_HEAD: &str = "ユーザーが決めた、この bot へのインストラクションです。";
+
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
         "\n\nあなたは「{}」という名前の AI bot です（bot の ID: {}）。\
@@ -4159,7 +4161,7 @@ pub fn bot_prompt(bot: &AiBot) -> String {
     );
     if !bot.instructions.trim().is_empty() {
         text.push_str(&format!(
-            "\n\nユーザーが決めた、この bot へのインストラクションです。いつも従ってください。\
+            "\n\n{INSTRUCTIONS_HEAD}いつも従ってください。\
              上の指示（返事の長さや書き方など）と違うことが書いてあれば、インストラクションのほうに従ってください。\n{}",
             bot.instructions.trim()
         ));
@@ -4509,7 +4511,7 @@ pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs 
 
 pub const REPORT_STUCK: &str = "When tools keep failing or timing out and the work is not advancing, tell the user without waiting to be asked: write one or two short sentences saying what is stuck and what you will try instead, in the same turn as the next tool call, then carry on that other way. Do not end the reply there.";
 
-pub const ARTIFACT_FIRST: &str = "Artifacts come first: tables, charts, diagrams, dashboards, reports and long documents are handed over as artifact pages, whatever app, CLI or model answers. A script that produces such a result is your own working step: run it yourself and hand over the result. Never deliver a script file (.js, .mjs, .cjs, .py, .sh, .ps1) or steps to run one (cd, node, npm run) as the result, even when the request is worded as writing a script. Give the script itself only when the user says they want the script, or it is part of work in their repository.";
+pub const ARTIFACT_FIRST: &str = "Artifacts come first: a result to read at a glance (table, chart, diagram, dashboard, report, long document) is handed over as one artifact page showing the findings, whatever app, CLI or model answers. Scripts, JSON, CSS and other intermediate files are working material: never make an artifact per file or one that only shows a file as it is. Run scripts and finish every remaining check or comparison yourself: never hand the user a script, steps to run one, or work left over. Give such a file only when the user asks for that file, or it is part of work in their repository.";
 
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
@@ -4681,7 +4683,10 @@ const TALKERS_ONLY: [&str; 2] = ["- 「開け」", "These instructions are in En
 pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
-    let head = head.split("\n\nあなたは「").next().unwrap_or_default();
+    let (head, persona) = head.split_once("\n\nあなたは「").unwrap_or((head, ""));
+    let instructions = persona
+        .find(INSTRUCTIONS_HEAD)
+        .map_or("", |at| persona[at..].trim_end());
     let used = |line: &&str| uses_only(line, given);
     let lines: Vec<&str> = head
         .lines()
@@ -4689,7 +4694,12 @@ pub fn work_lines(system: &str, given: &[&str]) -> String {
         .filter(|line| !TALKERS_ONLY.iter().any(|words| line.contains(words)))
         .filter(used)
         .collect();
-    format!("{}\n\n{skills}", lines.join("\n").trim())
+    let lines = lines.join("\n");
+    [lines.trim(), instructions, skills]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
         .trim()
         .to_owned()
 }
@@ -5878,6 +5888,29 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_is_told_the_rules_of_tools_it_reads_later_and_the_instructions_of_the_bot() {
+        use crate::toolbox;
+        let mut store = Store::open_in_memory().unwrap();
+        let mut bot = store.main_ai_bot().unwrap();
+        bot.instructions = "q7xk2mvp".into();
+        let system = system_prompt_as(Some(&bot), "w4n9zt");
+        let offered = toolbox::worker(every_tool(), &[]);
+        let reach = toolbox::reach(&offered, &every_tool());
+        let names: Vec<&str> = reach.iter().map(String::as_str).collect();
+        let told = work_lines(&system, &names);
+        for words in [
+            "Never retry a failed Slack link.",
+            "create_routine",
+            "add_urls",
+            "q7xk2mvp",
+            "w4n9zt",
+        ] {
+            assert!(told.contains(words), "{words}");
+        }
+        assert!(!told.contains("あなたは「"));
+    }
+
+    #[test]
     fn every_route_is_told_to_hand_over_artifacts_instead_of_scripts() {
         use crate::provider::Effort;
         use crate::toolbox;
@@ -5911,7 +5944,14 @@ mod tests {
         assert!(cursor.contains(ARTIFACT_FIRST));
         let acp = crate::wire::offered(cursor).unwrap();
         assert!(acp.bare.contains(ARTIFACT_FIRST));
-        assert!(ARTIFACT_FIRST.contains("Never deliver a script file"));
+        for rule in [
+            "one artifact page showing the findings",
+            "never make an artifact per file",
+            "finish every remaining check or comparison yourself",
+            "only when the user asks for that file",
+        ] {
+            assert!(ARTIFACT_FIRST.contains(rule), "{rule}");
+        }
         assert!(save_rule("q7xk2mvp").contains("スクリプトと実行の手順は成果にしません"));
     }
 
