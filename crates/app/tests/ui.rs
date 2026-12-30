@@ -25893,22 +25893,12 @@ fn a_single_line_property_name_sits_level_with_its_value(cx: &mut TestAppContext
     let (window, _view) = open(cx, wide());
     quick_add(cx, window, "の掌に載せ");
     ui(cx, window, |window, cx| tap(window, ("title", 0usize), cx));
-    for scale in [1., 1.25, 1.5] {
-        cx.simulate_window_scale(window, scale);
-        cx.run_until_parked();
-        ui(cx, window, |window, _| {
-            for (name, value) in [("予想工数", "estimate-value"), ("繰り返し", "task-repeat")]
-            {
-                let label = window
-                    .find(gpui_kit::SharedString::from(format!("property-{name}")))
-                    .bounds()
-                    .center();
-                let value = window.find(value).bounds().center();
-                assert!(
-                    (label.y - value.y).abs() <= px(1.),
-                    "{name} {scale} {label:?} {value:?}"
-                );
-            }
-        });
-    }
+    level(
+        cx,
+        window,
+        &[
+            ("property-予想工数".into(), "estimate-value".into()),
+            ("property-繰り返し".into(), "task-repeat".into()),
+        ],
+    );
 }
