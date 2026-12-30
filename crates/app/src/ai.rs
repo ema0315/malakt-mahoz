@@ -11773,6 +11773,10 @@ impl Session {
         }
         let (shell, in_tab) = crate::term::command_shell(cx);
         before.push_str(&format!("{}\n", tools::shell_note(&shell, in_tab)));
+        if let Some(folder) = tools::save_dir() {
+            let folder = folder.display().to_string();
+            before.push_str(&format!("{}\n", tools::save_note(&shell, &folder)));
+        }
         self.turn_shell = shell;
         if let Some(terminals) = crate::term::bot::ai_note(&self.agent_runs(), cx) {
             before.push_str(&format!("{terminals}\n"));

@@ -461,6 +461,9 @@ impl MainView {
             }
             "export_data" => {
                 let path = export_path(args)?;
+                if let Some(folder) = path.parent() {
+                    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+                }
                 let manifest = archive::export_to_path(&self.db.read(cx).store, &path)
                     .map_err(|e| e.to_string())?;
                 cx.notify();

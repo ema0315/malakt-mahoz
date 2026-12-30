@@ -561,7 +561,9 @@ impl Host for Mind {
         let all = tools_here();
         Ok(Setup {
             system,
-            note: String::new(),
+            note: tools::save_dir().map_or_else(String::new, |folder| {
+                tools::save_note(&Shell::standard(), &folder.display().to_string())
+            }),
             tools: toolbox::offered(all.clone()),
             plugins: Vec::new(),
             window: None,
