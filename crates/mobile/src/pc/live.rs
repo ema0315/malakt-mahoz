@@ -521,7 +521,7 @@ impl Live {
         Ok(())
     }
 
-    fn hear(&self, event: Value) {
+    fn hear(&self, mut event: Value) {
         match event["event"].as_str() {
             Some("terminals") => {
                 self.change(|seen| {
@@ -560,6 +560,9 @@ impl Live {
                 self.change(|seen| seen.hello["profile"] = event["profile"].clone());
             }
             Some("chat") => self.change(|seen| {
+                if let Some(since) = malakt_ai::doing::since_here(&event, malakt_core::now_ms()) {
+                    event["since"] = json!(since);
+                }
                 let revision = seen.revision;
                 if let Some(chat) = event["chat"].as_str().and_then(|id| seen.chats.get_mut(id)) {
                     chat.revision = revision;

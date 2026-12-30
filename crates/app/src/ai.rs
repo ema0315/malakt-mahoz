@@ -1500,6 +1500,7 @@ macro_rules! glance {
         Glance {
             items: &$from.items,
             busy: $from.busy,
+            since: $from.busy_since,
             streaming: $from.streaming.as_ref(),
             cli_doing: $from
                 .cli_doing
@@ -1533,6 +1534,7 @@ fn running_tool(items: &[Item]) -> Option<SharedString> {
 pub(crate) struct Glance<'a> {
     pub items: &'a [Item],
     pub busy: bool,
+    pub since: Option<i64>,
     pub streaming: Option<&'a String>,
     cli_doing: Option<&'a str>,
     shelling: bool,

@@ -578,6 +578,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
             after = news.getLong("revision")
             if (!news.optBoolean("running")) continue
             going = true
+            news.optLong("since").takeIf { it > 0 }?.let { since = it }
             follow(news.optJSONArray("apart")?.let { list -> List(list.length(), list::getInt) }.orEmpty())
             rows = news.rows("rows")
             val shown = rows.map { it.text("mark") }

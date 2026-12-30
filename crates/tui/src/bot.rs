@@ -229,6 +229,8 @@ impl Chat {
             return;
         };
         far.ask = told["asks"]["id"].clone();
+        let since = malakt_ai::doing::since_here(told, malakt_core::now_ms());
+        self.since = since.unwrap_or(self.since);
         let said = far.said;
         self.queued.clear();
         self.writing.clear();
@@ -872,6 +874,7 @@ impl Minds {
         let rows = state.rows.iter();
         let rows = rows.filter(|row| row.wait.as_ref().is_some_and(waits));
         chat.queued = rows.filter_map(|row| Some((row.at, row.id?))).collect();
+        chat.since = state.since.unwrap_or(chat.since);
         chat.writing = state.writing;
         chat.title = state.title;
         chat.ask = state.ask.as_ref().map(|ask| ask.id);
