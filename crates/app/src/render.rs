@@ -866,6 +866,20 @@ fn scene_thumbnail(scene: &crate::theme::Scene, dark: bool) -> Option<Arc<Image>
     made[at + usize::from(dark)].clone()
 }
 
+pub(crate) fn field_name(label: &'static str, width: Pixels, cx: &App) -> impl IntoElement {
+    div()
+        .id(SharedString::from(format!("field-{label}")))
+        .w(width)
+        .flex_none()
+        .h_6()
+        .flex()
+        .items_center()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(label)
+        .test_support()
+}
+
 pub(crate) fn row() -> Div {
     div().flex().flex_row().items_center()
 }

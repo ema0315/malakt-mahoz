@@ -47,15 +47,7 @@ fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
     row()
         .gap_2()
         .items_start()
-        .child(
-            div()
-                .w(LABEL_WIDTH)
-                .flex_none()
-                .pt_1()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
+        .child(crate::render::field_name(label, LABEL_WIDTH, cx))
         .child(div().flex_1().min_w_0().flex().child(value))
 }
 

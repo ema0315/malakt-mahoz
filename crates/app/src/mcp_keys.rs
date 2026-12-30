@@ -1621,7 +1621,7 @@ pub(crate) fn detail_line(
         })
         .child(
             div()
-                .when(!slim, |d| d.w(LABEL_WIDTH).pt_1())
+                .when(!slim, |d| d.w(LABEL_WIDTH).h_6().flex().items_center())
                 .flex_none()
                 .text_sm()
                 .text_color(theme.muted_foreground)
