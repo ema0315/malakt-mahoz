@@ -977,10 +977,11 @@ fn sidebar_version(rem: Pixels, cx: &App) -> impl IntoElement {
     crate::build_label::build_label("sidebar-version", "v", cx)
         .flex_none()
         .px(rem * 0.75)
-        .pt_1()
-        .pb_2()
+        .py_1p5()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
+        .id("sidebar-version-row")
+        .test_support()
 }
 
 fn compact_version(cx: &mut Context<MainView>) -> AnyElement {
