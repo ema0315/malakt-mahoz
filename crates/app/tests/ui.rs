@@ -11464,7 +11464,9 @@ fn a_plugin_from_a_url_is_warned_about_kept_off_and_renewed_by_the_button(cx: &m
         s.set_setting(plugins::SETTING_DIRS, Some(&folders))
     });
     let toml = |version: &str, permissions: &str| {
-        format!("id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"{version}\"\napi = 1\npermissions = [{permissions}]\nwasm_base64 = \"AGFzbQ==\"\n")
+        format!(
+            "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"{version}\"\napi = 1\npermissions = [{permissions}]\nwasm_base64 = \"AGFzbQ==\"\n"
+        )
     };
     let page = std::sync::Arc::new(std::sync::Mutex::new(Some(toml("1", "\"read\""))));
     let served = page.clone();
@@ -20084,6 +20086,19 @@ fn the_alert_hour_goes_back_to_the_standard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_hour_reset_shares_the_title_line_so_the_card_ends_at_the_hours(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_settings_at(cx, window, &view, CustomizeSection::Notices);
+    ui(cx, window, |window, _| {
+        let reset = window.find("alert-hour-reset").bounds();
+        let chip = window.find(("alert-hour", 0usize)).bounds();
+        assert!(reset.bottom() <= chip.top(), "{reset:?} {chip:?}");
+    });
+}
+
+#[gpui_kit::test]
 fn an_own_theme_name_is_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection;
     use malakt_mahoz::theme;
@@ -25794,8 +25809,7 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("q7xk2mvp");
     std::fs::create_dir(&dir).unwrap();
-    let toml =
-        "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\npermissions = [\"files\"]\n";
+    let toml = "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\npermissions = [\"files\"]\n";
     std::fs::write(dir.join("plugin.toml"), toml).unwrap();
     std::fs::write(dir.join("plugin.wasm"), b"\0asm").unwrap();
     let picked: Vec<_> = (0..12)
@@ -25901,4 +25915,28 @@ fn a_single_line_property_name_sits_level_with_its_value(cx: &mut TestAppContext
             ("property-繰り返し".into(), "task-repeat".into()),
         ],
     );
+}
+
+#[gpui_kit::test]
+fn a_long_workspace_name_stays_inside_the_task_detail(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
+    let long = "吾輩は猫である名前はまだ無い".repeat(8);
+    let (window, _view) = open(cx, wide());
+    quick_add(cx, window, "の掌に載せ");
+    let id = all_tasks(cx)[0].id.clone();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, &long).unwrap();
+            db.store.move_task(&id, Some(&workspace.id)).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| tap(window, ("title", 0usize), cx));
+    ui(cx, window, |window, _| {
+        let name = window.find("task-workspace-name").bounds();
+        let panel = window.find("detail-panel").bounds();
+        assert!(name.right() <= panel.right(), "{name:?} {panel:?}");
+    });
 }

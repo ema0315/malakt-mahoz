@@ -667,6 +667,7 @@ fn look(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         _ => return at_home(path, input),
     };
     let mut said = for_this_home(with_scene(path, from.as_deref(), said));
+    said["cards"] = at_home(path, input)?["cards"].clone();
     said["settle"] = json!(SETTLE);
     said["check"] = json!(CHECK);
     Ok(said)

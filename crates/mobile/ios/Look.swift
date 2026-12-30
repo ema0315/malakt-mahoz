@@ -316,6 +316,7 @@ func rem(_ value: CGFloat) -> CGFloat { value * Look.rem }
 func letters(_ size: CGFloat) -> CGFloat { Look.letters(size) }
 func s(_ steps: CGFloat) -> CGFloat { rem(steps / 4) }
 func u(_ value: CGFloat) -> CGFloat { value * 1.25 }
+var EDGE: CGFloat { s(1.5) }
 
 enum Size {
     static let XS: CGFloat = 0.75
@@ -520,6 +521,10 @@ enum Art {
         }.withRenderingMode(.alwaysTemplate)
         lock.withLock { stencils[name, default: [:]][size] = made }
         return made
+    }
+
+    static func symbols() -> [CGImage] {
+        lock.withLock { stencils.values.flatMap { $0.values }.compactMap(\.cgImage) }
     }
 
     static func own(_ name: String) -> Bool { lock.withLock { drawings[name]?.image != nil } }

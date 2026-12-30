@@ -358,7 +358,7 @@ pub fn overlaid(font: Option<&str>, look: &Colors) -> serde_json::Value {
                 step(0.11, 0.2),
                 step(0.17, 0.27),
             );
-            let faint = ink.mix(page, 0.3).readable(page, ink, 4.5);
+            let faint = ink.mix(page, 0.3).readable(soft, ink, 4.5);
             for key in [
                 "background",
                 "list.head.background",
@@ -481,6 +481,32 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_on_a_filled_bubble_is_readable() {
+        let fills = crate::bots::bubble_fills()
+            .into_iter()
+            .flatten()
+            .map(|fill| Color::parse(&format!("#{fill:06x}")).unwrap());
+        for fill in fills {
+            let (ink, shade) = if fill.contrast(Color::WHITE) >= fill.contrast(Color::BLACK) {
+                (Color::WHITE, Color::BLACK)
+            } else {
+                (Color::BLACK, Color::WHITE)
+            };
+            let found = ink.contrast(fill.mix(shade, 0.18));
+            assert!(found >= 4.5, "{} = {found}", fill.hex());
+        }
+    }
+
+    #[test]
+    fn a_quote_in_a_reply_is_readable_in_the_bundled_colors() {
+        for dark in [false, true] {
+            let found = stock_color(dark, "muted.foreground")
+                .contrast(stock_color(dark, "muted.background"));
+            assert!(found >= 4.5, "{dark} = {found}");
+        }
+    }
+
+    #[test]
     fn chosen_colors_stay_readable() {
         for (accent, light, dark) in [
             ("#ffffff", "#ffffff", "#000000"),
@@ -502,6 +528,7 @@ mod tests {
                     ("foreground", "background", 4.5),
                     ("popover.foreground", "popover.background", 4.5),
                     ("muted.foreground", "background", 4.5),
+                    ("muted.foreground", "muted.background", 4.5),
                     ("primary.foreground", "primary.background", 4.5),
                     ("primary.background", "popover.background", 3.),
                     (

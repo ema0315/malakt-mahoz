@@ -8,6 +8,7 @@ import UIKit
     @Published var leaving = false
     let arrival = Arrival()
     var typed = false
+    var from = ""
     @Published var refused = 0
     var scrim: Bool { false }
 }
@@ -194,34 +195,44 @@ struct Choice {
 
     @discardableResult
     func popup<V: View>(
-        _ at: CGRect, _ corner: Corner = .topLeft, edge: CGFloat = 8, high: CGFloat? = .infinity, @ViewBuilder content: @escaping (MenuLayer) -> V
+        _ at: CGRect, _ corner: Corner = .topLeft, edge: CGFloat = 8, high: CGFloat? = .infinity, file: String = #fileID, by: String = #function,
+        @ViewBuilder content: @escaping (MenuLayer) -> V
     ) -> MenuLayer {
         let layer = MenuLayer(at, corner, edge, high) { AnyView(content($0)) }
+        layer.from = named(file, by)
         open(layer)
         return layer
     }
 
-    func menu(_ at: CGRect, _ items: [Choice], _ corner: Corner = .topLeft, high: CGFloat? = nil) {
+    func menu(_ at: CGRect, _ items: [Choice], _ corner: Corner = .topLeft, high: CGFloat? = nil, file: String = #fileID, by: String = #function) {
         guard !items.isEmpty else { return }
-        popup(at, corner, high: high) { _ in Choices(items: items) }
+        popup(at, corner, high: high, file: file, by: by) { _ in Choices(items: items) }
     }
 
     @discardableResult
     func dialog<V: View>(
         _ title: String, width: CGFloat = 460, tall: Bool = false, bare: Bool = false, leave: @escaping () -> Bool = { true },
+        file: String = #fileID, by: String = #function,
         @ViewBuilder content: @escaping (DialogLayer) -> V
     ) -> DialogLayer {
         let layer = DialogLayer(title, width, tall, bare, leave) { layer in
             AnyView(VStack(alignment: .leading, spacing: s(3)) { content(layer) })
         }
+        layer.from = named(file, by)
         open(layer)
         return layer
     }
 
-    func sheet<V: View>(fit: Bool = false, @ViewBuilder content: @escaping (DialogLayer) -> V) {
+    func sheet<V: View>(fit: Bool = false, file: String = #fileID, by: String = #function, @ViewBuilder content: @escaping (DialogLayer) -> V) {
         let layer = DialogLayer("", .infinity, !fit, true, { true }) { AnyView(content($0)) }
         layer.sheet = true
+        layer.from = named(file, by)
         open(layer)
+    }
+
+    private func named(_ file: String, _ by: String) -> String {
+        let source = (file.split(separator: "/").last ?? "").split(separator: ".").first ?? ""
+        return "\(source).\(by.prefix { $0 != "(" })"
     }
 
     func close(_ layer: Layer) {
@@ -292,8 +303,10 @@ struct Choice {
         }
     }
 
-    func confirm(_ title: String, _ body: String, _ action: String, danger: Bool = true, run: @escaping () -> Void) {
-        dialog(title) { layer in
+    func confirm(
+        _ title: String, _ body: String, _ action: String, danger: Bool = true, file: String = #fileID, by: String = #function, run: @escaping () -> Void
+    ) {
+        dialog(title, file: file, by: by) { layer in
             if !body.isEmpty { Quiet(body, size: Size.SM) }
             Foot {
                 Btn(tr("キャンセル")) { self.close(layer) }

@@ -14,7 +14,7 @@ struct Backdrop: View {
         let blur = Look.data.num("blur", 30)
         ZStack {
             if !scene.isEmpty {
-                if let picture = Scenery.kept(scene, Look.dark, blur) ?? picture { Filled(picture: picture) }
+                if let picture = Scenery.kept(scene, Look.dark, blur) ?? picture { Filled(picture: Scenery.wall(picture, own: scene.hasPrefix(Scenery.own))) }
                 C.background.opacity(clear * 0.45)
             }
         }
@@ -43,6 +43,17 @@ enum Scenery {
     static let own = "file:"
 
     @MainActor private static var ready: (String, UIImage)?
+    @MainActor private static let walls = NSHashTable<UIImage>.weakObjects()
+    @MainActor private static let photos = NSHashTable<UIImage>.weakObjects()
+
+    @MainActor static func wall(_ picture: UIImage, own: Bool) -> UIImage {
+        (own ? photos : walls).add(picture)
+        return picture
+    }
+
+    @MainActor static func shown() -> [CGImage] { (walls.allObjects + photos.allObjects).compactMap(\.cgImage) }
+
+    @MainActor static func personal() -> [CGImage] { photos.allObjects.compactMap(\.cgImage) }
 
     static func file(_ scene: String) -> URL {
         let path = String(scene.dropFirst(own.count))

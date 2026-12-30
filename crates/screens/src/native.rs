@@ -273,6 +273,13 @@ pub fn on_desktop() -> bool {
     DESKTOP.get()
 }
 
+pub fn cards_switch() -> malakt_core::settings::Switch {
+    match on_desktop() {
+        true => malakt_core::settings::CARDS,
+        false => malakt_core::settings::PHONE_CARDS,
+    }
+}
+
 pub fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }

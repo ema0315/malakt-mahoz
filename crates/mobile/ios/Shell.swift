@@ -336,6 +336,9 @@ struct TopRow<Middle: View>: View {
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
             if let terminal { PaneCount(m: m, window: window, terminal: terminal).modifier(Lone()) }
+            if window.place.kind == "list" && window.task.isEmpty {
+                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: tr("統計")) { m.stats(window.place.id) }.modifier(Lone())
+            }
             if m.mirrored { SyncButton(m: m).modifier(Lone()) }
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "app-menu", busy: busy, place: { rect in
                 m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect, page: page) }

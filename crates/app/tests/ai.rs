@@ -4420,7 +4420,7 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
     };
     assert_eq!(
         under("サブスクリプション"),
-        [Provider::ChatGpt, Provider::OpenCodeGo, Provider::Cursor]
+        [Provider::ChatGpt, Provider::OpenCodeGo]
     );
     assert_eq!(under("未設定"), [Provider::Local]);
     let agents = under("ACP エージェント");
@@ -4428,12 +4428,13 @@ fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
     assert_eq!(agents.last(), Some(&agent));
     assert!(agents.iter().all(|p| p.is_agent()));
     assert!(under("API").contains(&Provider::Claude));
+    assert!(under("API").contains(&Provider::Cursor));
 
     let found: Vec<Entry> = read(cx, |s| entries(Kind::Service, "サブスク", s))
         .into_iter()
         .filter(|e| matches!(e, Entry::Service(_)))
         .collect();
-    assert_eq!(found.len(), 3);
+    assert_eq!(found.len(), 2);
 }
 
 #[gpui_kit::test]
@@ -16704,7 +16705,7 @@ fn a_cursor_bot_refused_by_the_api_says_why_without_starting_the_cli(cx: &mut Te
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
     say(cx, window, &pane, "吾輩は猫である");
     wait(cx, "返事", |s| !s.busy);
-    let why = "Cursor の API がエラーを返しました。";
+    let why = "Grok Build の API がエラーを返しました。";
     assert_eq!(
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Error(why.into()))

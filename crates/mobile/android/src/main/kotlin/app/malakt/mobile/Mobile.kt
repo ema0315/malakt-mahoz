@@ -80,7 +80,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     var lockEnabled by mutableStateOf(prefs.getBoolean("lock.$profile", false))
         private set
-    private val shut = mutableStateOf(lockEnabled || mirrors(profile))
+    private val kept = stillOpen()
+    private val shut = mutableStateOf(if (lockEnabled) kept == null else mirrors(profile))
     var locked: Boolean
         get() = shut.value
         private set(on) {
@@ -94,7 +95,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var switching by mutableStateOf<Boolean?>(null)
     var proven: (() -> Unit)? = null
     var asks by mutableStateOf(shut.value)
-    var opened = false
+    var opened = kept != null
         private set
     var clock: () -> Long = SystemClock::elapsedRealtime
     private var used = 0L
@@ -186,6 +187,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     init {
         Main.holdHttp(locked)
+        kept?.let { used = clock() - (System.currentTimeMillis() - it * 1000).coerceAtLeast(0) }
         Cookies.bind(this)
         File(cache, "open").deleteRecursively()
         restoreWindows()
@@ -409,7 +411,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (gone.isNotEmpty()) for (window in windows) window.leave(gone)
         val changed = base.text("autoLock") != nextBase.text("autoLock")
         base = nextBase
-        if (changed) resetTimer()
+        if (changed) arm()
         stamp++
         feed()
         if (nextBase.optBoolean("away") && finishing != target) {
@@ -666,9 +668,26 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         record()
         awake = true
         resetTimer()
+        remember()
         if (closed) open()
         openWished()
         openPressed()
+    }
+
+    fun stillOpen(): Long? {
+        val at = prefs.getLong("session.used", 0)
+        if (at <= 0) return null
+        val held = path(profile)
+        return at.takeIf { JSONObject(Main.call(held, json("reopen" to held, "used" to at).toString())).optBoolean("open") }
+    }
+
+    fun remember() {
+        if (opened) prefs.edit().putLong("session.used", (System.currentTimeMillis() - (clock() - used)) / 1000).apply()
+    }
+
+    private fun end() {
+        opened = false
+        prefs.edit().remove("session.used").apply()
     }
 
     fun resumed() {
@@ -701,7 +720,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         layers.veil()
         if (!locked) greeting++
         locked = true
-        opened = false
+        end()
         asks = !shown && authentication == null
         awake = false
         remote.rest(false)
@@ -727,6 +746,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun keep() {
         saveWindows()
+        remember()
         if (!locked) try { drafts.save() } catch (_: Exception) { fail(tr("書きかけの文を残せませんでした")) }
     }
 
@@ -747,11 +767,15 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun resetTimer() {
-        timer?.cancel()
         used = clock()
+        arm()
+    }
+
+    private fun arm() {
+        timer?.cancel()
         val limit = idleLimit
         if (opened && limit > 0) timer = scope.launch {
-            delay(limit)
+            delay(limit - (clock() - used))
             expire()
         }
     }
@@ -759,7 +783,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private val idleLimit get() = (base.text("autoLock").toLongOrNull() ?: 0) * 60_000L
 
     private fun expire() {
-        if (lockEnabled) lock() else opened = false
+        if (lockEnabled) lock() else end()
     }
 
     suspend fun greeter(): JSONObject? {
