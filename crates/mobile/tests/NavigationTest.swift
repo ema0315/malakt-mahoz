@@ -1199,10 +1199,24 @@ private let turnLimit = 120
         try await act("date", ["id": long, "field": "due", "value": today(daysAhead(400))])
         for _ in 0..<20 { try await act("add_task", ["scope": room, "title": "名前はまだ無い。"]) }
         let zoom = try await setting("TextZoom").text("value")
-        for size in ["100", "150"] {
+        let cards = try await setting("Cards").text("value")
+        let pair = try await act("add_task", ["scope": room, "title": "名前はまだ無い。"]).selfID
+        for (on, size) in [("false", "100"), ("false", "150"), ("true", "100"), ("true", "150")] {
+            try await put("settings", "", "Cards", on)
             try await put("settings", "", "TextZoom", size)
             try await m.load()
             m.window.go(Place("list", room))
+            await seek("due:" + long)
+            await settle(0.5)
+            await seek("task:" + pair)
+            await settle(0.5)
+            let framed = touches("task:" + pair).first.map { $0.convert($0.bounds, to: window) } ?? .zero
+            let near = views(window).compactMap { $0 as? TouchView }
+                .filter { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") && !$0.bounds.isEmpty }
+                .map { $0.convert($0.bounds, to: window) }
+                .filter { $0.maxY <= framed.minY + 0.5 || $0.minY >= framed.maxY - 0.5 }
+                .map { max(framed.minY - $0.maxY, $0.minY - framed.maxY) }.min() ?? -1
+            check(on == "true" ? near > 2 : near >= -0.5 && near < 2, "room between rows with cards \(on): \(near)")
             await seek("due:" + long)
             await settle(0.5)
             spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
@@ -1221,6 +1235,7 @@ private let turnLimit = 120
             await wait("dock after the keyboard of the list") { docked != nil }
         }
         try await put("settings", "", "TextZoom", zoom)
+        try await put("settings", "", "Cards", cards)
         try await m.load()
     }
 
@@ -2322,6 +2337,7 @@ private let turnLimit = 120
             m.lockIfIdle()
             m.resumed()
             check(!m.locked && asked() == 0, "open after a short time in another app")
+            check(Mobile.stillOpen(m.profile) != nil, "still open after the app is closed")
         }
     }
 
@@ -2342,6 +2358,7 @@ private let turnLimit = 120
             m.resumed()
             await pause(1)
             check(m.locked && asked() == 0, "locked by hand")
+            check(Mobile.stillOpen(m.profile) == nil, "locked after the app is closed")
         }
     }
 

@@ -138,6 +138,7 @@ class Main : ComponentActivity() {
 
     override fun onPause() {
         pulse?.cancel()
+        client.remember()
         super.onPause()
     }
 
