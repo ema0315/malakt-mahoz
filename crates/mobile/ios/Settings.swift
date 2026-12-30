@@ -300,11 +300,11 @@ private struct SettingsList: View {
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
                 HStack(spacing: 0) {
-                    PageRail(here: here, rows: sheet.rail, pages: sheet.pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
+                    PageRail(here: here, rows: sheet.rail, pages: sheet.pages.map(\.selfID), wide: wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: wide ? u(180) + s(6) : u(36) + EDGE * 2)
                     VStack(alignment: .leading, spacing: 0) {
                         Entry(sheet.find, hint: tr("設定を検索"), icon: "search", clear: true) { sheet.seek($0) }
-                            .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
-                        if let seat = sheet.seat { list(reader, seat, slots, room.size.height) }
+                            .padding(EdgeInsets(top: 0, leading: wide ? s(5) : EDGE, bottom: s(4), trailing: wide ? s(4) : EDGE))
+                        if let seat = sheet.seat { list(reader, seat, slots, room.size.height, wide) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .leftLine()
@@ -315,14 +315,14 @@ private struct SettingsList: View {
         }
     }
 
-    private func list(_ reader: ScrollViewProxy, _ seat: Seat, _ slots: [Slot], _ high: CGFloat) -> some View {
+    private func list(_ reader: ScrollViewProxy, _ seat: Seat, _ slots: [Slot], _ high: CGFloat, _ wide: Bool) -> some View {
         Scroll(fill: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if slots.isEmpty { Quiet(tr("見つかりません。"), size: Size.SM).padding(EdgeInsets(top: 0, leading: s(6), bottom: 0, trailing: s(5))) }
                 ForEach(slots) { slot in
                     SlotView(m: m, seat: seat, slot: slot, compact: sheet.arrange == "columns", about: sheet.about, close: sheet.close) { folds.opened.formSymmetricDifference([$0]) }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        .padding(EdgeInsets(top: 0, leading: s(5), bottom: 0, trailing: s(4)))
+                        .padding(EdgeInsets(top: 0, leading: wide ? s(5) : EDGE, bottom: 0, trailing: wide ? s(4) : EDGE))
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
                         .id(slot.id)
                 }
@@ -458,7 +458,7 @@ private struct PageRail: View {
                     PageLink(row: row, on: now == id, hit: hit, wide: wide) { if hit { go(id) } }
                 }
             }
-            .padding(.leading, s(4)).padding(.trailing, s(2))
+            .padding(.leading, wide ? s(4) : EDGE).padding(.trailing, wide ? s(2) : EDGE)
         }
     }
 }
@@ -504,7 +504,7 @@ private struct SlotView: View {
         case .section:
             HStack(spacing: s(2)) {
                 Icon(slot.row.text("icon"), size: rem(0.875), tint: C.mutedText)
-                Quiet(name, size: Size.BASE, lines: 1).accessibilityAddTraits(.isHeader)
+                Quiet(name, size: Size.BASE).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, s(1)).padding(.bottom, s(3))
         case .row:
@@ -817,7 +817,7 @@ struct Central: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Txt(label, lines: 1, leading: 1.25)
+            Txt(label, leading: 1.25)
             Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
         }
         .padding(.horizontal, s(2.5) + 1)

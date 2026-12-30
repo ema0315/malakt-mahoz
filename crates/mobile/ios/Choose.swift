@@ -136,7 +136,7 @@ struct Themes: View {
                     ZStack { Icon("plus", size: rem(1), tint: C.mutedText) }
                         .frame(maxWidth: .infinity).frame(height: u(56)).dashed(C.border, Round.md, inset: false)
                 } label: {
-                    Txt(tr("今のテーマを保存"), lines: 1).frame(minHeight: s(6))
+                    Txt(tr("今のテーマを保存")).frame(minHeight: s(6))
                 }
             }
         }
@@ -166,7 +166,7 @@ struct Themes: View {
 
     @ViewBuilder private func label(_ choice: Record) -> some View {
         let id = choice.selfID
-        let name = Name(m, id, choice.text("name"), whole: true) { put("rename.\(id)", $0) }.wide().frame(minHeight: s(6))
+        let name = Name(m, id, choice.text("name")) { put("rename.\(id)", $0) }.wide().frame(minHeight: s(6))
         if choice.flag("own") { name.tap("theme-name:\(id)") { m.naming = id } } else { name }
     }
 
@@ -236,7 +236,7 @@ struct Layouts: View {
                 Tile(id == row.text("value"), "layout:\(id)", run: { m.put(row, id) }) {
                     LayoutPicture(id: id)
                 } label: {
-                    Txt(choice.text("name"), lines: 1).frame(minHeight: s(6))
+                    Txt(choice.text("name")).frame(minHeight: s(6))
                 }
             }
         }

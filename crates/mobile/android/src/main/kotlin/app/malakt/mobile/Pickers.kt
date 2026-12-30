@@ -22,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -67,6 +68,7 @@ fun Mobile.pickDate(at: Rect, value: String, about: JSONObject, change: (String)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = true, change: (String) -> Unit) {
     var date by remember(value) { mutableStateOf<String?>(null) }
@@ -96,7 +98,7 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
         }
         Wrap(gap = s(1.5f)) { for (day in days.rows("quick")) Pill(day.text("name"), day.optBoolean("on")) { month = null; change(day.text("value")) } }
         Column {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 Row(
                     Modifier.keep { bounds = it }.press("month", corner = Round.md) {
@@ -107,10 +109,11 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
                     Txt(days.text("title"), bold = true, lines = 1)
                     Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
                 }
-                Push()
-                Plain(tr("今日")) { month = days.text("now") }
-                Turn("chevron-left", tr("前の月")) { month = days.text("before") }
-                Turn("chevron-right", tr("次の月")) { month = days.text("after") }
+                Line(gap = s(1)) {
+                    Plain(tr("今日")) { month = days.text("now") }
+                    Turn("chevron-left", tr("前の月")) { month = days.text("before") }
+                    Turn("chevron-right", tr("次の月")) { month = days.text("after") }
+                }
             }
             Row(Modifier.fillMaxWidth().padding(top = s(1))) {
                 days.strings("weekdays").forEachIndexed { index, name ->
@@ -426,7 +429,7 @@ fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modi
 ) {
     face?.invoke()
     if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = C.mutedText)
-    Txt(value, Modifier.weight(1f, !hug), lines = 1)
+    Txt(value, Modifier.weight(1f, !hug))
     Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
 }
 
@@ -697,10 +700,14 @@ fun Mobile.history(id: String) = layers.dialog(tr("変更履歴"), u(600), bare 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryRow(row: JSONObject, same: String) =
     Stack(Modifier.fillMaxWidth().panel(C.secondary.copy(alpha = .4f), C.border, Round.lg).padding(s(3)), s(1.5f)) {
-        Ends(s(3), { Txt(row.text("name"), it, bold = true, lines = 1) }) { Quiet(row.text("time"), size = Size.SM, lines = 1) }
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            Txt(row.text("name"), Modifier.padding(end = s(3)), bold = true)
+            Quiet(row.text("time"), size = Size.SM, lines = 1)
+        }
         row.optJSONObject("who")?.let { who ->
             Line(gap = s(1.5f)) {
                 Speaker(who, if (who.has("motion")) u(24) else s(6))
@@ -774,7 +781,7 @@ fun Mobile.stats(scope: String) = layers.dialog(when (scope) {
     Stack(Modifier.fillMaxWidth().padding(bottom = s(1)), s(4)) {
         Wrap(gap = s(2)) {
             Wrap(gap = s(1)) { for (choice in stats.rows("periods")) Chip(choice.text("name"), choice.optBoolean("on")) { period = choice.obj("set") } }
-            Select(stats.text("basis"), tag = "stats-basis", icon = "timer", small = true) { at -> stats.obj("basisMenu").let { menu -> m.menuOf(at, menu.text("of"), "id" to menu.text("id")) } }
+            Select(stats.text("basis"), tag = "stats-basis", icon = "timer", small = true, whole = true) { at -> stats.obj("basisMenu").let { menu -> m.menuOf(at, menu.text("of"), "id" to menu.text("id")) } }
         }
         Stack(Modifier.fillMaxWidth().padding(end = s(3)), s(4)) {
             Stack(Modifier.fillMaxWidth()) {
@@ -822,15 +829,20 @@ private fun Bars(chart: JSONObject) = Stack(Modifier.fillMaxWidth(), s(1.5f)) {
         }
     }
     val step = ((bars.size + 7) / 8).coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(2))) {
-        bars.forEachIndexed { at, bar ->
-            val show = (bars.lastIndex - at) % step == 0
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Quiet(if (show) bar.text("name") else "", Modifier.wrapContentWidth(unbounded = true), lines = 1)
+    val rows = if (step == 1 && bars.size > 4 && LocalConfiguration.current.screenWidthDp < 600) 2 else 1
+    Stack(Modifier.fillMaxWidth(), 0.dp) {
+        for (line in 0 until rows) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(2))) {
+            bars.forEachIndexed { at, bar ->
+                val show = (bars.lastIndex - at) % step == 0 && at % rows == line
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Quiet(if (show) bar.text("name") else "", Modifier.wrapContentWidth(unbounded = true), lines = 1)
+                }
             }
         }
     }
 }
+
+private fun scaled(width: Dp) = rem(width.value / 17.6f)
 
 @Composable
 private fun StatTable(table: org.json.JSONArray) {
@@ -842,8 +854,8 @@ private fun StatTable(table: org.json.JSONArray) {
             Row(Modifier.bottomLine().padding(vertical = s(1)), verticalAlignment = Alignment.CenterVertically) {
                 val size = if (head) Size.XS else Size.SM
                 val color = if (head) C.mutedText else ink()
-                Txt(row.first(), Modifier.width(u(110)), size, color, head, lines = 1)
-                row.drop(1).forEachIndexed { cell, text -> Txt(text, Modifier.width(u(widths[cell]) * .8f), size, color, head, lines = 1, align = TextAlign.End) }
+                Txt(row.first(), Modifier.width(scaled(u(110))), size, color, head)
+                row.drop(1).forEachIndexed { cell, text -> Txt(text, Modifier.width(scaled(u(widths[cell]) * .8f)), size, color, head, align = TextAlign.End) }
             }
         }
     }

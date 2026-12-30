@@ -298,25 +298,29 @@ struct Automation: View {
 
     private func top(_ shown: Record) -> some View {
         let chosen = shown.obj("scope")
-        return HStack(spacing: s(1)) {
-            if picker && !chosen.isEmpty {
-                Central(chosen.text("name"), tag: "\(kind)-scope", tip: tr("ワークスペース"), wide: true) { rect in
-                    m.setMenu(rect, chosen.rows("menu")) { next in
-                        dismissKeyboard()
-                        open = ""
-                        scope = next.text("scope")
+        return Shared(gap: s(1), least: roomy(u(120))) {
+            HStack(spacing: 0) {
+                if picker && !chosen.isEmpty {
+                    Central(chosen.text("name"), tag: "\(kind)-scope", tip: tr("ワークスペース"), wide: true) { rect in
+                        m.setMenu(rect, chosen.rows("menu")) { next in
+                            dismissKeyboard()
+                            open = ""
+                            scope = next.text("scope")
+                        }
                     }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            if !shown.text("import").isEmpty {
-                Btn(shown.text("import"), "upload", fill: .ghost, size: .s, tag: "\(kind)-import") {
-                    dismissKeyboard()
-                    let place = self.place
-                    Picker.files(m, many: true, original: true) { m.importRules($0, place) }
+            HStack(spacing: s(1)) {
+                if !shown.text("import").isEmpty {
+                    Btn(shown.text("import"), "upload", fill: .ghost, size: .s, tag: "\(kind)-import", whole: true) {
+                        dismissKeyboard()
+                        let place = self.place
+                        Picker.files(m, many: true, original: true) { m.importRules($0, place) }
+                    }
                 }
+                Btn(icon: "plus", fill: .ghost, size: .s, tip: shown.text("add"), tag: "\(kind)-add", run: add)
             }
-            Btn(icon: "plus", fill: .ghost, size: .s, tip: shown.text("add"), tag: "\(kind)-add", run: add)
         }
     }
 
@@ -403,7 +407,7 @@ private struct AutoRow: View {
         } else {
             Wrap(gap: s(2), gapY: 0) {
                 if row.flag("fixed") { Icon("folder", size: rem(0.875), tint: C.mutedText) }
-                Txt(row.text("name"), color: on ? nil : C.mutedText, lines: 1)
+                Txt(row.text("name"), color: on ? nil : C.mutedText)
                 if !row.text("note").isEmpty { Quiet(row.text("note"), lines: 1) }
             }
             .wide()

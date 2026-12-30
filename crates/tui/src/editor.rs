@@ -12,6 +12,7 @@ pub struct Editor {
     pub calls_closed: Option<String>,
     pub editing: Option<(String, usize)>,
     pub said: Option<i64>,
+    pub sent: Option<(bool, u64)>,
     opened: Option<String>,
     pub row: Option<(String, String)>,
 }

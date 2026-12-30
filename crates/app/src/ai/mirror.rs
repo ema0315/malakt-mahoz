@@ -53,9 +53,6 @@ pub enum Cmd {
         name: SharedString,
     },
     CancelChatgpt,
-    CancelWaiting {
-        ix: usize,
-    },
     ChatAboutTask {
         id: String,
         title: SharedString,
@@ -92,6 +89,7 @@ pub enum Cmd {
         shape: Shape,
     },
     EditMessage {
+        said: Option<u64>,
         ix: usize,
         text: String,
     },
@@ -115,7 +113,7 @@ pub enum Cmd {
         ix: usize,
     },
     QueuedToParallel {
-        ix: usize,
+        id: u64,
     },
     ReadGithub,
     RefGone {
@@ -245,7 +243,7 @@ pub enum Cmd {
         id: String,
     },
     Unqueue {
-        ix: usize,
+        id: u64,
     },
     WantChoiceModels {
         choice: Choice,
@@ -254,13 +252,13 @@ pub enum Cmd {
     WantModels,
     WantSavedModels,
     WaitingBack {
-        ix: usize,
+        id: u64,
     },
     WaitingNow {
-        ix: usize,
+        id: u64,
     },
     WaitingToParallel {
-        ix: usize,
+        id: u64,
     },
     SetError {
         error: Option<SharedString>,
@@ -499,6 +497,8 @@ macro_rules! plain_fields {
             edited,
             unread,
             routing,
+            routing_seq,
+            routing_items,
             rerouted,
             results,
             front,
@@ -949,7 +949,6 @@ impl ipc::Shared for Session {
             Cmd::AttachTask { id, title } => self.attach_task(&id, title, cx),
             Cmd::AttachWorkspace { id, name } => self.attach_workspace(&id, name, cx),
             Cmd::CancelChatgpt => self.cancel_chatgpt(cx),
-            Cmd::CancelWaiting { ix } => self.cancel_waiting(ix, cx),
             Cmd::ChatAboutTask { id, title } => self.chat_about_task(&id, title, cx),
             Cmd::CheckGithub => {
                 self.check_github(cx);
@@ -970,8 +969,8 @@ impl ipc::Shared for Session {
                 url,
                 shape,
             } => self.edit_custom(provider, &name, &url, shape, cx),
-            Cmd::EditMessage { ix, text } => {
-                self.edit_message(ix, &text, cx);
+            Cmd::EditMessage { said, ix, text } => {
+                self.edit_said(said, ix, &text, cx);
             }
             Cmd::FetchModels => self.fetch_models(cx),
             Cmd::FileGone { name } => self.file_gone(&name, cx),
@@ -980,7 +979,7 @@ impl ipc::Shared for Session {
             Cmd::OpenCheckIn { chat } => self.open_check_in(&chat, cx),
             Cmd::OpenParallel { ix } => self.open_parallel(ix, cx),
             Cmd::ParallelToQueued { ix } => self.parallel_to_queued(ix, cx),
-            Cmd::QueuedToParallel { ix } => self.queued_to_parallel(ix, cx),
+            Cmd::QueuedToParallel { id } => self.queued_to_parallel(id, cx),
             Cmd::ReadGithub => self.read_github(cx),
             Cmd::RefGone { kind, name } => self.ref_gone(kind, &name, cx),
             Cmd::RefreshKey => self.refresh_key(cx),
@@ -1039,13 +1038,13 @@ impl ipc::Shared for Session {
             Cmd::SuggestIcon { workspace, name } => self.suggest_icon(workspace, name, cx),
             Cmd::ToggleReaction { ix, emoji } => self.toggle_reaction(ix, &emoji, cx),
             Cmd::UndoTrack { id } => self.undo_track(&id, cx),
-            Cmd::Unqueue { ix } => self.unqueue(ix, cx),
+            Cmd::Unqueue { id } => self.unqueue(id, cx),
             Cmd::WantChoiceModels { choice, again } => self.want_choice_models(&choice, again, cx),
             Cmd::WantModels => self.want_models(cx),
             Cmd::WantSavedModels => self.want_saved_models(cx),
-            Cmd::WaitingBack { ix } => self.waiting_back(ix, cx),
-            Cmd::WaitingNow { ix } => self.waiting_now(ix, cx),
-            Cmd::WaitingToParallel { ix } => self.waiting_to_parallel(ix, cx),
+            Cmd::WaitingBack { id } => self.waiting_back(id, cx),
+            Cmd::WaitingNow { id } => self.waiting_now(id, cx),
+            Cmd::WaitingToParallel { id } => self.waiting_to_parallel(id, cx),
             Cmd::SetError { error } => self.set_error(error, cx),
             Cmd::PutShell { place, of } => self.put_shell(place, of, cx),
             Cmd::LeaveShell { gone, dock_back } => self.leave_shell(gone, dock_back, cx),

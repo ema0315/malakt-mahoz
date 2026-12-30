@@ -891,6 +891,7 @@ pub struct AiPane {
     react_query: Entity<InputState>,
     editing: Option<usize>,
     held_message: Option<ai::ThreadOf>,
+    editing_said: Option<u64>,
     edit_input: Entity<TextareaState>,
     input: Entity<TextareaState>,
     call_active: usize,
@@ -1464,6 +1465,7 @@ impl AiPane {
             react_query,
             editing: None,
             held_message: None,
+            editing_said: None,
             edit_input,
             open_tools: std::collections::HashSet::new(),
             talk: None,
@@ -2958,6 +2960,11 @@ impl AiPane {
             }
         }
         self.held_message = Some(now);
+        let session = self.session.read(cx);
+        let row = self.editing_said.and_then(|id| session.waiting_row(id, cx));
+        if self.editing.is_some() && row.is_some() {
+            self.editing = row;
+        }
     }
 
     fn open_reactions(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -2995,6 +3002,7 @@ impl AiPane {
         };
         let text = text.to_string();
         self.editing = Some(ix);
+        self.editing_said = self.session.read(cx).waiting_id(ix, cx);
         self.hold_message(ix, cx);
         self.reacting = None;
         self.edit_input.update(cx, |s, cx| {
@@ -3014,8 +3022,9 @@ impl AiPane {
             return;
         };
         let text = self.edit_input.read(cx).value().to_string();
+        let said = self.editing_said.take();
         self.session
-            .update(cx, |s, cx| s.edit_message(ix, &text, cx));
+            .update(cx, |s, cx| s.edit_said(said, ix, &text, cx));
         self.end_edit(window, cx);
     }
 
@@ -3196,12 +3205,12 @@ impl AiPane {
             Vec::new()
         };
         let routing = session.routing_off_chat();
-        let queued: Vec<(usize, SharedString)> = session
+        let queued: Vec<(usize, u64, SharedString)> = session
             .queued
             .iter()
             .enumerate()
             .filter(|(_, q)| !q.in_chat())
-            .map(|(ix, q)| (ix, q.text.clone().into()))
+            .map(|(ix, q)| (ix, q.seq(), q.text.clone().into()))
             .collect();
         let can_parallel = session.can_parallel();
         let now = now_ms();
@@ -3299,7 +3308,7 @@ impl AiPane {
                     ),
             );
         }
-        for (ix, text) in queued {
+        for (ix, id, text) in queued {
             tray = tray.child(
                 line()
                     .id(("ai-queued", ix))
@@ -3322,7 +3331,7 @@ impl AiPane {
                                 .tooltip(say!("並列にする"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.session
-                                        .update(cx, |s, cx| s.queued_to_parallel(ix, cx));
+                                        .update(cx, |s, cx| s.queued_to_parallel(id, cx));
                                 })),
                         ))
                     })
@@ -3333,7 +3342,7 @@ impl AiPane {
                             .xsmall()
                             .tooltip(say!("キャンセル"; "queue"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.session.update(cx, |s, cx| s.unqueue(ix, cx));
+                                this.session.update(cx, |s, cx| s.unqueue(id, cx));
                             })),
                     ))
                     .test_support(),
@@ -4912,6 +4921,7 @@ impl AiPane {
         let waiting = session.waiting_at(ix, cx)?;
         let can_parallel = session.can_parallel();
         let can_interrupt = session.can_interrupt();
+        let id = session.waiting_id(ix, cx).unwrap_or_default();
         let line = || {
             row()
                 .justify_end()
@@ -4944,7 +4954,7 @@ impl AiPane {
                             .xsmall()
                             .tooltip(tell(SEND_NOW_TIP))
                             .on_click(move |_, _, cx| {
-                                session.update(cx, |s, cx| s.waiting_now(ix, cx));
+                                session.update(cx, |s, cx| s.waiting_now(id, cx));
                             }),
                     ))
                 })
@@ -4957,7 +4967,7 @@ impl AiPane {
                             .xsmall()
                             .tooltip(say!("並列にする"))
                             .on_click(move |_, _, cx| {
-                                session.update(cx, |s, cx| s.waiting_to_parallel(ix, cx));
+                                session.update(cx, |s, cx| s.waiting_to_parallel(id, cx));
                             }),
                     ))
                 })
@@ -4970,7 +4980,7 @@ impl AiPane {
                             .xsmall()
                             .tooltip(say!("キャンセル"; "queue"))
                             .on_click(move |_, _, cx| {
-                                session.update(cx, |s, cx| s.cancel_waiting(ix, cx));
+                                session.update(cx, |s, cx| s.unqueue(id, cx));
                             }),
                     )
                 })
@@ -5038,7 +5048,7 @@ impl AiPane {
                                 .xsmall()
                                 .tooltip(say!("続きにする"))
                                 .on_click(move |_, _, cx| {
-                                    session.update(cx, |s, cx| s.waiting_back(ix, cx));
+                                    session.update(cx, |s, cx| s.waiting_back(id, cx));
                                 }),
                         ))
                     })

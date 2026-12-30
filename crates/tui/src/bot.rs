@@ -43,6 +43,7 @@ pub struct Chat {
     pub writing: String,
     pub title: Option<String>,
     pub queued: Vec<(usize, u64)>,
+    ids: HashMap<u64, u64>,
     pub since: i64,
     pub waiting: bool,
     pub job: Option<Begun>,
@@ -73,6 +74,7 @@ impl Chat {
             writing: String::new(),
             title: None,
             queued: Vec::new(),
+            ids: HashMap::new(),
             since: 0,
             waiting: false,
             job: None,
@@ -203,6 +205,15 @@ impl Chat {
         found.unwrap_or(at)
     }
 
+    pub fn said_id(&self, at: usize) -> Option<(bool, u64)> {
+        let at = at as u64;
+        if self.in_app() {
+            return self.ids.get(&at).map(|&id| (true, id));
+        }
+        let row = |&&(row, _): &&(usize, u64)| row as u64 == at;
+        self.queued.iter().find(row).map(|&(_, id)| (false, id))
+    }
+
     pub fn row_of(&self, at: usize) -> usize {
         let queued = self.queued.iter().find(|(_, one)| *one == at as u64);
         queued.filter(|_| self.in_app()).map_or(at, |&(row, _)| row)
@@ -239,6 +250,7 @@ impl Chat {
         self.since = since.unwrap_or(self.since);
         let said = far.said;
         self.queued.clear();
+        self.ids.clear();
         self.writing.clear();
         let rows = told["rows"].as_array().filter(|rows| !rows.is_empty());
         if rows.is_none() {
@@ -253,6 +265,10 @@ impl Chat {
                         let text = &row["text"];
                         match row["kind"].as_str() {
                             Some("me") => {
+                                let at = row["at"].as_u64();
+                                if let Some((at, id)) = at.zip(row["wait"]["said"].as_u64()) {
+                                    self.ids.insert(at, id);
+                                }
                                 let acts = row["wait"]["acts"].as_array();
                                 if acts.is_some_and(|acts| acts.iter().any(|a| a["id"] == "now")) {
                                     let at = row["at"].as_u64().unwrap_or_default();
@@ -310,7 +326,12 @@ impl Chat {
             WaitingAct::Back => "back",
         };
         let text = &self.items().get(row)?["t"];
-        Some(json!({"do": "waiting", "chat": self.id(), "at": said, "text": text, "act": act}))
+        let mut ask =
+            json!({"do": "waiting", "chat": self.id(), "at": said, "text": text, "act": act});
+        if let Some(id) = self.ids.get(&said) {
+            ask["said"] = json!(id);
+        }
+        Some(ask)
     }
 
     pub fn app_stop(&self) -> Option<Value> {
@@ -770,9 +791,19 @@ impl Minds {
         sent
     }
 
-    pub fn edit(&self, id: &str, chat: &mut Chat, at: usize, text: &str) -> Result<(), String> {
+    pub fn edit(
+        &self,
+        id: &str,
+        chat: &mut Chat,
+        at: usize,
+        said: Option<u64>,
+        text: &str,
+    ) -> Result<(), String> {
         self.seed(id, chat)?;
-        self.rooms.edit(id, at, text)?;
+        match said {
+            Some(said) => self.rooms.edit_said(id, said, text)?,
+            None => self.rooms.edit(id, at, text)?,
+        }
         if let Some(item) = chat.saved["items"].get_mut(at) {
             item["t"] = json!(text);
         }

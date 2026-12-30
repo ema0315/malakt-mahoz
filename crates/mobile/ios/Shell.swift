@@ -336,7 +336,7 @@ struct TopRow<Middle: View>: View {
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
             if let terminal { PaneCount(m: m, window: window, terminal: terminal).modifier(Lone()) }
-            if window.place.kind == "list" && window.task.isEmpty {
+            if window.place.kind == "list" && (window.task.isEmpty || Look.beside && Look.wide >= 700) {
                 Btn(icon: "chart-column", fill: .ghost, size: .s, tip: tr("統計")) { m.stats(window.place.id) }.modifier(Lone())
             }
             if m.mirrored { SyncButton(m: m).modifier(Lone()) }
@@ -1103,12 +1103,11 @@ struct Name: View {
     private let bold: Bool
     private let blank: Bool
     private let boxed: Bool
-    private let whole: Bool
     private let save: (String) -> Void
 
     init(
         _ m: Mobile, _ id: String, _ name: String, size: CGFloat = Size.SM, bold: Bool = false, blank: Bool = false, boxed: Bool = false,
-        whole: Bool = false, save: @escaping (String) -> Void
+        save: @escaping (String) -> Void
     ) {
         self.m = m
         self.id = id
@@ -1117,13 +1116,12 @@ struct Name: View {
         self.bold = bold
         self.blank = blank
         self.boxed = boxed
-        self.whole = whole
         self.save = save
     }
 
     var body: some View {
         if m.naming == id && !id.isEmpty && !leaving { Naming(m: m, id: id, name: name, size: size, bold: bold, blank: blank, boxed: boxed, save: save) }
-        else { Txt(name, size: size, bold: bold, lines: whole ? nil : 1) }
+        else { Txt(name, size: size, bold: bold, lines: 1) }
     }
 }
 

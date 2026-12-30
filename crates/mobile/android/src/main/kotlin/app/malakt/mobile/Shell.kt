@@ -242,7 +242,7 @@ fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle
                     m.layers.popup(at, Corner.TopRight) { PaneList(m, terminal) }
                 }) {}
             }
-            if (window.place.kind == "list" && window.task.isEmpty()) Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("統計")) { m.stats(window.place.id) }
+            if (window.place.kind == "list" && (window.task.isEmpty() || Look.beside && LocalConfiguration.current.screenWidthDp >= 700)) Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("統計")) { m.stats(window.place.id) }
             if (m.mirrored) SyncButton(m)
             val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
             Box {
@@ -774,11 +774,11 @@ private fun SpaceRow(m: Mobile, window: Window, space: JSONObject, on: Boolean, 
 
 @Composable
 fun Name(
-    m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, boxed: Boolean = false,
-    whole: Boolean = false, save: (String) -> Unit,
+    m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, boxed: Boolean = false, lines: Int = 1,
+    save: (String) -> Unit,
 ) {
     if (m.naming != id || LocalLeaving.current) {
-        Txt(name, modifier, size, bold = bold, lines = if (whole) Int.MAX_VALUE else 1)
+        Txt(name, modifier, size, bold = bold, lines = lines)
         return
     }
     var text by remember(id) { mutableStateOf(name) }

@@ -457,7 +457,7 @@ const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::System, "monitor"),
 ];
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
-const SETTINGS_SIDE_WIDTH: Pixels = px(148.);
+const SETTINGS_SIDE_WIDTH: Pixels = px(154.);
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
 
@@ -6720,18 +6720,30 @@ impl MainView {
     }
 
     fn property_label(&self, label: &'static str, cx: &App) -> impl IntoElement {
+        self.property_box(label, cx).h_6().test_support()
+    }
+
+    fn property_box(&self, label: &'static str, cx: &App) -> Stateful<Div> {
         div()
             .id(SharedString::from(format!("property-{label}")))
             .w(px(96.))
             .flex_none()
-            .h_6()
             .flex()
             .items_center()
             .text_sm()
             .font_weight(FontWeight::BOLD)
             .text_color(cx.theme().muted_foreground)
             .child(label)
-            .test_support()
+    }
+
+    fn chip_high_property(&self, label: &'static str, cx: &App) -> Div {
+        row().gap_2().items_start().child(
+            self.property_box(label, cx)
+                .py_0p5()
+                .border_y_1()
+                .border_color(gpui_kit::transparent_black())
+                .test_support(),
+        )
     }
 
     fn render_detail_menu(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -8098,7 +8110,7 @@ impl MainView {
                         .when_some(self.repeat_ai_property(detail, cx), |d, ai| {
                             d.child(self.tall_property(say!("AI への指示"), cx).child(ai))
                         })
-                        .child(self.tall_property(say!("進捗"), cx).child(percent))
+                        .child(self.chip_high_property(say!("進捗"), cx).child(percent))
                         .when(detail.work.0 > 0, |d| {
                             d.child(self.property(say!("作業時間"), cx).child({
                                 let text = say!(
@@ -9124,7 +9136,13 @@ impl MainView {
                 .gap_2()
                 .text_color(theme.muted_foreground)
                 .child(app_icon(section.icon()).small())
-                .child(div().min_w_0().child(section.label()))
+                .child(
+                    div()
+                        .id(("settings-heading", section.index()))
+                        .min_w_0()
+                        .child(section.label())
+                        .test_support(),
+                )
                 .children(noted.map(|note| note_mark(section.label(), note, &theme)))
         });
         let card = card.id(("settings-card", section.index())).test_support();

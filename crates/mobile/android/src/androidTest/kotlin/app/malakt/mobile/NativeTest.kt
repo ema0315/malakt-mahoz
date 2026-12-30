@@ -2433,6 +2433,23 @@ open class NativeTest : Screens() {
         }
     }
 
+    @Test fun theStatsAndTheHistoryAreShownWholeInLargeText() {
+        val task = write(CAT)
+        change("status", "id" to task, "status" to "completed")
+        on { Look.system = Look.ROOM; stats("all") }
+        shownWhole("すべてのタスクの統計", "中央値", "予想内")
+        on { layers.stack.toList().forEach { layers.close(it) }; history(task) }
+        shownWhole("作成")
+    }
+
+    @Test fun thePeopleOfATaskAreShownWholeInLargeText() {
+        val task = write(CAT)
+        change("new_person", "id" to task)
+        on { Look.system = Look.ROOM; window.task = task }
+        reach("p-people")
+        shownWhole("新規担当者")
+    }
+
     @Test fun theWordsOfTheMenusAreShownWhole() {
         tap("app-menu")
         shownWhole("配色", "タブを追加", "bots", "通知", "プロファイル", "設定")
@@ -2466,6 +2483,20 @@ open class NativeTest : Screens() {
         }
         tap("配色")
         await("menu:ダーク")
+    }
+
+    @Test fun theSettingsAndTheSetupOfAChatFitInLargeLetters() {
+        val bot = namedBot()
+        val before = Look.system
+        try {
+            on { Look.system = 1.3f }
+            on { openChat(bot) }
+            await("service-setup")
+            ui.onNodeWithTag("service-setup").performScrollTo().assertIsDisplayed()
+            on { settings("AiBots") }
+            await("bot-row:$bot")
+            shownWhole("h6zm9r", "設定を検索")
+        } finally { on { Look.system = before } }
     }
 
     @Test fun settingsStartAtTheAskedSection() {

@@ -250,7 +250,7 @@ private fun Made(m: Mobile, task: JSONObject) {
                     Txt(who.text("name"), bold = true, lines = 1)
                     if (!who.isNull("badge")) Badge(who.text("badge"))
                 }
-                Quiet(made.text("text"), size = Size.SM, lines = 1)
+                Quiet(made.text("text"), size = Size.SM)
             }
         }
     }
@@ -282,10 +282,9 @@ fun Badge(text: String) = Box(Modifier.clip(CircleShape).background(C.secondary)
 private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) {
     val id = task.text("id")
     val kind = prop.text("kind")
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
-        Txt(prop.text("name"), Modifier.width(u(96)).alignByBaseline().padding(top = s(1)), color = C.mutedText, bold = true)
-        val menu = { at: Rect -> m.menuOf(at, prop.obj("menu").text("of"), "id" to id); Unit }
-        Box(Modifier.weight(1f).alignByBaseline()) {
+    val menu = { at: Rect -> m.menuOf(at, prop.obj("menu").text("of"), "id" to id); Unit }
+    val value: @Composable (Modifier) -> Unit = { place ->
+        Box(place) {
             when (kind) {
                 "status" -> Cell("p-status", menu) { StatusBadge(prop.obj("status")) }
                 "priority" -> Cell("p-priority", menu) { PriorityLabel(prop.obj("priority")) }
@@ -330,6 +329,14 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
                 else -> Txt(prop.text("text"), Modifier.padding(top = s(1)))
             }
         }
+    }
+    val name = prop.text("name")
+    if (LocalConfiguration.current.screenWidthDp.dp - s(16) - u(96) < rem(9)) Stack(Modifier.fillMaxWidth(), s(1)) {
+        Txt(name, color = C.mutedText, bold = true)
+        value(Modifier.fillMaxWidth())
+    } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+        Txt(name, Modifier.width(u(96)).alignByBaseline().padding(top = s(1)), color = C.mutedText, bold = true)
+        value(Modifier.weight(1f).alignByBaseline())
     }
 }
 
@@ -433,7 +440,7 @@ private fun Elapsed(prop: JSONObject, menu: (Rect) -> Unit) {
                         Txt(diff.text("text"), size = Size.XS, color = if (over) C.danger else C.mutedText, lines = 1)
                     }
                 }
-                if (prop.has("span")) Quiet(prop.text("span"), lines = 1)
+                if (prop.has("span")) Quiet(prop.text("span"))
             } }
             Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
         }
