@@ -118,7 +118,7 @@ struct Shot {
         return seen + drawn(window.layer, window.layer)
     }
 
-    private static func drawn(_ layer: CALayer, _ root: CALayer) -> [CGRect] {
+    static func drawn(_ layer: CALayer, _ root: CALayer) -> [CGRect] {
         guard !layer.isHidden, layer.opacity > 0.01 else { return [] }
         let kind = String(describing: type(of: layer))
         let pictured = layer.contents != nil && layer.contentsCenter == CGRect(x: 0, y: 0, width: 1, height: 1)
