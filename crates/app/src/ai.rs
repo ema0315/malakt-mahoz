@@ -14326,14 +14326,19 @@ fn seated_cursor_spec(
     key: &str,
     prompt: String,
 ) -> Result<Spec, String> {
-    let dir = std::env::temp_dir().join(match place.own_tools {
+    let wsl = place.shell.is_wsl();
+    let folder = match place.own_tools {
         true => "malakt-mahoz-cursor-own",
         false => "malakt-mahoz-cursor",
-    });
+    };
+    let side = if wsl { "-wsl" } else { "" };
+    let dir = std::env::temp_dir().join(format!("{folder}{side}"));
     match place.own_tools {
         true => std::fs::create_dir_all(&dir),
         false => malakt_ai::cursor::fence(&dir),
     }
+    .and_then(|()| std::env::current_exe())
+    .and_then(|program| malakt_ai::cursor_hook::guard(&dir, &program, wsl))
     .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
     let mut args: Vec<String> = malakt_ai::cursor::CLI_ARGS.map(String::from).into();
     if !limited {
