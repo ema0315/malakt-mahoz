@@ -4142,8 +4142,8 @@ fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocke
     let go = dir.path().join("n4rj9w");
     let mut here = Here::opened(cx);
     let command = format!(
-        "until [ -e '{}' ]; do sleep 0.05; done; echo t8mz4q",
-        go.display()
+        "{}; echo t8mz4q",
+        until_made(&format!("'{}'", go.display()), dir.path())
     );
     let mut run = tool("c5", "run_shell", json!({"command": command}));
     run["id"] = json!(100);

@@ -7015,9 +7015,9 @@ fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
     let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
     executable::write(&fake, format!(
             "#!/bin/sh\ncat > /dev/null\n\
-             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+             {held}\n\
              echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
-            gate = gate.display()
+            held = until_made(&format!("'{}'", gate.display()), dir.path())
         ));
     let program = fake.to_string_lossy().into_owned();
     let owner = match spot {
@@ -7105,8 +7105,8 @@ fn shows_the_jobs_of_the_agents_here(cx: &mut TestAppContext, spot: Spot) {
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
     let script = format!(
-        "#!/bin/sh\ncat > /dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\necho q7xk2mvp\n",
-        gate.display()
+        "#!/bin/sh\ncat > /dev/null\n{}\necho q7xk2mvp\n",
+        until_made(&format!("'{}'", gate.display()), dir.path())
     );
     executable::write(&fake, script);
     let program = fake.to_string_lossy().into_owned();

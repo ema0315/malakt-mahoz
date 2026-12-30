@@ -1910,7 +1910,7 @@ fn the_tests_on_the_own_mac_log_how_busy_it_is_and_keep_their_result() {
 esac"#,
         ),
         ("notifyutil", "echo com.apple.system.thermalpressurelevel 2"),
-        ("top", "echo 'CPU usage: 61.0% user, 26.5% sys, 12.5% idle'"),
+        ("sysctl", "echo 4"),
         ("id", "echo q7xk2m"),
         ("ps", "printf 'q7xk2m 300.0\\nw8pz5h 41.5\\nroot 9.0\\n'"),
         ("sleep", r#": >"$LOGGED"; exec /bin/sleep 9"#),
