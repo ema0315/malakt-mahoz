@@ -513,8 +513,18 @@ fn a_change_made_elsewhere_finds_its_message_among_ones_said_in_the_same_millise
     let first = json!({"k": "user", "t": FIRST, "at": 1});
     let second = json!({"k": "user", "t": SECOND, "at": 1});
     let reply = json!({"k": "assistant", "t": REPLY, "at": 1});
-    let rows = [first, reply, second.clone()];
-    assert_eq!(seat_of(&rows, &second, 1), Some(2));
+    let rows = [first.clone(), reply, second.clone()];
+    assert_eq!(seat_of(&rows, &[first, second], 1), Some(2));
+}
+
+#[test]
+fn a_change_made_elsewhere_to_one_of_two_equal_messages_stays_on_its_row() {
+    let same = json!({"k": "user", "t": FIRST, "at": 1});
+    let edited = json!({"k": "user", "t": SECOND, "at": 1});
+    let olds = [same.clone(), same.clone()];
+    let rows = [edited, same];
+    assert_eq!(seat_of(&rows, &olds, 0), Some(0));
+    assert_eq!(seat_of(&rows, &olds, 1), Some(1));
 }
 
 #[test]
