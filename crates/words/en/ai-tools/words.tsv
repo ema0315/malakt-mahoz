@@ -195,3 +195,5 @@ PC のブラウザのツールを呼ぶ: {name}	Call PC browser page tool: {name
 クリップボードの画像: {width}×{height}（{size}）	Image on the clipboard: {width}×{height} ({size})
 クリップボードの画像（{size}）	Image on the clipboard ({size})
 クリップボードの文字: {n} 文字（{size}）	Text on the clipboard: {n} {n|character|characters} ({size})
+画像を見る: {path}	View image: {path}
+path が必要です	path is required

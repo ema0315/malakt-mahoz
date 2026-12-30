@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::fitting::is_pool;
 use super::{Ask, Halt, Line, Step, Talk};
 use crate::api::ToolDef;
+use crate::files::Shelf;
 use crate::peers::{self, ASK_BOT};
 use crate::permit::{self, Verdict};
 use crate::provider::Wire;
@@ -23,6 +24,8 @@ const DENIED: &str = "ユーザーが拒否しました";
 const STOPPED: &str = "ユーザーが中止しました";
 const INTERRUPTED: &str = "途中で新しい指示が来たので止めました";
 const ALREADY_WORKING: &str = "You are already the worker: do the job with the tools.";
+const NOT_SEEN_HERE: &str =
+    "この AI の接続では view_image はまだ使えません。画像は見えていません。";
 const STOPPED_SHOWN: &str = mark!("中止しました");
 const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
 const CHOICES_SHOWN: &str =
@@ -271,6 +274,8 @@ impl Talk {
         let lone = peers::lone_split(calls, &tools.bot());
         let peers = |at: &usize| calls[*at].name == ASK_BOT && lone != Some(*at);
         let several = calls.iter().filter(|call| call.name == ASK_BOT).count() > 1;
+        let mut viewed = Vec::new();
+        let seen_here = !runs_an_agent(line);
         let mut waits = false;
         let mut only_reacted = true;
         let mut heard = Vec::new();
@@ -313,6 +318,8 @@ impl Talk {
                     tell(Step::Title(None));
                     heard.extend(worked.heard);
                     worked.output.map_err(Fault::Failed)
+                } else if call.name == tools::VIEW_IMAGE && !seen_here {
+                    Err(Fault::Failed(NOT_SEEN_HERE.into()))
                 } else if lone == Some(at) {
                     Err(Fault::Failed(peers::LONE_SPLIT.into()))
                 } else if is_pool(&call.name) {
@@ -349,9 +356,16 @@ impl Talk {
                         None => e,
                     },
                 });
+                if call.name == tools::VIEW_IMAGE {
+                    let shown = done.as_ref().ok();
+                    viewed.extend(shown.and_then(|output| Shelf::new("").viewed(output)));
+                }
                 self.keep_result(call, done);
             }
         });
+        if !viewed.is_empty() {
+            self.turns.push(Turn::Files(viewed));
+        }
         self.turns.extend(heard);
         if is_stopped() {
             return Err(Halt::Stopped);

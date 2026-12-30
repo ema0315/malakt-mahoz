@@ -13052,6 +13052,22 @@ impl Session {
                     Err(e) => failed(e),
                 }
             }
+            tools::VIEW_IMAGE => {
+                let Some(path) = call.args.get("path").and_then(Value::as_str) else {
+                    return failed(say!("path が必要です").into());
+                };
+                let (path, dir) = (PathBuf::from(path), files_dir());
+                let done = cx
+                    .background_executor()
+                    .spawn(async move {
+                        malakt_words::built_in(|| malakt_ai::files::Shelf::new(dir).view(&path))
+                    })
+                    .await;
+                match done {
+                    Ok(output) => Ok(Ok(output)),
+                    Err(e) => failed(e),
+                }
+            }
             tools::GENERATE_IMAGE | tools::GENERATE_SPEECH => {
                 match Self::generate_media(this, config, name, &call.args, cx).await {
                     Ok(output) => Ok(Ok(output)),

@@ -56,7 +56,8 @@ const TALK_MORE: [&str; 5] = [
     "navigate",
 ];
 
-const USUAL: [&str; 23] = [
+const USUAL: [&str; 24] = [
+    "view_image",
     "set_assignee",
     "set_assignee_done",
     "create_ai_skill",
@@ -122,6 +123,7 @@ fn index_line(tool: &ToolDef) -> String {
         "pane" => "split view",
         "set_on_top" => "keep window above others",
         "browser" => "control in-app browser",
+        "view_image" => "see an image file",
         "read_browser" => "URL, title, selection, text, WebMCP tools",
         "call_page_tool" => "call a WebMCP tool of the page",
         "terminal" => "interactive CLI",

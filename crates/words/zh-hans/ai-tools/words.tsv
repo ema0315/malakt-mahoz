@@ -195,3 +195,5 @@ PC のブラウザのツールを呼ぶ: {name}	调用 PC 浏览器页面工具�
 クリップボードの画像: {width}×{height}（{size}）	剪贴板中的图片：{width}×{height}（{size}）
 クリップボードの画像（{size}）	剪贴板中的图片（{size}）
 クリップボードの文字: {n} 文字（{size}）	剪贴板中的文字：{n} 个字符（{size}）
+画像を見る: {path}	查看图片: {path}
+path が必要です	需要 path
