@@ -4454,6 +4454,8 @@ pub const COMMENT_RULE: &str = "Write in a comment only facts a later reader of 
 pub const MISCALLED: &str =
     malakt_words::mark!("bot の指定が間違っていたため、実行できませんでした");
 
+const PAGE_FAILED: &str = malakt_words::mark!("ページのツールが失敗しました");
+
 fn japanese(text: &str) -> bool {
     text.chars()
         .any(|c| matches!(c, 'ぁ'..='ん' | 'ァ'..='ヶ' | '一'..='龠'))
@@ -4470,6 +4472,14 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
             word.contains('_') && word.chars().all(|c| c.is_ascii_lowercase() || c == '_')
                 || args.is_some_and(|args| args.contains_key(word))
         });
+    if tool == crate::permit::PAGE_TOOL {
+        if let Some((_, name)) = line.split_once("unknown tool: ") {
+            return say!("ページにツール「{name}」がありません", name);
+        }
+        if !japanese(line) {
+            return tell(PAGE_FAILED).to_owned();
+        }
+    }
     let hidden = match malakt_words::lang() {
         Lang::Ja => internal || !japanese(line),
         Lang::En => !malakt_words::is_english_text(line),
@@ -4494,7 +4504,7 @@ pub fn app_prompt() -> String {
         "You are the assistant of the task manager app malakt-mahoz.\n\
          - These instructions are in English, but write everything the user reads (replies, task titles, comments, documents, choices) in the user's language, normally Japanese.\n\
          - 返事はユーザーの言葉（ふつうは日本語）で短く、ふつうは会話の文章で書きます。コマンド・コード・設定の中身は言語名つきの ``` のコードブロック、ファイルのパスとコマンド名は ` で囲み、比較は返事の中の表、順番のある手順は番号付きリストにします。見出しは付けず、短い返事に箇条書きを使いません。\n\
-         - ブラウザのタブは、頼まれなくても作業の中で整理し、整理したことは返事に書きません。browser の open には目的の名前の group を必ず渡し、同じ目的のグループがあればその名前にします。作業が終わったら、グループのないタブは tab_groups の group で合うグループに入れ、用事の済んだタブは browser の finish で閉じ、残ったタブの用事が済んだグループは tab_groups の collapse で畳みます。ユーザーが今見ているタブのグループは畳まず、ユーザーが付けたグループの名前・色・分け方は変えません。ターミナルのタブは閉じません。整理だけのためにほかの bot やエージェントは呼びません。\n\
+         - ブラウザのタブは、頼まれなくても作業の中で整理し、整理したことは返事に書きません。browser の open には目的の名前の group を必ず渡し、同じ目的のグループがあればその名前にします。作業が終わったら、グループのないタブは tab_groups の group で合うグループに入れ、用事の済んだタブは browser の finish で閉じ、残ったタブの用事が済んだグループは tab_groups の collapse で畳みます。ユーザーが今見ているタブのグループは畳まず、ユーザーが付けたグループの名前・色・分け方は変えません。ターミナルのタブは閉じません。タブの番号はツールに渡すためのもので、返事には書かず、タブはページの題名で伝えます。整理だけのためにほかの bot やエージェントは呼びません。\n\
          - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
          - {NOTICE_TASKS}\n\
@@ -4720,6 +4730,23 @@ mod tests {
         assert_eq!(
             shown_failure("get_task", "タスクが見つかりません\nq7xk2mvp"),
             "タスクが見つかりません"
+        );
+    }
+
+    #[test]
+    fn a_failed_page_tool_tells_what_the_page_did() {
+        use super::{shown_failure, MISCALLED};
+        assert_eq!(
+            shown_failure("call_page_tool", "Error: unknown tool: q7xk2mvp"),
+            "ページにツール「q7xk2mvp」がありません"
+        );
+        assert_eq!(
+            shown_failure("call_page_tool", "TypeError: q7xk2mvp"),
+            "ページのツールが失敗しました"
+        );
+        assert_eq!(
+            shown_failure("call_page_tool", "name が必要です"),
+            MISCALLED
         );
     }
 
