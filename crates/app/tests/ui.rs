@@ -25674,6 +25674,7 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
 ) {
     use malakt_mahoz::plugins;
     use malakt_mahoz::state::{CustomizeSection, SubModal};
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("q7xk2mvp");
