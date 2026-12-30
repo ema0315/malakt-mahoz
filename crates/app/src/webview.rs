@@ -26,6 +26,9 @@ const FOCUS_SCRIPT: &str = r#"(() => {
   const post = (m) => { try { window.ipc.postMessage(m); } catch (_) {} };
   const tell = () => post("focus");
   window.addEventListener("mousedown", tell, true);
+  const user = (e) => { if (e.isTrusted) post("user"); };
+  window.addEventListener("mousedown", user, true);
+  window.addEventListener("keydown", user, true);
   window.addEventListener("focusin", tell, true);
   window.addEventListener("mouseover", (e) => { if (!e.relatedTarget) post("enter"); }, true);
   window.addEventListener("mouseout", (e) => { if (!e.relatedTarget) post("leave"); }, true);
@@ -177,6 +180,9 @@ fn popup_url(body: &str) -> Option<&str> {
 }
 
 fn window_hint(body: &str) -> Option<WindowHint> {
+    if body == "user" {
+        return Some(WindowHint::User);
+    }
     if body == "window:" {
         return Some(WindowHint::Pressed);
     }
@@ -2814,6 +2820,7 @@ mod tests {
             Some(WindowHint::Menu(Some("https://ij8nrifm.example/a".into())))
         );
         assert_eq!(window_hint("menu:"), Some(WindowHint::Menu(None)));
+        assert_eq!(window_hint("user"), Some(WindowHint::User));
         assert_eq!(window_hint("menu:javascript:alert(1)"), None);
         assert_eq!(window_hint("popup:https://ij8nrifm.example/a"), None);
         assert_eq!(window_hint("focus"), None);

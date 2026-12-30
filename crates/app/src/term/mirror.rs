@@ -132,6 +132,10 @@ pub enum Cmd {
         save: bool,
     },
     ClearBrowserData,
+    BotRun {
+        id: u64,
+        millis: u64,
+    },
     OpenPopupPage {
         url: String,
     },
@@ -465,6 +469,9 @@ impl ipc::Shared for Terms {
                 self.reopen_page(cx);
             }
             Cmd::PageBot { id, bot } => self.note_page_bot(id, bot, cx),
+            Cmd::BotRun { id, millis } => {
+                self.note_bot_run(id, std::time::Duration::from_millis(millis), cx)
+            }
             Cmd::FindInPage {
                 id,
                 query,
