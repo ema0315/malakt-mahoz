@@ -45,7 +45,10 @@ final class Focus {
         focusTrail("request, field in window \(view?.window != nil)")
         guard let view, view.window != nil else { return wanted = true }
         Presses.open(view)
-        if view is FocusField && !view.isFirstResponder { wanted = true }
+        guard view is FocusField, !view.isFirstResponder else { return }
+        focusTrail("request refused")
+        wanted = true
+        view.setNeedsLayout()
     }
 
     @MainActor func leave() { view?.resignFirstResponder() }
