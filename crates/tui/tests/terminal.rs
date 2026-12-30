@@ -120,6 +120,14 @@ fn press_and_wait(terminal: &Terminal, keys: &[&str], what: &str, ready: impl Fn
     wait(terminal, what, ready);
 }
 
+fn type_and_enter(terminal: &Terminal, keys: &[&str]) {
+    let text = keys.last().unwrap();
+    press_and_wait(terminal, keys, "打った文が出る", |s| {
+        s.contains(text)
+    });
+    press(terminal, &["\r"]);
+}
+
 fn place(terminal: &Terminal, text: &str) -> (usize, usize) {
     let at = Cell::new(None);
     wait(terminal, text, |_| {
@@ -278,7 +286,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
-    press(&terminal, &["m9z4q", "\r"]);
+    type_and_enter(&terminal, &["m9z4q"]);
 
     let (mut stream, _) = listener.accept().unwrap();
     let mut asks = asked(stream.try_clone().unwrap());
@@ -326,7 +334,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     });
     assert!(store.setting_keys("tui.chat.*").unwrap().is_empty());
 
-    press(&terminal, &["j6mz4q", "\r"]);
+    type_and_enter(&terminal, &["j6mz4q"]);
     let say = next();
     tell(json!({"id": say["id"], "error": "p2xw7d"}));
     wait(&terminal, "断られた発言は入力欄に戻る", |s| {
@@ -344,7 +352,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
         let saved: Value = serde_json::from_str(&saved).unwrap();
         saved["turns"].as_array().unwrap().len()
     };
-    press(&terminal, &["\x15", "g2kr8v", "\r"]);
+    type_and_enter(&terminal, &["\x15", "g2kr8v"]);
     wait(&terminal, "閉じたあとは自分で送る", |_| {
         turns() == 1
     });
@@ -845,7 +853,12 @@ fn enter_changes_the_dots_and_a_paste_goes_into_a_text_setting() {
     press_and_wait(&terminal, &["\r"], "ドット絵が変わる", |_| {
         saved("tui.dots").as_deref() == Some("2x2")
     });
-    press(&terminal, &[&"\x1b[B".repeat(17), "\r"]);
+    press_and_wait(
+        &terminal,
+        &[&"\x1b[B".repeat(17), "\r"],
+        "文の欄が開く",
+        |s| s.contains("Enter 保存"),
+    );
     terminal.paste("m8x2");
     wait(&terminal, "貼った文が入る", |s| s.contains("m8x2"));
     let (x, y) = place(&terminal, "m8x2");
