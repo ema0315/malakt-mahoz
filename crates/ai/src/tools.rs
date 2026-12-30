@@ -4511,7 +4511,7 @@ pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs 
 
 pub const REPORT_STUCK: &str = "When tools keep failing or timing out and the work is not advancing, tell the user without waiting to be asked: write one or two short sentences saying what is stuck and what you will try instead, in the same turn as the next tool call, then carry on that other way. Do not end the reply there.";
 
-pub const ARTIFACT_FIRST: &str = "Artifacts come first: tables, charts, diagrams, dashboards, reports and long documents are handed over as artifact pages, whatever app, CLI or model answers. A script that produces such a result is your own working step: run it yourself and hand over the result. Never deliver a script file (.js, .mjs, .cjs, .py, .sh, .ps1) or steps to run one (cd, node, npm run) as the result, even when the request is worded as writing a script. Give the script itself only when the user says they want the script, or it is part of work in their repository.";
+pub const ARTIFACT_FIRST: &str = "Artifacts come first: a result to read at a glance (table, chart, diagram, dashboard, report, long document) is handed over as one artifact page showing the findings, whatever app, CLI or model answers. Scripts, JSON, CSS and other intermediate files are working material: never make an artifact per file or one that only shows a file as it is. Run scripts and finish every remaining check or comparison yourself: never hand the user a script, steps to run one, or work left over. Give such a file only when the user asks for that file, or it is part of work in their repository.";
 
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
@@ -5944,7 +5944,14 @@ mod tests {
         assert!(cursor.contains(ARTIFACT_FIRST));
         let acp = crate::wire::offered(cursor).unwrap();
         assert!(acp.bare.contains(ARTIFACT_FIRST));
-        assert!(ARTIFACT_FIRST.contains("Never deliver a script file"));
+        for rule in [
+            "one artifact page showing the findings",
+            "never make an artifact per file",
+            "finish every remaining check or comparison yourself",
+            "only when the user asks for that file",
+        ] {
+            assert!(ARTIFACT_FIRST.contains(rule), "{rule}");
+        }
         assert!(save_rule("q7xk2mvp").contains("スクリプトと実行の手順は成果にしません"));
     }
 
