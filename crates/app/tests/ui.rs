@@ -25885,3 +25885,30 @@ every_task_place!(
     every_task_place_keeps_the_app_busy_while_a_task_is_unsent,
     an_unsent_task_keeps_the_app_busy_here
 );
+
+#[gpui_kit::test]
+fn a_single_line_property_name_sits_level_with_its_value(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
+    let (window, _view) = open(cx, wide());
+    quick_add(cx, window, "の掌に載せ");
+    ui(cx, window, |window, cx| tap(window, ("title", 0usize), cx));
+    for scale in [1., 1.25, 1.5] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            for (name, value) in [("予想工数", "estimate-value"), ("繰り返し", "task-repeat")]
+            {
+                let label = window
+                    .find(gpui_kit::SharedString::from(format!("property-{name}")))
+                    .bounds()
+                    .center();
+                let value = window.find(value).bounds().center();
+                assert!(
+                    (label.y - value.y).abs() <= px(1.),
+                    "{name} {scale} {label:?} {value:?}"
+                );
+            }
+        });
+    }
+}
