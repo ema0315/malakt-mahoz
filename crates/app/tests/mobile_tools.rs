@@ -20,7 +20,14 @@ const FOR_WINDOWS_AND_PANES_OF_THE_PC: &[&str] = &[
     "terminal.group",
 ];
 
-const CHOSEN_IN_THE_SETTINGS_OF_THE_PHONE: &[&str] = &["terminal.shell"];
+const CHOSEN_IN_THE_SETTINGS_OF_THE_PHONE: &[&str] =
+    &["terminal.shell", "set_ai_settings.ai_shell"];
+
+const NOT_IN_THE_SETTINGS_OF_THE_PHONE: &[&str] = &[
+    "set_ai_settings.acp_shell",
+    "set_ai_settings.agent_shell",
+    "set_ai_settings.usage_shell",
+];
 
 const FOR_FILES_OF_THE_PC: &[&str] = &[
     "import_tasks",
@@ -98,6 +105,7 @@ fn a_bot_on_the_phone_has_every_tool_of_the_desktop_but_the_listed_ones() {
         FOR_FILES_OF_THE_PC,
         FOR_THE_OS_OF_THE_PC,
         CHOSEN_IN_THE_SETTINGS_OF_THE_PHONE,
+        NOT_IN_THE_SETTINGS_OF_THE_PHONE,
         STILL_MISSING_ON_THE_PHONE,
     ]
     .concat()
