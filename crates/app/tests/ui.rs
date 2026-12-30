@@ -7396,6 +7396,11 @@ fn the_buttons_beside_the_version_check_and_restart(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let (checked, _) = updater(cx, Ok(None), Ok(()));
     click(cx, window, "open-settings");
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Update, window, cx)
+        })
+    });
     assert!(!has(cx, window, "update-restart"));
     click(cx, window, "update-check");
     cx.run_until_parked();
