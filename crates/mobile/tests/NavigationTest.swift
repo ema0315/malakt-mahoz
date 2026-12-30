@@ -737,7 +737,7 @@ private let turnLimit = 120
             ("dock terminal", dockTerminal), ("sort stops", sortStops), ("sort new bot", sortBot), ("sort names", sortNames), ("sort by moving", sortMoves), ("sort beside", sortBeside),
             ("sort page", sortPage), ("earlier pins", earlierPins), ("every stop", everyStop), ("dock window", dockWindow), ("dock choices", dockChoices), ("dock home off", dockHomeOff),
             ("pinned rows", pinnedRows), ("pin taken off", pinOff), ("bots all pinned", pinnedAll),
-            ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail places", detailPlaces), ("detail due", detailDue), ("detail history", detailHistory),
+            ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail places", detailPlaces), ("detail places large", detailPlacesLarge), ("detail due", detailDue), ("detail history", detailHistory),
             ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("open file by its link", openLinkedFile), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
@@ -1209,8 +1209,16 @@ private let turnLimit = 120
         await settle()
         let at = move.convert(move.bounds, to: window)
         let left = cell.convert(cell.bounds, to: window).minX - s(2) - u(96)
-        let name = inkMiddle(CGRect(x: left, y: at.midY - 16, width: u(96), height: 32))
+        let name = inkMiddle(CGRect(x: left, y: at.midY - u(16), width: u(96), height: u(32)))
         check(name.map { abs($0 - at.midY) <= 2 } == true, "name of a property beside its value \(name ?? -1) \(at.midY)")
+    }
+
+    private func detailPlacesLarge() async throws {
+        guard #available(iOS 17, *), let stage = m.stage else { return }
+        stage.traitOverrides.preferredContentSizeCategory = .accessibilityMedium
+        defer { stage.traitOverrides.remove(UITraitPreferredContentSizeCategory.self) }
+        guard await wait("large letters", 3, { Look.big }) else { return }
+        try await detailPlaces()
     }
 
     private func inkMiddle(_ area: CGRect) -> CGFloat? {

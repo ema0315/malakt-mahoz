@@ -1032,7 +1032,7 @@ private struct Notices: View {
             }
             .frame(width: s(6))
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: s(2)) {
+                HStack(alignment: .firstTextBaseline, spacing: s(2)) {
                     Txt(notice.text("title"), color: ink, lines: opened == id ? nil : 1).wide()
                     if !notice.isNull("many") {
                         Txt(String(notice.int("many")), color: C.dangerText)
