@@ -101,7 +101,7 @@ crates/ai/src/compact.rs	（前に読んだ中身の写しなので省きまし�
 crates/ai/src/compact.rs	ツール {name} の結果\n{report}\n（作業の記録は from と to を {ix} にすると読めます）
 crates/ai/src/compact/places.rs	をにでのはがへともや
 crates/ai/src/files.rs	PDF から取り出した文字を下に続けています
-crates/ai/src/pdf.rs	{}。残りが要るときはパスのファイルを読んでください
+crates/ai/src/pdf.rs	{}。ほかのページは view_image の pages で指定して読めます
 crates/ai/src/pdf.rs	ページの画像は {total} ページ中 {shown} ページです
 crates/ai/src/pdf.rs	文字は先頭の {} 文字だけです
 crates/ai/src/files.rs	中身を添付しています

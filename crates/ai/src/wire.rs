@@ -280,10 +280,6 @@ fn text_of(value: &Value, key: &str) -> String {
         .to_owned()
 }
 
-fn av(part: &FilePart) -> bool {
-    part.kind == Kind::Other && (part.mime.starts_with("video/") || part.mime.starts_with("audio/"))
-}
-
 fn sent_whole(part: &FilePart, media: Media, wire: Wire) -> Option<Vec<u8>> {
     let Media::Takes { video, audio, .. } = media else {
         return None;
@@ -332,7 +328,7 @@ fn framed(part: &FilePart, shown: &mut Vec<FilePart>) {
 
 fn readable(turns: &[Turn], media: Media, wire: Wire) -> Cow<'_, [Turn]> {
     let pdf = |part: &FilePart| part.kind == Kind::Pdf && part.data.is_some();
-    let converted = |part: &FilePart| (pdf(part) && !media.pdf()) || av(part);
+    let converted = |part: &FilePart| (pdf(part) && !media.pdf()) || part.is_av();
     let any = turns
         .iter()
         .any(|t| matches!(t, Turn::Files(parts) if parts.iter().any(converted)));
@@ -377,8 +373,10 @@ fn readable(turns: &[Turn], media: Media, wire: Wire) -> Cow<'_, [Turn]> {
 }
 
 pub fn unread_files(turns: &[Turn], media: Media, wire: Wire) -> Vec<String> {
-    let [.., Turn::Files(parts), Turn::User(_)] = turns else {
-        return Vec::new();
+    let parts = match turns {
+        [.., Turn::Files(parts), Turn::User(_)] => parts,
+        [.., Turn::Tool { .. }, Turn::Files(parts)] => parts,
+        _ => return Vec::new(),
     };
     let unread = |part: &FilePart| {
         let one = [Turn::Files(vec![part.clone()])];

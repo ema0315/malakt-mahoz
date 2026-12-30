@@ -12881,11 +12881,13 @@ impl Session {
             false => None,
         };
         let path = PathBuf::from(path);
+        let pages = args.get("pages").and_then(Value::as_str);
+        let pages = pages.filter(|p| !p.is_empty()).map(str::to_owned);
         cx.background_executor()
             .spawn(async move {
                 malakt_words::built_in(|| match shot {
                     Some(png) => shelf.view_bytes("page.png", png),
-                    None => shelf.view(&path),
+                    None => shelf.view(&path, pages.as_deref()),
                 })
             })
             .await
