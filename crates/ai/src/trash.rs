@@ -4,7 +4,7 @@ use malakt_words::say;
 use serde_json::{json, Value};
 
 use crate::harm::{self, Harm};
-use crate::tools::expand_dir;
+use crate::tools::at_home;
 
 pub const MANY: usize = 10;
 const SHOWN: usize = 5;
@@ -12,7 +12,7 @@ const SHOWN: usize = 5;
 fn local(path: &str) -> PathBuf {
     let host = crate::files::from_wsl(path, cfg!(windows));
     match host.as_os_str() == path {
-        true => expand_dir(path),
+        true => at_home(path),
         false => host,
     }
 }
@@ -24,7 +24,7 @@ fn named(args: &Value) -> Vec<PathBuf> {
         .flatten()
         .filter_map(Value::as_str)
         .filter(|path| !path.trim().is_empty())
-        .map(|path| local(path.trim()))
+        .map(local)
         .collect()
 }
 
@@ -201,6 +201,12 @@ mod tests {
         assert!(!scratch.exists());
         assert_eq!(harm(&args(&scratch), None), Harm::None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_is_taken_with_its_spaces() {
+        let asked = json!({"paths": ["/tmp/q7xk2mvp "]});
+        assert_eq!(named(&asked), [PathBuf::from("/tmp/q7xk2mvp ")]);
     }
 
     #[test]
