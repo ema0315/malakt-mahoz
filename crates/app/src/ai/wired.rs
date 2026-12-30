@@ -554,8 +554,11 @@ impl Host for Desk {
     }
 
     fn made(&self, _: &str, call: &ToolCall, output: &str) -> Vec<Value> {
-        if call.name == malakt_ai::tools::GENERATE_IMAGE {
-            return made_image(output)
+        if matches!(
+            call.name.as_str(),
+            malakt_ai::tools::GENERATE_IMAGE | malakt_ai::tools::GENERATE_SPEECH
+        ) {
+            return made_file(output)
                 .map(|item| item_json(&item))
                 .into_iter()
                 .collect();

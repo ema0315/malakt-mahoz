@@ -624,6 +624,45 @@ fn sent_file(n: usize, file: &ShownFile, session: &Entity<Session>, cx: &App) ->
         .into_any_element()
 }
 
+fn made_file_row(n: usize, file: &ShownFile, session: &Entity<Session>, cx: &App) -> AnyElement {
+    let shown = sent_file(n, file, session, cx);
+    if !crate::playback::plays(&file.path) {
+        return shown;
+    }
+    let playing = crate::playback::is_playing(&file.path, cx);
+    let (icon, tip) = if playing {
+        ("square", say!("停止"))
+    } else {
+        ("play", say!("再生"))
+    };
+    let (path, name, session) = (file.path.clone(), file.name.clone(), session.downgrade());
+    row()
+        .gap_1()
+        .items_center()
+        .child(
+            button(("ai-made-play", n))
+                .icon(app_icon(icon))
+                .tooltip(tip)
+                .ghost()
+                .small()
+                .on_click(move |_, window, cx| {
+                    if !path.exists() {
+                        let _ = session.update(cx, |s, cx| s.file_gone(&name, cx));
+                        return;
+                    }
+                    let (shown, name) = (window.window_handle(), name.clone());
+                    crate::playback::toggle(path.clone(), cx, move |why, cx| {
+                        let text = say!("「{name}」を再生できませんでした: {why}", name, why);
+                        let _ = shown.update(cx, |_, window, cx| {
+                            crate::artifact_save::tell(Err(text), window, cx)
+                        });
+                    });
+                }),
+        )
+        .child(shown)
+        .into_any_element()
+}
+
 pub(crate) fn icon_button(id: &'static str, icon: &str, tip: &'static str) -> Unpressed {
     button(id).icon(app_icon(icon)).tooltip(tip).ghost().small()
 }
@@ -5065,7 +5104,7 @@ impl AiPane {
                     files
                         .iter()
                         .enumerate()
-                        .map(|(n, file)| sent_file(n, file, &self.session, cx)),
+                        .map(|(n, file)| made_file_row(n, file, &self.session, cx)),
                 )
                 .into_any_element(),
             Item::User(_) if self.editing == Some(ix) => {
