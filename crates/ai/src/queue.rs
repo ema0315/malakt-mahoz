@@ -301,6 +301,7 @@ impl<P> Queue<P> {
         let running = |one: &Parallel<P>| one.said.id == id && !one.done;
         let at = self.parallel.iter().position(running)?;
         self.queued.push(self.parallel.remove(at).said);
+        self.later.retain(|one| *one != id);
         Some(Shift::Back(id))
     }
 
@@ -807,6 +808,16 @@ mod tests {
         let now = follow(&mut queue, "どこで生れたか");
         assert_eq!(queue.next_steer().map(|said| said.id), Some(now));
         assert_eq!(texts(&mut queue), ["名前はまだ無い", "どこで生れたか"]);
+    }
+
+    #[test]
+    fn a_message_moved_back_to_the_work_is_read_in_the_middle_of_it() {
+        let mut queue = queue();
+        let next = think(&mut queue, "名前はまだ無い");
+        assert_eq!(queue.routed(next, Ok(Route::Next)), (Shift::Kept, None));
+        assert!(queue.to_parallel(next).is_some());
+        assert_eq!(queue.to_queued(next), Some(Shift::Back(next)));
+        assert_eq!(queue.next_steer().map(|said| said.id), Some(next));
     }
 
     #[test]

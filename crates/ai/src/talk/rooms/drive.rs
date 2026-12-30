@@ -895,7 +895,8 @@ impl Line for Seat {
         let mut rooms = open(&self.inner.rooms);
         loop {
             let room = self.inner.own(&mut rooms, &self.chat, self.serial);
-            let waits = room.map(|room| room.queue.first().is_some() || !room.edits.is_empty());
+            let waits =
+                room.map(|room| room.queue.next_steer().is_some() || !room.edits.is_empty());
             if self.stop.rung() || waits != Some(false) {
                 break;
             }
