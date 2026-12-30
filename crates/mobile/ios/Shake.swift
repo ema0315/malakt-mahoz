@@ -66,12 +66,12 @@ struct Shot {
         let webs = pages(window).map { $0.convert($0.bounds, to: window) }
         let areas = written(shot, window).map { $0.insetBy(dx: -2, dy: -2) }
         let whole = CGSize(width: bounds.width, height: bounds.height + band)
-        func framed(mosaic: Bool) -> Shot? {
+        func framed(hiding: Bool) -> Shot? {
             let image = UIGraphicsImageRenderer(size: whole, format: format).image { context in
                 UIColor.black.setFill()
                 context.fill(CGRect(origin: .zero, size: whole))
                 shot.draw(in: bounds)
-                if mosaic {
+                if hiding {
                     context.cgContext.saveGState()
                     context.cgContext.clip(to: bounds)
                     context.cgContext.interpolationQuality = .none
@@ -94,7 +94,7 @@ struct Shot {
             }
             return encoded(image, about)
         }
-        guard let masked = framed(mosaic: true), let plain = framed(mosaic: false) else { return nil }
+        guard let masked = framed(hiding: true), let plain = framed(hiding: false) else { return nil }
         return (masked, plain)
     }
 
@@ -154,7 +154,7 @@ private struct ReportSheet: View {
     let masked: Shot
     let plain: Shot
     let close: () -> Void
-    @State private var mosaic = true
+    @State private var hides = true
     @State private var shakes = Report.shakes
     @Environment(\.look) private var look
 
@@ -168,10 +168,11 @@ private struct ReportSheet: View {
             Image(uiImage: shown.picture).resizable().scaledToFit().frame(maxHeight: Look.tall * 0.45)
                 .clipShape(RoundedRectangle(cornerRadius: Round.menu, style: .circular))
                 .accessibilityHidden(true)
-            HStack(spacing: s(2)) {
-                Btn(tr("モザイクあり"), fill: mosaic ? .primary : .framed, tag: "report-masked", on: mosaic, wide: true) { mosaic = true }
-                Btn(tr("モザイクなし"), fill: mosaic ? .framed : .primary, tag: "report-plain", on: !mosaic, wide: true) { mosaic = false }
+            HStack {
+                Txt(tr("文字情報を隠す")).wide()
+                Toggle(hides, tip: tr("文字情報を隠す"), tag: "report-hide") { hides = $0 }
             }
+            .modifier(SwitchRow())
             HStack {
                 Txt(tr("iPhoneを振ってスクショ")).wide()
                 Toggle(shakes, tip: tr("iPhoneを振ってスクショ"), tag: "report-shake") {
@@ -179,6 +180,7 @@ private struct ReportSheet: View {
                     UserDefaults.standard.set(!$0, forKey: Report.off)
                 }
             }
+            .modifier(SwitchRow())
             Btn(tr("コピー"), "copy", fill: .primary, tag: "report-copy", wide: true) {
                 UIPasteboard.general.setData(shown.data, forPasteboardType: UTType.png.identifier)
             }
@@ -188,7 +190,7 @@ private struct ReportSheet: View {
         .padding(.bottom, s(4))
     }
 
-    private var shown: Shot { mosaic ? masked : plain }
+    private var shown: Shot { hides ? masked : plain }
 }
 
 extension Mobile {
@@ -198,5 +200,12 @@ extension Mobile {
             try? await Task.sleep(nanoseconds: 300_000_000)
             if let stage { Report.open(stage, self) }
         }
+    }
+}
+
+private struct SwitchRow: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, s(3)).padding(.vertical, s(2))
+            .background(RoundedRectangle(cornerRadius: Round.menu, style: .circular).fill(C.secondary.opacity(0.5)))
     }
 }

@@ -1624,14 +1624,14 @@ private let turnLimit = 120
             for x in stride(from: 0, to: image.width - tile, by: tile) where pixel(x + 1, y + 1) != pixel(x + tile - 2, y + tile - 2) { sharp += 1 }
         }
         check(sharp > 0, "the frames and buttons stay as they are in the picture of a shake")
-        await tap("report-plain")
+        await tap("report-hide")
         UIPasteboard.general.items = []
         await tap("report-copy")
         await wait("plain picture copied") { UIPasteboard.general.hasImages }
         let plain = UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()
         let unmasked = CGImageSourceCreateWithData(plain as CFData, nil)
         let seen = try read(unmasked.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        check(seen.contains("T7RAH"), "the picture without the mosaic shows the screen as it is")
+        check(seen.contains("T7RAH"), "the picture with the words shown is the screen as it is")
         let named = unmasked.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
         check(!"\(named ?? [:])".contains("T7RAH"), "the words in the file never carry what is on the screen")
         await tap("report-close")
@@ -1642,7 +1642,7 @@ private let turnLimit = 120
         await wait("picture copied again") { UIPasteboard.general.hasImages }
         let again = CGImageSourceCreateWithData((UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()) as CFData, nil)
         let reopened = try read(again.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        check(!reopened.contains("T7RAH"), "the sheet opens with the mosaic on every time")
+        check(!reopened.contains("T7RAH"), "the sheet opens with the words hidden every time")
         await tap("report-shake")
         await tap("report-close")
         await wait("report put away after the switch") { m.layers.stack.isEmpty }
