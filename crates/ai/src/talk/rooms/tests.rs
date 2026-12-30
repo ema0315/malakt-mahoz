@@ -509,6 +509,15 @@ fn a_question_about_progress_during_an_answer_is_saved_at_once() {
 }
 
 #[test]
+fn a_change_made_elsewhere_finds_its_message_among_ones_said_in_the_same_millisecond() {
+    let first = json!({"k": "user", "t": FIRST, "at": 1});
+    let second = json!({"k": "user", "t": SECOND, "at": 1});
+    let reply = json!({"k": "assistant", "t": REPLY, "at": 1});
+    let rows = [first, reply, second.clone()];
+    assert_eq!(seat_of(&rows, &second, 1), Some(2));
+}
+
+#[test]
 fn a_follow_up_is_read_right_after_the_tools() {
     let (rooms, mock, _) = rooms();
     thinking(&rooms);
