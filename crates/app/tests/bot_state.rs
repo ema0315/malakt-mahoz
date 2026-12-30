@@ -6904,7 +6904,7 @@ fn keeps_a_waiting_message_below_the_reply_being_written_here(cx: &mut TestAppCo
         })
     });
     frame_at(&mut on, here.window);
-    let ix = said(&on).expect("送信待ちの発言");
+    let ix = said(&on).expect("q7xk2mvp");
     let writing = bounds_here(cx, &here, "ai-streaming");
     let waiting = bounds_here(cx, &here, ("ai-user", ix));
     assert!(
@@ -6918,7 +6918,7 @@ fn keeps_a_waiting_message_below_the_reply_being_written_here(cx: &mut TestAppCo
         talking(cx, &on, &|s| !s.busy && s.queued.is_empty()),
         "{spot:?}"
     );
-    let ix = said(&on).expect("渡った発言");
+    let ix = said(&on).expect("t4hz9w");
     let tool = on.update(|cx| {
         talk.read(cx)
             .items
