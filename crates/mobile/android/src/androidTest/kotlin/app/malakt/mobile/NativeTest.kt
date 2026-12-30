@@ -3199,6 +3199,7 @@ open class NativeTest : Screens() {
         now = 299_000
         on { resumed() }
         assertFalse(m.locked)
+        assertNotNull(m.stillOpen())
         on { background() }
         now = 300_000
         on { resumed() }
@@ -3214,6 +3215,7 @@ open class NativeTest : Screens() {
         ui.onNodeWithTag("unlock").assertDoesNotExist()
         on { lock() }
         ui.onNodeWithTag("unlock").assertIsDisplayed()
+        assertNull(m.stillOpen())
         assertEquals(2, asked)
         unlock()
     }

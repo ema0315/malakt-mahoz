@@ -179,6 +179,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         pulse?.cancel()
+        m.remember()
         if #available(iOS 17.0, *) { Live.shared.renew() }
     }
 
