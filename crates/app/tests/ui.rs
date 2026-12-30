@@ -25769,10 +25769,17 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
         assert!(window.try_find(("plugin-file", 0usize)).is_none());
     });
     click(cx, window, "plugin-file-add");
+    let mut expected: Vec<_> = picked
+        .iter()
+        .map(|path| malakt_plugins::files::canonical(path).unwrap())
+        .collect();
+    expected.sort();
     cx.simulate_path_prompt_response(move |_| Some(picked));
     cx.run_until_parked();
     let chosen = granted(cx);
-    assert_eq!(chosen.len(), 12);
+    let mut sorted = chosen.clone();
+    sorted.sort();
+    assert_eq!(sorted, expected);
     let corners = |cx: &mut TestAppContext, at: &str| {
         for choice in [Choice::Light, Choice::Dark] {
             ui(cx, window, |window, cx| {
@@ -25796,7 +25803,7 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
     click(cx, window, ("plugin-settings", 0usize));
     click(cx, window, ("plugin-file-remove", 0usize));
     cx.run_until_parked();
-    assert_eq!(granted(cx).len(), 11);
+    assert_eq!(granted(cx), chosen[1..]);
 }
 
 fn an_unsent_task_keeps_the_app_busy_here(cx: &mut TestAppContext, spot: TaskSpot) {

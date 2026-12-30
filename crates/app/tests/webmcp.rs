@@ -112,3 +112,100 @@ fn a_page_registers_tools_in_every_shape_and_the_app_runs_them() {
     );
     assert_eq!(told["failed"]["error"], "m4kv8wys");
 }
+
+const FRAMES: &str = r#"
+const vm = require("node:vm");
+const root = {};
+const frame = (parent) => {
+  const listeners = {};
+  const win = {
+    listeners,
+    addEventListener(type, run) { (listeners[type] ||= []).push(run); },
+  };
+  win.top = parent ? root.win : win;
+  if (!parent) root.win = win;
+  win.parent = parent
+    ? { postMessage: (data) => parent.win.listeners.message.forEach((run) => run({ data, source: win })) }
+    : { postMessage() {} };
+  const iframes = [];
+  const media = [];
+  const document = { querySelectorAll: (of) => (of === "iframe" ? iframes : media) };
+  const watching = [];
+  class MutationObserver {
+    constructor(run) { watching.push(run); }
+    observe() {}
+  }
+  if (parent) parent.iframes.push({ contentWindow: win });
+  vm.runInNewContext(process.argv[1], { window: win, document, navigator: {}, MutationObserver });
+  return { win, iframes, media, watching };
+};
+const fire = (at, type, target) =>
+  (at.win.listeners[type] || []).forEach((run) => run({ isTrusted: true, composedPath: () => [target] }));
+const top = frame();
+const middle = frame(top);
+const inner = frame(middle);
+const state = () => top.win.__malaktBusy();
+const field = (value) => ({ isConnected: true, isContentEditable: false, type: "text", value });
+const write = (at, el, value) => {
+  fire(at, "beforeinput", el);
+  el.value = value;
+  fire(at, "input", el);
+  return state();
+};
+const told = {};
+const nested = field("");
+told.typed = write(inner, nested, "w3nd8kfa");
+told.erased = write(inner, nested, "");
+const video = { paused: false, ended: false };
+fire(inner, "play", video);
+told.playing = state();
+video.paused = true;
+fire(inner, "pause", video);
+told.paused = state();
+const filled = field("z8gm4pnd");
+told.cleared = write(top, filled, "");
+told.edited = write(top, filled, "h5tz9qrb");
+told.restored = write(top, filled, "z8gm4pnd");
+const styled = { isConnected: true, isContentEditable: true, innerHTML: "j6dn3hxg<br>" };
+fire(top, "beforeinput", styled);
+styled.innerHTML = "<b>j6dn3hxg</b>";
+fire(top, "input", styled);
+told.formatted = state();
+styled.innerHTML = "j6dn3hxg";
+fire(top, "input", styled);
+told.unformatted = state();
+write(inner, nested, "b9rs5tlc");
+middle.iframes.length = 0;
+middle.watching.forEach((run) => run());
+told.removed = state();
+console.log(JSON.stringify(told));
+"#;
+
+#[test]
+fn a_page_is_busy_while_a_nested_frame_or_an_edited_field_is_in_use() {
+    let out = Command::new("node")
+        .args(["-e", FRAMES, malakt_mahoz::browser::BUSY_SCRIPT])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let told: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        told,
+        json!({
+            "typed": "typing",
+            "erased": "",
+            "playing": "playing",
+            "paused": "",
+            "cleared": "typing",
+            "edited": "typing",
+            "restored": "",
+            "formatted": "typing",
+            "unformatted": "",
+            "removed": "",
+        })
+    );
+}

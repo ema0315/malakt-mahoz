@@ -2370,3 +2370,59 @@ fn the_ai_moves_only_the_due_of_a_task_the_user_rewrote_and_one_undo_takes_the_d
     press(cx, window, "secondary-z");
     assert_eq!(task(cx), with_due("2099-12-24"));
 }
+
+#[gpui_kit::test]
+fn the_app_settings_the_ai_changes_are_saved_past_the_open_settings_screen(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("q7xk2mvp.db");
+    let folder = dir.path().join("w3nd8kfa");
+    start(cx, Store::open(&database).unwrap());
+    let (window, view) = open(cx);
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
+            let shells = ["m3vd8wpa", "p2hw7ncv", "x9rt4kzd"];
+            terms.set_profiles(shells.map(|id| profile(id, "/bin/sh")).to_vec(), cx)
+        });
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    tool(
+        cx,
+        window,
+        &view,
+        "set_app_options",
+        json!({
+            "tabs_beside": true,
+            "download_folder": folder,
+            "download_ask": true,
+            "download_subfolder": "yyyy/mm",
+            "language": "ja",
+        }),
+    )
+    .unwrap();
+    setting_tool(
+        cx,
+        "set_ai_settings",
+        json!({"ai_shell": "m3vd8wpa", "acp_shell": "p2hw7ncv", "usage_shell": "x9rt4kzd"}),
+    )
+    .unwrap();
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    let mut again = cx.new_app();
+    std::mem::forget(again.clone());
+    start(&mut again, Store::open(&database).unwrap());
+    again.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        assert!(terms.tabs_beside);
+        assert_eq!(terms.ai_profile.as_deref(), Some("m3vd8wpa"));
+        assert_eq!(terms.acp_profile.as_deref(), Some("p2hw7ncv"));
+        assert_eq!(terms.usage_profile.as_deref(), Some("x9rt4kzd"));
+        let rules = &malakt_mahoz::downloads::shared(cx).read(cx).rules;
+        assert_eq!(rules.folder.as_ref(), Some(&folder));
+        assert!(rules.ask);
+        assert_eq!(rules.subfolder.as_deref(), Some("yyyy/mm"));
+        assert_eq!(malakt_mahoz::language::chosen(cx).as_deref(), Some("ja"));
+    });
+}
