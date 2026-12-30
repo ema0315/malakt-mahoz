@@ -686,6 +686,13 @@ pub fn acp_agent_that_never_ends(dir: &std::path::Path) -> String {
     program.display().to_string()
 }
 
+pub fn until_made(word: &str, room: &std::path::Path) -> String {
+    format!(
+        "while [ ! -e {word} ]; do [ -d '{}' ] && kill -0 $PPID 2>/dev/null || exit 1; sleep 0.05; done",
+        room.display()
+    )
+}
+
 #[cfg(unix)]
 pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
     let chunk = |text: &str| {
@@ -703,7 +710,7 @@ pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
              *'\"session/prompt\"'*)\n\
                if [ -f asked ]; then printf '%s\\n' \"$line\" >> asked; echo '{next}'\n\
                else printf '%s\\n' \"$line\" > asked; echo '{first}'\n\
-                 while [ ! -f gate ]; do sleep 0.05; done; echo '{rest}'\n\
+                 {held}; echo '{rest}'\n\
                fi\n\
                echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
            esac\n\
@@ -711,6 +718,7 @@ pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
         first = chunk("書生という"),
         rest = chunk("人間"),
         next = chunk("名前はまだ無い"),
+        held = until_made("gate", dir),
     );
     let program = dir.join("w6tb9n-acp");
     executable::write(&program, script);

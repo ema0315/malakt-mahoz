@@ -11628,11 +11628,14 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
         format!(
             "#!/bin/sh\np=\"$(cat)\"\necho \"start $p\" >> '{log}'\n\
          case \"$p\" in *'#1'*) n=1;; *'#2'*) n=2;; *) n=3;; esac\n\
-         while [ ! -f '{gates}'$n ]; do sleep 0.02; done\n\
+         {held}\n\
          echo \"end $p\" >> '{log}'\n\
          case \"$p\" in *失敗*) echo のを見たし; exit 3;; esac\necho \"ーニャー: $p\"\n",
             log = log.display(),
-            gates = dir.path().join("gate").display()
+            held = until_made(
+                &format!("'{}'$n", dir.path().join("gate").display()),
+                dir.path()
+            )
         ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -11934,9 +11937,9 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-         case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+         case \"$p\" in *捕えて煮*) {held};; esac\n\
          echo \"ーニャー: $p\"\n",
-            gate = gate.display()
+            held = until_made(&format!("'{}'", gate.display()), dir.path())
         ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -12022,9 +12025,9 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-         while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+         {held}\n\
          echo \"ーニャー: $p\"\n",
-            gate = gate.display()
+            held = until_made(&format!("'{}'", gate.display()), dir.path())
         ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -12094,8 +12097,8 @@ fn a_follow_up_reaches_the_bot_while_its_command_keeps_running(cx: &mut TestAppC
     let dir = tempfile::tempdir().unwrap();
     let gate = dir.path().join("gate");
     let command = format!(
-        "while [ ! -f '{}' ]; do sleep 0.05; done; echo q7xk2mvp",
-        gate.display()
+        "{}; echo q7xk2mvp",
+        until_made(&format!("'{}'", gate.display()), dir.path())
     );
     let answered = |text: &'static str| {
         move |s: &Session| {
@@ -12148,9 +12151,9 @@ fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
         &fake,
     format!(
         "#!/bin/sh\ncat > /dev/null\n\
-         while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+         {held}\n\
          echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
-        gate = gate.display()
+        held = until_made(&format!("'{}'", gate.display()), dir.path())
     ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -12227,9 +12230,9 @@ fn a_follow_up_sent_before_allowing_reaches_the_bot_while_the_agent_runs(cx: &mu
         &fake,
     format!(
         "#!/bin/sh\ncat > /dev/null\n\
-         while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+         {held}\n\
          echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
-        gate = gate.display()
+        held = until_made(&format!("'{}'", gate.display()), dir.path())
     ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -12348,9 +12351,9 @@ fn choices_can_be_picked_while_agents_still_run(cx: &mut TestAppContext) {
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-         case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+         case \"$p\" in *捕えて煮*) {held};; esac\n\
          echo \"ーニャー: $p\"\n",
-            gate = gate.display()
+            held = until_made(&format!("'{}'", gate.display()), dir.path())
         ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -12414,9 +12417,9 @@ fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContex
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-         case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+         case \"$p\" in *捕えて煮*) {held};; esac\n\
          echo \"ーニャー: $p\"\n",
-            gate = gate.display()
+            held = until_made(&format!("'{}'", gate.display()), dir.path())
         ),
     );
     let work = dir.path().to_string_lossy().into_owned();
@@ -16651,13 +16654,7 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
     let tool = |subtype: &str| json!({"type": "tool_call", "subtype": subtype, "call_id": "y9fz3wqd", "session_id": "q7xk2mvp"});
     let result = json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。吾輩は猫である。", "session_id": "q7xk2mvp"});
     let [first, rest] = ["j4nq8x", "t6wy8k"].map(|name| dir.path().join(name));
-    let held = |gate: &std::path::Path| {
-        format!(
-            "while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.02; done",
-            dir.path().display(),
-            gate.display()
-        )
-    };
+    let held = |gate: &std::path::Path| until_made(&format!("'{}'", gate.display()), dir.path());
     let script = format!(
         "#!/bin/sh\ncat > /dev/null\n{}\necho '{}'\necho '{}'\necho '{}'\necho '{}'\n{}\necho '{}'\necho '{}'\nsleep 60\n",
         held(&first),
@@ -19662,13 +19659,80 @@ fn models_asked_for_again_while_being_read_are_read_once(cx: &mut TestAppContext
 }
 
 #[cfg(unix)]
+#[test]
+fn a_fake_agent_left_waiting_ends_once_its_test_is_gone() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let left = |mut agent: std::process::Child| {
+        for _ in 0..200 {
+            if agent.try_wait().unwrap().is_some() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        agent.kill().unwrap();
+        true
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = Command::new(acp_agent_that_waits(dir.path()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = agent.stdin.take().unwrap();
+    writeln!(
+        said,
+        r#"{{"id":1,"method":"session/prompt","params":{{}}}}"#
+    )
+    .unwrap();
+    let mut heard = String::new();
+    BufReader::new(agent.stdout.take().unwrap())
+        .read_line(&mut heard)
+        .unwrap();
+    assert!(heard.contains("書生という"), "{heard}");
+    drop(said);
+    drop(dir);
+    assert!(!left(agent));
+
+    let dir = tempfile::tempdir().unwrap();
+    let held = until_made("gate", dir.path());
+    let parent = Command::new("sh")
+        .args([
+            "-c",
+            r#"sh -c "$1" >/dev/null 2>&1 & echo $!; sleep 0.3"#,
+            "sh",
+            &held,
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let pid = String::from_utf8(parent.stdout).unwrap().trim().to_owned();
+    let running = || {
+        Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    for _ in 0..200 {
+        if !running() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!running());
+}
+
+#[cfg(unix)]
 #[gpui_kit::test]
 fn a_message_waiting_for_a_cli_service_is_offered_as_a_parallel_chat(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let gate = dir.path().join("gate");
     let script = format!(
-        "#!/bin/sh\ncat > /dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\necho '{}'\n",
-        gate.display(),
+        "#!/bin/sh\ncat > /dev/null\n{}\necho '{}'\n",
+        until_made(&format!("'{}'", gate.display()), dir.path()),
         json!({"type": "result", "subtype": "success", "result": "名前はまだ無い", "session_id": "q7xk2mvp"})
     );
     let program = dir.path().join("cursor-agent");
