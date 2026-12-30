@@ -10,14 +10,11 @@ pub const MANY: usize = 10;
 const SHOWN: usize = 5;
 
 fn local(path: &str) -> PathBuf {
-    let drive = path.strip_prefix("/mnt/").filter(|_| cfg!(windows));
-    if let Some(rest) = drive {
-        let (letter, inside) = rest.split_once('/').unwrap_or((rest, ""));
-        if letter.len() == 1 {
-            return PathBuf::from(format!("{letter}:\\{}", inside.replace('/', "\\")));
-        }
+    let host = crate::files::from_wsl(path, cfg!(windows));
+    match host.as_os_str() == path {
+        true => at_home(path),
+        false => host,
     }
-    at_home(path)
 }
 
 fn named(args: &Value) -> Vec<PathBuf> {
