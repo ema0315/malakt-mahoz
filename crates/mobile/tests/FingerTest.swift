@@ -25,7 +25,12 @@ final class FingerTest: XCTestCase {
 
     @MainActor private var tasks: XCUIElementQuery { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'task:'")) }
 
-    @MainActor private func stop(_ name: String) -> XCUIElement { app.tabBars.firstMatch.buttons[name] }
+    @MainActor private func stop(_ name: String) -> XCUIElement {
+        let system = app.tabBars.firstMatch.buttons[name]
+        if system.exists && system.isHittable { return system }
+        let drawn = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:' AND label == %@", name))
+        return drawn.allElementsBoundByIndex.first { $0.isHittable } ?? system
+    }
 
     @MainActor private var dock: XCUIElement { stop("タスク") }
 

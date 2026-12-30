@@ -131,6 +131,7 @@ private struct ListBody: View {
                         }
                     }
                     .pane(long: true)
+                    .id("list-body")
                 }
                 .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
             }
@@ -148,7 +149,10 @@ private struct ListBody: View {
         guard m.tutorialAim, m.tutorial.text("task") == "add", window.place == Place("list", scope) else { return }
         DispatchQueue.main.async {
             m.tutorialAim = false
-            withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo("quick-row", anchor: .bottom) }
+            withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo("list-body", anchor: .bottom) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo("quick-row", anchor: .bottom) }
+            }
         }
     }
 
