@@ -6682,16 +6682,26 @@ impl MainView {
     }
 
     fn property(&self, label: &'static str, cx: &App) -> Div {
-        row().gap_2().items_start().child(
-            div()
-                .w(px(96.))
-                .flex_none()
-                .pt_1()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
+        row().gap_2().child(self.property_label(label, cx))
+    }
+
+    fn tall_property(&self, label: &'static str, cx: &App) -> Div {
+        row()
+            .gap_2()
+            .items_start()
+            .child(self.property_label(label, cx))
+    }
+
+    fn property_label(&self, label: &'static str, cx: &App) -> impl IntoElement {
+        div()
+            .id(SharedString::from(format!("property-{label}")))
+            .w(px(96.))
+            .flex_none()
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .text_color(cx.theme().muted_foreground)
+            .child(label)
+            .test_support()
     }
 
     fn render_detail_menu(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -8044,7 +8054,7 @@ impl MainView {
                                 .child(self.repeat_property(detail, cx)),
                         )
                         .when_some(self.repeat_ai_property(detail, cx), |d, ai| {
-                            d.child(self.property(say!("AI への指示"), cx).child(ai))
+                            d.child(self.tall_property(say!("AI への指示"), cx).child(ai))
                         })
                         .child(self.property(say!("進捗"), cx).child(percent))
                         .when(detail.work.0 > 0, |d| {
@@ -8074,9 +8084,9 @@ impl MainView {
                             self.property(say!("所要時間"), cx)
                                 .child(self.elapsed_property(task, cx)),
                         )
-                        .child(self.property(say!("ラベル"), cx).child(categories))
+                        .child(self.tall_property(say!("ラベル"), cx).child(categories))
                         .child(self.property(say!("親タスク"), cx).child(parent))
-                        .child(self.property(say!("ワークスペース"), cx).child(workspace))
+                        .child(self.tall_property(say!("ワークスペース"), cx).child(workspace))
                         .when_some(task.completed_at, |d, at| {
                             d.child(
                                 self.property(say!("完了日時"), cx)
