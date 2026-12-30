@@ -1223,7 +1223,10 @@ private let turnLimit = 120
             spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
             ends("crowded list at \(size)")
             await seek("quick-status")
-            await settle(0.5)
+            for _ in 0..<3 {
+                if let page = longest { slide(page) { _, end in end } }
+                await settle(0.5)
+            }
             let row = field("quick-add").map { $0.convert($0.bounds, to: window) } ?? .zero
             let controls = button("filter:status").map { $0.convert($0.bounds, to: window) } ?? .zero
             check(row.height > 0 && row.maxY <= controls.minY, "last row above the controls at \(size): \(row) \(controls)")
@@ -1280,6 +1283,10 @@ private let turnLimit = 120
         guard await wait("place of the task", 3, { button("move") != nil && button("p-status") != nil }), let move = button("move"), let cell = button("p-status") else { return }
         reveal(move)
         await settle()
+        if let page = holders(move).compactMap({ $0 as? UIScrollView }).first {
+            await lift(page, window.bounds.midY - move.convert(move.bounds, to: window).midY)
+            await settle()
+        }
         let at = move.convert(move.bounds, to: window)
         let left = cell.convert(cell.bounds, to: window).minX - s(2) - u(96)
         let name = inkMiddle(CGRect(x: left, y: at.midY - u(16), width: u(96), height: u(32)))
@@ -1716,6 +1723,10 @@ private let turnLimit = 120
         let title = try place("T7RAH", shown.cgImage)
         let drawn = Report.drawn(window.layer, window.layer).map { $0.insetBy(dx: -2, dy: -2) }
         let across = stride(from: title.minX + 1, to: title.maxX - 1, by: 4).map { CGPoint(x: $0, y: title.midY) }
+        if !across.allSatisfy({ point in drawn.contains { $0.contains(point) } }) {
+            say("title at \(title)")
+            drawnLayers(window.layer) { $0.intersects(title) }
+        }
         check(across.allSatisfy { point in drawn.contains { $0.contains(point) } }, "the title of a task is hidden from where it is drawn, even when no text is detected")
         check(covered() < 0.5, "only words and pictures of a list are hidden")
         if let add = button("dock-add") {
@@ -1777,7 +1788,8 @@ private let turnLimit = 120
         await tap("report-close")
         await wait("report put away again") { m.layers.stack.isEmpty }
         await tap("設定")
-        await rest()
+        await wait("settings shown under the shake") { m.layers.stack.last?.shown == true && m.layers.stack.last?.settled == true && button("dialog-close") != nil }
+        await settle(1)
         check(covered() < 0.5, "only words and pictures of the settings are hidden")
         UIPasteboard.general.items = []
         window.motionEnded(.motionShake, with: nil)
@@ -1794,6 +1806,18 @@ private let turnLimit = 120
         await rest()
         try await act("delete_workspace", ["id": made])
         try await m.load()
+    }
+
+    private func drawnLayers(_ layer: CALayer, _ chosen: (CGRect) -> Bool) {
+        let place: CGRect = layer.convert(layer.bounds, to: window.layer)
+        if chosen(place) {
+            let kind: String = String(describing: type(of: layer))
+            let owner: String = layer.delegate.map { String(describing: type(of: $0)) } ?? "nothing"
+            let holds: Bool = layer.contents != nil
+            say("  layer \(kind) of \(owner) at \(place)")
+            say("    contents \(holds), hidden \(layer.isHidden), opacity \(layer.opacity)")
+        }
+        for below in layer.sublayers ?? [] { drawnLayers(below, chosen) }
     }
 
     private func covered() -> Double {
@@ -1884,6 +1908,12 @@ private let turnLimit = 120
         await rest()
         m.window.go(Place())
         await capture("scene")
+        if covered() >= 0.5 {
+            let wide = window.bounds.width * window.bounds.height / 4
+            let large = Report.drawn(window.layer, window.layer).filter { $0.width * $0.height > wide }
+            say("large drawn areas \(large)")
+            drawnLayers(window.layer) { large.contains($0) }
+        }
         check(covered() < 0.5, "a wallpaper stays in the picture of a shake")
     }
 
@@ -3993,7 +4023,7 @@ private let turnLimit = 120
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         UIColor(C.background).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         let page = [red, green, blue].map { Int(($0 * 255).rounded()) }
-        for part in [0.35, 0.5, 0.65] {
+        for part in [0.65, 0.72, 0.79] {
             for x in [4, window.bounds.width - 4] {
                 let seen = colour(CGPoint(x: x, y: window.bounds.height * part)).prefix(3)
                 check(seen.count == 3 && zip(seen, page).allSatisfy { abs($0 - $1) < 8 }, "\(label) at \(x) \(part): \(seen), not \(page)")
