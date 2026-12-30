@@ -6731,6 +6731,9 @@ impl MainView {
             .id(SharedString::from(format!("property-{label}")))
             .w(px(96.))
             .flex_none()
+            .h_6()
+            .flex()
+            .items_center()
             .text_sm()
             .font_weight(FontWeight::BOLD)
             .text_color(cx.theme().muted_foreground)
@@ -8090,7 +8093,7 @@ impl MainView {
                         .when_some(self.repeat_ai_property(detail, cx), |d, ai| {
                             d.child(self.tall_property(say!("AI への指示"), cx).child(ai))
                         })
-                        .child(self.property(say!("進捗"), cx).child(percent))
+                        .child(self.tall_property(say!("進捗"), cx).child(percent))
                         .when(detail.work.0 > 0, |d| {
                             d.child(self.property(say!("作業時間"), cx).child({
                                 let text = say!(
