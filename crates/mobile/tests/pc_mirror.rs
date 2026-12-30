@@ -118,6 +118,8 @@ fn a_sync_after_the_pc_returns_reaches_it_without_waiting_for_the_next_try() {
 fn a_talk_on_the_pc_goes_on_over_a_resting_phone_and_a_lost_link_until_the_pc_ends_it() {
     let _one = alone();
     let far = Far::start("w5tn8xj");
+    let s = Store::open_in_memory().unwrap();
+    *far.front.copy.lock().unwrap() = s.snapshot(&mut snapshot::Sent::default()).unwrap();
     let mirror = Mirror::of(&far);
     let secret = Keys::generate().unwrap().text();
     mirror.ask(json!({"far": "sync", "secret": secret}));

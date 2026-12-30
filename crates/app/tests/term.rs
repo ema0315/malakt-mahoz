@@ -2974,7 +2974,7 @@ fn the_ime_text_stays_inside_the_screen_at_the_right_edge(cx: &mut TestAppContex
     use gpui_kit::EntityInputHandler;
     let (window, view) = start(cx);
     open_terminal(cx, window);
-    run(cx, window, r"printf '\033[?25l\033[1;999H'; sleep 60");
+    run(cx, window, r"printf '\033[?25l\033[1;999H'; exec sleep 60");
     wait(
         cx,
         "しかもあとで聞くとそれは書生という",
@@ -3248,7 +3248,9 @@ fn a_shell_waiting_in_a_builtin_read_keeps_the_app_busy(cx: &mut TestAppContext)
     let (window, _view) = start(cx);
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
-            terms.set_profiles(vec![profile("bash", "/bin/bash")], cx)
+            let mut bash = profile("bash", "/bin/bash");
+            bash.args = vec!["--norc".into()];
+            terms.set_profiles(vec![bash], cx)
         });
     });
     open_terminal(cx, window);

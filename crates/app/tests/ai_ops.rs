@@ -1486,9 +1486,14 @@ fn the_shell_the_ai_names_wins_when_it_also_switches_to_the_agent(cx: &mut TestA
 #[gpui_kit::test]
 fn the_parts_of_the_screen_take_the_language_the_ai_chooses(cx: &mut TestAppContext) {
     start(cx, Store::open_in_memory().unwrap());
-    setting_tool(cx, "set_app_options", json!({"language": "en"})).unwrap();
+    let (window, view) = open(cx);
+    let choose = |cx: &mut TestAppContext, language: &str| {
+        let args = json!({"language": language});
+        tool(cx, window, &view, "set_app_options", args).unwrap();
+    };
+    choose(cx, "en");
     assert_eq!(&*gpui_kit::component::locale(), "en");
-    setting_tool(cx, "set_app_options", json!({"language": "ja"})).unwrap();
+    choose(cx, "ja");
     assert_eq!(&*gpui_kit::component::locale(), "ja");
 }
 
