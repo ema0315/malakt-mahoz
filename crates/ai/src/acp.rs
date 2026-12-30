@@ -1,6 +1,6 @@
 use crate::doing::{Calls, Kind};
 use malakt_words::say;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -117,6 +117,7 @@ pub struct Turn {
     calls: Calls,
     offered: Vec<String>,
     refused: Vec<Refused>,
+    denied: Option<Refused>,
     tried: HashSet<String>,
     stalled: u32,
     used: u64,
@@ -192,6 +193,7 @@ impl Turn {
             calls: Calls::default(),
             offered: Vec::new(),
             refused: Vec::new(),
+            denied: None,
             tried: HashSet::new(),
             stalled: 0,
             used: 0,
@@ -341,6 +343,7 @@ impl Turn {
         self.piece = 0;
         self.view.clear();
         self.refused.clear();
+        self.denied = None;
         self.tried.clear();
         self.stalled = 0;
         self.outcome = None;
@@ -606,12 +609,13 @@ impl Turn {
         self.stalled = if fresh { 0 } else { self.stalled + 1 };
         if self.stalled < STUCK_AFTER {
             let ask = self.go_on();
+            self.denied = self.refused.pop().or(self.denied.take());
             self.refused.clear();
             self.next_piece();
             return self.prompt(&ask);
         }
         let name = &self.name;
-        let why = match self.refused.last() {
+        let why = match self.refused.last().or(self.denied.as_ref()) {
             Some(Refused { what, operation }) if operation.is_empty() => say!(
                 "{name} は{what}を許可されなかったため、返事を途中でやめました",
                 name,
@@ -1194,6 +1198,20 @@ pub fn is_signed_out(name: &str) -> bool {
     refused_sign_in().contains(name)
 }
 
+static SIGNED_OUT_IN: Mutex<BTreeMap<String, Shell>> = Mutex::new(BTreeMap::new());
+
+fn signed_out_shells() -> std::sync::MutexGuard<'static, BTreeMap<String, Shell>> {
+    SIGNED_OUT_IN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn signed_out_in(name: &str, shell: &Shell) {
+    signed_out_shells().insert(name.to_owned(), shell.clone());
+}
+
+pub fn sign_in_shell(name: &str) -> Option<Shell> {
+    signed_out_shells().get(name).cloned()
+}
+
 fn sign_in_of(program: &str) -> &'static str {
     match program {
         "cursor-agent" | "agent" | "agent-host" | "codex" | "copilot" | "muse" => " login",
@@ -1237,6 +1255,19 @@ fn sign_in_command(command: &str, installed: &dyn Fn(&str) -> bool) -> String {
 pub fn sign_in_line(command: &str, shell: &Shell) -> String {
     if !shell.is_wsl() {
         return sign_in_command(command, &shell::installed);
+    }
+    let fetched = ["claude-agent-acp", "codex-acp", "pi-acp"];
+    if let Some(adapter) = fetched.into_iter().find(|a| command.contains(a)) {
+        let program = match adapter {
+            "claude-agent-acp" => "claude",
+            "codex-acp" => "codex",
+            _ => "pi",
+        };
+        return format!(
+            "if command -v {program} >/dev/null 2>&1; then {}; else {}; fi",
+            sign_in_command(command, &|_| true),
+            sign_in_command(command, &|_| false)
+        );
     }
     let ways = ways(command);
     match ways.as_slice() {
@@ -2231,6 +2262,17 @@ mod tests {
         assert_eq!(sign_in_command(claude, &|_| true), "claude auth login");
     }
 
+    #[test]
+    fn a_sign_in_in_wsl_looks_for_the_program_inside_the_distribution() {
+        let wsl = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        };
+        assert_eq!(
+            sign_in_line("npx -y @agentclientprotocol/claude-agent-acp", &wsl),
+            "if command -v claude >/dev/null 2>&1; then claude auth login; else npx -y @anthropic-ai/claude-code auth login; fi"
+        );
+    }
+
     fn own_tool(kind: &str) -> String {
         update(
             json!({"sessionUpdate": "tool_call", "toolCallId": "q7xk2mvp", "title": "h3nd8wzr", "kind": kind}),
@@ -2377,6 +2419,23 @@ mod tests {
         turn.line(&asks_to_run("q7xk2mvp"));
         turn.line(&reply(4, json!({"stopReason": "cancelled"})));
         assert_eq!(turn.shown(), "名前は");
+        assert_eq!(
+            turn.outcome(),
+            Some(&Err(
+                "k3vn8rtc はコマンドの実行を許可されなかったため、返事を途中でやめました（q7xk2mvp）"
+                    .to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_turn_that_stops_after_a_refusal_keeps_saying_what_was_refused() {
+        let mut turn = prompted();
+        turn.line(&asks_to_run("q7xk2mvp"));
+        sent(&mut turn);
+        asked_to_go_on(&mut turn, 2);
+        assert_eq!(asked_to_go_on(&mut turn, 3), GO_ON);
+        turn.line(&reply(4, json!({"stopReason": "cancelled"})));
         assert_eq!(
             turn.outcome(),
             Some(&Err(
