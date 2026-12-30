@@ -2692,6 +2692,21 @@ open class NativeTest : Screens() {
         assertTrue(setting("Themes").rows("choices").none { it.optBoolean("own") })
     }
 
+    @Test fun rowsOfTheListAreApartOnlyAsCards() {
+        val ids = listOf(write("q7xk2mvp"), write("b3nf6yhc"))
+        for (on in listOf("false", "true")) {
+            change("put", "kind" to "settings", "id" to "", "key" to "Cards", "value" to on)
+            ui.runOnIdle { m.window.go(Place("list", "all")) }
+            until { ids.all { shown("task:$it") } && Look.cards == (on == "true") }
+            ui.waitForIdle()
+            val (first, second) = ids.map { ui.onNodeWithTag("task:$it").fetchSemanticsNode().boundsInRoot }.sortedBy { it.top }
+            val room = second.top - first.bottom
+            assertTrue("room between rows with cards $on: $room", if (on == "true") room > 3 * ui.density.density else room < 3 * ui.density.density)
+            ui.onNodeWithTag("filter:sort").assertIsDisplayed()
+            ui.onNodeWithTag("list-search").assertIsDisplayed()
+        }
+    }
+
     @Test fun theTextZoomMovesToTheNextStep() {
         open("Display", "縮小")
         for ((button, size) in listOf("縮小" to "110", "拡大" to "125")) {

@@ -103,15 +103,16 @@ private struct ListBody: View {
     var body: some View {
         let _ = look
         let rows = list.rows("rows")
+        let cards = Look.cards
         ScrollViewReader { reader in
             Scroll(fill: true) {
                 VStack(alignment: .leading, spacing: s(1.25)) {
                     if !list.rows("crumbs").isEmpty || !list.text("date").isEmpty || list.maybe("space") != nil {
                         Head(m: m, window: window, list: list, scope: scope)
                     }
-                    LazyVStack(alignment: .leading, spacing: s(1.25)) {
-                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).pane(Round.lg) }
-                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)).pane(Round.lg) }
+                    LazyVStack(alignment: .leading, spacing: cards ? s(1.25) : 0) {
+                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).modifier(Carded(on: cards)) }
+                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)).modifier(Carded(on: cards)) }
                         if rows.isEmpty { blank }
                         let first = pointed
                         ForEach(rows, id: \.rowKey) { row in
@@ -128,9 +129,10 @@ private struct ListBody: View {
                                 }
                                 QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
                             }
-                            .pane(Round.lg)
+                            .modifier(Carded(on: cards))
                         }
                     }
+                    .modifier(Sheet(on: !cards))
                     .id("list-body")
                 }
                 .padding(EdgeInsets(top: s(1.5), leading: EDGE, bottom: s(1.5), trailing: EDGE))
@@ -174,7 +176,7 @@ private struct ListBody: View {
                 }
             }
         }
-        .padding(.vertical, s(8)).wide(.center).pane(Round.lg)
+        .padding(.vertical, s(8)).wide(.center).modifier(Carded(on: Look.cards))
     }
 
     private var pointed: String? {
@@ -183,8 +185,8 @@ private struct ListBody: View {
     }
 
     @ViewBuilder private func line(_ row: Record, pointed: Bool) -> some View {
-        if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row) }
-        else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
+        if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: Look.cards) }
+        else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: Look.cards, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
     }
 }
 
@@ -494,6 +496,7 @@ private struct FolderRow: View {
     @ObservedObject var window: Window
     let scope: String
     let row: Record
+    let card: Bool
     @Environment(\.look) private var look
 
     var body: some View {
@@ -509,11 +512,12 @@ private struct FolderRow: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, s(3) + u(24) * CGFloat(row.int("depth"))).padding(.trailing, s(3))
-        .frame(minHeight: u(44) * Look.rows - 2)
-        .press("folder:\(id)", active: C.accent.opacity(0.6), corner: Round.lg, hold: { rect in
+        .frame(minHeight: u(44) * Look.rows - (card ? 2 : 1))
+        .bottomLine(nil, !card)
+        .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.layers.menu(rect, [Choice(tr("開く"), run: go), Choice(open ? tr("折りたたむ") : tr("展開"), run: fold)], .free)
         }, run: go)
-        .pane(Round.lg)
+        .modifier(Carded(on: card))
     }
 
     private func go() { window.go(Place("list", row.selfID)) }
@@ -525,12 +529,23 @@ private struct FolderRow: View {
     }
 }
 
+private struct Carded: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.pane(Round.lg) } else { content } }
+}
+
+private struct Sheet: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.pane(long: true) } else { content } }
+}
+
 private struct TaskRow: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
     let list: Record
     let scope: String
     let row: Record
+    let card: Bool
     let among: [String]
     let pointed: Bool
     @Environment(\.look) private var look
@@ -543,11 +558,12 @@ private struct TaskRow: View {
         .wide()
         .padding(.horizontal, s(2))
         .padding(.vertical, s(1.5))
-        .frame(minHeight: u(64) * Look.cardRows)
-        .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: Round.lg, hold: { rect in
+        .frame(minHeight: u(64) * Look.cardRows - (card ? 0 : 1))
+        .bottomLine(nil, !card)
+        .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.menuOf(rect, "task", ["id": id, "among": among], .free)
         }) { window.task = id }
-        .pane(Round.lg)
+        .modifier(Carded(on: card))
     }
 
     private var head: some View {

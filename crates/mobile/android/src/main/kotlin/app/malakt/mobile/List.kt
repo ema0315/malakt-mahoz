@@ -86,6 +86,34 @@ fun Flex(mins: List<Dp>, modifier: Modifier = Modifier, gap: Dp = s(3), even: Bo
     }
 }
 
+fun Modifier.slice(first: Boolean, last: Boolean): Modifier {
+    val fill = glass(C.popover)
+    val line = C.border
+    val corner = Round.lg
+    val plain = Look.scene.isEmpty()
+    val dark = Look.dark
+    val shape = RoundedCornerShape(if (first) corner else 0.dp, if (first) corner else 0.dp, if (last) corner else 0.dp, if (last) corner else 0.dp)
+    return drawBehind {
+        val far = corner.toPx() * 2
+        val out = 8.dp.toPx()
+        val top = if (first) 0f else -far
+        val bottom = if (last) size.height else size.height + far
+        val radius = CornerRadius(corner.toPx())
+        clipRect(-out, if (first) -out else 0f, size.width + out, if (last) size.height + out else size.height) {
+            if (plain) for (step in 1..3) {
+                val grow = step.dp.toPx() * .7f
+                drawRoundRect(
+                    Color.Black.copy(alpha = if (dark) .12f else .028f), Offset(-grow * .6f, top + 1.dp.toPx() - grow * .4f),
+                    Extent(size.width + grow * 1.2f, bottom - top + grow), CornerRadius(corner.toPx() + grow),
+                )
+            }
+            drawRoundRect(if (plain) fill.copy(alpha = 1f) else fill, Offset(0f, top), Extent(size.width, bottom - top), radius)
+            val thin = 1.dp.toPx()
+            drawRoundRect(line, Offset(thin / 2, top + thin / 2), Extent(size.width - thin, bottom - top - thin), radius, Stroke(thin))
+        }
+    }.clip(shape).padding(horizontal = 1.dp)
+}
+
 @Composable
 fun ListPage(m: Mobile, window: Window, scope: String) {
     val query = window.query(scope)
@@ -93,6 +121,16 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     val state = rememberLazyListState()
     val rows = list.rows("rows")
     val add = { m.newTask(window, scope) }
+    val cards = Look.cards
+    val keyed = { row: JSONObject -> row.text("kind") + row.text("id") + row.optInt("depth") }
+    val top = when {
+        window.picked.isNotEmpty() -> "bulk"
+        list.strings("faults").isNotEmpty() -> "faults"
+        rows.isEmpty() -> "empty"
+        else -> keyed(rows.first())
+    }
+    val bottom = if (m.edits) "quick" else rows.lastOrNull()?.let(keyed) ?: "empty"
+    val framed: @Composable (String) -> Modifier = { key -> if (cards) Modifier.card() else Modifier.slice(key == top, key == bottom) }
     val pointed = if (m.tutorial.text("task") != "complete") null
     else rows.firstOrNull { it.text("kind") != "folder" && !it.optBoolean("closed") }?.text("id")
     LaunchedEffect(list, window.place) { if (window.place == Place("list", scope)) window.picked.retainAll(list.strings("visible").toSet()) }
@@ -113,30 +151,32 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
         Box(Modifier.weight(1f)) {
             LazyColumn(
                 Modifier.fillMaxSize().fadingBar(state), state,
-                PaddingValues(start = EDGE, end = EDGE, top = s(1.5f), bottom = 90.dp), Arrangement.spacedBy(s(1.25f)),
+                PaddingValues(start = EDGE, end = EDGE, top = s(1.5f), bottom = 90.dp), Arrangement.spacedBy(if (cards) s(1.25f) else 0.dp),
             ) {
-                if (list.rows("crumbs").isNotEmpty() || list.text("date").isNotEmpty() || list.optJSONObject("space") != null) item("head") { Head(m, window, scope, list) }
-                if (window.picked.isNotEmpty()) item("bulk") { Box(Modifier.card().padding(s(2))) { BulkBar(m, window, list) } }
+                if (list.rows("crumbs").isNotEmpty() || list.text("date").isNotEmpty() || list.optJSONObject("space") != null) item("head") { Box(Modifier.padding(bottom = if (cards) 0.dp else s(1.25f))) { Head(m, window, scope, list) } }
+                if (window.picked.isNotEmpty()) item("bulk") { Box(framed("bulk").padding(s(2))) { BulkBar(m, window, list) } }
                 val faults = list.strings("faults")
                 if (faults.isNotEmpty()) item("faults") {
-                    Column(Modifier.fillMaxWidth().card().padding(s(2)).testTag("list-faults")) { for (fault in faults) Txt(fault, color = C.danger) }
+                    Column(Modifier.fillMaxWidth().then(framed("faults")).padding(s(2)).testTag("list-faults")) { for (fault in faults) Txt(fault, color = C.danger) }
                 }
                 if (rows.isEmpty()) item("empty") {
-                    Column(Modifier.fillMaxWidth().card().padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().then(framed("empty")).padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
                         Quiet(list.text("empty"), size = Size.SM)
                         if (list.optBoolean("filtered")) Btn(tr("絞り込みを解除"), size = Big.S) { window.lists[scope] = cleared(query) }
                     }
                 }
-                items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
-                    if (row.text("kind") == "folder") FolderRow(m, window, scope, row)
-                    else Column {
-                        val first = row.text("id") == pointed
-                        if (first) Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-complete", tr("状態を押して完了にする")) }
-                        TaskRow(m, window, scope, list, row, if (list.optBoolean("byHand")) list.strings("visible") else emptyList(), first)
+                items(rows, keyed) { row ->
+                    Box(if (cards) Modifier else framed(keyed(row))) {
+                        if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
+                        else Column {
+                            val first = row.text("id") == pointed
+                            if (first) Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-complete", tr("状態を押して完了にする")) }
+                            TaskRow(m, window, scope, list, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList(), first)
+                        }
                     }
                 }
                 if (m.edits) item("quick") {
-                    Column(Modifier.card()) {
+                    Column(framed("quick")) {
                         if (m.tutorial.text("task") == "add") Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-add", tr("ここに書いて Enter")) }
                         QuickAdd(m, window, scope, list)
                     }
@@ -324,7 +364,7 @@ private fun BulkBar(m: Mobile, window: Window, list: JSONObject) {
 }
 
 @Composable
-private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject) {
+private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject, card: Boolean) {
     val id = row.text("id")
     val open = row.optBoolean("open")
     var bounds by remember { mutableStateOf(Rect.Zero) }
@@ -334,8 +374,8 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject)
     }
     val go = { window.go(Place("list", id)) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = u(44) * Look.rows).card().keep { bounds = it }
-            .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = Round.lg, hold = {
+        Modifier.fillMaxWidth().heightIn(min = u(44) * Look.rows).then(if (card) Modifier.card() else Modifier.bottomLine()).keep { bounds = it }
+            .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
                 m.layers.menu(bounds, listOf(Choice(tr("開く"), run = go), Choice(if (open) tr("折りたたむ") else tr("展開"), run = fold)), Corner.Free)
             }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
@@ -350,17 +390,17 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject)
 }
 
 @Composable
-private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, row: JSONObject, among: List<String>, pointed: Boolean) {
+private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, row: JSONObject, card: Boolean, among: List<String>, pointed: Boolean) {
     val id = row.text("id")
     val picked = id in window.picked
     val closed = row.optBoolean("closed")
     val shown = window.task == id
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Column(
-        Modifier.fillMaxWidth().heightIn(min = u(64) * Look.cardRows).card().keep { bounds = it }
+        Modifier.fillMaxWidth().heightIn(min = u(64) * Look.cardRows).then(if (card) Modifier.card() else Modifier.bottomLine()).keep { bounds = it }
             .press(
                 "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
-                corner = Round.lg, hold = { m.menuOf(bounds, "task", "id" to id, "among" to among, corner = Corner.Free) },
+                corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds, "task", "id" to id, "among" to among, corner = Corner.Free) },
             ) { window.task = id }
             .padding(horizontal = s(2), vertical = s(1.5f)),
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),
