@@ -18104,6 +18104,7 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         json!({"action": "open", "dir": work, "command": bin.join("codex")}),
     );
     let two = terminal_tabs(cx)[1].0;
+    wait_terminal(cx, two, seen);
     ask(cx, "t3", json!({"action": "read", "id": two}));
     let found = runs(cx);
     assert_eq!(found.len(), 2);
