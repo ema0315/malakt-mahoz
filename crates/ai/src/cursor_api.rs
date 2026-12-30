@@ -355,24 +355,56 @@ fn follow(
         headers[0].clone(),
         ("accept", "text/event-stream".to_owned()),
     ];
-    let listened = web.listen(&format!("{run}/stream"), &streamed, &mut |line| {
-        if let Some(event) = line.strip_prefix("event:") {
-            name = event.trim().to_owned();
-        } else if let Some(data) = line.strip_prefix("data:") {
-            let data: Value = serde_json::from_str(data.trim()).unwrap_or_default();
-            heard.event(&name, &data);
-            let now = writing(&heard.shown);
-            if now != shown {
-                on_text(&now);
-                shown = now;
+    let (listened, stopped) = stopping(web, headers, run, cancelled, || {
+        web.listen(&format!("{run}/stream"), &streamed, &mut |line| {
+            if let Some(event) = line.strip_prefix("event:") {
+                name = event.trim().to_owned();
+            } else if let Some(data) = line.strip_prefix("data:") {
+                let data: Value = serde_json::from_str(data.trim()).unwrap_or_default();
+                heard.event(&name, &data);
+                let now = writing(&heard.shown);
+                if now != shown {
+                    on_text(&now);
+                    shown = now;
+                }
             }
-        }
-        heard.ended.is_none() && !cancelled.load(Ordering::Relaxed)
+            heard.ended.is_none() && !cancelled.load(Ordering::Relaxed)
+        })
     });
+    let finished = matches!(&heard.ended, Some((status, _)) if status == "FINISHED");
+    if stopped && !finished {
+        return Err(Failed::Stopped);
+    }
     if heard.ended.is_none() {
         poll(web, headers, run, cancelled, &mut heard, listened.err())?;
     }
     Ok(heard)
+}
+
+fn stopping<T>(
+    web: &dyn Web,
+    headers: &[(&str, String)],
+    run: &str,
+    cancelled: &AtomicBool,
+    listen: impl FnOnce() -> T,
+) -> (T, bool) {
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let watching = scope.spawn(|| {
+            while !over.load(Ordering::Acquire) {
+                if cancelled.load(Ordering::Relaxed) {
+                    let _stopping = web.call(&format!("{run}/cancel"), headers, Some(&json!({})));
+                    return true;
+                }
+                std::thread::park_timeout(STEP);
+            }
+            false
+        });
+        let heard = listen();
+        over.store(true, Ordering::Release);
+        watching.thread().unpark();
+        (heard, watching.join().unwrap_or(false))
+    })
 }
 
 fn poll(
@@ -606,6 +638,62 @@ mod tests {
             web.called().last().unwrap().0,
             format!("{AGENTS_URL}/bc-q7/runs/run-k3/cancel")
         );
+    }
+
+    struct Idle {
+        fake: Fake,
+        stop: AtomicBool,
+        ended: (Mutex<bool>, std::sync::Condvar),
+    }
+
+    impl Web for Idle {
+        fn call(
+            &self,
+            url: &str,
+            headers: &[(&str, String)],
+            body: Option<&Value>,
+        ) -> Result<Answered, String> {
+            if url.ends_with("/cancel") {
+                *self.ended.0.lock().unwrap() = true;
+                self.ended.1.notify_all();
+            }
+            self.fake.call(url, headers, body)
+        }
+
+        fn listen(
+            &self,
+            _: &str,
+            _: &[(&str, String)],
+            _: &mut dyn FnMut(&str) -> bool,
+        ) -> Result<u16, String> {
+            self.stop.store(true, Ordering::Relaxed);
+            let ended = self.ended.0.lock().unwrap();
+            let limit = Duration::from_secs(2);
+            let (ended, _) = self
+                .ended
+                .1
+                .wait_timeout_while(ended, limit, |ended| !*ended)
+                .unwrap();
+            assert!(*ended);
+            Ok(200)
+        }
+    }
+
+    #[test]
+    fn stopping_cancels_a_run_whose_stream_says_nothing() {
+        let web = Idle {
+            fake: Fake::new(&[created()], &[]),
+            stop: AtomicBool::new(false),
+            ended: Default::default(),
+        };
+        let ask = Ask {
+            key: "k3v8q7xk",
+            model: None,
+            prompt: "吾輩は猫である。",
+            agent: None,
+        };
+        let done = answer(&web, &ask, &web.stop, &|_| {});
+        assert_eq!(done, Err(Failed::Stopped));
     }
 
     #[test]
