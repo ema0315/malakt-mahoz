@@ -6661,8 +6661,11 @@ fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
     click(cx, window, ("ai-waiting-cancel", bread));
     assert_eq!(read(cx, |s| s.queued.len()), 1);
     assert_eq!(
-        read(cx, |s| s.items[bread].clone()),
-        Item::Notice("「前はま」をキャンセルしました".into())
+        read(cx, |s| [s.items[milk].clone(), s.items[bread].clone()]),
+        [
+            Item::Notice("「前はま」をキャンセルしました".into()),
+            Item::User("中で一番獰".into()),
+        ]
     );
 
     world.reply(text_reply("思わなかっ。"));
