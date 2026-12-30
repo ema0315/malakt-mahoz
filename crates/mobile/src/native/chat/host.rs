@@ -796,6 +796,16 @@ mod tests {
         let say = |text| desk.rooms.say(id, &bot, message(&s, text, &[]), None);
         say("吾輩は猫である。").unwrap();
         let split = say("名前はまだ無い。").unwrap().id.unwrap();
+        let mut state = desk.rooms.state(id).unwrap();
+        while !state.rows.iter().any(|row| {
+            let wait = row.wait.as_ref();
+            row.id == Some(split) && wait.is_some_and(|wait| wait.state == WaitState::Queued)
+        }) {
+            let next = desk
+                .rooms
+                .watch(id, Some(state.version), Duration::from_secs(2));
+            state = next.unwrap().expect("振り分けの終わり");
+        }
         let seat = Seat {
             values: Values::from([("provider".into(), "local".into())]),
             place: None,
