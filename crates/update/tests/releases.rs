@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
-use malakt_update::{check, latest, look, prepare, stage, staged, Error, Looked, Running, Source};
+use malakt_update::{
+    check, latest, look, offer, prepare, stage, staged, Error, Looked, Running, Source,
+};
 use sha2::{Digest, Sha256};
 
 const LINUX: &str = "malakt-mahoz-v0.2.0-linux-x86_64.tar.gz";
@@ -598,4 +600,47 @@ fn a_fetched_early_build_is_dropped_once_it_is_no_longer_wanted() {
     assert_eq!(staged(&dir, asked).unwrap().version, NEXT);
     assert_eq!(staged(&dir, running("0.1.0", None, false)), None);
     assert!(!dir.exists());
+}
+
+#[test]
+fn the_phone_is_offered_the_ipa_of_an_early_build_or_a_release() {
+    let base = "http://127.0.0.1:9/download/";
+    let asset = |tag: &str, name: &str| serde_json::json!({ "name": name, "browser_download_url": format!("{base}{tag}/{name}") });
+    let release = "malakt-mahoz-v0.2.0-ios-arm64.ipa";
+    let early = "malakt-mahoz-early-ios-arm64.ipa";
+    let latest = serde_json::json!({
+        "tag_name": "v0.2.0",
+        "assets": [asset("v0.2.0", release), asset("v0.2.0", "SHA256SUMS")],
+    });
+    let list = serde_json::json!([{
+        "tag_name": "v0.2.0-ios.rc-1",
+        "target_commitish": NEXT,
+        "prerelease": true,
+        "assets": [asset("v0.2.0-ios.rc-1", early), asset("v0.2.0-ios.rc-1", &format!("{early}.sha256"))],
+    }]);
+    let mut routes = HashMap::new();
+    routes.insert("/latest".to_owned(), latest.to_string().into_bytes());
+    routes.insert("/releases".to_owned(), list.to_string().into_bytes());
+    routes.insert(
+        format!("/compare/v0.1.0...{NEXT}?per_page=1"),
+        br#"{"status":"ahead"}"#.to_vec(),
+    );
+    let server = serve(routes);
+    let source = Source {
+        latest: format!("{server}/latest"),
+        releases: format!("{server}/releases"),
+        compare: format!("{server}/compare/"),
+        downloads: base.to_owned(),
+        os: None,
+    };
+    let offered = |early: bool| {
+        offer(&source, &running("0.1.0", None, early), "ios-arm64", None)
+            .unwrap()
+            .map(|found| found.archive_url)
+    };
+    assert_eq!(offered(false), Some(format!("{base}v0.2.0/{release}")));
+    assert_eq!(
+        offered(true),
+        Some(format!("{base}v0.2.0-ios.rc-1/{early}"))
+    );
 }

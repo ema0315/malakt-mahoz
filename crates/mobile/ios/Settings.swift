@@ -976,7 +976,7 @@ private struct Devicely: View {
     var body: some View {
         switch row.text("look") {
         case "alerts": OnOff(m.hasAlerts, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.schedule($0) }
-        case "version": Quiet(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "", lines: 1).accessibilityIdentifier("app-version")
+        case "version": VersionSetting(m: m, row: row)
         case "update": UpdateSetting(m: m, row: row)
         case "folder": FolderSetting(m: m)
         case "pattern": PatternSetting(m: m, row: row)
@@ -1182,6 +1182,31 @@ private struct AreaSetting: View {
         HStack(alignment: .bottom, spacing: s(1)) {
             Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: "area:\(row.selfID)", lines: 2, small: false, high: u(72)) { m.put(row, $0) }
             Btn(icon: "check", fill: .ghost, size: .s, tip: tr("保存"), tag: "area-save:\(row.selfID)") { dismissKeyboard() }
+        }
+    }
+}
+
+private struct VersionSetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        let commit = row.text("commit")
+        let newer = row.obj("newer")
+        VStack(alignment: .trailing, spacing: s(1)) {
+            HStack(spacing: 0) {
+                Quiet(Mobile.version, lines: 1).accessibilityIdentifier("app-version")
+                if !commit.isEmpty {
+                    Quiet("+", lines: 1)
+                    Btn(commit, fill: .ghost, size: .s, tag: "version-commit") { m.browse(row.text("page")) }
+                }
+            }
+            if newer.text("from") == Mobile.version {
+                HStack(spacing: s(2)) {
+                    Quiet(newer.text("name"), lines: 1)
+                    Plain(tr("ダウンロード", of: "save"), "download", tag: "update-download") { _ in m.browse(newer.text("url")) }
+                }
+            }
         }
     }
 }

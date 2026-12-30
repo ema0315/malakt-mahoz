@@ -100,7 +100,7 @@ else
   git push -q origin "$land:refs/heads/main"
   git log --first-parent --format='main に入れました: %s' "$old..$land"
   start ci.yml
-  phone="crates/mobile crates/ai crates/core crates/link crates/screens crates/home-icons crates/words crates/caldav crates/plugins crates/reminders crates/app/assets crates/app/plugins api/generated Cargo.toml Cargo.lock rust-toolchain.toml"
+  phone="crates/mobile crates/ai crates/core crates/link crates/screens crates/update crates/home-icons crates/words crates/caldav crates/plugins crates/reminders crates/app/assets crates/app/plugins api/generated Cargo.toml Cargo.lock rust-toolchain.toml"
   if changed $phone .github/workflows/mobile.yml; then start mobile.yml; fi
   if changed $phone .github/workflows/ios.yml; then start ios.yml; fi
 fi

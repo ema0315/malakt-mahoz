@@ -26,7 +26,8 @@ use malakt_core::{
     timing::{PrJob, PrTimes},
     view,
 };
-use malakt_screens::native::jobs;
+use malakt_screens::native::{jobs, release};
+use malakt_update::{Error, Running, Source};
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
 use std::{
@@ -587,6 +588,10 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             };
             pr_times(s, force.as_deref(), read)
         }
+        "release" if !cfg!(target_os = "android") => {
+            let version = v.get("version").filter(|version| !version.is_empty());
+            offered(s, &Source::github(), version.map(String::as_str))
+        }
         "release" => {
             let repo = env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/");
             let data = github(&format!("repos/{repo}/releases?per_page=5"))?;
@@ -605,11 +610,31 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
         },
         "release_auto" => {
             let on = v.get("enabled").is_some_and(|v| v == "true");
-            s.set_setting("mobile.update", on.then_some("1"))?;
+            s.set_setting(release::CHECKING, on.then_some("1"))?;
             Ok(jobs(s)?)
         }
         _ => bail!(say!("この操作はできません。アプリを更新してください")),
     }
+}
+
+fn offered(s: &mut Store, source: &Source, version: Option<&str>) -> Result<Value> {
+    let built = Running::built();
+    let running = Running {
+        version: version.map_or(built.version, str::to_owned),
+        commit: built.commit,
+        early: release::early(s)?,
+    };
+    let found = malakt_update::offer(source, &running, "ios-arm64", None)
+        .map_err(|(Error::Offline(why) | Error::Failed(why))| anyhow!(why))?;
+    let changed = release::keep(s, &running, found.as_ref())?;
+    let message = match &found {
+        Some(found) => say!(
+            "新しいバージョン　{tag}",
+            tag = malakt_update::title(&found.version)
+        ),
+        None => say!("最新のバージョンです").to_owned(),
+    };
+    Ok(json!({"message": message, "changed": changed}))
 }
 
 #[cfg(test)]
@@ -619,6 +644,44 @@ mod tests {
     use malakt_core::pulse::CHECK_IN_PROMPT;
 
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn the_phone_asks_for_its_ipa_and_keeps_where_to_get_it() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let ipa = format!("{base}/download/v1.2.3/malakt-mahoz-v1.2.3-ios-arm64.ipa");
+        let latest = json!({"tag_name": "v1.2.3", "assets": [
+            {"name": "malakt-mahoz-v1.2.3-ios-arm64.ipa", "browser_download_url": ipa},
+            {"name": "SHA256SUMS", "browser_download_url": format!("{base}/download/v1.2.3/SHA256SUMS")},
+        ]})
+        .to_string();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{latest}",
+                latest.len()
+            );
+        });
+        let source = Source {
+            latest: format!("{base}/latest"),
+            releases: String::new(),
+            compare: String::new(),
+            downloads: format!("{base}/download/"),
+            os: None,
+        };
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(release::CHECKING, Some("1")).unwrap();
+        let told = offered(&mut s, &source, Some("1.2.2")).unwrap();
+        assert_eq!(told["changed"], true);
+        let mut line = json!({});
+        release::shown(&s, Running::built().commit.as_deref(), &mut line).unwrap();
+        assert_eq!(line["newer"]["from"], "1.2.2");
+        assert_eq!(line["newer"]["name"], "v1.2.3");
+        assert_eq!(line["newer"]["url"], ipa);
+    }
 
     #[test]
     fn a_check_that_is_refused_leaves_the_running_one_alone() {

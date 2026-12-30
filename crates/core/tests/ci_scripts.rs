@@ -301,6 +301,10 @@ fn the_phone_app_is_released_as_an_ipa_that_can_be_signed_later() {
         std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777,
         0o755
     );
+    assert_eq!(
+        std::fs::read_to_string(app.join("version")).unwrap(),
+        "1.4.20261209\n"
+    );
     let main = std::fs::read_to_string(app.join("Info.plist")).unwrap();
     for pair in [
         "<key>CFBundleShortVersionString</key>\n\t<string>1.4.20261209</string>",

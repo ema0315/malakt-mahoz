@@ -9,6 +9,7 @@ on:
       - crates/core/**
       - crates/link/**
       - crates/screens/**
+      - crates/update/**
       - crates/home-icons/**
       - crates/words/**
       - crates/caldav/**
