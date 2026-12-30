@@ -15527,3 +15527,72 @@ every_place!(
     every_place_keeps_the_app_busy_while_a_message_is_unsent,
     an_unsent_message_keeps_the_app_busy_here
 );
+
+fn answers_progress_and_takes_a_change_of_direction_here(cx: &mut TestAppContext, spot: Spot) {
+    let (dir, path, mut store) = file_store();
+    let bots = three_bots(&mut store);
+    let one = store
+        .create_task(None, &TaskDraft::titled("それは"))
+        .unwrap()
+        .id;
+    let mut world = start_with(cx, store, bots);
+    world.db = Some((dir, path));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let talking = |cx: &mut TestAppContext, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if on.update(|cx| f(talk.read(cx))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+
+    world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
+    say_here(cx, &here, "聞くとそれは書");
+    assert!(
+        talking(cx, &|s| s.busy && s.pending.is_some()),
+        "{spot:?}: しその当時"
+    );
+
+    world.routes.lock().unwrap().push_back("STATUS".into());
+    world.say_back("ぷうわ");
+    say_here(cx, &here, "吾輩は猫であ？");
+    assert!(
+        talking(cx, &|s| answered("ぷうわ")(s)
+            && s.busy
+            && s.pending.is_some()
+            && s.queued.is_empty()),
+        "{spot:?}: 感じがあったば"
+    );
+
+    world.routes.lock().unwrap().push_back("REDIRECT".into());
+    world.say_back("スーと持ち上げ");
+    say_here(cx, &here, "名前はまだ無");
+    assert!(
+        talking(cx, &|s| !s.busy
+            && answered("スーと持ち上げ")(s)
+            && s.queued.is_empty()
+            && s.pending.is_none()),
+        "{spot:?}: じがあったばかり"
+    );
+    let last = world.sent.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("途中で新しい指示が来た"), "{spot:?}");
+    assert!(last.contains("名前はまだ無"), "{spot:?}");
+    cx.update(ai::kill_all);
+    cx.run_until_parked();
+}
+every_place!(
+    every_place_answers_progress_and_takes_a_change_of_direction,
+    answers_progress_and_takes_a_change_of_direction_here
+);

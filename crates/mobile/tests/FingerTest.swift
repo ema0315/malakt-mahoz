@@ -290,6 +290,35 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor
+    func testTheInputOfTheTutorialUnderALongListIsUsedByTheFinger() {
+        guard ready() else { return }
+        openList()
+        let line = thing("quick-add")
+        wait("line of the list") { line.exists }
+        for _ in 0..<4 where line.frame.maxY > dock.frame.minY - 8 { up() }
+        touch("quick-add")
+        aboveKeyboard("quick-add")
+        for word in ["n4vd8q", "b7xk2m", "c9tz5w", "f3hj6r", "g8mp4s", "j2wd7n", "k5rc9v", "l6ys3b", "p8qf2x", "r4nh7t", "s9kb5d", "t3vm8g", "w7cz4j", "x2gp6h"] {
+            thing("quick-add").typeText(word + "\n")
+            wait("added \(word)") { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", word)).firstMatch.exists }
+        }
+        down()
+        wait("keyboard put away by the scroll") { !keyboard.exists }
+        top()
+        choose("その他")
+        touch("チュートリアル")
+        let close = thing("tutorial-hint-close")
+        wait("input of the tutorial above the dock") { close.exists && close.isHittable && line.exists && line.frame.maxY <= dock.frame.minY }
+        touch("quick-add")
+        aboveKeyboard("quick-add")
+        thing("quick-add").typeText("z5mn9k\n")
+        wait("added by the line of the tutorial") { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "z5mn9k")).firstMatch.exists }
+        down()
+        wait("keyboard put away after the tutorial") { !keyboard.exists }
+        if close.exists && close.isHittable { close.tap() }
+    }
+
+    @MainActor
     func testScreensFollowTheFingerInTheMenu() {
         guard ready() else { return }
         openList()
