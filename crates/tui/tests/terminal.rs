@@ -1460,22 +1460,27 @@ fn a_task_added_from_the_shell_pane_shows_in_the_list_and_the_shell_output_stays
     wait(&terminal, "シェルが開く", |s| {
         !s.contains("新しいターミナル")
     });
+    let store = Store::open(desk.db()).unwrap();
+    let titles = || -> Vec<String> {
+        store
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .into_iter()
+            .map(|task| task.title)
+            .collect()
+    };
     let typed = format!("{MALAKT} add q1w2e3");
     press_and_wait(
         &terminal,
         &[&typed, "\r"],
         "シェルの追加が一覧に出る",
-        |s| s.matches("q1w2e3").count() >= 2 && s.contains("k3v8x1"),
+        |s| {
+            titles().contains(&"q1w2e3".to_owned())
+                && s.matches("q1w2e3").count() >= 2
+                && s.contains("k3v8x1")
+        },
     );
-    let store = Store::open(desk.db()).unwrap();
-    let titles: Vec<String> = store
-        .tasks(Scope::All, &TaskFilter::default())
-        .unwrap()
-        .into_iter()
-        .map(|task| task.title)
-        .collect();
-    assert!(titles.contains(&"q1w2e3".to_owned()));
-    assert_eq!(titles.len(), 2);
+    assert_eq!(titles().len(), 2);
 
     press_and_wait(
         &terminal,
