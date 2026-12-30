@@ -434,6 +434,10 @@ fn offer(said: &str, answers: bool) -> String {
 }
 
 pub fn models(v: &Values) -> Option<Result<Value>> {
+    let is = |key: &str, value: &str| v.get(key).is_some_and(|found| found == value);
+    if is("provider", "opencode") && is("token", "r5mt28") {
+        return Some(Ok(json!({ "models": [] })));
+    }
     let row = |id: &str| json!({"id": id, "name": id, "group": "おすすめ", "listed": true});
     let mut rows = vec![row("xn3v7k")];
     if part(v)? == "changing" && !LISTED_MORE.fetch_xor(true, Ordering::SeqCst) {
@@ -1167,6 +1171,15 @@ mod tests {
         let payload = json!({"messages": [{"role": "user", "content": format!("{said}{note}")}]});
         let v = Values::from([("endpoint".to_owned(), format!("{STILL}echo"))]);
         assert_eq!(reply(&v, &payload, &|_| ()).unwrap().unwrap(), said);
+    }
+
+    #[test]
+    fn the_test_account_of_a_catalog_service_is_listed_without_a_request() {
+        let v = Values::from([
+            ("provider".to_owned(), "opencode".to_owned()),
+            ("token".to_owned(), "r5mt28".to_owned()),
+        ]);
+        assert_eq!(models(&v).unwrap().unwrap()["models"], json!([]));
     }
 
     #[test]
