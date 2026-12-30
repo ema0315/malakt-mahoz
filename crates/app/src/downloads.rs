@@ -213,6 +213,14 @@ impl Downloads {
         this
     }
 
+    pub(crate) fn follow_saved(&mut self, cx: &mut Context<Self>) {
+        let before = self.rules.clone();
+        self.restore_rules(cx);
+        if before != self.rules {
+            cx.notify();
+        }
+    }
+
     fn restore_rules(&mut self, cx: &mut Context<Self>) {
         let saved = self
             .db

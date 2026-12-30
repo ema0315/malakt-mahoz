@@ -553,6 +553,27 @@ impl Terms {
         }
     }
 
+    pub(crate) fn follow_saved(&mut self, cx: &mut Context<Self>) {
+        let beside = self.tabs_beside;
+        self.restore_tabs_beside(cx);
+        let store = &self.db.read(cx).store;
+        let saved = |key| store.setting(key).unwrap_or_default();
+        let ai = saved(AI_SHELL_SETTING);
+        let acp = saved(ACP_SHELL_SETTING);
+        let usage = saved(USAGE_SHELL_SETTING);
+        let moved = ai != self.ai_profile || acp != self.acp_profile;
+        if beside == self.tabs_beside && !moved && usage == self.usage_profile {
+            return;
+        }
+        self.ai_profile = ai;
+        self.acp_profile = acp;
+        self.usage_profile = usage;
+        if moved {
+            crate::ai::agents::standard_shell_moved(cx);
+        }
+        cx.notify();
+    }
+
     pub fn set_usage_profile(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || mirror::Cmd::SetUsageProfile {
             id: id.map(str::to_owned),
