@@ -53,7 +53,10 @@ pub fn workspace_dir_key(workspace: &str) -> String {
 }
 
 pub fn expand_dir(text: &str) -> PathBuf {
-    let text = text.trim();
+    at_home(text.trim())
+}
+
+pub fn at_home(text: &str) -> PathBuf {
     let rest = text
         .strip_prefix('~')
         .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']));
