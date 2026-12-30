@@ -25,6 +25,7 @@ const SHELLS: [&str; 11] = [
 ];
 const CONSOLE_HOST: &str = "conhost";
 const LINE_EDITORS: [&str; 3] = ["bash", "zsh", "fish"];
+const PROMPT_MARKED: [&str; 3] = ["cmd", "powershell", "pwsh"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
@@ -44,6 +45,7 @@ pub(crate) enum Shelled {
     Native {
         pid: Option<u32>,
         sent: Option<u64>,
+        unprompted: bool,
     },
     Wsl {
         distro: String,
@@ -74,6 +76,7 @@ fn program(name: &str) -> String {
 fn at_prompt(
     shell: u32,
     sent: Option<u64>,
+    unprompted: bool,
     now: u64,
     all: &[Process],
     in_front: impl Fn(u32) -> bool,
@@ -85,7 +88,8 @@ fn at_prompt(
     let name = program(&root.name);
     let known = name == "cmd" || SHELLS.contains(&name.as_str());
     let reads = LINE_EDITORS.contains(&name.as_str()) && reading(shell);
-    if !known || root.computing || reads {
+    let asking = unprompted && PROMPT_MARKED.contains(&name.as_str());
+    if !known || root.computing || reads || asking {
         return false;
     }
     let mut children = all
@@ -184,7 +188,8 @@ fn terminals(
             Shelled::Native {
                 pid: Some(pid),
                 sent,
-            } => native.push((*pid, *sent)),
+                unprompted,
+            } => native.push((*pid, *sent, *unprompted)),
             Shelled::Native { pid: None, .. } => return Some(Why::Unsure),
             Shelled::Wsl { distro, job, sent } => {
                 jobs.entry(distro).or_default().push((job.clone(), *sent))
@@ -193,8 +198,8 @@ fn terminals(
     }
     if !native.is_empty() {
         let all = list();
-        let waiting = |(pid, sent): &(u32, Option<u64>)| {
-            at_prompt(*pid, *sent, now, &all, &in_front, &reading)
+        let waiting = |(pid, sent, unprompted): &(u32, Option<u64>, bool)| {
+            at_prompt(*pid, *sent, *unprompted, now, &all, &in_front, &reading)
         };
         if !native.iter().all(waiting) {
             return Some(Why::Terminal);
@@ -341,7 +346,11 @@ mod tests {
 
     fn judged(pid: Option<u32>, sent: Option<u64>, front: bool, all: Vec<Process>) -> Option<Why> {
         terminals(
-            &[Shelled::Native { pid, sent }],
+            &[Shelled::Native {
+                pid,
+                sent,
+                unprompted: false,
+            }],
             NOW,
             || all,
             |_| front,
@@ -360,6 +369,30 @@ mod tests {
             let all = vec![process(SHELL, 1, name, 5)];
             assert_eq!(native(Some(SHELL), all), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_windows_shell_without_a_new_prompt_is_working() {
+        let judged = |name: &str, unprompted| {
+            let all = vec![process(SHELL, 1, name, 5)];
+            terminals(
+                &[Shelled::Native {
+                    pid: Some(SHELL),
+                    sent: Some(NOW),
+                    unprompted,
+                }],
+                NOW,
+                || all,
+                |_| unreachable!(),
+                |_| false,
+                |_, _| unreachable!(),
+            )
+        };
+        for name in ["cmd.exe", "powershell.exe", "pwsh.exe"] {
+            assert_eq!(judged(name, true), Some(Why::Terminal), "{name}");
+            assert_eq!(judged(name, false), None, "{name}");
+        }
+        assert_eq!(judged("-zsh", true), None);
     }
 
     #[test]
@@ -428,6 +461,7 @@ mod tests {
                 &[Shelled::Native {
                     pid: Some(SHELL),
                     sent: Some(NOW),
+                    unprompted: false,
                 }],
                 NOW,
                 || all,
@@ -497,6 +531,7 @@ mod tests {
         let quiet = Shelled::Native {
             pid: Some(SHELL),
             sent: None,
+            unprompted: false,
         };
         let why = terminals(
             &[quiet, Shelled::Typing],

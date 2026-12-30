@@ -217,6 +217,7 @@ struct Shared {
     exited: AtomicBool,
     typed: AtomicBool,
     line_open: AtomicBool,
+    unprompted: Arc<AtomicBool>,
     first_sent: OnceLock<SystemTime>,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
@@ -492,13 +493,13 @@ impl Terminal {
         let pid = None;
         let taps = Arc::new(settle::Taps::default());
         let place = Arc::new(Mutex::new(None));
+        let unprompted = Arc::new(AtomicBool::new(false));
         taps.add(u64::MAX, {
             let (place, seen) = (place.clone(), Mutex::new(place::Reported::default()));
+            let unprompted = unprompted.clone();
             Box::new(move |feed| {
                 if let Feed::Bytes(bytes) = feed {
-                    if let Some(dir) = seen.lock().unwrap().feed(bytes) {
-                        *place.lock().unwrap() = Some(dir);
-                    }
+                    heard(&mut seen.lock().unwrap(), bytes, &place, &unprompted);
                 }
             })
         });
@@ -506,6 +507,7 @@ impl Terminal {
             sender: Mutex::new(None),
             pid,
             place,
+            unprompted,
             remote: None,
             taps: taps.clone(),
             size: Mutex::new(size),
@@ -550,6 +552,7 @@ impl Terminal {
             sender: Mutex::new(None),
             pid: None,
             place: Default::default(),
+            unprompted: Default::default(),
             remote: Some(Box::new(out)),
             taps: Default::default(),
             size: Mutex::new(window_size(cols, rows, (8, 16))),
@@ -698,6 +701,10 @@ impl Terminal {
         self.shared.line_open.load(Ordering::SeqCst)
     }
 
+    pub fn unprompted(&self) -> bool {
+        self.shared.unprompted.load(Ordering::SeqCst)
+    }
+
     pub fn sent_ago(&self) -> Option<u64> {
         let first = self.shared.first_sent.get()?;
         Some(first.elapsed().map_or(u32::MAX.into(), |ago| ago.as_secs()))
@@ -706,6 +713,7 @@ impl Terminal {
     fn note_line(&self, bytes: &[u8]) {
         if sends_a_line(bytes) {
             self.shared.first_sent.get_or_init(SystemTime::now);
+            self.shared.unprompted.store(true, Ordering::SeqCst);
         }
         let open = line_after(self.line_open(), bytes);
         self.shared.line_open.store(open, Ordering::SeqCst);
@@ -1111,6 +1119,18 @@ impl Drop for Terminal {
     }
 }
 
+fn heard(
+    seen: &mut place::Reported,
+    bytes: &[u8],
+    at: &Mutex<Option<String>>,
+    unprompted: &AtomicBool,
+) {
+    if let Some(dir) = seen.feed(bytes) {
+        *at.lock().unwrap() = Some(dir);
+        unprompted.store(false, Ordering::SeqCst);
+    }
+}
+
 const PASTE: &[u8] = b"\x1b[200~";
 
 fn sends_a_line(bytes: &[u8]) -> bool {
@@ -1256,6 +1276,22 @@ mod tests {
         assert!(typed(&[b"l", b"\x15"]));
         assert!(!typed(&[b"\x15"]));
         assert!(!typed(&[b"\x1b[D"]));
+    }
+
+    #[test]
+    fn a_sent_line_waits_for_the_next_prompt() {
+        let terminal = Terminal::replica(&Dump::default(), |_| {}, |_| {});
+        terminal.input("q7xk");
+        assert!(!terminal.unprompted());
+        terminal.input("\r");
+        assert!(terminal.unprompted());
+        let (mut seen, at) = (place::Reported::default(), Mutex::new(None));
+        let waiting = &terminal.shared.unprompted;
+        heard(&mut seen, b"h3ndwzr? ", &at, waiting);
+        assert!(terminal.unprompted());
+        heard(&mut seen, b"\x1b]9;9;/w8rn\x07> ", &at, waiting);
+        assert!(!terminal.unprompted());
+        assert_eq!(at.lock().unwrap().as_deref(), Some("/w8rn"));
     }
 
     #[test]
