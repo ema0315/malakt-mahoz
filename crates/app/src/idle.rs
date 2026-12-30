@@ -24,6 +24,7 @@ const SHELLS: [&str; 11] = [
     "powershell",
 ];
 const CONSOLE_HOST: &str = "conhost";
+const LINE_EDITORS: [&str; 3] = ["bash", "zsh", "fish"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
@@ -76,13 +77,15 @@ fn at_prompt(
     now: u64,
     all: &[Process],
     in_front: impl Fn(u32) -> bool,
+    reading: impl Fn(u32) -> bool,
 ) -> bool {
     let Some(root) = all.iter().find(|process| process.pid == shell) else {
         return false;
     };
     let name = program(&root.name);
     let known = name == "cmd" || SHELLS.contains(&name.as_str());
-    if !known || root.computing {
+    let reads = LINE_EDITORS.contains(&name.as_str()) && reading(shell);
+    if !known || root.computing || reads {
         return false;
     }
     let mut children = all
@@ -119,6 +122,31 @@ fn in_front(shell: u32) -> bool {
         })
 }
 
+fn cooked(told: &str) -> bool {
+    told.split_whitespace().any(|mode| mode == "icanon")
+}
+
+fn line_mode(shell: u32) -> Option<bool> {
+    let asked = std::process::Command::new("ps")
+        .args(["-o", "tty=", "-p", &shell.to_string()])
+        .output()
+        .ok()?;
+    let tty = String::from_utf8_lossy(&asked.stdout).trim().to_owned();
+    let terminal = std::fs::File::open(format!("/dev/{tty}")).ok()?;
+    let told = std::process::Command::new("stty")
+        .arg("-a")
+        .stdin(terminal)
+        .output()
+        .ok()?;
+    told.status
+        .success()
+        .then(|| cooked(&String::from_utf8_lossy(&told.stdout)))
+}
+
+fn reading(shell: u32) -> bool {
+    cfg!(unix) && line_mode(shell).unwrap_or(true)
+}
+
 fn processes() -> Vec<Process> {
     let mut system = System::new();
     system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
@@ -142,6 +170,7 @@ fn terminals(
     now: u64,
     list: impl FnOnce() -> Vec<Process>,
     in_front: impl Fn(u32) -> bool,
+    reading: impl Fn(u32) -> bool,
     wsl: impl Fn(&str, &[(String, Option<u64>)]) -> std::io::Result<Vec<String>>,
 ) -> Option<Why> {
     if tabs.contains(&Shelled::Typing) {
@@ -164,8 +193,9 @@ fn terminals(
     }
     if !native.is_empty() {
         let all = list();
-        let waiting =
-            |(pid, sent): &(u32, Option<u64>)| at_prompt(*pid, *sent, now, &all, &in_front);
+        let waiting = |(pid, sent): &(u32, Option<u64>)| {
+            at_prompt(*pid, *sent, now, &all, &in_front, &reading)
+        };
         if !native.iter().all(waiting) {
             return Some(Why::Terminal);
         }
@@ -250,7 +280,7 @@ pub fn why_busy(cx: &mut App) -> Task<Option<Why>> {
             .spawn(async move {
                 let now = crate::db::unix_now().max(0) as u64;
                 let wsl = malakt_ai::shell::wsl_idle;
-                terminals(&tabs, now, processes, in_front, wsl)
+                terminals(&tabs, now, processes, in_front, reading, wsl)
             })
             .await;
         shells.or_else(|| cx.update(here_now))
@@ -293,7 +323,7 @@ pub(crate) fn init(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{recent, same_group, terminals, why_busy, Process, Shelled, Why};
+    use super::{cooked, recent, same_group, terminals, why_busy, Process, Shelled, Why};
 
     const SHELL: u32 = 70;
 
@@ -315,6 +345,7 @@ mod tests {
             NOW,
             || all,
             |_| front,
+            |_| false,
             |_, _| unreachable!(),
         )
     }
@@ -389,6 +420,41 @@ mod tests {
         assert!(!same_group(""));
     }
 
+    #[test]
+    fn a_shell_reading_a_line_with_a_builtin_is_working() {
+        let judged = |name: &str| {
+            let all = vec![process(SHELL, 1, name, 5)];
+            terminals(
+                &[Shelled::Native {
+                    pid: Some(SHELL),
+                    sent: Some(NOW),
+                }],
+                NOW,
+                || all,
+                |_| unreachable!(),
+                |_| true,
+                |_, _| unreachable!(),
+            )
+        };
+        assert_eq!(judged("-zsh"), Some(Why::Terminal));
+        assert_eq!(judged("bash"), Some(Why::Terminal));
+        assert_eq!(judged("dash"), None);
+        assert!(cooked("speed 38400 baud; icanon echo"));
+        assert!(!cooked("speed 38400 baud; -icanon echo"));
+    }
+
+    #[gpui_kit::test]
+    fn a_picked_comment_is_something_not_yet_sent(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::init(malakt_core::Store::open_in_memory().unwrap(), cx));
+        cx.update(|cx| {
+            crate::ai::shared(cx).update(cx, |session, cx| {
+                assert!(!session.holds_picks());
+                session.attach_comment("q7xk2mvp", "h3ndwzr".into(), cx);
+                assert!(session.holds_picks());
+            });
+        });
+    }
+
     fn wsl(job: &str) -> Shelled {
         Shelled::Wsl {
             distro: "q7xk2mvp".into(),
@@ -406,6 +472,7 @@ mod tests {
                 NOW,
                 || unreachable!(),
                 |_| unreachable!(),
+                |_| unreachable!(),
                 move |distro, jobs| {
                     assert_eq!((distro, jobs.len()), ("q7xk2mvp", 2));
                     Ok(idle.clone())
@@ -418,6 +485,7 @@ mod tests {
             &[wsl("a")],
             NOW,
             || unreachable!(),
+            |_| unreachable!(),
             |_| unreachable!(),
             |_, _| Err(std::io::Error::other("x7pq")),
         );
@@ -434,6 +502,7 @@ mod tests {
             &[quiet, Shelled::Typing],
             NOW,
             || unreachable!(),
+            |_| unreachable!(),
             |_| unreachable!(),
             |_, _| unreachable!(),
         );

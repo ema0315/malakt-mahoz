@@ -109,6 +109,7 @@ impl Terms {
                 cx,
             );
         }
+        let before = self.active;
         let mut active = None;
         for one in kept {
             let folder = one.folder.clone().map(PathBuf::from);
@@ -136,9 +137,7 @@ impl Terms {
                 active = Some(id);
             }
         }
-        if active.is_some() {
-            self.active = active;
-        }
+        self.active = active.or(before);
         self.focus_wanted = false;
         self.settle_active();
         self.watch_idle(cx);

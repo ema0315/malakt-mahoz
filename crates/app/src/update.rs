@@ -42,6 +42,8 @@ pub struct Progress {
     remote: bool,
     restarting: bool,
     closing: bool,
+    automatic: bool,
+    again: bool,
     version: Option<SharedString>,
     pub asked: bool,
     pub failed: bool,
@@ -171,6 +173,8 @@ pub fn init(cx: &mut App) {
         remote,
         restarting: false,
         closing: false,
+        automatic: false,
+        again: false,
         version: None,
         asked: false,
         failed: false,
@@ -414,9 +418,14 @@ fn look(asked: bool, cx: &mut App) {
         if asked {
             progress.asked = true;
             progress.failed = false;
+            progress.again |= progress.running && progress.automatic;
             cx.notify();
         }
-        !std::mem::replace(&mut progress.running, true)
+        let start = !std::mem::replace(&mut progress.running, true);
+        if start {
+            progress.automatic = !asked;
+        }
+        start
     });
     if !start {
         return;
@@ -429,8 +438,11 @@ fn look(asked: bool, cx: &mut App) {
         cx.update(|cx| {
             let enabled = enabled(cx);
             let early = early(cx);
-            progress.update(cx, |progress, cx| {
+            let again = progress.update(cx, |progress, cx| {
                 progress.running = false;
+                if std::mem::take(&mut progress.again) && matches!(result, Ok(None)) {
+                    return true;
+                }
                 let asked = std::mem::take(&mut progress.asked);
                 let changed = asked || !matches!(result, Ok(None) | Err(Error::Offline(_)));
                 match result {
@@ -468,7 +480,11 @@ fn look(asked: bool, cx: &mut App) {
                 if changed {
                     cx.notify();
                 }
+                false
             });
+            if again {
+                look(true, cx);
+            }
             watch_for_quiet(cx);
         });
     })
@@ -580,6 +596,7 @@ fn restart(quietly: bool, cx: &mut App) {
             busy = cx.update(judge).await.is_some();
             if !busy {
                 kept = cx.update(crate::term::keep::gather).await;
+                busy = cx.update(judge).await.is_some();
             }
         }
         cx.update(|cx| {
@@ -997,7 +1014,7 @@ mod tests {
         let installed = Arc::new(Mutex::new(0));
         judged(
             cx,
-            vec![Some(Why::Terminal), None, Some(Why::Bot), None, None],
+            vec![Some(Why::Terminal), None, Some(Why::Bot), None, None, None],
         );
         ready(cx, installed.clone(), root.path());
         cx.update(|cx| super::set_smart(true, cx)).unwrap();
@@ -1011,6 +1028,41 @@ mod tests {
         later(cx, super::SHOWN);
         assert_eq!(*installed.lock().unwrap(), 1);
         assert!(restart.try_recv().unwrap().is_some());
+    }
+
+    #[gpui_kit::test]
+    fn work_begun_while_the_terminals_are_gathered_stops_the_restart(cx: &mut TestAppContext) {
+        start(cx);
+        let root = tempfile::tempdir().unwrap();
+        let installed = Arc::new(Mutex::new(0));
+        judged(cx, vec![None, None, Some(Why::Draft)]);
+        ready(cx, installed.clone(), root.path());
+        cx.update(|cx| super::set_smart(true, cx)).unwrap();
+        later(cx, super::QUIET_EVERY);
+        later(cx, super::SHOWN);
+        assert_eq!(*installed.lock().unwrap(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn a_check_by_hand_during_an_automatic_one_looks_again(cx: &mut TestAppContext) {
+        start(cx);
+        let checked = Arc::new(Mutex::new(0));
+        let log = checked.clone();
+        cx.update(|cx| {
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(move |_| {
+                    *log.lock().unwrap() += 1;
+                    Ok(None)
+                }),
+                install: Arc::new(|_| Ok(())),
+            });
+            super::check_now(cx);
+            super::ask(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*checked.lock().unwrap(), 2);
+        cx.update(|cx| assert!(!super::shared(cx).read(cx).asked));
     }
 
     #[gpui_kit::test]
