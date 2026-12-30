@@ -53,7 +53,9 @@ runs:
       run: |
         mkdir -p target/vendor-key
         git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain
-        grep -e 'cargo .*-p malakt-mobile' .github/workflows/ci.yml >> target/vendor-key/rust-toolchain
+        if [ "$RUNNER_OS" = Linux ]; then
+          grep -e 'cargo .*-p malakt-mobile' .github/workflows/ci.yml >> target/vendor-key/rust-toolchain
+        fi
     - uses: Swatinem/rust-cache@v2
       id: cache
       if: runner.environment != 'self-hosted'

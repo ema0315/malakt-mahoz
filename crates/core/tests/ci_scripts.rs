@@ -1112,7 +1112,7 @@ fn only_main_saves_the_build_cache_that_the_stack_restores() {
     let (before, _) = setup.split_once("Swatinem/rust-cache").unwrap();
     assert!(before.contains("git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain\n"));
     assert!(before.contains(
-        "grep -e 'cargo .*-p malakt-mobile' .github/workflows/ci.yml >> target/vendor-key/rust-toolchain\n"
+        "if [ \"$RUNNER_OS\" = Linux ]; then\n          grep -e 'cargo .*-p malakt-mobile' .github/workflows/ci.yml >> target/vendor-key/rust-toolchain\n"
     ));
     let job = |name: &str| {
         let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
