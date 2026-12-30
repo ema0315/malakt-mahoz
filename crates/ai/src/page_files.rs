@@ -120,7 +120,37 @@ mod filling {
 
     impl Filled {
         pub fn veil(&self, told: String) -> String {
-            self.encoded.iter().fold(told, |told, sent| {
+            if self.encoded.is_empty() {
+                return told;
+            }
+            match serde_json::from_str::<Value>(&told) {
+                Ok(mut value) => {
+                    self.veil_value(&mut value);
+                    value.to_string()
+                }
+                Err(_) => self.veil_text(&told),
+            }
+        }
+
+        fn veil_value(&self, value: &mut Value) {
+            match value {
+                Value::String(text) => *text = self.veil_text(text),
+                Value::Array(items) => items.iter_mut().for_each(|v| self.veil_value(v)),
+                Value::Object(map) => {
+                    *map = std::mem::take(map)
+                        .into_iter()
+                        .map(|(key, mut value)| {
+                            self.veil_value(&mut value);
+                            (self.veil_text(&key), value)
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+
+        fn veil_text(&self, told: &str) -> String {
+            self.encoded.iter().fold(told.to_owned(), |told, sent| {
                 let veiled = say!("（送った中身）");
                 let quoted = Value::String(sent.clone()).to_string();
                 told.replace(sent.as_str(), veiled)
@@ -473,6 +503,17 @@ mod tests {
         let told = filled.veil(r#"{"echo":"y9fz3wqd\nk3vb8wza"}"#.into());
         assert!(!told.contains("y9fz3wqd"), "{told}");
         assert!(!clip.described().contains("y9fz3wqd"));
+    }
+
+    #[test]
+    fn a_sent_word_is_hidden_only_inside_strings_of_the_answer() {
+        let clip = Clip::Text("true".into());
+        let ask = json!({"$clipboard": true, "as": "text"});
+        let filled = fill(&ask, Some(&clip), &Made::new()).unwrap();
+        let told: Value =
+            serde_json::from_str(&filled.veil(r#"{"ok":true,"echo":"true"}"#.into())).unwrap();
+        assert_eq!(told["ok"], true);
+        assert_ne!(told["echo"], "true");
     }
 
     #[test]
