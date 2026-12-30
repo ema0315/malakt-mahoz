@@ -333,3 +333,5 @@ AI のおすすめの設定を読めませんでした: {e}	Couldn't read the AI
 次の表示言語を追加して: 	Add this display language: 
 ホームのフォルダーがありません	No home folder
 エージェントを探せませんでした	Couldn't search for agents
+ロックを解除した状態を保存できませんでした: {error}	Couldn't save the unlocked state: {error}
+ロックを解除した状態を消せませんでした: {error}	Couldn't clear the unlocked state: {error}

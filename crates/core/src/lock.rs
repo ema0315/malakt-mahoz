@@ -44,7 +44,7 @@ pub fn take_over(store: &mut Store, now: i64) -> Result<bool> {
 }
 
 const CLOSED_KEY: &str = "lock.closed_at";
-const USED_KEY: &str = "lock.used_at";
+const USED_KEY: &str = "lock.session_used_at";
 pub const MARK_EVERY: i64 = 60;
 const USE_EVERY: i64 = 20;
 
@@ -108,6 +108,9 @@ impl Gate {
             .to_string();
         store.set_setting(CLOSED_KEY, Some(&at))?;
         self.closed = Some(at);
+        forget_use(store)?;
+        self.used = 0;
+        self.told = 0;
         self.leave(store)
     }
 
@@ -119,6 +122,25 @@ impl Gate {
         }
         Ok(last.max(self.used))
     }
+
+    pub fn keep_use(&mut self, store: &mut Store, last: i64) -> Result<()> {
+        let last = last.max(self.used);
+        store.set_setting(USED_KEY, Some(&last.to_string()))?;
+        self.used = last;
+        Ok(())
+    }
+}
+
+pub fn resume(store: &Store, now: i64) -> Result<Option<i64>> {
+    let used = store.setting(USED_KEY)?.and_then(|v| v.parse::<i64>().ok());
+    Ok(match auto_after(store)? {
+        None => used,
+        Some(minutes) => used.filter(|at| *at <= now && !idle_long_enough(*at, now, minutes)),
+    })
+}
+
+pub fn forget_use(store: &mut Store) -> Result<()> {
+    store.set_setting(USED_KEY, None)
 }
 
 std::thread_local! {
@@ -455,6 +477,39 @@ mod tests {
         assert_eq!(auto_after(&s).unwrap(), None);
         s.set_setting(AUTO_KEY, Some("soon")).unwrap();
         assert_eq!(auto_after(&s).unwrap(), None);
+    }
+
+    #[test]
+    fn an_open_session_resumes_only_within_the_time_to_lock() {
+        let mut s = Store::open_in_memory().unwrap();
+        enable(&mut s).unwrap();
+        set_auto_after(&mut s, Some(5)).unwrap();
+        assert_eq!(resume(&s, 1_000).unwrap(), None);
+        Gate::default().keep_use(&mut s, 1_000).unwrap();
+        assert_eq!(resume(&s, 1_299).unwrap(), Some(1_000));
+        assert_eq!(resume(&s, 1_300).unwrap(), None);
+        assert_eq!(resume(&s, 1_000).unwrap(), Some(1_000));
+        assert_eq!(resume(&s, 999).unwrap(), None);
+    }
+
+    #[test]
+    fn an_open_session_without_auto_lock_resumes_at_any_time() {
+        let mut s = Store::open_in_memory().unwrap();
+        enable(&mut s).unwrap();
+        Gate::default().keep_use(&mut s, 1_000).unwrap();
+        assert_eq!(resume(&s, 1_000_000).unwrap(), Some(1_000));
+    }
+
+    #[test]
+    fn locking_ends_the_session() {
+        let mut s = Store::open_in_memory().unwrap();
+        enable(&mut s).unwrap();
+        let mut gate = Gate::default();
+        gate.share_use(&mut s, 1_000).unwrap();
+        gate.lock(&mut s).unwrap();
+        assert_eq!(resume(&s, 1_000).unwrap(), None);
+        gate.share_use(&mut s, 1_001).unwrap();
+        assert_eq!(resume(&s, 1_001).unwrap(), Some(1_001));
     }
 
     #[test]

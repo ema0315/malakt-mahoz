@@ -244,6 +244,14 @@ impl Db {
         if self.remote {
             return;
         }
+        if self.unlocked && lock::is_enabled(&self.store).unwrap_or(false) {
+            if let Err(error) = self.gate.keep_use(&mut self.store, self.last_input) {
+                eprintln!(
+                    "{}",
+                    say!("ロックを解除した状態を保存できませんでした: {error}", error)
+                );
+            }
+        }
         if self.gate.leave(&mut self.store).is_ok() {
             self.marked = Some(false);
         }
@@ -261,7 +269,7 @@ impl Db {
             }
             None => {}
         }
-        if self.unlocked && lock::auto_after(&self.store).ok().flatten().is_some() {
+        if self.unlocked && turned != Some(false) {
             if let Ok(last) = self.gate.share_use(&mut self.store, self.last_input) {
                 self.last_input = last;
             }
@@ -363,11 +371,25 @@ pub fn record_faults(db: &Entity<Db>, texts: &[gpui_kit::SharedString], cx: &mut
 pub fn init(mut store: Store, cx: &mut App) {
     let _ = store.ensure_self();
     let remote = crate::ipc::is_child(cx);
-    let unlocked = !lock::is_enabled(&store).unwrap_or(false)
-        || !remote && lock::take_over(&mut store, unix_now()).unwrap_or(false);
+    let enabled = lock::is_enabled(&store).unwrap_or(false);
+    let handed = enabled && !remote && lock::take_over(&mut store, unix_now()).unwrap_or(false);
+    let resumed = match enabled && !remote && !handed {
+        true => lock::resume(&store, unix_now()).ok().flatten(),
+        false => None,
+    };
+    let unlocked = !enabled || handed || resumed.is_some();
+    if !unlocked && !remote {
+        if let Err(error) = lock::forget_use(&mut store) {
+            eprintln!(
+                "{}",
+                say!("ロックを解除した状態を消せませんでした: {error}", error)
+            );
+        }
+    }
     let db = cx.new(|_| {
         let mut db = Db::new(store, unlocked);
         db.remote = remote;
+        db.last_input = resumed.unwrap_or(db.last_input);
         db.sync_open_mark(unix_now());
         db
     });
@@ -642,6 +664,35 @@ mod tests {
         cx.update(super::lock_now);
         let turned = gate.turned(&terminal, true, super::unix_now()).unwrap();
         assert_eq!(turned, Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn a_restart_stays_unlocked_until_the_time_to_lock_or_a_lock(
+        a: &mut gpui_kit::TestAppContext,
+        b: &mut gpui_kit::TestAppContext,
+        c: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        lock::enable(&mut store).unwrap();
+        lock::set_auto_after(&mut store, Some(5)).unwrap();
+        let start = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| {
+                crate::init(Store::open(&path).unwrap(), cx);
+                super::locked(cx)
+            })
+        };
+        assert!(start(a));
+        a.update(super::unlock);
+        let used = super::unix_now() - 60;
+        a.update(|cx| super::shared(cx).update(cx, |db, _| db.last_input = used));
+        a.update(super::close_open_mark);
+        assert!(!start(b));
+        b.update(|cx| assert_eq!(super::shared(cx).read(cx).last_input, used));
+        b.update(super::lock_now);
+        b.update(super::close_open_mark);
+        assert!(start(c));
     }
 
     #[gpui_kit::test]
