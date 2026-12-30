@@ -462,7 +462,7 @@ fn published(published: Published) -> Source {
     let asset = |tag: &str, name: &str| serde_json::json!({ "name": name, "browser_download_url": format!("{downloads}{tag}/{name}") });
     let tag = format!("v{}", published.release);
     let normal = format!("malakt-mahoz-v{}-linux-x86_64.tar.gz", published.release);
-    let early_tag = format!("early-{}", published.early);
+    let early_tag = format!("v{}-linux.rc-3", published.release);
     let latest = serde_json::json!({
         "tag_name": tag,
         "assets": [asset(&tag, &normal), asset(&tag, "SHA256SUMS")],
@@ -471,6 +471,7 @@ fn published(published: Published) -> Source {
         latest,
         {
             "tag_name": early_tag,
+            "target_commitish": published.early,
             "prerelease": true,
             "assets": [asset(&early_tag, EARLY), asset(&early_tag, &format!("{EARLY}.sha256"))],
         },

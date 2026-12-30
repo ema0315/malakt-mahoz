@@ -140,7 +140,9 @@ fn early(source: &Source, running: &Running, platform: &str) -> Result<Option<Re
         if release["draft"] == true || release["prerelease"] != true {
             return None;
         }
-        let commit = commit_of(release["tag_name"].as_str()?.strip_prefix("early-")?)?;
+        let (_, count) = release["tag_name"].as_str()?.rsplit_once(".rc-")?;
+        count.parse::<u32>().ok()?;
+        let commit = commit_of(release["target_commitish"].as_str()?)?;
         Some((
             release,
             commit,
