@@ -172,6 +172,7 @@ private struct ReportSheet: View {
                 Txt(tr("文字情報を隠す")).wide()
                 Toggle(hides, tip: tr("文字情報を隠す"), tag: "report-hide") { hides = $0 }
             }
+            .modifier(SwitchRow())
             HStack {
                 Txt(tr("iPhoneを振ってスクショ")).wide()
                 Toggle(shakes, tip: tr("iPhoneを振ってスクショ"), tag: "report-shake") {
@@ -179,6 +180,7 @@ private struct ReportSheet: View {
                     UserDefaults.standard.set(!$0, forKey: Report.off)
                 }
             }
+            .modifier(SwitchRow())
             Btn(tr("コピー"), "copy", fill: .primary, tag: "report-copy", wide: true) {
                 UIPasteboard.general.setData(shown.data, forPasteboardType: UTType.png.identifier)
             }
@@ -198,5 +200,12 @@ extension Mobile {
             try? await Task.sleep(nanoseconds: 300_000_000)
             if let stage { Report.open(stage, self) }
         }
+    }
+}
+
+private struct SwitchRow: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, s(3)).padding(.vertical, s(2))
+            .background(RoundedRectangle(cornerRadius: Round.menu, style: .circular).fill(C.secondary.opacity(0.5)))
     }
 }
