@@ -2028,7 +2028,7 @@ private struct ModelSheet: View {
 
     private func link(_ tag: String, _ label: String, _ value: String, mark: Badged? = nil, run: @escaping () -> Void) -> some View {
         HStack(spacing: s(2)) {
-            Txt(label, lines: 1)
+            Txt(label, lines: 1).layoutPriority(1)
             Spacer(minLength: s(2))
             if !value.isEmpty { Quiet(value, lines: 1) }
             if let mark { Mark(mark) }
