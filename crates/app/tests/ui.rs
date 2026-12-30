@@ -25739,3 +25739,26 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
     cx.run_until_parked();
     assert_eq!(granted(cx).len(), 11);
 }
+
+fn an_unsent_task_keeps_the_app_busy_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let apart = here.app.is_some();
+    assert_eq!(
+        why_busy_left_alone(&mut parent, apart.then_some(&mut on)),
+        None
+    );
+    click_task_here(&mut on, &here, "quick-add");
+    ui(&mut on, here.window, |window, cx| {
+        type_text(window, "たそうだこ", cx)
+    });
+    assert_eq!(
+        why_busy_left_alone(&mut parent, apart.then_some(&mut on)),
+        Some(malakt_mahoz::idle::Why::Draft)
+    );
+}
+every_task_place!(
+    every_task_place_keeps_the_app_busy_while_a_task_is_unsent,
+    an_unsent_task_keeps_the_app_busy_here
+);

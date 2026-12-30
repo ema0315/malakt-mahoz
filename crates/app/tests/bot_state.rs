@@ -16,6 +16,7 @@ use malakt_ai::Provider;
 use malakt_core::bots::{AiBot, BotPatch};
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::ai::{self, Item, Session};
+use malakt_mahoz::idle::Why;
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::{db, AiConfig, AiPane, MainView, Modal};
 use serde_json::{json, Value};
@@ -15495,4 +15496,26 @@ fn opens_the_sign_in_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_opens_the_sign_in_in_a_terminal,
     opens_the_sign_in_in_a_terminal_here
+);
+
+fn an_unsent_message_keeps_the_app_busy_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let apart = here.app.is_some();
+    assert_eq!(why_busy_left_alone(cx, apart.then_some(&mut on)), None);
+    let chat = here.chat.clone();
+    ui(&mut on, here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        type_text(window, "どこで生れたか", cx);
+    });
+    assert_eq!(
+        why_busy_left_alone(cx, apart.then_some(&mut on)),
+        Some(Why::Draft),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_keeps_the_app_busy_while_a_message_is_unsent,
+    an_unsent_message_keeps_the_app_busy_here
 );
