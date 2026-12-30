@@ -4150,6 +4150,8 @@ pub fn save_note(shell: &Shell, folder: &str) -> String {
     save_rule(&place)
 }
 
+const INSTRUCTIONS_HEAD: &str = "ユーザーが決めた、この bot へのインストラクションです。";
+
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
         "\n\nあなたは「{}」という名前の AI bot です（bot の ID: {}）。\
@@ -4159,7 +4161,7 @@ pub fn bot_prompt(bot: &AiBot) -> String {
     );
     if !bot.instructions.trim().is_empty() {
         text.push_str(&format!(
-            "\n\nユーザーが決めた、この bot へのインストラクションです。いつも従ってください。\
+            "\n\n{INSTRUCTIONS_HEAD}いつも従ってください。\
              上の指示（返事の長さや書き方など）と違うことが書いてあれば、インストラクションのほうに従ってください。\n{}",
             bot.instructions.trim()
         ));
@@ -4681,7 +4683,10 @@ const TALKERS_ONLY: [&str; 2] = ["- 「開け」", "These instructions are in En
 pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
-    let head = head.split("\n\nあなたは「").next().unwrap_or_default();
+    let (head, persona) = head.split_once("\n\nあなたは「").unwrap_or((head, ""));
+    let instructions = persona
+        .find(INSTRUCTIONS_HEAD)
+        .map_or("", |at| persona[at..].trim_end());
     let used = |line: &&str| uses_only(line, given);
     let lines: Vec<&str> = head
         .lines()
@@ -4689,7 +4694,12 @@ pub fn work_lines(system: &str, given: &[&str]) -> String {
         .filter(|line| !TALKERS_ONLY.iter().any(|words| line.contains(words)))
         .filter(used)
         .collect();
-    format!("{}\n\n{skills}", lines.join("\n").trim())
+    let lines = lines.join("\n");
+    [lines.trim(), instructions, skills]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
         .trim()
         .to_owned()
 }
@@ -5875,6 +5885,29 @@ mod tests {
         assert!(app_prompt().contains(REPORT_STUCK));
         assert!(NOTICE_TASKS.contains("ask once in one short sentence whether to add it"));
         assert!(NOTICE_TASKS.contains("add it without asking"));
+    }
+
+    #[test]
+    fn a_worker_is_told_the_rules_of_tools_it_reads_later_and_the_instructions_of_the_bot() {
+        use crate::toolbox;
+        let mut store = Store::open_in_memory().unwrap();
+        let mut bot = store.main_ai_bot().unwrap();
+        bot.instructions = "q7xk2mvp".into();
+        let system = system_prompt_as(Some(&bot), "w4n9zt");
+        let offered = toolbox::worker(every_tool(), &[]);
+        let reach = toolbox::reach(&offered, &every_tool());
+        let names: Vec<&str> = reach.iter().map(String::as_str).collect();
+        let told = work_lines(&system, &names);
+        for words in [
+            "Never retry a failed Slack link.",
+            "create_routine",
+            "add_urls",
+            "q7xk2mvp",
+            "w4n9zt",
+        ] {
+            assert!(told.contains(words), "{words}");
+        }
+        assert!(!told.contains("あなたは「"));
     }
 
     #[test]

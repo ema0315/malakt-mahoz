@@ -342,6 +342,18 @@ fn guide_tokens(names: &[&str]) -> u64 {
         .sum()
 }
 
+pub fn reach(offered: &[ToolDef], all: &[ToolDef]) -> Vec<String> {
+    let reads = offered.iter().any(|t| t.name == READ_TOOLS);
+    let read_later = all
+        .iter()
+        .filter(|t| reads && !TALK_ONLY.contains(&t.name.as_ref()));
+    offered
+        .iter()
+        .chain(read_later)
+        .map(|t| t.name.to_string())
+        .collect()
+}
+
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
     let named: &[&str] = if wanted.is_empty() { &CORE } else { wanted };
     let (mut sent, rest): (Vec<ToolDef>, Vec<ToolDef>) = all
