@@ -479,6 +479,15 @@ fn the_iphone_early_build_is_asked_for_only_after_its_tests_on_main() {
 }
 
 #[test]
+fn the_iphone_device_build_runs_after_the_tests_even_when_they_failed() {
+    let workflow = checked_out(script("../.github/workflows/ios.yml"));
+    let (_, device) = workflow.split_once("\n  ios-device:\n").unwrap();
+    assert!(device.starts_with("    needs: ios\n    if: ${{ !cancelled() && !inputs.only }}\n"));
+    let (_, phone) = workflow.split_once("\n  ios:\n").unwrap();
+    assert!(phone.starts_with("    runs-on: [self-hosted, macOS]\n"));
+}
+
+#[test]
 fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
     let early = checked_out(script("../.github/workflows/early.yml"));
     let release = checked_out(script("../.github/workflows/release.yml"));

@@ -268,7 +268,9 @@ fn chosen_phone_tests_never_pass_on_main() {
     )
     .unwrap();
     let (device, phone) = workflow.split_once("\n  ios:\n").unwrap();
-    assert!(device.contains("\n  ios-device:\n    if: ${{ !inputs.only }}\n"));
+    assert!(device.contains(
+        "\n  ios-device:\n    needs: ios\n    if: ${{ !cancelled() && !inputs.only }}\n"
+    ));
     assert!(phone.contains(
         "        if: inputs.only && github.ref == 'refs/heads/main'\n        run: exit 1\n"
     ));
