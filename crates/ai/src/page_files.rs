@@ -135,6 +135,9 @@ mod filling {
         fn veil_value(&self, value: &mut Value) {
             match value {
                 Value::String(text) => *text = self.veil_text(text),
+                Value::Array(_) if self.encoded.contains(&value.to_string()) => {
+                    *value = Value::String(say!("（送った中身）").into())
+                }
                 Value::Array(items) => items.iter_mut().for_each(|v| self.veil_value(v)),
                 Value::Object(map) => {
                     *map = std::mem::take(map)
@@ -305,7 +308,7 @@ mod filling {
         let sent = match (form, payload) {
             ("bytes", _) => {
                 veil_later(text.to_owned(), VEIL_CLIPPED_FROM, encoded);
-                return json!(text.as_bytes());
+                return veiled_bytes(text.as_bytes(), VEIL_CLIPPED_FROM, encoded);
             }
             ("text", _) => text.to_owned(),
             ("data_url", Some(_)) => url.to_owned(),
@@ -321,6 +324,14 @@ mod filling {
         if sent.len() >= from {
             encoded.push(sent);
         }
+    }
+
+    fn veiled_bytes(bytes: &[u8], from: usize, encoded: &mut Vec<String>) -> Value {
+        let sent = json!(bytes);
+        if bytes.len() >= from {
+            encoded.push(sent.to_string());
+        }
+        sent
     }
 
     fn named(asked: &str) -> Result<PathBuf, String> {
@@ -359,7 +370,7 @@ mod filling {
         encoded: &mut Vec<String>,
     ) -> Result<Value, String> {
         Ok(match form {
-            "bytes" => json!(bytes),
+            "bytes" => veiled_bytes(&bytes, veil_from, encoded),
             "text" => {
                 let text = files::decode_text(&bytes).ok_or_else(|| {
                     say!(
@@ -514,6 +525,15 @@ mod tests {
             serde_json::from_str(&filled.veil(r#"{"ok":true,"echo":"true"}"#.into())).unwrap();
         assert_eq!(told["ok"], true);
         assert_ne!(told["echo"], "true");
+    }
+
+    #[test]
+    fn an_echo_of_the_sent_bytes_is_hidden_from_the_answer() {
+        let clip = Clip::Text("y9fz3wqd".into());
+        let ask = json!({"$clipboard": true, "as": "bytes"});
+        let filled = fill(&ask, Some(&clip), &Made::new()).unwrap();
+        let told = filled.veil(json!({"echo": filled.input}).to_string());
+        assert!(!told.contains(&filled.input.to_string()), "{told}");
     }
 
     #[test]
