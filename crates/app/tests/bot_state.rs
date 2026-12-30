@@ -15435,3 +15435,64 @@ every_place_for_each!(
         ),
     }
 );
+
+#[cfg(unix)]
+fn opens_the_sign_in_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let sh = profile("sh", "/bin/sh");
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = match spot {
+        Spot::Child => session(cx),
+        _ => on.update(|cx| here.chat.read(cx).session().clone()),
+    };
+    world.reply(text_reply("吾輩は猫である。"));
+    say_here(cx, &here, "名前はまだ無い。");
+    wait_here(cx, &here, "どこで生れたか");
+    let at = cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items.push(Item::Error(
+                "goose にサインインしていません。ターミナルで goose を開いてサインインしてください"
+                    .into(),
+            ));
+            cx.notify();
+            s.items.len() - 1
+        })
+    });
+    let button: (&str, usize) = ("ai-sign-in", at);
+    for _ in 0..300 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if found_here(cx, &here, button) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    click_here(cx, &here, button);
+    let typed = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let terms = malakt_mahoz::term::shared(cx).read(cx);
+            terms
+                .active_tab()
+                .is_some_and(|tab| tab.terminal.tail(50).contains("goose configure"))
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if typed(cx) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(typed(cx), "{spot:?}");
+    cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
+}
+#[cfg(unix)]
+every_place!(
+    every_place_opens_the_sign_in_in_a_terminal,
+    opens_the_sign_in_in_a_terminal_here
+);
