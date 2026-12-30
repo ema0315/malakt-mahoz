@@ -4,7 +4,10 @@
   const sounding = new Set();
   const below = new Map();
   const before = new Map();
-  const text = (el) => String(el.isContentEditable ? el.textContent : el.value ?? "");
+  const text = (el) =>
+    el.isContentEditable
+      ? el.innerHTML.replace(/(<br>)+$/, "")
+      : String(el.value ?? "");
   const written = (el) => {
     if (!el.isConnected) return false;
     if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
@@ -58,13 +61,29 @@
       true,
     );
   }
+  let watching;
+  const sweep = () => {
+    const here = new Set([...document.querySelectorAll("iframe")].map((f) => f.contentWindow));
+    const gone = [...below.keys()].filter((w) => !here.has(w));
+    if (!gone.length) return;
+    for (const w of gone) below.delete(w);
+    tell();
+  };
   window.addEventListener("message", (e) => {
     const state = e.data && e.data.malaktBusy;
     if (!state || !e.source) return;
     below.set(e.source, state);
-    if (!top) tell();
+    if (top) return;
+    if (!watching) {
+      watching = new MutationObserver(sweep);
+      watching.observe(document, { childList: true, subtree: true });
+    }
+    tell();
   });
-  if (!top) return;
+  if (!top) {
+    tell();
+    return;
+  }
   Object.defineProperty(window, "__malaktBusy", {
     value: () => {
       const state = all();
