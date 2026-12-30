@@ -107,7 +107,7 @@ private struct Photo: View {
     }
 
     @ViewBuilder private func shown(_ raw: UIImage) -> some View {
-        let picture = Scenery.wall(raw)
+        let picture = Scenery.wall(raw, own: true)
         switch layer.text("fit") {
         case "contain": Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity, maxHeight: .infinity)
         case "fill": Image(uiImage: picture).resizable()

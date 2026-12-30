@@ -1707,7 +1707,8 @@ private let turnLimit = 120
         let source = CGImageSourceCreateWithData(data as CFData, nil)
         let told = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
         let words = (told?[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyPNGDescription] as? String ?? ""
-        check(words.hasPrefix("list · "), "the picture of a shake names its screen, not what is on it: \(words)")
+        check(words.hasPrefix("list.workspace.open · "), "the picture of a shake names its screen, not what is on it: \(words)")
+        check(words.contains("v\(Mobile.version) · ") && !words.contains(made), "the picture of a shake tells the version and carries no name or id: \(words)")
         guard let image = source.flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }), let pixels = image.dataProvider?.data as Data? else {
             throw Failure("picture of a shake")
         }
@@ -1755,6 +1756,17 @@ private let turnLimit = 120
         await tap("設定")
         await rest()
         check(covered() < 0.5, "only words and pictures of the settings are hidden")
+        UIPasteboard.general.items = []
+        window.motionEnded(.motionShake, with: nil)
+        await tap("report-copy")
+        await wait("picture of the settings copied") { UIPasteboard.general.hasImages }
+        let paged = CGImageSourceCreateWithData((UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()) as CFData, nil)
+        let kept = paged.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        check("\(kept ?? [:])".contains("dialog:Settings.settings."), "the picture of a shake names the page of the settings")
+        await tap("report-close")
+        await wait("report put away over the settings") { m.layers.stack.count == 1 }
+        m.layers.clear()
+        await wait("settings put away") { m.layers.stack.isEmpty }
         m.window.go(Place("list", made))
         await rest()
         try await act("delete_workspace", ["id": made])

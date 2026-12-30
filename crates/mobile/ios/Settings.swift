@@ -14,6 +14,11 @@ private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
 private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiAcpShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
 
 extension Mobile {
+    var settingsShown: String {
+        guard let sheet = SettingsSheet.current, sheet.pages.indices.contains(sheet.here.page) else { return "" }
+        return sheet.pages[sheet.here.page].selfID
+    }
+
     func settings(_ section: String = "", _ about: String = "", fitting: String = "") {
         self.fitting = fitting
         layers.dialog(tr("設定"), width: u(860), tall: true, bare: true) { [self] layer in
@@ -220,6 +225,7 @@ private final class Spots {
 }
 
 @MainActor private final class SettingsSheet {
+    static weak var current: SettingsSheet?
     private var mark = ""
     private var edition = 0
     var seat: Seat?
@@ -265,6 +271,7 @@ private struct SettingsBody: View {
         #if NAVIGATION_TEST
         let _ = Drawn.marked("settings", mark)
         #endif
+        let _ = SettingsSheet.current = sheet
         let _ = (sheet.seat, sheet.rail, sheet.pages, sheet.arrange) = (seat, rail, pages, arrange)
         let _ = (sheet.about, sheet.find, sheet.section, sheet.close) = (about, find, aimed, close)
         let _ = sheet.seek = { [find = $find] in find.wrappedValue = $0 }
