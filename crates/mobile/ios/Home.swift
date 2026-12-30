@@ -23,7 +23,7 @@ struct HomePage: View {
                         SpaceCard(space: space) { window.go(Place("list", space.selfID)) }
                     }
                 }
-                .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
+                .padding(EdgeInsets(top: s(3), leading: EDGE, bottom: s(6), trailing: EDGE))
             }
             .accessibilityIdentifier("home")
         }
