@@ -29,7 +29,12 @@ fn after(item: &Item) -> Option<Item> {
             path: PathBuf::new(),
             image: false,
         }]),
-        Item::Files(_) => Item::Assistant("名前はまだ無い。".into()),
+        Item::Files(_) => Item::Made(vec![ShownFile {
+            name: "t4hz9w.png".into(),
+            path: PathBuf::new(),
+            image: true,
+        }]),
+        Item::Made(_) => Item::Assistant("名前はまだ無い。".into()),
         Item::Assistant(_) => Item::Choices(vec!["y64ncr".into(), "rsv9ct".into()]),
         Item::Choices(_) => Item::Tool {
             summary: "q3w8rn".into(),

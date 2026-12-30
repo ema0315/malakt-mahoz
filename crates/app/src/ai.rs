@@ -12873,6 +12873,24 @@ impl Session {
         tools::confirmation_text(store, name, &call.args, &self.turn_shell)
     }
 
+    async fn view_image(args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
+        let shelf = malakt_ai::files::Shelf::new(files_dir());
+        let path = args.get("path").and_then(Value::as_str).unwrap_or_default();
+        let shot = match path.is_empty() {
+            true => Some(crate::browser::shoot_page(args, cx).await?),
+            false => None,
+        };
+        let path = PathBuf::from(path);
+        cx.background_executor()
+            .spawn(async move {
+                malakt_words::built_in(|| match shot {
+                    Some(png) => shelf.view_bytes("page.png", png),
+                    None => shelf.view(&path),
+                })
+            })
+            .await
+    }
+
     fn note_page(
         this: &Live,
         call: &ToolCall,
@@ -13052,22 +13070,10 @@ impl Session {
                     Err(e) => failed(e),
                 }
             }
-            tools::VIEW_IMAGE => {
-                let Some(path) = call.args.get("path").and_then(Value::as_str) else {
-                    return failed(say!("path が必要です").into());
-                };
-                let (path, dir) = (PathBuf::from(path), files_dir());
-                let done = cx
-                    .background_executor()
-                    .spawn(async move {
-                        malakt_words::built_in(|| malakt_ai::files::Shelf::new(dir).view(&path))
-                    })
-                    .await;
-                match done {
-                    Ok(output) => Ok(Ok(output)),
-                    Err(e) => failed(e),
-                }
-            }
+            tools::VIEW_IMAGE => match Self::view_image(&call.args, cx).await {
+                Ok(output) => Ok(Ok(output)),
+                Err(e) => failed(e),
+            },
             tools::GENERATE_IMAGE | tools::GENERATE_SPEECH => {
                 match Self::generate_media(this, config, name, &call.args, cx).await {
                     Ok(output) => Ok(Ok(output)),

@@ -6178,6 +6178,46 @@ pub async fn read_page(
     Ok(rx)
 }
 
+pub async fn shoot_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<Vec<u8>, String> {
+    let (_, engine, _) = page_engine(args, cx).await?;
+    let (tx, rx) = async_channel::bounded(1);
+    engine.snapshot(Box::new(move |image| {
+        let _ = tx.try_send(image);
+    }))?;
+    let mut waited = Duration::ZERO;
+    let image = loop {
+        if let Ok(image) = rx.try_recv() {
+            break image?;
+        }
+        if waited >= READER_WAIT {
+            return Err(say!("ページの画像を撮れませんでした").into());
+        }
+        cx.background_executor().timer(READER_STEP).await;
+        waited += READER_STEP;
+    };
+    cx.background_executor()
+        .spawn(async move { png_of(&image) })
+        .await
+}
+
+fn png_of(image: &RenderImage) -> Result<Vec<u8>, String> {
+    let fail = || say!("ページの画像を撮れませんでした").to_owned();
+    let size = image.size(0);
+    let mut pixels = image.as_bytes(0).ok_or_else(fail)?.to_vec();
+    pixels
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .for_each(|p| p.swap(0, 2));
+    let picture = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
+        .ok_or_else(fail)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|_| fail())?;
+    Ok(png.into_inner())
+}
+
 async fn page_engine(
     args: &Value,
     cx: &mut gpui_kit::AsyncApp,

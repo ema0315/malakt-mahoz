@@ -688,7 +688,14 @@ impl Shelf {
     }
 
     pub fn view(&self, path: &Path) -> Result<String, String> {
-        let part = self.put_path(path)?;
+        Self::shown(self.put_path(path)?)
+    }
+
+    pub fn view_bytes(&self, name: &str, bytes: Vec<u8>) -> Result<String, String> {
+        Self::shown(self.put(name, bytes)?)
+    }
+
+    fn shown(part: FilePart) -> Result<String, String> {
         if !part.is_image() || part.data.is_none() {
             return Err(say!("「{name}」は画像として見られません", name = part.name));
         }

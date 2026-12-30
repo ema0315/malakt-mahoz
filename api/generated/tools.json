@@ -3505,17 +3505,18 @@
     {
       "name": "view_image",
       "group": "data",
-      "description": "ユーザーの PC の画像ファイルを自分の目で見る。path は絶対パス。画像そのものが次の入力に入るので、中身を読める。スクリーンショットや、ほかのツールで保存した画像を確かめるときに使う。",
+      "description": "ユーザーの PC の画像を自分の目で見る。画像そのものが次の入力に入るので、中身を読める。path は画像ファイルの絶対パス。path を省くと、アプリ内ブラウザのページの見えている範囲を撮って見る。tab でタブを選び、省くとユーザーが見ているタブ。タスクやコメントの添付の画像は、stage_files で書き出してから path に渡す。",
       "input_schema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string"
+          },
+          "tab": {
+            "type": "integer"
           }
         },
-        "required": [
-          "path"
-        ],
+        "required": [],
         "additionalProperties": false
       },
       "in_app_only": true

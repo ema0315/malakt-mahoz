@@ -17,8 +17,9 @@ pub enum Fault {
 
 pub type Run = dyn Fn(&[String], &Path) -> io::Result<Output>;
 
-static KEPT: LazyLock<Mutex<HashMap<(String, u64), Arc<Vec<FilePart>>>>> =
-    LazyLock::new(Default::default);
+type Frames = HashMap<(String, u64), Arc<Vec<FilePart>>>;
+
+static KEPT: LazyLock<Mutex<Frames>> = LazyLock::new(Default::default);
 
 pub const INSTALL: &str = if cfg!(windows) {
     "winget install ffmpeg"

@@ -39,8 +39,9 @@ pub struct Read {
     pub note: Option<String>,
 }
 
-static KEPT: LazyLock<Mutex<HashMap<(String, Limits), Arc<Read>>>> =
-    LazyLock::new(Default::default);
+type Reads = HashMap<(String, Limits), Arc<Read>>;
+
+static KEPT: LazyLock<Mutex<Reads>> = LazyLock::new(Default::default);
 
 pub fn read(part: &FilePart, limits: Limits) -> Arc<Read> {
     let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
