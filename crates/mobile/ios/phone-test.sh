@@ -33,6 +33,7 @@ each_lane() {
   return "$failed"
 }
 
+boot() { bash "$ios/simulator-test.sh" "$version" boot; }
 prepare() { MALAKT_BUSY=1 GITHUB_ENV=/dev/null bash "$ios/simulator-test.sh" "$version" prepare; }
 stop() {
   . "$ios/simulator.sh" "$version"
@@ -159,6 +160,7 @@ work() {
 }
 
 case "$phase" in
+boot) each_lane boot ;;
 prepare)
   rm -rf "$room" "$results"
   mkdir -p "$room/order" "$room/taken" "$results"

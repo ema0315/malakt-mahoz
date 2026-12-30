@@ -2,7 +2,7 @@
 set -euo pipefail
 . crates/mobile/ios/simulator.sh
 phase=${2:-all}
-case "$phase" in all|prepare|launch|navigation) ;; *) exit 2 ;; esac
+case "$phase" in all|boot|prepare|launch|navigation) ;; *) exit 2 ;; esac
 device=${MALAKT_TEST_DEVICE:-$device}
 data=
 printed=0
@@ -45,14 +45,23 @@ finish() {
     grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true
   fi
 }
-trap finish EXIT
-if [[ "$phase" == prepare || "$phase" == all ]]; then
-  stage "Boot iOS $version"
+fresh() {
   if own; then
     xcrun simctl shutdown "$device" 2>/dev/null || true
     xcrun simctl erase "$device"
   fi
   software_keyboard
+}
+if [[ "$phase" == boot ]]; then
+  stage "Start iOS $version"
+  fresh
+  xcrun simctl boot "$device"
+  exit 0
+fi
+trap finish EXIT
+if [[ "$phase" == prepare || "$phase" == all ]]; then
+  stage "Boot iOS $version"
+  if [ -z "${MALAKT_BOOTED:-}" ]; then fresh; fi
   xcrun simctl bootstatus "$device" -b
   language=${MALAKT_ENGLISH:+en-US}
   language=${language:-ja-JP}

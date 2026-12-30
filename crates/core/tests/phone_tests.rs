@@ -315,3 +315,14 @@ fn finger_tests_that_need_a_prepared_app_run_on_it_one_at_a_time() {
         assert!(phone.contains(&format!("={name}\n")), "{name}");
     }
 }
+
+#[test]
+fn every_simulator_is_started_before_the_build() {
+    let phone = Phone::new();
+    let done = phone.tested("boot", &[("MALAKT_SIMULATORS", "2")]);
+    assert!(done.status.success(), "{done:?}");
+    assert_eq!(
+        phone.ran(),
+        ["simulator-test.sh boot||", "simulator-test.sh boot||"]
+    );
+}

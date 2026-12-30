@@ -96,6 +96,11 @@ jobs:
           go-version-file: crates/mobile/gh/go.mod
           cache: false
       - run: rustup target add aarch64-apple-ios-sim
+      - name: ビルドの間にシミュレーターを起動する
+        timeout-minutes: 10
+        run: |
+          bash crates/mobile/ios/phone-test.sh 27 boot
+          echo "MALAKT_BOOTED=1" >> "$GITHUB_ENV"
       - run: sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator
       - run: |
           sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh simulator-test
