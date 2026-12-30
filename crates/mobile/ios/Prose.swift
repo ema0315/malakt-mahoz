@@ -116,15 +116,33 @@ private struct Block: View {
         case "heading": Heading(m: m, block: block, before: before, size: size, depth: depth, last: last)
         case "text": Spans(m, block.rows("spans"), size: size).padding(.bottom, gap)
         case "quote":
-            Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(coated ? ink?.opacity(0.85) : C.mutedText)
-                .room(wide).padding(.leading, rem(size * 0.9)).leftLine(2, coated ? ink?.opacity(0.6) : nil).padding(.bottom, gap)
+            Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(coated ? ink : C.mutedText)
+                .room(wide).padding(.leading, rem(size * 0.9)).padding(.trailing, rem(size * 0.6)).padding(.vertical, s(1))
+                .leftLine(2, coated ? ink?.opacity(0.6) : nil).background(coated ? shade(ink ?? C.foreground) : C.muted)
+                .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular)).padding(.bottom, gap)
         case "list": Items(m: m, list: block, size: size, depth: depth, wide: wide).room(wide).padding(.bottom, gap)
         case "code": Code(m, block.text("lang"), block.text("text")).padding(.bottom, gap)
-        case "table": Grid(m: m, block: block, size: size).padding(.bottom, gap)
+        case "table": Grid(m: m, block: block, size: size).modifier(Solid()).padding(.bottom, gap)
         case "image": Picture(m, block).padding(.bottom, gap)
-        case "rule": Rule().wide().padding(.vertical, rem(size * 1.6))
+        case "rule": Rule(color: coated ? ink?.opacity(0.6) : nil).wide().padding(.vertical, rem(size * 1.6))
         default: EmptyView()
         }
+    }
+}
+
+private func shade(_ ink: Color) -> Color {
+    var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+    UIColor(ink).getRed(&red, green: &green, blue: &blue, alpha: nil)
+    return (0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.6 ? Color.black : Color.white).opacity(0.18)
+}
+
+private struct Solid: ViewModifier {
+    @Environment(\.ink) private var ink
+    @Environment(\.coated) private var coated
+
+    func body(content: Content) -> some View {
+        content.environment(\.coated, false).ink(coated ? C.foreground : ink)
+            .background { if coated { RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background) } }
     }
 }
 
@@ -179,7 +197,7 @@ private struct Items: View {
                 HStack(alignment: .top, spacing: 0) {
                     mark(items[at], at, indent)
                     Blocks(m: m, blocks: items[at].rows("blocks"), size: size, depth: depth + 1, item: true, wide: wide)
-                        .ink(items[at].flag("checked") ? C.mutedText : ink).room(wide)
+                        .ink(items[at].flag("checked") && !coated ? C.mutedText : ink).room(wide)
                 }
                 .padding(.top, at > 0 ? rem(size * 0.25) : 0)
             }
