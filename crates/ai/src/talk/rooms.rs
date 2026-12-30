@@ -298,9 +298,11 @@ fn seat_of(rows: &[Value], olds: &[Value], at: usize) -> Option<usize> {
         true => Some(at),
         false => rows.iter().position(is),
     };
-    let fewer = rows.iter().filter(|row| worded(row)).count()
-        < olds.iter().filter(|row| worded(row)).count();
-    if fewer && rows.get(at).is_some_and(found) {
+    if rows.get(at).is_some_and(worded) {
+        return Some(at);
+    }
+    let count = |rows: &[Value]| rows.iter().filter(|row| worded(row)).count();
+    if rows.get(at).is_some_and(found) && count(rows) < count(olds) {
         return Some(at);
     }
     near(&worded).or_else(|| near(&found))
