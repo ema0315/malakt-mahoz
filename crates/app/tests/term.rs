@@ -3242,3 +3242,28 @@ fn terminals_come_back_after_a_smart_update(cx: &mut TestAppContext) {
         assert_eq!(terms.active, Some(first.id));
     });
 }
+
+#[gpui_kit::test]
+fn a_shell_waiting_in_a_builtin_read_keeps_the_app_busy(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(vec![profile("bash", "/bin/bash")], cx)
+        });
+    });
+    open_terminal(cx, window);
+    let until = |cx: &mut TestAppContext, expected: Option<Why>| {
+        for _ in 0..100 {
+            if why_busy_left_alone(cx, None) == expected {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{expected:?}");
+    };
+    until(cx, None);
+    run(cx, window, "read q7xk2mvp");
+    until(cx, Some(Why::Terminal));
+    press(cx, window, "enter");
+    until(cx, None);
+}

@@ -9196,3 +9196,104 @@ every_shell_place!(
     every_shell_place_keeps_a_page_shown_by_a_bot_in_the_browser,
     a_page_shown_by_a_bot_stays_in_the_browser_here
 );
+
+fn an_approved_call_stays_on_its_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let approved = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    let call = malakt_ai::ToolCall {
+        id: "h5nq2bfa".into(),
+        name: "call_page_tool".into(),
+        args: json!({"name": "q7xk2mvp", "input": {"v": "w3nd8kfa"}}),
+    };
+    let conversation = format!("{spot:?}");
+    on.update(|cx| browser::show_call(&conversation, &call, cx));
+    add_tab(&mut on, window, "ブラウザ");
+    let other = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "w3n8c5rd.example/b", "enter");
+    pump(cx, &mut on);
+    for tab in [approved, other] {
+        *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": true, "result": "null"}));
+    }
+    let shown = browser::shown_call(&conversation, &call);
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    let args = call.args.clone();
+    on.update(|cx| {
+        cx.spawn(async move |cx| {
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, shown, cx).await);
+        })
+        .detach();
+    });
+    for _ in 0..40 {
+        pump(cx, &mut on);
+        if answer.borrow().is_some() {
+            break;
+        }
+        on.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(told["tab"], approved, "{spot:?}");
+    let started = |tab: u64| {
+        let fake = world.fake(tab);
+        let calls = fake.calls.borrow();
+        calls.iter().any(|c| c.contains("__malaktWebMcp.start"))
+    };
+    assert!(started(approved), "{spot:?}");
+    assert!(!started(other), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_calls_the_page_tool_on_the_approved_page,
+    an_approved_call_stays_on_its_page_here
+);
+
+fn another_bot_leaves_the_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on, _held) = (here.window, here.app, here.world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    add_tab(&mut on, window, "ブラウザ");
+    pump(cx, &mut on);
+    on.update(|cx| {
+        let bot = ("x9rt4kzd".into(), "h5nq2bfa".into());
+        browser::note_bot(&json!({"tab": tab}), "{}", bot, cx)
+    });
+    pump(cx, &mut on);
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    cx.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tabs": [tab]});
+            *slot.borrow_mut() = Some(browser::finish_pages(&args, "m3vd8wpa", cx).await);
+        })
+        .detach();
+    });
+    for _ in 0..40 {
+        pump(cx, &mut on);
+        if answer.borrow().is_some() {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(
+        told,
+        json!({"closed": [], "kept": [{"tab": tab, "why": "ほかの bot が使っています"}]}),
+        "{spot:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_keeps_a_page_another_bot_uses,
+    another_bot_leaves_the_page_here
+);

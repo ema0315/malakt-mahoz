@@ -6929,6 +6929,31 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some(url.as_ref()));
     }
 
+    #[gpui_kit::test]
+    fn each_conversation_keeps_the_clipboard_it_was_asked_about(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| crate::init(malakt_core::Store::open_in_memory().unwrap(), cx));
+        let call = super::ToolCall {
+            id: "h5nq2bfa".into(),
+            name: "call_page_tool".into(),
+            args: serde_json::json!({
+                "name": "q7xk2mvp",
+                "input": {"k3vb8wza": {"$clipboard": true, "as": "text"}},
+            }),
+        };
+        for (conversation, text) in [("m3vd8wpa", "w3nd8kfa"), ("p2hw7ncv", "z8gm4pnd")] {
+            cx.update(|cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
+                super::show_call(conversation, &call, cx);
+            });
+        }
+        for (conversation, text) in [("m3vd8wpa", "w3nd8kfa"), ("p2hw7ncv", "z8gm4pnd")] {
+            let copied = super::Clip::Text(text.into());
+            let shown = super::shown_call(conversation, &call).unwrap();
+            assert_eq!(shown.clip, Some(super::fingerprint(Some(&copied))));
+            assert!(super::shown_call(conversation, &call).is_none());
+        }
+    }
+
     #[test]
     fn a_read_page_lists_its_tools_only_when_it_has_some() {
         let read = |tools: serde_json::Value| {

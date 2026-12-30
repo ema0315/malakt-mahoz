@@ -636,3 +636,33 @@ fn a_mirror_made_after_events_gets_them_after_the_state(
         assert_eq!(copy.tail, "p6jn3bxw");
     });
 }
+
+#[gpui_kit::test]
+fn settings_changed_by_another_process_reach_the_running_app(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    cx.update(|cx| malakt_mahoz::init(malakt_core::Store::open(&path).unwrap(), cx));
+    cx.update(malakt_mahoz::db::watch);
+    cx.run_until_parked();
+    let mut outside = malakt_core::Store::open(&path).unwrap();
+    outside
+        .set_setting("browser.tab_beside", Some("1"))
+        .unwrap();
+    outside
+        .set_setting("browser.download_rules", Some(r#"{"ask":true}"#))
+        .unwrap();
+    malakt_core::settings::ARRANGE
+        .write(&mut outside, !malakt_core::settings::ARRANGE.standard)
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(malakt_mahoz::term::shared(cx).read(cx).tabs_beside);
+        assert!(malakt_mahoz::downloads::shared(cx).read(cx).rules.ask);
+        assert_eq!(
+            malakt_mahoz::ai::shared(cx).read(cx).arrange,
+            !malakt_core::settings::ARRANGE.standard
+        );
+    });
+}
