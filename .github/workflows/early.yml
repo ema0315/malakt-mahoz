@@ -8,7 +8,7 @@ on:
         description: テストが通った OS
         required: true
         type: choice
-        options: [linux-x86_64, macos-aarch64, windows-x86_64]
+        options: [linux-x86_64, macos-aarch64, windows-x86_64, ios-arm64]
       commit:
         description: テストが通った main のコミット
         required: true
@@ -20,14 +20,14 @@ permissions:
 jobs:
   wait:
     name: 手元の Mac が空くのを待つ
-    if: inputs.os == 'macos-aarch64'
+    if: inputs.os == 'macos-aarch64' || inputs.os == 'ios-arm64'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
       contents: read
       actions: read
     concurrency:
-      group: early-wait-macos-aarch64
+      group: early-wait-${{ inputs.os }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
@@ -39,7 +39,7 @@ jobs:
     name: ビルド（${{ inputs.os }}）
     needs: wait
     if: ${{ !cancelled() && (needs.wait.result == 'success' || needs.wait.result == 'skipped') }}
-    runs-on: ${{ fromJSON(inputs.os == 'macos-aarch64' && '["self-hosted","macOS"]' || inputs.os == 'windows-x86_64' && '"windows-latest"' || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON((inputs.os == 'macos-aarch64' || inputs.os == 'ios-arm64') && '["self-hosted","macOS"]' || inputs.os == 'windows-x86_64' && '"windows-latest"' || '"ubuntu-24.04"') }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -53,10 +53,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit }}
-          clean: ${{ inputs.os != 'macos-aarch64' }}
+          clean: ${{ inputs.os != 'macos-aarch64' && inputs.os != 'ios-arm64' }}
       - uses: ./.github/actions/setup
         with:
           save-cache: 'false'
+          phone: ${{ inputs.os == 'ios-arm64' && 'device' || '' }}
+      - uses: actions/setup-go@v6
+        if: inputs.os == 'ios-arm64'
+        with:
+          go-version-file: crates/mobile/gh/go.mod
+          cache: false
       - name: 公開中のバージョンとコミットを入れる
         shell: bash
         env:
@@ -71,8 +77,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.os }}
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
+          if [ "$NAME" = "ios-arm64" ]; then
+            rustup target add aarch64-apple-ios
+            bash scripts/mac-turn.sh run sh crates/mobile/ios/report.sh sh crates/mobile/ios/build.sh device
+          elif [ "$RUNNER_OS" = "macOS" ]; then
             bash scripts/mac-turn.sh run mise run dist
           else
             mise run dist
@@ -83,9 +93,13 @@ jobs:
         env:
           NAME: ${{ inputs.os }}
         run: |
-          bin=target/dist/malakt-mahoz
-          if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
-          scripts/package.sh "$MALAKT_BASE_VERSION" "$NAME" "$bin"
+          if [ "$NAME" = "ios-arm64" ]; then
+            sh scripts/ipa.sh "$MALAKT_BASE_VERSION" target/aarch64-apple-ios/Malakt.app
+          else
+            bin=target/dist/malakt-mahoz
+            if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
+            scripts/package.sh "$MALAKT_BASE_VERSION" "$NAME" "$bin"
+          fi
           sh scripts/early.sh pack "$MALAKT_BASE_VERSION" "$NAME"
       - uses: actions/upload-artifact@v6
         if: steps.dist.outputs.yielded != 'true'

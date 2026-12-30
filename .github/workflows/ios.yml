@@ -155,6 +155,18 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/stack.yml/dispatches" -f ref=main -f "inputs[after]=$GITHUB_RUN_ID"
+  early:
+    name: アーリー版を作る
+    needs: [ios-device, ios]
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.english && !inputs.only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/early.yml/dispatches" -f ref=main -f "inputs[os]=ios-arm64" -f "inputs[commit]=$GITHUB_SHA"
   release:
     name: リリースするか確かめる
     needs: [ios-device, ios]

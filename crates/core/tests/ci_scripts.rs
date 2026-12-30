@@ -467,6 +467,16 @@ fn the_own_mac_runs_half_as_many_tests_at_once_as_it_has_cores() {
 }
 
 #[test]
+fn the_iphone_early_build_is_asked_for_only_after_its_tests_on_main() {
+    let workflow = checked_out(script("../.github/workflows/ios.yml"));
+    let (_, early) = workflow.split_once("\n  early:\n").unwrap();
+    let (early, _) = early.split_once("\n  release:\n").unwrap();
+    assert!(early.contains("    needs: [ios-device, ios]\n"));
+    assert!(early.contains("github.ref == 'refs/heads/main'"));
+    assert!(early.contains("inputs[os]=ios-arm64"));
+}
+
+#[test]
 fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
     let early = checked_out(script("../.github/workflows/early.yml"));
     let release = checked_out(script("../.github/workflows/release.yml"));
@@ -475,9 +485,8 @@ fn early_builds_read_the_release_cache_and_keep_only_the_newest_waiting() {
     assert!(early.contains("mise run dist"));
     assert!(early
         .contains("      group: early-build-${{ inputs.os }}\n      cancel-in-progress: false\n"));
-    assert!(
-        early.contains("      group: early-wait-macos-aarch64\n      cancel-in-progress: true\n")
-    );
+    assert!(early
+        .contains("      group: early-wait-${{ inputs.os }}\n      cancel-in-progress: true\n"));
     assert!(!early.contains("\n  push:"));
 }
 
