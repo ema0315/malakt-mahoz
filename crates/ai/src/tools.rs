@@ -4557,12 +4557,7 @@ fn cli_guide() -> String {
     ]);
     if cfg!(feature = "desktop") {
         lines.push(format!("- CLI とエージェントにはアプリ内のデータが見えません。アーティファクト・タスク・添付・発言は本文に写さず、{STAGE_FILES} でユーザーの PC の一時フォルダーにファイルとして書き出し、パスを伝えます。変更後は {IMPORT_STAGED} でアプリの中のアーティファクトに取り込んでください。作業後に不要になった一時ファイルは {STAGE_FILES} の remove で消します。"));
-        let scratch = crate::stage::scratch().display().to_string();
-        let scratch = match crate::stage::wsl_form(&scratch) {
-            Some(wsl) => format!("{scratch}（WSL からは {wsl}）"),
-            None => scratch,
-        };
-        lines.push(format!("- {RUN_SHELL} で作る一時ファイルは {scratch} の中に作ります。この中のファイルは、絶対パスをそのまま書いた削除コマンドなら、削除の確認なしで消せます。"));
+        lines.push(scratch_line());
     }
     lines.push(format!("- tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。"));
     if cfg!(feature = "desktop") {
@@ -4572,6 +4567,21 @@ fn cli_guide() -> String {
         ]);
     }
     lines.join("\n")
+}
+
+#[cfg(feature = "desktop")]
+fn scratch_line() -> String {
+    let scratch = crate::stage::scratch().display().to_string();
+    let scratch = match crate::stage::wsl_form(&scratch) {
+        Some(wsl) => format!("{scratch}（WSL からは {wsl}）"),
+        None => scratch,
+    };
+    format!("- {RUN_SHELL} で作る一時ファイルは {scratch} の中に作ります。この中のファイルは、絶対パスをそのまま書いた削除コマンドなら、削除の確認なしで消せます。")
+}
+
+#[cfg(not(feature = "desktop"))]
+fn scratch_line() -> String {
+    String::new()
 }
 
 fn bot_guide() -> String {
