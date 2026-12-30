@@ -13761,10 +13761,18 @@ fn a_waiting_message_to_an_agent_is_put_in_parallel_here(cx: &mut TestAppContext
     say_here(cx, &here, "吾輩は猫である");
     asks(cx, 1);
     say_here(cx, &here, "どこで生れたか");
-    pump(cx, on);
+    asks(cx, 2);
+    for _ in 0..1500 {
+        pump(cx, on);
+        if found_here(cx, &here, ("ai-waiting-parallel", 1usize)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!dir.path().join("gate").exists(), "{spot:?}");
     click_here(cx, &here, ("ai-waiting-parallel", 1usize));
     pump(cx, on);
-    asks(cx, 2);
+    asks(cx, 3);
     std::fs::write(dir.path().join("gate"), "").unwrap();
     wait_here(cx, &here, "人間");
 }
