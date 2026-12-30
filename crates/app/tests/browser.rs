@@ -148,8 +148,11 @@ impl Engine for FakeEngine {
             done(serde_json::to_string(&state.to_string()).unwrap());
         } else {
             self.0.calls.borrow_mut().push(format!("eval {script}"));
-            let started = script.contains("__malaktWebMcp.start");
-            done(if started { r#""1""# } else { "null" }.into());
+            let started = script
+                .contains("__malaktWebMcp.start")
+                .then(|| script.rsplit_once(", ")?.1.split_once(')'))
+                .flatten();
+            done(started.map_or("null".to_owned(), |(run, _)| format!("\"{run}\"")));
         }
         Ok(())
     }
