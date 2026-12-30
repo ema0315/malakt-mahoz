@@ -238,7 +238,8 @@ pub struct Terms {
     pub task_side_width: f32,
     pub tabs_beside: bool,
     pub(crate) new_windows: crate::browser::NewWindows,
-    pub(crate) bot_runs: std::collections::HashMap<u64, std::time::Instant>,
+    pub(crate) bot_runs:
+        std::collections::HashMap<u64, std::collections::HashMap<u64, std::time::Instant>>,
     pub(crate) tooling: std::collections::HashMap<u64, usize>,
     pub(crate) popups_asked: Vec<String>,
     pub usage: Option<u64>,

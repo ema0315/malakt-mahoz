@@ -879,10 +879,14 @@ pub fn normalize(input: &str) -> String {
 }
 
 impl Terms {
-    pub(crate) fn take_pages(&mut self, pages: Vec<PageShown>) -> (Vec<u64>, Vec<AnyWindowHandle>) {
+    pub(crate) fn take_pages(
+        &mut self,
+        pages: Vec<PageShown>,
+    ) -> (Vec<u64>, Vec<AnyWindowHandle>, Vec<u64>) {
         let mut old = std::mem::take(&mut self.pages);
         let mut windows_wanted = Vec::new();
         let mut windows_gone = Vec::new();
+        let mut behind = Vec::new();
         for shown in pages {
             let mut page = match old.iter().position(|p| p.id == shown.id) {
                 Some(at) => old.remove(at),
@@ -902,6 +906,13 @@ impl Terms {
                 }
             };
             page.take(shown);
+            if !page.popup
+                && page.engine.is_none()
+                && page.held.is_some_and(|(_, shown)| !shown)
+                && page.opened.is_some_and(holds_opened)
+            {
+                behind.push(page.id);
+            }
             self.pages.push(page);
         }
         let (previews, old): (Vec<_>, Vec<_>) = old.into_iter().partition(|p| p.preview);
@@ -914,7 +925,7 @@ impl Terms {
                 windows_gone.push(window);
             }
         }
-        (windows_wanted, windows_gone)
+        (windows_wanted, windows_gone, behind)
     }
 
     pub fn page(&self, id: u64) -> Option<&Page> {
@@ -965,20 +976,29 @@ impl Terms {
         Some(id)
     }
 
-    pub(crate) fn note_bot_run(&mut self, id: u64, lasts: Duration, cx: &mut Context<Self>) {
+    pub(crate) fn note_bot_run(
+        &mut self,
+        id: u64,
+        run: u64,
+        lasts: Duration,
+        cx: &mut Context<Self>,
+    ) {
         if self.ask_owner(cx, || term::mirror::Cmd::BotRun {
             id,
+            run,
             millis: lasts.as_millis() as u64,
         }) {
             return;
         }
         let until = cx.background_executor().now() + lasts;
-        self.bot_runs.insert(id, until);
+        self.bot_runs.entry(id).or_default().insert(run, until);
     }
 
     fn bot_runs_on(&self, id: u64, cx: &App) -> bool {
         let now = cx.background_executor().now();
-        self.bot_runs.get(&id).is_some_and(|until| now < *until)
+        self.bot_runs
+            .get(&id)
+            .is_some_and(|runs| runs.values().any(|until| now < *until))
     }
 
     pub fn open_new_tab_for(
@@ -3064,12 +3084,19 @@ impl Terms {
             return;
         }
         if let Some(engine) = page.opened.and_then(|token| adopt_opened(token, id)) {
+            let behind = page.held.is_some_and(|(_, shown)| !shown);
             let bounds = page.bounds.unwrap_or_default();
             let made = engine
                 .move_into(window)
                 .and_then(|()| engine.place(bounds))
                 .map(|()| engine);
             self.engine_made(id, window.window_handle().window_id(), Some(made), cx);
+            if behind {
+                self.ask_owner(cx, || term::mirror::Cmd::HostShown {
+                    page: id,
+                    shown: false,
+                });
+            }
             window.refresh();
             return;
         }
@@ -6338,6 +6365,7 @@ pub fn shown_call(conversation: &str, call: &ToolCall) -> Option<Shown> {
 struct PageRun {
     run: u64,
     tab: u64,
+    mark: u64,
     filled: page_files::Filled,
     awake: std::sync::Mutex<Option<Awake>>,
 }
@@ -6485,8 +6513,9 @@ pub async fn call_page_tool(
         )
         .into());
     }
-    note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
     let run = next_run();
+    let mark = run;
+    note_bot_run(id, mark, PAGE_WAIT + BOT_RUN_TAIL, cx);
     let start = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}, {run}) : null))()",
         json!(name)
@@ -6504,6 +6533,7 @@ pub async fn call_page_tool(
     let held = std::sync::Arc::new(PageRun {
         run,
         tab: id,
+        mark,
         filled,
         awake: std::sync::Mutex::new(Some(awake)),
     });
@@ -6522,8 +6552,8 @@ async fn page_run(
     mut waited: Duration,
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<String, String> {
-    let (run, id) = (held.run, held.tab);
-    note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
+    let (run, id, mark) = (held.run, held.tab, held.mark);
+    note_bot_run(id, mark, PAGE_WAIT + BOT_RUN_TAIL, cx);
     let poll = poll_script(run);
     let forget =
         format!("(() => {{ window.__malaktWebMcp && window.__malaktWebMcp.forget({run}); }})()");
@@ -6533,19 +6563,19 @@ async fn page_run(
         };
         if state.get("gone").is_some() {
             end_run(run);
-            note_bot_run(id, BOT_RUN_TAIL, cx);
+            note_bot_run(id, mark, BOT_RUN_TAIL, cx);
             return Ok(json!({"tab": id, "tool": name, "navigated": true}).to_string());
         }
         if let Some(error) = state.get("error").and_then(Value::as_str) {
             end_run(run);
-            note_bot_run(id, BOT_RUN_TAIL, cx);
+            note_bot_run(id, mark, BOT_RUN_TAIL, cx);
             engine.eval(&forget, Box::new(|_| {}))?;
             let error = held.filled.veil(error.to_owned());
             return Err(say!("ページのツールが失敗しました: {e}", e = error));
         }
         if let Some(result) = state.get("result").and_then(Value::as_str) {
             end_run(run);
-            note_bot_run(id, BOT_RUN_TAIL, cx);
+            note_bot_run(id, mark, BOT_RUN_TAIL, cx);
             engine.eval(&forget, Box::new(|_| {}))?;
             let told = page_tool_result(id, name, &held.filled.veil(result.to_owned()));
             return Ok(match &held.filled.clipboard {
@@ -6556,13 +6586,13 @@ async fn page_run(
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
     }
-    note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
+    note_bot_run(id, mark, PAGE_WAIT + BOT_RUN_TAIL, cx);
     Ok(json!({"tab": id, "tool": name, "running": run}).to_string())
 }
 
-fn note_bot_run(id: u64, lasts: Duration, cx: &mut gpui_kit::AsyncApp) {
+fn note_bot_run(id: u64, run: u64, lasts: Duration, cx: &mut gpui_kit::AsyncApp) {
     cx.update(|cx| {
-        term::shared(cx).update(cx, |terms, cx| terms.note_bot_run(id, lasts, cx));
+        term::shared(cx).update(cx, |terms, cx| terms.note_bot_run(id, run, lasts, cx));
     });
 }
 
@@ -6708,6 +6738,11 @@ pub fn warm_page(id: u64, cx: &mut App) {
     if terms.read(cx).is_mirror() {
         return;
     }
+    warm_here(id, cx);
+}
+
+pub(crate) fn warm_here(id: u64, cx: &mut App) {
+    let terms = term::shared(cx);
     let hosting = terms
         .read(cx)
         .pages

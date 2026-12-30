@@ -134,6 +134,7 @@ pub enum Cmd {
     ClearBrowserData,
     BotRun {
         id: u64,
+        run: u64,
         millis: u64,
     },
     OpenPopupPage {
@@ -400,7 +401,7 @@ impl ipc::Shared for Terms {
             self.take_tabs(tabs, cx);
         }
         if let Some(pages) = ipc::field::<Vec<crate::browser::PageShown>>(&fields, "pages") {
-            let (wanted, gone) = self.take_pages(pages);
+            let (wanted, gone, behind) = self.take_pages(pages);
             cx.defer(move |cx| {
                 for window in gone {
                     crate::webview::settle();
@@ -408,6 +409,9 @@ impl ipc::Shared for Terms {
                 }
                 for id in wanted {
                     crate::browser_popup::show(id, None, cx);
+                }
+                for id in behind {
+                    crate::browser::warm_here(id, cx);
                 }
             });
         }
@@ -469,8 +473,8 @@ impl ipc::Shared for Terms {
                 self.reopen_page(cx);
             }
             Cmd::PageBot { id, bot } => self.note_page_bot(id, bot, cx),
-            Cmd::BotRun { id, millis } => {
-                self.note_bot_run(id, std::time::Duration::from_millis(millis), cx)
+            Cmd::BotRun { id, run, millis } => {
+                self.note_bot_run(id, run, std::time::Duration::from_millis(millis), cx)
             }
             Cmd::FindInPage {
                 id,
