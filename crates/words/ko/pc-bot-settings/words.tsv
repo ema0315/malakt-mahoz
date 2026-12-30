@@ -239,7 +239,7 @@ Claude Code に HTTP で登録するコマンドをコピーしました。	Clau
 {shown} の mcpServers の形が違います	{shown}의 mcpServers 형식이 다릅니다
 {shown} に書けません（{e}）	{shown}에 쓸 수 없습니다({e})
 {e}。agy を最新にして、サインインしてください	{e}. agy를 최신 버전으로 업데이트하고 로그인해 주세요
-Cursor の API キーがありません	Cursor API 키가 없습니다
+Grok Build の API キーがありません	Grok Build API 키가 없습니다
 OpenCode の API キーがありません	OpenCode API 키가 없습니다
 使用量 {left}	사용량 {left}
 API 料金 {text}	API 요금 {text}

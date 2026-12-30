@@ -1290,10 +1290,14 @@ fn sign_in_command(command: &str, installed: &dyn Fn(&str) -> bool) -> String {
         };
     }
     let ways = ways(command);
+    let unfound = match ways.len() {
+        1 => command,
+        _ => ways.last().map_or(command, String::as_str),
+    };
     let way = ways
         .iter()
         .find(|way| installed(&program(way)))
-        .map_or(command, String::as_str);
+        .map_or(unfound, String::as_str);
     if way.starts_with(GROK_NPX) {
         return format!("{GROK_NPX} login");
     }
@@ -1354,13 +1358,8 @@ pub struct Launch {
 }
 
 const GROK_NPX: &str = "npx -y @xai-official/grok@latest";
-const SAME_AGENTS: [(&str, &[&str]); 2] = [
-    ("cursor-agent", &["cursor-agent", "agent", "agent-host"]),
-    (
-        "npx -y @xai-official/grok@latest",
-        &["agent-host", "npx -y @xai-official/grok@latest"],
-    ),
-];
+const SAME_AGENTS: [(&str, &[&str]); 1] =
+    [("cursor-agent", &["cursor-agent", "agent", "agent-host"])];
 
 fn ways(command: &str) -> Vec<String> {
     let command = command.trim();
@@ -1421,6 +1420,13 @@ pub fn spec(command: &str, shell: &Shell) -> Spec {
     agent_spec(command, shell, shell::installed)
 }
 
+fn unified_install(shell: &Shell) -> &'static str {
+    match cfg!(windows) && !shell.is_wsl() {
+        true => "irm https://x.ai/cli/unified/install.ps1 | iex",
+        false => "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    }
+}
+
 pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<Launch, String> {
     let mut words = command_words(command).into_iter();
     let Some(program) = words.next() else {
@@ -1429,12 +1435,20 @@ pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<La
             name
         ));
     };
-    let missing = say!(
-        "{name} のコマンド {program} が {shell} に見つかりません。入れるか、シェルを変えてください",
-        shell = shell.name(),
-        name,
-        program
-    );
+    let missing = match ways(command).len() {
+        1 => say!(
+            "{name} のコマンド {program} が {shell} に見つかりません。入れるか、シェルを変えてください",
+            shell = shell.name(),
+            name,
+            program
+        ),
+        _ => say!(
+            "{name} が {shell} に見つかりません。{install} で入れて、agent-host login でサインインしてください",
+            shell = shell.name(),
+            install = unified_install(shell),
+            name
+        ),
+    };
     let command = lighter(command, dir)?;
     let mut spec = spec(&command, shell);
     let agent_dir = if shell.is_wsl() {
@@ -2347,7 +2361,8 @@ mod tests {
                 p == have
             })
         };
-        assert_eq!(grok("agent-host"), "agent-host login");
+        assert_eq!(grok("agent-host"), "npx -y @xai-official/grok@latest login");
+        assert_eq!(cursor("k3vn8rtc"), "agent-host login");
         assert_eq!(grok("npx"), "npx -y @xai-official/grok@latest login");
         let claude = "npx -y @agentclientprotocol/claude-agent-acp";
         assert_eq!(sign_in_command(claude, &|_| true), "claude auth login");
@@ -2746,21 +2761,16 @@ mod tests {
         assert_eq!(started(cursor, &["agent-host"]), "agent-host acp");
         assert_eq!(started(cursor, &[]), cursor);
         let grok = "npx -y @xai-official/grok@latest agent stdio";
-        assert_eq!(
-            started(grok, &["agent-host", "npx"]),
-            "agent-host agent stdio"
-        );
-        assert_eq!(started(grok, &["npx"]), grok);
+        assert_eq!(started(grok, &["agent-host", "npx"]), grok);
         assert_eq!(started("k3vn8rtc acp", &["agent"]), "k3vn8rtc acp");
         let wsl = Shell::Wsl {
             distro: "q7xk2mvp".into(),
         };
         assert_eq!(
-            agent_spec(grok, &wsl, |_| false).env[0].1,
-            format!(
-                "command -v agent-host >/dev/null 2>&1 && exec agent-host agent stdio; \
-                 command -v npx >/dev/null 2>&1 && exec {grok}; {grok}"
-            )
+            agent_spec(cursor, &wsl, |_| false).env[0].1,
+            "command -v cursor-agent >/dev/null 2>&1 && exec cursor-agent acp; \
+             command -v agent >/dev/null 2>&1 && exec agent acp; \
+             command -v agent-host >/dev/null 2>&1 && exec agent-host acp; cursor-agent acp"
         );
     }
 

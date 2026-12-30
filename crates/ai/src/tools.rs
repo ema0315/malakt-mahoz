@@ -4488,7 +4488,8 @@ pub fn shown_failure(tool: &str, error: &str) -> String {
         if let Some((_, name)) = line.split_once("unknown tool: ") {
             return say!("ページにツール「{name}」がありません", name);
         }
-        if !japanese(line) {
+        let told_by_app = malakt_words::lang() == Lang::En && malakt_words::is_english_text(line);
+        if !japanese(line) && !told_by_app {
             return tell(PAGE_FAILED).to_owned();
         }
     }
@@ -4774,6 +4775,18 @@ mod tests {
             shown_failure("call_page_tool", "name が必要です"),
             MISCALLED
         );
+    }
+
+    #[test]
+    fn a_failed_page_tool_keeps_the_apps_own_english_words() {
+        use super::shown_failure;
+        use malakt_words::{within, Lang};
+        let told = |error: &str| within(Lang::En, || shown_failure("call_page_tool", error));
+        assert_eq!(
+            told("Page tools cannot be called on this page"),
+            "Page tools cannot be called on this page"
+        );
+        assert_eq!(told("TypeError: q7xk2mvp"), "The page's tool failed");
     }
 
     #[test]

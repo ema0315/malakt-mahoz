@@ -7786,7 +7786,10 @@ fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestApp
     assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr"]);
 
     cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-cursor"), cx)));
-    assert_eq!(meter(cx, Plan::CursorAgent), ("Cursor".into(), None, 55.));
+    assert_eq!(
+        meter(cx, Plan::CursorAgent),
+        ("Grok Build".into(), None, 55.)
+    );
     assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr", "h3nd8wzr"]);
     click(cx, window, "ai-usage");
     let shell_row = |cx: &mut TestAppContext| {

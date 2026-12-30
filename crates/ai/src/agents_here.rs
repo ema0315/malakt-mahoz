@@ -81,6 +81,7 @@ const TRACES: [Trace; 11] = [
             at(CONFIG, ".config", "cursor/auth.json"),
             at(APPDATA, ROAMING, "Cursor/auth.json"),
             at(APPDATA, ROAMING, "Cursor/auth.dpapi"),
+            at("GROK_HOME", ".grok", "auth.json"),
             marked(
                 "CURSOR_CONFIG_DIR",
                 ".cursor",
@@ -91,10 +92,11 @@ const TRACES: [Trace; 11] = [
         uses: &[
             at("CURSOR_CONFIG_DIR", ".cursor", "chats"),
             at(CONFIG, ".config", "cursor/prompt_history.json"),
+            at("GROK_HOME", ".grok", "sessions"),
         ],
     },
     Trace {
-        id: "acp-grok",
+        id: "acp-grok-v1",
         signs: &[at("GROK_HOME", ".grok", "auth.json")],
         uses: &[at("GROK_HOME", ".grok", "sessions")],
     },
@@ -288,7 +290,7 @@ mod tests {
         ];
         assert_eq!(
             found(&["npx"], &files),
-            ["acp-codex", "acp-grok", "acp-claude"]
+            ["acp-codex", "acp-grok-v1", "acp-claude"]
         );
     }
 

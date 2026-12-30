@@ -5,7 +5,9 @@ use malakt_core::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::provider::{CatalogModel, Compat, Effort, Provider, Shape};
+use crate::provider::{
+    current_id, CatalogModel, Compat, Effort, Provider, Shape, FORMER_GROK_BUILD, UNIFIED,
+};
 
 pub const PROVIDER: &str = "ai.provider";
 pub const CUSTOM: &str = "ai.custom";
@@ -43,6 +45,7 @@ pub fn listed_key(provider: Provider) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
+    #[serde(deserialize_with = "service_id")]
     pub provider: String,
     pub model: String,
     pub effort: Effort,
@@ -53,7 +56,7 @@ pub struct Choice {
 impl Choice {
     pub fn read(v: &Value) -> Option<Self> {
         Some(Self {
-            provider: v["provider"].as_str()?.to_owned(),
+            provider: current_id(v["provider"].as_str()?).to_owned(),
             model: v["model"].as_str()?.to_owned(),
             effort: v["effort"].as_str().map_or(Effort::Default, Effort::read),
             shell: v["shell"].as_str().map(str::to_owned),
@@ -80,6 +83,24 @@ impl Choice {
             merged.shell.clone_from(&self.shell);
         }
         merged
+    }
+}
+
+fn service_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(current_id(&String::deserialize(deserializer)?).to_owned())
+}
+
+fn take_over<T>(saved: &mut BTreeMap<String, T>, former: &str, now: &str) {
+    let found: Vec<String> = saved
+        .keys()
+        .filter(|key| key.starts_with(former))
+        .cloned()
+        .collect();
+    for key in found {
+        let next = format!("{now}{}", &key[former.len()..]);
+        if let Some(value) = saved.remove(&key) {
+            saved.entry(next).or_insert(value);
+        }
     }
 }
 
@@ -413,7 +434,7 @@ impl Seats {
             fail(say!("モデルごとの考える深さ"; "read"), e)
         });
         let params = table(params, plain, |e| {
-            fail(say!("Cursor のモデルごとの effort と Fast "; "read"), e)
+            fail(say!("Grok Build のモデルごとの effort と Fast "; "read"), e)
         });
         let customs = table(customs, customs_from, |e| {
             fail(say!("追加したサービス"; "read"), e)
@@ -430,6 +451,14 @@ impl Seats {
         let start_shells = table(start_shells, plain, |e| {
             fail(say!("サービスごとのシェル"; "read"), e)
         });
+        let mut efforts: BTreeMap<String, Effort> = efforts;
+        take_over(
+            &mut efforts,
+            &level_key(FORMER_GROK_BUILD, ""),
+            &level_key(UNIFIED, ""),
+        );
+        let mut start_shells: BTreeMap<String, Option<String>> = start_shells;
+        take_over(&mut start_shells, FORMER_GROK_BUILD, UNIFIED);
         let mut seats = Self {
             customs,
             models: BTreeMap::new(),
@@ -447,7 +476,9 @@ impl Seats {
             start_shells,
         };
         for p in seats.providers() {
-            if let Some(model) = read(&model_key(p)).or_else(|| lists.newest(p)) {
+            let former = (p.as_str() == UNIFIED).then(|| format!("ai.model.{FORMER_GROK_BUILD}"));
+            let saved = read(&model_key(p)).or_else(|| former.and_then(|key| read(&key)));
+            if let Some(model) = saved.or_else(|| lists.newest(p)) {
                 seats.models.insert(p.as_str().to_owned(), model);
             }
         }
@@ -477,6 +508,7 @@ impl Seats {
     }
 
     pub fn provider_named(&self, name: &str) -> Option<Provider> {
+        let name = current_id(name);
         self.providers().into_iter().find(|p| p.as_str() == name)
     }
 
@@ -931,6 +963,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_settings_of_the_former_grok_build_row_are_read_by_the_unified_row() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot =
+            json!({"q7xk2mvp": {"provider": "acp-grok", "model": "h3nd8wzr", "effort": "high"}});
+        for (key, value) in [
+            (PROVIDER, "acp-grok".to_owned()),
+            ("ai.model.acp-grok", "k3vn8rtc".to_owned()),
+            (EFFORTS, json!({"acp-grok:k3vn8rtc": "low"}).to_string()),
+            (START_SHELLS, json!({"acp-grok": "y9fz3wqd"}).to_string()),
+            (BOTS, bot.to_string()),
+        ] {
+            s.set_setting(key, Some(&value)).unwrap();
+        }
+        let seats = Seats::load(&s).seats;
+        let unified = Provider::parse("acp-cursor").unwrap();
+        assert_eq!(Provider::parse("acp-grok"), Some(unified));
+        assert_eq!(seats.last, choice(unified, "k3vn8rtc", Effort::Low));
+        assert_eq!(
+            seats.start_shells["acp-cursor"].as_deref(),
+            Some("y9fz3wqd")
+        );
+        assert_eq!(
+            seats.bot("q7xk2mvp"),
+            choice(unified, "h3nd8wzr", Effort::High)
+        );
+    }
+
     fn listed(efforts: &[&str]) -> Listed {
         serde_json::from_value(json!({
             "models": ["q7xk2mvp"],
@@ -956,7 +1016,10 @@ mod tests {
                     "おすすめ".to_owned(),
                     vec!["grok-4.7".to_owned(), "composer-2.5".to_owned()]
                 ),
-                ("Cursor".to_owned(), vec!["amazon-ergo".to_owned()]),
+                (
+                    "Grok Build (Unified)".to_owned(),
+                    vec!["amazon-ergo".to_owned()]
+                ),
             ]
         );
     }

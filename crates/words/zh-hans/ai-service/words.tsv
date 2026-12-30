@@ -3,6 +3,7 @@
 {name} が返事の途中で終わりました。	{name} 在回复途中结束了。
 {name} を起動できませんでした。	无法启动 {name}。
 {name} のコマンド {program} が {shell} に見つかりません。入れるか、シェルを変えてください	在 {shell} 中找不到 {name} 的命令 {program}。请安装它，或更换 Shell
+{name} が {shell} に見つかりません。{install} で入れて、agent-host login でサインインしてください	在 {shell} 中找不到 {name}。请用 {install} 安装，然后用 agent-host login 登录
 {name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください	尚未填写 {name} 的命令。请在“设置”的“名称和连接目标”中填写
 ツールの使用@refused	使用工具
 ファイルの変更@refused	更改文件
@@ -65,21 +66,21 @@ ChatGPT の ID トークンを読めませんでした	无法读取 ChatGPT 的 
 保存されている ChatGPT のサインインを読めませんでした。	无法读取已保存的 ChatGPT 登录。
 ChatGPT のサインイン	ChatGPT 登录
 なし@exit code	无
-Cursor の CLI が失敗しました。	Cursor CLI 执行失败。
-Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	Cursor 无法使用模型 {model}。请在“设置”的“模型”中重新选择
-Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確認してください	Cursor CLI 登录未通过。请检查“设置”中的 Cursor API 密钥
-Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください	Cursor CLI 版本过旧，无法启动。请用 cursor-agent update 更新
-Cursor の CLI が作業フォルダーを信頼済みにできませんでした	Cursor CLI 无法将工作文件夹设为受信任
+Grok Build の CLI が失敗しました。	Grok Build CLI 执行失败。
+Grok Build ではモデル {model} を使えません。「設定」の「モデル」で選び直してください	Grok Build 无法使用模型 {model}。请在“设置”的“模型”中重新选择
+Grok Build の CLI のログインが通りませんでした。「設定」の Grok Build の API キーを確認してください	Grok Build CLI 登录未通过。请检查“设置”中的 Grok Build API 密钥
+Grok Build の CLI が古いため起動できませんでした。cursor-agent update で更新してください	Grok Build CLI 版本过旧，无法启动。请用 cursor-agent update 更新
+Grok Build の CLI が作業フォルダーを信頼済みにできませんでした	Grok Build CLI 无法将工作文件夹设为受信任
 {label} なし	无 {label}
-Cursor のモデルの一覧を読めませんでした。	无法读取 Cursor 的模型列表。
-Cursor の返事が途中で終わりました。もう一度送ってください。	Cursor 的回复中途结束了。请重新发送。
-Cursor の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。	Cursor 的 API 密钥不正确。请在 cursor.com/dashboard 重新创建并填入「设置」。
-Cursor の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。	Cursor 的免费方案无法使用云端代理。请在 cursor.com/dashboard 升级到付费方案。
-Cursor のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Cursor 云端代理未启用。请在 cursor.com/dashboard 启用，或联系团队管理员。
-Cursor の利用の上限に達しました。時間をおいて送ってください。	已达到 Cursor 的使用上限。请稍后发送。
+Grok Build のモデルの一覧を読めませんでした。	无法读取 Grok Build 的模型列表。
+Grok Build の返事が途中で終わりました。もう一度送ってください。	Grok Build 的回复中途结束了。请重新发送。
+Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。	Grok Build 的 API 密钥不正确。请在 cursor.com/dashboard 重新创建并填入「设置」。
+Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。	Grok Build 的免费方案无法使用云端代理。请在 cursor.com/dashboard 升级到付费方案。
+Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Grok Build 云端代理未启用。请在 cursor.com/dashboard 启用，或联系团队管理员。
+Grok Build の利用の上限に達しました。時間をおいて送ってください。	已达到 Grok Build 的使用上限。请稍后发送。
 リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。	无仓库的云端代理未启用。请在 cursor.com/dashboard 启用或联系管理员，并使用不限定仓库的 API 密钥。
-Cursor の API がエラーを返しました。	Cursor API 返回了错误。
-Cursor の API キーを「設定」に入れてください。	请在「设置」中填入 Cursor 的 API 密钥。
+Grok Build の API がエラーを返しました。	Grok Build API 返回了错误。
+Grok Build の API キーを「設定」に入れてください。	请在「设置」中填入 Grok Build 的 API 密钥。
 コンテキスト	上下文
 添付ファイル	附件
 ツールの結果	工具结果
@@ -153,7 +154,7 @@ OpenAI 互換	OpenAI 兼容
 {name} は ACP のコマンドで呼び出します	{name} 通过 ACP 命令调用
 {name} の URL が入っていません。「設定」の「名前と接続先」に入れてください	尚未填写 {name} 的 URL。请在“设置”的“名称和连接目标”中填写
 ローカル AI の送り先は、サーバーから決めます	本地 AI 的发送目标由服务器决定
-Cursor は CLI（agent コマンド）で呼び出します	Cursor 通过 CLI（agent 命令）调用
+Grok Build は CLI（agent コマンド）で呼び出します	Grok Build 通过 CLI（agent 命令）调用
 OpenCode の送り先は、モデルの一覧から決めます	OpenCode 的发送目标由模型列表决定
 ChatGPT にサインインしてください	请登录 ChatGPT
 {model} で選べる effort は {efforts} です。effort を選び直してください	{model} 可选的 effort 为 {efforts}。请重新选择 effort
@@ -219,7 +220,7 @@ ChatGPT のサインインが切れました。設定の「ChatGPT アカウン�
 botごとの AI @read	各 bot 的 AI
 保存したモデルの一覧@read	已保存的模型列表
 追加したサービス@read	已添加的服务
-Cursor のモデルごとの effort と Fast @read	Cursor 各模型的 effort 和 Fast
+Grok Build のモデルごとの effort と Fast @read	Grok Build 各模型的 effort 和 Fast
 モデルごとの考える深さ@read	各模型的思考深度
 コマンドの終わりを受け取れませんでした	无法接收命令结束
 起動できませんでした: {error}	无法启动：{error}
@@ -271,15 +272,15 @@ OpenCode Go の API キーが無効です	OpenCode Go 的 API 密钥无效
 週間	每周
 5 時間	5 小时
 OpenCode Go の返事に使用量がありません	OpenCode Go 的响应中没有使用量
-Cursor のサインインの期限が切れています。Cursor の CLI を一度開いてください	Cursor 的登录已过期。请打开一次 Cursor CLI
-Cursor がサインインしていません。Cursor の CLI を開いてサインインしてください	Cursor 尚未登录。请打开 Cursor CLI 登录
-Cursor のサインインの情報を読めませんでした	无法读取 Cursor 的登录信息
-Cursor の使用量を読めません	无法读取 Cursor 使用量
-Cursor の API キーでログインできません	无法用 Cursor API 密钥登录
-Cursor に接続できません	无法连接 Cursor
-Cursor の API キーが無効です	Cursor API 密钥无效
+Grok Build のサインインの期限が切れています。Grok Build の CLI を一度開いてください	Grok Build 的登录已过期。请打开一次 Grok Build CLI
+Grok Build がサインインしていません。Grok Build の CLI を開いてサインインしてください	Grok Build 尚未登录。请打开 Grok Build CLI 登录
+Grok Build のサインインの情報を読めませんでした	无法读取 Grok Build 的登录信息
+Grok Build の使用量を読めません	无法读取 Grok Build 使用量
+Grok Build の API キーでログインできません	无法用 Grok Build API 密钥登录
+Grok Build に接続できません	无法连接 Grok Build
+Grok Build の API キーが無効です	Grok Build API 密钥无效
 プラン	套餐
-この Cursor のプランでは使用量を読めません	此 Cursor 套餐无法读取使用量
+この Grok Build のプランでは使用量を読めません	此 Grok Build 套餐无法读取使用量
 {place} の codex を起動できません	无法启动 {place} 的 codex
 {place} の codex の応答がありません	{place} 的 codex 没有响应
 {place} の codex が途中で終了しました	{place} 的 codex 中途退出
@@ -299,8 +300,8 @@ codex のアカウントの応答がありません	codex 账户没有响应
 1 日	1 天
 API 料金の記録を読めませんでした: {e}	无法读取 API 费用记录：{e}
 API 料金を記録できませんでした: {e}	无法记录 API 费用：{e}
-Cursor の返事のツール呼び出しが、途中で切れています	Cursor 回复的工具调用中途中断
-Cursor の出力に result がありません	Cursor 的输出中没有 result
+Grok Build の返事のツール呼び出しが、途中で切れています	Grok Build 回复的工具调用中途中断
+Grok Build の出力に result がありません	Grok Build 的输出中没有 result
 返事に candidates がありません	响应中没有 candidates
 返事が途中で終わりました。	回复中途结束。
 モデルがこの依頼への回答を断りました。{refusal}	模型拒绝回答此请求。{refusal}

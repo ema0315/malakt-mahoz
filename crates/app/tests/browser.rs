@@ -4067,6 +4067,33 @@ every_shell_place!(
 );
 
 #[gpui_kit::test]
+fn a_finished_page_tool_leaves_another_running_one_keeping_pages_behind(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
+    let call = |cx: &mut TestAppContext, done: bool| {
+        *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": done, "result": "null"}));
+        cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
+                browser::call_page_tool(&args, None, cx).await.unwrap();
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+    };
+    call(cx, false);
+    call(cx, true);
+    *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": false}));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
+    cx.run_until_parked();
+    assert_eq!(terms(cx, |t| t.order()).len(), 2);
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+}
+
+#[gpui_kit::test]
 fn pages_opened_while_a_bot_calls_a_page_tool_stay_behind(cx: &mut TestAppContext) {
     let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
@@ -4095,6 +4122,42 @@ fn pages_opened_while_a_bot_calls_a_page_tool_stay_behind(cx: &mut TestAppContex
         Some("https://ij8nrifm.example/e")
     );
 }
+
+fn a_page_opened_behind_by_a_page_tool_is_kept_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": false}));
+    let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
+    let running = on.update(|cx| {
+        cx.spawn(async move |cx| browser::call_page_tool(&args, None, cx).await.map(drop))
+    });
+    pump(cx, &mut on);
+    world.opened_by(tab, "https://ij8nrifm.example/b", false);
+    for _ in 0..4 {
+        pump(cx, &mut on);
+    }
+    let opened = terms(&mut on, |t| t.order().last().copied()).expect("タブが開く");
+    assert_ne!(opened, tab, "{spot:?}");
+    assert_eq!(terms(&mut on, |t| t.active), Some(tab), "{spot:?}");
+    for app in [cx.clone(), on.clone()].iter_mut() {
+        assert_eq!(
+            terms(app, |t| t.page(opened).and_then(|p| p.title.clone())).as_deref(),
+            Some("w3nq8tdz"),
+            "{spot:?}"
+        );
+    }
+    drop(running);
+}
+every_shell_place!(
+    every_shell_place_keeps_a_page_opened_behind_by_a_page_tool,
+    a_page_opened_behind_by_a_page_tool_is_kept_here
+);
 
 fn a_page_tool_still_running_is_waited_for_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);

@@ -2183,6 +2183,14 @@ impl Session {
                 .into_iter()
                 .filter_map(|p| {
                     read(&coordinator_key(p))
+                        .or_else(|| {
+                            let former =
+                                (p.as_str() == malakt_ai::provider::UNIFIED).then_some(format!(
+                                    "ai.coordinator.{}",
+                                    malakt_ai::provider::FORMER_GROK_BUILD
+                                ))?;
+                            read(&former)
+                        })
                         .filter(|m| !m.is_empty())
                         .map(|m| (p, m))
                 })
@@ -12074,7 +12082,7 @@ impl Session {
         } = ask;
         if let (Cli::Cursor, Some(web)) = (cli, config.cursor.clone()) {
             if key.is_empty() {
-                return Err(say!("Cursor の API キーを「設定」に入れてください。").into());
+                return Err(say!("Grok Build の API キーを「設定」に入れてください。").into());
             }
             let asked = CursorAsk {
                 key,
@@ -12488,7 +12496,7 @@ impl Session {
             .background_executor()
             .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
             .await
-            .map_err(|e| say!("Cursor のモデルの一覧を取得できませんでした。{e}", e))?;
+            .map_err(|e| say!("Grok Build のモデルの一覧を取得できませんでした。{e}", e))?;
         let catalog = Arc::new(
             catalog
                 .into_iter()
@@ -12656,9 +12664,9 @@ impl Session {
             .extend(this.read_with(cx, |s, cx| s.bot_env(cx)).ok().flatten());
         let failed = |e: std::io::Error| {
             let why = if e.kind() == std::io::ErrorKind::NotFound {
-                say!("Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください").to_owned()
+                say!("Grok Build の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください").to_owned()
             } else {
-                malakt_ai::fault(say!("Cursor の CLI を起動できませんでした。"), e)
+                malakt_ai::fault(say!("Grok Build の CLI を起動できませんでした。"), e)
             };
             (why, true, None)
         };
@@ -13986,7 +13994,7 @@ impl Cli {
     fn no_prompt(self) -> String {
         let name = match self {
             Self::Acp(_, compat) => compat.name,
-            Self::Cursor => "Cursor",
+            Self::Cursor => "Grok Build",
         };
         say!("{name} に渡す文章を作れませんでした", name)
     }
