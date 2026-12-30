@@ -5898,6 +5898,25 @@ impl Session {
         ))
     }
 
+    pub(crate) fn follow_saved(&mut self, cx: &mut Context<Self>) {
+        let store = &self.db.read(cx).store;
+        let on = |row: settings::Switch| row.read(store).unwrap_or(row.standard);
+        let arrange = on(settings::ARRANGE);
+        let track = on(settings::TRACK);
+        let browser_links = on(settings::BROWSER_LINKS);
+        let slack_browser = on(settings::SLACK_BROWSER);
+        let auto_run = on(settings::AUTO_RUN);
+        let watch = Watch::read(store, true);
+        self.set_arrange(arrange, cx);
+        self.set_track(track, cx);
+        self.set_browser_links(browser_links, cx);
+        self.set_slack_browser(slack_browser, cx);
+        self.set_auto_run(auto_run, cx);
+        if let Ok(watch) = watch {
+            self.set_watch(watch, cx);
+        }
+    }
+
     pub fn set_arrange(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetArrange { on }) {
             return;
