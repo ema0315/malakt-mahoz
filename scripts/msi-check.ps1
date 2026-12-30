@@ -6,6 +6,7 @@ $exe = Join-Path $dir 'malakt-mahoz.exe'
 $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Malakt Mahoz.lnk'
 $data = Join-Path $env:LOCALAPPDATA 'malakt-mahoz\q7xk2mvp.txt'
 $unpacked = Join-Path ([IO.Path]::GetTempPath()) 'msi-check-q7xk2mvp'
+Remove-Item -LiteralPath $unpacked -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive -LiteralPath $Zip -DestinationPath $unpacked -Force
 $files = Get-ChildItem -LiteralPath (Get-ChildItem -LiteralPath $unpacked -Directory).FullName -File
 
