@@ -20,10 +20,10 @@ struct Shot {
         return view.subviews.contains(where: writing)
     }
 
-    static let off = "report.still"
+    nonisolated static let off = "report.still"
     private static weak var sheet: DialogLayer?
 
-    static var shakes: Bool { !UserDefaults.standard.bool(forKey: off) }
+    nonisolated static var shakes: Bool { !UserDefaults.standard.bool(forKey: off) }
 
     static func open(_ window: UIWindow, _ m: Mobile) {
         if let sheet, !sheet.leaving, m.layers.stack.contains(where: { $0 === sheet }) { return }
