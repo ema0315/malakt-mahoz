@@ -137,7 +137,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-struct CursorCloud;
+struct CursorCloud(u16);
 
 impl malakt_ai::cursor_api::Web for CursorCloud {
     fn call(
@@ -147,7 +147,7 @@ impl malakt_ai::cursor_api::Web for CursorCloud {
         _: Option<&Value>,
     ) -> Result<malakt_ai::cursor_api::Answered, String> {
         Ok(malakt_ai::cursor_api::Answered {
-            status: 200,
+            status: self.0,
             retry_after: None,
             body: json!({"agent": {"id": "bc-q7xk"}, "run": {"id": "run-k3v8"}}).to_string(),
         })
@@ -16684,7 +16684,7 @@ fn a_saved_cursor_choice_is_sent_even_before_the_model_list_arrives(cx: &mut Tes
 
 #[gpui_kit::test]
 fn a_cursor_bot_with_an_api_key_answers_without_its_cli(cx: &mut TestAppContext) {
-    CURSOR_API.with(|web| web.replace(Some(Arc::new(CursorCloud))));
+    CURSOR_API.with(|web| web.replace(Some(Arc::new(CursorCloud(200)))));
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
     say(cx, window, &pane, "吾輩は猫である");
     wait(cx, "返事", |s| !s.busy);
@@ -16692,6 +16692,19 @@ fn a_cursor_bot_with_an_api_key_answers_without_its_cli(cx: &mut TestAppContext)
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("名前はまだ無い。".into()))
     );
+    assert!(shell_texts(cx).iter().all(|l| !l.contains("agent -p")));
+}
+
+#[gpui_kit::test]
+fn a_cursor_bot_refused_by_the_api_says_why_without_starting_the_cli(cx: &mut TestAppContext) {
+    CURSOR_API.with(|web| web.replace(Some(Arc::new(CursorCloud(403)))));
+    let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "返事", |s| !s.busy && s.error.is_some());
+    assert!(read(cx, |s| s
+        .error
+        .as_ref()
+        .is_some_and(|why| why.contains("403"))));
     assert!(shell_texts(cx).iter().all(|l| !l.contains("agent -p")));
 }
 

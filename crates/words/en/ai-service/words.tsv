@@ -73,13 +73,13 @@ Cursor の CLI が作業フォルダーを信頼済みにできませんでし�
 {label} なし	No {label}
 Cursor のモデルの一覧を読めませんでした。	Couldn't read the Cursor model list.
 Cursor の返事が途中で終わりました。もう一度送ってください。	The Cursor reply ended early. Send it again.
-Cursor の API キーが正しくありません。	The Cursor API key isn't valid.
-Cursor の無料プランではクラウドエージェントを使えません。	Cursor's free plan can't use cloud agents.
-このアカウントでは Cursor のクラウドエージェントが有効になっていません。	Cursor cloud agents aren't enabled for this account.
+Cursor の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。	The Cursor API key isn't valid. Create a new one at cursor.com/dashboard and enter it in Settings.
+Cursor の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。	Cursor's free plan can't use cloud agents. Upgrade at cursor.com/dashboard.
+Cursor のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Cursor cloud agents are off. Turn them on at cursor.com/dashboard, or ask your team admin.
 Cursor の利用の上限に達しました。時間をおいて送ってください。	You've reached a Cursor usage limit. Send it again later.
-このアカウントではリポジトリなしのクラウドエージェントが有効になっていません。	Cloud agents without a repository aren't enabled for this account.
+リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。	Cloud agents without a repository are off. Turn them on at cursor.com/dashboard or ask your admin, and use an API key that isn't limited to repositories.
 Cursor の API がエラーを返しました。	The Cursor API returned an error.
-Cursor の API を使えないので CLI で答えます。{why}	Can't use the Cursor API, so answering with the CLI. {why}
+Cursor の API キーを「設定」に入れてください。	Enter your Cursor API key in Settings.
 コンテキスト	Context
 添付ファイル	Attached files
 ツールの結果	Tool results

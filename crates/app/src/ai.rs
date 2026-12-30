@@ -12048,37 +12048,26 @@ impl Session {
             work,
             remembers,
         } = ask;
-        let api = (matches!(cli, Cli::Cursor) && !key.is_empty())
-            .then(|| config.cursor.clone())
-            .flatten();
-        if let Some(web) = api {
+        if let (Cli::Cursor, Some(web)) = (cli, config.cursor.clone()) {
+            if key.is_empty() {
+                return Err(say!("Cursor の API キーを「設定」に入れてください。").into());
+            }
             let asked = CursorAsk {
                 key,
                 model,
                 prompt: &prompt,
                 keep: keep.as_ref(),
             };
-            let writing = writing.as_deref_mut();
-            match Self::ask_cursor_api(this, config, web, asked, writing, cx).await {
-                Ok(value) => {
-                    wire::parse(Wire::Cursor, &value)?;
-                    if let crate::usage::Billing::Plan(plan) =
-                        crate::usage::billing(Provider::Cursor, model)
-                    {
-                        cx.update(|cx| crate::usage::used(plan, cx));
-                    }
-                    return Ok(value);
-                }
-                Err(Failed::Refused(why)) if cursor_cli_here(cx).await => {
-                    let why = say!("Cursor の API を使えないので CLI で答えます。{why}", why);
-                    this.update(cx, |s, cx| {
-                        s.error = Some(why.into());
-                        cx.notify();
-                    })
-                    .map_err(gone)?;
-                }
-                Err(failed) => return Err(failed.why()),
+            let value = Self::ask_cursor_api(this, config, web, asked, writing, cx)
+                .await
+                .map_err(Failed::why)?;
+            wire::parse(Wire::Cursor, &value)?;
+            if let crate::usage::Billing::Plan(plan) =
+                crate::usage::billing(Provider::Cursor, model)
+            {
+                cx.update(|cx| crate::usage::used(plan, cx));
             }
+            return Ok(value);
         }
         let (agent, need) = match cli {
             Cli::Acp(_, compat) => (true, side::Need::agent(compat.id, compat.base)),
@@ -13920,21 +13909,6 @@ impl Drop for StopOnDrop {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
     }
-}
-
-async fn cursor_cli_here(cx: &mut AsyncApp) -> bool {
-    cx.background_executor()
-        .spawn(async {
-            let windows = cfg!(windows);
-            let versions =
-                malakt_ai::cursor::cli_versions_dir(windows, |name| std::env::var(name).ok());
-            malakt_ai::cursor::cli_here(
-                shell::installed,
-                versions.as_deref(),
-                malakt_ai::cursor::cli_launcher(windows),
-            )
-        })
-        .await
 }
 
 struct CliAsk<'a> {
