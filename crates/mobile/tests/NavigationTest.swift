@@ -721,7 +721,7 @@ private let turnLimit = 120
             ("effort on a PC", mirrorEffort), ("service on a PC", mirrorService), ("server on a PC", mirrorServer), ("first service on a PC", mirrorFirstService),
             ("unsaved key for a PC", mirrorKeyKept), ("key on a PC", mirrorKey), ("custom service on a PC", mirrorCustom), ("GitHub on a PC", mirrorGithub),
             ("switch of a PC", mirrorSwitch), ("plugin on a PC", mirrorPlugin), ("plugin from a URL", mirrorPluginFetched), ("updated plugin", mirrorPluginUpdated), ("messages of a PC", turnsShown), ("picture of a PC", turnsPicture), ("deleted task of a PC", turnsDeleted),
-            ("agent of a PC in a chat", turnsAgent), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
+            ("agent of a PC in a chat", turnsAgent), ("sign-in on a PC", signInOnPc), ("away from a PC", mirrorAway), ("PC opened again after a rest", mirrorRested), ("PC without a lock", mirrorBare), ("PC without a lock left", mirrorBareLeft),
             ("own name of a PC", mirrorName), ("name of a PC again", mirrorNameBack), ("locked PC", mirrorLocked), ("PC without the lock of the phone", mirrorUnguarded),
             ("dropped PC", mirrorDropped), ("profile taken from a PC", takeDone), ("profile left on a PC", takeRefused), ("stopped take", takeStopped), ("take after a lost connection", takeAgain), ("drafts beside a PC", mirrorDrafts),
             ("renamed PC", pcName), ("removed PC", pcRemoved), ("places of a PC", pcPlaces), ("row of the PC", pcRow), ("page in an empty row of a PC", pcFirstPage), ("typing on a PC", pcTyped), ("typing over the keyboard", pcAboveKeyboard), ("pasting on a PC", pcPasteOffered), ("clicking on a PC", pcClicked), ("scrolled PC", pcScrolled), ("zoomed PC", pcZoomed), ("PC that returns", pcCut),
@@ -4246,6 +4246,21 @@ private let turnLimit = 120
         m.layers.clear()
         await tap("continue-run")
         await wait("agent goes on in a terminal of the PC") { m.window.place.kind == "terminal" }
+    }
+
+    private func signInOnPc() async throws {
+        _ = try await mirroring()
+        let chat = try await stage("signed_out").text("chat")
+        let bot = m.base.text("mainBotId")
+        await wait("chat of the PC that is signed out") {
+            let all = try? await m.read(screen("chats", ["q": ""]))
+            return all?.rows("rows").contains { $0.selfID == chat } == true
+        }
+        m.openChat(bot, chat)
+        await seek("sign-in")
+        await capture("turns-sign-in")
+        await tap("sign-in")
+        await wait("sign-in in a terminal of the PC") { m.window.place.kind == "terminal" }
     }
 
     private func mirrorShown() async throws {
