@@ -23,6 +23,7 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast --lib --bins --test places --test mobile_labels --test mobile_parity --test mobile_tools --test mobile_settings --test layers --test no_comments
       - run: cargo build --workspace --locked
       - run: cargo check -p malakt-mobile --locked
+      - run: cargo test -p malakt-mobile --lib --locked
   land:
     name: main に入れる
     needs: test

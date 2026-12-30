@@ -21,7 +21,7 @@
 ## GitHub Actions は main とスタックだけで動かす
 
 - プルリクエストと、main とスタック以外のブランチでは、ワークフローを起動しない。`on:` に `pull_request` やほかのブランチを足さず、ジョブの `if` で飛ばす形にもしない。単体テストはスタックの CI、書式・clippy・e2e は main の CI で確かめる。
-- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。`crates/*/tests` はビルドを確かめ、ソースを読んで決まりを確かめるテスト（`places`・`mobile_labels`・`mobile_parity`・`mobile_tools`・`mobile_settings`・`layers`・`no_comments`）だけを実行する。次の変更が入ったら、走っている途中のビルドと単体テストは取り消し、最新だけを走らせる。main に入れる途中のジョブは取り消さない。通ったら、通ったコミットまでを main に入れる（`scripts/stack-land.sh`）。リントと OS ごとの確認は main で走る。
+- `stack-<ID>` に変更が入るたびに、Linux のビルドと単体テストが 1 回走る（`.github/workflows/stack-ci.yml`）。`crates/*/tests` はビルドを確かめ、ソースを読んで決まりを確かめるテスト（`places`・`mobile_labels`・`mobile_parity`・`mobile_tools`・`mobile_settings`・`layers`・`no_comments`）だけを実行する。`malakt-mobile` はスマホと同じ feature になるように、単独でも単体テストを実行する。次の変更が入ったら、走っている途中のビルドと単体テストは取り消し、最新だけを走らせる。main に入れる途中のジョブは取り消さない。通ったら、通ったコミットまでを main に入れる（`scripts/stack-land.sh`）。リントと OS ごとの確認は main で走る。
 - main に入ると、書式（`cargo fmt --check`）と、ベンチマークと、全部の OS の clippy とテスト（`mise run test`。e2e も 1 件 3 秒以上は失敗）が走る。clippy は OS ごとのテストジョブで、テスト用のビルドのあとに走る。Linux と Windows のテストは 2 つのジョブに分け、1 は `ai` と `bot_state`、2 は残りを実行する（`MALAKT_TEST_PART`）。clippy は 1 で走る。Android の画面のテストは、スマホ版か共通部分を変えたマージで走る。次のマージが入ったら、走っている途中の実行も取り消し、最新の main だけを走らせる。落ちたら、次のプルリクエストで直す。
 - iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、スマホ版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。
 - iPhone のテストは、最近の 10 回の実行で落ちたテスト、変更に関係するテスト、指のテスト、残りの画面操作の順に実行し、落ちても最後まで続ける。落ちそうな組が落ちたら、実行の途中で成果物 `ios-first` に記録が入る。時々落ちるテストは、スタックのブランチで `ios.yml` に `only`（`;` 区切りのテストの名前）と `times` を付けて繰り返す（[docs/phone-tests.md](docs/phone-tests.md)）。
