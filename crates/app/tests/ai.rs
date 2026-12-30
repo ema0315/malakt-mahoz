@@ -132,6 +132,42 @@ thread_local! {
     static GRACE: std::cell::Cell<Duration> = const { std::cell::Cell::new(malakt_ai::agent::TURN_GRACE) };
 }
 
+thread_local! {
+    static CURSOR_API: std::cell::RefCell<Option<Arc<dyn malakt_ai::cursor_api::Web>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct CursorCloud;
+
+impl malakt_ai::cursor_api::Web for CursorCloud {
+    fn call(
+        &self,
+        _: &str,
+        _: &[(&str, String)],
+        _: Option<&Value>,
+    ) -> Result<malakt_ai::cursor_api::Answered, String> {
+        Ok(malakt_ai::cursor_api::Answered {
+            status: 200,
+            retry_after: None,
+            body: json!({"agent": {"id": "bc-q7xk"}, "run": {"id": "run-k3v8"}}).to_string(),
+        })
+    }
+
+    fn listen(
+        &self,
+        _: &str,
+        _: &[(&str, String)],
+        line: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<u16, String> {
+        line("event: result");
+        line(&format!(
+            "data: {}",
+            json!({"status": "FINISHED", "text": "名前はまだ無い。"})
+        ));
+        Ok(200)
+    }
+}
+
 fn start(cx: &mut TestAppContext) -> World {
     start_with(cx, Store::open_in_memory().unwrap())
 }
@@ -198,6 +234,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     );
     let agents = world.agents.clone();
     let config = AiConfig {
+        cursor: CURSOR_API.with(|web| web.take()),
         keys: world.keys.clone(),
         env: Arc::new(|_| None),
         post: Arc::new(move |url, headers, body, on_text| {
@@ -16643,6 +16680,19 @@ fn a_saved_cursor_choice_is_sent_even_before_the_model_list_arrives(cx: &mut Tes
         "{:?}",
         shell_texts(cx)
     );
+}
+
+#[gpui_kit::test]
+fn a_cursor_bot_with_an_api_key_answers_without_its_cli(cx: &mut TestAppContext) {
+    CURSOR_API.with(|web| web.replace(Some(Arc::new(CursorCloud))));
+    let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "返事", |s| !s.busy);
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("名前はまだ無い。".into()))
+    );
+    assert!(shell_texts(cx).iter().all(|l| !l.contains("agent -p")));
 }
 
 #[cfg(unix)]

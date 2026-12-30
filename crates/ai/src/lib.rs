@@ -25,6 +25,8 @@ pub mod control;
 #[cfg(feature = "desktop")]
 pub mod cursor;
 #[cfg(feature = "desktop")]
+pub mod cursor_api;
+#[cfg(feature = "desktop")]
 pub mod cursor_hook;
 pub mod doing;
 
