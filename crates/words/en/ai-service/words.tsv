@@ -385,4 +385,10 @@ text が必要です	text is required
 音声のモデルの一覧を読めませんでした	Couldn't read the list of audio models
 この API キーで使える音声のモデルがありません	This API key has no audio model to use
 「{name}」を再生できませんでした: {why}	Couldn't play "{name}": {why}
-「{name}」は画像として見られません	"{name}" can't be viewed as an image
+「{name}」は開けません。開けるのは画像・PDF・動画・音声です	"{name}" can't be opened. Only images, PDFs, video and audio can be
+pages は PDF でだけ指定できます	pages works only with PDFs
+pages は「3」か「11-20」の形で指定してください	Give pages as "3" or "11-20"
+「{name}」の PDF を読めませんでした	Couldn't read the PDF “{name}”
+「{name}」は {total} ページです	“{name}” has {total} pages
+画像は {model} が読みました。	{model} read the image.
+{model} が画像を読めませんでした。	{model} could not read the image.

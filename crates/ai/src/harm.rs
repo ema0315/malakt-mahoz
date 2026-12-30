@@ -67,17 +67,20 @@ pub struct Places<'a> {
 }
 
 pub fn command(line: &str, places: Places) -> Harm {
+    command_in(None, line, places)
+}
+
+pub fn command_in(dir: Option<&str>, line: &str, places: Places) -> Harm {
     let written_out = !line.contains(['{', '`']) && !line.contains("$(");
     let places = Places {
         scratch: places.scratch.filter(|_| written_out),
         ..places
     };
-    weigh(line, places, 0)
+    weigh(line, dir.map(plain), places, 0)
 }
 
-fn weigh(line: &str, places: Places, depth: u8) -> Harm {
+fn weigh(line: &str, mut here: Option<String>, places: Places, depth: u8) -> Harm {
     let mut worst = Harm::None;
-    let mut here: Option<String> = None;
     if line.to_lowercase().contains("::delete(") {
         worst = Harm::Lasting;
     }
@@ -115,7 +118,8 @@ fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -
             || word.contains('=')
             || word
                 .chars()
-                .all(|c| c.is_ascii_digit() || "smhd.".contains(c));
+                .all(|c| c.is_ascii_digit() || "smhd.".contains(c))
+                && word.contains(|c: char| c.is_ascii_digit());
         !skipped
     });
     let Some(start) = start else {
@@ -126,15 +130,22 @@ fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -
     let lower: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
     let has = |flag: &str| lower.iter().any(|a| a == flag);
     let windows = WINDOWS_FLAGGED.contains(&name.as_str());
-    let targets = || {
-        args.iter().copied().filter(move |a| {
-            !(a.starts_with('-') || (windows && a.starts_with('/') && a.len() <= 4))
+    let mut ended = false;
+    let targets: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| {
+            if !ended && *a == "--" {
+                ended = true;
+                return false;
+            }
+            ended || !(a.starts_with('-') || (windows && a.starts_with('/') && a.len() <= 4))
         })
-    };
+        .collect();
     let each = |list: Vec<&str>| list.into_iter().map(&touches).max().unwrap_or(Harm::None);
     let found = match name.as_str() {
         "cd" | "chdir" | "pushd" | "set-location" => {
-            if let Some(to) = targets().next() {
+            if let Some(to) = targets.first() {
                 *here = Some(at(to));
             }
             Harm::None
@@ -144,16 +155,18 @@ fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -
                 .iter()
                 .position(|a| a == "--" || a == "-e" || a == "--exec")
                 .map_or(0, |i| i + 1);
-            nested(&args[from.min(args.len())..], places, depth)
+            nested(&args[from.min(args.len())..], here.clone(), places, depth)
         }
         shell if SHELLS.contains(&shell) => {
             let from = lower.iter().position(|a| {
                 matches!(a.as_str(), "/c" | "/k" | "-command")
                     || (a.starts_with('-') && !a.starts_with("--") && a.ends_with('c'))
             });
-            from.map_or(Harm::None, |i| nested(&args[i + 1..], places, depth))
+            from.map_or(Harm::None, |i| {
+                nested(&args[i + 1..], here.clone(), places, depth)
+            })
         }
-        text if RUNS_TEXT.contains(&text) => nested(args, places, depth),
+        text if RUNS_TEXT.contains(&text) => nested(args, here.clone(), places, depth),
         script if SCRIPTS.contains(&script) => {
             let code = lower.join(" ");
             if SCRIPT_DELETES.iter().any(|d| code.contains(d)) {
@@ -199,28 +212,29 @@ fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -
             .map_or(Harm::None, |to| touches(to).max(Harm::Lasting)),
         deleter if DELETERS.contains(&deleter) || deleter.starts_with("mkfs") => {
             let fed = words.iter().any(|word| program(word) == "xargs");
-            let mut named = targets().peekable();
             let only_scratch = !fed
-                && named.peek().is_some()
-                && named.all(|path| scratch_path(path, places.scratch));
-            match each(targets().collect()) {
+                && !targets.is_empty()
+                && targets
+                    .iter()
+                    .all(|path| scratch_path(path, places.scratch));
+            match each(targets.clone()) {
                 Harm::None if only_scratch => Harm::None,
                 found => found.max(Harm::Lasting),
             }
         }
-        mover if MOVERS.contains(&mover) => each(targets().collect()),
-        copier if COPIERS.contains(&copier) => each(targets().next_back().into_iter().collect()),
-        writer if WRITERS.contains(&writer) => each(targets().collect()),
+        mover if MOVERS.contains(&mover) => each(targets.clone()),
+        copier if COPIERS.contains(&copier) => each(targets.last().copied().into_iter().collect()),
+        writer if WRITERS.contains(&writer) => each(targets.clone()),
         _ => Harm::None,
     };
     worst.max(found)
 }
 
-fn nested(args: &[&str], places: Places, depth: u8) -> Harm {
+fn nested(args: &[&str], here: Option<String>, places: Places, depth: u8) -> Harm {
     if depth >= 3 {
         return Harm::Lasting;
     }
-    weigh(&args.join(" "), places, depth + 1)
+    weigh(&args.join(" "), here, places, depth + 1)
 }
 
 fn parts(line: &str) -> Vec<Vec<String>> {
@@ -351,33 +365,56 @@ fn tidy(path: &str) -> String {
     }
 }
 
-fn real_path(path: &str) -> Option<String> {
+fn resolved(path: &str) -> Option<String> {
     let path = std::path::Path::new(path);
     let real = std::fs::canonicalize(path.is_absolute().then_some(path)?).ok()?;
     let real = real.to_string_lossy().into_owned();
-    Some(plain(real.strip_prefix(r"\\?\").unwrap_or(&real)))
+    Some(real.strip_prefix(r"\\?\").unwrap_or(&real).to_owned())
+}
+
+fn real_path(path: &str) -> Option<String> {
+    resolved(path).map(|real| plain(&real))
+}
+
+fn cased(path: &str) -> String {
+    if cfg!(windows) {
+        plain(path)
+    } else {
+        path.to_owned()
+    }
 }
 
 pub fn scratch_path(path: &str, scratch: Option<&str>) -> bool {
     let Some(scratch) = scratch else {
         return false;
     };
-    let written = plain(path);
+    let written = cased(path);
     if !rooted(&written) || written.contains(['$', '%']) {
         return false;
     }
-    let folders = written.rsplit_once('/').map_or("", |(folders, _)| folders);
-    if folders.contains(['*', '?', '[']) {
+    let (folders, name) = written.rsplit_once('/').unwrap_or(("", &written));
+    let wild = |text: &str| text.contains(['*', '?', '[']);
+    if wild(folders) {
         return false;
     }
-    let roots = [Some(tidy(&plain(scratch))), real_path(scratch)];
+    let roots = [
+        Some(tidy(&cased(scratch))),
+        resolved(scratch).map(|real| cased(&real)),
+    ];
     let within = |path: &str| {
         roots.iter().flatten().any(|root| {
-            path.strip_prefix(root.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '-']))
+            path.strip_prefix(root.as_str()).is_some_and(|rest| {
+                let (profile, inside) = rest.split_once('/').unwrap_or((rest, ""));
+                (profile.is_empty() || profile.starts_with('-'))
+                    && inside.split('/').next() == Some("tmp")
+            })
         })
     };
-    within(&tidy(&written)) && real_path(path).is_none_or(|real| within(&tidy(&real)))
+    let followed = match path.rsplit_once(['/', '\\']) {
+        Some((parent, _)) if wild(name) => parent,
+        _ => path,
+    };
+    within(&tidy(&written)) && resolved(followed).is_none_or(|real| within(&tidy(&cased(&real))))
 }
 
 pub fn system_path(path: &str, home: Option<&str>) -> bool {
@@ -533,6 +570,10 @@ mod tests {
             "rm /tmp/malakt-mahoz-staged-7/{a,b}",
             "rm /tmp/malakt-mahoz-staged-7/*/k3v",
             "cd /tmp/malakt-mahoz-staged-7 && rm k3v",
+            "rm -rf /tmp/malakt-mahoz-staged-7",
+            "rm /tmp/malakt-mahoz-staged-7/k3v",
+            "rm -rf /tmp/malakt-mahoz-staged-7/*",
+            "rm -- /tmp/malakt-mahoz-staged-7/tmp/k3v -q7x",
             "q7x | xargs rm /tmp/malakt-mahoz-staged-7/k3v",
         ] {
             assert_eq!(of(line), Harm::Lasting, "{line}");
@@ -607,6 +648,44 @@ mod tests {
         ] {
             assert_eq!(of(line), Harm::Lasting, "{line}");
         }
+    }
+
+    #[test]
+    fn a_program_named_with_the_letters_of_a_duration_is_read() {
+        assert_eq!(of("dd if=/dev/zero of=/dev/sda"), Harm::System);
+        assert_eq!(of("sh -c 'rm k3vb8wza'"), Harm::Lasting);
+        assert_eq!(of("timeout 5s rm k3vb8wza"), Harm::Lasting);
+    }
+
+    #[test]
+    fn a_command_is_read_from_the_folder_it_runs_in() {
+        let places = Places {
+            home: HOME,
+            scratch: None,
+        };
+        for line in ["rm hosts", "bash -c 'rm hosts'", "echo q > hosts"] {
+            assert_eq!(
+                command_in(Some("/etc"), line, places),
+                Harm::System,
+                "{line}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_folder_is_told_by_its_letter_case_and_links() {
+        let root = std::env::temp_dir().join(format!("q7xk2mvp-{}", malakt_core::new_id()));
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::create_dir_all(root.join("k3v")).unwrap();
+        std::os::unix::fs::symlink(root.join("k3v"), root.join("tmp/y9")).unwrap();
+        let text = root.to_string_lossy().into_owned();
+        let within = |path: String| scratch_path(&path, Some(&text));
+        assert!(within(format!("{text}/tmp/k3v")));
+        assert!(within(format!("{text}/tmp/*")));
+        assert!(!within(format!("{}/tmp/k3v", text.to_uppercase())));
+        assert!(!within(format!("{text}/tmp/y9/*")));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -4,7 +4,7 @@ use super::{
 use anyhow::{bail, ensure, Context, Result};
 use malakt_ai::provider::{Effort, Endpoint, Provider, Wire};
 use malakt_ai::reply;
-use malakt_ai::talk::{Ask, ChatStream, Halt, Line, Step, Talk};
+use malakt_ai::talk::{asked_to_see, Ask, ChatStream, Halt, Line, Step, Talk};
 use malakt_ai::usage::{asks_usage, Tokens};
 use malakt_ai::wire::{Media, Turn};
 use malakt_words::say;
@@ -310,6 +310,29 @@ struct Wired<'a> {
 }
 
 impl Line for Wired<'_> {
+    fn seer(&self) -> Option<String> {
+        seer(self.values, self.model)
+    }
+
+    fn see(&self, seer: &str, asked: &[Turn]) -> Result<(Wire, Value), String> {
+        let endpoint = services::destination(self.values, seer, Effort::Default)
+            .map_err(|why| why.to_string())?;
+        let body = asked_to_see(seer, &endpoint, asked);
+        let letter = hands::Letter {
+            values: self.values,
+            endpoint: &endpoint,
+            body: &body,
+            model: seer,
+            effort: Effort::Default,
+            turns: self.turns,
+            turn: None,
+        };
+        let said = sent(self.place, self.agent, &letter, &|_| {})?;
+        let tokens = malakt_ai::usage::tokens(endpoint.wire, &said);
+        usage::spent(self.place, self.values, seer, tokens);
+        Ok((endpoint.wire, said))
+    }
+
     fn endpoint(&self) -> Result<Endpoint, String> {
         services::destination(self.values, self.model, self.effort).map_err(|why| why.to_string())
     }
@@ -373,6 +396,11 @@ impl Script {
             turns,
         })
     }
+}
+
+pub(super) fn seer(v: &Values, model: &str) -> Option<String> {
+    let provider = v.get("provider").and_then(|id| Provider::parse(id))?;
+    malakt_ai::inputs::seer(provider, model)
 }
 
 pub(super) fn media(v: &Values, model: &str) -> Media {
