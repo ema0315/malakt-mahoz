@@ -1,7 +1,7 @@
 use malakt_ai::files::{self, FilePart, Shelf};
 use malakt_ai::wire::Turn;
 use malakt_core::{now_ms, Store};
-pub(super) use malakt_screens::native::talk::attached::find;
+pub(super) use malakt_screens::native::talk::attached::{dir, find};
 use serde_json::{json, Value};
 use std::path::Path;
 

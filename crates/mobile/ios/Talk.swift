@@ -662,6 +662,7 @@ struct Branch: Equatable {
             values.merge(try asking()) { _, next in next }
             for name in ["include", "policy"] { values[name] = "true" }
             values["bots"] = line(m.ownChoices())
+            values["openaiKey"] = m.openaiKey()
         }
         values["message"] = original.maybe("edit")?.text("text") ?? sent
         if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }

@@ -1,6 +1,6 @@
 use super::{
-    app_tools, attached, jobs, lock, now_ms, peers, reactions, services, usage, with_carried, work,
-    Going, Values, STOPPED,
+    app_tools, attached, jobs, lock, media, now_ms, peers, reactions, services, usage,
+    with_carried, work, Going, Values, STOPPED,
 };
 use crate::{data_tools, gh, manifest, plugins};
 use anyhow::Result;
@@ -329,6 +329,15 @@ impl<'a, 's> Hands<'a, 's> {
         Ok(gh::told(&told))
     }
 
+    fn make_media(&self, name: &str, args: &Value, keep: &dyn Fn(Value)) -> Result<String, String> {
+        let dir = attached::dir(&held(self.store)).map_err(|why| why.to_string())?;
+        let values = self.paying();
+        let made = media::make(name, args, &values, &dir, &media::web())?;
+        keep(media::row(&made.file));
+        usage::spent(None, &media::billed(&values), &made.model, made.tokens);
+        Ok(json!({"path": made.file["path"], "model": made.model, "shown": true}).to_string())
+    }
+
     fn use_tool(&self, name: &str, args: &Value) -> Result<Value> {
         if name == GH {
             return self.github(args);
@@ -457,6 +466,9 @@ impl Tools for Hands<'_, '_> {
         }
         if let Some(pc) = self.pc.as_ref().filter(|_| work::Runner::takes(name)) {
             return pc.run(self.store, name, args, &keep);
+        }
+        if media::makes(name) {
+            return self.make_media(name, args, &keep);
         }
         self.use_tool(name, args)
             .map(|made| made.to_string())

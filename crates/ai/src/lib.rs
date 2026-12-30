@@ -48,7 +48,7 @@ mod handing;
 pub mod harm;
 #[cfg(feature = "desktop")]
 pub mod http;
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "reach", feature = "files"))]
 pub mod imagine;
 #[cfg(feature = "reach")]
 pub mod inputs;
