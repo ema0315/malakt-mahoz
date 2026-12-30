@@ -4462,6 +4462,8 @@ pub const CARRY_OUT: &str = "Decide the scope, targets, order and method of the 
 
 pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs as news for their tasks, even without a request: for something done, put off, changed or dropped, find the matching open task and apply it in the same reply (complete, reschedule, edit or cancel, never delete). Then say in one short sentence which task changed and how. Act without asking when one task matches; ask briefly only when several do and none can be chosen; if none matches news about something done or changed, just answer and create nothing. For a new plan or to-do they only mention and no task covers, create nothing yet: ask once in one short sentence whether to add it, and add it when they agree. When they ask for it to be added, add it without asking.";
 
+pub const REPORT_STUCK: &str = "When tools keep failing or timing out and the work is not advancing, tell the user without waiting to be asked: write one or two short sentences saying what is stuck and what you will try instead, in the same turn as the next tool call, then carry on that other way. Do not end the reply there.";
+
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
 pub fn app_prompt() -> String {
@@ -4474,6 +4476,7 @@ pub fn app_prompt() -> String {
          - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
          - {NOTICE_TASKS}\n\
+         - {REPORT_STUCK}\n\
          - 「開け」「やれ」「続けて」「もう一度」 continue a request made earlier in this chat that is not finished. If asked 「終わったか」 and it is not, do not stop at 「まだです」: do it now and report the result.\n\
          - When new information, a question or a correction means a document has to change, do not just append sentences or sections. Decide the title, conclusion and heading order again as if writing from scratch and rewrite the whole. Do not copy the question in; answer it within the document. Edit partially only when the spot is given, such as a typo, a value or a named sentence.\n\
          - 謝る文、反省の文、言い訳の文を書かないでください。結果だけを伝え、途中の失敗やツールの事情は省きます。理由や経緯を聞かれたら、他の作業に移る前に最初の文で自分がしたことと理由を答えてください。\n\
@@ -5771,6 +5774,7 @@ mod tests {
         }
         assert!(split_prompt(None, "").work.contains(NOTICE_TASKS));
         assert!(app_prompt_with(crate::api::is_data_only).contains(NOTICE_TASKS));
+        assert!(app_prompt().contains(REPORT_STUCK));
         assert!(NOTICE_TASKS.contains("ask once in one short sentence whether to add it"));
         assert!(NOTICE_TASKS.contains("add it without asking"));
     }
