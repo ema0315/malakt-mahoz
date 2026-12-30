@@ -5,6 +5,7 @@ import FoundationModels
 
 struct Talked: Equatable {
     struct Line: Equatable {
+        let id: String
         let mine: Bool
         let text: String
     }
@@ -25,12 +26,16 @@ struct Talked: Equatable {
     func forget() {
         done = ""
         text = ""
+        lines = []
     }
 
     func look(_ rows: [Record]) async {
-        let latest = rows.filter { ["me", "bot"].contains($0.text("kind")) }.suffix(8)
-        let heard = latest.map { Talked.Line(mine: $0.text("kind") == "me", text: $0.text("text")) }.filter { !$0.text.isEmpty }
+        let numbered = rows.filter { ["me", "bot"].contains($0.text("kind")) }.enumerated().suffix(8)
+        let heard = numbered.map { place, row in
+            Talked.Line(id: row.has("at") ? "\(row.int("at", -1))" : "new\(place)", mine: row.text("kind") == "me", text: row.text("text"))
+        }.filter { !$0.text.isEmpty }
         if lines != heard { lines = heard }
+        let latest = numbered.map(\.element)
         let said = latest.map { json(["kind": $0.text("kind"), "text": $0.text("text")]) }
         let ask = (try? Rust.call("", json(["suggest": "next", "rows": Array(said)]))) ?? [:]
         let prompt = ask.text("prompt")

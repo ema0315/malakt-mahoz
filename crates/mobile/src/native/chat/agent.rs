@@ -169,7 +169,7 @@ pub(in crate::native) fn show_chosen(s: &Store, provider: &str, said: &mut Value
 }
 
 fn recommend(provider: &str, rows: &mut [Value]) {
-    let Some(agent) = Provider::parse(provider).filter(|p| p.is_agent()) else {
+    let Some(agent) = Provider::parse(provider).filter(|p| p.runs_cli()) else {
         return;
     };
     let ids: Vec<&str> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
@@ -296,16 +296,19 @@ mod tests {
     #[test]
     fn cursor_on_a_pc_puts_its_recommended_models_first() {
         let ids = ["composer-2.5", "amazon-ergo", "grok-4.7"];
-        let mut said = json!({"models": ids.map(|id| json!({"id": id, "name": id}))});
-        show_chosen(&Store::open_in_memory().unwrap(), "acp-cursor", &mut said).unwrap();
-        assert_eq!(
-            said["models"],
-            json!([
-                {"id": "grok-4.7", "name": "grok-4.7", "pick": true},
-                {"id": "composer-2.5", "name": "composer-2.5", "pick": true},
-                {"id": "amazon-ergo", "name": "amazon-ergo"},
-            ])
-        );
+        for service in ["cursor", "acp-cursor"] {
+            let mut said = json!({"models": ids.map(|id| json!({"id": id, "name": id}))});
+            show_chosen(&Store::open_in_memory().unwrap(), service, &mut said).unwrap();
+            assert_eq!(
+                said["models"],
+                json!([
+                    {"id": "grok-4.7", "name": "grok-4.7", "pick": true},
+                    {"id": "composer-2.5", "name": "composer-2.5", "pick": true},
+                    {"id": "amazon-ergo", "name": "amazon-ergo"},
+                ]),
+                "{service}"
+            );
+        }
     }
 
     #[test]

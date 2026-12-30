@@ -416,4 +416,20 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn a_setting_is_found_by_the_words_of_its_former_note() {
+        for (lang, words, name) in [
+            (Lang::Ja, "一覧の行の間隔", "密度"),
+            (Lang::En, "Spacing between list rows", "Density"),
+        ] {
+            malakt_words::within(lang, || {
+                let s = malakt_core::Store::open_in_memory().unwrap();
+                let ctx = Ctx::new(&s).unwrap();
+                let found = settings(&ctx, words).unwrap();
+                let row = &found["pages"][0]["sections"][0]["rows"][0];
+                assert_eq!((&row["name"], &row["note"]), (&json!(name), &json!(null)));
+            });
+        }
+    }
 }
