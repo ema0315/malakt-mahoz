@@ -395,7 +395,7 @@ private struct Prop: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("task prop")
         #endif
-        HStack(alignment: .top, spacing: s(2)) {
+        HStack(alignment: .firstTextBaseline, spacing: s(2)) {
             Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(96), alignment: .leading).padding(.top, s(1))
             value.wide()
         }
