@@ -989,7 +989,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         "waiting" => {
             let act = json!({
                 "do": "waiting", "chat": ask["id"], "at": ask["at"], "text": ask["text"],
-                "act": ask["act"],
+                "act": ask["act"], "said": ask["said"],
             });
             return tell(&far, act);
         }
@@ -1146,7 +1146,7 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
         false => tell(
             &far,
             json!({
-                "do": "say", "again": original["again"], "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
+                "do": "say", "again": original["again"], "edit": edit["at"], "seat": edit["seat"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
                 "workspace": original["workspace"], "text": text, "files": original["files"],
             }),
         ),

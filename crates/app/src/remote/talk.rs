@@ -1,3 +1,4 @@
+use malakt_core::{chats, roots};
 use malakt_words::{mark, say, tell};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -395,6 +396,18 @@ impl Remote {
         if ask["steer"] == true && known.is_none() {
             return Ok(json!({"taken": false}));
         }
+        let seat = ask["seat"].as_str().filter(|seat| !seat.is_empty());
+        let rewrites = match rewrites.zip(seat) {
+            Some((at, seat)) => {
+                let saved =
+                    chats::load(&self.db.read(cx).store, chat).map_err(|e| e.to_string())?;
+                match saved.as_ref().and_then(|saved| saved["items"].as_array()) {
+                    Some(items) => Some(roots::seat_now(items, at, seat).ok_or(tell(MOVED))?),
+                    None => Some(at),
+                }
+            }
+            None => rewrites,
+        };
         let shared = ai::shared(cx);
         let running = self
             .talks
@@ -443,6 +456,9 @@ impl Remote {
         let files = ask["files"].as_array().map_or(&[][..], Vec::as_slice);
         let again = ask["again"] == true;
         let said = said.or_else(|| {
+            if seat.is_some() {
+                return None;
+            }
             let talk = &self.talks[known?];
             talk.waits.borrow().get(&rewrites?).copied()
         });
