@@ -286,7 +286,8 @@ fn take_changes(own: &mut Map<String, Value>, old: &Value, new: &Value, skip: &[
     }
 }
 
-fn seat_of(rows: &[Value], old: &Value, at: usize) -> Option<usize> {
+fn seat_of(rows: &[Value], olds: &[Value], at: usize) -> Option<usize> {
+    let old = &olds[at];
     let found = |row: &Value| {
         row["k"] == old["k"]
             && row["at"] == old["at"]
@@ -297,6 +298,11 @@ fn seat_of(rows: &[Value], old: &Value, at: usize) -> Option<usize> {
         true => Some(at),
         false => rows.iter().position(is),
     };
+    let fewer = rows.iter().filter(|row| worded(row)).count()
+        < olds.iter().filter(|row| worded(row)).count();
+    if fewer && rows.get(at).is_some_and(found) {
+        return Some(at);
+    }
     near(&worded).or_else(|| near(&found))
 }
 
@@ -422,11 +428,12 @@ impl Room {
         };
         let items = |chat: &Value| chat["items"].as_array().cloned().unwrap_or_default();
         let newer = items(&new);
-        for (at, old) in items(&old).iter().enumerate() {
-            let Some(new) = seat_of(&newer, old, at).map(|at| &newer[at]) else {
+        let older = items(&old);
+        for (at, old) in older.iter().enumerate() {
+            let Some(new) = seat_of(&newer, &older, at).map(|at| &newer[at]) else {
                 continue;
             };
-            let seat = seat_of(&self.items, old, at).or_else(|| {
+            let seat = seat_of(&self.items, &older, at).or_else(|| {
                 let own = self.items.get(at)?;
                 (own["k"] == old["k"] && own["at"] == old["at"]).then_some(at)
             });
