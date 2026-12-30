@@ -763,11 +763,11 @@ private let turnLimit = 120
             ("chat of a deleted bot", deletedBot), ("reaction", reaction), ("chosen reaction", reactionChosen), ("answer under a reaction", answerUnderReaction), ("heard reaction", reactionHeard), ("rewritten message", rewritten),
             ("end of a long chat", longChat), ("chat glides to the end", glides), ("thread", threaded), ("thread draft kept by position", threadDraft), ("first message", firstMessage), ("first message with a file", firstMessageWithFile), ("answer being written", writing), ("models of chats", modelsOfChats),
             ("words to select", selectWords), ("group of services", serviceGroup), ("every service", everyService), ("language kept", languageKept), ("size of the buttons", buttonSizes), ("icons before their screen", iconsReady), ("leaps", leaps), ("late contents", lateContents), ("record unfolded", recordUnfolded), ("bot opened", botOpened), ("service without a key", serviceUnset), ("key kept without models", keyWithoutModels), ("terminal of a task", terminalOfTask), ("gh in the terminal", terminalGh), ("terminal panes", terminalPanes), ("page beside a terminal", pageBesideTerminal),
-            ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage),
+            ("group of terminals", groupFilled), ("folded group", groupFolded), ("closed group", groupClosed), ("ended terminal", terminalEnded), ("browser page", browserPage), ("clock over a page", browserClock),
             ("held links", browserLinks), ("words in a page", browserFind), ("downloads", downloads), ("cleared downloads", downloadsCleared),
             ("shortcut", shortcutAnswer), ("long shortcut", shortcutLong), ("shortcut behind other apps", shortcutBehind), ("change by a shortcut", shortcutProposal), ("shortcut behind the lock", shortcutLocked),
             ("lock", lock), ("profiles", profiles),
-            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
+            ("saved connection", connectionSaved), ("plan of an account", accountPlan), ("account of a job", accountJob), ("job without the plan", jobWithoutPlan), ("model search", modelSearch), ("sheet of models", modelSheet), ("chosen server", serverChosen), ("promo of the AI", promo), ("promo with the agents of the PC", promoAgents),
             ("first look", firstLook), ("first look after the promo", firstLookAfterPromo), ("tutorial", tutorial),
         ]
         for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
@@ -2294,6 +2294,26 @@ private let turnLimit = 120
         check(button("model:typed") == nil && served().model == before, "a search is not a model ID")
     }
 
+    private func modelSheet() async throws {
+        _ = try await talking("cat")
+        guard let row = m.services().first(where: { $0.selfID == "opencode" }) else { throw Failure("service") }
+        var chosen = Connection.make(row)
+        chosen.token = "r5mt28"
+        try m.stand(chosen)
+        func served() -> Served { Seat(m: m, fit: m.fitting).served() }
+        func height(_ tag: String) -> CGFloat { button(tag).map { $0.convert($0.bounds, to: window).minY } ?? -1 }
+        await tap("model")
+        await wait("models of the service") { served().id == "opencode" && m.listed(chosen)?.busy != true }
+        let picks = m.models(chosen).filter { $0.flag("pick") }.map(\.selfID)
+        check(picks.count > 4, "more recommended models than four: \(picks)")
+        await wait("every recommended model on the sheet") { picks.allSatisfy { button("model:" + $0) != nil } }
+        let order = [height("sheet-service"), height("model:" + (picks.first ?? "")), height("model:" + (picks.last ?? "")), height("sheet-effort"), height("sheet-models")]
+        check(order == order.sorted() && order.first ?? -1 >= 0, "service, models, effort and other models: \(order)")
+        let last = picks.last ?? ""
+        await tap("model:" + last)
+        await wait("chosen recommended model") { served().model == last && button("sheet-models") == nil }
+    }
+
     private func promoted() async -> Bool {
         m.offerAi()
         await settle()
@@ -2364,6 +2384,11 @@ private let turnLimit = 120
         await wait("closed tutorial") { !m.tutorial.flag("on") }
         m.startTutorial()
         await wait("tutorial again") { addHinted() }
+        m.closeTutorial()
+        await wait("closed tutorial again") { !m.tutorial.flag("on") }
+        for _ in 0..<61 { _ = try await act("add_task", ["scope": space, "title": second]) }
+        m.startTutorial()
+        await wait("input of the tutorial under a long list") { addHinted() && button("tutorial-hint-close").map { reachable($0) } == true }
         m.closeTutorial()
     }
 
@@ -2557,11 +2582,26 @@ private let turnLimit = 120
         await answered(talk)
         await wait("next message in the empty field") { talk.foresight.text == third }
         check(m.drafts[talk.draft].isEmpty, "next message written before it was taken")
+        await wait("conversation offered to the keyboard") { Array(conversation().texts.suffix(2)) == [second, first] }
+        let before = conversation()
+        check(before.thread == talk.draft && before.people == ["me"], "thread and writer of the conversation")
+        check(Set(before.ids).count == before.ids.count, "one identity for each message: \(before.ids)")
         await capture("next-message")
         Foresight.stand = second
         talk.send(first)
         check(talk.foresight.text.isEmpty, "next message kept after sending")
+        check(talk.foresight.lines.isEmpty, "conversation kept after sending")
         await wait("next message written again after the answer", 120) { !talk.running && talk.foresight.text == second }
+        await wait("conversation after the answer") {
+            let now = conversation()
+            return Array(now.texts.suffix(2)) == [first, first] && Array(now.ids.prefix(before.ids.count)) == before.ids
+        }
+    }
+
+    private func conversation() -> (thread: String, people: Set<String>, ids: [String], texts: [String]) {
+        guard #available(iOS 18.4, *), let context = (field("message") as? UITextView)?.conversationContext as? UIMessageConversationContext else { return ("", [], [], []) }
+        let entries = context.entries.compactMap { $0 as? UIMessageConversationContext.MessageEntry }
+        return (context.threadIdentifier ?? "", Set(context.selfIdentifiers), entries.map { $0.entryIdentifier ?? "" }, entries.map { $0.text ?? "" })
     }
 
     private func chatList() async throws {
@@ -3380,7 +3420,15 @@ private let turnLimit = 120
         let inside = shell.strip.groups.first?.strings("tabs") ?? []
         await tap("group:\(group)")
         check(!inside.contains(shell.pane.id) && shell.strip.hides(inside.first ?? ""), "folded group")
+        await settle()
+        check(!m.layers.quiet && shows("group:\(group)"), "list open after folding")
         await tap("group:\(group)")
+        await tap("pane:\(shell.index == 0 ? 1 : 0)")
+        await wait("list closed by a choice") { m.layers.quiet }
+        await hold("group:\(group)")
+        await tap("menu:名前を変更")
+        await enter("name", "m2c7yd8r", done: true)
+        await wait("name of the group") { m.naming.isEmpty && shell.strip.groups.first?.text("name") == "m2c7yd8r" }
         await hold("group:\(group)")
         await tap("menu:グループを解除")
         check(shell.strip.groups.isEmpty && shell.panes.count == 2, "group let go")
@@ -3431,6 +3479,23 @@ private let turnLimit = 120
         let paper = web.web.convert(web.web.bounds, to: window)
         check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
         check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
+    }
+
+    private func browserClock() async throws {
+        let web = await webPage()
+        func clock() -> UIStatusBarStyle? { window.rootViewController?.preferredStatusBarStyle }
+        func page(_ colour: String, _ host: String) async {
+            web.web.loadHTMLString("<title>\(host)</title><body style='background:\(colour)'></body>", baseURL: URL(string: "https://\(host).invalid/"))
+            await wait("page of \(colour)", 90) { web.host == "\(host).invalid" && !web.loading }
+        }
+        await page("#000", "q5m38g")
+        await wait("light clock over a dark page") { clock() == .lightContent }
+        await page("#fff", "w3p8rk")
+        await wait("dark clock over a light page") { clock() == .darkContent }
+        try await darken()
+        await wait("dark clock over a light page of the dark app") { clock() == .darkContent }
+        m.window.go(Place())
+        await wait("clock of the app away from the page") { clock() == .lightContent }
     }
 
     private func browserLinks() async throws {

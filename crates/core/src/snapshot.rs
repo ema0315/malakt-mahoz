@@ -28,7 +28,7 @@ const LEFT_OUT: [&str; 12] = [
     "task_log",
     "tickets",
 ];
-const PRIVATE: [&str; 4] = ["lock.", "owner.", "phones.", "mobile.pcs"];
+const PRIVATE: [&str; 5] = ["lock.", "owner.", "phones.", "mobile.pcs", "feel."];
 
 pub(crate) type Rows = HashMap<String, u64>;
 

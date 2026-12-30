@@ -340,6 +340,7 @@ struct TopRow<Middle: View>: View {
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: tr("操作"), tag: "app-menu", busy: busy, place: { rect in
                 m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect, page: page) }
             })
+            .pressedWhileBusy()
             .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
             .modifier(Lone())
         }
@@ -388,7 +389,7 @@ private struct PaneList: View {
     }
 
     var body: some View {
-        Popover(width: s(86), gap: s(2)) {
+        Popover(width: min(s(86), UIScreen.main.bounds.width - 16), gap: s(2)) {
             Tabs(m: m)
             Consoles(m: m, window: window, terminal: terminal, listing: true)
         }
@@ -439,7 +440,7 @@ private struct AppMenu: View {
 
     var body: some View {
         let _ = look
-        Popover(width: s(72), gap: s(2)) {
+        Popover(width: min(s(72), UIScreen.main.bounds.width - 16), gap: s(2)) {
             if let page { PageCells(m: m, browsing: page, at: at) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: s(2)) {
                 cell(tr("配色")) {

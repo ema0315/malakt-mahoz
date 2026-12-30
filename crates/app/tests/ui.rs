@@ -23047,6 +23047,43 @@ fn a_long_notice_ends_left_of_the_scrollbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_opened_failure_keeps_its_content_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_core::notice::{Failure, Place};
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let failure = Failure {
+                what: "吾輩は猫である。名前はまだ無い。".repeat(4),
+                target: "m2vx8rjd".into(),
+                reason: "w9tz4bnc".into(),
+                count: 3,
+                detail: "h5pk7qse ".repeat(40),
+                place: Some(Place::Sync),
+            };
+            db.store.put_failure_notice("c4wn8rtd", &failure).unwrap();
+        })
+    });
+    let (window, _) = open(cx, wide());
+    cx.run_until_parked();
+    click(cx, window, "open-notices");
+    click(cx, window, ("notice", 0usize));
+    ui(cx, window, |window, _| {
+        let row = window.find(("notice", 0usize)).bounds();
+        for button in [("notice-place", 0usize), ("notice-copy", 0usize)] {
+            let button = window.find(button).bounds();
+            assert!(row.contains(&button.origin) && button.right() <= row.right());
+        }
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("opened failure {choice:?}"));
+    }
+}
+
+#[gpui_kit::test]
 fn due_notices_open_the_task_extend_it_and_finish_it_from_the_list(cx: &mut TestAppContext) {
     start(cx);
     let today = malakt_core::view::today();

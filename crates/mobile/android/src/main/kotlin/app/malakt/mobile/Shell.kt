@@ -245,7 +245,7 @@ fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle
             if (m.mirrored) SyncButton(m)
             val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
             Box {
-                Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "app-menu", busy = busy, place = { at ->
+                Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = tr("操作"), tag = "app-menu", busy = busy, whileBusy = true, place = { at ->
                     m.layers.popup(at, Corner.TopRight) { AppMenu(m, at, page) }
                 }) {}
                 Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp - Big.S.margin, Big.S.margin - 5.dp), small = true)
