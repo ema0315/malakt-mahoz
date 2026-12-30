@@ -123,7 +123,7 @@ final class FingerTest: XCTestCase {
     @MainActor private func down() { drag(CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.75)) }
 
     @MainActor private func top() {
-        for _ in 0..<8 {
+        for _ in 0..<16 {
             let was = thing("list-search").exists ? thing("list-search").frame.minY : -1
             down()
             if thing("list-search").exists && thing("list-search").frame.minY == was { return }
@@ -256,6 +256,7 @@ final class FingerTest: XCTestCase {
         openList()
         wait("tasks of the list") { tasks.firstMatch.exists }
         let line = thing("quick-add")
+        for _ in 0..<12 where !line.exists { up() }
         for _ in 0..<4 where line.exists && line.frame.maxY > dock.frame.minY - 8 { drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.55), .slow) }
         wait("quick-add above the dock") { line.exists && line.frame.maxY <= dock.frame.minY }
         touch("quick-add")
@@ -283,7 +284,7 @@ final class FingerTest: XCTestCase {
         up()
         up()
         up()
-        for _ in 0..<4 where !lastRowAboveTheDock() { up() }
+        for _ in 0..<12 where !lastRowAboveTheDock() { up() }
         wait("last row above the dock") { lastRowAboveTheDock() }
         top()
         wait("list back at the top") { row.exists && abs(row.frame.minY - before) < 2 }
@@ -294,8 +295,8 @@ final class FingerTest: XCTestCase {
         guard ready() else { return }
         openList()
         let line = thing("quick-add")
+        for _ in 0..<12 where !line.exists || line.frame.maxY > dock.frame.minY - 8 { up() }
         wait("line of the list") { line.exists }
-        for _ in 0..<4 where line.frame.maxY > dock.frame.minY - 8 { up() }
         touch("quick-add")
         aboveKeyboard("quick-add")
         for word in ["n4vd8q", "b7xk2m", "c9tz5w", "f3hj6r", "g8mp4s", "j2wd7n", "k5rc9v", "l6ys3b", "p8qf2x", "r4nh7t", "s9kb5d", "t3vm8g", "w7cz4j", "x2gp6h"] {
