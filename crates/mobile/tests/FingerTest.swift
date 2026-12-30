@@ -44,6 +44,18 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func say(_ text: String) { print(String(format: "FINGER %.2f %@", ProcessInfo.processInfo.systemUptime, text)) }
 
+    @MainActor private static var flaws = 0
+
+    @MainActor private func picture(_ label: String) {
+        Self.flaws += 1
+        let spots = ["header", "filter:status", "list-search", "quick-add"].map { tag in "\(tag) \(thing(tag).exists ? "\(thing(tag).frame)" : "none")" }
+        say("layout of \(label): keyboard \(keyboard.exists), \(spots.joined(separator: ", "))")
+        guard let folder = ProcessInfo.processInfo.environment["MALAKT_SHOTS"] else { return }
+        let file = URL(fileURLWithPath: folder).appendingPathComponent("flaw-\(ProcessInfo.processInfo.processIdentifier)-\(Self.flaws).png")
+        say("picture \(file.lastPathComponent) of \(label)")
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: file)
+    }
+
     @MainActor @discardableResult
     private func wait(_ label: String, _ seconds: TimeInterval = 12, _ passed: () -> Bool) -> Bool {
         let end = Date(timeIntervalSinceNow: seconds)
@@ -54,6 +66,7 @@ final class FingerTest: XCTestCase {
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
         } while Date() < end
+        picture(label)
         for line in app.debugDescription.split(separator: "\n").prefix(140) { say("tree \(line)") }
         XCTFail(label)
         return false

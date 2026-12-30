@@ -40,6 +40,9 @@ xcrun simctl keychain "$device" reset
 xcrun simctl install "$device" "target/ios-simulator/$built"
 calm 90
 stage "Move the fingers: ${*:2}"
+rm -rf finger-shots
+mkdir finger-shots
+export TEST_RUNNER_MALAKT_SHOTS="$PWD/finger-shots"
 xcodebuild test-without-building -xctestrun "$(ls target/fingers/Build/Products/*.xctestrun)" -destination "id=$device" \
   -derivedDataPath "target/fingers-lane${MALAKT_LANE:-}" "${only[@]}" >> fingers.log &
 run=$!
