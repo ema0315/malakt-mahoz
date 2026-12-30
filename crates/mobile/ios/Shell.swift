@@ -1103,11 +1103,12 @@ struct Name: View {
     private let bold: Bool
     private let blank: Bool
     private let boxed: Bool
+    private let lines: Int?
     private let save: (String) -> Void
 
     init(
         _ m: Mobile, _ id: String, _ name: String, size: CGFloat = Size.SM, bold: Bool = false, blank: Bool = false, boxed: Bool = false,
-        save: @escaping (String) -> Void
+        lines: Int? = 1, save: @escaping (String) -> Void
     ) {
         self.m = m
         self.id = id
@@ -1116,12 +1117,13 @@ struct Name: View {
         self.bold = bold
         self.blank = blank
         self.boxed = boxed
+        self.lines = lines
         self.save = save
     }
 
     var body: some View {
         if m.naming == id && !id.isEmpty && !leaving { Naming(m: m, id: id, name: name, size: size, bold: bold, blank: blank, boxed: boxed, save: save) }
-        else { Txt(name, size: size, bold: bold, lines: 1) }
+        else { Txt(name, size: size, bold: bold, lines: lines) }
     }
 }
 

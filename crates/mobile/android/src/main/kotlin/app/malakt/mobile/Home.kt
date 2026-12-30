@@ -24,7 +24,7 @@ fun HomePage(m: Mobile, window: Window) {
         Arrangement.spacedBy(s(3)),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3)), Alignment.CenterVertically) {
-            Txt(tr("期限が近いタスク", "home"), Modifier.weight(1f).heads(), Size.LG, bold = true, lines = 1)
+            Txt(tr("期限が近いタスク", "home"), Modifier.weight(1f).heads(), Size.LG, bold = true)
             Row(
                 Modifier.flips(window.mine).press("due-mine", corner = Round.md, role = Role.Checkbox) { window.mine = !window.mine }.heightIn(min = 32.dp),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
@@ -43,7 +43,7 @@ fun HomePage(m: Mobile, window: Window) {
                     .then(if (due.size > 8) Modifier.height(ROW * 8).fadingBar(list).verticalScroll(list) else Modifier),
             ) { due.forEachIndexed { index, task -> DueRow(m, window, task, index < due.lastIndex) } }
         }
-        Txt(tr("ワークスペース"), Modifier.padding(top = s(6)).heads(), Size.LG, bold = true)
+        Txt(tr("ワークスペース"), Modifier.padding(top = s(6)).heads(), Size.LG, bold = true, lines = 1)
         for (space in home.rows("spaces")) SpaceCard(space) { window.go(Place("list", space.text("id"))) }
     }
 }
