@@ -164,7 +164,7 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
         Row(Modifier.fillMaxSize()) {
             val rail = rememberScrollState()
             Column(
-                (if (wide) Modifier.width(u(180)) else Modifier).fillMaxHeight().verticalScroll(rail).padding(start = s(4), end = s(2)),
+                (if (wide) Modifier.width(u(180)) else Modifier).fillMaxHeight().verticalScroll(rail).padding(start = if (wide) s(4) else EDGE, end = if (wide) s(2) else EDGE),
                 Arrangement.spacedBy(s(1)),
             ) {
                 all.rows("pages").forEachIndexed { index, row ->
@@ -180,8 +180,10 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight().leftLine()) {
-                Entry(find, { find = it }, Modifier.fillMaxWidth().padding(start = s(5), end = s(4), bottom = s(4)), tr("設定を検索"), icon = "search", clear = true)
-                LazyColumn(Modifier.weight(1f).imePadding().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(start = s(5), end = s(4), bottom = s(4))) {
+                val lead = if (wide) s(5) else EDGE
+                val trail = if (wide) s(4) else EDGE
+                Entry(find, { find = it }, Modifier.fillMaxWidth().padding(start = lead, end = trail, bottom = s(4)), tr("設定を検索"), icon = "search", clear = true)
+                LazyColumn(Modifier.weight(1f).imePadding().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(start = lead, end = trail, bottom = s(4))) {
                     if (slots.isEmpty()) item { Quiet(tr("見つかりません。"), Modifier.padding(horizontal = s(1)), Size.SM) }
                     put(slots)
                 }
