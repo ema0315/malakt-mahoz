@@ -14,7 +14,7 @@ for file in $(staged scripts .githooks .github/workflows); do
 done
 for file in $(staged ':(glob)crates/*/tests/**/*.rs'); do
   git show ":${file}" | grep -qE '^[^"]*(malakt_words::show|set_current_dir)\(' || continue
-  [ "$(git show ":${file}" | grep -cE '^#\[(gpui_kit::)?test\]')" -gt 1 ] || continue
+  [ "$(git show ":${file}" | grep -cE '^[[:space:]]*#\[(gpui_kit::)?test\]')" -gt 1 ] || continue
   echo "${file}: プロセス全体の状態を書き換えるテストは、別のファイルにしてください。" >&2
   stopped=1
 done

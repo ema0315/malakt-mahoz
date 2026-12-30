@@ -28,7 +28,9 @@ function revisions(range) {
     if (!commit) throw new Error(`(#${number}) のコミットがありません。`);
     range = commit;
   }
-  const [before, after] = range.includes("..") ? range.split("..") : [`${range}^`, range];
+  const parts = /^(.*?)(\.{2,3})(.*)$/.exec(range);
+  let [before, after] = parts ? [parts[1] || "HEAD", parts[3]] : [`${range}^`, range];
+  if (parts?.[2] === "...") before = git("merge-base", before, after || "HEAD").trim();
   return { diff: [before, after || "HEAD"], before, after: after || "HEAD" };
 }
 
@@ -63,9 +65,35 @@ function enclosing(text, at) {
   }
 }
 
-function testsStartAt(text) {
-  const at = text.findIndex((line) => line.includes("#[cfg(test)]"));
-  return at < 0 ? Infinity : at + 1;
+function itemEnd(text, start) {
+  const indent = text[start].slice(0, text[start].search(/\S/));
+  let depth = 0;
+  for (let at = start; at < text.length; at++) {
+    const line = text[at].trim();
+    if (line.startsWith("#[") && line.endsWith("]")) continue;
+    depth += (line.match(/[([]/g)?.length ?? 0) - (line.match(/[)\]]/g)?.length ?? 0);
+    if (line.endsWith("{")) {
+      const end = text.findIndex((other, i) => i > at && other.startsWith(`${indent}}`));
+      return end < 0 ? text.length - 1 : end;
+    }
+    if (depth <= 0 && /[;,}]$/.test(line)) return at;
+  }
+  return text.length - 1;
+}
+
+const testLines = new WeakMap();
+function inTests(text, number) {
+  let marked = testLines.get(text);
+  if (!marked) {
+    marked = new Set();
+    text.forEach((line, start) => {
+      if (!line.trimStart().startsWith("#[cfg(test)]")) return;
+      const end = itemEnd(text, start);
+      for (let at = start; at <= end; at++) marked.add(at + 1);
+    });
+    testLines.set(text, marked);
+  }
+  return marked.has(number);
 }
 
 function literals(line) {
@@ -105,7 +133,7 @@ function changed({ diff, before, after }) {
       const revision = plus ? after : before;
       const at = plus ? right++ : left++;
       const text = lines(revision, path);
-      if (at >= testsStartAt(text)) continue;
+      if (inTests(text, at)) continue;
       const name = enclosing(text, at);
       if (name && name.length >= 4) names.add(name);
       for (const literal of literals(line.slice(1))) if (worthy(literal)) (plus ? added : removed).add(literal);
@@ -133,7 +161,7 @@ function uses({ after }, wanted) {
   for (const [, path, line, code] of rows) {
     const unit = path.includes("/src/");
     const text = lines(after, path);
-    if (unit && !UNIT_FILE.test(path) && Number(line) < testsStartAt(text)) continue;
+    if (unit && !UNIT_FILE.test(path) && !inTests(text, Number(line))) continue;
     let name;
     for (const [term, word] of words) {
       if (word ? !word.test(code) : !code.includes(term)) continue;
