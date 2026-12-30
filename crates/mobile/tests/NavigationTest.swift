@@ -1235,6 +1235,13 @@ private let turnLimit = 120
             dismissKeyboard()
             await wait("dock after the keyboard of the list") { docked != nil }
         }
+        try await put("settings", "", "TextZoom", "125")
+        try await m.load()
+        await seek("list-tab:open")
+        await settle(0.5)
+        let tabs: [TouchView] = views(window).compactMap { $0 as? TouchView }.filter { ($0.accessibilityIdentifier ?? "").hasPrefix("list-tab:") && !$0.bounds.isEmpty }
+        let tops: Set<CGFloat> = Set(tabs.map { $0.rect.minY.rounded() })
+        check(tabs.count > 1 && tops.count == 1, "tabs of the list in one row with larger text: \(tops)")
         try await put("settings", "", "TextZoom", zoom)
         try await put("settings", "", "Cards", cards)
         try await m.load()
