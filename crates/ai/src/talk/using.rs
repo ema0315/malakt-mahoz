@@ -77,6 +77,7 @@ impl Talk {
         tools: &dyn Tools,
         tell: &dyn Fn(Step),
     ) -> Result<(), Halt> {
+        self.removed = 0;
         let after_words = Cell::new(false);
         let replied = Cell::new(false);
         let tell = |step: Step| {
@@ -315,14 +316,14 @@ impl Talk {
                 } else if lone == Some(at) {
                     Err(Fault::Failed(peers::LONE_SPLIT.into()))
                 } else if is_pool(&call.name) {
-                    allow(tools, call)
+                    allow(tools, call, 0)
                         .and_then(|()| self.use_pool(&call.name, &call.args).map_err(Fault::Failed))
                 } else {
                     match asked {
                         Some(asked) => asked
                             .join()
                             .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                        None => attempt(tools, call),
+                        None => self.attempt_counted(tools, call),
                     }
                 };
                 only_reacted &= call.name == REACT && done.is_ok();
@@ -362,6 +363,15 @@ impl Talk {
         } else {
             Used::Tools
         })
+    }
+
+    fn attempt_counted(&mut self, tools: &dyn Tools, call: &ToolCall) -> Outcome {
+        let files = trashed_by(call);
+        let done = attempt_after(tools, call, self.removed);
+        if done.is_ok() {
+            self.removed += files;
+        }
+        done
     }
 
     fn keep_result(&mut self, call: &ToolCall, done: Result<String, String>) {
@@ -428,16 +438,34 @@ fn is_shown(call: &ToolCall) -> bool {
     call.name != REACT && call.name != CHOICE && call.name != toolbox::DELEGATE
 }
 
+#[cfg(feature = "desktop")]
+fn trashed_by(call: &ToolCall) -> usize {
+    match call.name == tools::TRASH_FILES {
+        true => crate::trash::count(&call.args),
+        false => 0,
+    }
+}
+
+#[cfg(not(feature = "desktop"))]
+fn trashed_by(_: &ToolCall) -> usize {
+    0
+}
+
 fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
+    attempt_after(tools, call, 0)
+}
+
+fn attempt_after(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Outcome {
     if call.name == toolbox::READ_TOOLS {
         return toolbox::read(&tools.all(), &call.args).map_err(Fault::Failed);
     }
-    allow(tools, call)?;
+    allow(tools, call, removed)?;
     tools.run(call).map_err(Fault::Failed)
 }
 
-fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
-    let (run, asked) = tools.permit(call);
+fn allow(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Result<(), Fault> {
+    let (mut run, asked) = tools.permit(call);
+    run.removed = removed;
     #[cfg(feature = "desktop")]
     if let Some(cli) = (call.name == tools::RUN_SHELL && !run.read_only)
         .then(|| call.args["command"].as_str())

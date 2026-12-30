@@ -12857,6 +12857,21 @@ impl Session {
                 Ok(output) => Ok(Ok(output)),
                 Err(e) => failed(e),
             },
+            tools::TRASH_FILES => {
+                let args = call.args.clone();
+                let done = cx
+                    .background_executor()
+                    .spawn(async move {
+                        malakt_words::built_in(|| {
+                            malakt_ai::trash::run(&args, &malakt_ai::trash::recycle)
+                        })
+                    })
+                    .await;
+                match done {
+                    Ok(output) => Ok(Ok(output)),
+                    Err(e) => failed(e),
+                }
+            }
             tools::STAGE_FILES => match Self::stage_files(this, &call.args, cx).await {
                 Ok(output) => Ok(Ok(output)),
                 Err(e) => failed(e),

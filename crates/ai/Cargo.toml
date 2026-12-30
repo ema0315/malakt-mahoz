@@ -10,7 +10,7 @@ repository.workspace = true
 default = ["desktop"]
 reach = ["dep:base64", "dep:p12-keystore", "dep:regex", "dep:rustls", "dep:ureq", "dep:url"]
 files = ["dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip"]
-desktop = ["reach", "files", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc"]
+desktop = ["reach", "files", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc", "dep:trash"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
@@ -34,6 +34,7 @@ serde_json.workspace = true
 sha2 = { version = "0.10", optional = true }
 ureq = { version = "3", features = ["json", "platform-verifier"], optional = true }
 url = { version = "2", optional = true }
+trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
