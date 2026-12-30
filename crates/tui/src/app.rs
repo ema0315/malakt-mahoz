@@ -845,6 +845,7 @@ impl App {
         self.unread = self.store.unread_notice_count()?;
         self.pages = self.store.artifacts()?;
         self.counts = self.store.open_task_counts()?;
+        let seen = self.store.data_version()?;
         self.bots = self.store.ai_bots()?;
         self.main_bot = self.store.main_ai_bot().ok().map(|bot| bot.id);
         let sort = self.store.setting(filter::SORT)?;
@@ -903,7 +904,7 @@ impl App {
         if server && self.app_open {
             self.ask_server();
         }
-        self.seen = self.store.data_version()?;
+        self.seen = seen;
         Ok(())
     }
 
