@@ -1393,6 +1393,20 @@ private struct Bars: View {
 
     private var high: CGFloat { u(88) - 1 }
 
+    private func names(_ bars: [Record], _ step: Int, _ rows: Int) -> some View {
+        VStack(spacing: 0) {
+            ForEach(0..<rows, id: \.self) { (line: Int) in
+                HStack(spacing: u(2)) {
+                    ForEach(Array(bars.indices), id: \.self) { (at: Int) in
+                        let shown: Bool = (bars.count - 1 - at) % step == 0 && at % rows == line
+                        Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: letters(Size.XS) * 1.618)
+                            .overlay { if shown { Quiet(bars[at].text("name"), lines: 1).fixedSize() } }
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         let _ = look
         let bars = chart.rows("bars")
@@ -1405,16 +1419,7 @@ private struct Bars: View {
             }
             HStack(alignment: .bottom, spacing: u(2)) { ForEach(Array(bars.indices), id: \.self) { bar(bars[$0]) } }
                 .frame(height: high, alignment: .bottom).wide().bottomLine()
-            VStack(spacing: 0) {
-                ForEach(0..<rows, id: \.self) { line in
-                    HStack(spacing: u(2)) {
-                        ForEach(Array(bars.indices), id: \.self) { at in
-                            Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: letters(Size.XS) * 1.618)
-                                .overlay { if (bars.count - 1 - at) % step == 0 && at % rows == line { Quiet(bars[at].text("name"), lines: 1).fixedSize() } }
-                        }
-                    }
-                }
-            }
+            names(bars, step, rows)
         }
     }
 

@@ -110,16 +110,22 @@ private struct Block: View {
     @Environment(\.ink) private var ink
     @Environment(\.coated) private var coated
 
+    private var quote: some View {
+        let text: Color? = coated ? ink : C.mutedText
+        let line: Color? = coated ? ink?.opacity(0.6) : nil
+        let back: Color = coated ? shade(ink ?? C.foreground) : C.muted
+        return Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(text)
+            .room(wide).padding(.leading, rem(size * 0.9)).padding(.trailing, rem(size * 0.6)).padding(.vertical, s(1))
+            .leftLine(2, line).background(back)
+            .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular)).padding(.bottom, gap)
+    }
+
     var body: some View {
         let _ = look
         switch block.text("k") {
         case "heading": Heading(m: m, block: block, before: before, size: size, depth: depth, last: last)
         case "text": Spans(m, block.rows("spans"), size: size).padding(.bottom, gap)
-        case "quote":
-            Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(coated ? ink : C.mutedText)
-                .room(wide).padding(.leading, rem(size * 0.9)).padding(.trailing, rem(size * 0.6)).padding(.vertical, s(1))
-                .leftLine(2, coated ? ink?.opacity(0.6) : nil).background(coated ? shade(ink ?? C.foreground) : C.muted)
-                .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular)).padding(.bottom, gap)
+        case "quote": quote
         case "list": Items(m: m, list: block, size: size, depth: depth, wide: wide).room(wide).padding(.bottom, gap)
         case "code": Code(m, block.text("lang"), block.text("text")).padding(.bottom, gap)
         case "table": Grid(m: m, block: block, size: size).modifier(Solid()).padding(.bottom, gap)
