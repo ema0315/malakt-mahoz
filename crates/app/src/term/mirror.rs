@@ -111,6 +111,10 @@ pub enum Cmd {
         step: crate::browser::Zoom,
     },
     ReopenPage,
+    PageBot {
+        id: u64,
+        bot: (String, String),
+    },
     FindInPage {
         id: u64,
         query: String,
@@ -460,6 +464,7 @@ impl ipc::Shared for Terms {
             Cmd::ReopenPage => {
                 self.reopen_page(cx);
             }
+            Cmd::PageBot { id, bot } => self.note_page_bot(id, bot, cx),
             Cmd::FindInPage {
                 id,
                 query,
