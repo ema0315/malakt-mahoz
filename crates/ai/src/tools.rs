@@ -5907,7 +5907,10 @@ mod tests {
             media: Media::None,
         };
         let cursor = body(Wire::Cursor, &request);
-        assert!(cursor.as_str().unwrap().contains(ARTIFACT_FIRST));
+        let cursor = cursor.as_str().unwrap();
+        assert!(cursor.contains(ARTIFACT_FIRST));
+        let acp = crate::wire::offered(cursor).unwrap();
+        assert!(acp.bare.contains(ARTIFACT_FIRST));
         assert!(ARTIFACT_FIRST.contains("Never deliver a script file"));
         assert!(save_rule("q7xk2mvp").contains("スクリプトと実行の手順は成果にしません"));
     }
