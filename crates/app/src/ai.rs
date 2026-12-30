@@ -552,14 +552,15 @@ fn files_from(listed: &Value) -> Vec<ShownFile> {
         .collect()
 }
 
-pub fn made_image(output: &str) -> Option<Item> {
+pub fn made_file(output: &str) -> Option<Item> {
     let made: Value = serde_json::from_str(output).ok()?;
     let path = PathBuf::from(made["path"].as_str()?);
     let name = path.file_name()?.to_string_lossy().into_owned();
+    let image = path.extension().is_some_and(|ext| ext == "png");
     Some(Item::Made(vec![ShownFile {
         name: name.into(),
         path,
-        image: true,
+        image,
     }]))
 }
 
@@ -13051,8 +13052,8 @@ impl Session {
                     Err(e) => failed(e),
                 }
             }
-            tools::GENERATE_IMAGE => {
-                match Self::generate_image(this, config, &call.args, cx).await {
+            tools::GENERATE_IMAGE | tools::GENERATE_SPEECH => {
+                match Self::generate_media(this, config, name, &call.args, cx).await {
                     Ok(output) => Ok(Ok(output)),
                     Err(e) => failed(e),
                 }
@@ -13234,20 +13235,26 @@ impl Session {
         }
     }
 
-    async fn generate_image(
+    async fn generate_media(
         this: &Live,
         config: &AiConfig,
+        name: &str,
         args: &Value,
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
         let (config, args, told) = (config.clone(), args.clone(), malakt_words::held());
+        let make = if name == tools::GENERATE_SPEECH {
+            malakt_ai::imagine::speak
+        } else {
+            malakt_ai::imagine::run
+        };
         let made = cx
             .background_executor()
             .spawn(told.during(async move {
                 let found = keys::lookup(&*config.keys, Provider::OpenAi, |n| (config.env)(n))?;
                 let Some((key, _)) = found else {
                     return Err(say!(
-                        "画像の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください"
+                        "画像と音声の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください"
                     )
                     .into());
                 };
@@ -13258,7 +13265,7 @@ impl Session {
                     get: &malakt_ai::http::get_text,
                     post: &malakt_ai::http::post_json,
                 };
-                malakt_ai::imagine::run(&args, &key, &folder, &web)
+                make(&args, &key, &folder, &web)
             }))
             .await?;
         if let Some(tokens) = made.tokens {
@@ -14422,7 +14429,7 @@ fn seated_cursor_spec(
 mod tests {
     #[test]
     fn a_made_image_is_kept_in_the_chat_as_the_reply_side_picture() {
-        let item = super::made_image(r#"{"path": "/q7xk2mvp/h3nd8wzr.png"}"#).unwrap();
+        let item = super::made_file(r#"{"path": "/q7xk2mvp/h3nd8wzr.png"}"#).unwrap();
         let kept = super::item_json(&item);
         assert_eq!(kept["k"], "made");
         assert_eq!(kept["f"][0]["name"], "h3nd8wzr.png");

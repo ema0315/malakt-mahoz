@@ -36,6 +36,7 @@ const FOR_FILES_OF_THE_PC: &[&str] = &[
     "stage_files",
     "trash_files",
     "generate_image",
+    "generate_speech",
     "import_staged_artifacts",
     "export_data",
     "import_data",
