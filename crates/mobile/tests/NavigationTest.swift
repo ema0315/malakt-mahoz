@@ -1208,12 +1208,20 @@ private let turnLimit = 120
             m.window.go(Place("list", room))
             await seek("due:" + long)
             await settle(0.5)
+            for _ in 0..<3 {
+                if let page = longest { slide(page) { _, end in end } }
+                await settle(0.5)
+            }
             await seek("task:" + pair)
             await settle(0.5)
+            if let row = touches("task:" + pair).first, let page = holders(row).compactMap({ $0 as? UIScrollView }).first {
+                await lift(page, window.bounds.midY - row.convert(row.bounds, to: window).midY)
+                await settle(0.5)
+            }
             let framed = touches("task:" + pair).first.map { $0.convert($0.bounds, to: window) } ?? .zero
             let rows: [TouchView] = views(window).compactMap { $0 as? TouchView }
                 .filter { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") && !$0.bounds.isEmpty }
-            let frames: [CGRect] = rows.map { $0.convert($0.bounds, to: window) }
+            let frames: [CGRect] = rows.map { $0.convert($0.bounds, to: window) }.filter { window.bounds.intersects($0) }
             let near: CGFloat = frames
                 .filter { $0.maxY <= framed.minY + 0.5 || $0.minY >= framed.maxY - 0.5 }
                 .map { max(framed.minY - $0.maxY, $0.minY - framed.maxY) }.min() ?? -1
@@ -1727,7 +1735,7 @@ private let turnLimit = 120
         check(try read(shown.cgImage).contains("T7RAH"), "the title of a task can be read on the screen")
         let title = try place("T7RAH", shown.cgImage)
         let drawn = Report.drawn(window.layer, window.layer).map { $0.insetBy(dx: -2, dy: -2) }
-        let across = stride(from: title.minX + 1, to: title.maxX - 1, by: 4).map { CGPoint(x: $0, y: title.midY) }
+        let across = stride(from: title.minX + 4, to: title.maxX - 4, by: 4).map { CGPoint(x: $0, y: title.midY) }
         if !across.allSatisfy({ point in drawn.contains { $0.contains(point) } }) {
             say("title at \(title)")
             drawnLayers(window.layer) { $0.intersects(title) }

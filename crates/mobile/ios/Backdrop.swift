@@ -14,7 +14,7 @@ struct Backdrop: View {
         let blur = Look.data.num("blur", 30)
         ZStack {
             if !scene.isEmpty {
-                if let picture = Scenery.kept(scene, Look.dark, blur) ?? picture { Filled(picture: Scenery.wall(picture, own: scene.hasPrefix(Scenery.own))) }
+                if let picture = Scenery.kept(scene, Look.dark, blur) ?? picture { wall(picture, own: scene.hasPrefix(Scenery.own)) }
                 C.background.opacity(clear * 0.45)
             }
         }
@@ -25,14 +25,20 @@ struct Backdrop: View {
             if let kept = Scenery.kept(scene, dark, blur) { picture = kept } else { picture = scene.isEmpty ? nil : await Scenery.soft(scene, dark, blur * 0.12) }
         }
     }
+
+    private func wall(_ picture: UIImage, own: Bool) -> Filled {
+        Filled(picture: Scenery.wall(picture, own: own), plain: !own)
+    }
 }
 
 struct Filled: View {
     let picture: UIImage
+    var plain = false
 
     var body: some View {
         GeometryReader { room in
             Image(uiImage: picture).resizable().aspectRatio(contentMode: .fill)
+                .background { if plain { Bare() } }
                 .frame(width: room.size.width, height: room.size.height).clipped()
         }
         .allowsHitTesting(false)

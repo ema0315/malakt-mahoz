@@ -185,11 +185,8 @@ struct Shot {
         let pictured = contents != nil && layer.contentsCenter == CGRect(x: 0, y: 0, width: 1, height: 1)
         guard pictured || layer is CATextLayer || layer is CAMetalLayer || kind.contains("Drawing") else { return below }
         let place = layer.convert(layer.bounds, to: root)
-        if let contents, CFGetTypeID(contents) == CGImage.typeID {
-            if harmless.contains(ObjectIdentifier(contents)) { return below }
-        } else if grounds.contains(where: { same($0, place) }) {
-            return below
-        }
+        if grounds.contains(where: { same($0, place) }) { return below }
+        if let contents, CFGetTypeID(contents) == CGImage.typeID, harmless.contains(ObjectIdentifier(contents)) { return below }
         return [place] + below
     }
 
