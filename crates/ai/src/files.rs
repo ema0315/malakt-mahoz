@@ -687,6 +687,19 @@ impl Shelf {
         })
     }
 
+    pub fn view(&self, path: &Path) -> Result<String, String> {
+        let part = self.put_path(path)?;
+        if !part.is_image() || part.data.is_none() {
+            return Err(say!("「{name}」は画像として見られません", name = part.name));
+        }
+        Ok(part.to_json().to_string())
+    }
+
+    pub fn viewed(&self, output: &str) -> Option<FilePart> {
+        let part = self.load(&serde_json::from_str(output).ok()?);
+        (part.is_image() && part.data.is_some()).then_some(part)
+    }
+
     pub fn load(&self, v: &Value) -> FilePart {
         let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
         let name = text("name");

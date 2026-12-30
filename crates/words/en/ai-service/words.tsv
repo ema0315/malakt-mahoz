@@ -384,3 +384,4 @@ text が必要です	text is required
 音声のモデルの一覧を読めませんでした	Couldn't read the list of audio models
 この API キーで使える音声のモデルがありません	This API key has no audio model to use
 「{name}」を再生できませんでした: {why}	Couldn't play "{name}": {why}
+「{name}」は画像として見られません	"{name}" can't be viewed as an image
