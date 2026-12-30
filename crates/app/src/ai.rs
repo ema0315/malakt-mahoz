@@ -10319,7 +10319,7 @@ impl Session {
         let Some((agent, chosen)) = found else {
             return;
         };
-        let shell = malakt_ai::acp::sign_in_shell(agent.name)
+        let shell = malakt_ai::acp::sign_in_shell(agent.name, self.chat_id())
             .unwrap_or_else(|| crate::term::agent_shell(chosen.as_deref(), cx));
         let chosen = chosen.filter(|id| crate::term::agent_shell(Some(id.as_str()), cx) == shell);
         let line = malakt_ai::acp::sign_in_line(agent.base, &shell);
@@ -12085,7 +12085,13 @@ impl Session {
                         .await
                         .inspect_err(|_| {
                             if malakt_ai::acp::is_signed_out(compat.name) {
-                                malakt_ai::acp::signed_out_in(compat.name, &seat.shell);
+                                let _ = this.update(cx, |s, _| {
+                                    malakt_ai::acp::signed_out_in(
+                                        compat.name,
+                                        s.chat_id(),
+                                        &seat.shell,
+                                    );
+                                });
                             }
                         })?,
                 ),

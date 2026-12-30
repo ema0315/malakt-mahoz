@@ -94,6 +94,14 @@ fn a_text_without_an_added_translation_is_told_in_english() {
 }
 
 #[test]
+fn the_screen_is_drawn_in_the_chosen_language_while_a_text_is_built_in() {
+    within(Lang::En, || {
+        assert_eq!(on_screen(shown), Shown::BuiltIn(Lang::Ja));
+        assert_eq!(shown(), Shown::BuiltIn(Lang::En));
+    });
+}
+
+#[test]
 fn work_that_moves_to_another_thread_keeps_the_built_in_language() {
     use std::task::{Context, Poll, Waker};
     let tongue = Shown::Added(added("fr", "一覧\tList\tQ7xk2mvp"));
