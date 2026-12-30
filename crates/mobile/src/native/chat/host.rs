@@ -724,11 +724,6 @@ impl Host for Phone {
         })
     }
 
-    fn routes(&self, chat: &str, _: &str) -> bool {
-        let seat = self.seat(chat);
-        seat.is_some_and(|seat| !agent::is_agent(&seat.values))
-    }
-
     fn words(&self, chat: &str, message: &Message) -> Result<String, String> {
         if let Some(live) = held(&LIVE).get_mut(chat) {
             live.files.extend(message.files.iter().cloned());
