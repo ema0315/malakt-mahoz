@@ -40,7 +40,7 @@ private fun GithubSetting(m: Mobile, row: JSONObject) {
             }
             Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("キャンセル"), tag = "github-cancel") { github.cancel() }
         }
-        else Plain(tr("GitHub で続ける"), tag = "github-in") { github.signIn() }
+        else Plain(tr("GitHub で続ける"), tag = "github-in", wraps = true) { github.signIn() }
     }
 }
 

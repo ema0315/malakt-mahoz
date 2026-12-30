@@ -2544,6 +2544,16 @@ private let turnLimit = 120
         m.tutorialOffered = true
         await wait("tutorial card") { shows("tutorial-start") }
         await capture("tutorial-card")
+        let zoom = try await setting("TextZoom").text("value")
+        try await put("settings", "", "TextZoom", "200")
+        try await m.load()
+        await settle(0.5)
+        let start = button("tutorial-start")?.bounds.height ?? 0
+        let dismiss = button("tutorial-dismiss")?.bounds.height ?? 0
+        check(start > dismiss + 10, "whole name of the start at the largest text: \(start) \(dismiss)")
+        try await put("settings", "", "TextZoom", zoom)
+        try await m.load()
+        await settle(0.5)
         await tap("tutorial-start")
         await wait("first tutorial hint") { addHinted() }
         check(!shows("tutorial-start"), "card after the start")

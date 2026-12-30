@@ -48,7 +48,7 @@ struct TutorialCard: View {
             }
             HStack(spacing: s(2)) {
                 Btn(tr("閉じる"), fill: .ghost, tag: "tutorial-dismiss", run: { m.closeTutorial() })
-                Btn(tr("チュートリアルを始める"), fill: .primary, tag: "tutorial-start", wide: true, run: { m.startTutorial() })
+                Btn(tr("チュートリアルを始める"), fill: .primary, tag: "tutorial-start", wide: true, whole: true, run: { m.startTutorial() })
             }
         }
         .padding(s(3.5))

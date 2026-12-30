@@ -131,7 +131,7 @@ struct LockScreen: View {
                     Ellipse().fill(C.foreground.opacity(0.1)).frame(width: 58, height: 6).background(Probe(tag: "lock-shadow"))
                 }
                 Txt(greeting, size: 2, bold: true).multilineTextAlignment(.center).padding(.horizontal, s(4))
-                Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
+                Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill: .primary, tag: "unlock", whole: true) { m.authenticate() }
             } else { NeedsLock(m: m) }
             if m.profiles.count > 1 {
                 Limit(max: 260) {

@@ -915,9 +915,9 @@ private fun PcAsk(talk: Talk, asks: JSONObject) = CompositionLocalProvider(Local
         }
         Output(asks.text("text"))
         Wrap(Modifier.fillMaxWidth(), end = true) {
-            Btn(tr("拒否"), fill = Fill.Ghost, size = Big.S, tag = "pc-deny") { talk.decide("deny") }
-            Btn(tr("このチャットでは常に許可"), size = Big.S, tag = "pc-always") { talk.decide("always") }
-            Btn(tr("許可"), fill = Fill.Primary, size = Big.S, tag = "pc-allow") { talk.decide("allow") }
+            Btn(tr("拒否"), fill = Fill.Ghost, size = Big.S, tag = "pc-deny", wraps = true) { talk.decide("deny") }
+            Btn(tr("このチャットでは常に許可"), size = Big.S, tag = "pc-always", wraps = true) { talk.decide("always") }
+            Btn(tr("許可"), fill = Fill.Primary, size = Big.S, tag = "pc-allow", wraps = true) { talk.decide("allow") }
         }
     }
 }
