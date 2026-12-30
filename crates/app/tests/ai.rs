@@ -2717,17 +2717,19 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     say(cx, window, &pane, "輩はこ");
     wait(cx, "思わなかっ", |s| !s.busy);
     let id = all_tasks(cx)[0].id.clone();
-    world.tool("t3", "delete_task", json!({"id": id}));
-    world.tool("t4", "run_shell", json!({"command": "echo second-auto"}));
+    world.tool("t3", "run_shell", json!({"command": "echo second-auto"}));
+    world.tool("t4", "delete_task", json!({"id": id}));
     world.reply(text_reply("を見た、実行しました。"));
     say(cx, window, &pane, "生というのは時");
-    wait(cx, "れてぷ", |s| !s.busy);
-    assert!(read(cx, |s| s.pending.is_none()));
-    assert!(all_tasks(cx).is_empty());
+    wait(cx, "れてぷ", |s| s.pending.is_some());
     assert!(read(cx, |s| s
         .shell
         .iter()
         .any(|l| l.text == "second-auto")));
+    click(cx, window, "ai-allow");
+    wait(cx, "れてぷ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(all_tasks(cx).is_empty());
 
     let saved = store(cx, |s| s.setting("ai.auto_run").unwrap());
     assert_eq!(saved.as_deref(), Some("1"));
