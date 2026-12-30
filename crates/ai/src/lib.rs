@@ -24,6 +24,8 @@ pub mod context;
 pub mod control;
 #[cfg(feature = "desktop")]
 pub mod cursor;
+#[cfg(feature = "desktop")]
+pub mod cursor_api;
 pub mod doing;
 
 #[cfg(feature = "files")]
