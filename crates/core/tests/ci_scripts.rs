@@ -59,6 +59,8 @@ impl Release {
             release.bin.path(),
             "gh",
             r#"case "$*" in
+  *releases?per_page=*) echo "$RELEASES" ;;
+  *"-X DELETE"*) echo "$*" >> "${0%/*}/deleted" ;;
   *workflows/ci.yml/runs*) echo "$CI" ;;
   *workflows/mobile.yml/runs*) echo "$MOBILE" ;;
   *workflows/ios.yml/runs*) echo "$IOS" ;;
@@ -496,6 +498,62 @@ fn an_early_tag_leaves_the_version_numbers_alone() {
 }
 
 #[test]
+fn a_version_that_is_only_held_for_a_build_leaves_the_numbers_alone() {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#7)");
+    release.git(&["tag", "v1.4.20261209"]);
+    let head = release.commit("k3vd", "w8pz (#17)");
+    release.script(
+        "release-tag.sh",
+        &["hold", "1.4.20261210"],
+        &[("GITHUB_SHA", &head)],
+    );
+    assert_eq!(release.git(&["rev-parse", "v1.4.20261210"]), head);
+    assert_eq!(release.version("last"), "1.4.20261209");
+    assert_eq!(release.version("next"), "1.4.20261210");
+    release.script("release-tag.sh", &["done", "1.4.20261210"], &[]);
+    assert_eq!(release.version("last"), "1.4.20261210");
+}
+
+#[test]
+fn a_held_tag_is_removed_unless_its_release_was_published() {
+    for (releases, tags, deleted) in [
+        ("", "v1.4.20261209", ""),
+        (
+            "true 27",
+            "v1.4.20261209",
+            "api -X DELETE repos/q7xk2mvp/zr8w3n/releases/27\n",
+        ),
+        ("false 27", "v1.4.20261209\nv1.4.20261210", ""),
+    ] {
+        let release = Release::new();
+        release.commit("k3vd", "k3vd (#7)");
+        release.git(&["tag", "v1.4.20261209"]);
+        let head = release.commit("k3vd", "w8pz (#17)");
+        release.script(
+            "release-tag.sh",
+            &["hold", "1.4.20261210"],
+            &[("GITHUB_SHA", &head)],
+        );
+        release.script("release-tag.sh", &["tidy"], &[("RELEASES", releases)]);
+        assert_eq!(release.git(&["tag"]), tags);
+        let calls = std::fs::read_to_string(release.bin.path().join("deleted"));
+        assert_eq!(calls.unwrap_or_default(), deleted);
+    }
+}
+
+#[test]
+fn a_release_holds_its_tag_before_the_build_and_publishes_from_it() {
+    let workflow = checked_out(script("../.github/workflows/release.yml"));
+    let (check, rest) = workflow.split_once("\n  build:\n").unwrap();
+    let (_, decided) = check.split_once("release-tag.sh tidy").unwrap();
+    let (_, decided) = decided.split_once("release-decision.sh").unwrap();
+    assert!(decided.contains("release-tag.sh hold \"$VERSION\""));
+    assert!(rest.contains("--verify-tag --title"));
+    assert!(!rest.contains("--target"));
+}
+
+#[test]
 fn release_notes_start_at_the_last_release_not_at_an_early_tag() {
     let workflow = checked_out(script("../.github/workflows/release.yml"));
     assert!(workflow.contains("set -- --notes-start-tag \"v$last\""));
@@ -588,10 +646,11 @@ impl Early {
             "gh",
             r#"echo "$*" >> calls
 case "$*" in
+  *"--json assets --jq .assets | length"*) echo "$ASSETS" ;;
   *"--json assets"*) echo minimum-os ;;
   *"dist/minimum-os") [ -z "$TAKEN" ] ;;
   "release view "*) [ -f made ] ;;
-  "release create "*) touch made ;;
+  "release create "*) [ -z "$REFUSED" ] && touch made ;;
   *early.yml/runs*) echo "$NEWEST" ;;
 esac"#,
         );
@@ -601,6 +660,7 @@ esac"#,
             r#"case "$1" in
   ls-remote) cat tags 2>/dev/null || true ;;
   merge-base) exit 1 ;;
+  diff) [ -z "$REFUSED" ] ;;
 esac"#,
         );
         early
@@ -736,6 +796,40 @@ fn a_shell_variable_before_japanese_text_is_braced_for_the_old_bash_of_the_mac()
         }
     }
     assert_eq!(found, Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_release_is_made_before_its_build_and_skipped_when_main_changed_its_workflows() {
+    for (refused, output) in [("", "tag=v1.0.20261201-linux.rc-1\n"), ("1", "")] {
+        let early = Early::new();
+        let file = early.place.path().join("output");
+        std::fs::write(&file, "").unwrap();
+        early.run(
+            &["open", "0123456789abcdef", "linux-x86_64"],
+            &[
+                ("MALAKT_MONTH", "202612"),
+                ("REFUSED", refused),
+                ("GITHUB_OUTPUT", file.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), output);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn only_an_early_release_without_files_is_removed() {
+    for (assets, removed) in [("0", true), ("3", false)] {
+        let early = Early::new();
+        early.run(&["close", "k3vd"], &[("ASSETS", assets)]);
+        assert_eq!(
+            early
+                .calls()
+                .contains("release delete k3vd --yes --cleanup-tag"),
+            removed
+        );
+    }
 }
 
 #[cfg(unix)]
