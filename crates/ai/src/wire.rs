@@ -17,6 +17,7 @@ pub use crate::provider::Wire;
 pub enum Media {
     All,
     Images,
+    Takes { pdf: bool, video: bool, audio: bool },
     None,
 }
 
@@ -28,16 +29,26 @@ impl Media {
             provider,
             Provider::Claude | Provider::OpenAi | Provider::ChatGpt
         );
-        match crate::inputs::takes(provider, model, "pdf").unwrap_or(native) {
-            true => Media::All,
-            false => Media::Images,
+        let takes = |input| crate::inputs::takes(provider, model, input);
+        let pdf = takes("pdf").unwrap_or(native);
+        let video = takes("video") == Some(true);
+        let audio = takes("audio") == Some(true);
+        match (pdf, video || audio) {
+            (_, true) => Media::Takes { pdf, video, audio },
+            (true, false) => Media::All,
+            (false, false) => Media::Images,
         }
+    }
+
+    fn pdf(self) -> bool {
+        matches!(self, Media::All | Media::Takes { pdf: true, .. })
     }
 
     fn allows(self, kind: Kind) -> bool {
         match self {
             Media::All => true,
             Media::Images => kind == Kind::Image,
+            Media::Takes { pdf, .. } => kind == Kind::Image || kind == Kind::Other || pdf,
             Media::None => false,
         }
     }
@@ -229,7 +240,7 @@ pub fn learn_output_cap(model: &str, error: &str) -> bool {
 }
 
 pub fn body(wire: Wire, request: &Request) -> Value {
-    let turns = readable(request.turns, request.media);
+    let turns = readable(request.turns, request.media, wire);
     let request = &Request {
         turns: &turns,
         ..*request
@@ -270,17 +281,40 @@ fn text_of(value: &Value, key: &str) -> String {
 }
 
 #[cfg(not(feature = "desktop"))]
-fn readable(turns: &[Turn], _: Media) -> Cow<'_, [Turn]> {
+fn readable(turns: &[Turn], _: Media, _: Wire) -> Cow<'_, [Turn]> {
     Cow::Borrowed(turns)
 }
 
 #[cfg(feature = "desktop")]
-fn readable(turns: &[Turn], media: Media) -> Cow<'_, [Turn]> {
+fn av(part: &FilePart) -> bool {
+    part.kind == Kind::Other && (part.mime.starts_with("video/") || part.mime.starts_with("audio/"))
+}
+
+#[cfg(feature = "desktop")]
+fn sent_whole(part: &FilePart, media: Media, wire: Wire) -> Option<Vec<u8>> {
+    let Media::Takes { video, audio, .. } = media else {
+        return None;
+    };
+    let taken = if part.mime.starts_with("video/") {
+        video && matches!(wire, Wire::Gemini | Wire::Chat)
+    } else {
+        let spoken = matches!(part.mime.as_str(), "audio/wav" | "audio/mpeg");
+        audio && (wire == Wire::Gemini || (wire == Wire::Chat && spoken))
+    };
+    if !taken || part.size > files::MAX_INLINE_BYTES as u64 {
+        return None;
+    }
+    std::fs::read(&part.path).ok()
+}
+
+#[cfg(feature = "desktop")]
+fn readable(turns: &[Turn], media: Media, wire: Wire) -> Cow<'_, [Turn]> {
     let pdf = |part: &FilePart| part.kind == Kind::Pdf && part.data.is_some();
+    let converted = |part: &FilePart| (pdf(part) && !media.pdf()) || av(part);
     let any = turns
         .iter()
-        .any(|t| matches!(t, Turn::Files(parts) if parts.iter().any(pdf)));
-    if media == Media::All || !any {
+        .any(|t| matches!(t, Turn::Files(parts) if parts.iter().any(converted)));
+    if !any {
         return Cow::Borrowed(turns);
     }
     let turns = turns.iter().map(|turn| {
@@ -289,20 +323,50 @@ fn readable(turns: &[Turn], media: Media) -> Cow<'_, [Turn]> {
         };
         let mut shown = Vec::new();
         for part in parts {
-            if !pdf(part) {
+            if !converted(part) {
                 shown.push(part.clone());
-                continue;
-            }
-            let read = crate::pdf::read(part, Default::default());
-            let text = (!read.text.is_empty()).then(|| read.text.as_str().into());
-            shown.push(FilePart {
-                data: None,
-                text,
-                note: read.note.clone(),
-                ..part.clone()
-            });
-            if media == Media::Images {
-                shown.extend(read.pages.iter().cloned());
+            } else if pdf(part) {
+                let read = crate::pdf::read(part, Default::default());
+                let text = (!read.text.is_empty()).then(|| read.text.as_str().into());
+                shown.push(FilePart {
+                    data: None,
+                    text,
+                    note: read.note.clone(),
+                    ..part.clone()
+                });
+                if media != Media::None {
+                    shown.extend(read.pages.iter().cloned());
+                }
+            } else if let Some(bytes) = sent_whole(part, media, wire) {
+                shown.push(FilePart {
+                    data: Some(bytes.into()),
+                    note: None,
+                    ..part.clone()
+                });
+            } else if part.mime.starts_with("video/") && media != Media::None {
+                match crate::av::frames(part) {
+                    Ok(frames) => {
+                        shown.push(FilePart {
+                            text: Some("".into()),
+                            note: Some(format!(
+                                "コマは {} 枚で、ファイル名の秒がその時刻です。音は入っていません",
+                                frames.len()
+                            )),
+                            ..part.clone()
+                        });
+                        shown.extend(frames.iter().cloned());
+                    }
+                    Err(crate::av::Fault::Missing) => shown.push(FilePart {
+                        note: Some(format!(
+                            "ffmpeg がないのでコマを抜き出せません。ユーザーには「{}」で入れられると伝えてください",
+                            crate::av::INSTALL
+                        )),
+                        ..part.clone()
+                    }),
+                    Err(crate::av::Fault::Unreadable) => shown.push(part.clone()),
+                }
+            } else {
+                shown.push(part.clone());
             }
         }
         Turn::Files(shown)
@@ -310,22 +374,39 @@ fn readable(turns: &[Turn], media: Media) -> Cow<'_, [Turn]> {
     Cow::Owned(turns.collect())
 }
 
-pub fn unread_files(turns: &[Turn], media: Media) -> Vec<String> {
+pub fn unread_files(turns: &[Turn], media: Media, wire: Wire) -> Vec<String> {
     let [.., Turn::Files(parts), Turn::User(_)] = turns else {
         return Vec::new();
     };
-    let newest = [Turn::Files(parts.clone())];
-    let shown = readable(&newest, media);
-    let Turn::Files(shown) = &shown[0] else {
-        return Vec::new();
+    let unread = |part: &FilePart| {
+        let one = [Turn::Files(vec![part.clone()])];
+        let shown = readable(&one, media, wire);
+        let Turn::Files(shown) = &shown[0] else {
+            return false;
+        };
+        shown.len() == 1 && shown[0].data.is_none() && shown[0].text.is_none()
     };
-    let pictured = shown.len() > parts.len();
-    shown
-        .iter()
-        .filter(|p| p.mime == "application/pdf" && p.data.is_none())
-        .filter(|p| p.text.is_none() && !pictured)
-        .map(|p| p.name.clone())
-        .collect()
+    let asked = parts.iter().filter(|part| {
+        let video = part.mime.starts_with("video/");
+        let audio = part.mime.starts_with("audio/");
+        (video || audio || part.mime == "application/pdf") && unread(part)
+    });
+    asked.map(|part| unread_notice(part)).collect()
+}
+
+fn unread_notice(part: &FilePart) -> String {
+    let name = &part.name;
+    #[cfg(feature = "desktop")]
+    if part.mime.starts_with("video/")
+        && crate::av::frames(part).err() == Some(crate::av::Fault::Missing)
+    {
+        return say!(
+            "「{name}」の中身は渡せませんでした。ffmpeg を入れると動画のコマを渡せます: {command}",
+            name,
+            command = crate::av::INSTALL
+        );
+    }
+    say!("「{name}」の中身は、このモデルに渡せませんでした。", name)
 }
 
 fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
@@ -1073,7 +1154,7 @@ fn cursor_prompt(request: &Request) -> String {
     prompt.talk();
     let media = match request.media {
         Media::None => Media::None,
-        Media::All | Media::Images => Media::Images,
+        _ => Media::Images,
     };
     let flags = inline_of(request.turns, media);
     let mut texts: Vec<String> = Vec::new();
@@ -1964,8 +2045,40 @@ mod tests {
         let bytes = b"%PDF-1.4\nq7xk2mvp".to_vec();
         let part = shelf.put("h4nd.pdf", bytes).unwrap();
         let turns = [Turn::Files(vec![part]), Turn::User("z3pw".into())];
-        assert_eq!(unread_files(&turns, Media::All), Vec::<String>::new());
-        assert_eq!(unread_files(&turns, Media::Images), ["h4nd.pdf"]);
+        assert_eq!(
+            unread_files(&turns, Media::All, Wire::Chat),
+            Vec::<String>::new()
+        );
+        assert_eq!(unread_files(&turns, Media::Images, Wire::Chat).len(), 1);
+    }
+
+    #[test]
+    fn video_and_audio_go_whole_to_a_model_that_takes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = files::Shelf::new(dir.path());
+        let video = shelf.put("h4nd.mp4", vec![0; 8]).unwrap();
+        let audio = shelf.put("z3pw.mp3", vec![0; 9]).unwrap();
+        let turns = [Turn::Files(vec![video, audio]), Turn::User("q7xk".into())];
+        let media = Media::Takes {
+            pdf: false,
+            video: true,
+            audio: true,
+        };
+        let shown = readable(&turns, media, Wire::Chat);
+        let Turn::Files(parts) = &shown[0] else {
+            panic!();
+        };
+        let message = Message {
+            files: parts,
+            inline: &[true, true],
+            text: "",
+        };
+        let chat = chat_user(&message);
+        assert_eq!(chat[1]["type"], "video_url");
+        assert_eq!(chat[2]["input_audio"]["format"], "mp3");
+        let gemini = gemini_user(&message);
+        assert_eq!(gemini[1]["inlineData"]["mimeType"], "video/mp4");
+        assert_eq!(gemini[2]["inlineData"]["mimeType"], "audio/mpeg");
     }
 
     #[test]
