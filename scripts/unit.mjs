@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const LIMIT = "3000,3000";
 const STUCK = Number(process.env.MALAKT_TEST_STUCK_MS ?? 10_000);
 const TOO_SLOW = /^test (.+) \.\.\. FAILED \(time limit exceeded\)/;
+const FIRST_PART = ["ai", "bot_state"];
 const HOOK_GIT_ENV = [
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -72,9 +73,19 @@ function contents(program) {
   return hash.digest("hex");
 }
 
+function binaryName(program) {
+  return basename(program).replace(/-[0-9a-f]+(\.exe)?$/, "");
+}
+
+function inOtherPart(program) {
+  const part = process.env.MALAKT_TEST_PART;
+  delete process.env.MALAKT_TEST_PART;
+  return Boolean(part) && FIRST_PART.includes(binaryName(program)) !== (part === "1");
+}
+
 function annotate(program, names) {
   if (!process.env.GITHUB_ACTIONS) return;
-  const binary = basename(program).replace(/-[0-9a-f]+(\.exe)?$/, "");
+  const binary = binaryName(program);
   for (const name of names.length > 0 ? names : ["テストの途中で終了"]) {
     console.log(`::error title=落ちたテスト::${binary} ${name}`);
   }
@@ -119,7 +130,9 @@ async function runUnlessPassed(marks, program) {
 
 const [mode, ...given] = process.argv.slice(2);
 if (mode === "--run") process.exit(await runUnlessPassed(given[0], resolve(given[1])));
-if (mode === "--run-always") process.exit((await passes(resolve(given[0]), true)) ? 0 : 1);
+if (mode === "--run-always") {
+  process.exit(inOtherPart(given[0]) || (await passes(resolve(given[0]), true)) ? 0 : 1);
+}
 const all = mode === "--all";
 const marks = resolve(root, git("rev-parse", "--git-dir").trim(), "malakt-units");
 const runner = JSON.stringify([process.execPath, file, ...(all ? ["--run-always"] : ["--run", marks])]);
