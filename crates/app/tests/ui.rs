@@ -2653,7 +2653,12 @@ fn the_lock_button_on_the_header_locks_at_once(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     click(cx, window, "header-lock");
-    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).modal,
+            Modal::Section(malakt_mahoz::state::CustomizeSection::Lock)
+        )
+    });
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
     press(cx, window, "escape");
     let_dialogs_settle(cx, window);

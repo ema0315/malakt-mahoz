@@ -389,16 +389,12 @@ impl Talk {
     }
 }
 
-#[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
 fn with_guides(system: &str, given: &[&str]) -> String {
     let mut system = system.to_owned();
-    #[cfg(feature = "desktop")]
     for (_, guide) in tools::guides_for(given) {
         system.push_str("\n\n");
         system.push_str(&guide);
     }
-    #[cfg(not(feature = "desktop"))]
-    let _ = given;
     system
 }
 
