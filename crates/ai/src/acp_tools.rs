@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::api::ToolDef;
+use crate::files::{self, SentImage};
 use crate::shell::Voice;
 
 pub const SERVER: &str = "malakt_app";
@@ -31,8 +32,12 @@ pub(crate) struct Call {
 }
 
 impl Call {
-    pub fn answer(self, text: &str, failed: bool) -> std::io::Result<()> {
-        let result = json!({"content": [{"type": "text", "text": text}], "isError": failed});
+    pub fn answer(self, text: &str, images: &[SentImage], failed: bool) -> std::io::Result<()> {
+        let mut content = vec![json!({"type": "text", "text": text})];
+        content.extend(images.iter().map(|image| {
+            json!({"type": "image", "mimeType": image.mime, "data": files::base64(&image.bytes)})
+        }));
+        let result = json!({"content": content, "isError": failed});
         send(
             &self.to,
             &json!({"jsonrpc": "2.0", "id": self.id, "result": result}),
@@ -276,5 +281,34 @@ mod tests {
             r#"WSLENV="${WSLENV:+$WSLENV:}MALAKT_MAHOZ_TOOLS_PORT:MALAKT_MAHOZ_TOOLS_TOKEN" exec "$(wslpath -u "$0")" acp-tools"#
         );
         assert_eq!(args[2], program);
+    }
+
+    #[test]
+    fn an_image_in_a_tool_result_is_answered_as_an_image() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let from = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let to = Arc::new(Mutex::new(listener.accept().unwrap().0));
+        let call = Call {
+            id: json!(1),
+            name: "view_image".into(),
+            args: json!({}),
+            to,
+        };
+        let image = SentImage {
+            path: "q7xk2mvp.png".into(),
+            mime: "image/png",
+            bytes: b"y9fz3wqd".to_vec(),
+        };
+        call.answer("h3nd8wzr", &[image], false).unwrap();
+        let mut line = String::new();
+        BufReader::new(from).read_line(&mut line).unwrap();
+        let said: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            said["result"]["content"],
+            json!([
+                {"type": "text", "text": "h3nd8wzr"},
+                {"type": "image", "mimeType": "image/png", "data": files::base64(b"y9fz3wqd")},
+            ])
+        );
     }
 }

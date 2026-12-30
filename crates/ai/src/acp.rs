@@ -299,6 +299,16 @@ impl Turn {
         let waiting = !cut.is_empty() && self.step == Step::Prompt;
         let end = format!("## {}\n", crate::script::ASSISTANT);
         let results = more.strip_suffix(&end).unwrap_or(more).trim_end();
+        let mut images = match waiting {
+            true => files::sent_images(results),
+            false => Vec::new(),
+        };
+        let mut results = results.to_owned();
+        if !self.sees_images && !images.is_empty() {
+            images.clear();
+            results = files::without_sent_images(&results);
+            self.unseen = true;
+        }
         let cut = cut
             .into_iter()
             .filter_map(|call| call.lock().unwrap_or_else(PoisonError::into_inner).take());
@@ -306,7 +316,7 @@ impl Turn {
             .enumerate()
             .map(|(at, call)| {
                 let text = if at == 0 {
-                    results
+                    results.as_str()
                 } else {
                     RESULT_WITH_THE_FIRST
                 };
@@ -315,7 +325,11 @@ impl Turn {
             .collect();
         answers.extend(late.into_iter().map(|call| (call, NOT_RUN, true)));
         for (call, text, failed) in answers {
-            if let Err(e) = call.answer(text, failed) {
+            let images = match text == results {
+                true => images.as_slice(),
+                false => &[],
+            };
+            if let Err(e) = call.answer(text, images, failed) {
                 eprintln!("{SERVER}: {e}");
             }
         }

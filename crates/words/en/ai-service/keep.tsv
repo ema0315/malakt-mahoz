@@ -70,4 +70,3 @@ crates/ai/src/acp.rs	Web ページや投稿は browser で開き、read_browser 
 crates/ai/src/acp.rs	直前の依頼を最後まで進めて、答えの続きを書いてください。
 crates/ai/src/harm.rs	削除
 crates/ai/src/harm.rs	消去
-crates/ai/src/talk/using.rs	この AI の接続では view_image はまだ使えません。画像は見えていません。
