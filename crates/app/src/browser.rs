@@ -6215,9 +6215,10 @@ pub async fn call_page_tool(
             .map_err(|_| malakt_words::tell(malakt_plugins::run::STOPPED).to_owned())??;
         made.insert((tool, path), told);
     }
+    let told = malakt_words::held();
     let filled = cx
         .background_executor()
-        .spawn(async move { page_files::fill(&input, clip.as_ref(), &made) })
+        .spawn(async move { told.run(|| page_files::fill(&input, clip.as_ref(), &made)) })
         .await?;
     let input = &filled.input;
     let (id, engine, _) = page_engine(args, cx).await?;
