@@ -6134,8 +6134,8 @@ pub fn page_url(args: &Value, cx: &App) -> Option<String> {
 
 static SHOWN_CLIPS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
 
-fn clip_key(call: &ToolCall) -> String {
-    format!("{} {}", call.id, call.args)
+fn clip_key(conversation: &str, call: &ToolCall) -> String {
+    format!("{conversation} {} {}", call.id, call.args)
 }
 
 fn fingerprint(clip: Option<&Clip>) -> u64 {
@@ -6157,12 +6157,12 @@ fn clipboard(cx: &App) -> Option<Clip> {
     }
 }
 
-pub fn show_clip(call: &ToolCall, cx: &App) -> Option<String> {
+pub fn show_clip(conversation: &str, call: &ToolCall, cx: &App) -> Option<String> {
     if !page_files::clips(&call.args) {
         return None;
     }
     let clip = clipboard(cx);
-    let key = clip_key(call);
+    let key = clip_key(conversation, call);
     if let Ok(mut shown) = SHOWN_CLIPS.lock() {
         shown.retain(|(asked, _)| *asked != key);
         shown.push((key, fingerprint(clip.as_ref())));
@@ -6173,8 +6173,8 @@ pub fn show_clip(call: &ToolCall, cx: &App) -> Option<String> {
     ))
 }
 
-pub fn shown_clip(call: &ToolCall) -> Option<u64> {
-    let key = clip_key(call);
+pub fn shown_clip(conversation: &str, call: &ToolCall) -> Option<u64> {
+    let key = clip_key(conversation, call);
     let mut shown = SHOWN_CLIPS.lock().ok()?;
     let at = shown.iter().position(|(asked, _)| *asked == key)?;
     Some(shown.remove(at).1)
@@ -6215,9 +6215,10 @@ pub async fn call_page_tool(
             .map_err(|_| malakt_words::tell(malakt_plugins::run::STOPPED).to_owned())??;
         made.insert((tool, path), told);
     }
+    let told = malakt_words::held();
     let filled = cx
         .background_executor()
-        .spawn(async move { page_files::fill(&input, clip.as_ref(), &made) })
+        .spawn(async move { told.run(|| page_files::fill(&input, clip.as_ref(), &made)) })
         .await?;
     let input = &filled.input;
     let (id, engine, _) = page_engine(args, cx).await?;

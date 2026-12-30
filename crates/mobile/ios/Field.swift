@@ -519,9 +519,9 @@ final class FocusArea: UITextView {
         mine.givenName = me
         theirs.givenName = bot
         context.participantNameByIdentifier = [me: mine, bot: theirs]
-        context.entries = next.lines.enumerated().map { index, line -> UIConversationContext.Entry in
+        context.entries = next.lines.map { line -> UIConversationContext.Entry in
             let entry = UIMessageConversationContext.MessageEntry()
-            entry.entryIdentifier = "\(next.thread).\(index)"
+            entry.entryIdentifier = "\(next.thread).\(line.id)"
             entry.text = line.text
             entry.senderIdentifier = line.mine ? me : bot
             entry.primaryRecipientIdentifiers = [line.mine ? bot : me]

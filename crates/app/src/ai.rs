@@ -12624,7 +12624,7 @@ impl Session {
         }
         if name == crate::browser::CALL_TOOL {
             let asked = crate::ai_tools::confirmation_text(name, &call.args);
-            let clip = crate::browser::show_clip(call, cx);
+            let clip = crate::browser::show_clip(&self.conversation, call, cx);
             let url = crate::browser::page_url(&call.args, cx);
             return [Some(asked), clip, url]
                 .into_iter()
@@ -12717,7 +12717,10 @@ impl Session {
             };
         }
         if name == crate::browser::CALL_TOOL {
-            let shown = crate::browser::shown_clip(call);
+            let conversation = this
+                .read_with(cx, |s, _| s.conversation.clone())
+                .map_err(gone)?;
+            let shown = crate::browser::shown_clip(&conversation, call);
             let called = crate::browser::call_page_tool(&call.args, shown, cx).await;
             if let Ok(output) = &called {
                 Self::note_page(this, call, output, cx)?;

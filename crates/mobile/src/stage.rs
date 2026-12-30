@@ -202,6 +202,23 @@ fn turns(path: &Path) -> Result<String> {
         {"k": "assistant", "t": "名前はまだ無い。"},
         {"k": "choices", "c": ["y64ncr", "rsv9ct"]},
     ]);
+    keep_chat(&mut s, &bot, &id, items)?;
+    Ok(id)
+}
+
+fn signed_out(path: &Path) -> Result<String> {
+    let mut s = Store::open(path)?;
+    let bot = s.main_ai_bot()?.id;
+    let id = malakt_core::new_id();
+    let items = json!([
+        {"k": "user", "t": "吾輩は猫である。"},
+        {"k": "error", "t": "Claude Code にサインインしていません。ターミナルで Claude Code を開いてサインインしてください"},
+    ]);
+    keep_chat(&mut s, &bot, &id, items)?;
+    Ok(id)
+}
+
+fn keep_chat(s: &mut Store, bot: &str, id: &str, items: Value) -> Result<()> {
     let chat = json!({"id": id, "bot": bot, "turns": [], "items": items});
     s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))?;
     let entry = json!({
@@ -210,7 +227,7 @@ fn turns(path: &Path) -> Result<String> {
     });
     let all = json!({"current": id, "chats": [entry]});
     s.set_setting("ai.chats", Some(&all.to_string()))?;
-    Ok(id)
+    Ok(())
 }
 
 pub fn run(what: &str) -> Result<Value> {
@@ -242,6 +259,11 @@ pub fn run(what: &str) -> Result<Value> {
     }
     if what == "turns" {
         let id = turns(&open.desk.path)?;
+        tell_changed();
+        return Ok(json!({"chat": id}));
+    }
+    if what == "signed_out" {
+        let id = signed_out(&open.desk.path)?;
         tell_changed();
         return Ok(json!({"chat": id}));
     }
@@ -782,7 +804,7 @@ impl Room {
         if what == "strip" {
             return self.turn(ask);
         }
-        if matches!(what, "open" | "resume") {
+        if matches!(what, "open" | "resume" | "sign_in") {
             self.next += 1;
             let tab = Tab {
                 name: format!("w4n9zt{}", self.next),
@@ -793,7 +815,7 @@ impl Room {
                 mouse: false,
             };
             self.tabs.insert(self.next, tab);
-            if ask["front"] == true {
+            if ask["front"] == true || what == "sign_in" {
                 self.front(self.next);
             }
             self.announce();
