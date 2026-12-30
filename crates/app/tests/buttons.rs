@@ -251,7 +251,7 @@ const QUIET: &[(&str, &str)] = &[
 ];
 
 fn ai_inside(name: &str) -> bool {
-    name.starts_with("ai-") && name != "ai-toggle" || name.starts_with("term-")
+    name.starts_with("ai-") || name.starts_with("term-")
 }
 
 struct World {

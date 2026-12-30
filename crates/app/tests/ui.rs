@@ -210,7 +210,7 @@ fn the_tutorial_points_at_the_bot_composer_once_bots_are_open(cx: &mut TestAppCo
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
     click(cx, window, "tutorial-start");
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     assert!(has(cx, window, "tutorial-choose") || has(cx, window, "tutorial-send"));
     assert!(!has(cx, window, "tutorial-add"));
     click(cx, window, "tutorial-hint-close");
@@ -2649,6 +2649,20 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_lock_button_on_the_header_locks_at_once(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "header-lock");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
+    press(cx, window, "escape");
+    let_dialogs_settle(cx, window);
+    enable_lock(cx);
+    click(cx, window, "header-lock");
+    cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
+}
+
+#[gpui_kit::test]
 fn notices_arrive_while_locked(cx: &mut TestAppContext) {
     start(cx);
     let today = malakt_core::view::today();
@@ -4895,7 +4909,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
                 window.find("toggle-sidebar").bounds(),
                 window.find(("theme", 0usize)).bounds(),
                 window.find("pane-split").bounds(),
-                window.find("ai-toggle").bounds(),
+                window.find("header-lock").bounds(),
                 window.find("open-notices").bounds(),
                 window.find("open-settings").bounds(),
             ]
@@ -9447,7 +9461,7 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
             let mut at: Vec<(Pixels, &str)> = [
                 "toggle-sidebar",
                 "pane-split",
-                "ai-toggle",
+                "header-lock",
                 "open-notices",
                 "open-settings",
                 "profile-menu",
@@ -9521,7 +9535,7 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 
     let count = cx.update(|cx| cx.windows().len());
-    click(cx, bots, "ai-toggle");
+    toggle_bots(cx, bots);
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), count + 1);
 }

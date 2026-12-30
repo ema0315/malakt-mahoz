@@ -298,7 +298,7 @@ fn open_pane_settings(
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
     if !cx.update(|cx| view.read(cx).ai_open) {
-        click(cx, window, "ai-toggle");
+        toggle_bots(cx, window);
     }
     let pane = cx
         .update(|cx| view.read(cx).ai_pane.clone())
@@ -375,7 +375,7 @@ fn open_chat_pane(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }
@@ -2308,7 +2308,7 @@ fn opening_a_chat_here_reads_its_notices(cx: &mut TestAppContext, spot: Spot) {
     );
 
     if spot == Spot::Right {
-        click_here(cx, &here, "ai-toggle");
+        act(&mut here.cx(cx), here.window, toggle_bots_in);
         cx.run_until_parked();
         cx.update(|cx| {
             db::shared(cx).update(cx, |db, cx| {
@@ -2320,7 +2320,7 @@ fn opening_a_chat_here_reads_its_notices(cx: &mut TestAppContext, spot: Spot) {
         });
         cx.run_until_parked();
         assert_eq!(unread_chat_notices(cx).len(), 2);
-        click_here(cx, &here, "ai-toggle");
+        act(&mut here.cx(cx), here.window, toggle_bots_in);
         cx.run_until_parked();
         assert_eq!(shown_here(cx, &here).0, a_chat);
         assert_eq!(unread_chat_notices(cx), [b_chat]);
@@ -9167,7 +9167,7 @@ fn opening_and_closing_a_chat_saves_no_spot(cx: &mut TestAppContext) {
         app: None,
     };
     rest_here(cx, &here);
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     drop(here);
     drop(view);
     cx.update_window(window, |_, window, _| window.remove_window())

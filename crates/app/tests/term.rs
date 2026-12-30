@@ -106,7 +106,7 @@ fn wait_text(cx: &mut TestAppContext, text: &str) {
 }
 
 fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     click(cx, window, "ai-menu");
     press_keys(cx, window, &["down", "down", "enter"]);
 }
@@ -582,7 +582,7 @@ fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
         (80, 24),
         "なかったただ彼の掌に載せら、標準の 80x24 吾輩はここで始めて"
     );
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
             terms.open(Some("size"), None, cx);
@@ -2293,7 +2293,7 @@ fn a_mirror_that_missed_output_catches_up_after_it_settles(
 ) {
     let _main = start(a);
     let window = start_child(a, b);
-    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, toggle_bots_in);
     ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
     ui_in(a, b, window, |window, cx| {
         window.press("down", cx);
@@ -2340,7 +2340,7 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
     let window = start_child(a, b);
     assert!(terms(b, |t| t.is_mirror()));
     assert!(!terms(a, |t| t.is_mirror()));
-    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, toggle_bots_in);
     ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
     ui_in(a, b, window, |window, cx| {
         window.press("down", cx);
@@ -2632,7 +2632,7 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
 ) {
     let _main = start(a);
     let window = start_child(a, b);
-    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, toggle_bots_in);
     ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
     ui_in(a, b, window, |window, cx| {
         window.press("down", cx);

@@ -3211,15 +3211,13 @@ impl MainView {
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| this.split_right(window, cx))),
                 ))
-                .child(feel::gloss_when(
-                    !(self.ai_session.read(cx).busy),
-                    button("ai-toggle")
-                        .icon(app_icon("bot"))
-                        .loading(self.ai_session.read(cx).busy)
+                .child(feel::gloss(
+                    button("header-lock")
+                        .icon(app_icon("lock"))
                         .ghost()
                         .small()
-                        .tooltip("bots")
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_ai(window, cx))),
+                        .tooltip(say!("ロック"))
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(LockNow), cx)),
                 ))
                 .child(
                     div()
