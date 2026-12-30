@@ -268,3 +268,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 開いていたターミナルを読めませんでした: {e}	Couldn't read the open terminals: {e}
 開いていたターミナルの控えを消せませんでした: {e}	Couldn't delete the record of the open terminals: {e}
 WSL のターミナルの場所を調べられませんでした: {error}	Couldn't find the folders of the WSL terminals: {error}
+language は system / {choices} のどれかです: {code}	language must be system or one of {choices}: {code}
+{key} は {choices} のどれかです: {id}	{key} must be one of {choices}: {id}
