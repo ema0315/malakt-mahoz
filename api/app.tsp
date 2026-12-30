@@ -301,7 +301,7 @@ op lock(
   lock_screen_bot?: boolean,
 ): void;
 
-@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、early_update はその OS のテストが通った main のビルドを受け取るアーリーアップデート、smart_update は作業がないときに再起動して更新するスマートアップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。")
+@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、early_update はその OS のテストが通った main のビルドを受け取るアーリーアップデート、smart_update は作業がないときに再起動して更新するスマートアップデート、pane_keys は herdr か tmux のペインのキー操作、settings_layout は設定の並べ方で columns が2段組、stacked が1段、fold が詳細を畳む、rows が一覧を1行。tabs_beside はターミナルとブラウザのタブを左に縦に並べるか。download_folder はアプリ内ブラウザのダウンロードと PDF の保存先のフォルダーで null で標準、download_ask は保存先を毎回確認するか、download_subfolder は保存先の中に作る日付のフォルダの形（yyyy・yy・mm・dd が日付、/ で入れ子）で null で作らない。language は表示の言語のコード（ja、en など）で system は OS の言語。今の値は get_screen にある。")
 @view
 op set_app_options(
   reminders?: boolean,
@@ -311,6 +311,11 @@ op set_app_options(
   smart_update?: boolean,
   pane_keys?: "herdr" | "tmux",
   settings_layout?: "columns" | "stacked" | "fold" | "rows",
+  tabs_beside?: boolean,
+  download_folder?: string | null,
+  download_ask?: boolean,
+  download_subfolder?: string | null,
+  language?: string,
 ): void;
 
 @doc("取ってきてある新しいバージョンに入れ替えて、アプリを起動し直す。")
@@ -474,6 +479,18 @@ op set_ai_settings(
 
   @doc("外部通知で、アプリ内ブラウザのページの通知を受け取る")
   catch_browser?: boolean,
+
+  @doc("AI のタブのシェル。get_screen の terminal_shells の id で、null は標準")
+  ai_shell?: string | null,
+
+  @doc("ACP エージェントを起動する標準のシェル。null は標準")
+  acp_shell?: string | null,
+
+  @doc("今のサービスの ACP エージェントを起動するシェル。null は標準")
+  agent_shell?: string | null,
+
+  @doc("ChatGPT の使用量を読むシェル。null は AI のタブと同じ")
+  usage_shell?: string | null,
 ): void;
 
 @doc("ユーザーの最後の発言に、絵文字のリアクションを付ける。お礼・あいさつ・了解のように、文で答えなくてよい発言には、これだけを付けて文章は書かない。文で答えるときに添えてもよい。emoji は 👍 ❤️ 😂 🎉 🙏 👀 ✅ 😊 のような 1 つの絵文字。")

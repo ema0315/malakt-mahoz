@@ -797,7 +797,7 @@ impl MainView {
             .iter()
             .map(|p| json!({"id": p.id, "name": p.name}))
             .collect();
-        json!({
+        let mut screen = json!({
             "shown": nav_json(&nav),
             "open_task_id": panel,
             "list": list,
@@ -828,7 +828,9 @@ impl MainView {
             "terminal_shells": shells,
             "dialog_open": self.modal != Modal::None,
             "on_top": crate::on_top::states(self.on_top, cx),
-        })
+        });
+        add_app_options(&mut screen, cx);
+        screen
     }
 
     fn ai_set_list_view(
@@ -1226,6 +1228,55 @@ impl MainView {
                     })?,
             ),
         };
+        let tabs_beside = bool_arg(args, "tabs_beside")?;
+        let download_folder = text_or_none(args, "download_folder")?;
+        let download_ask = bool_arg(args, "download_ask")?;
+        let download_subfolder = text_or_none(args, "download_subfolder")?;
+        let language = match str_arg(args, "language").map(str::trim) {
+            None => None,
+            Some("system") => Some(None),
+            Some(code) => Some(Some(
+                malakt_words::languages()
+                    .into_iter()
+                    .map(|l| l.code)
+                    .find(|known| known == code)
+                    .ok_or_else(|| {
+                        let all: Vec<_> = malakt_words::languages()
+                            .into_iter()
+                            .map(|l| l.code)
+                            .collect();
+                        say!(
+                            "language は system / {choices} のどれかです: {code}",
+                            choices = all.join(" / "),
+                            code
+                        )
+                    })?,
+            )),
+        };
+        if download_folder.is_some() || download_ask.is_some() || download_subfolder.is_some() {
+            let downloads = crate::downloads::shared(cx);
+            let mut rules = downloads.read(cx).rules.clone();
+            if let Some(folder) = download_folder {
+                rules.folder = folder.map(|path| malakt_ai::tools::expand_dir(&path));
+            }
+            if let Some(ask) = download_ask {
+                rules.ask = ask;
+            }
+            if let Some(pattern) = download_subfolder {
+                rules.subfolder = pattern;
+            }
+            downloads.update(cx, |d, cx| d.set_rules(rules, cx))?;
+        }
+        if let Some(on) = tabs_beside {
+            crate::term::shared(cx).update(cx, |terms, cx| terms.set_tabs_beside(on, cx));
+        }
+        if let Some(code) = language {
+            self.error = None;
+            self.set_language(code.as_deref(), cx);
+            if let Some(error) = self.error.take() {
+                return Err(error.to_string());
+            }
+        }
         if let Some(on) = autostart {
             crate::autostart::set_enabled(on, cx)?;
         }
@@ -1254,8 +1305,9 @@ impl MainView {
                 return Err(self.take_error(say!("設定の並べ方を保存できませんでした")));
             }
         }
+        cx.refresh_windows();
         cx.notify();
-        Ok(json!({
+        let mut now = json!({
             "reminders": crate::reminders::enabled(cx),
             "autostart": crate::autostart::enabled(cx),
             "auto_update": crate::update::enabled(cx),
@@ -1263,7 +1315,9 @@ impl MainView {
             "smart_update": crate::update::smart(cx),
             "pane_keys": self.pane_keys.code(),
             "settings_layout": self.settings_arrange.code(),
-        }))
+        });
+        add_app_options(&mut now, cx);
+        Ok(now)
     }
 
     fn find_theme(&self, name: &str, cx: &App) -> Result<Preset, String> {
@@ -1784,7 +1838,24 @@ impl Session {
             .transpose()?;
         let routing = str_arg(args, "routing_model").map(str::trim);
         let patch = SettingsPatch::from_args(args)?;
+        let ai_shell = shell_arg(args, "ai_shell", cx)?;
+        let acp_shell = shell_arg(args, "acp_shell", cx)?;
+        let agent_shell = shell_arg(args, "agent_shell", cx)?;
+        let usage_shell = shell_arg(args, "usage_shell", cx)?;
         self.error = None;
+        let terms = crate::term::shared(cx);
+        if let Some(id) = ai_shell {
+            terms.update(cx, |t, cx| t.set_ai_profile(id.as_deref(), cx));
+        }
+        if let Some(id) = acp_shell {
+            terms.update(cx, |t, cx| t.set_acp_profile(id.as_deref(), cx));
+        }
+        if let Some(id) = usage_shell {
+            terms.update(cx, |t, cx| t.set_usage_profile(id.as_deref(), cx));
+        }
+        if let Some(id) = agent_shell {
+            self.set_agent_profile(id.as_deref(), cx);
+        }
         if let Some(provider) = provider {
             self.set_provider(provider, cx);
         }
@@ -1826,6 +1897,44 @@ impl Session {
             None => Ok(()),
         }
     }
+}
+
+fn text_or_none(args: &Value, key: &str) -> Result<Option<Option<String>>, String> {
+    match args.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            Ok(Some((!text.is_empty()).then(|| text.to_owned())))
+        }
+        Some(other) => Err(say!("{key} が正しくありません: {other}", key, other)),
+    }
+}
+
+fn shell_arg(args: &Value, key: &str, cx: &App) -> Result<Option<Option<String>>, String> {
+    let wanted = text_or_none(args, key)?;
+    let profiles = crate::term::shared(cx).read(cx).profiles();
+    if let Some(Some(id)) = &wanted {
+        if !profiles.is_empty() && !profiles.iter().any(|p| &p.id == id) {
+            let all: Vec<_> = profiles.iter().map(|p| p.id.as_str()).collect();
+            return Err(say!(
+                "{key} は {choices} のどれかです: {id}",
+                key,
+                choices = all.join(" / "),
+                id
+            ));
+        }
+    }
+    Ok(wanted)
+}
+
+fn add_app_options(out: &mut Value, cx: &App) {
+    let rules = &crate::downloads::shared(cx).read(cx).rules;
+    out["tabs_beside"] = json!(crate::term::shared(cx).read(cx).tabs_beside);
+    out["download_folder"] = json!(rules.folder);
+    out["download_ask"] = json!(rules.ask);
+    out["download_subfolder"] = json!(rules.subfolder);
+    out["language"] = json!(crate::language::chosen(cx).unwrap_or_else(|| "system".into()));
 }
 
 #[cfg(test)]
@@ -1949,5 +2058,134 @@ mod tests {
         }
         assert_eq!(Choice::ALL.len(), MODES.len());
         assert_eq!(Scene::BUNDLED.len(), SCENES.len());
+    }
+
+    #[test]
+    fn every_row_of_the_settings_screen_has_a_tool_or_is_left_to_the_user() {
+        let mut tools = definitions();
+        tools.extend(malakt_ai::tools::definitions());
+        let catalog = malakt_screens::settings_catalog();
+        let rows = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|page| page["sections"].as_array().unwrap())
+            .flat_map(|section| section["rows"].as_array().unwrap());
+        for row in rows {
+            let id = row["id"].as_str().unwrap();
+            let Some(changes) = changed_by(id) else {
+                panic!("{id}: 設定の行を足したら、変えるツールをここに書く");
+            };
+            for (name, arg) in changes {
+                let tool = tools.iter().find(|t| t.name == *name);
+                let tool = tool.unwrap_or_else(|| panic!("{id}: {name}"));
+                assert!(
+                    arg.is_empty() || !tool.schema["properties"][*arg].is_null(),
+                    "{id}: {name} {arg}"
+                );
+            }
+        }
+    }
+
+    fn changed_by(row: &str) -> Option<&'static [(&'static str, &'static str)]> {
+        const USER_ONLY: &[(&str, &str)] = &[];
+        Some(match row {
+            "Language" => &[("set_app_options", "language")],
+            "Themes" => &[("apply_theme", "name"), ("save_theme", "name")],
+            "Layouts" => &[("apply_layout", "name")],
+            "Scene" => &[("set_appearance", "scene")],
+            "Clear" => &[("set_appearance", "clear")],
+            "Blur" => &[("set_appearance", "blur")],
+            "Font" => &[("set_appearance", "fonts")],
+            "MonoFont" => &[("set_appearance", "mono_fonts")],
+            "Accent" => &[("set_appearance", "accent")],
+            "Light" => &[("set_appearance", "light_background")],
+            "Dark" => &[("set_appearance", "dark_background")],
+            "TextZoom" => &[("set_appearance", "text_size")],
+            "Density" => &[("set_appearance", "density")],
+            "Feel" => &[("set_appearance", "feel")],
+            "ChatTime" => &[("set_appearance", "chat_time")],
+            "Cards" => &[("set_appearance", "cards")],
+            "Float" => &[("set_appearance", "floating")],
+            "SettingsArrange" => &[("set_app_options", "settings_layout")],
+            "AppNameShown" => &[("set_appearance", "show_app_name")],
+            "AppName" => &[("set_appearance", "app_name")],
+            "AppIcon" => &[("set_app_icon", "icon")],
+            "Autostart" => &[("set_app_options", "autostart")],
+            "Version" => &[("update_now", "")],
+            "AutoUpdate" => &[("set_app_options", "auto_update")],
+            "EarlyUpdate" => &[("set_app_options", "early_update")],
+            "SmartUpdate" => &[("set_app_options", "smart_update")],
+            "NewWindow" | "Pomodoro" | "Timer" => &[("open_window", "kind")],
+            "Download0" => &[("set_app_options", "download_folder")],
+            "Download1" => &[("set_app_options", "download_ask")],
+            "Download2" => &[("set_app_options", "download_subfolder")],
+            "TabsBeside" => &[("set_app_options", "tabs_beside")],
+            "Export" => &[("export_data", "path")],
+            "Import" => &[("import_data", "path")],
+            "TaskStatus" => &[("set_task_preferences", "status")],
+            "TaskPriority" => &[("set_task_preferences", "priority")],
+            "TaskAssignee" => &[("set_task_preferences", "assignee")],
+            "TaskDue" => &[("set_task_preferences", "due")],
+            "TaskWorkspace" => &[("set_task_preferences", "workspace_id")],
+            "TaskRemember" => &[("set_task_preferences", "remember_quick")],
+            "TaskAllDone" => &[("set_task_preferences", "all_done_completes")],
+            "DueFormat" => &[("set_appearance", "due_format")],
+            "TimeBasis" => &[("set_time_basis", "basis")],
+            "StatsPeriod" => &[("set_task_preferences", "stats_period")],
+            "StatsWeek" => &[("set_task_preferences", "stats_week")],
+            "WorkspaceFirst" => &[("set_task_preferences", "workspace_first")],
+            "WorkspaceAiIcon" => &[("set_task_preferences", "workspace_ai_icon")],
+            "WorkspaceSettings" => &[("update_workspace_settings", "id")],
+            "AiBots" => &[("create_ai_bot", ""), ("update_ai_bot", "")],
+            "AiService" => &[("set_ai_settings", "provider")],
+            "AiModel" => &[("set_ai_settings", "model")],
+            "AiEffort" => &[("set_ai_settings", "effort")],
+            "AiCoordinator" => &[("set_ai_settings", "routing_model")],
+            "AiShell" => &[("set_ai_settings", "ai_shell")],
+            "AiAcpShell" => &[("set_ai_settings", "acp_shell")],
+            "AiAgentShell" => &[("set_ai_settings", "agent_shell")],
+            "AiUsageShell" => &[("set_ai_settings", "usage_shell")],
+            "AiAutoRun" => &[("set_ai_settings", "auto_run")],
+            "AiAutonomy" => &[("set_auto_rules", "level")],
+            "AiArrange" => &[("set_ai_settings", "arrange")],
+            "AiTrack" => &[("set_ai_settings", "track")],
+            "AiBrowserLinks" => &[("set_ai_settings", "browser_links")],
+            "AiSlackBrowser" => &[("set_ai_settings", "slack_browser")],
+            "AiRules" => &[("create_ai_skill", ""), ("update_ai_skill", "")],
+            "AiRoutines" => &[("create_routine", ""), ("update_routine", "")],
+            "AiSchedules" => &[("create_schedule", ""), ("update_schedule", "")],
+            "AiWatch" => &[("set_ai_settings", "watch_enabled")],
+            "AiWatchMinutes" => &[("set_ai_settings", "watch_minutes")],
+            "AiWatchInstruction" => &[("set_ai_settings", "watch_instruction")],
+            "AiCatchOs" => &[("set_ai_settings", "catch_os")],
+            "AiCatchBrowser" => &[("set_ai_settings", "catch_browser")],
+            "AiCatchRules" => &[("create_catch_rule", ""), ("update_catch_rule", "")],
+            "NoticeKeep" => &[("set_notice_keep", "keep")],
+            "AlertTimed" => &[("set_due_alerts", "timed_minutes")],
+            "AlertDate" => &[("set_due_alerts", "date_days")],
+            "AlertHour" => &[("set_due_alerts", "hour")],
+            "Reminders" => &[("set_app_options", "reminders")],
+            "DoneOn" => &[("set_done_notices", "enabled")],
+            "DoneWhen" => &[("set_done_notices", "when")],
+            "DoneRoles" => &[("set_done_notices", "roles")],
+            "DonePeople" => &[("set_done_notices", "muted_people")],
+            "DoneWorkspaces" => &[("set_done_notices", "muted_workspaces")],
+            "People" => &[("create_person", ""), ("update_person", "")],
+            "LockOn" => &[("lock", "action")],
+            "AutoLock" => &[("lock", "auto_lock_minutes")],
+            "LockNow" => &[("lock", "action")],
+            "LockedNotices" => &[("lock", "locked_notices")],
+            "LockBot" => &[("lock", "lock_screen_bot")],
+            "PaneKeys" => &[("set_app_options", "pane_keys")],
+            "Plugins" => &[("set_plugin_enabled", "enabled")],
+            "PluginFolders" => &[("plugin_folder", "path")],
+            "ButtonSize" | "BrowserData" | "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey"
+            | "AiAccount" | "AiCatchRecent" | "Devices" | "Calendar" | "RemindersApp"
+            | "CalDav" | "PhoneAccess" | "Pcs" | "McpKeys" | "McpKeyless" | "McpHttp" | "Keys" => {
+                USER_ONLY
+            }
+            _ => return None,
+        })
     }
 }
