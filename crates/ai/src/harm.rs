@@ -60,23 +60,35 @@ const PAGE_WORDS: [&str; 11] = [
 ];
 const PAGE_KEYS: [&str; 6] = ["action", "op", "operation", "type", "command", "mode"];
 
-pub fn command(line: &str, home: Option<&str>) -> Harm {
-    weigh(line, home, 0)
+#[derive(Debug, Clone, Copy)]
+pub struct Places<'a> {
+    pub home: Option<&'a str>,
+    pub scratch: Option<&'a str>,
 }
 
-fn weigh(line: &str, home: Option<&str>, depth: u8) -> Harm {
+pub fn command(line: &str, places: Places) -> Harm {
+    let written_out = !line.contains(['{', '`']) && !line.contains("$(");
+    let places = Places {
+        scratch: places.scratch.filter(|_| written_out),
+        ..places
+    };
+    weigh(line, places, 0)
+}
+
+fn weigh(line: &str, places: Places, depth: u8) -> Harm {
     let mut worst = Harm::None;
     let mut here: Option<String> = None;
     if line.to_lowercase().contains("::delete(") {
         worst = Harm::Lasting;
     }
     for part in parts(line) {
-        worst = worst.max(one(&part, &mut here, home, depth));
+        worst = worst.max(one(&part, &mut here, places, depth));
     }
     worst
 }
 
-fn one(words: &[String], here: &mut Option<String>, home: Option<&str>, depth: u8) -> Harm {
+fn one(words: &[String], here: &mut Option<String>, places: Places, depth: u8) -> Harm {
+    let home = places.home;
     let at = |path: &str| under(here.as_deref(), path);
     let touches = |path: &str| {
         if system_path(&at(path), home) {
@@ -132,16 +144,16 @@ fn one(words: &[String], here: &mut Option<String>, home: Option<&str>, depth: u
                 .iter()
                 .position(|a| a == "--" || a == "-e" || a == "--exec")
                 .map_or(0, |i| i + 1);
-            nested(&args[from.min(args.len())..], home, depth)
+            nested(&args[from.min(args.len())..], places, depth)
         }
         shell if SHELLS.contains(&shell) => {
             let from = lower.iter().position(|a| {
                 matches!(a.as_str(), "/c" | "/k" | "-command")
                     || (a.starts_with('-') && !a.starts_with("--") && a.ends_with('c'))
             });
-            from.map_or(Harm::None, |i| nested(&args[i + 1..], home, depth))
+            from.map_or(Harm::None, |i| nested(&args[i + 1..], places, depth))
         }
-        text if RUNS_TEXT.contains(&text) => nested(args, home, depth),
+        text if RUNS_TEXT.contains(&text) => nested(args, places, depth),
         script if SCRIPTS.contains(&script) => {
             let code = lower.join(" ");
             if SCRIPT_DELETES.iter().any(|d| code.contains(d)) {
@@ -186,7 +198,15 @@ fn one(words: &[String], here: &mut Option<String>, home: Option<&str>, depth: u
             .find_map(|a| a.strip_prefix("of="))
             .map_or(Harm::None, |to| touches(to).max(Harm::Lasting)),
         deleter if DELETERS.contains(&deleter) || deleter.starts_with("mkfs") => {
-            each(targets().collect()).max(Harm::Lasting)
+            let fed = words.iter().any(|word| program(word) == "xargs");
+            let mut named = targets().peekable();
+            let only_scratch = !fed
+                && named.peek().is_some()
+                && named.all(|path| scratch_path(path, places.scratch));
+            match each(targets().collect()) {
+                Harm::None if only_scratch => Harm::None,
+                found => found.max(Harm::Lasting),
+            }
         }
         mover if MOVERS.contains(&mover) => each(targets().collect()),
         copier if COPIERS.contains(&copier) => each(targets().next_back().into_iter().collect()),
@@ -196,11 +216,11 @@ fn one(words: &[String], here: &mut Option<String>, home: Option<&str>, depth: u
     worst.max(found)
 }
 
-fn nested(args: &[&str], home: Option<&str>, depth: u8) -> Harm {
+fn nested(args: &[&str], places: Places, depth: u8) -> Harm {
     if depth >= 3 {
         return Harm::Lasting;
     }
-    weigh(&args.join(" "), home, depth + 1)
+    weigh(&args.join(" "), places, depth + 1)
 }
 
 fn parts(line: &str) -> Vec<Vec<String>> {
@@ -331,20 +351,42 @@ fn tidy(path: &str) -> String {
     }
 }
 
+fn real_path(path: &str) -> Option<String> {
+    let path = std::path::Path::new(path);
+    let real = std::fs::canonicalize(path.is_absolute().then_some(path)?).ok()?;
+    let real = real.to_string_lossy().into_owned();
+    Some(plain(real.strip_prefix(r"\\?\").unwrap_or(&real)))
+}
+
+pub fn scratch_path(path: &str, scratch: Option<&str>) -> bool {
+    let Some(scratch) = scratch else {
+        return false;
+    };
+    let written = plain(path);
+    if !rooted(&written) || written.contains(['$', '%']) {
+        return false;
+    }
+    let folders = written.rsplit_once('/').map_or("", |(folders, _)| folders);
+    if folders.contains(['*', '?', '[']) {
+        return false;
+    }
+    let roots = [Some(tidy(&plain(scratch))), real_path(scratch)];
+    let within = |path: &str| {
+        roots.iter().flatten().any(|root| {
+            path.strip_prefix(root.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '-']))
+        })
+    };
+    within(&tidy(&written)) && real_path(path).is_none_or(|real| within(&tidy(&real)))
+}
+
 pub fn system_path(path: &str, home: Option<&str>) -> bool {
     let written = plain(path);
     if !rooted(&written) {
         return false;
     }
     let home = home.map(plain).map(|home| tidy(&home));
-    let real = std::path::Path::new(path)
-        .is_absolute()
-        .then(|| std::fs::canonicalize(path).ok())
-        .flatten()
-        .map(|real| {
-            let real = real.to_string_lossy().into_owned();
-            plain(real.strip_prefix(r"\\?\").unwrap_or(&real))
-        });
+    let real = real_path(path);
     std::iter::once(written)
         .chain(real)
         .any(|path| guarded(&tidy(&path), home.as_deref()))
@@ -467,7 +509,34 @@ mod tests {
     const HOME: Option<&str> = Some("/home/q7xk2mvp");
 
     fn of(line: &str) -> Harm {
-        command(line, HOME)
+        let places = Places {
+            home: HOME,
+            scratch: Some("/tmp/malakt-mahoz-staged-7"),
+        };
+        command(line, places)
+    }
+
+    #[test]
+    fn the_temporary_files_of_the_app_are_removed_freely() {
+        for line in [
+            "rm /tmp/malakt-mahoz-staged-7/tmp/k3v",
+            "rm -rf /tmp/malakt-mahoz-staged-7-q7x/tmp/*",
+            "cd /tmp/y9 && rm -rf '/tmp/malakt-mahoz-staged-7/tmp/k 3v'",
+        ] {
+            assert_eq!(of(line), Harm::None, "{line}");
+        }
+        for line in [
+            "rm /tmp/malakt-mahoz-staged-7/k3v /tmp/y9",
+            "rm /tmp/malakt-mahoz-staged-77/k3v",
+            "rm /tmp/malakt-mahoz-staged-7/../k3v",
+            "rm /tmp/malakt-mahoz-staged-7/$q7x",
+            "rm /tmp/malakt-mahoz-staged-7/{a,b}",
+            "rm /tmp/malakt-mahoz-staged-7/*/k3v",
+            "cd /tmp/malakt-mahoz-staged-7 && rm k3v",
+            "q7x | xargs rm /tmp/malakt-mahoz-staged-7/k3v",
+        ] {
+            assert_eq!(of(line), Harm::Lasting, "{line}");
+        }
     }
 
     #[test]
