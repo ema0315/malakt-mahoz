@@ -306,6 +306,7 @@ object Buttons {
 }
 
 val TOUCH = 48.dp
+val EDGE: Dp get() = s(1.5f)
 fun grip(value: Dp): Dp = value * Look.grip
 fun reach(value: Dp): Dp = maxOf(TOUCH, grip(value))
 

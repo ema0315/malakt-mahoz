@@ -20740,3 +20740,22 @@ fn only_a_refused_sign_in_offers_to_sign_in_from_the_terminal(cx: &mut TestAppCo
     assert!(visible(cx, window, ("ai-sign-in", 3usize)));
     assert!(!found(cx, window, ("ai-again", 1usize)));
 }
+
+#[gpui_kit::test]
+fn a_routine_field_name_sits_level_with_its_control(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let workspace = store.create_workspace(None, "q7xk2mvp").unwrap().id;
+    let _world = start_keyed(cx, store, "sk-ant-1");
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_routines(&workspace, window, cx)
+        });
+    });
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    press(cx, window, "escape");
+    click(cx, window, ("routine-fold", 0usize));
+    cx.run_until_parked();
+    level(cx, window, &[("field-bot".into(), "routine-bot".into())]);
+}

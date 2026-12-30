@@ -120,8 +120,17 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     val list = view(m, screen("list", "scope" to scope).merged(query)) ?: return
     val state = rememberLazyListState()
     val rows = list.rows("rows")
-    val cards = Look.cards
     val add = { m.newTask(window, scope) }
+    val cards = Look.cards
+    val keyed = { row: JSONObject -> row.text("kind") + row.text("id") + row.optInt("depth") }
+    val top = when {
+        window.picked.isNotEmpty() -> "bulk"
+        list.strings("faults").isNotEmpty() -> "faults"
+        rows.isEmpty() -> "empty"
+        else -> keyed(rows.first())
+    }
+    val bottom = if (m.edits) "quick" else rows.lastOrNull()?.let(keyed) ?: "empty"
+    val framed: @Composable (String) -> Modifier = { key -> if (cards) Modifier.card() else Modifier.slice(key == top, key == bottom) }
     val pointed = if (m.tutorial.text("task") != "complete") null
     else rows.firstOrNull { it.text("kind") != "folder" && !it.optBoolean("closed") }?.text("id")
     LaunchedEffect(list, window.place) { if (window.place == Place("list", scope)) window.picked.retainAll(list.strings("visible").toSet()) }
@@ -138,51 +147,54 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
             m.tutorialAim = false
         }
     }
-    Box(Modifier.fillMaxSize().clearOfKeys().testTag("list")) {
-        LazyColumn(
-            Modifier.fillMaxSize().fadingBar(state), state,
-            PaddingValues(start = s(6), end = s(6), top = s(6), bottom = 90.dp),
-        ) {
-            item("head") { Head(m, window, scope, list, add) }
-            item("top") {
-                Column(Modifier.padding(top = s(3)).slice(true, false)) {
-                    TabStrip(window, scope, list)
-                    Filters(m, window, scope, list)
+    Column(Modifier.fillMaxSize().clearOfKeys().testTag("list")) {
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize().fadingBar(state), state,
+                PaddingValues(start = EDGE, end = EDGE, top = s(1.5f), bottom = 90.dp), Arrangement.spacedBy(if (cards) s(1.25f) else 0.dp),
+            ) {
+                if (list.rows("crumbs").isNotEmpty() || list.text("date").isNotEmpty() || list.optJSONObject("space") != null) item("head") { Box(Modifier.padding(bottom = if (cards) 0.dp else s(1.25f))) { Head(m, window, scope, list) } }
+                if (window.picked.isNotEmpty()) item("bulk") { Box(framed("bulk").padding(s(2))) { BulkBar(m, window, list) } }
+                val faults = list.strings("faults")
+                if (faults.isNotEmpty()) item("faults") {
+                    Column(Modifier.fillMaxWidth().then(framed("faults")).padding(s(2)).testTag("list-faults")) { for (fault in faults) Txt(fault, color = C.danger) }
                 }
-            }
-            if (window.picked.isNotEmpty()) item("bulk") { Box(Modifier.slice(false, false).padding(s(2))) { BulkBar(m, window, list) } }
-            val faults = list.strings("faults")
-            if (faults.isNotEmpty()) item("faults") {
-                Column(Modifier.fillMaxWidth().slice(false, false).padding(s(2)).testTag("list-faults")) { for (fault in faults) Txt(fault, color = C.danger) }
-            }
-            if (rows.isEmpty()) item("empty") {
-                Column(Modifier.fillMaxWidth().slice(false, false).bottomLine().padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
-                    Quiet(list.text("empty"), size = Size.SM)
-                    if (list.optBoolean("filtered")) Btn(tr("絞り込みを解除"), size = Big.S) { window.lists[scope] = cleared(query) }
+                if (rows.isEmpty()) item("empty") {
+                    Column(Modifier.fillMaxWidth().then(framed("empty")).padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
+                        Quiet(list.text("empty"), size = Size.SM)
+                        if (list.optBoolean("filtered")) Btn(tr("絞り込みを解除"), size = Big.S) { window.lists[scope] = cleared(query) }
+                    }
                 }
-            }
-            items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
-                Box(Modifier.slice(false, false).then(if (cards) Modifier.padding(horizontal = s(2), vertical = s(1)) else Modifier)) {
-                    if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
-                    else Column {
-                        val first = row.text("id") == pointed
-                        if (first) Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-complete", tr("状態を押して完了にする")) }
-                        TaskRow(m, window, scope, list, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList(), first)
+                items(rows, keyed) { row ->
+                    Box(if (cards) Modifier else framed(keyed(row))) {
+                        if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
+                        else Column {
+                            val first = row.text("id") == pointed
+                            if (first) Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-complete", tr("状態を押して完了にする")) }
+                            TaskRow(m, window, scope, list, row, cards, if (list.optBoolean("byHand")) list.strings("visible") else emptyList(), first)
+                        }
+                    }
+                }
+                if (m.edits) item("quick") {
+                    Column(framed("quick")) {
+                        if (m.tutorial.text("task") == "add") Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-add", tr("ここに書いて Enter")) }
+                        QuickAdd(m, window, scope, list)
                     }
                 }
             }
-            if (m.edits) item("quick") {
-                Column(Modifier.foot().slice(false, true)) {
-                    if (m.tutorial.text("task") == "add") Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { TutorialHint(m, "tutorial-add", tr("ここに書いて Enter")) }
-                    QuickAdd(m, window, scope, list)
-                }
+            if (m.edits) Box(Modifier.align(Alignment.BottomEnd).padding(end = s(6), bottom = u(16))) {
+                Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = tr("新しいタスク"), tag = "fab", run = add) }
             }
         }
-        if (m.edits) Box(Modifier.align(Alignment.BottomEnd).foot().padding(end = s(6), bottom = u(16))) {
-            Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = tr("新しいタスク"), tag = "fab", run = add) }
+        Column(Modifier.foot().padding(start = EDGE, end = EDGE, bottom = s(1.5f)).card()) {
+            Filters(m, window, scope, list)
+            TabStrip(window, scope, list)
         }
     }
 }
+
+@Composable
+private fun Modifier.card(): Modifier = framedBox(glass(C.popover))
 
 private fun cleared(query: JSONObject) = JSONObject().also { next -> for (key in listOf("tab", "open", "sort", "descending", "quick")) if (query.has(key)) next.put(key, query.get(key)) }
 
@@ -193,7 +205,7 @@ fun Mobile.newTask(window: Window, scope: String) = act("add_task", "scope" to s
 }
 
 @Composable
-private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject, add: () -> Unit) {
+private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject) {
     val space = list.optJSONObject("space")
     val import = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) m.importTasks(it, scope) }
     val export = rememberLauncherForActivityResult(CreateDocument("application/zip")) { if (it != null) m.export(it, edit("export")) }
@@ -205,17 +217,13 @@ private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject, add
             Txt(list.text("date"), lines = 1)
         }
         Spacer(Modifier.weight(1f))
-        Cluster {
-            if (space != null) {
-                val id = space.text("id")
-                Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.S, tip = tr("タスク追加時の初期値")) { m.spaceSettings(id) }
-                Btn(icon = "download", fill = Fill.Ghost, size = Big.S, tip = tr("エクスポート")) { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
-                Btn(icon = "upload", fill = Fill.Ghost, size = Big.S, tip = tr("インポート")) { import.launch(arrayOf("*/*")) }
-                Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("削除")) { m.deleteWorkspace(id) }
-            }
-            Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("統計")) { m.stats(scope) }
+        if (space != null) Cluster {
+            val id = space.text("id")
+            Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.S, tip = tr("タスク追加時の初期値")) { m.spaceSettings(id) }
+            Btn(icon = "download", fill = Fill.Ghost, size = Big.S, tip = tr("エクスポート")) { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
+            Btn(icon = "upload", fill = Fill.Ghost, size = Big.S, tip = tr("インポート")) { import.launch(arrayOf("*/*")) }
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = tr("削除")) { m.deleteWorkspace(id) }
         }
-        if (m.edits) Btn(tr("新しいタスク"), "plus", fill = Fill.Primary, run = add)
     }
 }
 
@@ -248,9 +256,9 @@ private fun Crumbs(m: Mobile, window: Window, crumbs: List<JSONObject>) {
 }
 
 @Composable
-private fun TabStrip(window: Window, scope: String, list: JSONObject) = Row(
-    Modifier.fillMaxWidth().background(C.muted.copy(alpha = .5f)).bottomLine().horizontalScroll(rememberScrollState()).padding(s(2)),
-    Arrangement.spacedBy(s(1)),
+private fun TabStrip(window: Window, scope: String, list: JSONObject) = Wrap(
+    Modifier.fillMaxWidth().padding(s(2)),
+    gap = s(1),
 ) {
     for (tab in list.rows("tabs")) {
         val on = tab.optBoolean("on")
@@ -280,15 +288,7 @@ fun TabLook(name: String, icon: String, on: Boolean, count: Int? = null, tag: St
 private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) {
     val query = window.query(scope)
     val filters = list.rows("filters")
-    Column(Modifier.fillMaxWidth().bottomLine().padding(top = s(3), bottom = s(1)), Arrangement.spacedBy(s(2))) {
-        Row(Modifier.padding(horizontal = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-            Entry(query.text("q"), { window.ask(scope, json("q" to it)) }, Modifier.weight(1f), tr("キーワード"), tr("検索"), "list-search", "search", clear = true, action = ImeAction.Search)
-            filters.firstOrNull { it.text("id") == "sort" }?.let { sort ->
-                Btn(icon = "arrow-up-down", fill = Fill.Ghost, tip = "${sort.text("name")} ${sort.text("value")}", tag = "filter:sort", place = { at ->
-                    m.setMenu(at, sort.rows("menu")) { window.ask(scope, it) }
-                }) {}
-            }
-        }
+    Column(Modifier.fillMaxWidth().bottomLine().padding(top = s(1.5f), bottom = s(1)), Arrangement.spacedBy(s(2))) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = s(3)).heightIn(min = TOUCH),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
@@ -299,6 +299,14 @@ private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) 
                     m.setMenu(at, filter.rows("menu")) { window.ask(scope, it) }
                 }
                 if (filter.optBoolean("clearable") && active) Clear(filter.text("name")) { window.ask(scope, filter.obj("clear")) }
+            }
+        }
+        Row(Modifier.padding(horizontal = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
+            Entry(query.text("q"), { window.ask(scope, json("q" to it)) }, Modifier.weight(1f), tr("キーワード"), tr("検索"), "list-search", "search", clear = true, action = ImeAction.Search)
+            filters.firstOrNull { it.text("id") == "sort" }?.let { sort ->
+                Btn(icon = "arrow-up-down", fill = Fill.Ghost, tip = "${sort.text("name")} ${sort.text("value")}", tag = "filter:sort", place = { at ->
+                    m.setMenu(at, sort.rows("menu")) { window.ask(scope, it) }
+                }) {}
             }
         }
     }
@@ -366,7 +374,7 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
     }
     val go = { window.go(Place("list", id)) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+        Modifier.fillMaxWidth().heightIn(min = u(44) * Look.rows).then(if (card) Modifier.card() else Modifier.bottomLine()).keep { bounds = it }
             .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
                 m.layers.menu(bounds, listOf(Choice(tr("開く"), run = go), Choice(if (open) tr("折りたたむ") else tr("展開"), run = fold)), Corner.Free)
             }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
@@ -389,32 +397,32 @@ private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, 
     val shown = window.task == id
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Column(
-        Modifier.fillMaxWidth().heightIn(min = u(96) * Look.cardRows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+        Modifier.fillMaxWidth().heightIn(min = u(64) * Look.cardRows).then(if (card) Modifier.card() else Modifier.bottomLine()).keep { bounds = it }
             .press(
                 "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
                 corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds, "task", "id" to id, "among" to among, corner = Corner.Free) },
             ) { window.task = id }
-            .padding(horizontal = s(3)),
+            .padding(horizontal = s(2), vertical = s(1.5f)),
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(s(3)), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(s(6))) { Check(picked, tip = tr("「{title}」を選択", "title" to row.text("title")), tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.Top) {
+            Box(Modifier.width(rem(1f))) { Check(picked, tip = tr("「{title}」を選択", "title" to row.text("title")), tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
             Column(Modifier.weight(1f).padding(start = u(24) * row.optInt("depth") + if (row.optBoolean("sub")) u(16) else 0.dp), Arrangement.spacedBy(s(1))) {
                 Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
                     if (m.handed(id).optBoolean("busy")) Spinner(rem(.875f))
-                    Txt(row.text("title"), Modifier.weight(1f, fill = false), color = if (closed) C.mutedText else ink(), bold = true, strike = closed, lines = 1)
+                    Txt(row.text("title"), Modifier.weight(1f, fill = false), color = if (closed) C.mutedText else ink(), bold = true, strike = closed)
                     if (row.optBoolean("readonly")) Icon("lock", size = u(12), tint = C.mutedText)
                     if (row.optBoolean("repeat")) Icon("repeat", size = rem(.75f), tint = C.mutedText)
                 }
-                Marks(window, row)
-            }
-        }
-        Row(Modifier.padding(start = s(8)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
-            for (cell in row.rows("cells")) key(cell.text("id")) {
-                ColumnCell(m, id, cell, pointed, { at -> m.setMenu(at, list.obj("columnMenus").rows(cell.text("id"))) { window.ask(scope, it) } }) {
-                    window.comment = it
-                    window.task = id
+                Wrap(gap = s(1)) {
+                    for (cell in row.rows("cells")) key(cell.text("id")) {
+                        ColumnCell(m, id, cell, pointed, { at -> m.setMenu(at, list.obj("columnMenus").rows(cell.text("id"))) { window.ask(scope, it) } }) {
+                            window.comment = it
+                            window.task = id
+                        }
+                    }
                 }
+                Marks(window, row)
             }
         }
     }
@@ -459,7 +467,7 @@ fun People(people: List<JSONObject>) {
         Quiet(tr("未割り当て"), size = Size.SM, lines = 1)
         return
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(s(2.5f)), verticalAlignment = Alignment.CenterVertically) {
+    Wrap(gap = s(2.5f), gapY = s(1)) {
         for (person in people) Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f)), verticalAlignment = Alignment.CenterVertically) {
             Avatar(person)
             Txt(person.text("name"), lines = 1)

@@ -356,6 +356,9 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         let value = v["Layouts"].as_str();
         let beside = matches!(value, "split" | "three");
         s.set_layout(!beside, value == "cards", value == "float")?;
+        if !super::on_desktop() {
+            settings::PHONE_CARDS.write(s, value == "cards")?;
+        }
         s.set_setting("mobile.columns", (value == "three").then_some("3"))?;
     }
     Ok(())
@@ -364,6 +367,29 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phone_shows_cards_until_they_are_turned_off() {
+        let mut s = Store::open_in_memory().unwrap();
+        let shown = |s: &Store| crate::screen::look::look(s).unwrap()["cards"].clone();
+        assert_eq!(shown(&s), true);
+        for on in [false, true] {
+            settings::PHONE_CARDS.write(&mut s, on).unwrap();
+            assert_eq!(shown(&s), on);
+        }
+        assert_eq!(s.setting(settings::CARDS.key).unwrap(), None);
+    }
+
+    #[test]
+    fn the_pc_shows_no_cards_until_they_are_turned_on() {
+        let mut s = Store::open_in_memory().unwrap();
+        let shown = |s: &Store| crate::screen::look::look(s).unwrap()["cards"].clone();
+        crate::native::as_desktop(|| {
+            assert_eq!(shown(&s), false);
+            settings::CARDS.write(&mut s, true).unwrap();
+            assert_eq!(shown(&s), true);
+        });
+    }
 
     #[test]
     fn a_stock_theme_is_chosen_until_its_font_or_density_changes() {

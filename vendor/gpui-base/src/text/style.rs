@@ -410,6 +410,15 @@ impl TextViewStyle {
             })
             .with_table_head(table_head)
             .with_dark(!self.is_dark);
+        let shade = if oklab_lightness(color) > 0.6 {
+            gpui::black()
+        } else {
+            gpui::white()
+        };
+        if style.blockquote_style.background.is_none() {
+            style.blockquote_style.background = Some(shade.opacity(0.18).into());
+            style.blockquote_style.text.color = Some(color);
+        }
         style.table_background = Some(gpui::transparent_black());
         style.table_row_hover = self.table_row_hover.map(|_| color.opacity(0.08));
         style

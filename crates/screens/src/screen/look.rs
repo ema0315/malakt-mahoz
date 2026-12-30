@@ -54,7 +54,7 @@ pub fn look(s: &Store) -> Result<Value> {
         "clear":settings::CLEAR.read(s)?,
         "blur":settings::BLUR.read(s)?,
         "floating":settings::FLOAT.read(s)?,
-        "cards":settings::CARDS.read(s)?,
+        "cards":crate::native::cards_switch().read(s)?,
         "beside":!settings::OVERLAY.read(s)?,
         "columns":columns.and_then(|n| n.parse::<u32>().ok()).unwrap_or(2),
         "feel":Feel::from_key(s.setting(settings::FEEL)?.as_deref()).key().unwrap_or_default(),

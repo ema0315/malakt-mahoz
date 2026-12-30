@@ -840,3 +840,24 @@ pub fn why_busy_left_alone(
     }
     panic!("吾輩は猫である");
 }
+
+pub fn level(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    pairs: &[(gpui_kit::ElementId, gpui_kit::ElementId)],
+) {
+    for scale in [1., 1.25, 1.5] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        look(cx, window, |window, _| {
+            for (name, value) in pairs {
+                let name_y = window.find(name.clone()).bounds().center().y;
+                let value_y = window.find(value.clone()).bounds().center().y;
+                assert!(
+                    (name_y - value_y).abs() <= gpui_kit::px(1.),
+                    "{name:?} {scale} {name_y:?} {value_y:?}"
+                );
+            }
+        });
+    }
+}

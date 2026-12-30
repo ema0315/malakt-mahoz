@@ -25,12 +25,12 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "Pomodoro" | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData"
         | "Import" | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock"
         | "LockNow" | "LockedNotices" | "LockBot" | "Keys" | "AiService" | "AiModel"
-        | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
+        | "AiEffort" | "Devices" | "Pcs" | "Cards" => Whose::Phone,
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
-        | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
-        | "SettingsArrange" | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus"
-        | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember"
-        | "TaskAllDone" | "DueFormat" | "ChatTime" | "TimeBasis" | "StatsPeriod" | "StatsWeek"
+        | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Float" | "SettingsArrange"
+        | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus" | "TaskPriority"
+        | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember" | "TaskAllDone"
+        | "DueFormat" | "ChatTime" | "TimeBasis" | "StatsPeriod" | "StatsWeek"
         | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots" | "AiAutoRun"
         | "AiAutonomy" | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser"
         | "AiRules" | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes"
@@ -182,7 +182,6 @@ mod tests {
             "TextZoom",
             "Density",
             "Feel",
-            "Cards",
             "Float",
             "AppNameShown",
             "AppName",
@@ -197,6 +196,7 @@ mod tests {
             "RemindersApp",
             "Devices",
             "Pcs",
+            "Cards",
         ];
         let done_on_the_spot = ["NewWindow", "Pomodoro", "Timer", "Import", "Keys"];
         let through_mind = ["AiService", "AiModel", "AiEffort"];
