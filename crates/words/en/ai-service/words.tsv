@@ -111,7 +111,7 @@ OpenAI 互換	OpenAI-compatible
 ターミナルを開いて実行します: {command}	Open a terminal and run: {command}
 ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。	Hand over your terminal "{label}" to the bot? The bot will be able to read, type in and close this terminal.
 {other} を実行します。	Run {other}?
-オート実行をオンにします。オンの間、コマンドの実行と削除を確認なしで行います。	Turn on auto-run? While it is on, commands and deletions run without confirmation.
+オート実行をオンにします。オンの間、コマンドの実行を確認なしで行います。削除は確認します。	Turn on auto-run? While it is on, commands run without confirmation. Deletions are still confirmed.
 {path} を上書きします。	Overwrite {path}?
 {path} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。	Import {path}? Tasks and other items with the same ID will be overwritten with the contents of the file.
 テーマ「{name}」を削除します。元に戻せません。	Delete the theme "{name}"? This can't be undone.
@@ -344,9 +344,11 @@ bot が返事を書かずに終わりました。続きを頼んでも返事が�
 再試行中: 接続の失敗	Retrying: connection failed
 再試行中	Retrying
 ChatGPT が {name} を受け付けなかったので、指定を外して送りました。	ChatGPT did not accept {name}, so the message was sent without it.
-確認できる人がいない実行では、ページにファイルやクリップボードを送れません	Files and the clipboard can't be sent to a page in a run nobody can confirm
+確認できる人がいない実行では、ページの削除や、ファイルとクリップボードの送信はできません	A run nobody can confirm can't delete on a page or send it files or the clipboard
 ページのツール {name} に、次の中身を送ります。\n{paths}	This content will be sent to the page tool {name}.\n{paths}
 PC のクリップボード	The PC's clipboard
 確認のあとでクリップボードが変わったので、送っていません。もう一度呼んで、確認を取り直してください	The clipboard changed after you were asked, so nothing was sent. Call again to ask again
 確認のあとでページが変わったので、送っていません。もう一度呼んで、確認を取り直してください	The page changed after you were asked, so nothing was sent. Call again to ask again
 プラグインのツールで変換して送ります: {tools}	Converted by these plugin tools before sending: {tools}
+OS のファイルと、ドライブやホーム全体は、削除も上書きもできません	Operating system files, and a whole drive or home folder, can't be deleted or overwritten
+ページのツール {name} を呼びます。消した内容は元に戻せないことがあります。\n{input}	This calls the page tool {name}. What it deletes may not be recoverable.\n{input}

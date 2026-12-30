@@ -56,7 +56,7 @@ const TALK_MORE: [&str; 5] = [
     "navigate",
 ];
 
-const USUAL: [&str; 22] = [
+const USUAL: [&str; 23] = [
     "set_assignee",
     "set_assignee_done",
     "create_ai_skill",
@@ -71,6 +71,7 @@ const USUAL: [&str; 22] = [
     "repo_fetch",
     "browser",
     "read_browser",
+    "call_page_tool",
     "navigate",
     "move_task",
     "link_task",

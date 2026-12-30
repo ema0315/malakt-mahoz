@@ -1,0 +1,561 @@
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Harm {
+    #[default]
+    None,
+    Lasting,
+    System,
+}
+
+const DELETERS: [&str; 16] = [
+    "rm",
+    "rmdir",
+    "unlink",
+    "shred",
+    "srm",
+    "del",
+    "erase",
+    "rd",
+    "remove-item",
+    "ri",
+    "truncate",
+    "clear-content",
+    "clear-recyclebin",
+    "wipefs",
+    "format",
+    "diskpart",
+];
+const WINDOWS_FLAGGED: [&str; 5] = ["del", "erase", "rd", "rmdir", "format"];
+const MOVERS: [&str; 7] = [
+    "mv",
+    "move",
+    "ren",
+    "rename",
+    "move-item",
+    "rename-item",
+    "mi",
+];
+const COPIERS: [&str; 6] = ["cp", "copy", "copy-item", "xcopy", "install", "ln"];
+const WRITERS: [&str; 4] = ["tee", "set-content", "out-file", "add-content"];
+const BEFORE: [&str; 10] = [
+    "sudo", "doas", "env", "nohup", "time", "nice", "command", "exec", "xargs", "timeout",
+];
+const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "pwsh", "powershell", "cmd"];
+const RUNS_TEXT: [&str; 3] = ["eval", "iex", "invoke-expression"];
+const SCRIPTS: [&str; 6] = ["python", "python3", "node", "perl", "ruby", "deno"];
+const SCRIPT_DELETES: [&str; 8] = [
+    "rmtree",
+    "os.remove",
+    "unlink",
+    "rmsync",
+    "rmdir",
+    "rm_rf",
+    "fileutils.rm",
+    "file.delete",
+];
+const PAGE_WORDS: [&str; 11] = [
+    "delete", "remove", "clear", "destroy", "discard", "erase", "trash", "drop", "purge", "wipe",
+    "reset",
+];
+const PAGE_KEYS: [&str; 6] = ["action", "op", "operation", "type", "command", "mode"];
+
+pub fn command(line: &str, home: Option<&str>) -> Harm {
+    weigh(line, home, 0)
+}
+
+fn weigh(line: &str, home: Option<&str>, depth: u8) -> Harm {
+    let mut worst = Harm::None;
+    let mut here: Option<String> = None;
+    if line.to_lowercase().contains("::delete(") {
+        worst = Harm::Lasting;
+    }
+    for part in parts(line) {
+        worst = worst.max(one(&part, &mut here, home, depth));
+    }
+    worst
+}
+
+fn one(words: &[String], here: &mut Option<String>, home: Option<&str>, depth: u8) -> Harm {
+    let at = |path: &str| under(here.as_deref(), path);
+    let touches = |path: &str| {
+        if system_path(&at(path), home) {
+            Harm::System
+        } else {
+            Harm::None
+        }
+    };
+    let mut worst = Harm::None;
+    let mut rest: Vec<&str> = Vec::new();
+    let mut words_left = words.iter().map(String::as_str);
+    while let Some(word) = words_left.next() {
+        if word == ">" {
+            if let Some(target) = words_left.next() {
+                worst = worst.max(touches(target));
+            }
+        } else {
+            rest.push(word);
+        }
+    }
+    let start = rest.iter().position(|word| {
+        let skipped = BEFORE.contains(&program(word).as_str())
+            || word.starts_with('-')
+            || word.contains('=')
+            || word
+                .chars()
+                .all(|c| c.is_ascii_digit() || "smhd.".contains(c));
+        !skipped
+    });
+    let Some(start) = start else {
+        return worst;
+    };
+    let name = program(rest[start]);
+    let args = &rest[start + 1..];
+    let lower: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
+    let has = |flag: &str| lower.iter().any(|a| a == flag);
+    let windows = WINDOWS_FLAGGED.contains(&name.as_str());
+    let targets = || {
+        args.iter().copied().filter(move |a| {
+            !(a.starts_with('-') || (windows && a.starts_with('/') && a.len() <= 4))
+        })
+    };
+    let each = |list: Vec<&str>| list.into_iter().map(&touches).max().unwrap_or(Harm::None);
+    let found = match name.as_str() {
+        "cd" | "chdir" | "pushd" | "set-location" => {
+            if let Some(to) = targets().next() {
+                *here = Some(at(to));
+            }
+            Harm::None
+        }
+        "wsl" => {
+            let from = lower
+                .iter()
+                .position(|a| a == "--" || a == "-e" || a == "--exec")
+                .map_or(0, |i| i + 1);
+            nested(&args[from.min(args.len())..], home, depth)
+        }
+        shell if SHELLS.contains(&shell) => {
+            let from = lower.iter().position(|a| {
+                matches!(a.as_str(), "/c" | "/k" | "-command")
+                    || (a.starts_with('-') && !a.starts_with("--") && a.ends_with('c'))
+            });
+            from.map_or(Harm::None, |i| nested(&args[i + 1..], home, depth))
+        }
+        text if RUNS_TEXT.contains(&text) => nested(args, home, depth),
+        script if SCRIPTS.contains(&script) => {
+            let code = lower.join(" ");
+            if SCRIPT_DELETES.iter().any(|d| code.contains(d)) {
+                Harm::Lasting
+            } else {
+                Harm::None
+            }
+        }
+        "find" => {
+            let runs = args
+                .iter()
+                .position(|a| matches!(*a, "-exec" | "-execdir" | "-ok"));
+            let deletes = has("-delete")
+                || runs
+                    .and_then(|i| args.get(i + 1))
+                    .is_some_and(|p| DELETERS.contains(&program(p).as_str()));
+            if deletes {
+                let roots = args.iter().copied().take_while(|a| !a.starts_with('-'));
+                each(roots.collect()).max(Harm::Lasting)
+            } else {
+                Harm::None
+            }
+        }
+        "git" => {
+            let dry = has("-n") || has("--dry-run");
+            let lost = (has("clean") && !dry)
+                || (has("reset") && has("--hard"))
+                || (has("checkout") && has("--"))
+                || (has("restore") && !has("--staged"))
+                || (has("stash") && (has("drop") || has("clear")));
+            if lost {
+                Harm::Lasting
+            } else {
+                Harm::None
+            }
+        }
+        "gh" if has("delete") => Harm::Lasting,
+        "rsync" if lower.iter().any(|a| a.starts_with("--delete")) => Harm::Lasting,
+        "robocopy" if has("/mir") || has("/purge") => Harm::Lasting,
+        "dd" => args
+            .iter()
+            .find_map(|a| a.strip_prefix("of="))
+            .map_or(Harm::None, |to| touches(to).max(Harm::Lasting)),
+        deleter if DELETERS.contains(&deleter) || deleter.starts_with("mkfs") => {
+            each(targets().collect()).max(Harm::Lasting)
+        }
+        mover if MOVERS.contains(&mover) => each(targets().collect()),
+        copier if COPIERS.contains(&copier) => each(targets().next_back().into_iter().collect()),
+        writer if WRITERS.contains(&writer) => each(targets().collect()),
+        _ => Harm::None,
+    };
+    worst.max(found)
+}
+
+fn nested(args: &[&str], home: Option<&str>, depth: u8) -> Harm {
+    if depth >= 3 {
+        return Harm::Lasting;
+    }
+    weigh(&args.join(" "), home, depth + 1)
+}
+
+fn parts(line: &str) -> Vec<Vec<String>> {
+    let mut parts = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(open) = quote {
+            if c == open {
+                quote = None;
+            } else {
+                word.get_or_insert_default().push(c);
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            '\\' if chars.peek() == Some(&' ') => {
+                word.get_or_insert_default().extend(chars.next());
+            }
+            ' ' | '\t' => words.extend(word.take()),
+            '>' => {
+                let stream = word.as_deref().is_some_and(|w| w == "1" || w == "2");
+                if stream {
+                    word = None;
+                }
+                words.extend(word.take());
+                while chars.next_if(|n| *n == '>').is_some() {}
+                if chars.next_if_eq(&'&').is_some() {
+                    while chars.next_if(char::is_ascii_digit).is_some() {}
+                } else {
+                    words.push(">".into());
+                }
+            }
+            ';' | '&' | '|' | '\n' | '\r' | '(' | ')' | '{' | '}' | '`' => {
+                words.extend(word.take());
+                if !words.is_empty() {
+                    parts.push(std::mem::take(&mut words));
+                }
+            }
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    if !words.is_empty() {
+        parts.push(words);
+    }
+    parts
+}
+
+fn program(word: &str) -> String {
+    let name = word
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(word)
+        .to_lowercase();
+    name.strip_suffix(".exe").map(str::to_owned).unwrap_or(name)
+}
+
+fn plain(path: &str) -> String {
+    let mut text = path.replace('\\', "/").to_lowercase();
+    for (from, to) in [
+        ("${home}", "~"),
+        ("$home", "~"),
+        ("$env:userprofile", "~"),
+        ("%userprofile%", "~"),
+        ("$env:systemroot", "c:/windows"),
+        ("$env:windir", "c:/windows"),
+        ("%systemroot%", "c:/windows"),
+        ("%windir%", "c:/windows"),
+        ("$env:programfiles", "c:/program files"),
+        ("%programfiles%", "c:/program files"),
+        ("$env:programdata", "c:/programdata"),
+        ("%programdata%", "c:/programdata"),
+        ("$env:systemdrive", "c:"),
+        ("%systemdrive%", "c:"),
+    ] {
+        text = text.replace(from, to);
+    }
+    if let Some(rest) = text.strip_prefix("/mnt/") {
+        let (drive, inside) = rest.split_once('/').unwrap_or((rest, ""));
+        if drive.len() == 1 {
+            text = format!("{drive}:/{inside}");
+        }
+    }
+    text
+}
+
+fn rooted(path: &str) -> bool {
+    path.starts_with('/') || path.starts_with('~') || path.get(1..2) == Some(":")
+}
+
+fn under(here: Option<&str>, path: &str) -> String {
+    let path = plain(path);
+    match here {
+        Some(here) if !rooted(&path) => format!("{}/{path}", here.trim_end_matches('/')),
+        _ => path,
+    }
+}
+
+fn tidy(path: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for piece in path.split('/') {
+        match piece {
+            "" | "." => {}
+            ".." => {
+                kept.pop();
+            }
+            _ => kept.push(piece),
+        }
+    }
+    while kept
+        .last()
+        .is_some_and(|last| matches!(*last, "*" | "*.*" | ".*" | "**"))
+    {
+        kept.pop();
+    }
+    let joined = kept.join("/");
+    if path.starts_with('/') {
+        format!("/{joined}")
+    } else {
+        joined
+    }
+}
+
+pub fn system_path(path: &str, home: Option<&str>) -> bool {
+    let written = plain(path);
+    if !rooted(&written) {
+        return false;
+    }
+    let home = home.map(plain).map(|home| tidy(&home));
+    let real = std::path::Path::new(path)
+        .is_absolute()
+        .then(|| std::fs::canonicalize(path).ok())
+        .flatten()
+        .map(|real| {
+            let real = real.to_string_lossy().into_owned();
+            plain(real.strip_prefix(r"\\?\").unwrap_or(&real))
+        });
+    std::iter::once(written)
+        .chain(real)
+        .any(|path| guarded(&tidy(&path), home.as_deref()))
+}
+
+fn guarded(path: &str, home: Option<&str>) -> bool {
+    let inside = |root: &str| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    if path == "~" || Some(path) == home {
+        return true;
+    }
+    if path.get(1..2) == Some(":") {
+        let rest = path[2..].trim_start_matches('/');
+        let pieces: Vec<&str> = rest.split('/').collect();
+        return match pieces[0] {
+            "" => true,
+            "windows" => pieces.get(1) != Some(&"temp") || pieces.len() < 3,
+            "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "boot"
+            | "efi"
+            | "recovery"
+            | "system volume information"
+            | "$recycle.bin" => true,
+            "users" => pieces.len() <= 2,
+            _ => false,
+        };
+    }
+    if matches!(
+        path,
+        "/" | "/home" | "/users" | "/mnt" | "/root" | "/opt" | "/applications" | "/usr/local"
+    ) {
+        return true;
+    }
+    let pieces: Vec<&str> = path.split('/').collect();
+    if pieces.len() == 3 && matches!(pieces[1], "home" | "users") {
+        return true;
+    }
+    let spared = [
+        "/dev/null",
+        "/dev/stdout",
+        "/dev/stderr",
+        "/dev/tty",
+        "/dev/shm",
+        "/var/tmp",
+        "/var/folders",
+        "/private/var/tmp",
+        "/private/var/folders",
+        "/usr/local",
+    ];
+    if spared.iter().any(|root| inside(root)) {
+        return false;
+    }
+    [
+        "/bin",
+        "/sbin",
+        "/boot",
+        "/dev",
+        "/etc",
+        "/lib",
+        "/lib32",
+        "/lib64",
+        "/proc",
+        "/sys",
+        "/usr",
+        "/var",
+        "/system",
+        "/library",
+        "/private/etc",
+        "/private/var",
+    ]
+    .iter()
+    .any(|root| inside(root))
+}
+
+fn words_of(text: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_lower = false;
+    for c in text.chars() {
+        if !c.is_alphanumeric() || (c.is_uppercase() && after_lower) {
+            words.push(String::new());
+        }
+        after_lower = c.is_lowercase();
+        if c.is_alphanumeric() {
+            words
+                .last_mut()
+                .into_iter()
+                .for_each(|w| w.extend(c.to_lowercase()));
+        }
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
+fn says_delete(text: &str) -> bool {
+    text.contains("削除")
+        || text.contains("消去")
+        || words_of(text)
+            .iter()
+            .any(|w| PAGE_WORDS.contains(&w.as_str()))
+}
+
+pub fn page_tool(args: &Value) -> bool {
+    let name = args.get("name").and_then(Value::as_str);
+    name.is_some_and(says_delete)
+        || PAGE_KEYS
+            .iter()
+            .filter_map(|key| args["input"].get(key).and_then(Value::as_str))
+            .any(says_delete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const HOME: Option<&str> = Some("/home/q7xk2mvp");
+
+    fn of(line: &str) -> Harm {
+        command(line, HOME)
+    }
+
+    #[test]
+    fn a_command_that_removes_cannot_be_taken_back() {
+        for line in [
+            "rm k3vb8wza",
+            "cd /home/q7xk2mvp/y9 && rm -rf k3vb8wza",
+            "sudo -E rm k3vb8wza",
+            "q7x | xargs rm",
+            "bash -lc 'rm k3vb8wza'",
+            "powershell -Command \"Remove-Item -Recurse k3vb8wza\"",
+            "cmd /c del /q k3vb8wza",
+            "find . -name q7x -delete",
+            "find . -exec rm {} +",
+            "git clean -fd",
+            "git reset --hard",
+            "gh repo delete q7x/k3v",
+            "python3 -c 'import shutil; shutil.rmtree(\"k3v\")'",
+            "rsync -a --delete a/ b/",
+        ] {
+            assert_eq!(of(line), Harm::Lasting, "{line}");
+        }
+        for line in [
+            "ls -la",
+            "echo rm",
+            "grep -r 'rm -rf' .",
+            "git clean -n",
+            "git restore --staged k3v",
+            "cat /etc/hosts",
+            "cp /etc/hosts ./k3v",
+            "q7x 2>&1 > /dev/null",
+            "q7x > k3v",
+        ] {
+            assert_eq!(of(line), Harm::None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_system_and_a_whole_drive_or_home_are_not_touched() {
+        for line in [
+            "rm -rf /",
+            "rm -rf /*",
+            "rm -rf ~",
+            "rm -rf ~/*",
+            "rm -rf $HOME/",
+            "rm -rf /home/q7xk2mvp",
+            "rm /etc/k3v",
+            "rm -rf /usr/../etc",
+            "cd /etc && rm k3v",
+            "mv /usr/bin/k3v .",
+            "echo q > /etc/k3v",
+            "Remove-Item -Recurse C:\\Windows\\System32",
+            "rd /s /q C:\\",
+            "del \"C:\\Program Files\\k3v\"",
+            "rm -rf /mnt/c/Windows",
+            "rm -rf /mnt/c/Users/q7xk2mvp",
+            "wsl -- rm -rf /mnt/c",
+        ] {
+            assert_eq!(of(line), Harm::System, "{line}");
+        }
+        for line in [
+            "rm -rf /home/q7xk2mvp/k3v",
+            "rm -rf ~/k3v",
+            "rm -rf /tmp/k3v",
+            "rm /var/tmp/k3v",
+            "rm -rf C:\\Users\\q7xk2mvp\\k3v",
+            "rm /mnt/d/k3v",
+        ] {
+            assert_eq!(of(line), Harm::Lasting, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_page_tool_is_told_by_its_name_or_action() {
+        for args in [
+            json!({"name": "delete_layer"}),
+            json!({"name": "removeLayer"}),
+            json!({"name": "clear-canvas"}),
+            json!({"name": "レイヤーを削除"}),
+            json!({"name": "layers", "input": {"action": "delete"}}),
+        ] {
+            assert!(page_tool(&args), "{args}");
+        }
+        for args in [
+            json!({"name": "add_layer"}),
+            json!({"name": "dropdown_list", "input": {"q7x": "delete"}}),
+        ] {
+            assert!(!page_tool(&args), "{args}");
+        }
+    }
+}

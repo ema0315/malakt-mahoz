@@ -68,3 +68,5 @@ crates/ai/src/acp.rs	アプリのツールは、返事に malakt-tool のブロ�
 crates/ai/src/acp.rs	コマンドの実行やファイルの変更には run_shell を使います。
 crates/ai/src/acp.rs	Web ページや投稿は browser で開き、read_browser で読みます。
 crates/ai/src/acp.rs	直前の依頼を最後まで進めて、答えの続きを書いてください。
+crates/ai/src/harm.rs	削除
+crates/ai/src/harm.rs	消去

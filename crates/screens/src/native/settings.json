@@ -113,7 +113,7 @@
       {"id": "AiCoordinator", "name": "振り分けのモデル", "look": "coordinator", "folds": true, "note": "考え中に送ったメッセージの振り分け", "search": ["考え中に送ったメッセージを、続きか並列かに振り分ける"]}
     ]},
     {"id": "AiBehavior", "name": "動作", "icon": "bot", "rows": [
-      {"id": "AiAutoRun", "name": "オート実行", "look": "switch", "note": "コマンド実行とタスク削除を確認なしで行う"},
+      {"id": "AiAutoRun", "name": "オート実行", "look": "switch", "note": "コマンド実行を確認なしで行う"},
       {"id": "AiAutonomy", "name": "自動の範囲", "look": "autonomy", "folds": true, "words": "AI 許可 確認 拒否 コマンド 権限"},
       {"id": "AiArrange", "name": "新しいタスクを整える", "look": "switch", "note": "リンクを読んでタイトルと説明を整える", "search": ["タスクを作ると、AI がリンクを読んでタイトルと説明を整える"]},
       {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "状態と期限も更新", "search": ["タスクにコメントを書くと、AI が進捗・状態・期限を更新する"]},
