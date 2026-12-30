@@ -7520,14 +7520,19 @@ impl MainView {
             let id = task.id.clone();
             let link_id = task.id.clone();
             let shared = !task.linked_workspace_ids.is_empty();
-            let mut places = col().gap_1().child(
+            let mut places = col().flex_1().min_w_0().gap_1().child(
                 row()
+                    .min_w_0()
                     .gap_2()
                     .items_center()
                     .child(
                         div()
+                            .id("task-workspace-name")
+                            .min_w_0()
+                            .truncate()
                             .text_sm()
-                            .child(self.workspace_name(task.workspace_id.as_deref())),
+                            .child(self.workspace_name(task.workspace_id.as_deref()))
+                            .test_support(),
                     )
                     .child(feel::gloss(
                         button("move-task")
@@ -7555,9 +7560,16 @@ impl MainView {
                 let (task_id, linked_id) = (task.id.clone(), linked.clone());
                 places = places.child(
                     row()
+                        .min_w_0()
                         .gap_2()
                         .items_center()
-                        .child(div().text_sm().child(self.workspace_name(Some(linked))))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(self.workspace_name(Some(linked))),
+                        )
                         .child(feel::gloss(
                             button(("unlink", ix))
                                 .label(say!("外す"))
