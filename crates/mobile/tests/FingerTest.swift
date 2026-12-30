@@ -9,8 +9,8 @@ final class FingerTest: XCTestCase {
             print("FINGER animations are waited for by XCTest")
             return
         }
-        let none: @convention(block) (AnyObject) -> Bool = { _ in false }
-        method_setImplementation(method, imp_implementationWithBlock(none))
+        let answer: @convention(block) (AnyObject) -> Bool = { _ in false }
+        method_setImplementation(method, imp_implementationWithBlock(answer))
         print("FINGER animations are not waited for by XCTest")
     }
 
