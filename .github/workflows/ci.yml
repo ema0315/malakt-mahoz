@@ -68,6 +68,10 @@ jobs:
         timeout-minutes: 20
         run: mise run clippy
         if: matrix.part != 2
+      - name: Windows はテストの途中で取り消されてもキャッシュを残す
+        if: runner.os == 'Windows' && matrix.part != 2
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: スタックの CI で使うビルドもキャッシュに入れる
         if: runner.os == 'Linux' && matrix.part != 2 && steps.setup.outputs.cache-hit != 'true'
         timeout-minutes: 15

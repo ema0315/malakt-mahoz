@@ -30,7 +30,7 @@
 - リリースの最新の実行で、GitHub の Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がそのジョブだけをやり直す（`scripts/mac-retry.sh`）。落ちたジョブと、手元の Mac を待つジョブはやり直さない。
 - コミットの前に、変えた Rust のファイルの書式（`.githooks/format`）と、クレートの本体の `cargo check`（`.githooks/compile`。前の確認から変わった分だけ）がフックで走る。リント・単体テスト・`crates/*/tests` のコンパイルは手元で走らせない。スタックの CI が落ちたら、ほかの作業より先に直す。
 - ビルドのキャッシュは main の CI だけが保存し、スタックの CI は読むだけにする。main のブランチのキャッシュはどのブランチからも戻せる。スタックのブランチで保存した分は、次のスタックから戻せない。スタックの CI にビルドのコマンドを足したら、main の CI の「スタックの CI で使うビルドもキャッシュに入れる」にも足す。
-- main の CI の Windows のテストのジョブは、リンクの時間を減らすために rust-lld でリンクする。配布するビルドのリンカーは変えない。指定は `.github/actions/setup` より前に置き、Rust のキャッシュのキーに入れる。
+- main の CI の Windows のテストのジョブは、リンクの時間を減らすために rust-lld でリンクする。配布するビルドのリンカーは変えない。指定は `.github/actions/setup` より前に置き、Rust のキャッシュのキーに入れる。Windows はビルドと clippy が通ったら、テストの途中で取り消されてもキャッシュを保存する。
 - キャッシュには外部のクレートと `vendor/` のクレートを残す。`crates/` のクレートは毎回ビルドする。`.github/actions/setup` の `workspaces` は、1 行目が残すクレートを決め、2 行目が `Cargo.lock` をキーに入れる。`vendor/` の中身が変わったクレートは `scripts/vendor-cache.sh` がビルドし直す。`vendor/` の中身は、rust-cache がキーに混ぜる `rust-toolchain` という名前のファイル（`target/vendor-key/`）に書き、変わったら main が新しく保存する。
 - 単体テストは `crates/*/src` の中のテスト、e2e は `crates/*/tests` のテスト。`mise run test`（`scripts/unit.mjs`）は、3 秒以上かかったテストを 1 件だけで走らせ直し、それでも 3 秒以上なら失敗にする。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。スタックに入れるときの push だけは、`scripts/stack.sh` がフックを走らせない。
