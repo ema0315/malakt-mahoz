@@ -2,6 +2,7 @@ import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import Vision
 import WebKit
 
 @MainActor enum Report {
@@ -53,13 +54,20 @@ import WebKit
         let coarse = blocks(shot, pageTile)
         let webs = pages(window).map { $0.convert($0.bounds, to: window) }
         let whole = CGSize(width: bounds.width, height: bounds.height + band)
+        let areas = written(shot, window).map { $0.insetBy(dx: -2, dy: -2) }
         let hidden = UIGraphicsImageRenderer(size: whole, format: format).image { context in
             UIColor.black.setFill()
             context.fill(CGRect(origin: .zero, size: whole))
+            shot.draw(in: bounds)
             context.cgContext.saveGState()
             context.cgContext.clip(to: bounds)
             context.cgContext.interpolationQuality = .none
-            spread(fine, tile)
+            if !areas.isEmpty {
+                context.cgContext.saveGState()
+                context.cgContext.clip(to: areas)
+                spread(fine, tile)
+                context.cgContext.restoreGState()
+            }
             for page in webs {
                 context.cgContext.saveGState()
                 context.cgContext.clip(to: page)
@@ -76,6 +84,26 @@ import WebKit
         let told = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: about]]
         CGImageDestinationAddImage(file, image, told as CFDictionary)
         return CGImageDestinationFinalize(file) ? data as Data : nil
+    }
+
+    private static func written(_ shot: UIImage, _ window: UIWindow) -> [CGRect] {
+        let look = VNDetectTextRectanglesRequest()
+        guard let image = shot.cgImage, (try? VNImageRequestHandler(cgImage: image).perform([look])) != nil else { return [window.bounds] }
+        let size = window.bounds.size
+        let seen = (look.results ?? []).map { found in
+            let box = found.boundingBox
+            return CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
+        }
+        return seen + drawn(window.layer, window.layer)
+    }
+
+    private static func drawn(_ layer: CALayer, _ root: CALayer) -> [CGRect] {
+        guard !layer.isHidden, layer.opacity > 0.01 else { return [] }
+        let kind = String(describing: type(of: layer))
+        let pictured = layer.contents != nil && layer.contentsCenter == CGRect(x: 0, y: 0, width: 1, height: 1)
+        let painted = pictured || layer is CATextLayer || layer is CAMetalLayer || kind.contains("Drawing")
+        let own = painted ? [layer.convert(layer.bounds, to: root)] : []
+        return own + (layer.sublayers ?? []).flatMap { drawn($0, root) }
     }
 
     private static func blocks(_ image: UIImage, _ tile: CGFloat) -> UIImage {

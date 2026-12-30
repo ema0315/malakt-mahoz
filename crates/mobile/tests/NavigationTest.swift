@@ -4,6 +4,7 @@ import ImageIO
 import QuickLook
 import SwiftUI
 import UIKit
+import Vision
 import WebKit
 
 private final class Places: @unchecked Sendable { var all: [CGPoint] = [] }
@@ -1595,8 +1596,12 @@ private let turnLimit = 120
     }
 
     private func shaken() async throws {
+        _ = try await act("add_task", ["scope": space, "title": "WKT7RAH4"])
+        try await m.load()
         m.window.go(Place("list", space))
         await settle(1)
+        let shown = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: false) }
+        check(try read(shown.cgImage).contains("T7RAH"), "the title of a task can be read on the screen")
         UIPasteboard.general.items = []
         window.motionEnded(.motionShake, with: nil)
         let data = UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()
@@ -1607,14 +1612,24 @@ private let turnLimit = 120
         guard let image = source.flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }), let pixels = image.dataProvider?.data as Data? else {
             throw Failure("picture of a shake")
         }
+        let left = try read(image)
+        check(!left.contains("T7RAH"), "the title of a task cannot be read in the picture of a shake")
         let tile = Int(Report.tile * window.screen.scale)
         let size = image.bitsPerPixel / 8
         func pixel(_ x: Int, _ y: Int) -> Data { pixels.subdata(in: y * image.bytesPerRow + x * size..<y * image.bytesPerRow + (x + 1) * size) }
         var sharp = 0
-        for y in stride(from: 0, to: Int(window.bounds.height * window.screen.scale) - tile, by: tile * 3) {
-            for x in stride(from: 0, to: image.width - tile, by: tile * 3) where pixel(x + 1, y + 1) != pixel(x + tile - 2, y + tile - 2) { sharp += 1 }
+        for y in stride(from: 0, to: Int(window.bounds.height * window.screen.scale) - tile, by: tile) {
+            for x in stride(from: 0, to: image.width - tile, by: tile) where pixel(x + 1, y + 1) != pixel(x + tile - 2, y + tile - 2) { sharp += 1 }
         }
-        check(sharp == 0, "every block of the picture of a shake is one color: \(sharp) are not")
+        check(sharp > 0, "the frames and buttons stay as they are in the picture of a shake")
+    }
+
+    private func read(_ image: CGImage?) throws -> String {
+        guard let image else { throw Failure("picture to read") }
+        let request = VNRecognizeTextRequest()
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined().uppercased().replacingOccurrences(of: " ", with: "")
     }
 
     private func iconsReady() async throws {
