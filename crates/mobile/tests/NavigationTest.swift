@@ -1604,6 +1604,8 @@ private let turnLimit = 120
         check(try read(shown.cgImage).contains("T7RAH"), "the title of a task can be read on the screen")
         UIPasteboard.general.items = []
         window.motionEnded(.motionShake, with: nil)
+        await tap("report-copy")
+        await wait("picture of a shake copied") { UIPasteboard.general.hasImages }
         let data = UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()
         let source = CGImageSourceCreateWithData(data as CFData, nil)
         let told = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
@@ -1622,6 +1624,37 @@ private let turnLimit = 120
             for x in stride(from: 0, to: image.width - tile, by: tile) where pixel(x + 1, y + 1) != pixel(x + tile - 2, y + tile - 2) { sharp += 1 }
         }
         check(sharp > 0, "the frames and buttons stay as they are in the picture of a shake")
+        await tap("report-plain")
+        UIPasteboard.general.items = []
+        await tap("report-copy")
+        await wait("plain picture copied") { UIPasteboard.general.hasImages }
+        let plain = UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()
+        let unmasked = CGImageSourceCreateWithData(plain as CFData, nil)
+        let seen = try read(unmasked.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+        check(seen.contains("T7RAH"), "the picture without the mosaic shows the screen as it is")
+        let named = unmasked.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        check(!"\(named ?? [:])".contains("T7RAH"), "the words in the file never carry what is on the screen")
+        await tap("report-close")
+        await wait("report put away") { m.layers.stack.isEmpty }
+        window.motionEnded(.motionShake, with: nil)
+        UIPasteboard.general.items = []
+        await tap("report-copy")
+        await wait("picture copied again") { UIPasteboard.general.hasImages }
+        let again = CGImageSourceCreateWithData((UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()) as CFData, nil)
+        let reopened = try read(again.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+        check(!reopened.contains("T7RAH"), "the sheet opens with the mosaic on every time")
+        await tap("report-shake")
+        await tap("report-close")
+        await wait("report put away after the switch") { m.layers.stack.isEmpty }
+        window.motionEnded(.motionShake, with: nil)
+        check(m.layers.stack.isEmpty, "a shake that is turned off opens nothing")
+        m.window.menu = true
+        await tap("report-open")
+        await wait("report from the menu") { button("report-copy") != nil }
+        await tap("report-shake")
+        check(Report.shakes, "reports by shaking can be turned on again from the menu")
+        await tap("report-close")
+        await wait("report put away again") { m.layers.stack.isEmpty }
     }
 
     private func read(_ image: CGImage?) throws -> String {

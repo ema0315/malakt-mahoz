@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 import Vision
 import WebKit
 
+struct Shot {
+    let picture: UIImage
+    let data: Data
+}
+
 @MainActor enum Report {
     static let tile: CGFloat = 10
     private static let pageTile: CGFloat = 24
@@ -15,14 +20,20 @@ import WebKit
         return view.subviews.contains(where: writing)
     }
 
-    static func copy(_ window: UIWindow, _ m: Mobile) {
-        guard let data = picture(window, about(window, m)) else {
+    nonisolated static let off = "report.still"
+    private static weak var sheet: DialogLayer?
+
+    nonisolated static var shakes: Bool { !UserDefaults.standard.bool(forKey: off) }
+
+    static func open(_ window: UIWindow, _ m: Mobile) {
+        if let sheet, !sheet.leaving, m.layers.stack.contains(where: { $0 === sheet }) { return }
+        guard let pictures = pictures(window, about(window, m)) else {
             m.fail(tr("画面の画像をコピーできませんでした"), aloud: true)
             return
         }
-        UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        m.layers.tip(tr("コピーしました"), CGRect(x: window.bounds.midX, y: window.bounds.maxY - 120, width: 0, height: 0))
+        m.layers.closeMenus()
+        m.layers.sheet(fit: true) { layer in ReportSheet(masked: pictures.masked, plain: pictures.plain) { m.layers.close(layer) } }
+        sheet = m.layers.stack.last as? DialogLayer
     }
 
     private static func about(_ window: UIWindow, _ m: Mobile) -> String {
@@ -41,7 +52,7 @@ import WebKit
         return [screen.joined(separator: "."), "v\(version)", "iOS \(UIDevice.current.systemVersion)", machine, size, tone].joined(separator: " · ")
     }
 
-    private static func picture(_ window: UIWindow, _ about: String) -> Data? {
+    private static func pictures(_ window: UIWindow, _ about: String) -> (masked: Shot, plain: Shot)? {
         let bounds = window.bounds
         let format = UIGraphicsImageRendererFormat()
         format.scale = window.screen.scale
@@ -53,37 +64,47 @@ import WebKit
         let fine = blocks(shot, tile)
         let coarse = blocks(shot, pageTile)
         let webs = pages(window).map { $0.convert($0.bounds, to: window) }
-        let whole = CGSize(width: bounds.width, height: bounds.height + band)
         let areas = written(shot, window).map { $0.insetBy(dx: -2, dy: -2) }
-        let hidden = UIGraphicsImageRenderer(size: whole, format: format).image { context in
-            UIColor.black.setFill()
-            context.fill(CGRect(origin: .zero, size: whole))
-            shot.draw(in: bounds)
-            context.cgContext.saveGState()
-            context.cgContext.clip(to: bounds)
-            context.cgContext.interpolationQuality = .none
-            if !areas.isEmpty {
-                context.cgContext.saveGState()
-                context.cgContext.clip(to: areas)
-                spread(fine, tile)
-                context.cgContext.restoreGState()
+        let whole = CGSize(width: bounds.width, height: bounds.height + band)
+        func framed(mosaic: Bool) -> Shot? {
+            let image = UIGraphicsImageRenderer(size: whole, format: format).image { context in
+                UIColor.black.setFill()
+                context.fill(CGRect(origin: .zero, size: whole))
+                shot.draw(in: bounds)
+                if mosaic {
+                    context.cgContext.saveGState()
+                    context.cgContext.clip(to: bounds)
+                    context.cgContext.interpolationQuality = .none
+                    if !areas.isEmpty {
+                        context.cgContext.saveGState()
+                        context.cgContext.clip(to: areas)
+                        spread(fine, tile)
+                        context.cgContext.restoreGState()
+                    }
+                    for page in webs {
+                        context.cgContext.saveGState()
+                        context.cgContext.clip(to: page)
+                        spread(coarse, pageTile)
+                        context.cgContext.restoreGState()
+                    }
+                    context.cgContext.restoreGState()
+                }
+                let words: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 10, weight: .regular), .foregroundColor: UIColor.white]
+                (about as NSString).draw(in: CGRect(x: 8, y: bounds.height + 4, width: bounds.width - 16, height: band - 4), withAttributes: words)
             }
-            for page in webs {
-                context.cgContext.saveGState()
-                context.cgContext.clip(to: page)
-                spread(coarse, pageTile)
-                context.cgContext.restoreGState()
-            }
-            context.cgContext.restoreGState()
-            let words: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 10, weight: .regular), .foregroundColor: UIColor.white]
-            (about as NSString).draw(in: CGRect(x: 8, y: bounds.height + 4, width: bounds.width - 16, height: band - 4), withAttributes: words)
+            return encoded(image, about)
         }
-        guard let image = hidden.cgImage else { return nil }
+        guard let masked = framed(mosaic: true), let plain = framed(mosaic: false) else { return nil }
+        return (masked, plain)
+    }
+
+    private static func encoded(_ picture: UIImage, _ about: String) -> Shot? {
+        guard let image = picture.cgImage else { return nil }
         let data = NSMutableData()
         guard let file = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
         let told = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: about]]
         CGImageDestinationAddImage(file, image, told as CFDictionary)
-        return CGImageDestinationFinalize(file) ? data as Data : nil
+        return CGImageDestinationFinalize(file) ? Shot(picture: picture, data: data as Data) : nil
     }
 
     private static func written(_ shot: UIImage, _ window: UIWindow) -> [CGRect] {
@@ -126,5 +147,56 @@ import WebKit
         guard !view.isHidden, view.alpha > 0.01 else { return [] }
         if view is WKWebView { return [view] }
         return view.subviews.flatMap(pages)
+    }
+}
+
+private struct ReportSheet: View {
+    let masked: Shot
+    let plain: Shot
+    let close: () -> Void
+    @State private var mosaic = true
+    @State private var shakes = Report.shakes
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: s(3)) {
+            ZStack(alignment: .trailing) {
+                Txt(tr("スクショ"), size: Size.BASE, bold: true).frame(maxWidth: .infinity)
+                RemoveX(tr("閉じる"), tag: "report-close", run: close)
+            }
+            Image(uiImage: shown.picture).resizable().scaledToFit().frame(maxHeight: Look.tall * 0.45)
+                .clipShape(RoundedRectangle(cornerRadius: Round.menu, style: .circular))
+                .accessibilityHidden(true)
+            HStack(spacing: s(2)) {
+                Btn(tr("モザイクあり"), fill: mosaic ? .primary : .framed, tag: "report-masked", on: mosaic, wide: true) { mosaic = true }
+                Btn(tr("モザイクなし"), fill: mosaic ? .framed : .primary, tag: "report-plain", on: !mosaic, wide: true) { mosaic = false }
+            }
+            HStack {
+                Txt(tr("iPhoneを振ってスクショ")).wide()
+                Toggle(shakes, tip: tr("iPhoneを振ってスクショ"), tag: "report-shake") {
+                    shakes = $0
+                    UserDefaults.standard.set(!$0, forKey: Report.off)
+                }
+            }
+            Btn(tr("コピー"), "copy", fill: .primary, tag: "report-copy", wide: true) {
+                UIPasteboard.general.setData(shown.data, forPasteboardType: UTType.png.identifier)
+            }
+            .ticking()
+        }
+        .padding(.horizontal, s(4))
+        .padding(.bottom, s(4))
+    }
+
+    private var shown: Shot { mosaic ? masked : plain }
+}
+
+extension Mobile {
+    func report() {
+        window.menu = false
+        Task { @MainActor [self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if let stage { Report.open(stage, self) }
+        }
     }
 }
