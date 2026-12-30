@@ -42,6 +42,8 @@ mod handing;
 pub mod harm;
 #[cfg(feature = "desktop")]
 pub mod http;
+#[cfg(feature = "desktop")]
+pub mod inputs;
 #[cfg(all(feature = "desktop", any(windows, test)))]
 mod job;
 #[cfg(feature = "desktop")]
@@ -54,6 +56,8 @@ pub mod moved;
 #[cfg(feature = "desktop")]
 pub mod page;
 pub mod page_files;
+#[cfg(feature = "desktop")]
+pub mod pdf;
 pub mod peers;
 pub mod permit;
 pub mod picture;

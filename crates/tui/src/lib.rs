@@ -131,6 +131,7 @@ pub fn main() {
     malakt_ai::keys::set_service(home::key_service_of(&profile));
     let db = home::database_path();
     speak(&db);
+    malakt_ai::inputs::start(db.with_file_name("model-inputs.json"));
     let done = match args.first().map(String::as_str) {
         None => wire::attach(&db),
         Some(home::OPEN_APP) if args.len() == 1 => {
