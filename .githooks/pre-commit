@@ -3,6 +3,10 @@ set -e
 cd "$(git rev-parse --show-toplevel)"
 dir=$(git rev-parse --absolute-git-dir)
 [ -f "$dir/MERGE_HEAD" ] && exit 0
+.githooks/rules
+if [ -f scripts/related-tests.mjs ] && command -v node >/dev/null 2>&1; then
+  node scripts/related-tests.mjs || echo "テストの一覧を出せませんでした。" >&2
+fi
 git diff --cached --quiet --diff-filter=d -- '*.rs' ':(exclude)vendor' || .githooks/format
 builds_the_same_as() {
   git diff --cached --quiet "$@" -- . ':(exclude).github' ':(exclude).githooks' \

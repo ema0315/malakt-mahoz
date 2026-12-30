@@ -78,6 +78,8 @@ gh を開けません	Couldn't open gh
 接続先を確認できません	Couldn't verify the address
 時刻を取得できません	Couldn't get the time
 最新の公開バージョン　{tag}	Latest release: {tag}
+新しいバージョン　{tag}	New version: {tag}
+最新のバージョンです	Up to date
 最終同期 {when}	Last synced {when}
 照合コードが一致しません	The verification codes don't match
 状態が変わりました。設定画面を開き直してください	The status has changed. Reopen Settings

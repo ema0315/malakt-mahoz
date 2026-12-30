@@ -69,6 +69,7 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
         f.flag(row.id, switched(s, row)?);
     }
     f.flag("Download1", s.setting(ASK_WHERE)?.is_none_or(|v| v == "1"));
+    f.flag("EarlyUpdate", super::release::early(s)?);
     for &(id, key) in TEXT {
         let input = match id {
             "AiCoordinator" => "model",
@@ -226,6 +227,9 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     if changed("Download1") {
         let asks = if on("Download1")? { "1" } else { "0" };
         s.set_setting(ASK_WHERE, Some(asks))?;
+    }
+    if changed("EarlyUpdate") {
+        s.set_setting(super::release::EARLY, on("EarlyUpdate")?.then_some("1"))?;
     }
     for &(id, key) in TEXT {
         if changed(id) {
