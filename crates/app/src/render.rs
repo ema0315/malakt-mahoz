@@ -4597,25 +4597,14 @@ impl MainView {
         let gap = rem * 0.25;
         let room = self.assignee_room(table, cx);
         let lines = ((room + gap) / (line + gap)).floor().max(1.);
-        let mut cell = row()
+        let names = ids
+            .iter()
+            .map(|id| SharedString::from(self.person_name(id).replace('\n', " ")))
+            .collect();
+        div()
             .min_w_0()
-            .max_h(line * lines + gap * (lines - 1.))
-            .overflow_hidden()
-            .flex_wrap()
-            .gap_x_2p5()
-            .gap_y_1()
-            .text_sm();
-        for id in ids {
-            let name = self.person_name(id);
-            cell = cell.child(
-                row()
-                    .min_w_0()
-                    .gap_1p5()
-                    .child(avatar(name, cx))
-                    .child(div().truncate().child(name.to_owned())),
-            );
-        }
-        cell
+            .text_sm()
+            .child(crate::people_fit::people_fit(names, lines as usize))
     }
 
     fn value_menu<T: Clone + 'static>(
