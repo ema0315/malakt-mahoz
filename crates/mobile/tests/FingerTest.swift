@@ -134,7 +134,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func fromTheEdge() { drag(CGVector(dx: 0.004, dy: 0.5), CGVector(dx: 0.8, dy: 0.5)) }
 
-    @MainActor private func pullRight() { drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.9, dy: 0.52)) }
+    @MainActor private func pullRight(at height: CGFloat = 0.5) { drag(CGVector(dx: 0.3, dy: height), CGVector(dx: 0.9, dy: height + 0.02)) }
 
     @MainActor private func pullLeft() { drag(CGVector(dx: 0.7, dy: 0.5), CGVector(dx: 0.1, dy: 0.52)) }
 
@@ -293,9 +293,10 @@ final class FingerTest: XCTestCase {
     func testScreensFollowTheFingerInTheMenu() {
         guard ready() else { return }
         openList()
-        drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.38, dy: 0.5), .slow)
+        let aboveRows: CGFloat = 0.15
+        drag(CGVector(dx: 0.3, dy: aboveRows), CGVector(dx: 0.38, dy: aboveRows), .slow)
         wait("list back after a short pull") { thing("list-search").exists && thing("list-search").isHittable }
-        pullRight()
+        pullRight(at: aboveRows)
         wait("page before the list") { !thing("list-search").exists }
         pullLeft()
         wait("list again") { thing("list-search").exists && thing("list-search").isHittable }
