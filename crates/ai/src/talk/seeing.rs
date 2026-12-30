@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -45,16 +46,25 @@ fn beside(part: &FilePart) -> Option<PathBuf> {
         .then(|| part.path.with_file_name(format!("{name}.seen.txt")))
 }
 
+fn key(part: &FilePart) -> String {
+    if !part.hash.is_empty() {
+        return part.hash.clone();
+    }
+    let mut hasher = DefaultHasher::new();
+    part.data.hash(&mut hasher);
+    format!("data {:x}", hasher.finish())
+}
+
 fn kept(part: &FilePart) -> Option<String> {
     let seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    seen.get(&part.hash)
+    seen.get(&key(part))
         .cloned()
         .or_else(|| std::fs::read_to_string(beside(part)?).ok())
 }
 
 fn keep(part: &FilePart, read: &str) {
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    seen.insert(part.hash.clone(), read.to_owned());
+    seen.insert(key(part), read.to_owned());
     if let Some(path) = beside(part) {
         if let Err(error) = std::fs::write(&path, read) {
             eprintln!("{}: {error}", path.display());
@@ -64,7 +74,10 @@ fn keep(part: &FilePart, read: &str) {
 
 fn read(part: &FilePart, seer: &str, line: &dyn Line) -> Result<String, String> {
     let asked = [Turn::Files(vec![part.clone()]), Turn::User(ASK.into())];
-    let (wire, response) = line.see(seer, &asked)?;
+    let (wire, response) = match line.see(seer, &asked) {
+        Err(error) if wire::learn_output_cap(seer, &error) => line.see(seer, &asked)?,
+        other => other?,
+    };
     let text = wire::parse(wire, &response)?.text.trim().to_owned();
     if text.is_empty() {
         return Err(String::new());
@@ -90,7 +103,7 @@ pub(super) fn seen<'a>(
         let Turn::Files(parts) = turn else { continue };
         for part in parts.iter_mut().filter(|part| pictured(part)) {
             let mut told = kept(part);
-            if told.is_none() && !unseen.contains(&part.hash) && !line.stopped() {
+            if told.is_none() && !unseen.contains(&key(part)) && !line.stopped() {
                 match read(part, &seer, line) {
                     Ok(text) => {
                         keep(part, &text);
@@ -98,7 +111,7 @@ pub(super) fn seen<'a>(
                         told = Some(text);
                     }
                     Err(_) => {
-                        unseen.insert(part.hash.clone());
+                        unseen.insert(key(part));
                         tell(Step::Notice(say!(
                             "{model} が画像を読めませんでした。",
                             model = seer
@@ -208,6 +221,23 @@ mod tests {
         let endpoint = line.endpoint().unwrap();
         let body = asked_to_see("q7xk2mvp", &endpoint, &turns).to_string();
         assert!(body.contains("吾輩は猫である。"), "{body}");
+    }
+
+    #[test]
+    fn images_without_a_hash_are_told_apart_by_their_data() {
+        let first = image("");
+        let mut second = image("");
+        let Turn::Files(parts) = &mut second[0] else {
+            panic!();
+        };
+        parts[0].data = Some(vec![1; 4].into());
+        let line = Mock {
+            asked: Cell::new(0),
+            fails: false,
+        };
+        twice(&first, &line);
+        twice(&second, &line);
+        assert_eq!(line.asked.get(), 2);
     }
 
     #[test]

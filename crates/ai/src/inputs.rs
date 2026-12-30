@@ -65,6 +65,27 @@ fn read(catalog: &Value) -> Catalog {
         .collect()
 }
 
+type Listed = HashMap<String, HashMap<String, Vec<String>>>;
+
+fn saved(bytes: &[u8]) -> Option<(Catalog, bool)> {
+    if let Ok(catalog) = serde_json::from_slice::<Catalog>(bytes) {
+        return Some((catalog, true));
+    }
+    let listed = serde_json::from_slice::<Listed>(bytes).ok()?;
+    let catalog = listed.into_iter().map(|(service, models)| {
+        let models = models.into_iter().map(|(id, input)| {
+            let model = Model {
+                input,
+                cost: 0.0,
+                retired: false,
+            };
+            (id, model)
+        });
+        (service, models.collect())
+    });
+    Some((catalog.collect(), false))
+}
+
 fn learn(catalog: Catalog) {
     *CATALOG.write().unwrap_or_else(|e| e.into_inner()) = catalog;
 }
@@ -113,16 +134,14 @@ pub fn start(path: PathBuf) {
 
 pub fn start_with(path: PathBuf, get: Box<Get>) {
     std::thread::spawn(move || {
-        let kept = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Catalog>(&bytes).ok());
+        let kept = std::fs::read(&path).ok().and_then(|bytes| saved(&bytes));
         let fresh = std::fs::metadata(&path)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|at| SystemTime::now().duration_since(at).ok())
             .is_some_and(|age| age < AGE);
-        let have = kept.is_some();
-        if let Some(kept) = kept {
+        let have = kept.as_ref().is_some_and(|(_, current)| *current);
+        if let Some((kept, _)) = kept {
             learn(kept);
         }
         if have && fresh {
