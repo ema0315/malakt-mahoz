@@ -517,7 +517,7 @@ struct Branch: Equatable {
     }
 
     func waiting(_ row: Record, _ act: String) {
-        let ask: [String: Any?] = ["id": id, "at": row["at"], "text": row.text("text"), "mark": row.text("mark"), "act": act]
+        let ask: [String: Any?] = ["id": id, "at": row["at"], "text": row.text("text"), "mark": row.text("mark"), "act": act, "said": row.maybe("wait")?["said"]]
         m.run { [self] in _ = try await m.send(native("waiting", ask)) }
     }
 
