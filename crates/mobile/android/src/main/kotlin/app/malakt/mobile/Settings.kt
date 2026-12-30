@@ -296,7 +296,7 @@ private fun slots(
             if (page.groups.size > 1 || name != page.name) add(Slot("section:$id", index) {
                 Row(Modifier.padding(horizontal = s(1)).padding(bottom = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
                     Icon(icon, size = rem(.875f), tint = C.mutedText)
-                    Quiet(name, Modifier.heads(), Size.BASE, lines = 1)
+                    Quiet(name, Modifier.heads(), Size.BASE)
                 }
             })
             val unfolds = rows.any { it.text("look") in unfolding }
@@ -477,7 +477,7 @@ fun Central(label: String, modifier: Modifier = Modifier, tag: String = label, t
             .edge(1.dp, C.input, RoundedCornerShape(Round.md)).padding(horizontal = s(2.5f)),
         Arrangement.spacedBy(s(2), Alignment.CenterHorizontally), Alignment.CenterVertically,
     ) {
-        Txt(label, Modifier.weight(1f, false), lines = 1, leading = 1.25f)
+        Txt(label, Modifier.weight(1f, false), leading = 1.25f)
         Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
     }
 }
@@ -532,7 +532,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "themes" -> Themes(m, row)
         "layouts" -> Layouts(m, row)
         "menu" -> Kept(reset) {
-            Select(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true) { m.setMenu(it, row.rows("menu")) {} }
+            Select(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true, whole = true) { m.setMenu(it, row.rows("menu")) {} }
         }
         "place" -> Kept(reset) { Opener(row.text("text"), "", "place", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickPlace(row) } }
         "workspace" -> Kept(reset) { Opener(row.text("text"), "", "workspace", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickSpace(row.text("name")) } }

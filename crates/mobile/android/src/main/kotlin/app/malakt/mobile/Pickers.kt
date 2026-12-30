@@ -429,7 +429,7 @@ fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modi
 ) {
     face?.invoke()
     if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = C.mutedText)
-    Txt(value, Modifier.weight(1f, !hug), lines = 1)
+    Txt(value, Modifier.weight(1f, !hug))
     Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
 }
 

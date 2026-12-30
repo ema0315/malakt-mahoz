@@ -142,7 +142,7 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Tiles(u(124)) {
         Box {
             Tile(on, "theme:$id", { m.act("put", "kind" to "settings", "id" to "", "key" to "preset", "value" to id) }, { ThemePicture(choice) }) {
                 Box(Modifier.heightIn(min = s(6)).then(if (own) Modifier.tap(tag = "theme-name:$id") { m.naming = id } else Modifier), contentAlignment = Alignment.CenterStart) {
-                    Name(m, id, name, Modifier.fillMaxWidth()) {
+                    Name(m, id, name, Modifier.fillMaxWidth(), lines = Int.MAX_VALUE) {
                         m.act("put", "kind" to "settings", "id" to "", "key" to "rename.$id", "value" to it)
                     }
                 }
@@ -168,7 +168,7 @@ fun Themes(m: Mobile, row: JSONObject, saves: Boolean = true) = Tiles(u(124)) {
     }, {
         Box(Modifier.fillMaxWidth().height(u(56)).dashed(C.border, Round.md), contentAlignment = Alignment.Center) { Icon("plus", size = rem(1), tint = C.mutedText) }
     }) {
-        Box(Modifier.heightIn(min = s(6)), contentAlignment = Alignment.CenterStart) { Txt(tr("今のテーマを保存"), lines = 1) }
+        Box(Modifier.heightIn(min = s(6)), contentAlignment = Alignment.CenterStart) { Txt(tr("今のテーマを保存")) }
     }
 }
 
@@ -204,7 +204,7 @@ fun Layouts(m: Mobile, row: JSONObject) = Tiles(u(124)) {
     for (choice in row.rows("choices")) {
         val id = choice.text("id")
         Tile(id == row.text("value"), "layout:$id", { m.put(row, id) }, { LayoutPicture(id) }) {
-            Box(Modifier.heightIn(min = s(6)), contentAlignment = Alignment.CenterStart) { Txt(choice.text("name"), lines = 1) }
+            Box(Modifier.heightIn(min = s(6)), contentAlignment = Alignment.CenterStart) { Txt(choice.text("name")) }
         }
     }
 }

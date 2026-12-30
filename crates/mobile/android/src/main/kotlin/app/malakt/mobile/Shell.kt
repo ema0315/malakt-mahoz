@@ -774,11 +774,11 @@ private fun SpaceRow(m: Mobile, window: Window, space: JSONObject, on: Boolean, 
 
 @Composable
 fun Name(
-    m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, boxed: Boolean = false,
+    m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, boxed: Boolean = false, lines: Int = 1,
     save: (String) -> Unit,
 ) {
     if (m.naming != id || LocalLeaving.current) {
-        Txt(name, modifier, size, bold = bold, lines = 1)
+        Txt(name, modifier, size, bold = bold, lines = lines)
         return
     }
     var text by remember(id) { mutableStateOf(name) }

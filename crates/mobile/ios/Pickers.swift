@@ -723,7 +723,7 @@ struct Opener<Front: View>: View {
         HStack(spacing: s(2)) {
             front
             if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText) }
-            if hug { Txt(value, lines: 1) } else { Txt(value, lines: 1).wide() }
+            if hug { Txt(value) } else { Txt(value).wide() }
             Icon("chevron-right", size: rem(0.875), tint: C.mutedText)
         }
         .padding(.horizontal, s(Front.self == EmptyView.self ? 3 : 2) + 1)
