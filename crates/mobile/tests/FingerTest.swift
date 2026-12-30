@@ -660,7 +660,7 @@ final class FingerTest: XCTestCase {
         app.launch()
         guard wait("home", 120, { thing("app-menu").exists && dock.isHittable }) else { return }
         touch("通知")
-        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'notice:'"))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notice:'"))
         guard wait("two notices", 20, { rows.count == 2 && rows.firstMatch.isHittable }) else { return }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         let row = rows.firstMatch
