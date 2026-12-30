@@ -59,6 +59,8 @@ Slack から取得: {url}	從 Slack 取得：{url}
 Slack のリマインダーを取り込む	匯入 Slack 提醒
 Slack リストを取り込む	匯入 Slack 清單
 bot の指定が間違っていたため、実行できませんでした	bot 指定有誤，無法執行
+ページにツール「{name}」がありません	頁面沒有工具「{name}」
+ページのツールが失敗しました	頁面工具執行失敗
 {e}（作ったワークスペースも消せませんでした。{more}）	{e}（建立的工作區也無法刪除。{more}）
 {folder} に {file} がありません	{folder} 中沒有 {file}
 {folder} の {file} が UTF-8 の文字ではありません	{folder} 的 {file} 不是 UTF-8 文字

@@ -618,6 +618,7 @@ mod tests {
             "delete_ai_bot",
             "delete_ai_skill",
             "delete_schedule",
+            "delete_schedule_attachment",
             "delete_routine",
             "delete_catch_rule",
             "delete_theme",
