@@ -4122,7 +4122,6 @@ pub fn save_rule(folder: &str) -> String {
     format!("ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
 }
 
-#[cfg(feature = "desktop")]
 pub fn save_dir() -> Option<std::path::PathBuf> {
     dirs::document_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Documents")))
