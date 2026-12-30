@@ -533,6 +533,21 @@ fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn app_note(bot: &AiBot, shell: &Shell) -> String {
+    let save = tools::save_dir().map_or_else(String::new, |folder| {
+        tools::save_note(shell, &folder.display().to_string())
+    });
+    [
+        tools::bot_memory_note(bot),
+        tools::shell_note(shell, false),
+        save,
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
 struct Mind {
     db: PathBuf,
     homes: Vec<Home>,
@@ -588,9 +603,7 @@ impl Host for Mind {
         let all = tools_here();
         Ok(Setup {
             system,
-            note: tools::save_dir().map_or_else(String::new, |folder| {
-                tools::save_note(&Shell::standard(), &folder.display().to_string())
-            }),
+            note: app_note(&bot, &Shell::standard()),
             tools: toolbox::offered(all.clone()),
             plugins: Vec::new(),
             window: None,
@@ -976,6 +989,18 @@ pub(crate) mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn a_bot_is_told_what_it_remembers_and_which_shell_runs_its_commands() {
+        let bot = AiBot {
+            memory: "q7xk2mvp".into(),
+            ..Default::default()
+        };
+        let shell = Shell::standard();
+        let note = app_note(&bot, &shell);
+        assert!(note.contains("- q7xk2mvp"), "{note}");
+        assert!(note.contains(&tools::shell_note(&shell, false)), "{note}");
     }
 
     #[test]
