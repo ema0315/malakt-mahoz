@@ -352,3 +352,9 @@ PC のクリップボード	The PC's clipboard
 プラグインのツールで変換して送ります: {tools}	Converted by these plugin tools before sending: {tools}
 OS のファイルと、ドライブやホーム全体は、削除も上書きもできません	Operating system files, and a whole drive or home folder, can't be deleted or overwritten
 ページのツール {name} を呼びます。消した内容は元に戻せないことがあります。\n{input}	This calls the page tool {name}. What it deletes may not be recoverable.\n{input}
+ごみ箱へ移す	Move to the trash
+paths が必要です	paths is required
+{n} 個のファイルをごみ箱へ移します。1 つの作業で {many} 個以上になるときは確認します。	Moving {n} {n|file|files} to the trash. You are asked when one job reaches {many} or more.
+この PC に見つからないので、何も消していません。WSL の中のファイルはコマンドで消してください: {paths}	Not found on this PC, so nothing was removed. Use a command for files inside WSL: {paths}
+ごみ箱へ移せませんでした。コマンドで消すと確認が出ます。\n{failed}\n移せたもの: {done}	Couldn't move to the trash. Removing with a command asks first.\n{failed}\nMoved: {done}
+ほか {n} 件	{n} more

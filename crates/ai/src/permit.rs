@@ -6,7 +6,9 @@ use serde_json::Value;
 use crate::api::{self, Group};
 use crate::harm::{self, Harm};
 use crate::page_files;
-use crate::tools::{expand_dir, person_by_id, short, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL};
+use crate::tools::{
+    expand_dir, person_by_id, short, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL, TRASH_FILES,
+};
 
 pub const GH: &str = "gh";
 pub const AUTO_RULES: &str = "set_auto_rules";
@@ -22,6 +24,7 @@ pub struct Run {
     pub auto_run: bool,
     pub strict: bool,
     pub confirms: bool,
+    pub removed: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -117,8 +120,29 @@ fn harm(name: &str, args: &Value) -> Harm {
             }
         }),
         "import_data" => Harm::Lasting,
+        TRASH_FILES => trash_harm(args, home.as_deref()),
         other => lasting(removes(other)),
     }
+}
+
+#[cfg(feature = "desktop")]
+fn trash_harm(args: &Value, home: Option<&str>) -> Harm {
+    crate::trash::harm(args, home)
+}
+
+#[cfg(not(feature = "desktop"))]
+fn trash_harm(_: &Value, _: Option<&str>) -> Harm {
+    Harm::Lasting
+}
+
+#[cfg(feature = "desktop")]
+fn too_many(run: &Run, args: &Value) -> bool {
+    run.removed + crate::trash::count(args) >= crate::trash::MANY
+}
+
+#[cfg(not(feature = "desktop"))]
+fn too_many(_: &Run, _: &Value) -> bool {
+    true
 }
 
 fn holds_back(name: &str) -> bool {
@@ -136,6 +160,7 @@ pub fn must_ask(run: &Run, call: &Call) -> bool {
     (run.confirms && runs_commands(call))
         || widens(call.name, call.args)
         || call.borrows
+        || call.name == TRASH_FILES
         || (holds_back(call.name) && harm(call.name, call.args) == Harm::Lasting)
         || call
             .ruled
@@ -193,6 +218,13 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         })
     );
     let lasting = harm == Harm::Lasting;
+    if name == TRASH_FILES && lasting {
+        return match (nobody, too_many(&run, args)) {
+            (true, _) => Verdict::Refuse(unwatched(&run, name)),
+            (false, true) => Verdict::Ask,
+            (false, false) => Verdict::Run,
+        };
+    }
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if lasting && !denied {
         let allowed = call
@@ -443,6 +475,8 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
             "テーマ「{name}」を削除します。元に戻せません。",
             name = arg("name")
         ),
+        #[cfg(feature = "desktop")]
+        TRASH_FILES => crate::trash::question(args),
         "import_data" => say!(
             "{path} を取り込みます。ID が同じタスクなどは、ファイルの中身で上書きされます。",
             path = arg("path")
@@ -741,6 +775,25 @@ mod tests {
             ..Run::default()
         };
         assert_eq!(judge(routine, call(RUN_SHELL, &args)), Verdict::Run);
+    }
+
+    #[test]
+    fn ten_files_in_one_job_ask_before_they_go_to_the_trash() {
+        let dir = std::env::temp_dir().join(format!("q7xk2mvp-{}", malakt_core::new_id()));
+        std::fs::write(&dir, "k3v").unwrap();
+        let args = json!({"paths": [dir.to_string_lossy()]});
+        let after = |removed| Run {
+            removed,
+            ..Run::default()
+        };
+        assert_eq!(judge(after(8), call(TRASH_FILES, &args)), Verdict::Run);
+        assert_eq!(judge(after(9), call(TRASH_FILES, &args)), Verdict::Ask);
+        let routine = Run {
+            instructed: true,
+            ..Run::default()
+        };
+        assert!(refused(judge(routine, call(TRASH_FILES, &args))).contains("ルーティン"));
+        std::fs::remove_file(dir).unwrap();
     }
 
     #[test]

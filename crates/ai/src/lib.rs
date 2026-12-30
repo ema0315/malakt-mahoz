@@ -81,6 +81,8 @@ pub mod stage;
 pub mod talk;
 pub mod toolbox;
 pub mod tools;
+#[cfg(feature = "desktop")]
+pub mod trash;
 pub mod upkeep;
 pub mod usage;
 pub mod view_args;

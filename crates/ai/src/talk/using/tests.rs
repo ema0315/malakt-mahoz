@@ -744,3 +744,25 @@ fn only_the_tools_cut_since_the_last_message_are_told_as_interrupted() {
         .collect();
     assert_eq!(outputs, [STOPPED, INTERRUPTED]);
 }
+
+#[cfg(feature = "desktop")]
+#[test]
+fn files_trashed_over_several_calls_of_one_job_add_up_to_a_question() {
+    let dir = std::env::temp_dir().join(format!("q7xk2mvp-{}", malakt_core::new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 0..5 {
+        std::fs::write(dir.join(n.to_string()), "k3v").unwrap();
+    }
+    let five = json!({"paths": [dir.to_string_lossy()]});
+    let tools = Mock {
+        allow: true,
+        ..Mock::default()
+    };
+    let calls = || reply("", &[(tools::TRASH_FILES, five.clone())]);
+    answer(&tools, vec![calls(), calls(), reply(TEXT, &[])])
+        .0
+        .unwrap();
+    assert_eq!(*tools.asked.lock().unwrap(), [tools::TRASH_FILES]);
+    assert_eq!(tools.ran.lock().unwrap().len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}

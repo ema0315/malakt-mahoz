@@ -29,6 +29,7 @@ pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
 pub const STAGE_FILES: &str = "stage_files";
+pub const TRASH_FILES: &str = "trash_files";
 pub const IMPORT_STAGED: &str = "import_staged_artifacts";
 pub use crate::peers::ASK_BOT;
 pub const RUN_AGENT: &str = "run_agent";
@@ -4001,6 +4002,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         }
         SLACK_FETCH => say!("Slack から取得: {url}", url = arg("url")),
         RUN_SHELL => say!("コマンドを実行: {command}", command = arg("command")),
+        TRASH_FILES => say!("ごみ箱へ移す").into(),
         #[cfg(feature = "desktop")]
         STAGE_FILES => crate::stage::summary(args),
         #[cfg(feature = "desktop")]
@@ -4604,9 +4606,14 @@ pub fn guides_for(names: &[&str]) -> Vec<(&'static str, String)> {
         RUN_AGENT,
         RUN_AGENTS,
         STAGE_FILES,
+        TRASH_FILES,
         IMPORT_STAGED,
     ]) {
-        guides.push((CLI_HEAD, cli_guide()));
+        let mut guide = cli_guide();
+        if names.contains(&TRASH_FILES) {
+            guide.push_str(&format!("\n- ファイルの削除は、{RUN_SHELL} の rm や del でなく {TRASH_FILES} を使い、ごみ箱へ移します。"));
+        }
+        guides.push((CLI_HEAD, guide));
     }
     if any(&[ASK_BOT]) {
         guides.push((BOT_HEAD, bot_guide()));
