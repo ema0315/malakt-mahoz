@@ -2763,6 +2763,15 @@ open class NativeTest : Screens() {
         capture("zoom")
     }
 
+    @Test fun theTabsOfTheListStayInOneRowWithLargerText() {
+        change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "125")
+        on { window.go(Place("list", "all")) }
+        until { shown("list-tab:open") }
+        val tabs = ui.onAllNodes(SemanticsMatcher("tab of the list") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("list-tab:") == true }).fetchSemanticsNodes()
+        assertTrue(tabs.size > 1)
+        assertEquals(1, tabs.map { it.boundsInRoot.top.toInt() }.toSet().size)
+    }
+
     private fun open(section: String, tag: String) {
         on { settings(section) }
         await("settings")
