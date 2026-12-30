@@ -85,6 +85,18 @@ final class FingerTest: XCTestCase {
         }
     }
 
+    @MainActor private func pressAt(_ tag: String) {
+        let found = thing(tag)
+        var last = CGRect.null
+        wait("\(tag) on the screen") {
+            guard found.exists else { return false }
+            let now = found.frame
+            defer { last = now }
+            return now == last && app.frame.contains(now)
+        }
+        if found.exists { found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    }
+
     @MainActor private static var met = false
 
     @MainActor private func meet() -> Bool {
@@ -127,6 +139,8 @@ final class FingerTest: XCTestCase {
     @MainActor private func up() { drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.25)) }
 
     @MainActor private func down() { drag(CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.75)) }
+
+    @MainActor private func upTheList() { drag(CGVector(dx: 0.5, dy: 0.65), CGVector(dx: 0.5, dy: 0.2)) }
 
     @MainActor private func top() {
         for _ in 0..<16 {
@@ -224,7 +238,7 @@ final class FingerTest: XCTestCase {
         touch("fab")
         write("title-input", name)
         aboveKeyboard("title-input")
-        touch("detail-close")
+        pressAt("detail-close")
         wait("closed task") { !thing("title-input").exists && pressable(dock) }
     }
 
@@ -271,8 +285,8 @@ final class FingerTest: XCTestCase {
         openList()
         wait("tasks of the list") { tasks.firstMatch.exists }
         let line = thing("quick-add")
-        for _ in 0..<12 where !line.exists { up() }
-        for _ in 0..<4 where line.exists && line.frame.maxY > dock.frame.minY - 8 { drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.55), .slow) }
+        for _ in 0..<12 where !line.exists { upTheList() }
+        for _ in 0..<4 where line.exists && line.frame.maxY > dock.frame.minY - 8 { drag(CGVector(dx: 0.5, dy: 0.6), CGVector(dx: 0.5, dy: 0.45), .slow) }
         wait("quick-add above the dock") { line.exists && line.frame.maxY <= dock.frame.minY }
         touch("quick-add")
         aboveKeyboard("quick-add")
@@ -283,8 +297,8 @@ final class FingerTest: XCTestCase {
         aboveKeyboard("quick-add")
         down()
         wait("keyboard put away by the scroll") { !keyboard.exists }
-        up()
-        up()
+        upTheList()
+        upTheList()
         touch("quick-add")
         aboveKeyboard("quick-add")
         down()
@@ -294,12 +308,12 @@ final class FingerTest: XCTestCase {
         let row = tasks.firstMatch
         wait("first row") { row.exists && pressable(row) }
         let before = row.frame.minY
-        drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.5), .slow)
+        drag(CGVector(dx: 0.5, dy: 0.6), CGVector(dx: 0.5, dy: 0.4), .slow)
         wait("list follows the finger") { !row.exists || row.frame.minY < before - 60 }
-        up()
-        up()
-        up()
-        for _ in 0..<12 where !lastRowAboveTheDock() { up() }
+        upTheList()
+        upTheList()
+        upTheList()
+        for _ in 0..<12 where !lastRowAboveTheDock() { upTheList() }
         wait("last row above the dock") { lastRowAboveTheDock() }
         top()
         wait("list back at the top") { row.exists && abs(row.frame.minY - before) < 2 }
@@ -310,7 +324,7 @@ final class FingerTest: XCTestCase {
         guard ready() else { return }
         openList()
         let line = thing("quick-add")
-        for _ in 0..<12 where !line.exists || line.frame.maxY > dock.frame.minY - 8 { up() }
+        for _ in 0..<12 where !line.exists || line.frame.maxY > dock.frame.minY - 8 { upTheList() }
         wait("line of the list") { line.exists }
         touch("quick-add")
         aboveKeyboard("quick-add")
@@ -322,7 +336,9 @@ final class FingerTest: XCTestCase {
         wait("keyboard put away by the scroll") { !keyboard.exists }
         top()
         choose("その他")
-        touch("チュートリアル")
+        let tutorial = thing("チュートリアル")
+        for _ in 0..<4 where !(tutorial.exists && tutorial.frame.maxY <= dock.frame.minY) { upTheList() }
+        pressAt("チュートリアル")
         let close = thing("tutorial-hint-close")
         wait("input of the tutorial above the dock") { close.exists && pressable(close) && line.exists && line.frame.maxY <= dock.frame.minY }
         touch("quick-add")
