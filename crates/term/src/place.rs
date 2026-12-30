@@ -84,7 +84,8 @@ impl Reported {
 }
 
 const POWERSHELL: &str = "$global:MalaktPrompt = $function:prompt; function global:prompt { $l = $executionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { [Environment]::CurrentDirectory = $l.ProviderPath; [Console]::Write([string][char]27 + ']9;9;' + $l.ProviderPath + [string][char]7) }; & $global:MalaktPrompt }";
-const CMD: &str = "$E]9;9;$P$E\\$P$G";
+const CMD_REPORT: &str = "$E]9;9;$P$E\\";
+const CMD_PROMPT: &str = "$P$G";
 const BASH: &str = "printf '\\033]7;file://%s%s\\033\\\\' \"$HOSTNAME\" \"$PWD\"";
 
 fn program_name(program: &str) -> String {
@@ -107,10 +108,16 @@ pub fn prompt_env(
     if profile.kind == Kind::Wsl {
         return vec![("PROMPT_COMMAND".to_owned(), BASH.to_owned())];
     }
-    if program_name(&profile.program) == "cmd" && have("PROMPT").is_none() {
-        return vec![("PROMPT".to_owned(), CMD.to_owned())];
+    if program_name(&profile.program) != "cmd" {
+        return Vec::new();
     }
-    Vec::new()
+    let own = have("PROMPT")
+        .filter(|own| !own.is_empty())
+        .unwrap_or_else(|| CMD_PROMPT.to_owned());
+    if own.contains("]9;9;") {
+        return Vec::new();
+    }
+    vec![("PROMPT".to_owned(), format!("{CMD_REPORT}{own}"))]
 }
 
 #[cfg(test)]
@@ -159,7 +166,11 @@ mod tests {
             prompt_env(of("cmd"), none),
             [("PROMPT".to_owned(), "$E]9;9;$P$E\\$P$G".to_owned())]
         );
-        assert!(prompt_env(of("cmd"), |_| Some("$G".to_owned())).is_empty());
+        assert_eq!(
+            prompt_env(of("cmd"), |_| Some("$G".to_owned())),
+            [("PROMPT".to_owned(), "$E]9;9;$P$E\\$G".to_owned())]
+        );
+        assert!(prompt_env(of("cmd"), |_| Some("$E]9;9;$P$E\\$G".to_owned())).is_empty());
         let wsl = prompt_env(of("wsl:q7xk2mvp"), none);
         assert_eq!(wsl.len(), 1);
         assert_eq!(wsl[0].0, "PROMPT_COMMAND");
