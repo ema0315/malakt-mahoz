@@ -14,9 +14,17 @@
       [...sounding, ...document.querySelectorAll("video,audio")].some((m) => !m.paused && !m.ended) ||
       navigator.mediaSession?.playbackState === "playing",
   });
+  const all = () => {
+    const frames = [...document.querySelectorAll("iframe")].map((f) => below.get(f.contentWindow));
+    const states = [own(), ...frames.filter(Boolean)];
+    return {
+      typing: states.some((s) => s.typing),
+      playing: states.some((s) => s.playing),
+    };
+  };
   const tell = () => {
     try {
-      window.top.postMessage({ malaktBusy: own() }, "*");
+      window.parent.postMessage({ malaktBusy: all() }, "*");
     } catch (_) {}
   };
   window.addEventListener(
@@ -38,17 +46,18 @@
       true,
     );
   }
-  if (!top) return;
   window.addEventListener("message", (e) => {
     const state = e.data && e.data.malaktBusy;
-    if (state && e.source) below.set(e.source, state);
+    if (!state || !e.source) return;
+    below.set(e.source, state);
+    if (!top) tell();
   });
+  if (!top) return;
   Object.defineProperty(window, "__malaktBusy", {
     value: () => {
-      const frames = [...document.querySelectorAll("iframe")].map((f) => below.get(f.contentWindow));
-      const all = [own(), ...frames.filter(Boolean)];
-      if (all.some((s) => s.typing)) return "typing";
-      return all.some((s) => s.playing) ? "playing" : "";
+      const state = all();
+      if (state.typing) return "typing";
+      return state.playing ? "playing" : "";
     },
   });
 })();
