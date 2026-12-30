@@ -25,11 +25,17 @@ final class FingerTest: XCTestCase {
 
     @MainActor private var tasks: XCUIElementQuery { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'task:'")) }
 
+    @MainActor private func pressable(_ found: XCUIElement) -> Bool {
+        guard found.exists else { return false }
+        let at = found.frame
+        return at.midX.isFinite && at.midY.isFinite && app.frame.intersects(at) && found.isHittable
+    }
+
     @MainActor private func stop(_ name: String) -> XCUIElement {
         let system = app.tabBars.firstMatch.buttons[name]
-        if system.exists && system.isHittable { return system }
+        if system.exists && pressable(system) { return system }
         let drawn = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:' AND label == %@", name))
-        return drawn.allElementsBoundByIndex.first { $0.isHittable } ?? system
+        return drawn.allElementsBoundByIndex.first { pressable($0) } ?? system
     }
 
     @MainActor private var dock: XCUIElement { stop("タスク") }
@@ -65,7 +71,7 @@ final class FingerTest: XCTestCase {
         var last = CGRect.null
         var shown: Date?
         wait(label) {
-            guard found.exists, found.frame.midX.isFinite, found.isHittable else {
+            guard found.exists, found.frame.midX.isFinite, pressable(found) else {
                 shown = nil
                 return false
             }
@@ -144,11 +150,19 @@ final class FingerTest: XCTestCase {
         thing(tag).typeText(text)
     }
 
+    @MainActor private func erase(_ tag: String) {
+        let left = (thing(tag).value as? String)?.count ?? 0
+        guard left > 0 else { return }
+        thing(tag).coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.8)).tap()
+        wait("keyboard to erase \(tag)") { keyboard.exists }
+        thing(tag).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left))
+    }
+
     @MainActor private func reach() -> String {
         let close = thing("dialog-close")
         let page = thing("page-nav:Ai")
         let theme = thing("setting:Themes")
-        return "close \(close.exists && close.isHittable), page \(page.exists && page.isHittable), themes at \(theme.exists ? theme.frame.minY : -1)"
+        return "close \(close.exists && pressable(close)), page \(page.exists && pressable(page)), themes at \(theme.exists ? theme.frame.minY : -1)"
     }
 
     @MainActor private func lastWords() -> CGFloat {
@@ -168,7 +182,7 @@ final class FingerTest: XCTestCase {
                 say("press beside \(tag): buttons \(before) then \(app.buttons.count)")
             }
         }
-        wait("no dock over the keyboard") { !dock.exists || !dock.isHittable }
+        wait("no dock over the keyboard") { !dock.exists || !pressable(dock) }
     }
 
     @MainActor
@@ -178,7 +192,7 @@ final class FingerTest: XCTestCase {
         guard wait("first look of a new app", 1, { meet() }) else { return }
         let done = thing("first-look-done")
         let last = thing("theme:editor-light")
-        wait("themes") { thing("theme:standard").exists && done.isHittable }
+        wait("themes") { thing("theme:standard").exists && pressable(done) }
         let stood = done.frame
         let first = thing("theme:standard").frame
         let beside = thing("theme:sky").frame
@@ -189,10 +203,10 @@ final class FingerTest: XCTestCase {
         for _ in 0..<6 where !(last.exists && last.frame.maxY <= stood.minY) {
             let from = done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -60))
             from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: .default, thenHoldForDuration: 0)
-            XCTAssert(done.isHittable, "start out of reach while the themes roll")
+            XCTAssert(pressable(done), "start out of reach while the themes roll")
         }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
-        wait("last theme above the start") { last.exists && last.isHittable && last.frame.maxY <= stood.minY }
+        wait("last theme above the start") { last.exists && pressable(last) && last.frame.maxY <= stood.minY }
         XCTAssertEqual(done.frame.minY, stood.minY, accuracy: 1, "start moved with the themes")
         start()
     }
@@ -200,7 +214,7 @@ final class FingerTest: XCTestCase {
     @MainActor private func ready() -> Bool {
         continueAfterFailure = true
         launch()
-        return wait("dock", 40) { dock.exists && dock.isHittable }
+        return wait("dock", 40) { dock.exists && pressable(dock) }
     }
 
     @MainActor private func add(_ name: String) {
@@ -210,7 +224,7 @@ final class FingerTest: XCTestCase {
         write("title-input", name)
         aboveKeyboard("title-input")
         touch("detail-close")
-        wait("closed task") { !thing("title-input").exists && dock.isHittable }
+        wait("closed task") { !thing("title-input").exists && pressable(dock) }
     }
 
     @MainActor private func openList() {
@@ -226,15 +240,15 @@ final class FingerTest: XCTestCase {
         openList()
         wait("tasks of the list") { tasks.firstMatch.exists }
         let row = tasks.firstMatch
-        wait("first row") { row.exists && row.isHittable }
+        wait("first row") { row.exists && pressable(row) }
         let name = app.staticTexts["吾輩は猫である。"].firstMatch
-        wait("name of the task kept by the close") { name.exists && name.isHittable }
+        wait("name of the task kept by the close") { name.exists && pressable(name) }
         (name.exists ? name : row).tap()
         let close = thing("detail-close")
         wait("task") { slidIn(close) }
-        say("close button of the task hittable \(close.exists && close.isHittable)")
+        say("close button of the task hittable \(close.exists && pressable(close))")
         if close.exists { close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-        wait("task closed by the button") { !close.exists && row.exists && row.isHittable }
+        wait("task closed by the button") { !close.exists && row.exists && pressable(row) }
         (name.exists ? name : row).tap()
         wait("task again") { slidIn(close) }
         up()
@@ -246,7 +260,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func lastRowAboveTheDock() -> Bool {
         let last = thing("quick-submit")
-        return last.exists && last.isHittable && last.frame.maxY <= dock.frame.minY
+        return last.exists && pressable(last) && last.frame.maxY <= dock.frame.minY
     }
 
     @MainActor
@@ -277,7 +291,7 @@ final class FingerTest: XCTestCase {
         top()
 
         let row = tasks.firstMatch
-        wait("first row") { row.exists && row.isHittable }
+        wait("first row") { row.exists && pressable(row) }
         let before = row.frame.minY
         drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.5), .slow)
         wait("list follows the finger") { !row.exists || row.frame.minY < before - 60 }
@@ -309,14 +323,14 @@ final class FingerTest: XCTestCase {
         choose("その他")
         touch("チュートリアル")
         let close = thing("tutorial-hint-close")
-        wait("input of the tutorial above the dock") { close.exists && close.isHittable && line.exists && line.frame.maxY <= dock.frame.minY }
+        wait("input of the tutorial above the dock") { close.exists && pressable(close) && line.exists && line.frame.maxY <= dock.frame.minY }
         touch("quick-add")
         aboveKeyboard("quick-add")
         thing("quick-add").typeText("z5mn9k\n")
         wait("added by the line of the tutorial") { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "z5mn9k")).firstMatch.exists }
         down()
         wait("keyboard put away after the tutorial") { !keyboard.exists }
-        if close.exists && close.isHittable { close.tap() }
+        if close.exists && pressable(close) { close.tap() }
     }
 
     @MainActor
@@ -325,19 +339,19 @@ final class FingerTest: XCTestCase {
         openList()
         let aboveRows: CGFloat = 0.15
         drag(CGVector(dx: 0.3, dy: aboveRows), CGVector(dx: 0.38, dy: aboveRows), .slow)
-        wait("list back after a short pull") { thing("list-search").exists && thing("list-search").isHittable }
+        wait("list back after a short pull") { thing("list-search").exists && pressable(thing("list-search")) }
         pullRight(at: aboveRows)
         wait("page before the list") { !thing("list-search").exists }
         pullLeft()
-        wait("list again") { thing("list-search").exists && thing("list-search").isHittable }
+        wait("list again") { thing("list-search").exists && pressable(thing("list-search")) }
         fromTheEdge()
         wait("page before the list from the edge") { !thing("list-search").exists }
         fromTheEdge()
-        wait("menu from the edge") { thing("ホーム").exists && thing("ホーム").isHittable }
+        wait("menu from the edge") { thing("ホーム").exists && pressable(thing("ホーム")) }
         pullLeft()
         wait("menu pulled back") { !thing("window-new").exists }
         pullRight()
-        wait("menu from the middle") { thing("window:0").exists && thing("window:0").isHittable }
+        wait("menu from the middle") { thing("window:0").exists && pressable(thing("window:0")) }
         up()
         down()
         touch("window-new")
@@ -361,13 +375,13 @@ final class FingerTest: XCTestCase {
         aboveKeyboard("message")
         down()
         wait("keyboard put away by the chat") { !keyboard.exists }
-        wait("dock after the keyboard") { dock.exists && dock.isHittable }
+        wait("dock after the keyboard") { dock.exists && pressable(dock) }
         touch("message")
         aboveKeyboard("message")
         thing("message").typeText("吾輩は猫である。")
         wait("words after the second press") { (thing("message").value as? String)?.contains("吾輩は猫である。") == true }
         down()
-        wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
+        wait("keyboard put away again") { !keyboard.exists && pressable(dock) }
 
         let folds: [@MainActor () -> Void] = [{ self.pullLeft() }, { self.thing("会話の一覧").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }, { self.thing("chats-shade").coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap() }]
         for fold in folds {
@@ -400,7 +414,7 @@ final class FingerTest: XCTestCase {
         }
         touch("page-nav:Ai")
         wait("key of the settings") { thing("key").exists }
-        if !thing("key").isHittable { drag(CGVector(dx: 0.6, dy: 0.6), CGVector(dx: 0.6, dy: 0.4)) }
+        if !pressable(thing("key")) { drag(CGVector(dx: 0.6, dy: 0.6), CGVector(dx: 0.6, dy: 0.4)) }
         touch("key")
         wait("keyboard in the settings") { keyboard.exists }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
@@ -414,7 +428,7 @@ final class FingerTest: XCTestCase {
         wait("settings again") { thing("dialog-title").exists }
         let title = thing("dialog-title").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         title.press(forDuration: 0.02, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: .default, thenHoldForDuration: 0)
-        wait("closed settings") { !thing("dialog-title").exists && dock.isHittable }
+        wait("closed settings") { !thing("dialog-title").exists && pressable(dock) }
     }
 
     @MainActor
@@ -482,22 +496,24 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func rollTo(_ element: XCUIElement, _ moves: [@MainActor () -> Void]? = nil) {
         for move in moves ?? [up, up, up, down, down, down, down, down, down, up, up, up] {
-            if element.exists && element.isHittable { return }
+            if element.exists && pressable(element) { return }
             move()
         }
-        wait("see after rolling") { element.exists && element.isHittable }
+        wait("see after rolling") { element.exists && pressable(element) }
     }
 
     @MainActor
     func testSkillsRollAndAreCalledByTheFinger() {
         guard ready() else { return }
         choose("bot")
+        wait("message of the bot") { thing("message").exists }
+        erase("message")
         write("message", "/")
         wait("skills to call") { thing("calls").exists }
         thing("calls").swipeUp()
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'call:'"))
-        wait("a skill under the finger") { rows.allElementsBoundByIndex.contains { $0.isHittable } }
-        rows.allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        wait("a skill under the finger") { rows.allElementsBoundByIndex.contains { pressable($0) } }
+        rows.allElementsBoundByIndex.last { pressable($0) }?.tap()
         wait("called skill in the message") { (thing("message").value as? String)?.hasSuffix(" ") == true }
         thing("message").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (thing("message").value as? String)?.count ?? 0))
     }
@@ -514,7 +530,7 @@ final class FingerTest: XCTestCase {
     func testStopsMoveUnderTheFinger() {
         continueAfterFailure = true
         launch()
-        guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
+        guard wait("dock", 40, { dock.exists && pressable(dock) }) else { return }
         let plus = thing("fab").frame
         stop("bot").press(forDuration: 1.2)
         guard wait("stops to sort", 12, { thing("dock-off:dock:tasks").exists && thing("dock-done").exists }) else { return }
@@ -569,7 +585,7 @@ final class FingerTest: XCTestCase {
         app.launchEnvironment["MALAKT_FINGER_CHAT"] = "1"
         app.launchEnvironment["MALAKT_FINGER_NEXT"] = "とんと見当がつかぬ。"
         app.launch()
-        guard wait("long chat", 120, { thing("list-search").exists && dock.isHittable }) else { return }
+        guard wait("long chat", 120, { thing("list-search").exists && pressable(dock) }) else { return }
         choose("bot")
         wait("end of the long chat") { thing("message").exists && !thing("to-bottom").exists }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
@@ -580,7 +596,7 @@ final class FingerTest: XCTestCase {
         thing("message").coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.8)).tap()
         wait("keyboard for the taken message") { keyboard.exists }
         thing("message").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
-        wait("next message in the row over the keyboard") { thing("next-draft").exists && thing("next-draft").isHittable }
+        wait("next message in the row over the keyboard") { thing("next-draft").exists && pressable(thing("next-draft")) }
         touch("next-draft")
         wait("next message taken from the row") { (thing("message").value as? String) == "とんと見当がつかぬ。" }
     }
@@ -591,12 +607,12 @@ final class FingerTest: XCTestCase {
         let app = self.app
         app.launchEnvironment["MALAKT_FINGER_CHAT"] = "1"
         app.launch()
-        guard wait("long chat", 120, { thing("list-search").exists && dock.isHittable }) else { return }
+        guard wait("long chat", 120, { thing("list-search").exists && pressable(dock) }) else { return }
         choose("bot")
         wait("end of the long chat") { thing("message").exists && !thing("to-bottom").exists }
         say("last words at \(lastWords()) over \(thing("message").frame.minY)")
         down()
-        wait("button away from the end") { thing("to-bottom").exists && thing("to-bottom").isHittable }
+        wait("button away from the end") { thing("to-bottom").exists && pressable(thing("to-bottom")) }
         say("button to the end \(thing("to-bottom").frame)")
         for _ in 0..<6 where thing("to-bottom").exists {
             drag(CGVector(dx: 0.25, dy: 0.6), CGVector(dx: 0.25, dy: 0.2))
@@ -744,10 +760,10 @@ final class FingerTest: XCTestCase {
         let app = self.app
         app.launchEnvironment["MALAKT_FINGER_NOTICES"] = "1"
         app.launch()
-        guard wait("home", 120, { thing("app-menu").exists && dock.isHittable }) else { return }
+        guard wait("home", 120, { thing("app-menu").exists && pressable(dock) }) else { return }
         touch("通知")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notice:'"))
-        guard wait("two notices", 20, { rows.count == 2 && rows.firstMatch.isHittable }) else { return }
+        guard wait("two notices", 20, { rows.count == 2 && pressable(rows.firstMatch) }) else { return }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         let row = rows.firstMatch
         let tag = row.identifier
@@ -770,7 +786,7 @@ final class FingerTest: XCTestCase {
     func testTheRowOfBotsRolls() {
         continueAfterFailure = true
         launch()
-        guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
+        guard wait("dock", 40, { dock.exists && pressable(dock) }) else { return }
         choose("bot")
         wait("bot") { thing("message").exists }
         let names = ["q7xk2m", "w8dk3r", "n4vz7p", "h2yt9c"]
@@ -778,7 +794,7 @@ final class FingerTest: XCTestCase {
             touch("fab")
             wait("keyboard for the name") { keyboard.exists }
             app.typeText(name + "\n")
-            wait("named bot") { !keyboard.exists && thing("fab").isHittable }
+            wait("named bot") { !keyboard.exists && pressable(thing("fab")) }
             touch("bot-pill")
             touch("menu:下のタブに表示")
             wait("closed menu") { !thing("menu:下のタブに表示").exists }
@@ -820,24 +836,24 @@ final class FingerTest: XCTestCase {
         press()
         guard wait("notice of \(name)", 20, { noticed }) else { return }
         noticeOK.tap()
-        wait("app in front after \(name)", 20) { !noticed && app.state == .runningForeground && thing("color:teal").isHittable }
+        wait("app in front after \(name)", 20) { !noticed && app.state == .runningForeground && pressable(thing("color:teal")) }
     }
 
     @MainActor
     func testTheChosenIconIsWornOnTheHomeScreen() {
         continueAfterFailure = false
         launch()
-        wait("dock", 40) { dock.exists && dock.isHittable }
+        wait("dock", 40) { dock.exists && pressable(dock) }
         touch("設定")
         wait("settings") { thing("dialog-title").exists }
         let opener = thing("app-icon")
         say("settings \(reach())")
-        for _ in 0..<25 where !(opener.exists && opener.isHittable) { drag(CGVector(dx: 0.6, dy: 0.7), CGVector(dx: 0.6, dy: 0.45), .slow) }
+        for _ in 0..<25 where !(opener.exists && pressable(opener)) { drag(CGVector(dx: 0.6, dy: 0.7), CGVector(dx: 0.6, dy: 0.45), .slow) }
         say("settings \(reach())")
         XCTAssert(thing("dialog-title").exists, "settings stay open while they scroll")
         touch("app-icon")
         let icons = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'app-icon:' AND identifier != 'app-icon:'"))
-        wait("icons") { icons.firstMatch.exists && icons.firstMatch.isHittable }
+        wait("icons") { icons.firstMatch.exists && pressable(icons.firstMatch) }
 
         changesTheHomeScreen("the icon") { icons.firstMatch.tap() }
         changesTheHomeScreen("the color") { touch("color:teal") }
