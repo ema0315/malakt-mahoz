@@ -197,6 +197,12 @@ impl Chat {
         Some((at, text(&self.items()[at])?))
     }
 
+    pub fn seated(&self, at: usize, said: Option<i64>) -> usize {
+        let is_it = |item: &Value| item["k"] == "user" && item["at"].as_i64() == said;
+        let found = said.and_then(|_| self.items().iter().position(is_it));
+        found.unwrap_or(at)
+    }
+
     pub fn row_of(&self, at: usize) -> usize {
         let queued = self.queued.iter().find(|(_, one)| *one == at as u64);
         queued.filter(|_| self.in_app()).map_or(at, |&(row, _)| row)

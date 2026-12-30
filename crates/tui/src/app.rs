@@ -2934,6 +2934,10 @@ impl App {
                 if let Some((at, text)) = chat.editable() {
                     *editor = Editor::with(&text);
                     editor.editing = Some((id.clone(), at));
+                    editor.said = chat
+                        .items()
+                        .get(chat.row_of(at))
+                        .and_then(|one| one["at"].as_i64());
                     *back = 0;
                 }
             }
@@ -2957,9 +2961,11 @@ impl App {
                 let editing = editor.editing.take();
                 let text = editor.take();
                 if let Some((_, at)) = editing.filter(|(chat, _)| chat == id) {
+                    let said = editor.said;
+                    let at = self.chats.get(id).map_or(at, |chat| chat.seated(at, said));
                     if let Some(text) = self.rewrite(id, at, text) {
                         *editor = Editor::with(&text);
-                        editor.editing = Some((id.clone(), at));
+                        (editor.editing, editor.said) = (Some((id.clone(), at)), said);
                     }
                 } else if let Some(text) = self.send(id, text) {
                     *editor = Editor::with(&text);
