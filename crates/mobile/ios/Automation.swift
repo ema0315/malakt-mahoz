@@ -22,6 +22,16 @@ struct Beside: Layout {
     let gap: CGFloat
     let least: CGFloat
     var drop: CGFloat = 0
+    var level = false
+
+    private func drops(_ wide: CGFloat, _ items: Subviews) -> (CGFloat, CGFloat) {
+        guard level else { return (drop, 0) }
+        let name = items[0].dimensions(in: ProposedViewSize(width: lead, height: nil))
+        let value = items[1].dimensions(in: ProposedViewSize(width: wide - lead - gap, height: nil))
+        let (first, second) = (name[VerticalAlignment.firstTextBaseline], value[VerticalAlignment.firstTextBaseline])
+        guard first < name.height, second < value.height else { return (drop, 0) }
+        return (max(0, second - first), max(0, first - second))
+    }
 
     private func parted(_ wide: CGFloat) -> Bool { wide - lead - gap >= least }
 
@@ -36,7 +46,8 @@ struct Beside: Layout {
         if parted(wide) {
             let left = subviews[0].sizeThatFits(ProposedViewSize(width: lead, height: nil))
             let right = subviews[1].sizeThatFits(ProposedViewSize(width: wide - lead - gap, height: nil))
-            return CGSize(width: wide, height: max(left.height + drop, right.height))
+            let (down, under) = drops(wide, subviews)
+            return CGSize(width: wide, height: max(left.height + down, right.height + under))
         }
         let whole = ProposedViewSize(width: wide, height: nil)
         return CGSize(width: wide, height: subviews[0].sizeThatFits(whole).height + s(1) + subviews[1].sizeThatFits(whole).height)
@@ -45,8 +56,9 @@ struct Beside: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         if parted(bounds.width) {
-            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + drop), anchor: .topLeading, proposal: ProposedViewSize(width: lead, height: nil))
-            let right = CGPoint(x: bounds.minX + lead + gap, y: bounds.minY)
+            let (down, under) = drops(bounds.width, subviews)
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + down), anchor: .topLeading, proposal: ProposedViewSize(width: lead, height: nil))
+            let right = CGPoint(x: bounds.minX + lead + gap, y: bounds.minY + under)
             subviews[1].place(at: right, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width - lead - gap, height: nil))
             return
         }
@@ -69,7 +81,7 @@ struct Lined<Content: View>: View {
 
     var body: some View {
         let _ = look
-        Beside(lead: u(88), gap: s(2), least: u(100)) {
+        Beside(lead: u(88), gap: s(2), least: u(100), level: true) {
             Quiet(name, size: Size.SM).padding(.top, s(1))
             ZStack(alignment: .topLeading) { content }
         }

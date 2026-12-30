@@ -3627,7 +3627,8 @@ impl MainView {
             .into_iter()
             .map(|s| (SharedString::from(s.label()), q.sort == s, s))
             .collect();
-        let narrowed = q.active_count() - usize::from(!q.q.trim().is_empty());
+        let narrowed =
+            q.in_place(self.nav == Nav::All).active_count() - usize::from(!q.q.trim().is_empty());
         let label: SharedString = if narrowed == 0 {
             say!("絞り込み").into()
         } else {
@@ -3821,6 +3822,21 @@ impl MainView {
                 |this, v| this.query.time = v,
                 cx,
             ))
+            .when(self.nav == Nav::All, |d| {
+                let mut options = vec![(view::WorkspaceFilter::All, say!("すべて").to_owned())];
+                options.extend(view::workspace_choices(&self.workspaces));
+                let options = options
+                    .into_iter()
+                    .map(|(value, label)| (label.into(), q.workspace == value, value))
+                    .collect();
+                d.child(self.filter_select(
+                    "f-workspace",
+                    say!("ワークスペース"),
+                    options,
+                    |this, v| this.query.workspace = v,
+                    cx,
+                ))
+            })
     }
 
     fn render_bulk_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -3906,7 +3922,7 @@ impl MainView {
 
     fn render_list(&self, table: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        let active = self.query.active_count();
+        let active = self.query.in_place(self.nav == Nav::All).active_count();
         let tab = |id: &'static str,
                    icon: &'static str,
                    label: &'static str,
@@ -4040,7 +4056,10 @@ impl MainView {
                 .py_8()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(view::empty_text(&self.tasks, &self.query))
+                .child(view::empty_text(
+                    &self.tasks,
+                    &self.query.in_place(self.nav == Nav::All),
+                ))
                 .when(active > 0, |d| {
                     d.child(feel::gloss(
                         button("clear-filters")

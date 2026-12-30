@@ -8,7 +8,10 @@ use malakt_core::{
     columns::{self, Column},
     estimate::elapsed_label,
     feel, timing,
-    view::{self, AssigneeFilter, ListQuery, ListRow, Priority, Sort, Tab, TimeFilter, Timing},
+    view::{
+        self, AssigneeFilter, ListQuery, ListRow, Priority, Sort, Tab, TimeFilter, Timing,
+        WorkspaceFilter,
+    },
     Id, Role, Scope, Status, Task, Workspace,
 };
 use serde::Deserialize;
@@ -124,6 +127,7 @@ pub struct Query {
     priority: Option<u8>,
     label: Option<String>,
     time: Option<usize>,
+    workspace: String,
     sort: usize,
     descending: bool,
     open: HashSet<Id>,
@@ -143,6 +147,7 @@ impl Default for Query {
             priority: None,
             label: None,
             time: None,
+            workspace: String::new(),
             sort: 0,
             descending: false,
             open: HashSet::new(),
@@ -184,6 +189,7 @@ impl Query {
             priority: self.priority.map(Priority::of),
             category: self.label.clone(),
             time: self.time.and_then(|i| TimeFilter::ALL.get(i).copied()),
+            workspace: WorkspaceFilter::parse(&self.workspace),
             sort: Sort::ALL.get(self.sort).copied().unwrap_or_default(),
             descending: self.descending,
         }
@@ -381,21 +387,42 @@ fn selects(
             .enumerate()
             .map(|(i, f)| (f.label().into(), json!(i))),
     );
-    vec![
+    let mut menus = vec![
         select("status", say!("状態"), &json!(query.status), status),
         select("assignee", say!("担当"), &json!(query.assignee), people),
         select("role", say!("自分の役"), &json!(query.role), roles),
         select("priority", say!("優先度"), &json!(query.priority), priority),
         select("label", say!("ラベル"), &json!(query.label), category),
         select("time", say!("予想工数"), &json!(query.time), time),
-        sorts(query, columns),
-    ]
+    ];
+    if matches!(scope_of(&query.scope), Scope::All) {
+        let mut spaces = every(json!(""));
+        spaces.extend(
+            view::workspace_choices(&ctx.workspaces)
+                .into_iter()
+                .map(|(value, label)| (label, json!(value.as_str()))),
+        );
+        let current = json!(query.workspace);
+        menus.push(select(
+            "workspace",
+            say!("ワークスペース"),
+            &current,
+            spaces,
+        ));
+    }
+    menus.push(sorts(query, columns));
+    menus
 }
 
-pub fn list(ctx: &Ctx<'_>, query: Query) -> Result<Value> {
+pub fn list(ctx: &Ctx<'_>, mut query: Query) -> Result<Value> {
     let place = target_of(&query.scope).and_then(|id| ctx.space(id));
     let tasks = ctx.s.listed_tasks(scope_of(&query.scope))?;
-    let filters = query.filters();
+    let mut chosen = query.filters();
+    chosen.forget_missing(&ctx.workspaces);
+    query.workspace = chosen.workspace.as_str().to_owned();
+    let filters = chosen
+        .in_place(matches!(scope_of(&query.scope), Scope::All))
+        .into_owned();
     let active = filters.active_count() > 0;
     let (counts, outline) = view::Listing::default().read(&view::Source {
         tasks: &tasks,

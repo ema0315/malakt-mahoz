@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -1479,6 +1480,23 @@ open class NativeTest : Screens() {
                 val value = baselines("移動").single()
                 val nearest = baselines("ワークスペース").minOf { abs(it - value) }
                 assertTrue("$system $nearest", nearest <= ui.density.density * 2)
+            }
+        } finally { on { Look.system = before } }
+    }
+
+    @Test fun theNameOfARowIsLevelWithATallerValue() {
+        ui.runOnUiThread {
+            ui.activity.setContent {
+                Lined("吾輩は") { Box(Modifier.height(48.dp), contentAlignment = Alignment.CenterStart) { Txt("猫である") } }
+            }
+        }
+        val before = Look.system
+        try {
+            for (system in listOf(1f, 2f)) {
+                on { Look.system = system }
+                ui.waitForIdle()
+                val apart = abs(baselines("吾輩は").single() - baselines("猫である").single())
+                assertTrue("$system $apart", apart <= ui.density.density * 2)
             }
         } finally { on { Look.system = before } }
     }

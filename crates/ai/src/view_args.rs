@@ -1,6 +1,6 @@
 use malakt_core::{
     columns::{Column, TableColumn, COLUMN_MAX, COLUMN_MIN},
-    view::{AssigneeFilter, ListQuery, Priority, Sort, Tab, TimeFilter},
+    view::{AssigneeFilter, ListQuery, Priority, Sort, Tab, TimeFilter, WorkspaceFilter},
     Status,
 };
 use malakt_words::say;
@@ -158,6 +158,7 @@ pub fn arrange_list(
     args: &Value,
     people: &[&str],
     categories: &[String],
+    workspaces: &[&str],
 ) -> Result<(), String> {
     if bool_arg(args, "clear_filters")? == Some(true) {
         q.clear_filters();
@@ -232,6 +233,23 @@ pub fn arrange_list(
         Some(Value::String(s)) => q.time = Some(parse_in(&TIME_FILTERS, s, "time")?),
         Some(other) => return Err(format!("time が正しくありません: {other}")),
     }
+    match args.get("workspace") {
+        None => {}
+        Some(Value::Null) => q.workspace = WorkspaceFilter::All,
+        Some(Value::String(s)) => {
+            q.workspace = match s.as_str() {
+                "" | "all" => WorkspaceFilter::All,
+                "unfiled" => WorkspaceFilter::Unfiled,
+                id => {
+                    if !workspaces.contains(&id) {
+                        return Err(say!("ワークスペースが見つかりません: {id}", id));
+                    }
+                    WorkspaceFilter::Only(id.to_owned())
+                }
+            }
+        }
+        Some(other) => return Err(format!("workspace が正しくありません: {other}")),
+    }
     if let Some(sort) = str_arg(args, "sort") {
         q.sort = parse_in(&SORTS, sort, "sort")?;
     }
@@ -257,7 +275,7 @@ mod tests {
     fn a_list_is_narrowed_to_a_known_person() {
         let mut query = ListQuery::default();
         let args = json!({"assignee": "q7xk2mvp"});
-        arrange_list(&mut query, &args, &["q7xk2mvp"], &[]).unwrap();
+        arrange_list(&mut query, &args, &["q7xk2mvp"], &[], &[]).unwrap();
         assert_eq!(query.assignee, AssigneeFilter::Person("q7xk2mvp".into()));
     }
 }

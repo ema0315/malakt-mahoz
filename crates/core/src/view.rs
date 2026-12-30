@@ -1,5 +1,5 @@
 use malakt_words::{mark, say};
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -152,6 +152,79 @@ pub enum AssigneeFilter {
     Person(Id),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WorkspaceFilter {
+    #[default]
+    All,
+    Unfiled,
+    Only(Id),
+}
+
+impl WorkspaceFilter {
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "" => Self::All,
+            "none" => Self::Unfiled,
+            id => Self::Only(id.to_owned()),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::All => "",
+            Self::Unfiled => "none",
+            Self::Only(id) => id,
+        }
+    }
+
+    pub fn within(&self, workspaces: &[Workspace]) -> HashSet<Id> {
+        let Self::Only(root) = self else {
+            return HashSet::new();
+        };
+        let mut children: HashMap<&str, Vec<&Id>> = HashMap::new();
+        for w in workspaces {
+            if let Some(parent) = w.parent_id.as_deref() {
+                children.entry(parent).or_default().push(&w.id);
+            }
+        }
+        let mut found = HashSet::from([root.clone()]);
+        let mut next = vec![root.as_str()];
+        while let Some(id) = next.pop() {
+            for &child in children.get(id).into_iter().flatten() {
+                if found.insert(child.clone()) {
+                    next.push(child);
+                }
+            }
+        }
+        found
+    }
+}
+
+pub fn workspace_choices(workspaces: &[Workspace]) -> Vec<(WorkspaceFilter, String)> {
+    let mut sorted: Vec<&Workspace> = workspaces.iter().collect();
+    sorted.sort_by_key(|w| (w.position, w.id.as_str()));
+    let listed = |id: &str| workspaces.iter().any(|w| w.id == id);
+    let mut stack: Vec<&Workspace> = sorted
+        .iter()
+        .rev()
+        .copied()
+        .filter(|w| !w.parent_id.as_deref().is_some_and(listed))
+        .collect();
+    let paths = workspace_paths(workspaces);
+    let mut out = vec![(WorkspaceFilter::Unfiled, say!("未所属").to_owned())];
+    let mut seen = HashSet::new();
+    while let Some(w) = stack.pop() {
+        if !seen.insert(w.id.as_str()) {
+            continue;
+        }
+        let path = paths.get(w.id.as_str()).cloned().unwrap_or_default();
+        out.push((WorkspaceFilter::Only(w.id.clone()), path));
+        let below = sorted.iter().rev().copied();
+        stack.extend(below.filter(|c| c.parent_id.as_ref() == Some(&w.id)));
+    }
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimeFilter {
     Estimated,
@@ -199,6 +272,7 @@ pub struct ListQuery {
     pub priority: Option<Priority>,
     pub category: Option<String>,
     pub time: Option<TimeFilter>,
+    pub workspace: WorkspaceFilter,
     pub sort: Sort,
     pub descending: bool,
 }
@@ -212,6 +286,25 @@ impl ListQuery {
             + usize::from(self.priority.is_some())
             + usize::from(self.category.is_some())
             + usize::from(self.time.is_some())
+            + usize::from(self.workspace != WorkspaceFilter::All)
+    }
+
+    pub fn in_place(&self, every_workspace: bool) -> Cow<'_, ListQuery> {
+        if every_workspace || self.workspace == WorkspaceFilter::All {
+            return Cow::Borrowed(self);
+        }
+        Cow::Owned(ListQuery {
+            workspace: WorkspaceFilter::All,
+            ..self.clone()
+        })
+    }
+
+    pub fn forget_missing(&mut self, workspaces: &[Workspace]) {
+        if let WorkspaceFilter::Only(id) = &self.workspace {
+            if !workspaces.iter().any(|w| &w.id == id) {
+                self.workspace = WorkspaceFilter::All;
+            }
+        }
     }
 
     pub fn clear_filters(&mut self) {
@@ -330,6 +423,7 @@ struct Sieve<'a> {
     needle: Needle,
     texts: Option<&'a [Arc<str>]>,
     spans: HashMap<usize, Option<i64>>,
+    within: HashSet<Id>,
     people: HashMap<usize, Vec<String>>,
 }
 
@@ -351,6 +445,7 @@ impl<'a> Sieve<'a> {
             needle: Needle::new(&query.q),
             texts: texts.filter(|t| t.len() == tasks.len()),
             spans: HashMap::new(),
+            within: query.workspace.within(timing.workspaces),
             people: HashMap::new(),
         }
     }
@@ -412,6 +507,11 @@ impl<'a> Sieve<'a> {
                 .category
                 .as_ref()
                 .is_none_or(|c| t.categories.contains(c))
+            && match &query.workspace {
+                WorkspaceFilter::All => true,
+                WorkspaceFilter::Unfiled => t.workspace_id.is_none(),
+                WorkspaceFilter::Only(_) => t.places().any(|id| self.within.contains(id)),
+            }
             && query.time.is_none_or(|f| match f {
                 TimeFilter::Estimated => t.estimate.is_some(),
                 TimeFilter::NotEstimated => t.estimate.is_none(),

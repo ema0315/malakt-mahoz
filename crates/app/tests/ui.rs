@@ -18395,7 +18395,7 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext) {
-    use malakt_core::view::{Sort, TimeFilter};
+    use malakt_core::view::{Sort, TimeFilter, WorkspaceFilter};
     start(cx);
     let (window, view) = open(cx, wide());
     cx.update(|cx| {
@@ -18429,6 +18429,12 @@ fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext)
     pick(cx, window, "予想工数なし");
     assert_eq!(titles(cx), ["q8tz"]);
     click(cx, window, "f-time-clear");
+    assert_eq!(titles(cx).len(), 2);
+
+    click(cx, window, "f-workspace");
+    pick(cx, window, "未所属");
+    cx.update(|cx| assert_eq!(view.read(cx).query.workspace, WorkspaceFilter::Unfiled));
+    click(cx, window, "f-workspace-clear");
     assert_eq!(titles(cx).len(), 2);
 
     click(cx, window, "f-sort");

@@ -35,7 +35,7 @@ struct App: View {
         case "light": Look.dark = false
         default: Look.dark = scheme == .dark
         }
-        Look.system = UIFontMetrics.default.scaledValue(for: 17) / 17
+        Look.system = UIFontMetrics.default.scaledValue(for: 17, compatibleWith: m.stage?.traitCollection) / 17
         Look.still = still
         Look.solid = solid
         Look.sharp = contrast == .increased
