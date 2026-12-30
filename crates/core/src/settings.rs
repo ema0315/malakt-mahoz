@@ -80,6 +80,7 @@ impl Switch {
 }
 
 pub const CARDS: Switch = Switch::marked("Cards", "list.cards");
+pub const PHONE_CARDS: Switch = Switch::kept("Cards", "mobile.cards", true);
 pub const FLOAT: Switch = Switch::marked("Float", "panels.float");
 pub const OVERLAY: Switch = Switch {
     id: "Overlay",

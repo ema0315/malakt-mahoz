@@ -470,7 +470,7 @@ mod tests {
         let mut now = read(&s, "get_customization", &json!({})).unwrap();
         now.as_object_mut().unwrap().remove("themes");
         let stock = json!({"mode":"system","scene":"none","clear":settings::CLEAR.standard,
-            "blur":settings::BLUR.standard,"cards":false,"floating":false,"density":"standard",
+            "blur":settings::BLUR.standard,"cards":true,"floating":false,"density":"standard",
             "text_size":100,"feel":"standard","due_format":"date","chat_time":"relative",
             "accent":null,
             "light_background":null,"dark_background":null,"app_name":null,"show_app_name":true});

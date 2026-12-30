@@ -41,8 +41,15 @@ const TEXT: &[(&str, &str)] = &[
     ("AiShell", super::pcs::SHELL),
     ("AiAccount", super::pcs::GH),
 ];
+fn local(row: Switch) -> Switch {
+    match row == settings::CARDS {
+        true => super::cards_switch(),
+        false => row,
+    }
+}
+
 pub fn switched(s: &Store, row: Switch) -> Result<bool> {
-    if super::on_desktop() {
+    if super::on_desktop() || row == settings::PHONE_CARDS {
         return row.read(s);
     }
     let earlier = match row {
@@ -65,7 +72,7 @@ pub fn fields(s: &Store, f: &mut Form) -> Result<()> {
             vec![],
         );
     }
-    for row in SWITCHES {
+    for row in SWITCHES.map(local) {
         f.flag(row.id, switched(s, row)?);
     }
     f.flag("Download1", s.setting(ASK_WHERE)?.is_none_or(|v| v == "1"));
@@ -210,7 +217,7 @@ pub fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             .parse::<bool>()
             .map_err(|_| invalid(say!("選んだものが見つかりません。選び直してください")))
     };
-    for row in SWITCHES {
+    for row in SWITCHES.map(local) {
         if changed(row.id) {
             row.write(s, on(row.id)?)?;
         }
