@@ -3505,11 +3505,14 @@
     {
       "name": "view_image",
       "group": "data",
-      "description": "ユーザーの PC の画像ファイルを自分の目で見る。path は絶対パス。画像そのものが次の入力に入るので、中身を読める。スクリーンショットや、ほかのツールで保存した画像を確かめるときに使う。",
+      "description": "ユーザーの PC の画像・PDF・動画・音声のファイルを自分で見る。path は絶対パス。中身が次の入力に入るので読める。スクリーンショットや、ほかのツールで保存したファイルを確かめるときに使う。pages は PDF のページで、「3」か「11-20」の形。一度に 10 ページまで。",
       "input_schema": {
         "type": "object",
         "properties": {
           "path": {
+            "type": "string"
+          },
+          "pages": {
             "type": "string"
           }
         },

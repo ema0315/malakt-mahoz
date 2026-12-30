@@ -72,6 +72,11 @@ impl FilePart {
     pub fn is_image(&self) -> bool {
         self.kind == Kind::Image
     }
+
+    pub fn is_av(&self) -> bool {
+        self.kind == Kind::Other
+            && (self.mime.starts_with("video/") || self.mime.starts_with("audio/"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -687,17 +692,56 @@ impl Shelf {
         })
     }
 
-    pub fn view(&self, path: &Path) -> Result<String, String> {
+    pub fn view(&self, path: &Path, pages: Option<&str>) -> Result<String, String> {
         let part = self.put_path(path)?;
-        if !part.is_image() || part.data.is_none() {
-            return Err(say!("「{name}」は画像として見られません", name = part.name));
+        if part.mime == "application/pdf" {
+            return self.view_pdf(part, pages);
+        }
+        if pages.is_some() {
+            return Err(say!("pages は PDF でだけ指定できます").into());
+        }
+        if !(part.is_image() && part.data.is_some() || part.is_av()) {
+            return Err(say!(
+                "「{name}」は開けません。開けるのは画像・PDF・動画・音声です",
+                name = part.name
+            ));
         }
         Ok(part.to_json().to_string())
     }
 
-    pub fn viewed(&self, output: &str) -> Option<FilePart> {
-        let part = self.load(&serde_json::from_str(output).ok()?);
-        (part.is_image() && part.data.is_some()).then_some(part)
+    fn view_pdf(&self, part: FilePart, pages: Option<&str>) -> Result<String, String> {
+        if pages.is_none() && part.data.is_some() {
+            return Ok(part.to_json().to_string());
+        }
+        let bytes = std::fs::read(&part.path)
+            .map_err(|e| say!("「{name}」を読めませんでした: {e}", name = part.name, e))?;
+        let read = crate::pdf::read_pages(&part.name, bytes, self, pages, Default::default())?;
+        let mut files = Vec::new();
+        if !read.text.is_empty() {
+            let name = format!("{}-{}.txt", stem(&part.name), pages.unwrap_or("text"));
+            files.push(self.put(&name, read.text.into_bytes())?.to_json());
+        }
+        files.extend(read.pages.iter().map(FilePart::to_json));
+        if files.is_empty() {
+            return Err(say!(
+                "「{name}」の PDF を読めませんでした",
+                name = part.name
+            ));
+        }
+        Ok(json!({ "files": files, "note": read.note }).to_string())
+    }
+
+    pub fn viewed(&self, output: &str) -> Vec<FilePart> {
+        let Ok(output) = serde_json::from_str::<Value>(output) else {
+            return Vec::new();
+        };
+        let files = output["files"].as_array().cloned();
+        files
+            .unwrap_or_else(|| vec![output])
+            .iter()
+            .map(|file| self.load(file))
+            .filter(|p| p.data.is_some() || p.text.is_some() || p.is_av())
+            .collect()
     }
 
     pub fn load(&self, v: &Value) -> FilePart {
@@ -1025,6 +1069,20 @@ pub fn data_url(mime: &str, data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pdf_is_viewed_by_the_pages_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("h4nd.pdf");
+        std::fs::write(&source, crate::pdf::sample::pdf(12)).unwrap();
+        let shelf = Shelf::new(dir.path().join("shelf"));
+        let whole = shelf.viewed(&shelf.view(&source, None).unwrap());
+        assert_eq!(whole.len(), 1);
+        let asked = shelf.viewed(&shelf.view(&source, Some("11-12")).unwrap());
+        let names: Vec<&str> = asked.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["h4nd-11-12.txt", "h4nd-p11.jpg", "h4nd-p12.jpg"]);
+        assert!(shelf.view(&source, Some("13")).is_err());
+    }
 
     fn png(width: u32, height: u32, alpha: bool) -> Vec<u8> {
         let picture = if alpha {

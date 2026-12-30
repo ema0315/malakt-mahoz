@@ -1030,9 +1030,9 @@ op generate_speech(
   instructions?: string,
 ): void;
 
-@doc("ユーザーの PC の画像ファイルを自分の目で見る。path は絶対パス。画像そのものが次の入力に入るので、中身を読める。スクリーンショットや、ほかのツールで保存した画像を確かめるときに使う。")
+@doc("ユーザーの PC の画像・PDF・動画・音声のファイルを自分で見る。path は絶対パス。中身が次の入力に入るので読める。スクリーンショットや、ほかのツールで保存したファイルを確かめるときに使う。pages は PDF のページで、「3」か「11-20」の形。一度に 10 ページまで。")
 @inAppOnly
-op view_image(path: string): void;
+op view_image(path: string, pages?: string): void;
 
 @doc("ユーザーの PC のコーディングエージェントの CLI に作業を頼み、終わったら結果を返す。対話なしで頼む、分けられない 1 つの作業と、前の会話の続きに使う。対象や観点ごとに分けられる依頼は run_agents で並列に頼む。コードを読む・直す、プルリクエストのレビューのように、リポジトリの中での作業に使う。agent は頼む CLI で、Claude Code の claude、Antigravity の agy、pi、codex、Cursor の agent コマンドの cursor、opencode。prompt は頼む内容。dir は作業するフォルダーで、リポジトリの場所。渡さなければ、シェルの今の場所。結果には会話の ID の session_id が付く。同じ会話の続きを頼むときは、同じ agent とその session_id を渡す。options は CLI に渡すほかのオプション。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。ユーザーは、チャットに出るボタンから、この会話を対話モードで続けられる。実行の前にユーザーに確認が出る。エージェントには、アプリの中のアーティファクト、タスク、添付、会話の発言が見えない。それらを渡すときは、stage_files でファイルに書き出して、返ったパスを prompt に書く。")
 @confirm
