@@ -515,31 +515,35 @@ fn a_version_that_is_only_held_for_a_build_leaves_the_numbers_alone() {
     assert_eq!(release.version("last"), "1.4.20261210");
 }
 
-#[test]
-fn a_held_tag_is_removed_unless_its_release_was_published() {
-    for (releases, tags, deleted) in [
-        ("", "v1.4.20261209", ""),
-        (
-            "true 27",
-            "v1.4.20261209",
-            "api -X DELETE repos/q7xk2mvp/zr8w3n/releases/27\n",
-        ),
-        ("false 27", "v1.4.20261209\nv1.4.20261210", ""),
-    ] {
-        let release = Release::new();
-        release.commit("k3vd", "k3vd (#7)");
-        release.git(&["tag", "v1.4.20261209"]);
-        let head = release.commit("k3vd", "w8pz (#17)");
-        release.script(
-            "release-tag.sh",
-            &["hold", "1.4.20261210"],
-            &[("GITHUB_SHA", &head)],
-        );
-        release.script("release-tag.sh", &["tidy"], &[("RELEASES", releases)]);
-        assert_eq!(release.git(&["tag"]), tags);
-        let calls = std::fs::read_to_string(release.bin.path().join("deleted"));
-        assert_eq!(calls.unwrap_or_default(), deleted);
+fn tidies_a_held_tag(releases: &str, tags: &str, deleted: &str) {
+    let release = Release::new();
+    release.commit("k3vd", "k3vd (#7)");
+    for tag in ["v1.4.20261209", "v1.4.20261210", "v1.4.20261210.pending"] {
+        release.git(&["tag", tag]);
     }
+    release.script("release-tag.sh", &["tidy"], &[("RELEASES", releases)]);
+    assert_eq!(release.git(&["tag"]), tags);
+    let calls = std::fs::read_to_string(release.bin.path().join("deleted"));
+    assert_eq!(calls.unwrap_or_default(), deleted);
+}
+
+#[test]
+fn a_held_tag_without_a_release_is_removed() {
+    tidies_a_held_tag("", "v1.4.20261209", "");
+}
+
+#[test]
+fn a_held_tag_is_removed_with_the_draft_of_its_release() {
+    tidies_a_held_tag(
+        "true 27",
+        "v1.4.20261209",
+        "api -X DELETE repos/q7xk2mvp/zr8w3n/releases/27\n",
+    );
+}
+
+#[test]
+fn a_held_tag_is_kept_when_its_release_was_published() {
+    tidies_a_held_tag("false 27", "v1.4.20261209\nv1.4.20261210", "");
 }
 
 #[test]

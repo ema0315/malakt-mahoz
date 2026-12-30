@@ -191,31 +191,45 @@ fn code_that_does_not_compile_stops_the_commit_until_it_does() {
     assert_eq!(repo.ran(), ["compile", "format"]);
 }
 
-#[test]
-fn a_shell_variable_right_before_japanese_text_stops_the_commit() {
-    for (name, stopped) in [("$m3kq9zt", true), ("${m3kq9zt}", false)] {
-        let repo = Repo::new();
-        repo.write(
-            "scripts/q7xk2mvp.sh",
-            &format!("echo {name}吾輩は猫である\n"),
-        );
-        repo.git(&["add", "-A"]);
-        assert_eq!(!repo.hook("pre-commit", "").status.success(), stopped);
-    }
+fn commit_is_stopped_with(file: &str, text: &str) -> bool {
+    let repo = Repo::new();
+    repo.write(file, text);
+    repo.git(&["add", "-A"]);
+    !repo.hook("pre-commit", "").status.success()
 }
 
 #[test]
-fn a_test_that_changes_the_language_stops_the_commit_only_beside_other_tests() {
-    let changes = "#[test]\nfn m3kq9zt() {\n    malakt_words::show(w5tn8xj);\n}\n";
-    for (others, stopped) in [("", false), ("#[test]\nfn zr8w3n() {}\n", true)] {
-        let repo = Repo::new();
-        repo.write(
-            "crates/q7xk2mvp/tests/k3vd.rs",
-            &format!("{changes}{others}"),
-        );
-        repo.git(&["add", "-A"]);
-        assert_eq!(!repo.hook("pre-commit", "").status.success(), stopped);
-    }
+fn a_shell_variable_right_before_japanese_text_stops_the_commit() {
+    assert!(commit_is_stopped_with(
+        "scripts/q7xk2mvp.sh",
+        "echo $m3kq9zt吾輩は猫である\n"
+    ));
+}
+
+#[test]
+fn a_braced_shell_variable_before_japanese_text_does_not_stop_the_commit() {
+    assert!(!commit_is_stopped_with(
+        "scripts/q7xk2mvp.sh",
+        "echo ${m3kq9zt}吾輩は猫である\n"
+    ));
+}
+
+const CHANGES_THE_LANGUAGE: &str = "#[test]\nfn m3kq9zt() {\n    malakt_words::show(w5tn8xj);\n}\n";
+
+#[test]
+fn a_test_that_changes_the_language_alone_in_its_file_does_not_stop_the_commit() {
+    assert!(!commit_is_stopped_with(
+        "crates/q7xk2mvp/tests/k3vd.rs",
+        CHANGES_THE_LANGUAGE
+    ));
+}
+
+#[test]
+fn a_test_that_changes_the_language_beside_other_tests_stops_the_commit() {
+    assert!(commit_is_stopped_with(
+        "crates/q7xk2mvp/tests/k3vd.rs",
+        &format!("{CHANGES_THE_LANGUAGE}#[test]\nfn zr8w3n() {{}}\n")
+    ));
 }
 
 #[test]
