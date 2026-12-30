@@ -5709,17 +5709,16 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
     assert!(cell <= row, "{cell:?} > {row:?}");
 }
 
-#[gpui_kit::test]
-fn the_people_a_row_cannot_hold_are_counted_after_the_ones_it_shows(cx: &mut TestAppContext) {
-    start(cx);
+fn counts_the_people_a_row_cannot_hold_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let names: Vec<String> = (0..6)
+        .map(|at| format!("{}{at}", "吾輩は猫である".repeat(3)))
+        .collect();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let ids = (0..6)
-                .map(|at| {
-                    let name = format!("{}{at}", "吾輩は猫である".repeat(3));
-                    s.create_person(&name, false).unwrap().id
-                })
+            let ids = names
+                .iter()
+                .map(|name| s.create_person(name, false).unwrap().id)
                 .collect();
             let draft = malakt_core::TaskDraft {
                 title: "こで".into(),
@@ -5729,18 +5728,33 @@ fn the_people_a_row_cannot_hold_are_counted_after_the_ones_it_shows(cx: &mut Tes
             s.create_task(None, &draft).unwrap();
         })
     });
-    let (window, view) = open(cx, wide());
-    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
-    click(cx, window, "tab-others");
-    ui(cx, window, |window, _| {
-        let cell = window.find(("assignee", 0usize)).bounds();
-        let more = window.find("assignee-more").bounds();
-        assert!(more.right() <= cell.right(), "{more:?} {cell:?}");
-        assert!(more.bottom() <= cell.bottom(), "{more:?} {cell:?}");
-        assert!(window.try_find(("assignee-name", 5usize)).is_none());
+    let here = task_place_sized(cx, spot, win(2400., 900.));
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, "tab-others");
+    let cell = place_here(cx, &here, ("assignee", 0usize));
+    let more = place_here(cx, &here, "assignee-more");
+    assert!(more.right() <= cell.right(), "{spot:?} {more:?} {cell:?}");
+    assert!(more.bottom() <= cell.bottom(), "{spot:?} {more:?} {cell:?}");
+    assert!(
+        !found_here(cx, &here, ("assignee-name", 5usize)),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| {
+        window.pointer_move(more.center(), None, cx)
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    ui(cx, here.window, |window, _| {
+        let shown = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .any(|t| t.visible() && names.iter().all(|name| t.text().contains(name)));
+        assert!(shown, "{spot:?}");
     });
 }
-
+every_task_place!(
+    every_task_place_counts_the_people_a_row_cannot_hold_here,
+    counts_the_people_a_row_cannot_hold_here
+);
 #[gpui_kit::test]
 fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MIN};
@@ -25967,6 +25981,28 @@ fn a_single_line_property_name_sits_level_with_its_value(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn the_progress_name_sits_level_with_the_first_row_of_its_chips(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
+    let (window, view) = open(cx, win(2400., 900.));
+    quick_add(cx, window, "の掌に載せ");
+    ui(cx, window, |window, cx| tap(window, ("title", 0usize), cx));
+    for (width, wraps) in [(malakt_mahoz::state::PANEL_MIN, true), (800., false)] {
+        cx.update(|cx| view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            let first = window.find(("p-percent", 0usize)).bounds();
+            let last = window.find(("p-percent", 4usize)).bounds();
+            assert_eq!(last.top() > first.bottom(), wraps, "{first:?} {last:?}");
+        });
+        level(
+            cx,
+            window,
+            &[("property-進捗".into(), ("p-percent", 0usize).into())],
+        );
+    }
+}
+#[gpui_kit::test]
 fn a_long_workspace_name_stays_inside_the_task_detail(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
@@ -25990,9 +26026,8 @@ fn a_long_workspace_name_stays_inside_the_task_detail(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
-fn long_labels_shorten_inside_the_task_row(cx: &mut TestAppContext) {
-    start(cx);
+fn shortens_long_labels_inside_the_task_row_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::theme::{self, Choice};
     let long = "吾輩は猫である名前はまだ無い".repeat(8);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -26004,15 +26039,25 @@ fn long_labels_shorten_inside_the_task_row(cx: &mut TestAppContext) {
             db.store.create_task(None, &draft).unwrap();
         })
     });
-    let (window, view) = open(cx, wide());
-    ui(cx, window, |_, cx| {
-        view.update(cx, |v, cx| v.go(Nav::All, cx))
-    });
-    ui(cx, window, |window, _| {
-        let right = window.find(("title", 0usize)).bounds().right();
-        for at in 0..3 {
-            let label = window.find(format!("row-label-0-{at}")).bounds();
-            assert!(label.right() <= right, "{at} {label:?} {right:?}");
-        }
-    });
+    let here = task_place_sized(cx, spot, win(2400., 900.));
+    let cx = &mut here.cx(cx);
+    let right = place_here(cx, &here, ("title", 0usize)).right();
+    for at in 0..3 {
+        let label = place_here(
+            cx,
+            &here,
+            gpui_kit::SharedString::from(format!("row-label-0-{at}")),
+        );
+        assert!(label.right() <= right, "{spot:?} {at} {label:?} {right:?}");
+    }
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
+    }
 }
+every_task_place!(
+    every_task_place_shortens_long_labels_inside_the_task_row_here,
+    shortens_long_labels_inside_the_task_row_here
+);
