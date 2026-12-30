@@ -1174,7 +1174,7 @@ fn the_ai_calls_a_tool_that_the_page_offers(cx: &mut TestAppContext) {
         .calls
         .borrow()
         .iter()
-        .any(|c| c.contains(r#"start("q7xk2mvp", {"v":"w3nd8kfa"})"#)));
+        .any(|c| c.contains(r#"start("q7xk2mvp", {"v":"w3nd8kfa"}, "#)));
 }
 
 #[gpui_kit::test]
@@ -4059,6 +4059,51 @@ fn a_page_tool_answers_here(cx: &mut TestAppContext, spot: ShellSpot) {
 every_shell_place!(
     every_shell_place_calls_a_page_tool,
     a_page_tool_answers_here
+);
+
+fn a_page_tool_still_running_is_waited_for_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    let mut call = |args: Value, state: Value| {
+        *world.fake(tab).page_tool.borrow_mut() = Some(state);
+        let answer = Rc::new(RefCell::new(None));
+        let slot = answer.clone();
+        on.update(|cx| {
+            cx.spawn(async move |cx| {
+                *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
+            })
+            .detach();
+        });
+        for _ in 0..100 {
+            pump(cx, &mut on);
+            if answer.borrow().is_some() {
+                break;
+            }
+            on.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+        }
+        let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+        serde_json::from_str::<Value>(&told).unwrap()
+    };
+    let first = call(
+        json!({"tab": tab, "name": "q7xk2mvp", "input": {}}),
+        json!({"done": false}),
+    );
+    let done = call(
+        json!({"name": "q7xk2mvp", "run": first["running"]}),
+        json!({"done": true, "result": r#"{"added":"w3nd8kfa"}"#}),
+    );
+    assert_eq!(done["result"]["added"], "w3nd8kfa", "{spot:?} {first}");
+}
+every_shell_place!(
+    every_shell_place_waits_for_a_running_page_tool,
+    a_page_tool_still_running_is_waited_for_here
 );
 
 fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {

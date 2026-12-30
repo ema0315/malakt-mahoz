@@ -222,8 +222,8 @@
     throw new Error("unknown tool: " + name);
   };
 
-  const start = (name, input) => {
-    const id = ++count;
+  const start = (name, input, wanted) => {
+    const id = wanted || ++count;
     const run = { done: false };
     runs.set(id, run);
     new Promise((resolve) => resolve(call(name, input))).then(
@@ -243,11 +243,9 @@
     return id;
   };
   const poll = (id) => {
-    const run = runs.get(id);
-    if (!run) return { gone: true };
-    if (run.done) runs.delete(id);
-    return run;
+    return runs.get(id) || { gone: true };
   };
+  const forget = (id) => runs.delete(id);
 
-  Object.defineProperty(window, "__malaktWebMcp", { value: Object.freeze({ list, start, poll, ready: () => pending === 0 }) });
+  Object.defineProperty(window, "__malaktWebMcp", { value: Object.freeze({ list, start, poll, forget, ready: () => pending === 0 }) });
 })();
