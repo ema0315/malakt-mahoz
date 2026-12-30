@@ -519,12 +519,48 @@ fn said<'a>(items: &'a [Item], times: &HashMap<usize, i64>) -> Vec<Said<'a>> {
             Item::Assistant(text) => ("assistant", text.as_ref()),
             Item::Refs(_) => ("refs", ""),
             Item::Files(_) => ("files", ""),
+            Item::Made(_) => ("made", ""),
             _ => ("", ""),
         };
         let at = times.get(&ix).copied();
         Said { kind, at, text }
     };
     items.iter().enumerate().map(one).collect()
+}
+
+fn files_json(files: &[ShownFile]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "name": f.name, "path": f.path.to_string_lossy(), "image": f.image,
+            })
+        })
+        .collect()
+}
+
+fn files_from(listed: &Value) -> Vec<ShownFile> {
+    listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| ShownFile {
+            name: f["name"].as_str().unwrap_or_default().to_owned().into(),
+            path: PathBuf::from(f["path"].as_str().unwrap_or_default()),
+            image: f["image"].as_bool().unwrap_or(false),
+        })
+        .collect()
+}
+
+pub fn made_image(output: &str) -> Option<Item> {
+    let made: Value = serde_json::from_str(output).ok()?;
+    let path = PathBuf::from(made["path"].as_str()?);
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    Some(Item::Made(vec![ShownFile {
+        name: name.into(),
+        path,
+        image: true,
+    }]))
 }
 
 pub fn item_json(item: &Item) -> Value {
@@ -536,12 +572,8 @@ pub fn item_json(item: &Item) -> Value {
                 "kind": r.kind.key(), "id": r.id, "name": r.name,
             })).collect::<Vec<_>>(),
         }),
-        Item::Files(files) => serde_json::json!({
-            "k": "files",
-            "f": files.iter().map(|f| serde_json::json!({
-                "name": f.name, "path": f.path.to_string_lossy(), "image": f.image,
-            })).collect::<Vec<_>>(),
-        }),
+        Item::Files(files) => serde_json::json!({"k": "files", "f": files_json(files)}),
+        Item::Made(files) => serde_json::json!({"k": "made", "f": files_json(files)}),
         Item::Assistant(t) => serde_json::json!({"k": "assistant", "t": t}),
         Item::Choices(options) => serde_json::json!({"k": "choices", "c": options}),
         Item::Agent(run) => serde_json::json!({"k": "agent", "run": run}),
@@ -635,18 +667,8 @@ pub fn item_from(v: &Value) -> Item {
                 })
                 .collect(),
         ),
-        Some("files") => Item::Files(
-            v["f"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|f| ShownFile {
-                    name: f["name"].as_str().unwrap_or_default().to_owned().into(),
-                    path: PathBuf::from(f["path"].as_str().unwrap_or_default()),
-                    image: f["image"].as_bool().unwrap_or(false),
-                })
-                .collect(),
-        ),
+        Some("files") => Item::Files(files_from(&v["f"])),
+        Some("made") => Item::Made(files_from(&v["f"])),
         Some("assistant") => Item::Assistant(t),
         Some("thread") => Item::Thread(ThreadResult {
             chat: v["chat"].as_str().unwrap_or_default().to_owned(),
@@ -1100,6 +1122,7 @@ pub enum Item {
     User(SharedString),
     Refs(Vec<ShownRef>),
     Files(Vec<ShownFile>),
+    Made(Vec<ShownFile>),
     Assistant(SharedString),
     Choices(Vec<SharedString>),
     Tool {
@@ -13028,6 +13051,12 @@ impl Session {
                     Err(e) => failed(e),
                 }
             }
+            tools::GENERATE_IMAGE => {
+                match Self::generate_image(this, config, &call.args, cx).await {
+                    Ok(output) => Ok(Ok(output)),
+                    Err(e) => failed(e),
+                }
+            }
             tools::STAGE_FILES => match Self::stage_files(this, &call.args, cx).await {
                 Ok(output) => Ok(Ok(output)),
                 Err(e) => failed(e),
@@ -13203,6 +13232,49 @@ impl Session {
                 Ok(result.map_err(ToolError::Failed))
             }
         }
+    }
+
+    async fn generate_image(
+        this: &Live,
+        config: &AiConfig,
+        args: &Value,
+        cx: &mut AsyncApp,
+    ) -> Result<String, String> {
+        let (config, args, told) = (config.clone(), args.clone(), malakt_words::held());
+        let made = cx
+            .background_executor()
+            .spawn(told.during(async move {
+                let found = keys::lookup(&*config.keys, Provider::OpenAi, |n| (config.env)(n))?;
+                let Some((key, _)) = found else {
+                    return Err(say!(
+                        "画像の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください"
+                    )
+                    .into());
+                };
+                let Some(folder) = tools::save_dir() else {
+                    return Err(say!("ドキュメントのフォルダーがありません").into());
+                };
+                let web = malakt_ai::imagine::Web {
+                    get: &malakt_ai::http::get_text,
+                    post: &malakt_ai::http::post_json,
+                };
+                malakt_ai::imagine::run(&args, &key, &folder, &web)
+            }))
+            .await?;
+        if let Some(tokens) = made.tokens {
+            let chat = this
+                .read_with(cx, |s, _| s.chat_id().to_owned())
+                .map_err(|_| say!("会話が閉じられました"))?;
+            cx.update(|cx| {
+                crate::usage::record(Some(&chat), "openai", &made.model, tokens, cx);
+            });
+        }
+        Ok(serde_json::json!({
+            "path": made.path,
+            "model": made.model,
+            "shown": true,
+        })
+        .to_string())
     }
 
     async fn fetch(
@@ -14348,6 +14420,15 @@ fn seated_cursor_spec(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_image_is_kept_in_the_chat_as_the_reply_side_picture() {
+        let item = super::made_image(r#"{"path": "/q7xk2mvp/h3nd8wzr.png"}"#).unwrap();
+        let kept = super::item_json(&item);
+        assert_eq!(kept["k"], "made");
+        assert_eq!(kept["f"][0]["name"], "h3nd8wzr.png");
+        assert_eq!(super::item_json(&super::item_from(&kept)), kept);
+    }
+
     use super::{
         arrange_note_label, choices_follow_reply, cursor_spec, stopped_parts, Item, Output,
         ToolState, MAX_OUTPUT_BYTES, OUTPUT_HEAD_BYTES,
