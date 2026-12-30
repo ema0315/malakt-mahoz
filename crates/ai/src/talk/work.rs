@@ -185,7 +185,9 @@ impl Talk {
             false => toolbox::worker(tools.all(), names),
         };
         let given: Vec<&str> = offered.iter().map(|tool| tool.name.as_ref()).collect();
-        let mut system = format!("{WORKER_PROMPT}\n\n{}", work_lines(ask.system, &given));
+        let reach = toolbox::reach(&offered, &tools.all());
+        let reach: Vec<&str> = reach.iter().map(String::as_str).collect();
+        let mut system = format!("{WORKER_PROMPT}\n\n{}", work_lines(ask.system, &reach));
         for (_, guide) in crate::tools::guides_for(&given) {
             system.push_str("\n\n");
             system.push_str(guide.as_ref());
