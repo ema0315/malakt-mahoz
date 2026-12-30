@@ -146,7 +146,7 @@ pub fn field(s: &Store, form: &mut Form) -> Result<()> {
             .map(|n| super::option(&n.to_string(), &TextZoom::new(n).label()))
             .into(),
     );
-    let layout = if settings::CARDS.read(s)? {
+    let layout = if super::cards_switch().read(s)? {
         "cards"
     } else if settings::FLOAT.read(s)? {
         "float"
@@ -378,6 +378,28 @@ mod tests {
             assert_eq!(shown(&s), on);
         }
         assert_eq!(s.setting(settings::CARDS.key).unwrap(), None);
+    }
+
+    #[test]
+    fn the_layout_shown_as_chosen_follows_the_cards_of_the_device() {
+        let mut s = Store::open_in_memory().unwrap();
+        let layout = |s: &Store| {
+            let mut form = Form {
+                values: Values::new(),
+                fields: Vec::new(),
+                files: Vec::new(),
+            };
+            field(s, &mut form).unwrap();
+            form.values["Layouts"].clone()
+        };
+        assert_eq!(layout(&s), "cards");
+        settings::PHONE_CARDS.write(&mut s, false).unwrap();
+        assert_ne!(layout(&s), "cards");
+        crate::native::as_desktop(|| {
+            assert_ne!(layout(&s), "cards");
+            settings::CARDS.write(&mut s, true).unwrap();
+            assert_eq!(layout(&s), "cards");
+        });
     }
 
     #[test]

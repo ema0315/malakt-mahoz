@@ -15720,3 +15720,17 @@ every_place!(
     every_place_answers_progress_and_takes_a_change_of_direction,
     answers_progress_and_takes_a_change_of_direction_here
 );
+
+fn keeps_a_quote_of_a_reply_inside_its_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    world.say_back("> 吾輩は猫である。\n> 名前はまだ無い。");
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "名前はまだ無い");
+    let row = reply_row_here(cx, &here);
+    keeps_round_corners_here(cx, &here, ("ai-assistant", row), spot);
+}
+every_place!(
+    every_place_keeps_a_quote_of_a_reply_inside_its_round_corners,
+    keeps_a_quote_of_a_reply_inside_its_round_corners_here
+);
