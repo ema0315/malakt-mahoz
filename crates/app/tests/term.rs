@@ -3248,7 +3248,9 @@ fn a_shell_waiting_in_a_builtin_read_keeps_the_app_busy(cx: &mut TestAppContext)
     let (window, _view) = start(cx);
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
-            terms.set_profiles(vec![profile("bash", "/bin/bash")], cx)
+            let mut bash = profile("bash", "/bin/bash");
+            bash.args = vec!["--norc".into()];
+            terms.set_profiles(vec![bash], cx)
         });
     });
     open_terminal(cx, window);
