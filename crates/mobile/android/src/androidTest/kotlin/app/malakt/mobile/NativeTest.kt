@@ -2433,6 +2433,13 @@ open class NativeTest : Screens() {
         }
     }
 
+    @Test fun theWordsOfTheMenusAreShownWhole() {
+        tap("app-menu")
+        shownWhole("配色", "タブを追加", "bots", "通知", "プロファイル", "設定")
+        on { layers.closeMenus(); headerMenu(androidx.compose.ui.geometry.Rect.Zero) }
+        shownWhole("元に戻す", "やり直す", "新しいウィンドウ", "設定", "キー操作")
+    }
+
     @Test fun theButtonsAreWideEnoughForAFingerInEverySize() {
         val bot = namedBot()
         change("put", "kind" to "settings", "id" to "", "key" to "AiAutoRun", "value" to true)

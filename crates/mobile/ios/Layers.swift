@@ -606,7 +606,7 @@ struct Choices: View {
             if led { lead(item, color).frame(width: rem(0.75)) }
             HStack(spacing: s(2)) {
                 if let face = item.face { Speaker(face, u(20)) }
-                Txt(item.label, color: color, lines: item.whole ? nil : 1)
+                Txt(item.label, color: color)
                 if item.kind == "main" { MainStar() }
             }
             .wide()

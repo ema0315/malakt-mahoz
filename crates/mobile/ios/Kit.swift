@@ -1501,3 +1501,35 @@ func measure(_ text: String, _ size: CGFloat, bold: Bool = false, mono: Bool = f
         for window in scene.windows { window.endEditing(true) }
     }
 }
+
+struct Evenly: Layout {
+    var gap: CGFloat
+    var most = 4
+
+    private func measured(_ width: CGFloat, _ tiles: Subviews) -> (across: Int, cell: CGFloat, heights: [CGFloat]) {
+        let widest = tiles.map { $0.sizeThatFits(.unspecified).width }.max() ?? 1
+        let across = max(1, min(most, Int(width / max(1, widest))))
+        let cell = width / CGFloat(across)
+        let heights = stride(from: 0, to: tiles.count, by: across).map { start in
+            tiles[start..<min(start + across, tiles.count)].map { $0.sizeThatFits(ProposedViewSize(width: cell, height: nil)).height }.max() ?? 0
+        }
+        return (across, cell, heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let heights = measured(width, subviews).heights
+        return CGSize(width: width, height: heights.reduce(0, +) + gap * CGFloat(max(0, heights.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (across, cell, heights) = measured(bounds.width, subviews)
+        var y = bounds.minY
+        for (line, high) in heights.enumerated() {
+            for column in 0..<across where line * across + column < subviews.count {
+                subviews[line * across + column].place(at: CGPoint(x: bounds.minX + cell * (CGFloat(column) + 0.5), y: y), anchor: .top, proposal: ProposedViewSize(width: cell, height: nil))
+            }
+            y += high + gap
+        }
+    }
+}

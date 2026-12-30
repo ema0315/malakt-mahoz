@@ -311,12 +311,11 @@ private fun AppMenu(m: Mobile, at: Rect, page: Browsing?) {
                 leave { pageMenu(m, page, context, at) }
             }
         }
-        for (row in cells.chunked(4)) Row(Modifier.fillMaxWidth()) {
-            for ((name, button) in row) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        Evenly(gap = s(2)) {
+            for ((name, button) in cells) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 button()
-                Txt(name, size = Size.XS, lines = 1)
+                Txt(name, Modifier.padding(horizontal = s(1)), Size.XS)
             }
-            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -383,7 +382,7 @@ private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
                 ) {
                     if (item.face != null) Face(item.face, rem(1.1f))
                     else Icon(item.icon, size = rem(1.1f), tint = item.tint ?: C.foreground)
-                    Txt(item.label, Modifier.weight(1f), lines = 1)
+                    Txt(item.label, Modifier.weight(1f))
                 }
             }
         }

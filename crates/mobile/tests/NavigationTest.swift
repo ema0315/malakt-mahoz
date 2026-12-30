@@ -3154,6 +3154,14 @@ private let turnLimit = 120
             small = orb
         }
         await capture("buttons-largest")
+        await tap("app-menu")
+        let names = ["配色", "タブを追加", "bots", "通知", "プロファイル", "設定"]
+        await wait("app menu", 5) { names.allSatisfy { button($0) != nil } }
+        if let first = button("配色")?.rect, let next = button("タブを追加")?.rect {
+            let cell = next.midX - first.midX
+            for name in names { check(measure(tr(name), Size.XS) <= cell, "\(name) whole in a cell of \(cell)") }
+        }
+        m.layers.closeMenus()
         for (room, orbs) in [(355, 4), (355, 3), (600, 4)] as [(CGFloat, Int)] {
             let orb = orbThatFits(room, orbs: orbs, pill: 61, most: 64)
             check(orb >= TOUCH && CGFloat(orbs) * (orb + u(4)) + 61 + Capped.words(orb) <= room, "buttons of \(orb) in \(room)")
