@@ -1397,6 +1397,7 @@ private struct Bars: View {
         let _ = look
         let bars = chart.rows("bars")
         let step = max(1, (bars.count + 7) / 8)
+        let rows = step == 1 && bars.count > 4 && Look.wide < 600 ? 2 : 1
         VStack(alignment: .leading, spacing: s(1.5)) {
             HStack(alignment: .firstTextBaseline, spacing: s(2)) {
                 Txt(chart.text("name")).wide()
@@ -1404,10 +1405,14 @@ private struct Bars: View {
             }
             HStack(alignment: .bottom, spacing: u(2)) { ForEach(Array(bars.indices), id: \.self) { bar(bars[$0]) } }
                 .frame(height: high, alignment: .bottom).wide().bottomLine()
-            HStack(spacing: u(2)) {
-                ForEach(Array(bars.indices), id: \.self) { at in
-                    Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: letters(Size.XS) * 1.618)
-                        .overlay { if (bars.count - 1 - at) % step == 0 { Quiet(bars[at].text("name"), lines: 1).fixedSize() } }
+            VStack(spacing: 0) {
+                ForEach(0..<rows, id: \.self) { line in
+                    HStack(spacing: u(2)) {
+                        ForEach(Array(bars.indices), id: \.self) { at in
+                            Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: letters(Size.XS) * 1.618)
+                                .overlay { if (bars.count - 1 - at) % step == 0 && at % rows == line { Quiet(bars[at].text("name"), lines: 1).fixedSize() } }
+                        }
+                    }
                 }
             }
         }
