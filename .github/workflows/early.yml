@@ -18,9 +18,35 @@ permissions:
   contents: read
 
 jobs:
+  open:
+    name: ビルドの前にプレリリースを作る
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: early-open-${{ inputs.os }}
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.open.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+      - id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          NAME: ${{ inputs.os }}
+        run: sh scripts/early.sh open "$COMMIT" "$NAME"
+
   wait:
     name: 手元の Mac が空くのを待つ
-    if: inputs.os == 'macos-aarch64' || inputs.os == 'ios-arm64'
+    needs: open
+    if: needs.open.outputs.tag && (inputs.os == 'macos-aarch64' || inputs.os == 'ios-arm64')
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:
@@ -37,8 +63,8 @@ jobs:
 
   build:
     name: ビルド（${{ inputs.os }}）
-    needs: wait
-    if: ${{ !cancelled() && (needs.wait.result == 'success' || needs.wait.result == 'skipped') }}
+    needs: [open, wait]
+    if: ${{ !cancelled() && needs.open.outputs.tag && (needs.wait.result == 'success' || needs.wait.result == 'skipped') }}
     runs-on: ${{ fromJSON((inputs.os == 'macos-aarch64' || inputs.os == 'ios-arm64') && '["self-hosted","macOS"]' || inputs.os == 'windows-x86_64' && '"windows-latest"' || '"ubuntu-24.04"') }}
     timeout-minutes: 60
     permissions:
@@ -115,7 +141,7 @@ jobs:
 
   publish:
     name: プレリリースに載せる
-    needs: build
+    needs: [open, build]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.yielded != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -139,16 +165,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
           NAME: ${{ inputs.os }}
-        run: sh scripts/early.sh publish "$COMMIT" "$NAME"
+          TAG: ${{ needs.open.outputs.tag }}
+        run: sh scripts/early.sh publish "$COMMIT" "$NAME" "$TAG"
 
   again:
     name: 手元の Mac を譲ったのでやり直す
-    needs: build
+    needs: [open, build]
     if: ${{ !cancelled() && needs.build.outputs.yielded == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
       actions: write
     steps:
       - uses: actions/checkout@v7
@@ -156,4 +183,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
           NAME: ${{ inputs.os }}
-        run: sh scripts/early.sh again "$COMMIT" "$NAME"
+          TAG: ${{ needs.open.outputs.tag }}
+        run: sh scripts/early.sh again "$COMMIT" "$NAME" "$TAG"
+
+  close:
+    name: 配布物のないプレリリースを消す
+    needs: [open, build, publish]
+    if: ${{ always() && needs.open.outputs.tag && needs.publish.result != 'success' && needs.build.outputs.yielded != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.open.outputs.tag }}
+        run: sh scripts/early.sh close "$TAG"

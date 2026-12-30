@@ -7,7 +7,14 @@ feature=機能
 month() { echo "${MALAKT_MONTH:-$(TZ=JST-9 date +%Y%m)}"; }
 last() {
   git ls-remote --tags origin |
-    sed -nE 's#^[^[:space:]]+[[:space:]]+refs/tags/v([0-9]+\.[0-9]+\.[0-9]{8})$#\1#p' |
+    awk '
+      sub(/^refs\/tags\/v/, "", $2) {
+        if (sub(/\.pending$/, "", $2)) held[$2] = 1
+        else seen[$2] = 1
+      }
+      END { for (version in seen) if (!(version in held)) print version }
+    ' |
+    sed -nE '/^[0-9]+\.[0-9]+\.[0-9]{8}$/p' |
     sort -t. -k3,3n | tail -n 1
 }
 features_since() {
