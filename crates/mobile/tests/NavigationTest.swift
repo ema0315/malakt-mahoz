@@ -1826,7 +1826,23 @@ private let turnLimit = 120
         await wait("name of the key put back") { await access("keys").first?.text("name") == "x4jm8w" }
     }
 
+    private func nameFieldRefused() async {
+        dismissKeyboard()
+        let focus = Focus(), refusal = Refusal(), view = FocusField(frame: CGRect(x: 0, y: 0, width: 100, height: 32))
+        view.delegate = refusal
+        view.focus = focus
+        focus.view = view
+        window.addSubview(view)
+        window.layoutIfNeeded()
+        focus.request()
+        refusal.open = true
+        await wait("field taking focus after a refused request") { view.isFirstResponder }
+        view.resignFirstResponder()
+        view.removeFromSuperview()
+    }
+
     private func keyNameBroughtBack() async throws {
+        await nameFieldRefused()
         m.settings("AccessKeys")
         await tap("key-add")
         await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
@@ -5816,4 +5832,10 @@ private let turnLimit = 120
         _ = try await m.send(native("plugin", ["command": "disable", "values": ["id": made]]))
         try await m.load()
     }
+}
+
+private final class Refusal: NSObject, UITextFieldDelegate {
+    var open = false
+
+    func textFieldShouldBeginEditing(_ field: UITextField) -> Bool { open }
 }
