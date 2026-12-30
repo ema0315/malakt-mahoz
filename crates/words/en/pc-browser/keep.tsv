@@ -10,7 +10,6 @@ crates/app/src/browser.rs	action が正しくありません: {other}
 crates/app/src/browser.rs	tab が正しくありません: {v}
 crates/app/src/browser.rs	url が必要です
 crates/app/src/browser.rs	アーティファクトを保存したブラウザのペインが閉じられました: {e}
-crates/app/src/browser.rs	タブ {id} はまだ表示していません。show で表示してから操作してください
 crates/app/src/browser.rs	タブ {tab} はありません
 crates/app/src/browser.rs	PC のブラウザのタブ 
 crates/app/src/browser.rs	ブラウザのタブ 
@@ -34,3 +33,6 @@ crates/app/src/browser.rs	中身を確かめられません
 crates/app/src/browser.rs	入力の途中です
 crates/app/src/browser.rs	音や動画を再生中です
 crates/app/src/browser.rs	tabs に用事の済んだタブの番号を渡してください
+crates/app/src/browser.rs	タブ {id} には戻る先がありません
+crates/app/src/browser.rs	タブ {id} には進む先がありません
+crates/app/src/browser.rs	タブ {id} は別のウィンドウにあるため操作できません
