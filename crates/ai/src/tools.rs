@@ -4116,6 +4116,29 @@ pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
     )
 }
 
+pub const SAVE_FOLDER: &str = "malakt-mahoz";
+
+pub fn save_rule(folder: &str) -> String {
+    format!("ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
+}
+
+#[cfg(feature = "desktop")]
+pub fn save_dir() -> Option<std::path::PathBuf> {
+    dirs::document_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Documents")))
+        .map(|documents| documents.join(SAVE_FOLDER))
+}
+
+#[cfg(feature = "desktop")]
+pub fn save_note(shell: &Shell, folder: &str) -> String {
+    let place = match (shell, crate::stage::wsl_form(folder)) {
+        (Shell::Wsl { .. }, Some(wsl)) => wsl,
+        (_, Some(wsl)) => format!("{folder}（WSL からは {wsl}）"),
+        (_, None) => folder.to_owned(),
+    };
+    save_rule(&place)
+}
+
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
         "\n\nあなたは「{}」という名前の AI bot です（bot の ID: {}）。\
@@ -8202,6 +8225,29 @@ mod tests {
         assert!(note.contains(
             "WSL の Ubuntu（ユーザーが今開いているターミナルのタブと同じシェル）で動きます"
         ));
+    }
+
+    #[test]
+    fn the_folder_for_handed_files_is_named_as_the_shell_reads_it() {
+        let folder = r"C:\q7xk2mvp\malakt-mahoz";
+        let wsl = Shell::Wsl {
+            distro: "Ubuntu".into(),
+        };
+        assert_eq!(
+            save_note(&wsl, folder),
+            save_rule("/mnt/c/q7xk2mvp/malakt-mahoz")
+        );
+        assert_eq!(
+            save_note(&Shell::Cmd, folder),
+            save_rule(&format!(
+                "{folder}（WSL からは /mnt/c/q7xk2mvp/malakt-mahoz）"
+            ))
+        );
+        assert_eq!(
+            save_note(&Shell::Cmd, "/q7xk2mvp/malakt-mahoz"),
+            save_rule("/q7xk2mvp/malakt-mahoz")
+        );
+        assert!(save_dir().is_some_and(|dir| dir.ends_with(SAVE_FOLDER)));
     }
 
     #[test]

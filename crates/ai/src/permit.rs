@@ -430,8 +430,7 @@ pub fn export_path(args: &Value) -> Result<std::path::PathBuf, String> {
                 Ok(path)
             }
         }
-        _ => Ok(dirs::document_dir()
-            .or_else(dirs::home_dir)
+        _ => Ok(crate::tools::save_dir()
             .ok_or(say!("書き出す場所が決まりません。path を渡してください"))?
             .join(default_export_name())),
     }
