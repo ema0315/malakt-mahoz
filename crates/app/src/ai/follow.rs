@@ -578,6 +578,16 @@ impl Session {
         edited.is_some()
     }
 
+    pub(super) fn edit_said_in_room(
+        &mut self,
+        id: u64,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let edited = self.in_room(cx, |_, talks, chat| talks.rooms.edit_said(chat, id, text));
+        edited.is_some()
+    }
+
     pub(crate) fn again_from_phone(
         &mut self,
         workspace: Option<String>,

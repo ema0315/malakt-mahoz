@@ -501,6 +501,40 @@ fn a_waiting_message_stays_below_the_rows_added_after_it() {
 }
 
 #[test]
+fn a_waiting_message_is_rewritten_by_id_after_rows_are_added_above_it() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    rooms.show_row(CHAT, "w5t2hx8b", json!({"k": "notice", "t": THIRD}));
+    rooms.edit_said(CHAT, id, "h3nd8wzr").unwrap();
+    let state = rooms.state(CHAT).unwrap();
+    let shown: Vec<_> = texts(&state).iter().map(|(_, text)| *text).collect();
+    assert_eq!(shown, [FIRST, THIRD, "h3nd8wzr"]);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers("h3nd8wzr", reply(REPLY, &[]));
+    ended(&rooms);
+    assert_eq!(saved(&store, CHAT)["items"][1]["t"], THIRD);
+}
+
+#[test]
+fn a_message_already_sent_is_not_taken_back_and_is_rewritten_in_its_own_row() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    let id = follow(&rooms, SECOND);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    ended(&rooms);
+    assert!(rooms.waiting(CHAT, id, WaitingAct::Cancel).is_err());
+    assert!(rooms.waiting(CHAT, id, WaitingAct::Now).is_err());
+    rooms.edit_said(CHAT, id, "h3nd8wzr").unwrap();
+    let kept = saved(&store, CHAT);
+    let items = kept["items"].as_array().unwrap();
+    let said: Vec<_> = items.iter().filter(|item| item["k"] == "user").collect();
+    assert_eq!(said[0]["t"], FIRST);
+    assert_eq!(said[1]["t"], "h3nd8wzr");
+}
+
+#[test]
 fn a_reaction_put_elsewhere_stays_on_a_message_that_moved_down() {
     let (rooms, mock, store) = rooms();
     thinking(&rooms);

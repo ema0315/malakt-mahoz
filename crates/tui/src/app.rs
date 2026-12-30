@@ -2938,6 +2938,7 @@ impl App {
                         .items()
                         .get(chat.row_of(at))
                         .and_then(|one| one["at"].as_i64());
+                    editor.sent = chat.said_id(at);
                     *back = 0;
                 }
             }
@@ -2961,11 +2962,12 @@ impl App {
                 let editing = editor.editing.take();
                 let text = editor.take();
                 if let Some((_, at)) = editing.filter(|(chat, _)| chat == id) {
-                    let said = editor.said;
+                    let (said, sent) = (editor.said, editor.sent);
                     let at = self.chats.get(id).map_or(at, |chat| chat.seated(at, said));
-                    if let Some(text) = self.rewrite(id, at, text) {
+                    if let Some(text) = self.rewrite(id, at, sent, text) {
                         *editor = Editor::with(&text);
                         (editor.editing, editor.said) = (Some((id.clone(), at)), said);
+                        editor.sent = sent;
                     }
                 } else if let Some(text) = self.send(id, text) {
                     *editor = Editor::with(&text);
@@ -2975,7 +2977,13 @@ impl App {
         }
     }
 
-    fn rewrite(&mut self, id: &str, at: usize, text: String) -> Option<String> {
+    fn rewrite(
+        &mut self,
+        id: &str,
+        at: usize,
+        sent: Option<(bool, u64)>,
+        text: String,
+    ) -> Option<String> {
         let chat = self.chats.get_mut(id)?;
         let closed = match home::while_app_closed(&self.db) {
             Ok(closed) => closed,
@@ -2986,7 +2994,11 @@ impl App {
         };
         self.app_open = closed.is_none();
         if self.app_open && !chat.waiting {
-            let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text, "edit": at});
+            let mut ask =
+                json!({"do": "say", "bot": chat.bot, "chat": id, "text": text, "edit": at});
+            if let Some((true, said)) = sent {
+                ask["said"] = json!(said);
+            }
             if chat.in_app() {
                 let asked = self.ask_app(ask);
                 self.added.insert(asked, (id.to_owned(), text));
@@ -3009,7 +3021,8 @@ impl App {
             }
         }
         chat.own_ai(&self.store);
-        if let Err(error) = self.minds.edit(id, chat, at, &text) {
+        let said = sent.filter(|&(app, _)| !app).map(|(_, said)| said);
+        if let Err(error) = self.minds.edit(id, chat, at, said, &text) {
             self.notice = Some(say!("送信できませんでした。{error}", error));
             return Some(text);
         }
