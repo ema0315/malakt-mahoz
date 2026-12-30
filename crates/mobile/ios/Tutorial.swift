@@ -47,10 +47,11 @@ struct TutorialCard: View {
                 Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "tutorial-card-x", run: { m.closeTutorial() })
             }
             HStack(spacing: s(2)) {
-                Btn(tr("閉じる"), fill: .ghost, tag: "tutorial-dismiss", run: { m.closeTutorial() })
+                Btn(tr("閉じる"), fill: .ghost, tag: "tutorial-dismiss", run: { m.closeTutorial() }).fixedSize()
                 Btn(tr("チュートリアルを始める"), fill: .primary, tag: "tutorial-start", wide: true, whole: true, run: { m.startTutorial() })
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(s(3.5))
         .pane(Round.lg * 1.5, thick: .menu)
         .padding(.horizontal, 21)
