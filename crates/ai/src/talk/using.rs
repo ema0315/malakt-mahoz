@@ -358,7 +358,7 @@ impl Talk {
                 });
                 if call.name == tools::VIEW_IMAGE {
                     let shown = done.as_ref().ok();
-                    viewed.extend(shown.and_then(|output| Shelf::new("").viewed(output)));
+                    viewed.extend(shown.into_iter().flat_map(|o| Shelf::new("").viewed(o)));
                 }
                 self.keep_result(call, done);
             }

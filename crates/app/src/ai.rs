@@ -13057,10 +13057,14 @@ impl Session {
                     return failed(say!("path が必要です").into());
                 };
                 let (path, dir) = (PathBuf::from(path), files_dir());
+                let pages = call.args.get("pages").and_then(Value::as_str);
+                let pages = pages.filter(|p| !p.is_empty()).map(str::to_owned);
                 let done = cx
                     .background_executor()
                     .spawn(async move {
-                        malakt_words::built_in(|| malakt_ai::files::Shelf::new(dir).view(&path))
+                        malakt_words::built_in(|| {
+                            malakt_ai::files::Shelf::new(dir).view(&path, pages.as_deref())
+                        })
                     })
                     .await;
                 match done {

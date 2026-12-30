@@ -773,7 +773,7 @@ fn an_image_the_bot_looks_at_follows_the_tool_results_as_an_image() {
     let source = dir.path().join("q7xk2mvp.png");
     image::RgbaImage::new(2, 2).save(&source).unwrap();
     let shown = crate::files::Shelf::new(dir.path().join("shelf"))
-        .view(&source)
+        .view(&source, None)
         .unwrap();
     let calls = [(tools::VIEW_IMAGE, json!({ "gives": shown }))];
     let answers = vec![reply("", &calls), reply(TEXT, &[])];

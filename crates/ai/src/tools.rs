@@ -4008,7 +4008,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         TRASH_FILES => say!("ごみ箱へ移す").into(),
         GENERATE_SPEECH => say!("音声を生成: {text}", text = head_line(&arg("text"))),
         GENERATE_IMAGE => say!("画像を生成: {prompt}", prompt = head_line(&arg("prompt"))),
-        VIEW_IMAGE => say!("画像を見る: {path}", path = arg("path")),
+        VIEW_IMAGE => say!("ファイルを見る: {path}", path = arg("path")),
         #[cfg(feature = "desktop")]
         STAGE_FILES => crate::stage::summary(args),
         #[cfg(feature = "desktop")]
