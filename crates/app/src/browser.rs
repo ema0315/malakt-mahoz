@@ -6220,7 +6220,8 @@ struct PageRun {
     filled: page_files::Filled,
 }
 
-static PAGE_RUNS: std::sync::Mutex<Vec<PageRun>> = std::sync::Mutex::new(Vec::new());
+static PAGE_RUNS: std::sync::Mutex<Vec<std::sync::Arc<PageRun>>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn next_run() -> u64 {
     static NEXT: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
@@ -6233,10 +6234,15 @@ fn next_run() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-fn take_run(run: u64) -> Option<PageRun> {
-    let mut runs = PAGE_RUNS.lock().ok()?;
-    let at = runs.iter().position(|held| held.run == run)?;
-    Some(runs.remove(at))
+fn waited_run(run: u64) -> Option<std::sync::Arc<PageRun>> {
+    let runs = PAGE_RUNS.lock().ok()?;
+    runs.iter().find(|held| held.run == run).cloned()
+}
+
+fn end_run(run: u64) {
+    if let Ok(mut runs) = PAGE_RUNS.lock() {
+        runs.retain(|held| held.run != run);
+    }
 }
 
 pub async fn call_page_tool(
@@ -6249,7 +6255,7 @@ pub async fn call_page_tool(
         .and_then(Value::as_str)
         .ok_or_else(|| "name が必要です".to_owned())?;
     if let Some(run) = args.get("run").filter(|run| !run.is_null()) {
-        let held = run.as_u64().and_then(take_run).ok_or_else(|| {
+        let held = run.as_u64().and_then(waited_run).ok_or_else(|| {
             say!(
                 "結果を待っているページのツールに、この run はありません: {run}",
                 run
@@ -6321,17 +6327,21 @@ pub async fn call_page_tool(
     };
     let mut filled = filled;
     filled.input = Value::Null;
-    let held = PageRun {
+    let held = std::sync::Arc::new(PageRun {
         run,
         tab: id,
         filled,
-    };
+    });
+    PAGE_RUNS
+        .lock()
+        .map_err(|e| e.to_string())?
+        .push(held.clone());
     page_run(name, held, engine, waited, cx).await
 }
 
 async fn page_run(
     name: &str,
-    held: PageRun,
+    held: std::sync::Arc<PageRun>,
     engine: Rc<dyn Engine>,
     mut waited: Duration,
     cx: &mut gpui_kit::AsyncApp,
@@ -6347,14 +6357,17 @@ async fn page_run(
             break;
         };
         if state.get("gone").is_some() {
+            end_run(run);
             return Ok(json!({"tab": id, "tool": name, "navigated": true}).to_string());
         }
         if let Some(error) = state.get("error").and_then(Value::as_str) {
+            end_run(run);
             engine.eval(&forget, Box::new(|_| {}))?;
             let error = held.filled.veil(error.to_owned());
             return Err(say!("ページのツールが失敗しました: {e}", e = error));
         }
         if let Some(result) = state.get("result").and_then(Value::as_str) {
+            end_run(run);
             engine.eval(&forget, Box::new(|_| {}))?;
             let told = page_tool_result(id, name, &held.filled.veil(result.to_owned()));
             return Ok(match &held.filled.clipboard {
@@ -6365,7 +6378,6 @@ async fn page_run(
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
     }
-    PAGE_RUNS.lock().map_err(|e| e.to_string())?.push(held);
     Ok(json!({"tab": id, "tool": name, "running": run}).to_string())
 }
 

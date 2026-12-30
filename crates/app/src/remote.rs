@@ -1263,9 +1263,10 @@ impl Remote {
             .as_str()
             .and_then(|id| session.provider_named(id))
             .and_then(|provider| Some((provider.compat()?, session.shell_beside(provider))));
+        let talk = session.chat_id().to_owned();
         seat.leave(cx);
         let (agent, chosen) = found.ok_or(tell(mind::UNKNOWN))?;
-        let shell = malakt_ai::acp::sign_in_shell(agent.name)
+        let shell = malakt_ai::acp::sign_in_shell(agent.name, &talk)
             .unwrap_or_else(|| term::agent_shell(chosen.as_deref(), cx));
         let chosen = chosen.filter(|id| term::agent_shell(Some(id.as_str()), cx) == shell);
         let line = malakt_ai::acp::sign_in_line(agent.base, &shell);

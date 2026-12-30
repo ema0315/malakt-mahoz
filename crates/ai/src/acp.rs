@@ -1198,18 +1198,20 @@ pub fn is_signed_out(name: &str) -> bool {
     refused_sign_in().contains(name)
 }
 
-static SIGNED_OUT_IN: Mutex<BTreeMap<String, Shell>> = Mutex::new(BTreeMap::new());
+static SIGNED_OUT_IN: Mutex<BTreeMap<(String, String), Shell>> = Mutex::new(BTreeMap::new());
 
-fn signed_out_shells() -> std::sync::MutexGuard<'static, BTreeMap<String, Shell>> {
+fn signed_out_shells() -> std::sync::MutexGuard<'static, BTreeMap<(String, String), Shell>> {
     SIGNED_OUT_IN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn signed_out_in(name: &str, shell: &Shell) {
-    signed_out_shells().insert(name.to_owned(), shell.clone());
+pub fn signed_out_in(name: &str, chat: &str, shell: &Shell) {
+    signed_out_shells().insert((name.to_owned(), chat.to_owned()), shell.clone());
 }
 
-pub fn sign_in_shell(name: &str) -> Option<Shell> {
-    signed_out_shells().get(name).cloned()
+pub fn sign_in_shell(name: &str, chat: &str) -> Option<Shell> {
+    signed_out_shells()
+        .get(&(name.to_owned(), chat.to_owned()))
+        .cloned()
 }
 
 fn sign_in_of(program: &str) -> &'static str {
@@ -1252,6 +1254,10 @@ fn sign_in_command(command: &str, installed: &dyn Fn(&str) -> bool) -> String {
     format!("{program}{}", sign_in_of(&program))
 }
 
+fn in_sh(script: &str) -> String {
+    format!("sh -c '{script}'")
+}
+
 pub fn sign_in_line(command: &str, shell: &Shell) -> String {
     if !shell.is_wsl() {
         return sign_in_command(command, &shell::installed);
@@ -1263,11 +1269,11 @@ pub fn sign_in_line(command: &str, shell: &Shell) -> String {
             "codex-acp" => "codex",
             _ => "pi",
         };
-        return format!(
+        return in_sh(&format!(
             "if command -v {program} >/dev/null 2>&1; then {}; else {}; fi",
             sign_in_command(command, &|_| true),
             sign_in_command(command, &|_| false)
-        );
+        ));
     }
     let ways = ways(command);
     match ways.as_slice() {
@@ -1282,12 +1288,12 @@ pub fn sign_in_line(command: &str, shell: &Shell) -> String {
                     )
                 })
                 .collect();
-            format!(
+            in_sh(&format!(
                 "if command -v {} >/dev/null 2>&1; then {}; {tries}else {}; fi",
                 program(first),
                 sign_in_command(first, &|_| true),
                 sign_in_command(last, &|_| true)
-            )
+            ))
         }
         _ => sign_in_command(command, &|_| true),
     }
@@ -2269,8 +2275,20 @@ mod tests {
         };
         assert_eq!(
             sign_in_line("npx -y @agentclientprotocol/claude-agent-acp", &wsl),
-            "if command -v claude >/dev/null 2>&1; then claude auth login; else npx -y @anthropic-ai/claude-code auth login; fi"
+            "sh -c 'if command -v claude >/dev/null 2>&1; then claude auth login; else npx -y @anthropic-ai/claude-code auth login; fi'"
         );
+    }
+
+    #[test]
+    fn the_shell_of_a_refused_sign_in_belongs_to_its_conversation() {
+        let wsl = |distro: &str| Shell::Wsl {
+            distro: distro.into(),
+        };
+        signed_out_in("q7xk2mvp", "h3nd8wzr", &wsl("x4nf8kwq"));
+        signed_out_in("q7xk2mvp", "y9fz3wqd", &wsl("m2kd7pqa"));
+        assert_eq!(sign_in_shell("q7xk2mvp", "h3nd8wzr"), Some(wsl("x4nf8kwq")));
+        assert_eq!(sign_in_shell("q7xk2mvp", "y9fz3wqd"), Some(wsl("m2kd7pqa")));
+        assert_eq!(sign_in_shell("q7xk2mvp", "b8rt4nwc"), None);
     }
 
     fn own_tool(kind: &str) -> String {

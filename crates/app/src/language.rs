@@ -126,9 +126,11 @@ fn follow(cx: &mut App) {
     let saved = chosen(cx);
     cx.global_mut::<Hints>().saved = saved;
     if changed {
-        gpui_kit::component::set_locale(component_locale(malakt_words::shown()));
-        crate::fonts::refresh(cx);
-        retell(cx);
+        malakt_words::on_screen(|| {
+            gpui_kit::component::set_locale(component_locale(malakt_words::shown()));
+            crate::fonts::refresh(cx);
+            retell(cx);
+        });
     }
 }
 

@@ -4071,16 +4071,22 @@ fn a_page_tool_still_running_is_waited_for_here(cx: &mut TestAppContext, spot: S
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
     pump(cx, &mut on);
-    let mut call = |args: Value, state: Value| {
+    let mut call = |args: Value, state: Value, stopped: bool| {
         *world.fake(tab).page_tool.borrow_mut() = Some(state);
         let answer = Rc::new(RefCell::new(None));
         let slot = answer.clone();
-        on.update(|cx| {
+        let asked = on.update(|cx| {
             cx.spawn(async move |cx| {
                 *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
             })
-            .detach();
         });
+        if stopped {
+            pump(cx, &mut on);
+            drop(asked);
+            pump(cx, &mut on);
+            return Value::Null;
+        }
+        asked.detach();
         for _ in 0..100 {
             pump(cx, &mut on);
             if answer.borrow().is_some() {
@@ -4095,10 +4101,17 @@ fn a_page_tool_still_running_is_waited_for_here(cx: &mut TestAppContext, spot: S
     let first = call(
         json!({"tab": tab, "name": "q7xk2mvp", "input": {}}),
         json!({"done": false}),
+        false,
+    );
+    call(
+        json!({"name": "q7xk2mvp", "run": first["running"]}),
+        json!({"done": false}),
+        true,
     );
     let done = call(
         json!({"name": "q7xk2mvp", "run": first["running"]}),
         json!({"done": true, "result": r#"{"added":"w3nd8kfa"}"#}),
+        false,
     );
     assert_eq!(done["result"]["added"], "w3nd8kfa", "{spot:?} {first}");
 }
