@@ -231,49 +231,102 @@ fn a_release_build_for_the_phone_shows_the_number_being_released() {
 }
 
 #[cfg(unix)]
+struct Phone {
+    place: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Phone {
+    fn new(appex_type: &str) -> Phone {
+        use std::os::unix::fs::PermissionsExt;
+        let phone = Phone {
+            place: tempfile::tempdir().unwrap(),
+        };
+        let app = phone.place.path().join("Malakt.app");
+        let appex = app.join("PlugIns/MalaktActivity.appex");
+        std::fs::create_dir_all(&appex).unwrap();
+        let built = |plist: &str| {
+            checked_out(script(plist))
+                .replace("@VERSION@", "1.4.20261208")
+                .replace("@BUILD@", "20261208")
+                .replace("@LEAST@", "16.0")
+        };
+        let spread = built("../crates/mobile/ios/Info.plist").replace("</key><", "</key>\n\t<");
+        std::fs::write(app.join("Info.plist"), spread).unwrap();
+        let small = built("../crates/mobile/ios/activity/Info.plist").replace("XPC!", appex_type);
+        std::fs::write(appex.join("Info.plist"), small).unwrap();
+        for program in [app.join("Malakt"), appex.join("MalaktActivity")] {
+            std::fs::write(&program, "k3vd").unwrap();
+            std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        phone
+    }
+
+    fn pack(&self) -> bool {
+        clean("sh")
+            .arg(script("ipa.sh"))
+            .arg("1.4.20261209")
+            .arg(self.place.path().join("Malakt.app"))
+            .env("MALAKT_DIST", self.place.path())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    fn ipa(&self) -> PathBuf {
+        self.place
+            .path()
+            .join("malakt-mahoz-v1.4.20261209-ios-arm64.ipa")
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn the_phone_app_is_released_as_an_ipa_that_can_be_signed_later() {
     use std::os::unix::fs::PermissionsExt;
-    let place = tempfile::tempdir().unwrap();
-    let app = place.path().join("Malakt.app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("Malakt"), "k3vd").unwrap();
-    std::fs::write(
-        app.join("Info.plist"),
-        "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.4.20261208</string>\n\t<key>CFBundleVersion</key>\n\t<string>20261208</string>\n\t<key>k3vd</key>\n\t<string>w8pz</string>\n</dict>\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(app.join("Malakt"), PermissionsExt::from_mode(0o755)).unwrap();
-    let packed = clean("sh")
-        .arg(script("ipa.sh"))
-        .arg("1.4.20261209")
-        .arg(&app)
-        .env("MALAKT_DIST", place.path())
-        .status()
-        .unwrap();
-    assert!(packed.success());
+    let phone = Phone::new("XPC!");
+    assert!(phone.pack());
     let unpacked = clean("unzip")
         .arg("-q")
-        .arg(
-            place
-                .path()
-                .join("malakt-mahoz-v1.4.20261209-ios-arm64.ipa"),
-        )
+        .arg(phone.ipa())
         .arg("-d")
-        .arg(place.path())
+        .arg(phone.place.path())
         .status()
         .unwrap();
     assert!(unpacked.success());
-    let binary = place.path().join("Payload/Malakt.app/Malakt");
+    let app = phone.place.path().join("Payload/Malakt.app");
+    let binary = app.join("Malakt");
     assert_eq!(std::fs::read_to_string(&binary).unwrap(), "k3vd");
     assert_eq!(
         std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777,
         0o755
     );
-    assert_eq!(
-        std::fs::read_to_string(place.path().join("Payload/Malakt.app/Info.plist")).unwrap(),
-        "<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.4.20261209</string>\n\t<key>CFBundleVersion</key>\n\t<string>20261209</string>\n\t<key>k3vd</key>\n\t<string>w8pz</string>\n</dict>\n"
-    );
+    let main = std::fs::read_to_string(app.join("Info.plist")).unwrap();
+    for pair in [
+        "<key>CFBundleShortVersionString</key>\n\t<string>1.4.20261209</string>",
+        "<key>CFBundleVersion</key>\n\t<string>20261209</string>",
+        "<key>CFBundlePackageType</key>\n\t<string>APPL</string>",
+    ] {
+        assert!(main.contains(pair), "{pair}");
+    }
+    let appex =
+        std::fs::read_to_string(app.join("PlugIns/MalaktActivity.appex/Info.plist")).unwrap();
+    for pair in [
+        "<key>CFBundleShortVersionString</key><string>1.4.20261209</string>",
+        "<key>CFBundleVersion</key><string>20261209</string>",
+        "<key>CFBundlePackageType</key><string>XPC!</string>",
+        "<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>",
+    ] {
+        assert!(appex.contains(pair), "{pair}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ipa_that_the_phone_would_refuse_to_install_is_not_made() {
+    let phone = Phone::new("1.4.20261209");
+    assert!(!phone.pack());
+    assert!(!phone.ipa().exists());
 }
 
 #[test]
