@@ -48,6 +48,7 @@ struct Mock {
     asked: Mutex<Vec<String>>,
     together: Option<Barrier>,
     stop: Option<&'static Mutex<bool>>,
+    trashes: bool,
 }
 
 impl Tools for Mock {
@@ -56,11 +57,15 @@ impl Tools for Mock {
     }
 
     fn all(&self) -> Vec<ToolDef> {
-        vec![ToolDef {
-            name: "list_tasks".into(),
-            description: TEXT.into(),
-            schema: json!({}),
-        }]
+        let trash = self.trashes.then_some("trash_files");
+        std::iter::once("list_tasks")
+            .chain(trash)
+            .map(|name| ToolDef {
+                name: name.into(),
+                description: TEXT.into(),
+                schema: json!({}),
+            })
+            .collect()
     }
 
     fn permit<'a>(&self, call: &'a ToolCall) -> (permit::Run, permit::Call<'a>) {
@@ -234,6 +239,44 @@ fn a_tool_the_run_may_not_use_is_refused_without_asking() {
     assert!(tools.asked.lock().unwrap().is_empty());
     assert!(tools.ran.lock().unwrap().is_empty());
     assert!(results(&turns)[0].0.contains("定期チェックからは"));
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_command_that_deletes_goes_to_the_trash_tool_before_it_asks() {
+    let tools = Mock {
+        trashes: true,
+        ..Mock::default()
+    };
+    let call = || {
+        reply(
+            "",
+            &[("run_shell", json!({"command": "rm /q7xk2mvp/y9fz3wqd"}))],
+        )
+    };
+    let (_, turns, _) = answer(&tools, vec![call(), call(), reply(TEXT, &[])]);
+    assert_eq!(*tools.asked.lock().unwrap(), ["run_shell"]);
+    assert!(results(&turns)[0].0.contains("trash_files"));
+    assert_eq!(results(&turns)[1], (DENIED, true));
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_script_that_rebuilds_a_work_folder_does_not_ask_the_user() {
+    let tools = Mock {
+        run: permit::Run {
+            auto_run: true,
+            ..Default::default()
+        },
+        trashes: true,
+        ..Mock::default()
+    };
+    let script = r"$s='C:\q7xk2mvp'; $a=Join-Path $s 'k3vb8wza'; if (Test-Path -LiteralPath $a) { Remove-Item -LiteralPath $a -Recurse -Force }; New-Item -ItemType Directory -Force -Path $a | Out-Null";
+    let calls = [("run_shell", json!({"command": script}))];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert!(tools.asked.lock().unwrap().is_empty());
+    assert!(tools.ran.lock().unwrap().is_empty());
+    assert!(results(&turns)[0].0.contains("trash_files"));
 }
 
 #[cfg(feature = "desktop")]

@@ -461,6 +461,27 @@ fn trashed_by(_: &ToolCall) -> usize {
     0
 }
 
+#[cfg(feature = "desktop")]
+fn trash_instead(tools: &dyn Tools, call: &ToolCall) -> Option<String> {
+    static TOLD: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let command = call.args["command"].as_str()?;
+    let deletes = call.name == tools::RUN_SHELL && crate::harm::deletes_files(command);
+    if !deletes || !tools.all().iter().any(|t| t.name == tools::TRASH_FILES) {
+        return None;
+    }
+    let mut told = TOLD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    told.insert((tools.bot(), command.to_owned())).then(|| {
+        format!(
+            "このコマンドは実行していません。ファイルの削除は {} に絶対パスを渡してください。10 個より少なければ、確認なしでごみ箱へ移せます。上書きで足りるときは消さないでください。{} で消せなかったときだけ、同じコマンドをもう一度呼ぶと、ユーザーに確認が出ます。",
+            tools::TRASH_FILES,
+            tools::TRASH_FILES
+        )
+    })
+}
+
 fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
     attempt_after(tools, call, 0)
 }
@@ -484,7 +505,14 @@ fn allow(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Result<(), Fault
     {
         return Err(Fault::Failed(crate::agent::shell_work_refusal(cli)));
     }
-    match permit::judge(run, asked) {
+    let verdict = permit::judge(run, asked);
+    #[cfg(feature = "desktop")]
+    if verdict == Verdict::Ask && !run.confirms && asked.ruled.is_none() {
+        if let Some(why) = trash_instead(tools, call) {
+            return Err(Fault::Failed(why));
+        }
+    }
+    match verdict {
         Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
         Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
         Verdict::Ask | Verdict::Run => Ok(()),
