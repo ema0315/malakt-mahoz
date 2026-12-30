@@ -25,12 +25,27 @@ struct Draft: Equatable {
     }
 }
 
+#if NAVIGATION_TEST
+@MainActor enum FocusTrail {
+    static var lines: [String] = []
+}
+#endif
+
+@MainActor func focusTrail(_ text: @autoclosure () -> String) {
+    #if NAVIGATION_TEST
+    FocusTrail.lines = Array(FocusTrail.lines.suffix(60)) + [String(format: "%.3f %@", CACurrentMediaTime(), text())]
+    #endif
+}
+
 final class Focus {
     weak var view: UIView?
     var wanted = false
 
     @MainActor func request() {
-        if let view, view.window != nil { Presses.open(view) } else { wanted = true }
+        focusTrail("request, field in window \(view?.window != nil)")
+        guard let view, view.window != nil else { return wanted = true }
+        Presses.open(view)
+        if view is FocusField && !view.isFirstResponder { wanted = true }
     }
 
     @MainActor func leave() { view?.resignFirstResponder() }
@@ -256,6 +271,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
 
     private func start(_ view: UIView) {
         begun = true
+        (view as? FocusField)?.focus?.wanted = false
         since = (view as? FocusField)?.removals ?? 0
         InputKeeper.typing = view
         DispatchQueue.main.async { [weak self, weak view] in
@@ -281,6 +297,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
         let end = { [weak view] in
             lit(false)
             InputKeeper.removed = view?.window == nil || (view as? FocusField).map { $0.removals != since } == true
+            focusTrail("editing ended, removed \(InputKeeper.removed)")
             leave?()
             InputKeeper.removed = false
         }
@@ -378,10 +395,10 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak view] in
             guard let view, away, !InputKeeper.turning, view.isFirstResponder else { return }
             InputKeeper.turning = true
+            focusTrail("keyboard away, turning")
             view.resignFirstResponder()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak view] in
-                view?.becomeFirstResponder()
-                if let field = view as? FocusField, field.window == nil { field.focus?.wanted = true }
+                if let field = view as? FocusField { field.take() } else { view?.becomeFirstResponder() }
                 InputKeeper.turning = false
             }
         }
@@ -435,12 +452,25 @@ final class FocusField: UITextField {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { removals += 1 }
+        focusTrail("\(accessibilityIdentifier ?? "") in window \(window != nil), wanted \(focus?.wanted == true)")
+        guard window != nil, let focus, focus.wanted else { return }
+        focus.wanted = false
+        DispatchQueue.main.async { [weak self] in self?.take() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
         guard window != nil, let focus, focus.wanted else { return }
         focus.wanted = false
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if self.window == nil { focus.wanted = true } else { self.becomeFirstResponder() }
+            if UIResponder.writing == nil { self?.take() }
         }
+    }
+
+    func take() {
+        let taken = window != nil && becomeFirstResponder()
+        focusTrail("\(accessibilityIdentifier ?? "") took focus \(taken), in window \(window != nil)")
+        if !taken { focus?.wanted = true }
     }
 }
 

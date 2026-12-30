@@ -402,10 +402,15 @@ private struct KeyName: View {
             access.wording ?? name, tip: tr("アクセスキーの名前"), tag: "key-name-input", small: true, focus: focus, all: true,
             leave: leave, done: { dismissKeyboard() }
         ) { access.wording = $0 }
-            .onAppear { focus.request() }
+            .onAppear {
+                focusTrail("key name appeared")
+                focus.request()
+            }
+            .onDisappear { focusTrail("key name disappeared") }
     }
 
     private func leave() {
+        focusTrail("key name left, typed \(access.wording != nil)")
         if access.wording == nil && InputKeeper.removed { return focus.request() }
         save(access.wording ?? name)
     }

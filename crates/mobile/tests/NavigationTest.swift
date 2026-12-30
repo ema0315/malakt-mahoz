@@ -1700,14 +1700,20 @@ private let turnLimit = 120
 
     private func keyName() async throws {
         m.settings("AccessKeys")
+        FocusTrail.lines = []
         await tap("key-add")
         await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
         guard let page = longest else { return flaw("page of the key") }
         let left = page.contentOffset.y
         for _ in 0..<5 where field("key-name-input") != nil { await scroll(0) }
         slide(page) { _, _ in left - page.bounds.height * 2 }
+        focusTrail("scrolled back toward the key")
         await seek("key-back", 30)
-        await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
+        let writing = await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
+        if !writing {
+            say("  field in window \(field("key-name-input")?.window != nil), writing in \((UIResponder.writing as? UIView)?.accessibilityIdentifier ?? "nothing")")
+            for line in FocusTrail.lines { say("  \(line)") }
+        }
         await enter("key-name-input", "x4jm8w", done: true)
         await wait("name of the key") { await access("keys").first?.text("name") == "x4jm8w" }
     }
