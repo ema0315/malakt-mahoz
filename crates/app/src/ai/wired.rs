@@ -231,7 +231,6 @@ pub struct Desk {
     config: AiConfig,
     agents: Arc<Mutex<HashMap<String, Arc<Reports>>>>,
     whole: Arc<Mutex<HashSet<String>>>,
-    unrouted: Arc<Mutex<HashSet<String>>>,
     picked: Arc<Mutex<HashMap<String, Choice>>>,
     apart: Arc<Mutex<HashMap<String, Lent>>>,
     rooms: Arc<OnceLock<WeakRooms>>,
@@ -251,7 +250,6 @@ impl Desk {
             config: session.read(cx).config.clone(),
             agents: Arc::default(),
             whole: Arc::default(),
-            unrouted: Arc::default(),
             picked: Arc::default(),
             apart: Arc::default(),
             rooms: Arc::default(),
@@ -279,14 +277,12 @@ impl Desk {
         };
     }
 
-    pub fn keep_whole(&self, chat: &str, alone: bool, cli: bool) {
-        for (set, one) in [(&self.whole, alone), (&self.unrouted, cli)] {
-            let mut set = open(set);
-            match one {
-                true => set.insert(chat.to_owned()),
-                false => set.remove(chat),
-            };
-        }
+    pub fn keep_whole(&self, chat: &str, alone: bool) {
+        let mut whole = open(&self.whole);
+        match alone {
+            true => whole.insert(chat.to_owned()),
+            false => whole.remove(chat),
+        };
     }
 
     pub fn changes(&self) -> async_channel::Receiver<(String, u64)> {
@@ -406,7 +402,7 @@ impl Host for Desk {
             })?;
         let (provider, model, effort, key) = seat;
         let (all, plugins) = all;
-        self.keep_whole(start.chat, alone, provider.runs_cli());
+        self.keep_whole(start.chat, alone);
         let wired = Arc::new(Wired {
             desk: self.clone(),
             live: self.live(start.chat),
@@ -480,10 +476,6 @@ impl Host for Desk {
 
     fn splits(&self, chat: &str, _: &str) -> bool {
         !open(&self.whole).contains(chat)
-    }
-
-    fn routes(&self, chat: &str, _: &str) -> bool {
-        !open(&self.unrouted).contains(chat)
     }
 
     fn read(&self, chat: &str, message: &Message) -> Result<Read, String> {

@@ -14,7 +14,7 @@ use crate::api::ToolDef;
 use crate::files::{FilePart, Shelf};
 use crate::provider::Effort;
 use crate::queue::{self, Bot, Queue, Said, Shift, Wait};
-use crate::route::Route;
+use crate::route::{self, Route};
 use crate::usage::Tokens;
 use crate::wire::{Media, ToolCall, Turn};
 use crate::{brief, tools};
@@ -232,6 +232,7 @@ struct Room {
     next: VecDeque<Said<Message>>,
     edits: Vec<Edit>,
     notes: Vec<String>,
+    asides: usize,
     run: Option<Run>,
     ask: Option<Asked>,
     allowed: Vec<String>,
@@ -311,6 +312,7 @@ impl Room {
             next: VecDeque::new(),
             edits: Vec::new(),
             notes: Vec::new(),
+            asides: 0,
             run: None,
             ask: None,
             allowed: Vec::new(),
@@ -539,7 +541,7 @@ impl Room {
             return Ok(());
         }
         let mut last = self.items.iter().rev();
-        let last = last.find(|item| item["k"] == "assistant");
+        let last = last.find(|item| item["k"] == "assistant" && item["aside"].is_null());
         let rest = ["model", "elapsed"].into_iter().filter_map(|key| {
             let value = last?.get(key)?;
             Some((key.to_owned(), value.clone()))
@@ -570,7 +572,9 @@ impl Room {
     }
 
     fn failure(&self) -> Option<&str> {
-        let ends = |item: &&Value| matches!(item["k"].as_str(), Some("error" | "assistant"));
+        let ends = |item: &&Value| {
+            matches!(item["k"].as_str(), Some("error" | "assistant")) && item["aside"].is_null()
+        };
         let last = self.items.iter().rev().find(ends)?;
         (last["k"] == "error").then(|| last["t"].as_str().unwrap_or_default())
     }
@@ -586,6 +590,7 @@ impl Room {
     fn settled(&self) -> bool {
         self.run.is_none()
             && self.ask.is_none()
+            && self.asides == 0
             && self.next.is_empty()
             && self.queue.waits() == 0
             && self.queue.running().next().is_none()
@@ -898,12 +903,62 @@ impl Inner {
                 rooms.insert(own, branch);
                 None
             }
+            Shift::Aside(id) => {
+                let room = rooms.get_mut(chat)?;
+                let said = room.queue.take_aside(id)?;
+                self.aside(room, chat, said);
+                None
+            }
+            Shift::Redirect(id) => {
+                let room = rooms.get_mut(chat)?;
+                room.run.as_ref().filter(|run| !run.stopping)?;
+                let said = room.queue.cancel(id)?;
+                room.next.push_front(said);
+                room.halt();
+                room.notes.push(route::REDIRECT_NOTE.to_owned());
+                Some(chat.to_owned())
+            }
             Shift::Back(id) => {
                 let own = rooms.get_mut(chat)?.branches.remove(&id)?;
                 rooms.remove(&own)?.halt();
                 Some(own)
             }
         }
+    }
+
+    fn aside(self: &Arc<Self>, room: &mut Room, chat: &str, said: Said<Message>) {
+        room.asides += 1;
+        let question = route::aside_question(&room.items, now_ms(), &said.text);
+        let (inner, chat, bot) = (self.clone(), chat.to_owned(), room.bot.clone());
+        std::thread::spawn(move || {
+            let answer = drive::consult(&inner, &chat, &bot, route::ASIDE_PROMPT, question);
+            inner.answered_aside(&chat, &said.text, answer);
+        });
+    }
+
+    fn answered_aside(&self, chat: &str, asked: &str, answer: Result<(String, String), String>) {
+        let mut rooms = open(&self.rooms);
+        let Some(room) = rooms.get_mut(chat) else {
+            return;
+        };
+        room.asides = room.asides.saturating_sub(1);
+        match answer {
+            Ok((answer, model)) => {
+                room.notes.push(route::aside_note(asked, &answer));
+                room.items.push(json!({
+                    "k": "assistant", "t": answer, "at": now_ms(), "model": model,
+                    "aside": true,
+                }));
+            }
+            Err(why) => room
+                .items
+                .push(json!({"k": "error", "t": brief(&why), "aside": true})),
+        }
+        if room.run.is_none() {
+            room.keep(chat, &*self.store);
+        }
+        self.touched(room);
+        self.told(rooms, chat);
     }
 
     fn route(self: &Arc<Self>, room: &Room, chat: &str, id: u64) {
@@ -1030,6 +1085,7 @@ impl Rooms {
         let room = rooms.get_mut(chat).ok_or(tell(NO_CHAT))?;
         room.queue.set_splits(self.0.host.splits(chat, &room.bot));
         room.queue.set_routes(self.0.host.routes(chat, &room.bot));
+        room.queue.set_asides(message.errand.is_none());
         if let Some(errand) = &message.errand {
             room.errand = Some(errand.clone());
             if let Some(asked) = &errand.asked {
@@ -1062,6 +1118,12 @@ impl Rooms {
             queue::Sent::Moved(shift) => {
                 gone = self.0.shift(&mut rooms, chat, shift);
                 SentAs::Moved.with(None)
+            }
+            queue::Sent::Aside(said) => {
+                let id = said.id;
+                room.show(&said);
+                self.0.aside(room, chat, said);
+                SentAs::Routing.with(Some(id))
             }
             queue::Sent::Routing(id) => {
                 let body = message;
@@ -1339,7 +1401,8 @@ impl Rooms {
         if room.run.is_some() || !room.next.is_empty() {
             return Ok(());
         }
-        let ended = room.items.last().map(|item| item["k"].as_str());
+        let ended = room.items.iter().rfind(|item| item["aside"].is_null());
+        let ended = ended.map(|item| item["k"].as_str());
         let asked = room.items.iter().rposition(|item| item["k"] == "user");
         let (Some(Some("error" | "notice")), Some(at)) = (ended, asked) else {
             return Err(tell(CHANGED).into());

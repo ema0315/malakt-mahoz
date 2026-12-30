@@ -399,10 +399,10 @@ impl Session {
             own.clone_from(now);
         }
         let thread = self.thread.clone();
-        let (alone, cli) = (self.alone, self.provider.runs_cli());
+        let alone = self.alone;
         let sent = self.in_room(cx, |_, talks, chat| {
             let message = message?;
-            talks.desk.keep_whole(chat, alone, cli);
+            talks.desk.keep_whole(chat, alone);
             if now {
                 let sent = talks.rooms.steer(chat, message.clone(), true)?;
                 if sent.state != SentAs::Idle {
