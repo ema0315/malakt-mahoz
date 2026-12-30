@@ -2261,18 +2261,20 @@ private let turnLimit = 120
         try await m.load()
     }
 
+    private func addHinted() -> Bool { shows("tutorial-hint-close") && m.tutorial.text("task") == "add" }
+
     private func tutorial() async throws {
         m.tutorialOffered = true
         await wait("tutorial card") { shows("tutorial-start") }
         await capture("tutorial-card")
         await tap("tutorial-start")
-        await wait("first tutorial hint") { shows("tutorial-add") }
+        await wait("first tutorial hint") { addHinted() }
         check(!shows("tutorial-start"), "card after the start")
         await capture("tutorial-hint")
         await tap("tutorial-hint-close")
         await wait("closed tutorial") { !m.tutorial.flag("on") }
         m.startTutorial()
-        await wait("tutorial again") { shows("tutorial-add") }
+        await wait("tutorial again") { addHinted() }
         m.closeTutorial()
     }
 
