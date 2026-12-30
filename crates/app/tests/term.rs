@@ -14,16 +14,21 @@ use gpui_kit::{
 };
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::ai::{self, ShellPlace};
+use malakt_mahoz::idle::Why;
 use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::{db, MainView};
 use malakt_term::{Profile, Snapshot};
 
 fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
+    start_with(cx, Store::open_in_memory().unwrap())
+}
+
+fn start_with(cx: &mut TestAppContext, store: Store) -> (AnyWindowHandle, Entity<MainView>) {
     cx.executor().allow_parking();
     std::env::set_var("PS1", "$ ");
     std::env::set_var("ENV", "");
     cx.update(|cx| {
-        malakt_mahoz::init(Store::open_in_memory().unwrap(), cx);
+        malakt_mahoz::init(store, cx);
         term::shared(cx).update(cx, |terms, cx| {
             terms.set_profiles(
                 vec![profile("sh", "/bin/sh"), profile("other", "/bin/sh")],
@@ -3122,4 +3127,118 @@ fn closing_a_tab_with_a_running_command_keeps_the_other_tab_and_its_output(
     run(cx, window, "echo still-$((4+4))");
     wait_text(cx, "still-8");
     assert_eq!(terms(cx, |t| t.order()), [2]);
+}
+
+fn typed_or_running_keeps_the_app_busy_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let apart = matches!(spot, ShellSpot::Child);
+    add_tab(&mut on, window, "ターミナル");
+    wait_text(&mut on, "$");
+    let until = |cx: &mut TestAppContext, on: &mut TestAppContext, expected: Option<Why>| {
+        for _ in 0..100 {
+            if why_busy_left_alone(cx, apart.then_some(&mut *on)) == expected {
+                return;
+            }
+        }
+        panic!("{spot:?} {expected:?}");
+    };
+    until(cx, &mut on, None);
+    ui(&mut on, window, |window, cx| {
+        type_text(window, "q7xk2mvp", cx)
+    });
+    until(cx, &mut on, Some(Why::Draft));
+    press_keys(&mut on, window, &["ctrl-c"]);
+    until(cx, &mut on, None);
+    run(&mut on, window, "sleep 30");
+    until(cx, &mut on, Some(Why::Terminal));
+    press_keys(&mut on, window, &["ctrl-c"]);
+}
+every_shell_place!(
+    every_shell_place_keeps_the_app_busy_while_a_terminal_is_in_use,
+    typed_or_running_keeps_the_app_busy_here
+);
+
+#[gpui_kit::test]
+fn terminals_come_back_after_a_smart_update(cx: &mut TestAppContext) {
+    use malakt_mahoz::update::{self, Staged, Updater};
+    let data = tempfile::tempdir().unwrap();
+    let database = data.path().join("q7xk2mvp.db");
+    let folder = tempfile::tempdir().unwrap();
+    let task_folder = tempfile::tempdir().unwrap();
+    let (window, _view) = start_with(cx, Store::open(&database).unwrap());
+    open_terminal(cx, window);
+    run(
+        cx,
+        window,
+        &format!("cd {} && echo moved-$((1+1))", folder.path().display()),
+    );
+    wait_text(cx, "moved-2");
+    let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            let task = term::TaskContext {
+                id: "h3ndwzr".into(),
+                title: "w8rn".into(),
+                workspace: "p5ke".into(),
+                dir: Some(task_folder.path().into()),
+            };
+            terms.open(Some("other"), Some(task), cx).unwrap();
+            terms.open_for_bot(&bot, None, None, None, cx).unwrap();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    click(cx, window, ("term-tab", 1usize));
+    assert_eq!(terms(cx, |t| t.active), Some(1));
+
+    let installed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = installed.clone();
+    let staged = Staged {
+        version: "0.2.0".into(),
+        payload: data.path().join("payload"),
+        dir: data.path().join("update"),
+    };
+    let mut restart = cx.expect_restart();
+    cx.update(|cx| {
+        cx.set_global(Updater {
+            available: true,
+            check: std::sync::Arc::new(move |_| Ok(Some(staged.clone()))),
+            install: std::sync::Arc::new(move |_| {
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }),
+        });
+        update::set_smart(true, cx).unwrap();
+        update::check_now(cx);
+    });
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if installed.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        cx.update(|cx| db::shared(cx).update(cx, |db, _| db.last_input = 0));
+        cx.executor().advance_clock(update::QUIET_EVERY);
+        cx.run_until_parked();
+        cx.executor().advance_clock(update::SHOWN);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(restart.try_recv().unwrap().is_some());
+
+    let mut again = cx.new_app();
+    std::mem::forget(again.clone());
+    start_with(&mut again, Store::open(&database).unwrap());
+    wait(&mut again, "名前はまだ無い", |t| t.tabs.len() == 3);
+    again.update(|cx| {
+        let terms = term::shared(cx).read(cx);
+        let [first, second, third] = &terms.tabs[..] else {
+            panic!("吾輩は猫である");
+        };
+        let real = |path: &std::path::Path| path.canonicalize().unwrap();
+        assert_eq!(first.terminal.own_dir(), Some(real(folder.path())));
+        assert_eq!(second.terminal.own_dir(), Some(real(task_folder.path())));
+        assert_eq!(second.task.as_deref(), Some("w8rn"));
+        assert_eq!(third.bot_id.as_deref(), Some(bot.id.as_str()));
+        assert_eq!(terms.order(), [first.id, second.id]);
+        assert_eq!(terms.background(), [third.id]);
+        assert_eq!(terms.active, Some(first.id));
+    });
 }

@@ -800,3 +800,33 @@ pub fn add_agent_command(cx: &mut TestAppContext, command: &str) -> malakt_ai::P
             .unwrap()
     })
 }
+
+pub fn why_busy_left_alone(
+    owner: &mut TestAppContext,
+    mut other: Option<&mut TestAppContext>,
+) -> Option<malakt_mahoz::idle::Why> {
+    let settle = |owner: &mut TestAppContext, other: &mut Option<&mut TestAppContext>| match other {
+        Some(other) => pump(owner, other),
+        None => owner.run_until_parked(),
+    };
+    settle(owner, &mut other);
+    owner.update(|cx| malakt_mahoz::db::shared(cx).update(cx, |db, _| db.last_input = 0));
+    let told = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let put = told.clone();
+    owner.update(|cx| {
+        let judged = malakt_mahoz::idle::why_busy(cx);
+        cx.spawn(async move |_| *put.borrow_mut() = Some(judged.await))
+            .detach();
+    });
+    for _ in 0..200 {
+        settle(owner, &mut other);
+        if let Some(why) = told.borrow_mut().take() {
+            return why;
+        }
+        owner
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("吾輩は猫である");
+}
