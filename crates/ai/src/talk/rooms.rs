@@ -134,6 +134,8 @@ pub trait Host: Send + Sync + 'static {
         ROUTE_HOLD
     }
 
+    fn drop_routes(&self, _chat: &str) {}
+
     fn words(&self, _chat: &str, message: &Message) -> Result<String, String> {
         Ok(message.text.clone())
     }
@@ -1354,6 +1356,8 @@ impl Rooms {
             return;
         };
         let doing = room.doing();
+        let routing = room.queue.is_routing();
+        room.queue.release_all();
         room.queue.stop(doing);
         for said in std::mem::take(&mut room.next) {
             room.show(&said);
@@ -1361,6 +1365,9 @@ impl Rooms {
         }
         room.cease();
         self.0.host.halted(chat);
+        if routing {
+            self.0.host.drop_routes(chat);
+        }
         if room.run.is_none() {
             room.keep(chat, &*self.0.store);
         }

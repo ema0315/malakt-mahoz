@@ -224,6 +224,10 @@ impl<P> Queue<P> {
         Shift::Kept
     }
 
+    pub fn is_routing(&self) -> bool {
+        !self.routing.is_empty() || !self.judging.is_empty()
+    }
+
     pub fn release_all(&mut self) {
         for Routing { said, chosen } in self.routing.drain(..) {
             if chosen.is_none() {

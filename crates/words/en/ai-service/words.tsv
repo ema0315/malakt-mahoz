@@ -84,6 +84,7 @@ Grok Build で前の返事がまだ中止されていません。少し待って
 Grok Build でこのモデルを使えません。別のモデルを選んでください。	This model is not available in Grok Build. Choose another model.
 Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。	The Grok Build server did not respond. Send again in a moment.
 Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。	Grok Build did not accept the message. The error number is {status}. Send with another model or service.
+Grok Build が送信を受け付けませんでした。クラウドエージェントの同時実行の上限なら、約 10 分で空きます。	Grok Build did not accept the message. If this is the concurrent cloud agent limit, a slot frees up in about 10 minutes.
 Grok Build の API キーを「設定」に入れてください。	Enter your Grok Build API key in Settings.
 コンテキスト	Context
 添付ファイル	Attached files
