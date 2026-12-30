@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -151,9 +151,40 @@ fn reading(shell: u32) -> bool {
     cfg!(unix) && line_mode(shell).unwrap_or(true)
 }
 
+fn runnable(told: &str) -> BTreeSet<u32> {
+    told.lines()
+        .filter_map(|line| {
+            let (pid, state) = line.trim().split_once(' ')?;
+            state
+                .trim_start()
+                .starts_with('R')
+                .then(|| pid.parse().ok())?
+        })
+        .collect()
+}
+
+fn asked_runnable() -> Option<BTreeSet<u32>> {
+    let told = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,state="])
+        .output()
+        .ok()?;
+    told.status
+        .success()
+        .then(|| runnable(&String::from_utf8_lossy(&told.stdout)))
+}
+
+fn computing(pid: u32, status: ProcessStatus, asked: &Option<BTreeSet<u32>>) -> bool {
+    if cfg!(target_os = "macos") {
+        asked.as_ref().is_none_or(|pids| pids.contains(&pid))
+    } else {
+        cfg!(unix) && status == ProcessStatus::Run
+    }
+}
+
 fn processes() -> Vec<Process> {
     let mut system = System::new();
     system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    let asked = cfg!(target_os = "macos").then(asked_runnable).flatten();
     system
         .processes()
         .values()
@@ -164,7 +195,7 @@ fn processes() -> Vec<Process> {
             parent: process.parent().map(|parent| parent.as_u32()),
             name: process.name().to_string_lossy().into_owned(),
             started: process.start_time(),
-            computing: cfg!(unix) && process.status() == ProcessStatus::Run,
+            computing: computing(process.pid().as_u32(), process.status(), &asked),
         })
         .collect()
 }
@@ -328,7 +359,7 @@ pub(crate) fn init(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cooked, recent, same_group, terminals, why_busy, Process, Shelled, Why};
+    use super::{cooked, recent, runnable, same_group, terminals, why_busy, Process, Shelled, Why};
 
     const SHELL: u32 = 70;
 
@@ -443,6 +474,12 @@ mod tests {
         assert_eq!(ask(None, true, 99), None);
         assert_eq!(ask(Some(10), false, 5), Some(Why::Terminal));
         assert_eq!(ask(None, false, 5), Some(Why::Terminal));
+    }
+
+    #[test]
+    fn only_processes_listed_as_runnable_are_computing() {
+        let told = "  70 Ss\n  71 R+\n 812 R\n 904 S+\n";
+        assert_eq!(runnable(told), [71, 812].into());
     }
 
     #[test]
