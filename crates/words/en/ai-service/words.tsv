@@ -377,3 +377,4 @@ paths が必要です	paths is required
 画像のモデルの一覧を読めませんでした	Couldn't read the list of image models
 この API キーで使える画像のモデルがありません	This API key has no image model to use
 使える画像のモデル: {names}	Available image models: {names}
+「{name}」の中身は渡せませんでした。ffmpeg を入れると動画のコマを渡せます: {command}	Couldn't pass on what's in “{name}”. Install ffmpeg to pass video frames: {command}

@@ -314,11 +314,8 @@ fn request(
                 tell(Step::Notice(notice));
             }
         }
-        for name in crate::wire::unread_files(turns, fitting.media) {
-            tell(Step::Notice(say!(
-                "「{name}」の中身は、このモデルに渡せませんでした。",
-                name
-            )));
+        for notice in crate::wire::unread_files(turns, fitting.media, endpoint.wire) {
+            tell(Step::Notice(notice));
         }
         match send(&fitting, turns, endpoint, line, tell, written) {
             Err(error) if !line.stopped() => match lacking(&error) {

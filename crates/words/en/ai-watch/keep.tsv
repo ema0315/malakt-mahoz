@@ -104,3 +104,7 @@ crates/ai/src/files.rs	PDF から取り出した文字を下に続けていま�
 crates/ai/src/pdf.rs	{}。残りが要るときはパスのファイルを読んでください
 crates/ai/src/pdf.rs	ページの画像は {total} ページ中 {shown} ページです
 crates/ai/src/pdf.rs	文字は先頭の {} 文字だけです
+crates/ai/src/files.rs	中身を添付しています
+crates/ai/src/files.rs	抜き出したコマを画像として続けて渡しています
+crates/ai/src/wire.rs	コマは {} 枚で、ファイル名の秒がその時刻です。音は入っていません
+crates/ai/src/wire.rs	ffmpeg がないのでコマを抜き出せません。ユーザーには「{}」で入れられると伝えてください
