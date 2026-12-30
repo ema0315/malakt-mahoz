@@ -20131,6 +20131,23 @@ fn the_hour_reset_shares_the_title_line_so_the_card_ends_at_the_hours(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn the_heading_column_holds_ten_full_width_letters_beside_the_icon(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_settings_at(cx, window, &view, CustomizeSection::NewWorkspace);
+    ui(cx, window, |window, _| {
+        let at = CustomizeSection::NewWorkspace.index();
+        let label = window.find(("settings-heading", at)).bounds();
+        let card = window.find(("settings-card", at)).bounds();
+        let letter = window.rem_size() * 0.875;
+        let title = letter * "新しいワークスペース".chars().count() as f32;
+        let room = card.left() - label.left() - window.rem_size();
+        assert!(room >= title, "{label:?} {card:?}");
+    });
+}
+
+#[gpui_kit::test]
 fn an_own_theme_name_is_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection;
     use malakt_mahoz::theme;

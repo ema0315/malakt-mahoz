@@ -457,7 +457,7 @@ const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::System, "monitor"),
 ];
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
-const SETTINGS_SIDE_WIDTH: Pixels = px(148.);
+const SETTINGS_SIDE_WIDTH: Pixels = px(154.);
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
 
@@ -9124,7 +9124,13 @@ impl MainView {
                 .gap_2()
                 .text_color(theme.muted_foreground)
                 .child(app_icon(section.icon()).small())
-                .child(div().min_w_0().child(section.label()))
+                .child(
+                    div()
+                        .id(("settings-heading", section.index()))
+                        .min_w_0()
+                        .child(section.label())
+                        .test_support(),
+                )
                 .children(noted.map(|note| note_mark(section.label(), note, &theme)))
         });
         let card = card.id(("settings-card", section.index())).test_support();
