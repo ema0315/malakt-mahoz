@@ -776,6 +776,7 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"get_screen"), "{names:?}");
+    assert!(names.contains(&"navigate"), "{names:?}");
     let index = tools
         .as_array()
         .unwrap()
@@ -789,7 +790,6 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
         "apply_theme",
         "set_ai_settings",
         "update_workspace",
-        "navigate",
     ] {
         assert!(index.contains(&format!("\n{name}: ")), "{name}");
     }
