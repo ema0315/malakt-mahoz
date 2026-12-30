@@ -1229,7 +1229,7 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
     let result = response
         .get("result")
         .and_then(Value::as_str)
-        .ok_or(say!("Cursor の出力に result がありません"))?;
+        .ok_or(say!("Grok Build の出力に result がありません"))?;
     let mut reply = Reply::default();
     let seen = result.strip_prefix(IMAGES_UNSEEN);
     if seen.is_some() {
@@ -1242,7 +1242,7 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
         reply.text.push_str(&rest[..start]);
         let after = &rest[start + open.len()..];
         let Some(end) = after.find("```") else {
-            return Err(say!("Cursor の返事のツール呼び出しが、途中で切れています").into());
+            return Err(say!("Grok Build の返事のツール呼び出しが、途中で切れています").into());
         };
         let block: Value = serde_json::from_str(after[..end].trim()).map_err(|e| {
             crate::fault(

@@ -568,10 +568,13 @@ fn read_meter(
             meter::claude_code(&text, malakt_core::now_ms(), &*config.get)
         }
         Plan::CursorAgent => {
-            let told = run(meter::CURSOR_USAGE, shell).ok();
-            if let Some(read) =
-                told.and_then(|said| meter::agent_usage(&said, "Cursor", meter::CURSOR_PAGE))
-            {
+            let read = [meter::CURSOR_USAGE, meter::UNIFIED_USAGE]
+                .into_iter()
+                .find_map(|command| {
+                    let told = run(command, shell).ok()?;
+                    meter::agent_usage(&told, "Grok Build", meter::CURSOR_PAGE)
+                });
+            if let Some(read) = read {
                 return read;
             }
             let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
@@ -608,7 +611,7 @@ fn read_meter(
             meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), shell, talk)
         }
         Plan::Cursor => {
-            let (key, _) = found.ok_or(say!("Cursor の API キーがありません"))?;
+            let (key, _) = found.ok_or(say!("Grok Build の API キーがありません"))?;
             let post = |url: &str, headers: &[(&'static str, String)], body: &serde_json::Value| {
                 (config.post)(url, headers, body, &|_| {})
             };

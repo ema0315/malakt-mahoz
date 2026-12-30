@@ -74,7 +74,7 @@ pub fn catalog(key: &str, get: &GetFn) -> Result<Vec<Entry>, String> {
         ],
     )?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|e| crate::fault(say!("Cursor のモデルの一覧を読めませんでした。"), e))?;
+        .map_err(|e| crate::fault(say!("Grok Build のモデルの一覧を読めませんでした。"), e))?;
     parse_catalog(&value)
 }
 
@@ -95,7 +95,7 @@ pub fn parse_catalog(payload: &Value) -> Result<Vec<Entry>, String> {
     if let Some(message) = payload.get("message").and_then(Value::as_str) {
         if !message.is_empty() {
             return Err(crate::fault(
-                say!("Cursor のモデルの一覧を読めませんでした。"),
+                say!("Grok Build のモデルの一覧を読めませんでした。"),
                 message,
             ));
         }
@@ -1027,14 +1027,14 @@ impl CliStream {
     pub fn cut_off(&self) -> String {
         match self.open.last() {
             Some((_, tool)) if !tool.is_empty() => say!(
-                "Cursor の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。",
+                "Grok Build の CLI が「{tool}」の実行中に終わりました。もう一度送ってください。",
                 tool
             ),
             _ if !self.view.is_empty() => {
-                say!("Cursor の CLI が返事の途中で終わりました。もう一度送ってください。")
+                say!("Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。")
                     .to_owned()
             }
-            _ => say!("Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。")
+            _ => say!("Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。")
                 .to_owned(),
         }
     }
@@ -1143,16 +1143,16 @@ pub(crate) fn fenced_calls(text: &str) -> String {
 
 pub fn cli_failure(code: Option<i32>, output: &str) -> String {
     if output.contains("Workspace Trust Required") || output.contains("Failed to trust workspace") {
-        return say!("Cursor の CLI が作業フォルダーを信頼済みにできませんでした").into();
+        return say!("Grok Build の CLI が作業フォルダーを信頼済みにできませんでした").into();
     }
     if output.contains("unknown option") {
         return say!(
-            "Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
+            "Grok Build の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
         )
         .into();
     }
     if output.contains("Authentication required") {
-        return say!("Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確認してください")
+        return say!("Grok Build の CLI のログインが通りませんでした。「設定」の Grok Build の API キーを確認してください")
             .into();
     }
     if let Some(rest) = output.split("Cannot use this model: ").nth(1) {
@@ -1162,12 +1162,12 @@ pub fn cli_failure(code: Option<i32>, output: &str) -> String {
             .unwrap_or(rest)
             .trim();
         return say!(
-            "Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください",
+            "Grok Build ではモデル {model} を使えません。「設定」の「モデル」で選び直してください",
             model
         );
     }
     crate::fault(
-        say!("Cursor の CLI が失敗しました。"),
+        say!("Grok Build の CLI が失敗しました。"),
         say!(
             "終了コード {code}\n{output}",
             code = code.map_or(say!("なし"; "exit code").to_owned(), |c| c.to_string()),
@@ -1464,17 +1464,17 @@ mod tests {
         let trust = "⚠ Workspace Trust Required\n  Cursor Agent can execute code and access files in this directory.";
         assert_eq!(
             cli_failure(Some(1), trust),
-            "Cursor の CLI が作業フォルダーを信頼済みにできませんでした"
+            "Grok Build の CLI が作業フォルダーを信頼済みにできませんでした"
         );
         let login = "Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.";
         assert!(cli_failure(Some(1), login).contains("API キー"));
         let model = "Cannot use this model: q7xk2mvp. Available models: y9fz3wqd, k3vn8rtc";
         assert_eq!(
             cli_failure(Some(1), model),
-            "Cursor ではモデル q7xk2mvp を使えません。「設定」の「モデル」で選び直してください"
+            "Grok Build ではモデル q7xk2mvp を使えません。「設定」の「モデル」で選び直してください"
         );
         let failed = cli_failure(Some(2), "吾輩は猫である。");
-        assert_eq!(crate::brief(&failed), "Cursor の CLI が失敗しました。");
+        assert_eq!(crate::brief(&failed), "Grok Build の CLI が失敗しました。");
         assert!(failed.ends_with("終了コード 2\n吾輩は猫である。"));
     }
 
@@ -1512,7 +1512,7 @@ mod tests {
         let mut stream = CliStream::default();
         assert_eq!(
             stream.cut_off(),
-            "Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。"
+            "Grok Build の CLI から返事を受け取れませんでした。もう一度送ってください。"
         );
         stream.line(
             &json!({"type": "assistant", "timestamp_ms": 1, "session_id": "q7xk2mvp",
@@ -1521,7 +1521,7 @@ mod tests {
         );
         assert_eq!(
             stream.cut_off(),
-            "Cursor の CLI が返事の途中で終わりました。もう一度送ってください。"
+            "Grok Build の CLI が返事の途中で終わりました。もう一度送ってください。"
         );
         stream.line(
             &json!({"type": "tool_call", "subtype": "started", "call_id": "k3vn8rtc",
@@ -1530,7 +1530,7 @@ mod tests {
         );
         assert_eq!(
             stream.cut_off(),
-            "Cursor の CLI が「h3nd8wzr」の実行中に終わりました。もう一度送ってください。"
+            "Grok Build の CLI が「h3nd8wzr」の実行中に終わりました。もう一度送ってください。"
         );
         assert_eq!(stream.session(), Some("q7xk2mvp"));
     }

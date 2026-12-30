@@ -201,7 +201,7 @@ pub fn answer(
 }
 
 fn cut_off() -> String {
-    say!("Cursor の返事が途中で終わりました。もう一度送ってください。").into()
+    say!("Grok Build の返事が途中で終わりました。もう一度送ってください。").into()
 }
 
 fn images_of(prompt: &str) -> Vec<SentImage> {
@@ -321,16 +321,16 @@ fn code_of(body: &str) -> String {
 pub fn refusal(status: u16, body: &str) -> String {
     let code = code_of(body);
     let headline = match code.as_str() {
-        _ if status == 401 => say!("Cursor の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。"),
-        "plan_required" => say!("Cursor の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。"),
+        _ if status == 401 => say!("Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。"),
+        "plan_required" => say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。"),
         "feature_unavailable" => {
-            say!("Cursor のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。")
+            say!("Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。")
         }
-        _ if status == 429 => say!("Cursor の利用の上限に達しました。時間をおいて送ってください。"),
+        _ if status == 429 => say!("Grok Build の利用の上限に達しました。時間をおいて送ってください。"),
         _ if status == 400 && body.to_ascii_lowercase().contains("repo") => {
             say!("リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。")
         }
-        _ => say!("Cursor の API がエラーを返しました。"),
+        _ => say!("Grok Build の API がエラーを返しました。"),
     };
     let value: Value = serde_json::from_str(body).unwrap_or_default();
     let detail = value["error"]["message"]
@@ -701,7 +701,7 @@ mod tests {
         let body = json!({"error": {"code": "plan_required", "message": "q7xk2mvp"}});
         let web = Fake::new(&[(403, body)], &[]);
         let (done, _) = send(&web, None);
-        let why = say!("Cursor の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。");
+        let why = say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。");
         assert_eq!(done, Err(Failed::Refused(format!("{why}\n403 q7xk2mvp"))));
     }
 
