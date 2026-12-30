@@ -924,6 +924,7 @@ pub struct AiPane {
     stream_seen: ((bool, bool), (Option<String>, Option<String>)),
     rows: std::cell::RefCell<crate::part::Rows<AiPane>>,
     row_times: std::cell::RefCell<std::collections::HashMap<usize, i64>>,
+    held_rows: std::cell::RefCell<Vec<usize>>,
     row_shown: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>>,
     row_bot: std::cell::RefCell<SharedString>,
     row_colors: std::cell::RefCell<Option<(BubbleColors, BubbleColors)>>,
@@ -1483,6 +1484,7 @@ impl AiPane {
             seen_outside: None,
             notices_chat: None,
             row_times: Default::default(),
+            held_rows: Default::default(),
             row_shown: Default::default(),
             row_bot: Default::default(),
             row_colors: Default::default(),
@@ -6072,9 +6074,34 @@ impl AiPane {
             .iter()
             .filter_map(|(ix, at)| Some((*ix, (*at)?)))
             .collect();
+        let held = {
+            let session = self.session.read(cx);
+            let streams = session
+                .streaming
+                .as_ref()
+                .is_some_and(|text| !text.trim().is_empty());
+            let items = session.shown_items();
+            let mut held = plan.len();
+            for (n, &(ix, _)) in plan.iter().enumerate().rev() {
+                let waits = matches!(
+                    session.waiting_at(ix, cx),
+                    Some(ai::Waiting::Queued(_) | ai::Waiting::Routing)
+                );
+                let carried = held == n + 1
+                    && held < plan.len()
+                    && matches!(items[ix], Item::Refs(_) | Item::Files(_))
+                    && !session.item_times.contains_key(&(ix + 1));
+                if !streams || !(waits || carried) {
+                    break;
+                }
+                held = n;
+            }
+            held
+        };
+        *self.held_rows.borrow_mut() = plan[held..].iter().map(|(ix, _)| *ix).collect();
         let mut rows = self.rows.borrow_mut();
         rows.begin(Some(&self.chat_scroll));
-        let placed: Vec<AnyElement> = plan
+        let placed: Vec<AnyElement> = plan[..held]
             .iter()
             .enumerate()
             .map(|(n, (start, _))| rows.place(n, *start, Self::draw_row, cx))
@@ -6092,6 +6119,10 @@ impl AiPane {
     }
 
     fn draw_row(&mut self, start: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.drawn_row(start, cx)
+    }
+
+    fn drawn_row(&self, start: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let pane = cx.entity().downgrade();
         let session = self.session.read(cx);
@@ -6157,6 +6188,11 @@ impl AiPane {
             .flatten()
             .map(|bot| self.settings.update(cx, |s, cx| s.bot_looks(&bot, cx)));
         let rows = self.chat_rows(cx);
+        let held = self.held_rows.borrow().clone();
+        let held: Vec<AnyElement> = held
+            .into_iter()
+            .map(|start| self.drawn_row(start, cx))
+            .collect();
         let session = self.session.read(cx);
         let busy = session.busy;
         let typed = !self.input.read(cx).value().trim().is_empty();
@@ -6501,6 +6537,7 @@ impl AiPane {
                 .is_some_and(|t| !t.trim().is_empty())
         {
             list = list.child(self.streaming.clone());
+            list = list.children(held);
         }
         if busy
             && !session.own_command

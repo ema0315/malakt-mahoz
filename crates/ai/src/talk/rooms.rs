@@ -409,8 +409,10 @@ impl Room {
         let items = |chat: &Value| chat["items"].as_array().cloned().unwrap_or_default();
         let changes = items(&old).into_iter().zip(items(&new));
         for (own, (old, new)) in self.items.iter_mut().zip(changes) {
+            let seated = own["k"] == old["k"] && own["at"] == old["at"];
             let own = own.as_object_mut();
-            if let Some(own) = own.filter(|_| talks::same_item(&old) == talks::same_item(&new)) {
+            let same = talks::same_item(&old) == talks::same_item(&new);
+            if let Some(own) = own.filter(|_| seated && same) {
                 take_changes(own, &old, &new, &["un"]);
             }
         }
@@ -490,6 +492,66 @@ impl Room {
         Ok(())
     }
 
+    fn holds(&self, id: u64) -> bool {
+        matches!(self.queue.wait_of(id), Some(Wait::Routing | Wait::Queued))
+            || self.next.iter().any(|said| said.id == id)
+    }
+
+    fn held_rows(&self) -> Vec<bool> {
+        let mut held = vec![false; self.items.len()];
+        for (id, &(first, last)) in &self.shown {
+            if self.holds(*id) {
+                held.iter_mut()
+                    .take(last + 1)
+                    .skip(first)
+                    .for_each(|row| *row = true);
+            }
+        }
+        held
+    }
+
+    fn end(&self) -> usize {
+        let held = self.held_rows();
+        held.iter().filter(|held| !**held).count()
+    }
+
+    fn settle(&mut self) {
+        let held = self.held_rows();
+        let end = held.iter().filter(|held| !**held).count();
+        if held.iter().skip(end).all(|held| *held) {
+            return;
+        }
+        let rows = 0..self.items.len();
+        let mut order: Vec<usize> = rows.collect();
+        order.sort_by_key(|&at| held[at]);
+        let mut seats = vec![0; order.len()];
+        for (to, &from) in order.iter().enumerate() {
+            seats[from] = to;
+        }
+        let items = &mut self.items;
+        *items = order.iter().map(|&at| items[at].take()).collect();
+        let seat = |at: usize| seats.get(at).copied().unwrap_or(at);
+        for (first, last) in self.shown.values_mut() {
+            (*first, *last) = (seat(*first), seat(*last));
+        }
+        self.marks = std::mem::take(&mut self.marks)
+            .into_iter()
+            .map(|(at, mark)| (seat(at), mark))
+            .collect();
+        for at in self.slots.values_mut().chain(self.placed.values_mut()) {
+            *at = seat(*at);
+        }
+        for edit in &mut self.edits {
+            edit.at = seat(edit.at);
+        }
+        let reacted = self.rest.get_mut(NOTES).and_then(Value::as_array_mut);
+        for one in reacted.into_iter().flatten() {
+            if let Some(at) = one["at"].as_u64() {
+                one["at"] = seat(at as usize).into();
+            }
+        }
+    }
+
     fn said_at(&self, at: usize) -> Option<u64> {
         let mut shown = self.shown.iter();
         shown.find(|(_, (_, last))| *last == at).map(|(id, _)| *id)
@@ -526,6 +588,7 @@ impl Room {
                 return Ok(());
             }
         }
+        self.settle();
         self.take_changes_elsewhere(id, store);
         let chat = self.json(id);
         let updated = now_ms();
@@ -786,6 +849,7 @@ impl Inner {
     }
 
     fn wrote(&self, room: &mut Room) {
+        room.settle();
         room.version = self.number();
         self.wake.notify_all();
     }
@@ -869,6 +933,7 @@ impl Inner {
 
     fn start_said(self: &Arc<Self>, room: &mut Room, chat: &str, said: Said<Message>) {
         room.show(&said);
+        room.settle();
         let row = room.row_of(said.id);
         let mut message = said.body;
         message.row = row;

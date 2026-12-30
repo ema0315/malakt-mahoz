@@ -476,12 +476,28 @@ fn a_follow_up_is_read_right_after_the_tools() {
     mock.answers(SECOND, reply(REPLY, &[]));
     let state = ended(&rooms);
     let kinds: Vec<_> = state.rows.iter().map(|row| row.kind).collect();
-    assert_eq!(kinds, ["user", "user", "steps", "bot"]);
-    assert_eq!(state.rows[2].steps[0].state, StepState::Done);
+    assert_eq!(kinds, ["user", "steps", "user", "bot"]);
+    assert_eq!(state.rows[1].steps[0].state, StepState::Done);
     assert_eq!(wait_of(&state, id), None);
     let sent = mock.sent();
     assert_eq!(sent.len(), 2);
     assert!(sent[1].contains("w5t2hx8b") && sent[1].contains(SECOND));
+}
+
+#[test]
+fn a_waiting_message_stays_below_the_rows_added_after_it() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    rooms.show_row(CHAT, "w5t2hx8b", json!({"k": "notice", "t": THIRD}));
+    let state = rooms.state(CHAT).unwrap();
+    let shown: Vec<_> = texts(&state).iter().map(|(_, text)| *text).collect();
+    assert_eq!(shown, [FIRST, THIRD, SECOND]);
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    ended(&rooms);
+    let kept = saved(&store, CHAT);
+    assert_eq!(kept["items"][1]["t"], THIRD);
 }
 
 #[test]
@@ -713,7 +729,7 @@ fn steering_now_stops_and_answers_the_new_message_before_the_waiting_ones() {
     mock.answers(SECOND, reply(REPLY, &[]));
     let state = ended(&rooms);
     let kinds: Vec<_> = state.rows.iter().map(|row| row.kind).collect();
-    assert_eq!(kinds, ["user", "user", "bot", "user", "bot", "bot"]);
+    assert_eq!(kinds, ["user", "bot", "user", "bot", "user", "bot"]);
     let sent = mock.sent();
     assert!(sent[1].contains("途中で新しい指示が来た"));
     assert!(!sent[1].contains("途中で止めました"));

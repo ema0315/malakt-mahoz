@@ -1850,8 +1850,14 @@ fn talk(
     let mut links = Vec::new();
     let mut before = "";
     let open = chat.choices();
+    let writes_at = chat.queued.first().map(|&(row, _)| row);
+    let writes_at = writes_at.filter(|_| !chat.writing.is_empty());
     for (at, item) in chat.items().iter().enumerate() {
         let kind = item["k"].as_str().unwrap_or_default();
+        if writes_at == Some(at) {
+            lines.push(Line::default().into());
+            lines.extend(linked(&chat.writing, width, usize::MAX / 2, None).0);
+        }
         if !lines.is_empty() && !(before == "tool" && kind == "tool") {
             lines.push(Line::default().into());
         }
@@ -1880,7 +1886,7 @@ fn talk(
         lines.extend(marked(item, width).into_iter().map(Row::from));
         let editing = editor.editing.as_ref();
         let editing = editing.filter(|(id, _)| id == chat.id());
-        if editing.is_some_and(|&(_, of)| chat.row_of(of) == at) {
+        if editing.is_some_and(|&(_, of)| chat.row_of(chat.seated(of, editor.said)) == at) {
             let line = Line::styled(say!("編集"), ink(GOLD));
             lines.push(line.alignment(Alignment::Right).into());
         }
@@ -1889,7 +1895,7 @@ fn talk(
         }
         before = kind;
     }
-    if !chat.writing.is_empty() {
+    if !chat.writing.is_empty() && writes_at.is_none_or(|at| at >= chat.items().len()) {
         lines.push(Line::default().into());
         lines.extend(linked(&chat.writing, width, usize::MAX / 2, None).0);
     }
