@@ -7,8 +7,8 @@ use crate::api::{self, Group};
 use crate::harm::{self, Harm};
 use crate::page_files;
 use crate::tools::{
-    expand_dir, person_by_id, short, GENERATE_IMAGE, RUN_AGENT, RUN_AGENTS, RUN_SHELL, TERMINAL,
-    TRASH_FILES,
+    expand_dir, person_by_id, short, GENERATE_IMAGE, GENERATE_SPEECH, RUN_AGENT, RUN_AGENTS,
+    RUN_SHELL, TERMINAL, TRASH_FILES,
 };
 
 pub const GH: &str = "gh";
@@ -191,9 +191,9 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
             "アプリが自動で始めた実行からは、画面と設定は変えられません"
         ));
     }
-    if name == GENERATE_IMAGE && nobody {
+    if matches!(name, GENERATE_IMAGE | GENERATE_SPEECH) && nobody {
         return Verdict::Refuse(say!(
-            "画像の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます"
+            "画像と音声の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます"
         ));
     }
     if call.borrows && (nobody || call.relayed) {
@@ -784,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_is_made_only_in_a_run_the_user_started() {
+    fn images_and_speech_are_made_only_in_runs_the_user_started() {
         let args = json!({"prompt": "吾輩は猫である。"});
         assert_eq!(
             judge(Run::default(), call(GENERATE_IMAGE, &args)),
@@ -800,7 +800,9 @@ mod tests {
                 ..Run::default()
             },
         ] {
-            assert!(refused(judge(run, call(GENERATE_IMAGE, &args))).contains("料金"));
+            for name in [GENERATE_IMAGE, GENERATE_SPEECH] {
+                assert!(refused(judge(run, call(name, &args))).contains("料金"));
+            }
         }
     }
 

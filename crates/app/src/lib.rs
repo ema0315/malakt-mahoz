@@ -84,6 +84,7 @@ pub mod panes;
 pub mod part;
 pub mod passkey;
 pub mod path_chip;
+mod playback;
 pub mod plugin_net;
 pub mod plugin_views;
 pub mod plugins;

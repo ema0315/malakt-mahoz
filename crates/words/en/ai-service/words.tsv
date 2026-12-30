@@ -369,8 +369,6 @@ paths が必要です	paths is required
 このモデルは画像を受け付けないので、画像を外して送りました。	This model doesn't take images, so they were left out.
 「{name}」の中身は、このモデルに渡せませんでした。	This model couldn't be given what's in “{name}”.
 画像を生成: {prompt}	Generate image: {prompt}
-画像の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます	Making images costs money, so it works only in chats you start
-画像の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください	Making images needs an OpenAI API key. Enter the key for ChatGPT (API) in the AI settings
 ドキュメントのフォルダーがありません	There is no Documents folder
 会話が閉じられました	The chat was closed
 画像が返ってきませんでした	No image came back
@@ -378,3 +376,11 @@ paths が必要です	paths is required
 この API キーで使える画像のモデルがありません	This API key has no image model to use
 使える画像のモデル: {names}	Available image models: {names}
 「{name}」の中身は渡せませんでした。ffmpeg を入れると動画のコマを渡せます: {command}	Couldn't pass on what's in “{name}”. Install ffmpeg to pass video frames: {command}
+音声を生成: {text}	Generate speech: {text}
+画像と音声の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます	Making images and speech costs money, so it works only in chats you start
+画像と音声の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください	Making images and speech needs an OpenAI API key. Enter the key for ChatGPT (API) in the AI settings
+text が必要です	text is required
+音声が返ってきませんでした	No audio came back
+音声のモデルの一覧を読めませんでした	Couldn't read the list of audio models
+この API キーで使える音声のモデルがありません	This API key has no audio model to use
+「{name}」を再生できませんでした: {why}	Couldn't play "{name}": {why}
