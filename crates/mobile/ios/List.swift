@@ -102,49 +102,91 @@ private struct ListBody: View {
 
     var body: some View {
         let _ = look
-        let rows = list.rows("rows")
-        let cards = Look.cards
         ScrollViewReader { reader in
-            Scroll(fill: true) {
-                VStack(alignment: .leading, spacing: s(1.25)) {
-                    if !list.rows("crumbs").isEmpty || !list.text("date").isEmpty || list.maybe("space") != nil {
-                        Head(m: m, window: window, list: list, scope: scope)
-                    }
-                    LazyVStack(alignment: .leading, spacing: cards ? s(1.25) : 0) {
-                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).modifier(Carded(on: cards)) }
-                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)).modifier(Carded(on: cards)) }
-                        if rows.isEmpty { blank }
-                        let first = pointed
-                        ForEach(rows, id: \.rowKey) { row in
-                            if row.selfID == first {
-                                TutorialHint(m: m, tag: "tutorial-complete", text: tr("状態を押して完了にする")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
-                            }
-                            line(row, pointed: row.selfID == first)
-                        }
-                        if list.flag("more") && m.tutorial.text("task") != "add" { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
-                        if m.edits {
-                            VStack(alignment: .leading, spacing: 0) {
-                                if m.tutorial.text("task") == "add" {
-                                    TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
-                                }
-                                QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
-                            }
-                            .modifier(Carded(on: cards))
-                        }
-                    }
-                    .modifier(Sheet(on: !cards))
-                    .id("list-body")
-                }
-                .padding(EdgeInsets(top: s(1.5), leading: EDGE, bottom: s(1.5), trailing: EDGE))
-            }
+            aimed(reader)
+                .afloat { Controls(m: m, window: window, scope: scope, list: list) }
+        }
+    }
+
+    private func aimed(_ reader: ScrollViewProxy) -> some View {
+        settled
+            .onAppear { point(reader) }
+            .onChange(of: m.tutorialAim) { _ in point(reader) }
+            .onChange(of: m.tutorial.text("task")) { _ in point(reader) }
+    }
+
+    private var settled: some View {
+        scrolled
             .accessibilityIdentifier("list")
             .onAppear { settle(list.strings("visible")) }
             .onChange(of: list.strings("visible")) { settle($0) }
             .onChange(of: window.place) { _ in settle(list.strings("visible")) }
-            .onAppear { point(reader) }
-            .onChange(of: m.tutorialAim) { _ in point(reader) }
-            .onChange(of: m.tutorial.text("task")) { _ in point(reader) }
-            .afloat { Controls(m: m, window: window, scope: scope, list: list) }
+    }
+
+    private var scrolled: some View {
+        Scroll(fill: true) {
+            VStack(alignment: .leading, spacing: s(1.25)) {
+                head
+                entries
+            }
+            .padding(EdgeInsets(top: s(1.5), leading: EDGE, bottom: s(1.5), trailing: EDGE))
+        }
+    }
+
+    @ViewBuilder private var head: some View {
+        if !list.rows("crumbs").isEmpty || !list.text("date").isEmpty || list.maybe("space") != nil {
+            Head(m: m, window: window, list: list, scope: scope)
+        }
+    }
+
+    private var entries: some View {
+        let cards: Bool = Look.cards
+        let gap: CGFloat = cards ? s(1.25) : 0
+        return LazyVStack(alignment: .leading, spacing: gap) {
+            notes(cards)
+            tasks
+            more
+            adding(cards)
+        }
+        .modifier(Sliced(on: !cards))
+        .id("list-body")
+    }
+
+    @ViewBuilder private func notes(_ cards: Bool) -> some View {
+        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).modifier(Carded(on: cards)) }
+        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)).modifier(Carded(on: cards)) }
+        if list.rows("rows").isEmpty { blank }
+    }
+
+    private var tasks: some View {
+        let first: String? = pointed
+        return ForEach(list.rows("rows"), id: \.rowKey) { row in
+            entry(row, first: row.selfID == first)
+        }
+    }
+
+    @ViewBuilder private func entry(_ row: Record, first: Bool) -> some View {
+        if first {
+            TutorialHint(m: m, tag: "tutorial-complete", text: tr("状態を押して完了にする")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+        }
+        line(row, pointed: first)
+    }
+
+    @ViewBuilder private var more: some View {
+        if list.flag("more") && m.tutorial.text("task") != "add" {
+            Color.clear.wide().frame(height: 1).id("more:\(list.rows("rows").count)").onAppear(perform: grow)
+        }
+    }
+
+    @ViewBuilder private func adding(_ cards: Bool) -> some View {
+        if m.edits {
+            VStack(alignment: .leading, spacing: 0) {
+                if m.tutorial.text("task") == "add" {
+                    TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                }
+                QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
+            }
+            .modifier(Carded(on: cards))
         }
     }
 
@@ -536,7 +578,7 @@ private struct Carded: ViewModifier {
     func body(content: Content) -> some View { if on { content.pane(Round.lg) } else { content } }
 }
 
-private struct Sheet: ViewModifier {
+private struct Sliced: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View { if on { content.pane(long: true) } else { content } }
 }

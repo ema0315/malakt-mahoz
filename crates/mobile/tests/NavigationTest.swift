@@ -1211,9 +1211,10 @@ private let turnLimit = 120
             await seek("task:" + pair)
             await settle(0.5)
             let framed = touches("task:" + pair).first.map { $0.convert($0.bounds, to: window) } ?? .zero
-            let near = views(window).compactMap { $0 as? TouchView }
+            let rows: [TouchView] = views(window).compactMap { $0 as? TouchView }
                 .filter { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") && !$0.bounds.isEmpty }
-                .map { $0.convert($0.bounds, to: window) }
+            let frames: [CGRect] = rows.map { $0.convert($0.bounds, to: window) }
+            let near: CGFloat = frames
                 .filter { $0.maxY <= framed.minY + 0.5 || $0.minY >= framed.maxY - 0.5 }
                 .map { max(framed.minY - $0.maxY, $0.minY - framed.maxY) }.min() ?? -1
             check(on == "true" ? near > 2 : near >= -0.5 && near < 2, "room between rows with cards \(on): \(near)")
