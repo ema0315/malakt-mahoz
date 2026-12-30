@@ -549,7 +549,7 @@ fn open_chat(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }
@@ -1969,7 +1969,7 @@ fn the_task_screen_stays_usable_beside_the_chat(cx: &mut TestAppContext) {
         assert_eq!(shell.origin.x, chat.origin.x);
         assert!(shell.origin.y > chat.origin.y);
         assert!(window.find("nav-home").visible());
-        assert!(window.find("ai-toggle").visible());
+        assert!(window.find("header-lock").visible());
     });
 }
 
@@ -1998,11 +1998,11 @@ fn the_chat_leaves_the_bar_and_tasks_in_a_small_window(cx: &mut TestAppContext) 
         open_chat(cx, window, &view);
         ui(cx, window, |window, cx| {
             let chat = window.find("ai-chat").bounds();
-            let toggle = window.find("ai-toggle").bounds();
-            assert!(chat.origin.y >= toggle.origin.y + toggle.size.height);
+            let bar = window.find("header-lock").bounds();
+            assert!(chat.origin.y >= bar.origin.y + bar.size.height);
             assert_eq!(chat.origin.x + chat.size.width, px(width));
             assert!(chat.origin.x >= px(width) - px(475.));
-            window.click("ai-toggle", cx);
+            toggle_bots_in(window, cx);
         });
         cx.update(|cx| assert!(!view.read(cx).ai_open));
         open_chat(cx, window, &view);

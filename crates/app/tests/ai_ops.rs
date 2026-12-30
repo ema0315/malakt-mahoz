@@ -107,7 +107,7 @@ fn open_chat(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }

@@ -244,6 +244,16 @@ pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpu
     act(cx, window, |window, cx| window.click(id, cx));
 }
 
+pub fn toggle_bots_in(window: &mut gpui_kit::Window, cx: &mut App) {
+    let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+    let view = root.read(cx).view().clone().downcast::<MainView>().unwrap();
+    view.update(cx, |view, cx| view.toggle_ai(window, cx));
+}
+
+pub fn toggle_bots(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, toggle_bots_in);
+}
+
 pub fn double_click(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
