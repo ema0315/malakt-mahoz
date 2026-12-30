@@ -2296,10 +2296,7 @@ private let turnLimit = 120
 
     private func modelSheet() async throws {
         _ = try await talking("cat")
-        guard let row = m.services().first(where: { $0.selfID == "opencode" }) else { throw Failure("service") }
-        var chosen = Connection.make(row)
-        chosen.token = "r5mt28"
-        try m.stand(chosen)
+        let chosen = try recommending()
         func served() -> Served { Seat(m: m, fit: m.fitting).served() }
         func height(_ tag: String) -> CGFloat { button(tag).map { $0.convert($0.bounds, to: window).minY } ?? -1 }
         await tap("model")
@@ -4761,7 +4758,20 @@ private let turnLimit = 120
 
     func leavePicker() async throws {
         await wait("main bot", 60) { !m.base.text("mainBotId").isEmpty }
+        if ProcessInfo.processInfo.environment["MALAKT_FINGER_PICKER"] == "recommended" {
+            _ = try await talking("cat", m.base.text("mainBotId"))
+            _ = try recommending()
+            return
+        }
         try await mirrorBot()
+    }
+
+    private func recommending() throws -> Connection {
+        guard let row = m.services().first(where: { $0.selfID == "opencode" }) else { throw Failure("service") }
+        var chosen = Connection.make(row)
+        chosen.token = "r5mt28"
+        try m.stand(chosen)
+        return chosen
     }
 
     private func pcZoomed() async throws {
