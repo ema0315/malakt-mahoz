@@ -96,8 +96,8 @@ final class WorkScreen: UIWindow {
     }
 
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-        guard motion == .motionShake, let m, !Report.writing(self) else { return super.motionEnded(motion, with: event) }
-        Report.copy(self, m)
+        guard motion == .motionShake, Report.shakes, let m, !Report.writing(self) else { return super.motionEnded(motion, with: event) }
+        Report.open(self, m)
     }
 
     override func accessibilityPerformEscape() -> Bool {

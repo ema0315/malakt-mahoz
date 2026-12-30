@@ -15,14 +15,20 @@ import WebKit
         return view.subviews.contains(where: writing)
     }
 
-    static func copy(_ window: UIWindow, _ m: Mobile) {
-        guard let data = picture(window, about(window, m)) else {
+    static let off = "report.still"
+    private static weak var sheet: DialogLayer?
+
+    static var shakes: Bool { !UserDefaults.standard.bool(forKey: off) }
+
+    static func open(_ window: UIWindow, _ m: Mobile) {
+        if let sheet, !sheet.leaving, m.layers.stack.contains(where: { $0 === sheet }) { return }
+        guard let data = picture(window, about(window, m)), let shown = UIImage(data: data) else {
             m.fail(tr("画面の画像をコピーできませんでした"), aloud: true)
             return
         }
-        UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        m.layers.tip(tr("コピーしました"), CGRect(x: window.bounds.midX, y: window.bounds.maxY - 120, width: 0, height: 0))
+        m.layers.closeMenus()
+        m.layers.sheet(fit: true) { layer in ReportSheet(data: data, picture: shown) { m.layers.close(layer) } }
+        sheet = m.layers.stack.last as? DialogLayer
     }
 
     private static func about(_ window: UIWindow, _ m: Mobile) -> String {
@@ -126,5 +132,49 @@ import WebKit
         guard !view.isHidden, view.alpha > 0.01 else { return [] }
         if view is WKWebView { return [view] }
         return view.subviews.flatMap(pages)
+    }
+}
+
+private struct ReportSheet: View {
+    let data: Data
+    let picture: UIImage
+    let close: () -> Void
+    @State private var shakes = Report.shakes
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: s(3)) {
+            ZStack(alignment: .trailing) {
+                Txt(tr("不具合を報告"), size: Size.BASE, bold: true).frame(maxWidth: .infinity)
+                RemoveX(tr("閉じる"), tag: "report-close", run: close)
+            }
+            Image(uiImage: picture).resizable().scaledToFit().frame(maxHeight: Look.tall * 0.45)
+                .clipShape(RoundedRectangle(cornerRadius: Round.menu, style: .circular))
+                .accessibilityHidden(true)
+            HStack {
+                Txt(tr("iPhone を振って報告")).wide()
+                Toggle(shakes, tip: tr("iPhone を振って報告"), tag: "report-shake") {
+                    shakes = $0
+                    UserDefaults.standard.set(!$0, forKey: Report.off)
+                }
+            }
+            Btn(tr("コピー"), "copy", fill: .primary, tag: "report-copy", wide: true) {
+                UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
+            }
+            .ticking()
+        }
+        .padding(.horizontal, s(4))
+        .padding(.bottom, s(4))
+    }
+}
+
+extension Mobile {
+    func report() {
+        window.menu = false
+        Task { @MainActor [self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if let stage { Report.open(stage, self) }
+        }
     }
 }
