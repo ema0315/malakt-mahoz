@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use crate::usage::Tokens;
 
 pub const IMAGES_URL: &str = "https://api.openai.com/v1/images/generations";
+const MODELS_URL: &str = "https://api.openai.com/v1/models";
 const MODEL_HEAD: &str = "gpt-image-";
 const TEXT_IN_RATE: f64 = 5.;
 const IMAGE_IN_RATE: f64 = 8.;
@@ -56,7 +57,7 @@ pub fn run(args: &Value, key: &str, folder: &Path, web: &Web) -> Result<Made, St
         return Err(say!("prompt が必要です").into());
     };
     let auth = [("authorization", format!("Bearer {key}"))];
-    let listed = (web.get)(crate::chatgpt::MODELS_URL, &auth)?;
+    let listed = (web.get)(MODELS_URL, &auth)?;
     let model = choose(&listed, text("model"))?;
     let mut body = json!({"model": model, "prompt": prompt, "output_format": "png"});
     if let Some(size) = text("size") {
@@ -80,7 +81,7 @@ pub fn speak(args: &Value, key: &str, folder: &Path, web: &Web) -> Result<Made, 
         return Err(say!("text が必要です").into());
     };
     let auth = [("authorization", format!("Bearer {key}"))];
-    let listed = (web.get)(crate::chatgpt::MODELS_URL, &auth)?;
+    let listed = (web.get)(MODELS_URL, &auth)?;
     let model = choose_speech(&listed)?;
     let rule = match text("instructions") {
         Some(how) => format!("{SPEECH_RULE}\nHow to speak: {how}"),

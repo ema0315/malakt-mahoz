@@ -422,7 +422,8 @@ fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
                 let name = text(&file["name"]);
                 json!({"n":n,"icon":file_icon(&name),"name":name,"image":file["image"] == true})
             });
-            json!({"kind":"files","at":at,"rows":files.collect::<Vec<_>>()})
+            let made = turn["k"] == "made";
+            json!({"kind":"files","at":at,"made":made,"rows":files.collect::<Vec<_>>()})
         }
         Some("agent") => {
             json!({"kind":"agent","at":at,"name":cli_name(&turn["run"]),"run":turn["run"],

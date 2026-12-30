@@ -776,12 +776,24 @@ fn an_image_the_bot_looks_at_follows_the_tool_results_as_an_image() {
         .view(&source, None)
         .unwrap();
     let calls = [(tools::VIEW_IMAGE, json!({ "gives": shown }))];
-    let answers = vec![reply("", &calls), reply(TEXT, &[])];
-    let (bodies, turns) = unwatched(Wire::Chat, &Mock::default(), answers);
-    assert_eq!(bodies.len(), 2);
-    let at = turns
-        .iter()
-        .position(|turn| matches!(turn, Turn::Tool { .. }))
-        .unwrap();
-    assert!(matches!(&turns[at + 1], Turn::Files(parts) if parts[0].is_image()));
+    let block = format!(
+        "```malakt-tool\n{}\n```",
+        json!({"name": tools::VIEW_IMAGE, "arguments": {"gives": shown}})
+    );
+    let ways = [
+        (Wire::Chat, vec![reply("", &calls), reply(TEXT, &[])]),
+        (
+            Wire::Cursor,
+            vec![json!({ "result": block }), json!({ "result": TEXT })],
+        ),
+    ];
+    for (wire, answers) in ways {
+        let (bodies, turns) = unwatched(wire, &Mock::default(), answers);
+        assert_eq!(bodies.len(), 2);
+        let at = turns
+            .iter()
+            .position(|turn| matches!(turn, Turn::Tool { .. }))
+            .unwrap();
+        assert!(matches!(&turns[at + 1], Turn::Files(parts) if parts[0].is_image()));
+    }
 }

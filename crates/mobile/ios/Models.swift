@@ -522,6 +522,8 @@ extension Mobile {
         services().first { $0.selfID == config.selection(services()) }.map { ready($0, config) } ?? true
     }
 
+    func openaiKey() -> String { ((try? connections.option(profile, "openai", services())) ?? nil)?.token ?? "" }
+
     func ownChoices() -> Record {
         var own: Record = [:]
         for bot in shell.rows("bots") {

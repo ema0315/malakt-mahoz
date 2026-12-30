@@ -104,6 +104,7 @@ pub(crate) mod services;
 use line::{complete, LIMIT};
 
 mod app_tools;
+mod media;
 
 pub(crate) fn every_tool(s: &Store) -> Result<Vec<Value>> {
     let mut tools = crate::plugins::tools(s, true)?;
@@ -114,6 +115,7 @@ pub(crate) fn every_tool(s: &Store) -> Result<Vec<Value>> {
     tools.push(gh::definition());
     tools.extend(crate::pc::tools());
     tools.extend(hands::shared(&hands::TALK));
+    tools.extend(hands::shared(&media::TOOLS));
     Ok(tools)
 }
 
