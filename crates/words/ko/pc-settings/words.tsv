@@ -268,3 +268,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 開いていたターミナルを読めませんでした: {e}	열려 있던 터미널을 읽지 못했습니다: {e}
 開いていたターミナルの控えを消せませんでした: {e}	열려 있던 터미널의 기록을 지우지 못했습니다: {e}
 WSL のターミナルの場所を調べられませんでした: {error}	WSL 터미널의 위치를 확인하지 못했습니다: {error}
+language は system / {choices} のどれかです: {code}	language는 system / {choices} 중 하나입니다: {code}
+{key} は {choices} のどれかです: {id}	{key}은(는) {choices} 중 하나입니다: {id}
