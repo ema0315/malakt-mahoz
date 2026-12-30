@@ -1,4 +1,4 @@
-use super::{connect, far, held, live, rest, saved, Live, Pc, OPENING, RESTING, STEP, STOPPED};
+use super::{connect, far, held, live, saved, settle, Live, Pc, OPENING, RESTING, STEP, STOPPED};
 use crate::native::chat::work;
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
@@ -108,9 +108,7 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         *held(&NOW) = Progress::default();
-        if RESTING.load(Ordering::SeqCst) && !work::busy() {
-            rest();
-        }
+        settle(work::busy());
     }
 }
 

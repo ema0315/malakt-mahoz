@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Shutdown, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -119,6 +119,7 @@ static LIVE: Mutex<BTreeMap<String, Arc<Live>>> = Mutex::new(BTreeMap::new());
 static JOINING: Mutex<Option<Asked>> = Mutex::new(None);
 static EAR: Mutex<Option<Arc<Ear>>> = Mutex::new(None);
 static RESTING: AtomicBool = AtomicBool::new(false);
+static TALKS: AtomicUsize = AtomicUsize::new(0);
 static STOPS: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
 pub fn show_progress_faster(times: u32) {
@@ -348,8 +349,24 @@ fn rest() {
 }
 
 pub(crate) fn settle(busy: bool) {
-    if !busy && RESTING.load(Ordering::SeqCst) {
+    if !busy && TALKS.load(Ordering::SeqCst) == 0 && RESTING.load(Ordering::SeqCst) {
         rest();
+    }
+}
+
+struct Talking;
+
+impl Talking {
+    fn start() -> Self {
+        TALKS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Talking {
+    fn drop(&mut self) {
+        TALKS.fetch_sub(1, Ordering::SeqCst);
+        settle(work::busy() || hand::busy());
     }
 }
 
@@ -428,7 +445,10 @@ impl Now {
             Self::Stage { what } => crate::stage::run(&what),
             Self::Rest { now } => {
                 RESTING.store(true, Ordering::SeqCst);
-                settle(!now && (work::busy() || hand::busy()));
+                match now {
+                    true => rest(),
+                    false => settle(work::busy() || hand::busy()),
+                }
                 Ok(json!({}))
             }
         }

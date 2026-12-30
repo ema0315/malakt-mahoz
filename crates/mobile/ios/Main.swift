@@ -179,6 +179,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         pulse?.cancel()
+        if #available(iOS 17.0, *) { Live.shared.renew() }
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) { m.lockIfIdle() }

@@ -18,6 +18,7 @@ pub(crate) struct Front {
     pub removed: AtomicBool,
     pub knocks: AtomicUsize,
     pub hold: AtomicBool,
+    pub talking: AtomicBool,
     pub forgets: AtomicBool,
     pub silent: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
@@ -66,6 +67,14 @@ impl Desk for Front {
             Some("get") => {
                 let at = ask["at"].as_u64().unwrap() as usize;
                 json!({"data": BASE64_STANDARD.encode(&self.copy.lock().unwrap()[at..])})
+            }
+            Some("say" | "follow") => {
+                self.ran.lock().unwrap().push(ask.clone());
+                let running = self.talking.load(Ordering::SeqCst);
+                if running {
+                    line.say(&json!({"event": "chat", "chat": ask["chat"], "running": true}));
+                }
+                json!({"running": running})
             }
             Some("mcp") => json!({"url": "http://127.0.0.1:47811/mcp"}),
             Some("tool") => {

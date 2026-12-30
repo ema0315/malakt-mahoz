@@ -1134,7 +1134,9 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let original = &ask["original"];
     let id = original["id"].as_str().context(say!("会話を開けません"))?;
     let live = live(&far).context(Away)?;
+    let _talking = super::Talking::start();
     live.begin(id);
+    let mut on = live.link().opened;
     let moving = live.moves(Move::Write);
     let edit = &original["edit"];
     let text = edit["text"].as_str().or(ask["values"]["message"].as_str());
@@ -1152,10 +1154,22 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     if said.as_ref().is_ok_and(|said| said["running"] != false) {
         loop {
             let (revision, shown) = live.chat(id);
-            if shown["running"] != true || !live.link().open() {
+            if shown["running"] != true {
                 break;
             }
-            live.news(revision.max(live.link().revision), POLL);
+            let link = live.link();
+            ensure!(link.state != "refused", Away);
+            if link.open() && link.opened != on {
+                if let Ok(followed) = read(&far, json!({"do": "follow", "chat": id})) {
+                    on = link.opened;
+                    if followed["running"] == false {
+                        break;
+                    }
+                }
+            }
+            if !live.news(revision.max(link.revision), POLL) {
+                break;
+            }
         }
     }
     live.end(id);

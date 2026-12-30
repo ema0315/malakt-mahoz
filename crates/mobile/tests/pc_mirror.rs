@@ -1,6 +1,6 @@
 mod common;
 
-use common::far::{alone, Far};
+use common::far::{alone, until, Far};
 use malakt_core::{snapshot, Store};
 use malakt_link::Keys;
 use malakt_mobile::request;
@@ -111,5 +111,36 @@ fn a_sync_after_the_pc_returns_reaches_it_without_waiting_for_the_next_try() {
     assert!(began.elapsed() < Duration::from_secs(1));
     assert_eq!(told["open"], true);
     assert!(told["at"].as_i64().unwrap() > 0);
+    mirror.ask(json!({"far": "forget"}));
+}
+
+#[test]
+fn a_talk_on_the_pc_goes_on_over_a_resting_phone_and_a_lost_link_until_the_pc_ends_it() {
+    let _one = alone();
+    let far = Far::start("w5tn8xj");
+    let mirror = Mirror::of(&far);
+    let secret = Keys::generate().unwrap().text();
+    mirror.ask(json!({"far": "sync", "secret": secret}));
+    far.front.talking.store(true, Ordering::SeqCst);
+    let path = mirror.path.clone();
+    let talk = std::thread::spawn(move || {
+        let ask = json!({"op": "native", "action": "ask", "original": {"id": "h2vd6rc"},
+            "values": {"message": "吾輩は猫である。"}});
+        let said: Value = serde_json::from_str(&request(&path, &ask.to_string())).unwrap();
+        assert!(said.get("error").is_none(), "{said}");
+    });
+    let asked = |what: &str| far.ran().iter().any(|ask| ask["do"] == what);
+    until("発言が届く", || asked("say"));
+    mirror.ask(json!({"link": "rest", "now": false}));
+    assert_eq!(mirror.ask(json!({"far": "info"}))["open"], true);
+    far.cuts();
+    until("つなぎ直して会話を追う", || asked("follow"));
+    assert!(!talk.is_finished());
+    far.front.talking.store(false, Ordering::SeqCst);
+    far.cuts();
+    talk.join().unwrap();
+    until("会話が終わるとリンクを休める", || {
+        mirror.ask(json!({"far": "info"}))["open"] == false
+    });
     mirror.ask(json!({"far": "forget"}));
 }
