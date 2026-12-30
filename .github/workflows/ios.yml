@@ -48,7 +48,8 @@ concurrency:
 
 jobs:
   ios-device:
-    if: ${{ !inputs.only }}
+    needs: ios
+    if: ${{ !cancelled() && !inputs.only }}
     runs-on: [self-hosted, macOS]
     timeout-minutes: 25
     steps:
@@ -70,8 +71,6 @@ jobs:
           name: ${{ inputs.english && 'ios-arm64-english' || 'ios-arm64-unsigned' }}
           path: Malakt-device.zip
   ios:
-    needs: ios-device
-    if: ${{ !cancelled() }}
     runs-on: [self-hosted, macOS]
     timeout-minutes: 90
     env:
