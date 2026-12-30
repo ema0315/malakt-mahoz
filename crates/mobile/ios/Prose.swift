@@ -228,6 +228,7 @@ struct Code: View {
     @Environment(\.look) private var look
     @Environment(\.ink) private var ink
     @Environment(\.coated) private var coated
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     init(_ m: Mobile, _ lang: String, _ text: String) {
         self.m = m
@@ -251,7 +252,7 @@ struct Code: View {
                 .padding(EdgeInsets(top: 8, leading: s(4), bottom: 14, trailing: s(4)))
         }
         .panel(C.muted, C.border, Round.md)
-        .background { if coated { RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background) } }
+        .background { if coated { RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background.opacity(solid ? 1 : 0.7)) } }
         .ink(coated ? C.foreground : ink)
     }
 }
