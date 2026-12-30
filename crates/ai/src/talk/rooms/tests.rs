@@ -713,11 +713,10 @@ fn steering_now_stops_and_answers_the_new_message_before_the_waiting_ones() {
     mock.answers(SECOND, reply(REPLY, &[]));
     let state = ended(&rooms);
     let kinds: Vec<_> = state.rows.iter().map(|row| row.kind).collect();
-    assert_eq!(
-        kinds,
-        ["user", "user", "bot", "notice", "user", "bot", "bot"]
-    );
+    assert_eq!(kinds, ["user", "user", "bot", "user", "bot", "bot"]);
     let sent = mock.sent();
+    assert!(sent[1].contains("途中で新しい指示が来た"));
+    assert!(!sent[1].contains("途中で止めました"));
     assert!(sent[1].contains(THIRD) && !sent[1].contains(SECOND));
     assert!(sent[2].contains(SECOND));
 }
@@ -1622,7 +1621,27 @@ fn a_change_of_direction_interrupts_and_goes_on_with_the_new_message() {
     mock.answers(SECOND, reply(REPLY, &[]));
     say(&rooms, SECOND);
     until(&rooms, |state| texts(state).contains(&("bot", REPLY)));
-    ended(&rooms);
+    let state = ended(&rooms);
+    assert!(state.rows.iter().all(|row| row.kind != "notice"));
     let sent = mock.sent();
-    assert!(sent.last().unwrap().to_string().contains("方針を変えた"));
+    assert!(sent
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("途中で新しい指示が来た"));
+}
+
+#[test]
+fn an_interrupted_work_goes_on_counting_from_where_it_began() {
+    let (rooms, _, _) = rooms();
+    thinking(&rooms);
+    let since = rooms.look(CHAT, None).unwrap().since;
+    std::thread::sleep(Duration::from_millis(20));
+    rooms.steer(CHAT, message(SECOND), true).unwrap();
+    until(&rooms, |state| {
+        texts(state).last() == Some(&("user", SECOND)) && state.writing == "m9z4q"
+    });
+    assert_eq!(rooms.look(CHAT, None).unwrap().since, since);
+    rooms.stop(CHAT);
+    ended(&rooms);
 }

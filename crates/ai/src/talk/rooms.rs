@@ -190,6 +190,7 @@ struct Run {
     stop: Arc<Stop>,
     since: i64,
     stopping: bool,
+    redirected: bool,
     awaiting: bool,
     behind: Option<String>,
 }
@@ -234,6 +235,7 @@ struct Room {
     notes: Vec<String>,
     asides: usize,
     run: Option<Run>,
+    carried: Option<i64>,
     ask: Option<Asked>,
     allowed: Vec<String>,
     title: Option<String>,
@@ -314,6 +316,7 @@ impl Room {
             notes: Vec::new(),
             asides: 0,
             run: None,
+            carried: None,
             ask: None,
             allowed: Vec::new(),
             writing: String::new(),
@@ -644,6 +647,22 @@ impl Room {
         }
     }
 
+    fn redirect(&mut self) {
+        let Some(run) = self.run.as_mut().filter(|run| !run.stopping) else {
+            return;
+        };
+        run.redirected = true;
+        self.halt();
+        self.notes.push(route::REDIRECT_NOTE.to_owned());
+    }
+
+    fn cease(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.redirected = false;
+        }
+        self.halt();
+    }
+
     fn halt(&mut self) {
         let Some(run) = self.run.as_mut().filter(|run| !run.stopping) else {
             return;
@@ -834,8 +853,9 @@ impl Inner {
         room.run = Some(Run {
             serial,
             stop: stop.clone(),
-            since: now_ms(),
+            since: room.carried.take().unwrap_or_else(now_ms),
             stopping: false,
+            redirected: false,
             awaiting: false,
             behind: None,
         });
@@ -914,8 +934,7 @@ impl Inner {
                 room.run.as_ref().filter(|run| !run.stopping)?;
                 let said = room.queue.cancel(id)?;
                 room.next.push_front(said);
-                room.halt();
-                room.notes.push(route::REDIRECT_NOTE.to_owned());
+                room.redirect();
                 Some(chat.to_owned())
             }
             Shift::Back(id) => {
@@ -1069,7 +1088,7 @@ impl Rooms {
         let said = room.queue.interrupt_with_new(&text, message);
         let id = said.id;
         room.next.push_back(said);
-        room.halt();
+        room.redirect();
         self.0.host.halted(chat);
         self.0.touched(room);
         self.0.told(rooms, chat);
@@ -1111,7 +1130,7 @@ impl Rooms {
                 if let Some(mark) = message.mark {
                     room.marks.insert(room.items.len() - 1, mark);
                 }
-                room.halt();
+                room.cease();
                 gone = Some(chat.to_owned());
                 SentAs::Stopped.with(None)
             }
@@ -1154,7 +1173,7 @@ impl Rooms {
             WaitingAct::Now => {
                 let said = room.queue.interrupt_with(id).ok_or(tell(ALREADY_SENT))?;
                 room.next.push_front(said);
-                room.halt();
+                room.redirect();
                 self.0.host.halted(chat);
                 self.0.start_next(room, chat);
             }
@@ -1195,7 +1214,7 @@ impl Rooms {
             room.show(&said);
             room.queue.put_unread(said);
         }
-        room.halt();
+        room.cease();
         self.0.host.halted(chat);
         if room.run.is_none() {
             room.keep(chat, &*self.0.store);

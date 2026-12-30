@@ -6948,7 +6948,7 @@ fn sends_now_over_a_running_bot_here(cx: &mut TestAppContext, spot: Spot) {
         talking(cx, &|s| !s.busy
             && answered("ぷうわ")(s)
             && s.queued.is_empty()
-            && stops(s) == 1
+            && stops(s) == 0
             && s.pending.is_none()),
         "{spot:?}: 種族であったそうだ"
     );
@@ -6973,7 +6973,7 @@ fn sends_now_over_a_running_bot_here(cx: &mut TestAppContext, spot: Spot) {
             && answered("ーニャー")(s)
             && answered("スーと持ち上げ")(s)
             && s.queued.is_empty()
-            && stops(s) == 2),
+            && stops(s) == 0),
         "{spot:?}: 当時は何という"
     );
     let said = shown("どこで生れたか").expect("とんと見当がつかぬ");
@@ -6996,7 +6996,7 @@ fn sends_now_over_a_running_bot_here(cx: &mut TestAppContext, spot: Spot) {
         talking(cx, &|s| !s.busy
             && answered("始めて人間")(s)
             && s.queued.is_empty()
-            && stops(s) == 3),
+            && stops(s) == 0),
         "{spot:?}: ものを見た"
     );
     assert_eq!(sent_with("ていた事だけは"), 1, "{spot:?}");

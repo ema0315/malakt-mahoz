@@ -1924,7 +1924,7 @@ open class NativeTest : Screens() {
         capture("chat-sent-now")
         finish(talk)
         assertEquals(listOf(CAT, "どこで生れたか"), asked(talk))
-        assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text").startsWith("中止しました") })
+        assertTrue(talk.history.none { it.text("kind") == "note" && it.text("text").startsWith("中止しました") })
     }
 
     @Test fun aStoppedAnswerIsAskedAgainWithoutRepeatingTheQuestion() {

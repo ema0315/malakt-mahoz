@@ -681,7 +681,7 @@ impl Line for Speech<'_, '_> {
     }
 
     fn steered(&self) -> Vec<Turn> {
-        let Some(told) = work::heard(&self.hands.turn, false, None) else {
+        let Some(told) = work::heard(&self.hands.turn, false) else {
             return Vec::new();
         };
         self.hears(&told).unwrap_or_else(|_| {
