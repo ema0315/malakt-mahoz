@@ -1030,7 +1030,7 @@ op generate_speech(
   instructions?: string,
 ): void;
 
-@doc("ユーザーの PC の画像・PDF・動画・音声のファイルを自分で見る。path は絶対パス。中身が次の入力に入るので読める。スクリーンショットや、ほかのツールで保存したファイルを確かめるときに使う。pages は PDF のページで、「3」か「11-20」の形。一度に 10 ページまで。path を省くと、アプリ内ブラウザのページの見えている範囲を撮って見る。tab でタブを選び、省くとユーザーが見ているタブ。タスクやコメントの添付は、stage_files で書き出してから path に渡す。")
+@doc("PC の画像・PDF・動画・音声を見る。path は絶対パスで、省くとアプリ内ブラウザのページを撮る。tab はそのタブ。pages は PDF のページ（「3」「11-20」、10 ページまで）。添付は stage_files で書き出して渡す。")
 @inAppOnly
 op view_image(path?: string, pages?: string, tab?: int32): void;
 
