@@ -337,15 +337,21 @@ private struct TabStrip: View {
 
     var body: some View {
         let _ = look
-        Wrap(gap: s(1)) {
-            ForEach(list.rows("tabs"), id: \.selfID) { tab in
-                TabLook(tab.text("name"), tab.text("icon"), tab.flag("on"), count: tab.int("count"), tag: "list-tab:\(tab.selfID)") {
-                    window.ask(scope, ["tab": tab.selfID, "status": ""])
-                }
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: s(1)) { tabs(s(3)) }
+            HStack(spacing: 0) { tabs(s(1)) }
+            Wrap(gap: s(1)) { tabs(s(1)) }
         }
         .padding(s(2))
         .wide()
+    }
+
+    private func tabs(_ side: CGFloat) -> some View {
+        ForEach(list.rows("tabs"), id: \.selfID) { tab in
+            TabLook(tab.text("name"), tab.text("icon"), tab.flag("on"), count: tab.int("count"), tag: "list-tab:\(tab.selfID)", side: side) {
+                window.ask(scope, ["tab": tab.selfID, "status": ""])
+            }
+        }
     }
 }
 
@@ -355,10 +361,12 @@ struct TabLook: View {
     private let on: Bool
     private let count: Int?
     private let tag: String
+    private let side: CGFloat
     private let run: () -> Void
     @Environment(\.look) private var look
 
-    init(_ name: String, _ icon: String, _ on: Bool, count: Int? = nil, tag: String? = nil, run: @escaping () -> Void) {
+    init(_ name: String, _ icon: String, _ on: Bool, count: Int? = nil, tag: String? = nil, side: CGFloat = s(3), run: @escaping () -> Void) {
+        self.side = side
         self.name = name
         self.icon = icon
         self.on = on
@@ -374,7 +382,7 @@ struct TabLook: View {
             Txt(name, color: on ? C.accentText : C.mutedText, bold: on, lines: 1)
             if let count { Txt(String(count), color: C.mutedText, lines: 1) }
         }
-        .padding(.horizontal, s(3)).padding(.vertical, s(1.5))
+        .padding(.horizontal, side).padding(.vertical, s(1.5))
         .frame(minHeight: 36)
         .marked(on)
         .press(tag, base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
