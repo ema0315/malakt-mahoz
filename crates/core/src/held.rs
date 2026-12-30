@@ -15,9 +15,10 @@ pub const FED: &str = "owner.fed";
 pub const LENT: &str = "owner.lent";
 pub const HEARD: &str = "owner.heard";
 
-const OWN: [&str; 45] = [
+const OWN: [&str; 46] = [
     "lock.*",
     "owner.*",
+    "feel.*",
     "phones.*",
     "mobile.*",
     "session.*",

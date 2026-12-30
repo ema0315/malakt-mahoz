@@ -610,6 +610,7 @@ struct Btn: View {
     private let tag: String
     private let enabled: Bool
     private let busy: Bool
+    private var heard = false
     private let on: Bool
     private let corner: CGFloat?
     private let bold: Bool
@@ -698,6 +699,12 @@ struct Btn: View {
         return made
     }
 
+    func pressedWhileBusy() -> Btn {
+        var next = self
+        next.heard = true
+        return next
+    }
+
     private func press(_ rect: CGRect) {
         if ticks {
             ticked = true
@@ -724,9 +731,9 @@ struct Btn: View {
             .opacity(busy ? 0.8 : 1)
             .allowsHitTesting(false)
             .frame(minWidth: TOUCH, maxWidth: wide ? .infinity : nil, minHeight: TOUCH)
-            .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: press))
+            .background(Touch(tag: tag, enabled: enabled && (!busy || heard), anchor: anchor, hold: hint, change: { down = $0 }, run: press))
             .spoken(
-                tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil, more: tr("メニュー"), hold: held.map { held in { held(anchor.rect) } }
+                tag, label.isEmpty ? tip : label, enabled: enabled && (!busy || heard), on: on ? true : nil, more: tr("メニュー"), hold: held.map { held in { held(anchor.rect) } }
             ) { press(anchor.rect) }
             .task(id: presses) {
                 guard ticked else { return }
