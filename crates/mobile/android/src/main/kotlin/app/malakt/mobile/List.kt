@@ -141,7 +141,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     Box(Modifier.fillMaxSize().clearOfKeys().testTag("list")) {
         LazyColumn(
             Modifier.fillMaxSize().fadingBar(state), state,
-            PaddingValues(start = s(6), end = s(6), top = s(6), bottom = 90.dp),
+            PaddingValues(start = EDGE, end = EDGE, top = s(6), bottom = 90.dp),
         ) {
             item("head") { Head(m, window, scope, list, add) }
             item("top") {
@@ -248,9 +248,9 @@ private fun Crumbs(m: Mobile, window: Window, crumbs: List<JSONObject>) {
 }
 
 @Composable
-private fun TabStrip(window: Window, scope: String, list: JSONObject) = Row(
-    Modifier.fillMaxWidth().background(C.muted.copy(alpha = .5f)).bottomLine().horizontalScroll(rememberScrollState()).padding(s(2)),
-    Arrangement.spacedBy(s(1)),
+private fun TabStrip(window: Window, scope: String, list: JSONObject) = Wrap(
+    Modifier.fillMaxWidth().background(C.muted.copy(alpha = .5f)).bottomLine().padding(s(2)),
+    gap = s(1),
 ) {
     for (tab in list.rows("tabs")) {
         val on = tab.optBoolean("on")
@@ -394,11 +394,11 @@ private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, 
                 "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
                 corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds, "task", "id" to id, "among" to among, corner = Corner.Free) },
             ) { window.task = id }
-            .padding(horizontal = s(3)),
+            .padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(s(3)), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(s(6))) { Check(picked, tip = tr("「{title}」を選択", "title" to row.text("title")), tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(rem(1f))) { Check(picked, tip = tr("「{title}」を選択", "title" to row.text("title")), tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
             Column(Modifier.weight(1f).padding(start = u(24) * row.optInt("depth") + if (row.optBoolean("sub")) u(16) else 0.dp), Arrangement.spacedBy(s(1))) {
                 Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
                     if (m.handed(id).optBoolean("busy")) Spinner(rem(.875f))
@@ -409,7 +409,7 @@ private fun TaskRow(m: Mobile, window: Window, scope: String, list: JSONObject, 
                 Marks(window, row)
             }
         }
-        Row(Modifier.padding(start = s(8)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+        Wrap(Modifier.padding(start = s(4)), gap = s(1)) {
             for (cell in row.rows("cells")) key(cell.text("id")) {
                 ColumnCell(m, id, cell, pointed, { at -> m.setMenu(at, list.obj("columnMenus").rows(cell.text("id"))) { window.ask(scope, it) } }) {
                     window.comment = it
@@ -459,7 +459,7 @@ fun People(people: List<JSONObject>) {
         Quiet(tr("未割り当て"), size = Size.SM, lines = 1)
         return
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(s(2.5f)), verticalAlignment = Alignment.CenterVertically) {
+    Wrap(gap = s(2.5f), gapY = s(1)) {
         for (person in people) Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f)), verticalAlignment = Alignment.CenterVertically) {
             Avatar(person)
             Txt(person.text("name"), lines = 1)

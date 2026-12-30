@@ -133,7 +133,7 @@ private struct ListBody: View {
                     .pane(long: true)
                     .id("list-body")
                 }
-                .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
+                .padding(EdgeInsets(top: s(3), leading: EDGE, bottom: s(6), trailing: EDGE))
             }
             .accessibilityIdentifier("list")
             .onAppear { settle(list.strings("visible")) }
@@ -285,16 +285,14 @@ private struct TabStrip: View {
 
     var body: some View {
         let _ = look
-        Side {
-            HStack(spacing: s(1)) {
-                ForEach(list.rows("tabs"), id: \.selfID) { tab in
-                    TabLook(tab.text("name"), tab.text("icon"), tab.flag("on"), count: tab.int("count"), tag: "list-tab:\(tab.selfID)") {
-                        window.ask(scope, ["tab": tab.selfID, "status": ""])
-                    }
+        Wrap(gap: s(1)) {
+            ForEach(list.rows("tabs"), id: \.selfID) { tab in
+                TabLook(tab.text("name"), tab.text("icon"), tab.flag("on"), count: tab.int("count"), tag: "list-tab:\(tab.selfID)") {
+                    window.ask(scope, ["tab": tab.selfID, "status": ""])
                 }
             }
-            .padding(s(2))
         }
+        .padding(s(2))
         .wide().bottomLine()
     }
 }
@@ -546,7 +544,7 @@ private struct TaskRow: View {
             cells
         }
         .wide()
-        .padding(.horizontal, s(3))
+        .padding(.horizontal, s(2))
         .frame(minHeight: u(96) * Look.cardRows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
@@ -558,11 +556,11 @@ private struct TaskRow: View {
     private var head: some View {
         let id = row.selfID
         let picked = window.picked.contains(id)
-        return HStack(spacing: s(3)) {
+        return HStack(spacing: s(2)) {
             Check(picked, tip: tr("「{title}」を選択", ["title": row.text("title")]), tag: "pick:\(id)") {
                 if picked { window.picked.removeAll { $0 == id } } else { window.picked.append(id) }
             }
-            .frame(width: s(6), alignment: .leading)
+            .frame(width: rem(1), alignment: .leading)
             VStack(alignment: .leading, spacing: s(1)) {
                 title
                 Marks(window: window, row: row)
@@ -583,10 +581,8 @@ private struct TaskRow: View {
     }
 
     private var cells: some View {
-        Side {
-            HStack(spacing: s(1)) { ForEach(row.rows("cells"), id: \.selfID) { cell($0) } }
-        }
-        .padding(.leading, s(8))
+        Wrap(gap: s(1)) { ForEach(row.rows("cells"), id: \.selfID) { cell($0) } }
+            .padding(.leading, s(4))
     }
 
     private func columnMenu(_ column: String) -> (CGRect) -> Void {
@@ -658,7 +654,7 @@ struct People: View {
     var body: some View {
         let _ = look
         if people.isEmpty { Quiet(tr("未割り当て"), size: Size.SM, lines: 1) } else {
-            HStack(spacing: s(2.5)) {
+            Wrap(gap: s(2.5), gapY: s(1)) {
                 ForEach(Array(people.indices), id: \.self) { index in
                     HStack(spacing: s(1.5)) {
                         Avatar(people[index])
@@ -683,20 +679,22 @@ private struct Marks: View {
         let linked = row.int("linked")
         let columns = row.rows("columns")
         if home != nil || !labels.isEmpty || percent > 0 || linked > 0 || !columns.isEmpty {
-            Side {
-                HStack(spacing: s(1)) {
-                    if let home { place(home) }
-                    ForEach(Array(labels.indices), id: \.self) { Tag(text: labels[$0]) }
-                    if percent > 0 {
+            Wrap(gap: s(1)) {
+                if let home { place(home) }
+                ForEach(Array(labels.indices), id: \.self) { Tag(text: labels[$0]) }
+                if percent > 0 {
+                    HStack(spacing: s(1)) {
                         Percent(percent, u(48))
                         Quiet("\(percent)%", lines: 1)
                     }
-                    if linked > 0 {
+                }
+                if linked > 0 {
+                    HStack(spacing: s(1)) {
                         Icon("link", size: rem(0.75), tint: C.mutedText)
                         Quiet(tr("同期 {n}", ["n": linked]), lines: 1)
                     }
-                    ForEach(columns, id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
                 }
+                ForEach(columns, id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
             }
         }
     }
