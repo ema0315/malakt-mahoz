@@ -4037,6 +4037,8 @@ impl TaskList {
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
         let workspaces = store.workspaces()?;
+        self.query.forget_missing(&workspaces);
+        let query = self.query.in_place(self.place == Place::All);
         let (counts, outline) = self.listing.read(&view::Source {
             tasks: &tasks,
             inner_texts: store.searched_texts(&self.query)?.as_ref(),
@@ -4047,14 +4049,14 @@ impl TaskList {
                 standard: store.time_basis_standard()?,
                 now: malakt_core::now_ms(),
             },
-            query: &self.query,
+            query: &query,
             root: match &self.place {
                 Place::Workspace(id) => Some(id),
                 _ => None,
             },
             open: &self.folded_out,
         });
-        self.empty = view::empty_text(&tasks, &self.query);
+        self.empty = view::empty_text(&tasks, &query);
         self.counts = counts;
         self.rows = outline
             .rows

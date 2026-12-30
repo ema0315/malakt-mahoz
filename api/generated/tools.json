@@ -3901,6 +3901,13 @@
             ],
             "description": "予想工数あり / 予想工数なし / 所要時間が予想工数を超えた。null で外す"
           },
+          "workspace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "すべてのタスクの画面をワークスペースで絞る。サブワークスペースのタスクも含む。ワークスペースの ID か、未所属の unfiled。null ですべて"
+          },
           "sort": {
             "type": "string",
             "enum": [

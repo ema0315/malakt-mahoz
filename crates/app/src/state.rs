@@ -1873,6 +1873,7 @@ impl MainView {
                 self.query.assignee = view::AssigneeFilter::All;
             }
         }
+        self.query.forget_missing(&self.workspaces);
         self.self_id = self.people.iter().find(|p| p.is_self).map(|p| p.id.clone());
         self.time_standard = store.time_basis_standard()?;
         self.categories = match &self.nav {
@@ -1975,7 +1976,7 @@ impl MainView {
                 standard: self.time_standard,
                 now: malakt_core::now_ms(),
             },
-            query: &self.query,
+            query: &self.query.in_place(self.nav == Nav::All),
             root: match &self.nav {
                 Nav::Workspace(id) => Some(id),
                 _ => None,

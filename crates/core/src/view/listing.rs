@@ -37,6 +37,7 @@ struct Last {
     counts: Counts,
     hits: Vec<usize>,
     texts: Option<Texts>,
+    within: HashSet<Id>,
 }
 
 impl ListQuery {
@@ -124,6 +125,7 @@ impl Listing {
             counts,
             hits,
             texts,
+            within: from.query.workspace.within(from.timing.workspaces),
         });
         (counts, outline)
     }
@@ -156,6 +158,7 @@ impl Listing {
             || from.query.sort == Sort::Assignee
             || old.tasks.len() != from.tasks.len()
             || old.texts.is_some() != texts.is_some()
+            || old.within != from.query.workspace.within(from.timing.workspaces)
         {
             return None;
         }
@@ -204,7 +207,7 @@ impl Counts {
 mod tests {
     use super::*;
     use crate::timing::Basis;
-    use crate::view::ListRow;
+    use crate::view::{ListRow, WorkspaceFilter};
     use crate::{Scope, Status};
 
     struct Desk {
@@ -317,6 +320,39 @@ mod tests {
         assert_eq!(desk.read(Some(&top)).1, ["[m3 1]", "b2", "a1"]);
         desk.query.q = "a1".into();
         assert_eq!(desk.read(Some(&top)).1, ["a1"]);
+    }
+
+    #[test]
+    fn a_workspace_filter_takes_the_workspaces_below_it() {
+        let mut desk = Desk::new();
+        desk.query.sort = Sort::Title;
+        let top = desk.store.create_workspace(None, "k7").unwrap().id;
+        let sub = desk.store.create_workspace(Some(&top), "m3").unwrap().id;
+        let other = desk.store.create_workspace(None, "p5").unwrap().id;
+        desk.add(None, "a1");
+        desk.add(Some(&top), "b2");
+        desk.add(Some(&sub), "c3");
+        desk.add(Some(&other), "d4");
+        desk.query.workspace = WorkspaceFilter::Only(top.clone());
+        assert_eq!(desk.read(None).1, ["b2", "c3"]);
+        desk.query.workspace = WorkspaceFilter::Only(sub.clone());
+        assert_eq!(desk.read(None).1, ["c3"]);
+        desk.query.workspace = WorkspaceFilter::Unfiled;
+        assert_eq!(desk.read(None).1, ["a1"]);
+        desk.query.workspace = WorkspaceFilter::Only(top.clone());
+        desk.read(None);
+        desk.store.move_workspace(&sub, Some(&other)).unwrap();
+        assert_eq!(desk.read(None).1, ["b2"]);
+    }
+
+    #[test]
+    fn a_workspace_filter_holds_only_where_every_workspace_is_listed() {
+        let query = ListQuery {
+            workspace: WorkspaceFilter::Unfiled,
+            ..Default::default()
+        };
+        assert_eq!(query.in_place(true).active_count(), 1);
+        assert_eq!(query.in_place(false).active_count(), 0);
     }
 
     #[test]
