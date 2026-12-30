@@ -1815,7 +1815,7 @@ impl Terms {
             match started {
                 Ok(()) => {
                     self.pdf_running.insert(job.id);
-                    self.park_printing(job.id);
+                    self.park_awake(job.id);
                 }
                 Err(e) => self.pdf_failed(job.id, job.target, &job.path, job.counting, e, cx),
             }
@@ -1830,24 +1830,42 @@ impl Terms {
             .collect()
     }
 
-    fn park_printing(&mut self, id: u64) {
-        let printing = self.printing_pages().contains(&id);
-        let Some(page) = self
-            .page_mut(id)
-            .filter(|p| !p.shown && p.parked != printing)
-        else {
+    fn awake_pages(&self) -> std::collections::HashSet<u64> {
+        let mut awake = self.printing_pages();
+        awake.extend(self.tooling.keys());
+        awake
+    }
+
+    fn keep_awake(&mut self, id: u64) {
+        *self.tooling.entry(id).or_default() += 1;
+        self.park_awake(id);
+    }
+
+    fn let_sleep(&mut self, id: u64) {
+        if let Some(held) = self.tooling.get_mut(&id) {
+            *held -= 1;
+            if *held == 0 {
+                self.tooling.remove(&id);
+            }
+        }
+        self.park_awake(id);
+    }
+
+    fn park_awake(&mut self, id: u64) {
+        let awake = self.awake_pages().contains(&id);
+        let Some(page) = self.page_mut(id).filter(|p| !p.shown && p.parked != awake) else {
             return;
         };
         let Some(engine) = page.engine.clone() else {
             return;
         };
-        let hidden = if printing {
+        let hidden = if awake {
             engine.park()
         } else {
             engine.show(false)
         };
         match hidden {
-            Ok(()) => page.parked = printing,
+            Ok(()) => page.parked = awake,
             Err(e) => self.error = Some(say!("ページを切り替えられませんでした: {e}", e).into()),
         }
     }
@@ -2614,7 +2632,7 @@ impl Terms {
                 };
                 self.pdf_saved(job, result, cx);
                 self.next_pdf(cx);
-                self.park_printing(id);
+                self.park_awake(id);
                 return;
             }
             _ => {}
@@ -2848,6 +2866,7 @@ impl Terms {
                 }
             }
             page.shown = false;
+            page.parked = false;
             page.window = None;
             page.forget_shot();
         }
@@ -2856,7 +2875,11 @@ impl Terms {
                 if page.bounds != Some(bounds) {
                     page.bounds = Some(bounds);
                     page.forget_shot();
-                    if let Err(e) = engine.place(bounds) {
+                    let placed = match page.parked {
+                        true => Ok(()),
+                        false => engine.place(bounds),
+                    };
+                    if let Err(e) = placed {
                         page.error = Some(say!("ページを置けませんでした: {e}", e).into());
                     }
                 }
@@ -3109,6 +3132,7 @@ impl Terms {
                 }
                 page.window = Some(window);
                 page.shown = false;
+                page.parked = false;
                 page.loading = page.url != BLANK;
                 page.error = None;
                 let failed = go.and_then(|url| {
@@ -3122,6 +3146,7 @@ impl Terms {
                 page.wanted = true;
                 page.host_gen += 1;
                 let gen = page.host_gen;
+                self.park_awake(id);
                 self.pump(cx);
                 self.ask_owner(cx, || term::mirror::Cmd::Hosted { page: id, gen });
                 if let Some((url, error)) = failed {
@@ -3177,7 +3202,7 @@ impl Terms {
         let mut failed: Vec<String> = Vec::new();
         let focus_page = self.focus_page;
         let active = self.active;
-        let printing = self.printing_pages();
+        let awake = self.awake_pages();
         let mut focused_page = false;
         let mut turned: Vec<(u64, bool)> = Vec::new();
         let areas: Vec<Bounds<Pixels>> = self
@@ -3223,7 +3248,7 @@ impl Terms {
                     Err(e) => failed.push(say!("ページにキーの入力先を移せませんでした: {e}", e)),
                 }
             }
-            let park = !visible && printing.contains(&page.id);
+            let park = !visible && awake.contains(&page.id);
             if !visible && !page.shown && park != page.parked {
                 let hidden = if park {
                     engine.park()
@@ -5912,6 +5937,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
             let id = target(cx)?;
             let url = url_arg()?;
             terms.update(cx, |terms, cx| terms.navigate(id, url, cx));
+            cx.defer(move |cx| warm_page(id, cx));
             Ok(json!({"tab": id, "url": terms.read(cx).place_of(url, cx)}))
         }
         "back" | "forward" | "reload" => {
@@ -5921,10 +5947,25 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                 "forward" => Step::Forward,
                 _ => Step::Reload,
             };
-            if terms.read(cx).page(id).is_some_and(|p| p.engine.is_none()) {
-                return Err(format!(
-                    "タブ {id} はまだ表示していません。show で表示してから操作してください"
-                ));
+            let unbuilt = terms
+                .read(cx)
+                .page(id)
+                .filter(|p| p.engine.is_none())
+                .map(|p| p.host.is_some());
+            match (unbuilt, step) {
+                (None, _) => {}
+                (Some(true), _) => {
+                    return Err(format!(
+                        "タブ {id} は別のウィンドウにあるため操作できません"
+                    ));
+                }
+                (Some(false), Step::Back) => {
+                    return Err(format!("タブ {id} には戻る先がありません"));
+                }
+                (Some(false), Step::Forward) => {
+                    return Err(format!("タブ {id} には進む先がありません"));
+                }
+                (Some(false), _) => cx.defer(move |cx| warm_page(id, cx)),
             }
             terms.update(cx, |terms, cx| {
                 terms.error = None;
@@ -6258,6 +6299,57 @@ struct PageRun {
     run: u64,
     tab: u64,
     filled: page_files::Filled,
+    awake: std::sync::Mutex<Option<Awake>>,
+}
+
+struct Awake {
+    _held: async_channel::Sender<()>,
+}
+
+fn keep_awake(id: u64, cx: &mut gpui_kit::AsyncApp) -> Awake {
+    let (held, released) = async_channel::bounded::<()>(1);
+    let terms = cx.update(|cx| term::shared(cx));
+    terms.update(cx, |terms, _| terms.keep_awake(id));
+    cx.spawn(async move |cx| {
+        let _ = released.recv().await;
+        terms.update(cx, |terms, _| terms.let_sleep(id));
+    })
+    .detach();
+    Awake { _held: held }
+}
+
+fn watch_run(held: std::sync::Arc<PageRun>, cx: &mut gpui_kit::AsyncApp) {
+    let terms = cx.update(|cx| term::shared(cx));
+    let poll = poll_script(held.run);
+    let (id, held) = (held.tab, std::sync::Arc::downgrade(&held));
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(RUN_WATCH).await;
+        let Some(held) = held.upgrade() else {
+            break;
+        };
+        let engine = terms.read_with(cx, |terms, _| terms.page(id).and_then(|p| p.engine.clone()));
+        let ended = match engine {
+            Some(engine) => page_answer(&engine, &poll, cx).await.is_ok_and(|state| {
+                ["gone", "error", "result"]
+                    .iter()
+                    .any(|key| state.get(key).is_some())
+            }),
+            None => true,
+        };
+        if ended {
+            if let Ok(mut awake) = held.awake.lock() {
+                awake.take();
+            }
+            break;
+        }
+    })
+    .detach();
+}
+
+fn poll_script(run: u64) -> String {
+    format!(
+        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.poll({run}) : {{ gone: true }}))()"
+    )
 }
 
 static PAGE_RUNS: std::sync::Mutex<Vec<std::sync::Arc<PageRun>>> =
@@ -6345,6 +6437,7 @@ pub async fn call_page_tool(
         aimed["tab"] = json!(tab);
     }
     let (id, engine, _) = page_engine(&aimed, cx).await?;
+    let awake = keep_awake(id, cx);
     wait_for_page_tools(&engine, cx).await;
     if approved.is_some_and(|(_, url)| cx.update(|cx| page_url(&aimed, cx)) != Some(url)) {
         return Err(say!(
@@ -6372,11 +6465,13 @@ pub async fn call_page_tool(
         run,
         tab: id,
         filled,
+        awake: std::sync::Mutex::new(Some(awake)),
     });
     PAGE_RUNS
         .lock()
         .map_err(|e| e.to_string())?
         .push(held.clone());
+    watch_run(held.clone(), cx);
     page_run(name, held, engine, waited, cx).await
 }
 
@@ -6389,9 +6484,7 @@ async fn page_run(
 ) -> Result<String, String> {
     let (run, id) = (held.run, held.tab);
     note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
-    let poll = format!(
-        "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.poll({run}) : {{ gone: true }}))()"
-    );
+    let poll = poll_script(run);
     let forget =
         format!("(() => {{ window.__malaktWebMcp && window.__malaktWebMcp.forget({run}); }})()");
     while waited < PAGE_WAIT {
@@ -6605,6 +6698,8 @@ const CALL_WAIT: Duration = Duration::from_secs(60);
 const BOT_RUN_TAIL: Duration = Duration::from_secs(3);
 
 const PAGE_WAIT: Duration = Duration::from_secs(45);
+
+const RUN_WATCH: Duration = Duration::from_secs(1);
 
 pub async fn read_hidden(
     read: malakt_ai::page::Read,
