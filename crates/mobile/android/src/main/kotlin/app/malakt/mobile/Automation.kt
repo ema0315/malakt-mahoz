@@ -22,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
@@ -49,7 +51,7 @@ fun Mobile.automation(kind: String, workspace: String) {
 fun Mobile.drop(kind: String, id: String) = act("drop", "kind" to kind, "id" to id)
 
 @Composable
-fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, label: @Composable () -> Unit, content: @Composable () -> Unit) =
+fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, level: Boolean = false, label: @Composable () -> Unit, content: @Composable () -> Unit) =
     Layout({ Box { label() }; Box { content() } }, modifier.fillMaxWidth()) { items, limits ->
         val wide = limits.maxWidth
         val left = lead.roundToPx()
@@ -57,9 +59,14 @@ fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, label: @
         if (wide - left - space >= least.roundToPx()) {
             val first = items[0].measure(Constraints(maxWidth = left))
             val second = items[1].measure(Constraints(maxWidth = wide - left - space))
-            layout(wide, maxOf(first.height, second.height)) {
-                first.place(0, 0)
-                second.place(left + space, 0)
+            val name = first[FirstBaseline]
+            val value = second[FirstBaseline]
+            val apart = if (level && name != AlignmentLine.Unspecified && value != AlignmentLine.Unspecified) value - name else 0
+            val down = maxOf(apart, 0)
+            val under = maxOf(-apart, 0)
+            layout(wide, maxOf(down + first.height, under + second.height)) {
+                first.place(0, down)
+                second.place(left + space, under)
             }
         } else {
             val first = items[0].measure(Constraints(maxWidth = wide))
@@ -74,7 +81,7 @@ fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, label: @
 
 @Composable
 fun Lined(name: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
-    Beside(u(88), s(2), u(100), modifier, { Quiet(name, Modifier.padding(top = s(1)), Size.SM) }, content)
+    Beside(u(88), s(2), u(100), modifier, true, { Quiet(name, Modifier.padding(top = s(1)), Size.SM) }, content)
 
 @Composable
 fun Typed(
