@@ -1276,6 +1276,14 @@ struct Wrap: Layout {
         return CGSize(width: limit.isFinite && (end || pushed) ? limit : min(widest, limit), height: tall)
     }
 
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .firstTextBaseline else { return nil }
+        let all = sizes(bounds.width, subviews)
+        guard let row = rows(bounds.width, all).first, let index = row.items.first else { return nil }
+        let inside = subviews[index].dimensions(in: ProposedViewSize(all[index]))
+        return bounds.minY + (row.height - all[index].height) / 2 + inside[VerticalAlignment.firstTextBaseline]
+    }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let all = sizes(bounds.width, subviews)
         var top = bounds.minY
