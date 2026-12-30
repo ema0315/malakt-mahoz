@@ -9330,3 +9330,62 @@ every_shell_place!(
     every_shell_place_keeps_a_page_another_bot_uses,
     another_bot_leaves_the_page_here
 );
+
+#[gpui_kit::test]
+fn a_background_tab_stays_awake_until_its_page_tool_ends(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/a");
+    let front = open_page(cx, window, "https://ij8nrifm.example/b");
+    let fake = world.fake(tab);
+    assert!(!fake.visible.get() && !fake.parked.get());
+    *fake.page_tool.borrow_mut() = Some(json!({"done": false}));
+    let answer = Rc::new(RefCell::new(None));
+    let slot = answer.clone();
+    cx.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
+            *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
+        })
+        .detach();
+    });
+    let advance = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    cx.run_until_parked();
+    assert!(fake.parked.get());
+    for _ in 0..60 {
+        advance(cx);
+    }
+    assert!(answer.borrow().is_some(), "running");
+    assert!(fake.parked.get());
+    assert_eq!(terms(cx, |t| t.active), Some(front));
+    *fake.page_tool.borrow_mut() = Some(json!({"done": true, "result": "null"}));
+    advance(cx);
+    advance(cx);
+    assert!(!fake.visible.get() && !fake.parked.get());
+}
+
+#[gpui_kit::test]
+fn a_tab_never_shown_reloads_without_coming_to_the_front(cx: &mut TestAppContext) {
+    let (world, _window, _view) = start_with_chat(cx);
+    let mut reveal = false;
+    let (tab, back, reloaded) = cx.update(|cx| {
+        let args = json!({"action": "open", "url": "https://ij8nrifm.example/a"});
+        let opened = browser::run_tool(&args, &mut reveal, cx).unwrap();
+        let tab = opened["tab"].as_u64().unwrap();
+        let back = browser::run_tool(&json!({"action": "back", "tab": tab}), &mut reveal, cx);
+        let reload = json!({"action": "reload", "tab": tab});
+        (tab, back, browser::run_tool(&reload, &mut reveal, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        back.unwrap_err(),
+        format!("タブ {tab} には戻る先がありません")
+    );
+    reloaded.unwrap();
+    assert!(!world.fake(tab).visible.get());
+    assert_eq!(terms(cx, |t| t.active), None);
+    assert!(!reveal);
+}

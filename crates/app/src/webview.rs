@@ -824,7 +824,6 @@ impl Engine for Wry {
         self.view.set_visible(visible).map_err(text)
     }
 
-    #[cfg(windows)]
     fn park(&self) -> Result<(), String> {
         let mut away = self.bounds.get();
         away.origin = gpui_kit::point(gpui_kit::px(-32000.), gpui_kit::px(-32000.));
