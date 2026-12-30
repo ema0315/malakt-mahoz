@@ -4880,10 +4880,11 @@ impl Session {
         if self.ask_owner(cx, || Cmd::WaitingBack { id }) {
             return;
         }
-        let at = self
-            .branches(cx)
-            .iter()
-            .position(|p| p.movable() && p.queued.as_ref().is_some_and(|q| q.seq == id));
+        let at = self.branches(cx).iter().position(|p| {
+            p.origin == self.conversation
+                && p.movable()
+                && p.queued.as_ref().is_some_and(|q| q.seq == id)
+        });
         if let Some(at) = at {
             self.parallel_back(at, cx);
         }

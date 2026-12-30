@@ -1221,7 +1221,7 @@ private let turnLimit = 120
             await settle(0.5)
             spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
             ends("crowded list at \(size)")
-            await seek("quick-add")
+            await seek("quick-submit")
             await settle(0.5)
             let row = field("quick-add").map { $0.convert($0.bounds, to: window) } ?? .zero
             let controls = button("filter:status").map { $0.convert($0.bounds, to: window) } ?? .zero

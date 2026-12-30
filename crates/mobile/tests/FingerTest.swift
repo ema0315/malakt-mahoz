@@ -130,9 +130,10 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func top() {
         for _ in 0..<16 {
-            let was = thing("list-search").exists ? thing("list-search").frame.minY : -1
+            let row = tasks.firstMatch
+            let was = row.exists ? "\(row.label) \(row.frame.minY)" : ""
             down()
-            if thing("list-search").exists && thing("list-search").frame.minY == was { return }
+            if row.exists && "\(row.label) \(row.frame.minY)" == was { return }
         }
     }
 
