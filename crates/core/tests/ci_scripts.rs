@@ -930,6 +930,19 @@ fn the_phone_screens_run_in_english_only_when_asked_and_never_release() {
 }
 
 #[test]
+fn every_part_of_the_android_tests_has_its_own_job() {
+    let workflow = checked_out(script("../.github/workflows/mobile.yml"));
+    let test = checked_out(script("../crates/mobile/android/test.sh"));
+    let parts: usize = test
+        .split_once("-e numShards ")
+        .and_then(|(_, rest)| rest.split_once(' '))
+        .and_then(|(parts, _)| parts.parse().ok())
+        .unwrap();
+    let jobs: Vec<_> = (0..parts).map(|part| part.to_string()).collect();
+    assert!(workflow.contains(&format!("        part: [{}]\n", jobs.join(", "))));
+}
+
+#[test]
 fn only_the_pinned_rust_toolchain_is_kept() {
     let repo = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
