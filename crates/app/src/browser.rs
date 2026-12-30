@@ -3487,13 +3487,17 @@ pub fn link_items(menu: PopupMenu, url: &str, task: Option<&str>, cx: &App) -> P
     menu.item(
         PopupMenuItem::new(say!("リンクを開く"))
             .icon(app_icon("link"))
-            .on_click(move |_, window, cx| open_link(&inside, task.as_deref(), window, cx)),
+            .on_click(move |_, window, cx| {
+                crate::ai_tools::leave_settings(window, cx);
+                open_link(&inside, task.as_deref(), window, cx)
+            }),
     )
     .when(tabs, |menu| {
         menu.item(
             PopupMenuItem::new(say!("リンクを新しいタブで開く"))
                 .icon(app_icon("plus"))
                 .on_click(move |_, window, cx| {
+                    crate::ai_tools::leave_settings(window, cx);
                     open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
                 }),
         )
@@ -3532,7 +3536,7 @@ pub fn link_items(menu: PopupMenu, url: &str, task: Option<&str>, cx: &App) -> P
     )
 }
 
-fn show_link_menu(
+pub(crate) fn show_link_menu(
     url: String,
     task: Option<String>,
     at: Point<Pixels>,

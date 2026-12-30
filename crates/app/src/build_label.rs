@@ -76,14 +76,13 @@ pub fn build_label(id: &'static str, prefix: &'static str, cx: &App) -> Div {
 pub fn label_of(build: &Build, id: &'static str, prefix: &'static str, cx: &App) -> Div {
     let version = format!("{prefix}{}", build.version);
     let link = build.commit.is_some().then(|| commit_link(id, build, cx));
+    let shown = div()
+        .id(id)
+        .aria_label(version.clone())
+        .child(version)
+        .when_some(build.page(), link_menu);
     crate::render::row()
-        .child(
-            div()
-                .id(id)
-                .aria_label(version.clone())
-                .child(version)
-                .test_support(),
-        )
+        .child(shown.test_support())
         .when_some(link.flatten(), |row, link| row.child("+").child(link))
 }
 
@@ -96,6 +95,7 @@ pub fn commit_link(id: &'static str, build: &Build, cx: &App) -> Option<impl Int
             .text_color(cx.theme().link)
             .cursor_pointer()
             .hover(|style| style.underline())
+            .when_some(Some(page.clone()), link_menu)
             .on_click(move |_, window, cx| {
                 let page = page.clone();
                 window.defer(cx, move |window, cx| {
@@ -106,6 +106,13 @@ pub fn commit_link(id: &'static str, build: &Build, cx: &App) -> Option<impl Int
             .child(short)
             .test_support(),
     )
+}
+
+fn link_menu(element: Stateful<Div>, page: String) -> Stateful<Div> {
+    element.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        cx.stop_propagation();
+        crate::browser::show_link_menu(page.clone(), None, event.position, window, cx);
+    })
 }
 
 #[cfg(test)]

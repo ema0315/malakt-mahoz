@@ -7208,6 +7208,40 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_right_click_on_the_version_offers_the_link_menu_of_its_commit(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::build_label::Build {
+            version: "1.0.20261207".into(),
+            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        })
+    });
+    let (window, _view) = open(cx, wide());
+    let page = format!(
+        "{}0123456789abcdef0123456789abcdef01234567",
+        malakt_mahoz::build_label::COMMITS
+    );
+    for on in ["sidebar-version", "sidebar-version-commit"] {
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                on,
+                gpui_kit::test::ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        });
+        ui(cx, window, |window, _| {
+            assert!(window.try_find_by_label("リンクを開く").is_some());
+            assert!(!window
+                .find_all_by_label("ワークスペースを追加")
+                .into_iter()
+                .any(|e| format!("{:?}", e.path()).contains("popup-menu")));
+        });
+        pick_menu_item(cx, window, "ブラウザで開く");
+        assert_eq!(cx.opened_url().as_deref(), Some(page.as_str()));
+    }
+}
+
+#[gpui_kit::test]
 fn the_update_note_stays_over_a_usable_window_until_closed(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice};
     start(cx);
