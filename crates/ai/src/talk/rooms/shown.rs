@@ -111,6 +111,7 @@ pub struct ChatState {
     pub chat: String,
     pub bot: String,
     pub running: bool,
+    pub since: Option<i64>,
     pub rows: Vec<Row>,
     pub writing: String,
     pub doing: String,
@@ -124,6 +125,7 @@ pub(super) fn state(room: &Room, chat: &str) -> ChatState {
         chat: chat.to_owned(),
         bot: room.bot.clone(),
         running: room.run.as_ref().is_some_and(|run| !run.stopping),
+        since: super::look::since(room),
         rows: rows(room),
         writing: room.writing.clone(),
         doing: crate::doing::titled(
