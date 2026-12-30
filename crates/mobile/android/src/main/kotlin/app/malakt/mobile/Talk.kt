@@ -563,7 +563,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
 
     private suspend fun ask(original: JSONObject, target: String): JSONObject {
         val own = if (m.mirrored) emptyMap() else {
-            asking() + listOf("include", "policy").associateWith { "true" } + ("bots" to m.ownChoices().toString())
+            asking() + listOf("include", "policy").associateWith { "true" } + ("bots" to m.ownChoices().toString()) + ("openaiKey" to m.openaiKey())
         }
         val values = original.map("values") + own + ("message" to (original.optJSONObject("edit")?.text("text") ?: sent)) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
         val news = m.send(native("ask", "original" to original, "values" to values), target)

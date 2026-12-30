@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import android.media.MediaPlayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -84,7 +85,7 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
         "error" -> Fault(m, window, row.text("text"), talk.takeIf { row.optBoolean("again") && m.writes && !talk.running }, row.text("signIn"))
         "choices" -> Options(m, talk, row)
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
-        "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"))
+        "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"), row.text("seat"), made = row.optBoolean("made"))
         "agent" -> Continue(m, window, row)
         "talk" -> Replied(m, row.text("title"), "terminal", row, look, false, tr("返事をコピー"), end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
             val last = talk.history.lastOrNull { it.text("kind") == "talk" && it.obj("run").toString() == row.obj("run").toString() }
@@ -166,8 +167,53 @@ private fun Chip(icon: String, name: String, tag: String, tint: Color = C.foregr
 }
 
 @Composable
-fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>, seat: String = "") = Wrap(Modifier.fillMaxWidth().testTag("files"), s(1), end = true) {
-    for (one in rows) SentFile(m, talk, at, one, seat = seat)
+fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>, seat: String = "", made: Boolean = false) = Wrap(Modifier.fillMaxWidth().testTag("files"), s(1), end = !made) {
+    for (one in rows) Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
+        SentFile(m, talk, at, one, seat = seat)
+        if (made && one.text("name").endsWith(".mp3")) Voice(m, "${m.profile}.${talk.id}.$seat.$at.${one.optInt("n")}", native("chat_file", "id" to talk.id, "bot" to talk.bot, "at" to at, "seat" to seat, "n" to one.optInt("n"), "shelf" to ""), one.text("name"))
+    }
+}
+
+private object Spoken {
+    var playing by mutableStateOf("")
+        private set
+    private var player: MediaPlayer? = null
+
+    fun toggle(m: Mobile, key: String, ask: JSONObject) {
+        val stops = playing == key
+        stop()
+        if (stops) return
+        playing = key
+        m.run {
+            val next = MediaPlayer()
+            try {
+                m.copied(ask) { file, _ ->
+                    file.inputStream().use { next.setDataSource(it.fd) }
+                    offMain { next.prepare() }
+                }
+                if (playing != key) return@run next.release()
+                next.setOnCompletionListener { if (player === next) stop() }
+                next.start()
+                player = next
+            } catch (failure: Throwable) {
+                next.release()
+                if (playing == key) stop()
+                throw failure
+            }
+        }
+    }
+
+    private fun stop() {
+        player?.release()
+        player = null
+        playing = ""
+    }
+}
+
+@Composable
+private fun Voice(m: Mobile, key: String, ask: JSONObject, name: String) {
+    val on = Spoken.playing == key
+    Btn(icon = if (on) "square" else "play", size = Big.S, tip = if (on) tr("停止") else tr("再生"), tag = "play:$name") { Spoken.toggle(m, key, ask) }
 }
 
 @Composable

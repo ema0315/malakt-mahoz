@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -85,7 +86,7 @@ struct Turned: View {
         case "error": Fault(m: m, talk: row.flag("again") && m.writes && !talk.running ? talk : nil, signIn: row.text("signIn"), text: row.text("text"))
         case "choices": Options(m: m, talk: talk, row: row)
         case "refs": SentRefs(m: m, talk: talk, rows: row.rows("rows"))
-        case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"), seat: row.text("seat"))
+        case "files": SentFiles(m: m, talk: talk, at: row.has("at") ? row.int("at") : nil, rows: row.rows("rows"), seat: row.text("seat"), made: row.flag("made"))
         case "agent": Continue(m: m, row: row)
         case "talk":
             Replied(m: m, row: row, coat: coat, icon: "terminal", end: "chevron-right", copies: tr("返事をコピー"), open: { m.exchange(talk, bot, row) }) {
@@ -212,12 +213,77 @@ struct SentFiles: View {
     let at: Int?
     let rows: [Record]
     var seat = ""
+    var made = false
 
     var body: some View {
-        Wrap(gap: s(1), end: true) {
-            ForEach(Array(rows.indices), id: \.self) { SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: rows[$0], seat: seat) }
+        Wrap(gap: s(1), end: !made) {
+            ForEach(Array(rows.indices), id: \.self) { n in
+                HStack(spacing: s(1)) {
+                    SentFile(m: m, chat: talk.id, bot: talk.bot, at: at, one: rows[n], seat: seat)
+                    if made && rows[n].text("name").hasSuffix(".mp3") {
+                        Voice(m: m, key: "\(m.profile).\(talk.id).\(seat).\(at ?? 0).\(n)", ask: native("chat_file", ["id": talk.id, "bot": talk.bot, "at": at, "seat": seat, "n": rows[n].place, "shelf": ""]), name: rows[n].text("name"))
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: made ? .leading : .trailing)
+    }
+}
+
+@MainActor private final class Sounding: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    static let shared = Sounding()
+    @Published private(set) var playing = ""
+    private var player: AVAudioPlayer?
+
+    func toggle(_ m: Mobile, _ key: String, _ ask: Record, _ name: String) {
+        let stops = playing == key
+        stop()
+        if stops { return }
+        playing = key
+        m.run { [self] in
+            let folder = try Folder.fresh()
+            defer { Folder.remove(folder) }
+            do {
+                let file = folder.appendingPathComponent(safeName(name))
+                _ = try await m.send(ask.with(["path": file.path]))
+                let data = try Data(contentsOf: file)
+                guard playing == key else { return }
+                try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+                let next = try AVAudioPlayer(data: data)
+                next.delegate = self
+                guard next.play() else { throw CocoaError(.fileReadCorruptFile) }
+                player = next
+            } catch {
+                if playing == key { stop() }
+                throw error
+            }
+        }
+    }
+
+    private func stop() {
+        player?.stop()
+        player = nil
+        playing = ""
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let ended = ObjectIdentifier(player)
+        Task { @MainActor in
+            if self.player.map(ObjectIdentifier.init) == ended { self.stop() }
+        }
+    }
+}
+
+private struct Voice: View {
+    let m: Mobile
+    let key: String
+    let ask: Record
+    let name: String
+    @ObservedObject private var sounding = Sounding.shared
+
+    var body: some View {
+        let on = sounding.playing == key
+        Btn(icon: on ? "square" : "play", size: .s, tip: on ? tr("停止") : tr("再生"), tag: "play:\(name)") { sounding.toggle(m, key, ask, name) }
     }
 }
 

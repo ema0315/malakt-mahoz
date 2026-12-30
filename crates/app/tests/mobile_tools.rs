@@ -35,8 +35,6 @@ const FOR_FILES_OF_THE_PC: &[&str] = &[
     "add_schedule_attachment",
     "stage_files",
     "trash_files",
-    "generate_image",
-    "generate_speech",
     "view_image",
     "import_staged_artifacts",
     "export_data",
