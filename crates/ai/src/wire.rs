@@ -391,7 +391,7 @@ pub fn unread_files(turns: &[Turn], media: Media, wire: Wire) -> Vec<String> {
         let audio = part.mime.starts_with("audio/");
         (video || audio || part.mime == "application/pdf") && unread(part)
     });
-    asked.map(|part| unread_notice(part)).collect()
+    asked.map(unread_notice).collect()
 }
 
 fn unread_notice(part: &FilePart) -> String {

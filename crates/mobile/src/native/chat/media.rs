@@ -142,7 +142,7 @@ pub(super) fn web() -> Web<'static> {
         post: &|url, headers, body| {
             let text = answered(url, headers, Some(body))?;
             serde_json::from_str(&text)
-                .map_err(|e| say!("サーバーの返事を読めませんでした（{e}）", e).into())
+                .map_err(|e| say!("サーバーの返事を読めませんでした（{e}）", e))
         },
     }
 }
