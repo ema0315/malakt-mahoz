@@ -5086,6 +5086,13 @@ open class NativeTest : Screens() {
         shownWhole("ダークフォレスト")
     }
 
+    @Test fun theHeadingOfTheDueTasksIsWholeAtTheLargestText() {
+        change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "200")
+        on { window.go(Place("home")) }
+        await("home")
+        shownWhole("期限が近いタスク")
+    }
+
     @Test fun theFirstLookAppliesAThemeAtOnce() {
         on { offerLook() }
         await("theme:midnight")
