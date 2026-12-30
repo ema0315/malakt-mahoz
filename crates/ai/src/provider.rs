@@ -1001,9 +1001,15 @@ pub(crate) fn signed_out_text(name: &str) -> String {
 }
 
 pub fn signed_out_agent(error: &str) -> Option<&'static Compat> {
-    Compat::AGENTS
+    let shown: Vec<_> = malakt_words::languages()
         .iter()
-        .find(|agent| signed_out_text(agent.name) == error)
+        .map(|language| malakt_words::asked(Some(&language.code)))
+        .collect();
+    Compat::AGENTS.iter().find(|agent| {
+        shown
+            .iter()
+            .any(|&shown| malakt_words::showing(shown, || signed_out_text(agent.name)) == error)
+    })
 }
 
 #[cfg(test)]
@@ -1015,6 +1021,14 @@ mod tests {
         let agent = &Compat::AGENTS[0];
         assert_eq!(signed_out_agent(&signed_out_text(agent.name)), Some(agent));
         assert_eq!(signed_out_agent("q7xk2mvp"), None);
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_known_after_the_display_language_changes() {
+        let agent = &Compat::AGENTS[0];
+        let english = malakt_words::within(malakt_words::Lang::En, || signed_out_text(agent.name));
+        assert_ne!(english, signed_out_text(agent.name));
+        assert_eq!(signed_out_agent(&english), Some(agent));
     }
 
     #[test]
