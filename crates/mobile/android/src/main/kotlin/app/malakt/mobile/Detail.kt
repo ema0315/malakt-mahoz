@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 private const val WHOLE = Int.MAX_VALUE
+private val BROAD = setOf("people", "date", "menu", "elapsed")
 
 @Composable
 fun TaskSheet(m: Mobile, window: Window, id: String) {
@@ -331,7 +332,7 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
         }
     }
     val name = prop.text("name")
-    if (LocalConfiguration.current.screenWidthDp.dp - s(16) - u(96) < rem(9)) Stack(Modifier.fillMaxWidth(), s(1)) {
+    if (kind in BROAD && LocalConfiguration.current.screenWidthDp.dp - s(16) - u(96) < rem(9)) Stack(Modifier.fillMaxWidth(), s(1)) {
         Txt(name, color = C.mutedText, bold = true)
         value(Modifier.fillMaxWidth())
     } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
@@ -493,12 +494,12 @@ private fun Parent(m: Mobile, window: Window, id: String, parent: JSONObject?) {
 @Composable
 private fun Places(m: Mobile, id: String, prop: JSONObject) = Stack(gap = s(1)) {
     Line {
-        Txt(prop.obj("home").text("name"), Modifier.weight(1f, fill = false), lines = 1)
-        Btn(tr("移動"), size = Big.XS, tag = "move") { m.moveTasks(listOf(id)) }
+        Txt(prop.obj("home").text("name"), Modifier.weight(1f, fill = false).alignByBaseline(), lines = 1)
+        Btn(tr("移動"), modifier = Modifier.alignByBaseline(), size = Big.XS, tag = "move") { m.moveTasks(listOf(id)) }
     }
     for (place in prop.rows("linked")) Line {
-        Txt(place.text("name"), Modifier.weight(1f, fill = false), lines = 1)
-        Btn(tr("外す"), fill = Fill.Ghost, size = Big.XS, tag = "unlink:${place.text("name")}") { m.act("unlink", "id" to id, "workspace" to place.text("id")) }
+        Txt(place.text("name"), Modifier.weight(1f, fill = false).alignByBaseline(), lines = 1)
+        Btn(tr("外す"), modifier = Modifier.alignByBaseline(), fill = Fill.Ghost, size = Big.XS, tag = "unlink:${place.text("name")}") { m.act("unlink", "id" to id, "workspace" to place.text("id")) }
     }
     if (prop.optBoolean("linkable")) Btn(tr("ほかのワークスペースと同期"), fill = Fill.Ghost, size = Big.XS) { m.linkTask(id) }
 }
