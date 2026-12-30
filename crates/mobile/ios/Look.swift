@@ -316,6 +316,7 @@ func rem(_ value: CGFloat) -> CGFloat { value * Look.rem }
 func letters(_ size: CGFloat) -> CGFloat { Look.letters(size) }
 func s(_ steps: CGFloat) -> CGFloat { rem(steps / 4) }
 func u(_ value: CGFloat) -> CGFloat { value * 1.25 }
+var EDGE: CGFloat { s(1.5) }
 
 enum Size {
     static let XS: CGFloat = 0.75

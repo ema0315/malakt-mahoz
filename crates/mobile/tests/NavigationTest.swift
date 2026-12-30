@@ -512,6 +512,18 @@ private let turnLimit = 120
         }
     }
 
+    private func spills(_ mark: String, _ name: String, sideways: [String] = []) {
+        guard let inner = button(mark), let page = holders(inner).compactMap({ $0 as? UIScrollView }).last else { return flaw("page of \(mark) in \(name)") }
+        let edge = window.bounds
+        for view in views(page).compactMap({ $0 as? TouchView }) where view.enabled && !view.bounds.isEmpty {
+            let tag = view.accessibilityIdentifier ?? ""
+            if sideways.contains(where: { tag.hasPrefix($0) }) { continue }
+            let at = view.convert(view.bounds, to: window)
+            let sides = holders(view).compactMap { $0 as? UIScrollView }.map { $0.convert($0.bounds, to: window) } + [edge]
+            if sides.contains(where: { at.minX < $0.minX - 1 || at.maxX > $0.maxX + 1 }) { flaw("\(tag) spills out of \(name) at \(at)") }
+        }
+    }
+
     private func capture(_ name: String) async {
         let wrote = UIResponder.writing != nil
         dismissKeyboard()
@@ -787,7 +799,7 @@ private let turnLimit = 120
         for section in try await m.read(screen("settings", ["q": ""])).rows("pages").flatMap({ $0.rows("sections") }).map(\.selfID) {
             made.append(("press \(section)", { [self] in try await press(section) }))
         }
-        return made + [("pressed settings", pressedEnough), ("basis of the stats", statsBasis)]
+        return made + [("pressed settings", pressedEnough), ("basis of the stats", statsBasis), ("crowded list", crowdedList)]
     }
 
     private func menuPage() async throws {
@@ -1172,6 +1184,32 @@ private let turnLimit = 120
         m.dock = Mobile.usual(m.shell.rows("bots").map(\.selfID))
         await choose(.bots)
         await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
+    }
+
+    private func crowdedList() async throws {
+        let room = try await act("new_workspace").selfID
+        let long = try await act("add_task", ["scope": room, "title": "吾輩は猫である。名前はまだ無い。どこで生れたか頓と見当がつかぬ。"]).selfID
+        for name in ["q7xk2mvp9d4trwz8", "b3nf6yhc1s5gjl0a", "u8e2kq4wm7xz9pvd"] {
+            let person = try await act("make", ["kind": "person", "workspace": nil]).selfID
+            try await put("person", person, "name", name)
+            try await act("person", ["id": long, "person": person])
+        }
+        try await act("add_label", ["id": long, "text": "r4tq8zk2mw6vj1xn"])
+        try await act("percent", ["id": long, "value": 40])
+        try await act("date", ["id": long, "field": "due", "value": today(daysAhead(400))])
+        for _ in 0..<20 { try await act("add_task", ["scope": room, "title": "名前はまだ無い。"]) }
+        let zoom = try await setting("TextZoom").text("value")
+        for size in ["100", "150"] {
+            try await put("settings", "", "TextZoom", size)
+            try await m.load()
+            m.window.go(Place("list", room))
+            await seek("due:" + long)
+            await settle(0.5)
+            spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
+            ends("crowded list at \(size)")
+        }
+        try await put("settings", "", "TextZoom", zoom)
+        try await m.load()
     }
 
     private func openTask(_ id: String) async {
