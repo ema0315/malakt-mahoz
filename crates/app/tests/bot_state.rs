@@ -6858,6 +6858,86 @@ every_place!(
     sends_a_waiting_follow_up_to_parallel_here
 );
 
+fn keeps_a_waiting_message_below_the_reply_being_written_here(cx: &mut TestAppContext, spot: Spot) {
+    let (dir, path, mut store) = file_store();
+    let bots = three_bots(&mut store);
+    let one = store
+        .create_task(None, &TaskDraft::titled("それは"))
+        .unwrap()
+        .id;
+    let mut world = start_with(cx, store, bots);
+    world.db = Some((dir, path));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let talking = |cx: &mut TestAppContext, on: &TestAppContext, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if on.update(|cx| f(talk.read(cx))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    let said = |on: &TestAppContext| {
+        on.update(|cx| {
+            talk.read(cx)
+                .items
+                .iter()
+                .position(|i| matches!(i, Item::User(t) if t.as_ref() == "吾輩は猫であ"))
+        })
+    };
+    world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
+    say_here(cx, &here, "聞くとそれは書");
+    assert!(
+        talking(cx, &on, &|s| s.busy && s.pending.is_some()),
+        "{spot:?}"
+    );
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say_here(cx, &here, "吾輩は猫であ");
+    assert!(talking(cx, &on, &|s| s.queued.len() == 1), "{spot:?}");
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.streaming = Some("名前はまだ無い。".into());
+            cx.emit(ai::TextChanged);
+        })
+    });
+    frame_at(&mut on, here.window);
+    let ix = said(&on).expect("送信待ちの発言");
+    let writing = bounds_here(cx, &here, "ai-streaming");
+    let waiting = bounds_here(cx, &here, ("ai-user", ix));
+    assert!(
+        writing.bottom() <= waiting.top(),
+        "{spot:?}: {writing:?} {waiting:?}"
+    );
+
+    world.say_back("ぷうわ");
+    click_here(cx, &here, "ai-allow");
+    assert!(
+        talking(cx, &on, &|s| !s.busy && s.queued.is_empty()),
+        "{spot:?}"
+    );
+    let ix = said(&on).expect("渡った発言");
+    let tool = on.update(|cx| {
+        talk.read(cx)
+            .items
+            .iter()
+            .position(|i| matches!(i, Item::Tool { .. }))
+    });
+    assert!(
+        tool.is_some_and(|tool| tool < ix),
+        "{spot:?}: {tool:?} {ix}"
+    );
+    let read = bounds_here(cx, &here, ("ai-user", ix));
+    let reply = bounds_here(cx, &here, ("ai-assistant", ix + 1));
+    assert!(read.bottom() <= reply.top(), "{spot:?}: {read:?} {reply:?}");
+}
+every_place!(
+    every_place_keeps_a_waiting_message_below_the_reply_being_written,
+    keeps_a_waiting_message_below_the_reply_being_written_here
+);
+
 fn send_now_here(cx: &mut TestAppContext, here: &Here, text: &str) {
     let cx = &mut here.cx(cx);
     let chat = here.chat.clone();
