@@ -395,7 +395,7 @@ private struct Prop: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count("task prop")
         #endif
-        if Look.wide - s(16) - u(96) < rem(9) {
+        if ["people", "date", "menu", "elapsed"].contains(prop.text("kind")) && Look.wide - s(16) - u(96) < rem(9) {
             VStack(alignment: .leading, spacing: s(1)) {
                 Txt(prop.text("name"), color: C.mutedText, bold: true)
                 value.wide()
@@ -741,12 +741,12 @@ private struct Places: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(1)) {
-            HStack(spacing: s(2)) {
+            HStack(alignment: .firstTextBaseline, spacing: s(2)) {
                 Txt(prop.obj("home").text("name"), lines: 1)
                 Btn(tr("移動"), size: .xs, tag: "move") { m.moveTasks([id]) }
             }
             ForEach(prop.rows("linked"), id: \.selfID) { place in
-                HStack(spacing: s(2)) {
+                HStack(alignment: .firstTextBaseline, spacing: s(2)) {
                     Txt(place.text("name"), lines: 1)
                     Btn(tr("外す"), fill: .ghost, size: .xs, tag: "unlink:\(place.text("name"))") { m.act("unlink", ["id": id, "workspace": place.selfID]) }
                 }
