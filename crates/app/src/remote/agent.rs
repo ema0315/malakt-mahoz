@@ -321,10 +321,13 @@ impl Remote {
             None => side::Need::agent(compat.id, compat.base),
         };
         let (work, around) = (origin.work.clone(), origin.around.clone());
+        let spare = crate::term::first_wsl(cx);
         let seating = cx.background_executor().spawn(async move {
-            side::seated(held.as_ref(), work.as_ref(), &around, |shell| {
-                side::ready(shell, &need)
-            })
+            let ready = |shell: &shell::Shell| side::ready(shell, &need);
+            let (seat, again) = side::seated(held.as_ref(), work.as_ref(), &around, ready);
+            let seat =
+                side::where_installed(seat, work.as_ref(), around.fixed, spare.as_ref(), ready);
+            (seat, again)
         });
         let at = key.clone();
         let task = cx.spawn(async move |this, cx| {
