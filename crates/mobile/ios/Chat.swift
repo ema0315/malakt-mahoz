@@ -1546,9 +1546,9 @@ private struct PcAsk: View {
             }
             Output(asks.text("text"))
             Wrap(end: true) {
-                Btn(tr("拒否"), fill: .ghost, size: .s, tag: "pc-deny") { talk.decide("deny") }
-                Btn(tr("このチャットでは常に許可"), size: .s, tag: "pc-always") { talk.decide("always") }
-                Btn(tr("許可"), fill: .primary, size: .s, tag: "pc-allow") { talk.decide("allow") }
+                Btn(tr("拒否"), fill: .ghost, size: .s, tag: "pc-deny", whole: true) { talk.decide("deny") }
+                Btn(tr("このチャットでは常に許可"), size: .s, tag: "pc-always", whole: true) { talk.decide("always") }
+                Btn(tr("許可"), fill: .primary, size: .s, tag: "pc-allow", whole: true) { talk.decide("allow") }
             }
         }
         .wide()
