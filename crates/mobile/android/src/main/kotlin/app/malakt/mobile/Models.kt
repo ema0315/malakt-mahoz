@@ -173,6 +173,8 @@ fun Mobile.connection(row: JSONObject): Connection {
     return modelled(id, unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row))
 }
 
+fun Mobile.openaiKey() = runCatching { connections.option(profile, "openai", services()) }.getOrNull()?.token.orEmpty()
+
 private fun Mobile.modelled(id: String, config: Connection): Connection {
     val model = if (mirrored) "" else base.obj("seats").obj("models").text(id)
     return if (model.isEmpty()) config else config.copy(model = model)
