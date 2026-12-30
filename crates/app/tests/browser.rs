@@ -4071,7 +4071,11 @@ fn a_finished_page_tool_leaves_another_running_one_keeping_pages_behind(cx: &mut
     let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let call = |cx: &mut TestAppContext, done: bool| {
-        *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": done, "result": "null"}));
+        let state = match done {
+            true => json!({"done": true, "result": "null"}),
+            false => json!({"done": false}),
+        };
+        *world.fake(tab).page_tool.borrow_mut() = Some(state);
         cx.update(|cx| {
             cx.spawn(async move |cx| {
                 let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
