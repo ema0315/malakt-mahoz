@@ -120,6 +120,24 @@ pub fn seat(work: Option<&Work>, around: &Around, ready: impl Fn(&Shell) -> bool
     }
 }
 
+pub fn where_installed(
+    seat: Seat,
+    work: Option<&Work>,
+    fixed: bool,
+    spare: Option<&Shell>,
+    ready: impl Fn(&Shell) -> bool,
+) -> Seat {
+    let windows = !matches!(seat.shell, Shell::Unix { .. }) && !seat.shell.is_wsl();
+    match spare.filter(|spare| windows && !fixed && !ready(&seat.shell) && ready(spare)) {
+        Some(spare) => Seat {
+            shell: spare.clone(),
+            own_tools: work.is_none_or(|work| work.side != Side::Windows),
+            other: None,
+        },
+        None => seat,
+    }
+}
+
 fn opposite(shell: &Shell, around: &Around, ready: impl Fn(&Shell) -> bool) -> Option<Shell> {
     let other = match of_shell(shell) {
         Side::Wsl => Some(around.windows.clone()),
@@ -443,6 +461,33 @@ mod tests {
 
     fn work(path: &str) -> Option<Work> {
         of_path(path)
+    }
+
+    #[test]
+    fn an_agent_installed_only_in_wsl_is_started_there() {
+        let windows = Shell::PowerShell {
+            program: "q7xk2mvp".into(),
+            legacy: false,
+        };
+        let wsl = Shell::Wsl {
+            distro: "h3nd8wzr".into(),
+        };
+        let seat = || Seat {
+            shell: windows.clone(),
+            own_tools: false,
+            other: None,
+        };
+        let moved = |fixed: bool, on_windows: bool, on_wsl: bool| {
+            let ready = |shell: &Shell| match shell.is_wsl() {
+                true => on_wsl,
+                false => on_windows,
+            };
+            where_installed(seat(), None, fixed, Some(&wsl), ready).shell
+        };
+        assert_eq!(moved(false, false, true), wsl);
+        assert_eq!(moved(false, true, true), windows);
+        assert_eq!(moved(false, false, false), windows);
+        assert_eq!(moved(true, false, true), windows);
     }
 
     #[test]

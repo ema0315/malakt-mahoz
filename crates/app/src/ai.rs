@@ -12104,10 +12104,11 @@ impl Session {
             Cli::Acp(_, compat) => (true, side::Need::agent(compat.id, compat.base)),
             Cli::Cursor => (false, side::Need::cursor(!key.is_empty())),
         };
-        let (around, held) = this
+        let (around, held, spare) = this
             .update(cx, |s, cx| {
                 let around = s.around(agent, work.as_ref(), cx);
-                (around, s.held_side(&s.conversation, cx))
+                let spare = crate::term::first_wsl(cx);
+                (around, s.held_side(&s.conversation, cx), spare)
             })
             .map_err(|_| say!("チャットが閉じられました").to_owned())?;
         let (asked, looked) = (work.clone(), around.clone());
@@ -12118,9 +12119,11 @@ impl Session {
         let (mut seat, again) = cx
             .background_executor()
             .spawn(async move {
-                side::seated(held.as_ref(), asked.as_ref(), &looked, |shell| {
-                    ready(shell, &need)
-                })
+                let ready = |shell: &Shell| ready(shell, &need);
+                let (seat, again) = side::seated(held.as_ref(), asked.as_ref(), &looked, ready);
+                let work = asked.as_ref();
+                let seat = side::where_installed(seat, work, looked.fixed, spare.as_ref(), ready);
+                (seat, again)
             })
             .await;
         let roots = [files_dir(), config.staged.clone()].map(|dir| dir.display().to_string());
