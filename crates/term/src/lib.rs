@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::SystemTime;
 
 use alacritty_terminal::event::{Event as AlacEvent, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
@@ -217,7 +217,7 @@ struct Shared {
     exited: AtomicBool,
     typed: AtomicBool,
     line_open: AtomicBool,
-    first_sent: OnceLock<Instant>,
+    first_sent: OnceLock<SystemTime>,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -700,12 +700,12 @@ impl Terminal {
 
     pub fn sent_ago(&self) -> Option<u64> {
         let first = self.shared.first_sent.get()?;
-        Some(first.elapsed().as_secs())
+        Some(first.elapsed().map_or(u32::MAX.into(), |ago| ago.as_secs()))
     }
 
     fn note_line(&self, bytes: &[u8]) {
         if sends_a_line(bytes) {
-            self.shared.first_sent.get_or_init(Instant::now);
+            self.shared.first_sent.get_or_init(SystemTime::now);
         }
         let open = line_after(self.line_open(), bytes);
         self.shared.line_open.store(open, Ordering::SeqCst);
@@ -1123,8 +1123,8 @@ fn line_after(open: bool, bytes: &[u8]) -> bool {
         return true;
     }
     match bytes {
-        [0x1b, ..] | [0x7f] | [0x08] => open,
-        [.., b'\r' | b'\n' | 0x03 | 0x15] => false,
+        [0x1b, ..] | [0x7f] | [0x08] | [0x15] => open,
+        [.., b'\r' | b'\n' | 0x03] => false,
         [] => open,
         _ => true,
     }
@@ -1253,8 +1253,21 @@ mod tests {
         assert!(typed(&[b"l", b"\x1b[D", b"\x7f"]));
         assert!(!typed(&[b"ls\r"]));
         assert!(!typed(&[b"l", b"\x03"]));
-        assert!(!typed(&[b"l", b"\x15"]));
+        assert!(typed(&[b"l", b"\x15"]));
+        assert!(!typed(&[b"\x15"]));
         assert!(!typed(&[b"\x1b[D"]));
+    }
+
+    #[test]
+    fn the_time_of_the_first_sent_line_is_kept() {
+        let terminal = Terminal::replica(&Dump::default(), |_| {}, |_| {});
+        terminal.input("q7xk");
+        assert_eq!(terminal.sent_ago(), None);
+        terminal.input("\r");
+        let first = *terminal.shared.first_sent.get().unwrap();
+        terminal.input("q7xk\r");
+        assert_eq!(terminal.shared.first_sent.get(), Some(&first));
+        assert!(terminal.sent_ago().is_some());
     }
 
     #[test]

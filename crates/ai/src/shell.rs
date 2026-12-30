@@ -603,7 +603,11 @@ for pair in $MALAKT_MAHOZ_IDLE_JOBS; do
     if [ -z "$p" ] || [ "$b" -lt "$first" ]; then p=$q; first=$b; fi
   done
   [ -n "$p" ] || continue
-  case "$(cat "/proc/$p/comm" 2>/dev/null)" in sh|bash|zsh|fish|dash|ksh) ;; *) continue ;; esac
+  case "$(cat "/proc/$p/comm" 2>/dev/null)" in
+    bash|zsh|fish) stty -a < "/proc/$p/fd/0" 2>/dev/null | tr ' ' '\n' | grep -qx icanon && continue ;;
+    sh|dash|ksh) ;;
+    *) continue ;;
+  esac
   grep -qsE "^State:[[:space:]]+S" "/proc/$p/status" || continue
   children=$(grep -lsE "^PPid:[[:space:]]+$p\$" /proc/[0-9]*/status | cut -d/ -f3)
   others=

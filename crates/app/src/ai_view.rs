@@ -1787,11 +1787,11 @@ impl AiPane {
             || written(self.shell_input.read(cx).value())
             || (self.editing.is_some() && written(self.edit_input.read(cx).value()))
             || !self.left_texts.is_empty()
-            || !self.session.read(cx).files.is_empty()
+            || self.session.read(cx).holds_picks()
             || self
                 .left_carried
                 .values()
-                .any(|session| !session.read(cx).files.is_empty())
+                .any(|session| session.read(cx).holds_picks())
             || self
                 .branch
                 .as_ref()

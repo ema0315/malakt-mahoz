@@ -7343,6 +7343,28 @@ fn the_button_under_the_settings_list_installs_and_restarts(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_buttons_beside_the_version_check_and_restart(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let (checked, _) = updater(cx, Ok(None), Ok(()));
+    click(cx, window, "open-settings");
+    assert!(!has(cx, window, "update-restart"));
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert_eq!(*checked.lock().unwrap(), [None, None]);
+
+    let root = tempfile::tempdir().unwrap();
+    let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
+    let mut restart = cx.expect_restart();
+    assert!(!has(cx, window, "update-check"));
+    click(cx, window, "update-restart");
+    wait_for_update_window(cx);
+    assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+    assert!(restart.try_recv().unwrap().is_some());
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
+
+#[gpui_kit::test]
 fn the_update_card_keeps_its_content_inside_the_round_corners(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice};
     start(cx);

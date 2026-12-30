@@ -5498,6 +5498,21 @@ impl Session {
         self.draft_owner(cx).as_deref() != Some(owner) && !self.is_deleted(owner, cx)
     }
 
+    pub(crate) fn holds_picks(&self) -> bool {
+        let picked = |tasks: &[_], workspaces: &[_], comments: &[_]| {
+            !(tasks.is_empty() && workspaces.is_empty() && comments.is_empty())
+        };
+        !self.files.is_empty()
+            || picked(
+                &self.attached,
+                &self.attached_workspaces,
+                &self.attached_comments,
+            )
+            || self.left_carried.values().any(|left| {
+                !left.files.is_empty() || picked(&left.tasks, &left.workspaces, &left.comments)
+            })
+    }
+
     pub fn carried(&self) -> Option<Carried> {
         let about = self.chat_task.clone();
         let carried = Carried {
