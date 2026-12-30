@@ -993,10 +993,11 @@ fn cursor_prompt(request: &Request) -> String {
         ));
     }
     prompt.talk();
-    let flags: Vec<Vec<bool>> = inline_of(request.turns, request.media)
-        .into_iter()
-        .map(|g| vec![false; g.len()])
-        .collect();
+    let media = match request.media {
+        Media::None => Media::None,
+        Media::All | Media::Images => Media::Images,
+    };
+    let flags = inline_of(request.turns, media);
     let mut texts: Vec<String> = Vec::new();
     each_turn(request.turns, &flags, |step| {
         if let Step::User(message) = step {
@@ -1992,6 +1993,7 @@ mod tests {
         let cursor = body(Wire::Cursor, &req);
         let prompt = cursor.as_str().unwrap();
         assert!(prompt.contains("パス: /files/a.png"), "{prompt}");
+        assert!(prompt.contains("画像として添付しています"), "{prompt}");
         assert!(prompt.contains("[「c.txt」の中身]\n中身"), "{prompt}");
         assert!(!prompt.contains("cG5n"));
     }

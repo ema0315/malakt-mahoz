@@ -12445,7 +12445,11 @@ impl Session {
         let first =
             Self::start_cursor(this, place, seat, ask, how, writing.as_deref_mut(), cx).await;
         match first {
-            Err((_, false, _)) => {
+            Err((why, false, _)) => {
+                let prompt = match malakt_ai::files::refuses_images(&why) {
+                    true => malakt_ai::files::without_sent_images(&prompt),
+                    false => prompt,
+                };
                 let mut stream = malakt_ai::cursor::CliStream::default();
                 let ask = (prompt, resume);
                 let how = (false, &mut stream);
@@ -14152,6 +14156,7 @@ fn seated_cursor_spec(
         chars = prompt.chars().count(),
         program
     );
+    args.extend(malakt_ai::cursor::image_args(&prompt, place.shell.is_wsl()));
     let programs: &[&str] = match place.shell.is_wsl() {
         true => &["cursor-agent", "agent"],
         false => &[program],

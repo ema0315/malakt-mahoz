@@ -840,6 +840,50 @@ pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String
     out
 }
 
+const AS_IMAGE: &str = "）: 画像として添付しています。パス: ";
+const BY_PATH: &str =
+    "）: 中身はこのリクエストに入っていません。要るときはパスのファイルを読んでください。パス: ";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentImage {
+    pub path: PathBuf,
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+pub fn sent_images(text: &str) -> Vec<SentImage> {
+    let mut sent: Vec<SentImage> = Vec::new();
+    for line in text.lines().filter(|line| line.starts_with("- 「")) {
+        let Some((_, path)) = line.split_once(AS_IMAGE) else {
+            continue;
+        };
+        let path = PathBuf::from(path);
+        if sent.len() >= MAX_INLINE_PARTS || sent.iter().any(|image| image.path == path) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Some(mime) = image_mime(&bytes) else {
+            continue;
+        };
+        let hash = malakt_core::attachment::hash_of(&bytes);
+        let kept = path.parent().and_then(Path::file_name);
+        if kept.is_some_and(|folder| folder.to_str() == hash.get(..16)) {
+            sent.push(SentImage { path, mime, bytes });
+        }
+    }
+    sent
+}
+
+pub fn without_sent_images(text: &str) -> String {
+    text.replace(AS_IMAGE, BY_PATH)
+}
+
+pub fn refuses_images(error: &str) -> bool {
+    error.to_lowercase().contains("support image")
+}
+
 pub struct Message<'a> {
     pub files: &'a [FilePart],
     pub inline: &'a [bool],
@@ -981,6 +1025,24 @@ mod tests {
         }
         zip.finish().unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn only_images_kept_on_the_shelf_are_sent_along_with_a_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new(dir.path().join("shelf"));
+        let image = shelf.put("q7xk2mvp.png", png(4, 4, false)).unwrap();
+        let loose = dir.path().join("y9fz3wqd.png");
+        std::fs::write(&loose, png(4, 4, false)).unwrap();
+        let mut outside = image.clone();
+        outside.path = loose;
+        let parts = [image.clone(), outside];
+        let text = describe(&parts, &[true, true], true);
+        let sent = sent_images(&text);
+        assert_eq!(sent.len(), 1);
+        assert_eq!((&sent[0].path, sent[0].mime), (&image.path, "image/png"));
+        assert_eq!(sent_images(&without_sent_images(&text)), []);
+        assert_eq!(sent_images(&describe(&parts, &[false, false], true)), []);
     }
 
     #[test]

@@ -893,6 +893,20 @@ pub fn without_tool_limit(args: &mut Vec<String>) {
     }
 }
 
+pub fn image_args(prompt: &str, wsl: bool) -> Vec<String> {
+    crate::files::sent_images(prompt)
+        .into_iter()
+        .flat_map(|image| {
+            let path = image.path.display().to_string();
+            let path = match wsl {
+                true => crate::stage::wsl_form(&path).unwrap_or(path),
+                false => path,
+            };
+            ["--image".to_owned(), path]
+        })
+        .collect()
+}
+
 #[derive(Debug, Default)]
 pub struct CliStream {
     text: String,
@@ -1186,6 +1200,22 @@ mod tests {
             {"id": "h3nd8wzr-low", "displayName": "H3nd 8wzr (Low)"},
             {"id": "b5tc", "displayName": "B5tc"},
         ]})
+    }
+
+    #[test]
+    fn the_cursor_cli_is_given_each_attached_image_by_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\nq7xk2mvp".to_vec();
+        let hash = malakt_core::attachment::hash_of(&bytes);
+        let path = dir.path().join(&hash[..16]).join("y9fz3wqd.png");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let path = path.display().to_string();
+        let prompt = format!(
+            "- 「y9fz3wqd.png」（image/png、16 B）: 画像として添付しています。パス: {path}"
+        );
+        assert_eq!(image_args(&prompt, false), ["--image".to_owned(), path]);
+        assert_eq!(image_args("q7xk2mvp", false), Vec::<String>::new());
     }
 
     #[test]
