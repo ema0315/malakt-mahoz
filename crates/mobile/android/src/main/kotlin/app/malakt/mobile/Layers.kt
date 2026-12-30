@@ -356,7 +356,7 @@ private fun BoxScope.Frame(layer: DialogLayer, outside: () -> Boolean, close: ()
             Arrangement.spacedBy(s(3)),
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = s(4)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-                Txt(layer.title, Modifier.weight(1f).heads().testTag("dialog-title"), Size.LG, lines = 1)
+                Txt(layer.title, Modifier.weight(1f).heads().testTag("dialog-title"), Size.LG)
                 Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = tr("閉じる"), tag = "dialog-close") { if (layer.leave()) close() }
             }
             if (layer.bare) layer.content(this, layer)

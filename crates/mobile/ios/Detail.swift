@@ -332,7 +332,7 @@ private struct Made: View {
                 Txt(who.text("name"), bold: true, lines: 1)
                 if !who.isNull("badge") { Badge(who.text("badge")) }
             }
-            Quiet(made.text("text"), size: Size.SM, lines: 1)
+            Quiet(made.text("text"), size: Size.SM)
         }
     }
 }
