@@ -33,7 +33,7 @@ jobs:
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
 
   test:
-    name: テスト（${{ matrix.name }}）
+    name: テスト（${{ matrix.name }}）${{ matrix.part && format(' {0}/2', matrix.part) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     permissions:
@@ -43,9 +43,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: ubuntu-latest, name: linux-x86_64, part: 1 }
+          - { os: ubuntu-latest, name: linux-x86_64, part: 2 }
           - { os: [self-hosted, macOS], name: macos-aarch64, own: true }
-          - { os: windows-latest, name: windows-x86_64 }
+          - { os: windows-latest, name: windows-x86_64, part: 1, cache: v1-rust }
+          - { os: windows-latest, name: windows-x86_64, part: 2, cache: v1-rust }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,14 +56,16 @@ jobs:
         id: setup
         with:
           cache-prefix: ${{ matrix.cache || 'v0-rust' }}
+          save-cache: ${{ matrix.part != 2 }}
       - name: テストをビルドする
         timeout-minutes: 45
         run: cargo build --workspace --locked --tests --examples --keep-going
       - name: clippy を実行する
         timeout-minutes: 20
         run: mise run clippy
+        if: matrix.part != 2
       - name: スタックの CI で使うビルドもキャッシュに入れる
-        if: runner.os == 'Linux' && steps.setup.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && matrix.part != 2 && steps.setup.outputs.cache-hit != 'true'
         timeout-minutes: 15
         run: |
           cargo build --workspace --locked
@@ -69,6 +73,8 @@ jobs:
       - name: テストを実行する
         if: ${{ !matrix.own }}
         timeout-minutes: 25
+        env:
+          MALAKT_TEST_PART: ${{ matrix.part }}
         run: mise run test
       - name: 同時に走らせるテストを物理コアの半分にする
         if: matrix.own
@@ -79,13 +85,24 @@ jobs:
         timeout-minutes: 25
         run: HOME="$MAC_HOME" sh scripts/mac-load.sh mise run test
       - name: この OS のアーリー版のビルドを起動する
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.part != 2
         continue-on-error: true
+        timeout-minutes: 30
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ matrix.name }}
+          PART: ${{ matrix.part }}
         run: |
+          if [ -n "$PART" ]; then
+            other=
+            while [ -z "$other" ]; do
+              sleep 20
+              other=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+                --jq ".jobs[] | select((.name | contains(\"$NAME\")) and (.name | endswith(\" 2/2\"))) | .conclusion // empty")
+            done
+            if [ "$other" != success ]; then exit 0; fi
+          fi
           curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/early.yml/dispatches" \
             -d "{\"ref\":\"main\",\"inputs\":{\"os\":\"$NAME\",\"commit\":\"$GITHUB_SHA\"}}"
@@ -98,6 +115,7 @@ jobs:
             if [ -e "target/debug/deps/${name%%-20[0-9][0-9]-*}" ]; then cat "$report"; fi
           done
       - name: 配布物を組み立てる
+        if: matrix.part != 2
         shell: bash
         env:
           NAME: ${{ matrix.name }}
@@ -106,7 +124,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
           scripts/package.sh 0.0.0 "$NAME" "$bin"
       - uses: actions/upload-artifact@v6
-        if: inputs.package
+        if: inputs.package && matrix.part != 2
         with:
           name: desktop-${{ matrix.name }}
           path: |

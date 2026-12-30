@@ -145,3 +145,33 @@ fn all_tests_run_every_time_and_fail_over_the_same_limit() {
     assert!(!target.passes_among_all());
     assert_eq!(target.runs(), 2);
 }
+
+fn ran_in_part(binary: &str, part: &str) -> usize {
+    let target = Target::new("exit 0");
+    let program = target.path(binary);
+    std::fs::rename(target.path("q7xk2mvp"), &program).unwrap();
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ran = Command::new("node")
+        .arg(here.join("../../scripts/unit.mjs"))
+        .arg("--run-always")
+        .arg(program)
+        .env("MALAKT_TEST_PART", part)
+        .current_dir(here)
+        .output()
+        .unwrap();
+    assert!(ran.status.success());
+    target.runs()
+}
+
+#[test]
+fn every_test_binary_runs_in_exactly_one_of_the_two_parts() {
+    for (binary, first) in [
+        ("ai-0a1b", 1),
+        ("bot_state-0a1b.exe", 1),
+        ("malakt_ai-0a1b", 0),
+        ("q7xk2mvp-0a1b", 0),
+    ] {
+        let ran = (ran_in_part(binary, "1"), ran_in_part(binary, "2"));
+        assert_eq!(ran, (first, 1 - first), "{binary}");
+    }
+}

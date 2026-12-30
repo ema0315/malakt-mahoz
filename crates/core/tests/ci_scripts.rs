@@ -449,7 +449,9 @@ fn each_tested_os_asks_for_its_early_build_only_from_main() {
     let (_, after) = test
         .split_once("run: HOME=\"$MAC_HOME\" sh scripts/mac-load.sh mise run test\n")
         .unwrap();
-    assert!(after.contains("        if: github.ref == 'refs/heads/main'\n"));
+    assert!(after.contains("        if: github.ref == 'refs/heads/main' && matrix.part != 2\n"));
+    assert!(after.contains("endswith(\\\" 2/2\\\")"));
+    assert!(after.contains("if [ \"$other\" != success ]; then exit 0; fi\n"));
     assert!(after.contains("actions/workflows/early.yml/dispatches"));
 }
 
@@ -1056,7 +1058,8 @@ fn only_main_saves_the_build_cache_that_the_stack_restores() {
     assert!(stack.contains("      - uses: ./.github/actions/setup\n"));
     assert!(!stack.contains("cache-prefix"));
     assert!(main.contains("cache-prefix: ${{ matrix.cache || 'v0-rust' }}\n"));
-    assert!(main.contains("{ os: ubuntu-latest, name: linux-x86_64 }\n"));
+    assert!(main.contains("{ os: ubuntu-latest, name: linux-x86_64, part: 1 }\n"));
+    assert!(main.contains("save-cache: ${{ matrix.part != 2 }}\n"));
     for run in [
         "cargo build --workspace --locked --tests --examples --keep-going",
         "cargo build --workspace --locked",
