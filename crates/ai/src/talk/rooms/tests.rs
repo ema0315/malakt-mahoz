@@ -1670,7 +1670,7 @@ fn an_unlisted_errand_tells_how_it_ended_and_leaves_no_chat() {
 
 #[test]
 fn a_line_has_no_notice_about_what_a_model_lacks_unless_it_gives_one() {
-    assert_eq!(Router(Ok("CONTINUE")).lack_notice(Lack::Tools), None);
+    assert_eq!(Router(Ok("CONTINUE"), None).lack_notice(Lack::Tools), None);
 }
 
 #[test]
@@ -1829,4 +1829,20 @@ fn the_same_failure_after_waiting_for_agents_is_shown_once() {
         .into_iter()
         .filter(|(kind, _)| *kind == "error");
     assert_eq!(errors.count(), 1);
+}
+
+#[test]
+fn a_message_sent_after_stopping_during_routing_is_answered_and_the_routed_one_waits_unread() {
+    let (rooms, mock, _store) = rooms();
+    mock.with(|world| world.slow_route = true);
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    rooms.stop(CHAT);
+    let state = ended(&rooms);
+    assert_eq!(wait_of(&state, id).unwrap().state, WaitState::Unread);
+    mock.with(|world| world.slow_route = false);
+    mock.answers(THIRD, reply(REPLY, &[]));
+    say(&rooms, THIRD);
+    let state = ended(&rooms);
+    assert!(texts(&state).contains(&("bot", REPLY)));
 }

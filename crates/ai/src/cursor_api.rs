@@ -158,8 +158,31 @@ pub fn answer(
         ),
         ("accept", "application/json".to_owned()),
     ];
-    let mut images = images_of(ask.prompt);
     let mut agent = ask.agent.map(str::to_owned);
+    if let Some(agent) = &agent {
+        shelve(web, &headers, agent, "unarchive");
+    }
+    let done = turns(web, &headers, ask, &mut agent, cancelled, on_text);
+    if let Some(agent) = &agent {
+        shelve(web, &headers, agent, "archive");
+    }
+    done
+}
+
+fn shelve(web: &dyn Web, headers: &[(&str, String)], agent: &str, how: &str) {
+    let url = format!("{AGENTS_URL}/{agent}/{how}");
+    let _kept_slot_frees_itself = web.call(&url, headers, Some(&json!({})));
+}
+
+fn turns(
+    web: &dyn Web,
+    headers: &[(&str, String)],
+    ask: &Ask<'_>,
+    agent: &mut Option<String>,
+    cancelled: &AtomicBool,
+    on_text: &dyn Fn(&str),
+) -> Result<Done, Failed> {
+    let mut images = images_of(ask.prompt);
     let mut unseen = false;
     loop {
         let last = images.len() <= MOST_IMAGES;
@@ -169,7 +192,8 @@ pub fn answer(
             last,
             images: now,
         };
-        let started = start(web, &headers, ask, turn, cancelled)?;
+        let started = start(web, headers, ask, turn, cancelled)?;
+        *agent = Some(started.agent.clone());
         if started.unseen {
             unseen = true;
             images.clear();
@@ -177,7 +201,7 @@ pub fn answer(
         let run = format!("{AGENTS_URL}/{}/runs/{}", started.agent, started.run);
         let silent = |_: &str| {};
         let tell: &dyn Fn(&str) = if started.last { on_text } else { &silent };
-        let heard = follow(web, &headers, &run, cancelled, tell)?;
+        let heard = follow(web, headers, &run, cancelled, tell)?;
         let (status, result) = heard
             .ended
             .clone()
@@ -186,7 +210,6 @@ pub fn answer(
             return Err(Failed::Broke(crate::fault(&cut_off(), status)));
         }
         if !started.last {
-            agent = Some(started.agent);
             continue;
         }
         let mut reply = heard.reply(result.as_deref());
@@ -351,6 +374,7 @@ pub fn refusal(status: u16, body: &str) -> String {
         _ if status == 400 && body.to_ascii_lowercase().contains("repo") => {
             say!("リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。").into()
         }
+        _ if status == 400 => say!("Grok Build が送信を受け付けませんでした。クラウドエージェントの同時実行の上限なら、約 10 分で空きます。").into(),
         _ if status >= 500 => say!("Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。").into(),
         _ => say!("Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。", status = status).into(),
     };
@@ -612,10 +636,15 @@ mod tests {
 
     #[test]
     fn a_follow_up_goes_to_the_same_agent_without_the_note() {
-        let web = Fake::new(&[(200, json!({"run": {"id": "run-k3"}}))], &[finished("x")]);
+        let unarchived = (200, json!({"id": "bc-q7"}));
+        let run = (200, json!({"run": {"id": "run-k3"}}));
+        let web = Fake::new(&[unarchived, run], &[finished("x")]);
         let (done, _) = send(&web, Some("bc-q7"));
         assert_eq!(done.unwrap().agent, "bc-q7");
-        let (url, body) = web.called().remove(0);
+        let called = web.called();
+        assert_eq!(called[0].0, format!("{AGENTS_URL}/bc-q7/unarchive"));
+        assert_eq!(called[2].0, format!("{AGENTS_URL}/bc-q7/archive"));
+        let (url, body) = called[1].clone();
         assert_eq!(url, format!("{AGENTS_URL}/bc-q7/runs"));
         assert_eq!(
             body.unwrap(),
@@ -661,9 +690,13 @@ mod tests {
         let stop = AtomicBool::new(false);
         let done = answer(&web, &ask, &stop, &|_| stop.store(true, Ordering::Relaxed));
         assert_eq!(done, Err(Failed::Stopped));
+        let urls: Vec<String> = web.called().into_iter().map(|(url, _)| url).collect();
         assert_eq!(
-            web.called().last().unwrap().0,
-            format!("{AGENTS_URL}/bc-q7/runs/run-k3/cancel")
+            urls[1..],
+            [
+                format!("{AGENTS_URL}/bc-q7/runs/run-k3/cancel"),
+                format!("{AGENTS_URL}/bc-q7/archive"),
+            ]
         );
     }
 
@@ -776,6 +809,7 @@ mod tests {
         let sent: Vec<usize> = web
             .called()
             .iter()
+            .take(2)
             .map(|(_, body)| body.as_ref().unwrap()["prompt"]["images"].as_array())
             .map(|images| images.map_or(0, Vec::len))
             .collect();
@@ -804,6 +838,6 @@ mod tests {
         let web = Fake::new(&[(429, json!({})), created()], &[finished("x")]);
         let (done, _) = send(&web, None);
         assert_eq!(done.unwrap().result, "x");
-        assert_eq!(web.called().len(), 2);
+        assert_eq!(web.called().len(), 3);
     }
 }
