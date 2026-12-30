@@ -705,6 +705,8 @@ private fun Muted(text: String, modifier: Modifier = Modifier, mono: Boolean = f
     )
 }
 
+private fun unsaved(text: String) = JSONObject(Main.call("", json("prose" to text).toString())).rows("blocks")
+
 private fun Mobile.selectable(text: String) = layers.dialog(tr("本文")) {
     SelectionContainer(Modifier.fillMaxWidth().testTag("selectable")) { Txt(text) }
 }
@@ -746,8 +748,8 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                         ), Corner.Free)
                     }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),
             ) {
-                CompositionLocalProvider(LocalInk provides text, LocalHalo provides null) {
-                    val blocks = row.rows("prose")
+                CompositionLocalProvider(LocalInk provides text, LocalHalo provides null, LocalCoated provides mine) {
+                    val blocks = if (row.has("prose") || !mine) row.rows("prose") else remember(body) { unsaved(body) }
                     if (blocks.isEmpty()) Txt(body) else Prose(m, blocks, color = text, wide = !mine)
                 }
             }

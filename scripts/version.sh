@@ -46,6 +46,19 @@ current() {
   last=$(last)
   echo "${last:-$major.0.$(month)00}"
 }
+msi() {
+  patch=${1##*.}
+  rest=${1%.*}
+  major_part=${rest%%.*}
+  middle=${rest#*.}
+  months=$(((patch / 10000 - 2026) * 12 + patch / 100 % 100 - 1))
+  build=$((months * 100 + patch % 100))
+  if [ "$major_part" -gt 255 ] || [ "$middle" -gt 255 ] || [ "$months" -lt 0 ] || [ "$build" -gt 65535 ]; then
+    echo "msi のバージョンにできません: $1" >&2
+    exit 1
+  fi
+  echo "${major_part}.${middle}.${build}"
+}
 write() {
   for file in Cargo.toml Cargo.lock; do
     awk -v version="$1" '
@@ -61,8 +74,9 @@ write() {
 case "${1:-}" in
 last | next | current) "$1" ;;
 write) write "${2:?バージョンを渡してください}" ;;
+msi) msi "${2:?バージョンを渡してください}" ;;
 *)
-  echo "last、next、current、write のどれかを渡してください。" >&2
+  echo "last、next、current、write、msi のどれかを渡してください。" >&2
   exit 2
   ;;
 esac
