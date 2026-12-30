@@ -12446,14 +12446,19 @@ impl Session {
             Self::start_cursor(this, place, seat, ask, how, writing.as_deref_mut(), cx).await;
         match first {
             Err((why, false, _)) => {
-                let prompt = match malakt_ai::files::refuses_images(&why) {
+                let unseen = malakt_ai::files::refuses_images(&why);
+                let prompt = match unseen {
                     true => malakt_ai::files::without_sent_images(&prompt),
                     false => prompt,
                 };
                 let mut stream = malakt_ai::cursor::CliStream::default();
                 let ask = (prompt, resume);
                 let how = (false, &mut stream);
-                Self::start_cursor(this, place, seat, ask, how, writing, cx).await
+                let mut done = Self::start_cursor(this, place, seat, ask, how, writing, cx).await?;
+                if let Some(said) = done["result"].as_str().filter(|_| unseen) {
+                    done["result"] = format!("{}{said}", wire::IMAGES_UNSEEN).into();
+                }
+                Ok(done)
             }
             Err((_, true, Some(id))) => {
                 let ask = (malakt_ai::wire::ANSWER_NOW.to_owned(), Some(id.as_str()));

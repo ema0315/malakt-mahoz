@@ -841,8 +841,7 @@ pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String
 }
 
 const AS_IMAGE: &str = "）: 画像として添付しています。パス: ";
-const BY_PATH: &str =
-    "）: 中身はこのリクエストに入っていません。要るときはパスのファイルを読んでください。パス: ";
+const UNSEEN: &str = "）: このモデルは画像を受け付けないので、画像は見えていません。パス: ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SentImage {
@@ -877,7 +876,7 @@ pub fn sent_images(text: &str) -> Vec<SentImage> {
 }
 
 pub fn without_sent_images(text: &str) -> String {
-    text.replace(AS_IMAGE, BY_PATH)
+    text.replace(AS_IMAGE, UNSEEN)
 }
 
 pub fn refuses_images(error: &str) -> bool {

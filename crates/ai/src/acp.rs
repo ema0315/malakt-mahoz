@@ -136,6 +136,7 @@ pub struct Turn {
     bare: Option<String>,
     sees_images: bool,
     pictured: Option<String>,
+    unseen: bool,
 }
 
 pub const ANSWERED_PATIENCE: Duration = Duration::from_secs(3 * 60);
@@ -214,6 +215,7 @@ impl Turn {
             bare: None,
             sees_images: false,
             pictured: None,
+            unseen: false,
         }
     }
 
@@ -344,6 +346,7 @@ impl Turn {
     }
 
     pub fn again(&mut self, prompt: &str) {
+        self.unseen = false;
         self.text.clear();
         self.piece = 0;
         self.view.clear();
@@ -533,14 +536,13 @@ impl Turn {
     fn prompt(&mut self, text: &str) {
         self.step = Step::Prompt;
         let session = self.session.clone();
-        let images = match self.sees_images {
-            true => files::sent_images(text),
-            false => Vec::new(),
-        };
-        let said = match self.sees_images {
-            true => text.to_owned(),
-            false => files::without_sent_images(text),
-        };
+        let mut images = files::sent_images(text);
+        let mut said = text.to_owned();
+        if !self.sees_images && !images.is_empty() {
+            images.clear();
+            said = files::without_sent_images(text);
+            self.unseen = true;
+        }
         self.pictured = (!images.is_empty()).then(|| text.to_owned());
         let mut content = vec![json!({"type": "text", "text": said})];
         content.extend(images.iter().map(|image| {
@@ -806,7 +808,11 @@ impl Turn {
                     _ => {
                         self.step = Step::Done;
                         refused_sign_in().remove(self.name.as_str());
-                        self.outcome = Some(Ok(self.reply_text()));
+                        let mut said = self.reply_text();
+                        if self.unseen {
+                            said.insert_str(0, crate::wire::IMAGES_UNSEEN);
+                        }
+                        self.outcome = Some(Ok(said));
                     }
                 }
             }
