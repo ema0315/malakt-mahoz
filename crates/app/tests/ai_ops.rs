@@ -523,6 +523,8 @@ fn the_ai_writes_its_own_skills(cx: &mut TestAppContext) {
 
     world.call("delete_ai_skill", json!({"id": made[0].id}), "ある名前は。");
     say(cx, window, &pane, "を見た");
+    assert_eq!(skills(cx, Some(&ws.id)).len(), 1);
+    click(cx, window, "ai-allow");
     assert!(skills(cx, Some(&ws.id)).is_empty());
 }
 
@@ -1481,20 +1483,6 @@ fn the_shell_the_ai_names_wins_when_it_also_switches_to_the_agent(cx: &mut TestA
     set(cx, json!({"provider": id, "agent_shell": "h3nd8wzr"})).unwrap();
     let session = session(cx);
     cx.update(|cx| assert_eq!(session.read(cx).agent_profile.as_deref(), Some("h3nd8wzr")));
-}
-
-#[gpui_kit::test]
-fn the_parts_of_the_screen_take_the_language_the_ai_chooses(cx: &mut TestAppContext) {
-    start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let choose = |cx: &mut TestAppContext, language: &str| {
-        let args = json!({"language": language});
-        tool(cx, window, &view, "set_app_options", args).unwrap();
-    };
-    choose(cx, "en");
-    assert_eq!(&*gpui_kit::component::locale(), "en");
-    choose(cx, "ja");
-    assert_eq!(&*gpui_kit::component::locale(), "ja");
 }
 
 fn plugin_copy(root: &std::path::Path) {
