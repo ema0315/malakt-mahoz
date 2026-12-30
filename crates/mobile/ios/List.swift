@@ -122,7 +122,7 @@ private struct ListBody: View {
                             }
                             line(row, pointed: row.selfID == first)
                         }
-                        if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
+                        if list.flag("more") && m.tutorial.text("task") != "add" { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
                         if m.edits {
                             if m.tutorial.text("task") == "add" {
                                 TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
