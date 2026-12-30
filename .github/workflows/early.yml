@@ -126,6 +126,10 @@ jobs:
             if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
             scripts/package.sh "$MALAKT_BASE_VERSION" "$NAME" "$bin"
           fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            bash scripts/msi.sh "dist/malakt-mahoz-v${MALAKT_BASE_VERSION}-${NAME}.zip" "$MALAKT_BASE_VERSION" "dist/malakt-mahoz-early-${NAME}.msi" ||
+              echo "::error::Windows の msi を作れなかったので、msi なしで載せます。"
+          fi
           sh scripts/early.sh pack "$MALAKT_BASE_VERSION" "$NAME"
       - uses: actions/upload-artifact@v6
         if: steps.dist.outputs.yielded != 'true'

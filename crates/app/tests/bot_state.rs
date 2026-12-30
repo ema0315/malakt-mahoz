@@ -15305,6 +15305,36 @@ every_place!(
     copies_a_tool_call_from_its_menu_here
 );
 
+fn sends_the_image_it_looks_at_to_the_model_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 80, 120, 255]))
+        .save(&path)
+        .unwrap();
+    world.reply(tool_reply(
+        "c1",
+        "view_image",
+        json!({"path": path.to_str().unwrap()}),
+    ));
+    world.say_back("どこで生れたか");
+
+    say_here(cx, &here, "とんと見当がつかぬ。");
+    until_here(cx, &here, "何でも薄暗い", |s| {
+        let said = |i: &Item| matches!(i, Item::Assistant(t) if t.as_ref() == "どこで生れたか");
+        !s.busy && s.items.iter().any(said)
+    });
+
+    let told = world.sent.lock().unwrap().last().unwrap().to_string();
+    assert!(told.contains("image/png"), "{spot:?}: {told}");
+}
+
+every_place!(
+    every_place_sends_the_image_it_looks_at_to_the_model,
+    sends_the_image_it_looks_at_to_the_model_here
+);
+
 fn start_at_the_bot_step_of_the_tutorial(cx: &mut TestAppContext) -> World {
     use malakt_core::tutorial::Step;
     let world = start(cx);

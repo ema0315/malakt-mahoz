@@ -18,6 +18,11 @@ pack() {
     sum=$(shasum -a 256 "$archive")
   fi
   printf '%s  %s\n' "${sum%% *}" "$archive" > "$archive.sha256"
+  installer=malakt-mahoz-early-$name.msi
+  if [ -f "$installer" ]; then
+    sum=$(sha256sum "$installer")
+    printf '%s  %s\n' "${sum%% *}" "$installer" > "$installer.sha256"
+  fi
   cp ../packaging/minimum-os minimum-os
 }
 name_tag() {
@@ -72,6 +77,11 @@ publish() {
     gh release upload "$tag" dist/minimum-os ||
       gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx minimum-os
     gh release upload "$tag" "$archive.sha256" --clobber
+    installer=dist/malakt-mahoz-early-$name.msi
+    if [ -f "$installer" ]; then
+      gh release upload "$tag" "$installer" "$installer.sha256" --clobber ||
+        echo "::error::${installer} を載せられませんでした。"
+    fi
     return
   done
   echo "$name の配布物がありません。" >&2

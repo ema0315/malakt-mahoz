@@ -47,12 +47,23 @@ main の CI・Mobile・iPhone のどれかが終わるたびに `.github/workflo
 | `malakt-mahoz-v<番号>-linux-x86_64.tar.gz` | Linux |
 | `malakt-mahoz-v<番号>-macos-aarch64.tar.gz` | macOS |
 | `malakt-mahoz-v<番号>-windows-x86_64.zip` | Windows |
+| `malakt-mahoz-v<番号>-windows-x86_64.msi` | Windows のインストーラー。zip と同じ中身を管理者の権限なしで入れます |
 | `malakt-mahoz-v<番号>-ios-arm64.ipa` | iPhone。未署名なので、入れる前に署名します |
 | `malakt-mahoz-v<番号>-android-arm64.apk` | Android 8.0 以降。動作を保証するのは Android 17 以降。リリース用の鍵で署名済みです |
 | `minimum-os` | macOS のバージョンと Linux の glibc の下限。`packaging/minimum-os` のコピーです |
 | `SHA256SUMS` | 全部のファイルのハッシュ |
 
 IPA は、main の iPhone の CI が作った未署名のビルドに `scripts/ipa.sh` でリリースの番号を入れて作ります。そのビルドの保存期間が切れていれば、手元の Mac のランナーでビルドします。IPA を作れなかったときは、ログにエラーを出して IPA なしで公開します。
+
+msi は `scripts/msi.sh` が公開する zip から WiX Toolset 3.14 で作ります。作れなかったときは、ログにエラーを出して msi なしで公開します。
+
+- 入れる場所は `%LOCALAPPDATA%\Programs\Malakt Mahoz` です。`install.ps1` と同じで、スタートメニューと PATH にも入ります
+- アンインストールしても、ユーザーのデータは残ります
+- 自動アップデートがファイルを入れ替えるので、msi の修復は断ります
+- msi のバージョンは 3 つ目が 65535 までなので、`scripts/version.sh msi` が `((西暦 - 2026) × 12 + 月 - 1) × 100 + 連番` にします
+- 同じか新しいバージョンの msi で上書きできます。古いバージョンの msi は断ります
+- アーリー版の msi のバージョンは、アプリに表示する公開中の番号です
+- 公開済みのリリースの msi は、`.github/workflows/msi.yml` が zip から作り、インストール・起動・上書き・アンインストールを確かめてから `.sha256` と一緒に載せます
 
 APK は `crates/mobile/android/build.sh release` でビルドし、`scripts/apk.sh` で署名します。鍵は GitHub Actions のシークレットから読みます。`ANDROID_KEY` は PKCS12 を base64 にした値、`ANDROID_KEY_PASSWORD` はそのパスワードです。鍵が変わると、入れてあるアプリを上書き更新できません。シークレットがないときと APK を作れなかったときは、ログにエラーを出して APK なしで公開します。
 
@@ -70,6 +81,7 @@ main のコミットで、その OS のテストジョブ（clippy と `mise run
 | --- | --- |
 | タグ | `v<次のバージョン>-<OS>.rc-<連番>`。OS は `linux`・`macos`・`windows`・`ios`。連番はバージョンと OS ごとに 1 から。公開済みのコミットはそのバージョン。latest にしない |
 | ファイル | `malakt-mahoz-early-<OS>.tar.gz`（Windows は `.zip`、iPhone は `.ipa`）。中身の並びは通常版と同じ |
+| インストーラー | Windows は `malakt-mahoz-early-windows-x86_64.msi` も載せる |
 | ハッシュ | ファイル名に `.sha256` を足した `sha256sum` の形式 |
 | 下限 | `minimum-os` |
 

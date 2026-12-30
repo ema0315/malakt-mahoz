@@ -1371,7 +1371,25 @@ fn clock(
 
 #[cfg(test)]
 mod tests {
-    use super::{only_in, settings_values, Store};
+    use super::{only_in, release, save_settings, settings_form, settings_values, Store};
+
+    #[test]
+    fn the_early_update_switch_is_kept_and_not_put_back_by_an_old_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h2m9xw");
+        let mut s = Store::open(&path).unwrap();
+        let old = settings_form(&s).unwrap().values;
+        save_settings(&mut s, old.clone(), &old).unwrap();
+        assert_eq!(s.setting(release::EARLY).unwrap(), None);
+        let mut on = old.clone();
+        on.insert("EarlyUpdate".into(), "true".into());
+        save_settings(&mut s, on, &old).unwrap();
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(settings_form(&s).unwrap().values["EarlyUpdate"], "true");
+        save_settings(&mut s, old.clone(), &old).unwrap();
+        assert!(release::early(&s).unwrap());
+    }
 
     #[test]
     fn the_settings_that_were_never_touched_are_given_as_their_standards() {
