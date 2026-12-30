@@ -553,11 +553,12 @@ mod tests {
         }
     }
 
-    const PC_ASKS: [&str; 20] = [
+    const PC_ASKS: [&str; 21] = [
         "delete_artifact",
         "delete_ai_bot",
         "delete_ai_skill",
         "delete_schedule",
+        "delete_schedule_attachment",
         "delete_routine",
         "delete_catch_rule",
         "restore_default_ai_skills",
@@ -617,6 +618,7 @@ mod tests {
             "delete_ai_bot",
             "delete_ai_skill",
             "delete_schedule",
+            "delete_schedule_attachment",
             "delete_routine",
             "delete_catch_rule",
             "delete_theme",
