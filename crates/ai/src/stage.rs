@@ -74,6 +74,10 @@ pub fn root(temp: &Path, profile: &str) -> PathBuf {
     temp.join(format!("{ROOT}{profile}"))
 }
 
+pub fn scratch() -> PathBuf {
+    root(&std::env::temp_dir(), "").join("tmp")
+}
+
 fn under(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let mut path = dir.to_path_buf();
     for part in name.split('/') {
