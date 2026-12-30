@@ -78,6 +78,7 @@ jobs:
         run: |
           cargo build --workspace --locked
           cargo check -p malakt-mobile --locked
+          cargo test -p malakt-mobile --lib --locked --no-run
       - name: テストを実行する
         if: ${{ !matrix.own }}
         timeout-minutes: 25

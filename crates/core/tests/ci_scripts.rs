@@ -1111,6 +1111,9 @@ fn only_main_saves_the_build_cache_that_the_stack_restores() {
     ));
     let (before, _) = setup.split_once("Swatinem/rust-cache").unwrap();
     assert!(before.contains("git ls-tree HEAD vendor/ > target/vendor-key/rust-toolchain\n"));
+    assert!(before.contains(
+        "grep -e 'cargo .*-p malakt-mobile' .github/workflows/ci.yml >> target/vendor-key/rust-toolchain\n"
+    ));
     let job = |name: &str| {
         let workflow = checked_out(script(&format!("../.github/workflows/{name}")));
         let (_, rest) = workflow.split_once("\n  test:\n").unwrap();
@@ -1126,6 +1129,7 @@ fn only_main_saves_the_build_cache_that_the_stack_restores() {
         "cargo build --workspace --locked --tests --examples --keep-going",
         "cargo build --workspace --locked",
         "cargo check -p malakt-mobile --locked",
+        "cargo test -p malakt-mobile --lib --locked",
     ] {
         assert!(main.contains(run) && stack.contains(run), "{run}");
     }
@@ -1457,6 +1461,7 @@ fn every_merge_into_the_stack_builds_and_tests_once_on_linux() {
             "cargo test --workspace --locked --no-fail-fast --lib --bins --test places --test mobile_labels --test mobile_parity --test mobile_tools --test mobile_settings --test layers --test no_comments",
             "cargo build --workspace --locked",
             "cargo check -p malakt-mobile --locked",
+            "cargo test -p malakt-mobile --lib --locked",
         ]
     );
 }
