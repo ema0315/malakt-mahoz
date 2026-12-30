@@ -1773,3 +1773,20 @@ fn an_interrupted_work_goes_on_counting_from_where_it_began() {
     rooms.stop(CHAT);
     ended(&rooms);
 }
+
+#[test]
+fn the_same_failure_after_waiting_for_agents_is_shown_once() {
+    let (rooms, mock, _store) = rooms();
+    mock.with(|world| {
+        world.awaits = true;
+        world.report = Some("w8k3n".into());
+    });
+    mock.fails(FIRST, "m3k9q");
+    mock.fails("w8k3n", "m3k9q");
+    say(&rooms, FIRST);
+    let state = ended(&rooms);
+    let errors = texts(&state)
+        .into_iter()
+        .filter(|(kind, _)| *kind == "error");
+    assert_eq!(errors.count(), 1);
+}

@@ -466,7 +466,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     match &done {
         Ok(()) => {}
         Err(Halt::Stopped) if redirected => show_interrupted(room, since),
-        Err(Halt::Failed(why)) => room.items.push(json!({"k": "error", "t": brief(why)})),
+        Err(Halt::Failed(why)) => room.fail(why),
         Err(Halt::Stopped) => {
             for item in &mut room.items {
                 super::end_jobs(item, tell(STOPPED), Some(now_ms()));
@@ -595,7 +595,7 @@ impl Seat {
                 self.change(|room| room.items.push(json!({"k": "notice", "t": text})));
             }
             Step::Failed(why) => {
-                self.change(|room| room.items.push(json!({"k": "error", "t": brief(&why)})));
+                self.change(|room| room.fail(&why));
             }
             Step::Used(tokens) => host.used(&self.chat, tokens),
             Step::Context { used, parts } => {

@@ -265,11 +265,15 @@ fn start(
     };
     let mut unseen = false;
     let mut tries = 0;
+    let mut plain = false;
     loop {
         if cancelled.load(Ordering::Relaxed) {
             return Err(Failed::Stopped);
         }
-        let body = body_of(ask, &turn);
+        let mut body = body_of(ask, &turn);
+        if let Some(model) = body["model"].as_object_mut().filter(|_| plain) {
+            model.remove("params");
+        }
         let answered = web
             .call(&url, headers, Some(&body))
             .map_err(Failed::Refused)?;
@@ -299,6 +303,15 @@ fn start(
             pause(web, Duration::from_secs(BUSY_WAIT), cancelled)?;
             continue;
         }
+        if status >= 500 && tries < TRIES {
+            pause(web, Duration::from_secs(BUSY_WAIT), cancelled)?;
+            continue;
+        }
+        let params = body["model"]["params"].is_array();
+        if status == 400 && params && refuses_model(&answered.body) {
+            plain = true;
+            continue;
+        }
         if !turn.images.is_empty() && files::refuses_images(&answered.body) {
             turn.images.clear();
             turn.last = true;
@@ -318,19 +331,28 @@ fn code_of(body: &str) -> String {
         .to_owned()
 }
 
+fn refuses_model(body: &str) -> bool {
+    matches!(code_of(body).as_str(), "invalid_model" | "validation_error")
+}
+
 pub fn refusal(status: u16, body: &str) -> String {
     let code = code_of(body);
-    let headline = match code.as_str() {
-        _ if status == 401 => say!("Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。"),
-        "plan_required" => say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。"),
+    let headline: std::borrow::Cow<str> = match code.as_str() {
+        _ if status == 401 => say!("Grok Build の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。").into(),
+        "plan_required" => say!("Grok Build の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。").into(),
         "feature_unavailable" => {
-            say!("Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。")
+            say!("Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。").into()
         }
-        _ if status == 429 => say!("Grok Build の利用の上限に達しました。時間をおいて送ってください。"),
+        "usage_limit_exceeded" => say!("Grok Build の利用の上限に達しました。cursor.com/dashboard で上限を確認してください。").into(),
+        "agent_busy" => say!("Grok Build で前の返事がまだ中止されていません。少し待ってから送ってください。").into(),
+        "invalid_model" => say!("Grok Build でこのモデルを使えません。別のモデルを選んでください。").into(),
+        _ if status == 429 => say!("Grok Build の利用の上限に達しました。時間をおいて送ってください。").into(),
+        _ if status == 413 => malakt_words::tell(crate::compact::TOO_LONG).into(),
         _ if status == 400 && body.to_ascii_lowercase().contains("repo") => {
-            say!("リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。")
+            say!("リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。").into()
         }
-        _ => say!("Grok Build の API がエラーを返しました。"),
+        _ if status >= 500 => say!("Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。").into(),
+        _ => say!("Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。", status = status).into(),
     };
     let value: Value = serde_json::from_str(body).unwrap_or_default();
     let detail = value["error"]["message"]
@@ -338,7 +360,12 @@ pub fn refusal(status: u16, body: &str) -> String {
         .or_else(|| value["message"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| body.chars().take(300).collect());
-    crate::fault(headline, format!("{status} {detail}"))
+    let large = if status == 413 {
+        " request_too_large"
+    } else {
+        ""
+    };
+    crate::fault(&headline, format!("{status} {detail}{large}"))
 }
 
 fn follow(
@@ -640,6 +667,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_message_after_a_stopped_reply_is_answered() {
+        let stopped = Fake::new(&[created()], &[("assistant", json!({"text": "a"}))]);
+        let ask = Ask {
+            key: "k3v8q7xk",
+            model: None,
+            prompt: "吾輩は猫である。",
+            agent: None,
+        };
+        let stop = AtomicBool::new(false);
+        let done = answer(&stopped, &ask, &stop, &|_| {
+            stop.store(true, Ordering::Relaxed)
+        });
+        assert_eq!(done, Err(Failed::Stopped));
+        let web = Fake::new(&[created()], &[finished("x")]);
+        assert_eq!(send(&web, None).0.unwrap().result, "x");
+    }
+
     struct Idle {
         fake: Fake,
         stop: AtomicBool,
@@ -735,6 +780,23 @@ mod tests {
             .map(|images| images.map_or(0, Vec::len))
             .collect();
         assert_eq!(sent, [5, 1]);
+    }
+
+    #[test]
+    fn a_server_error_is_sent_again() {
+        let web = Fake::new(&[(503, json!({})), created()], &[finished("x")]);
+        let (done, _) = send(&web, None);
+        assert_eq!(done.unwrap().result, "x");
+    }
+
+    #[test]
+    fn a_new_agent_refusing_the_model_settings_is_asked_without_them() {
+        let refused = json!({"error": {"code": "invalid_model"}});
+        let web = Fake::new(&[(400, refused), created()], &[finished("x")]);
+        let (done, _) = send(&web, None);
+        assert_eq!(done.unwrap().result, "x");
+        let model = web.called().remove(1).1.unwrap()["model"].clone();
+        assert_eq!(model, json!({"id": "q7xk2mvp"}));
     }
 
     #[test]

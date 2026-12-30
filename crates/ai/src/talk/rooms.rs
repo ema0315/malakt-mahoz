@@ -660,6 +660,14 @@ impl Room {
     fn keep(&mut self, id: &str, store: &dyn Keep) {
         if let Err(why) = self.save(id, store) {
             let why = say!("会話を保存できませんでした: {why}", why);
+            self.fail(&why);
+        }
+    }
+
+    fn fail(&mut self, why: &str) {
+        let why = brief(why);
+        let last = self.items.last();
+        if !last.is_some_and(|item| item["k"] == "error" && item["t"] == why) {
             self.items.push(json!({"k": "error", "t": why}));
         }
     }
