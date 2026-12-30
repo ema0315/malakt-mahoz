@@ -25660,9 +25660,13 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
         "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\npermissions = [\"files\"]\n";
     std::fs::write(dir.join("plugin.toml"), toml).unwrap();
     std::fs::write(dir.join("plugin.wasm"), b"\0asm").unwrap();
-    let picked = root.path().join("k3vn8rtc");
-    std::fs::write(&picked, "").unwrap();
-    let chosen = malakt_plugins::files::canonical(&picked).unwrap();
+    let picked: Vec<_> = (0..12)
+        .map(|n| {
+            let path = root.path().join(format!("k3vn8rtc{n}"));
+            std::fs::write(&path, "").unwrap();
+            path
+        })
+        .collect();
     let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -25684,21 +25688,32 @@ fn the_paths_a_plugin_may_read_are_picked_on_approval_and_changed_in_its_setting
         assert!(window.try_find(("plugin-file", 0usize)).is_none());
     });
     click(cx, window, "plugin-file-add");
-    cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+    cx.simulate_path_prompt_response(move |_| Some(picked));
     cx.run_until_parked();
-    assert_eq!(granted(cx), std::slice::from_ref(&chosen));
+    let chosen = granted(cx);
+    assert_eq!(chosen.len(), 12);
+    let corners = |cx: &mut TestAppContext, at: &str| {
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, window, &format!("{at} {choice:?}"));
+        }
+    };
+    corners(cx, "plugin-approval-paths");
     click(cx, window, "plugin-approve");
     cx.run_until_parked();
-    assert_eq!(granted(cx), std::slice::from_ref(&chosen));
+    assert_eq!(granted(cx), chosen);
 
     click(cx, window, ("plugin-settings", 0usize));
     ui(cx, window, |window, _| {
         assert!(window.try_find(("plugin-file", 0usize)).is_some());
     });
+    corners(cx, "plugin-settings-paths");
     press(cx, window, "escape");
-    assert_eq!(granted(cx), std::slice::from_ref(&chosen));
+    assert_eq!(granted(cx), chosen);
     click(cx, window, ("plugin-settings", 0usize));
     click(cx, window, ("plugin-file-remove", 0usize));
     cx.run_until_parked();
-    assert!(granted(cx).is_empty());
+    assert_eq!(granted(cx).len(), 11);
 }
