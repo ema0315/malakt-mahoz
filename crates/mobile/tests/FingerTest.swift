@@ -9,9 +9,14 @@ final class FingerTest: XCTestCase {
             print("FINGER animations are waited for by XCTest")
             return
         }
-        let answer: @convention(block) (AnyObject) -> Bool = { _ in false }
+        typealias Asked = @convention(c) (AnyObject, Selector) -> Bool
+        let original = unsafeBitCast(method_getImplementation(method), to: Asked.self)
+        let answer: @convention(block) (NSObject) -> Bool = { other in
+            if other.responds(to: NSSelectorFromString("bundleID")), other.value(forKey: "bundleID") as? String == "app.malakt.mobile" { return false }
+            return original(other, asked)
+        }
         method_setImplementation(method, imp_implementationWithBlock(answer))
-        print("FINGER animations are not waited for by XCTest")
+        print("FINGER animations of the app are not waited for by XCTest")
     }
 
     @MainActor private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "app.malakt.mobile") }
@@ -806,6 +811,8 @@ final class FingerTest: XCTestCase {
         XCUIDevice.shared.press(.home)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
         app.activate()
+        wait("app in front again") { app.state == .runningForeground }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         changesTheHomeScreen("the standard icon") { touch("app-icon:") }
     }
 }
