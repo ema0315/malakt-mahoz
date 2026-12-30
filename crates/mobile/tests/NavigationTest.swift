@@ -1,5 +1,6 @@
 import ActivityKit
 import EventKit
+import ImageIO
 import QuickLook
 import SwiftUI
 import UIKit
@@ -730,7 +731,7 @@ private let turnLimit = 120
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
-            ("pane in this window", paneHere), ("pane of the chats", paneChats),
+            ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
             ("dock without typing", dockUntyped), ("dock stops", dockStops), ("dock menu", dockMenu), ("dock sync", dockSync), ("dock task", dockTask), ("dock keyboard", dockKeyboard),
             ("dock terminal", dockTerminal), ("sort stops", sortStops), ("sort new bot", sortBot), ("sort names", sortNames), ("sort by moving", sortMoves), ("sort beside", sortBeside),
             ("sort page", sortPage), ("earlier pins", earlierPins), ("every stop", everyStop), ("dock window", dockWindow), ("dock choices", dockChoices), ("dock home off", dockHomeOff),
@@ -1591,6 +1592,29 @@ private let turnLimit = 120
             slide(page) { _, _ in page.contentOffset.y + 60 }
             await pause(0.016)
         }
+    }
+
+    private func shaken() async throws {
+        m.window.go(Place("list", space))
+        await settle(1)
+        UIPasteboard.general.items = []
+        window.motionEnded(.motionShake, with: nil)
+        let data = UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()
+        let source = CGImageSourceCreateWithData(data as CFData, nil)
+        let told = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        let words = (told?[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyPNGDescription] as? String ?? ""
+        check(words.hasPrefix("list · "), "the picture of a shake names its screen, not what is on it: \(words)")
+        guard let image = source.flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }), let pixels = image.dataProvider?.data as Data? else {
+            throw Failure("picture of a shake")
+        }
+        let tile = Int(Report.tile * window.screen.scale)
+        let size = image.bitsPerPixel / 8
+        func pixel(_ x: Int, _ y: Int) -> Data { pixels.subdata(in: y * image.bytesPerRow + x * size..<y * image.bytesPerRow + (x + 1) * size) }
+        var sharp = 0
+        for y in stride(from: 0, to: Int(window.bounds.height * window.screen.scale) - tile, by: tile * 3) {
+            for x in stride(from: 0, to: image.width - tile, by: tile * 3) where pixel(x + 1, y + 1) != pixel(x + tile - 2, y + tile - 2) { sharp += 1 }
+        }
+        check(sharp == 0, "every block of the picture of a shake is one color: \(sharp) are not")
     }
 
     private func iconsReady() async throws {
