@@ -29,6 +29,14 @@ pub struct Web<'a> {
     pub post: Post<'a>,
 }
 
+#[cfg(feature = "desktop")]
+pub fn over_http() -> Web<'static> {
+    Web {
+        get: &crate::http::get_text,
+        post: &crate::http::post_json,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Made {
     pub path: PathBuf,
