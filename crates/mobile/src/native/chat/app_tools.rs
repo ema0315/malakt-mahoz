@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(go["mine"], true);
         assert_eq!(
             go["set"],
-            json!({"q":"q7xk2m","status":"","assignee":"","priority":null,"label":null,"time":null,"role":""})
+            json!({"q":"q7xk2m","status":"","assignee":"","priority":null,"label":null,"time":null,"workspace":"","role":""})
         );
     }
 

@@ -2472,11 +2472,11 @@ fn all_tasks_are_narrowed_to_a_workspace_and_those_below_it() {
     s.add_task_in(None, "名前はまだ無い。").unwrap();
     let list = see(&mut s, json!({"view":"list","workspace":top.id}));
     assert_eq!(texts(&list["rows"], "title"), ["吾輩は猫である。"]);
-    assert!(texts(&list["selects"], "id").contains(&"workspace".to_owned()));
+    assert!(texts(&list["filters"], "id").contains(&"workspace".to_owned()));
     let inside = see(
         &mut s,
         json!({"view":"list","scope":below.id,"workspace":"none"}),
     );
     assert_eq!(texts(&inside["rows"], "title"), ["吾輩は猫である。"]);
-    assert!(!texts(&inside["selects"], "id").contains(&"workspace".to_owned()));
+    assert!(!texts(&inside["filters"], "id").contains(&"workspace".to_owned()));
 }
