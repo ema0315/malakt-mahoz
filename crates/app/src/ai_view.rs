@@ -379,7 +379,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                     .into(),
                 theme.foreground,
             ),
-            Item::Files(files) => (
+            Item::Files(files) | Item::Made(files) => (
                 files
                     .iter()
                     .map(|f| say!("「{name}」", name = f.name))
@@ -621,6 +621,45 @@ fn sent_file(n: usize, file: &ShownFile, session: &Entity<Session>, cx: &App) ->
         .tooltip(tooltip)
         .on_click(open)
         .test_support()
+        .into_any_element()
+}
+
+fn made_file_row(n: usize, file: &ShownFile, session: &Entity<Session>, cx: &App) -> AnyElement {
+    let shown = sent_file(n, file, session, cx);
+    if !crate::playback::plays(&file.path) {
+        return shown;
+    }
+    let playing = crate::playback::is_playing(&file.path, cx);
+    let (icon, tip) = if playing {
+        ("square", say!("停止"))
+    } else {
+        ("play", say!("再生"))
+    };
+    let (path, name, session) = (file.path.clone(), file.name.clone(), session.downgrade());
+    row()
+        .gap_1()
+        .items_center()
+        .child(
+            button(("ai-made-play", n))
+                .icon(app_icon(icon))
+                .tooltip(tip)
+                .ghost()
+                .small()
+                .on_click(move |_, window, cx| {
+                    if !path.exists() {
+                        let _ = session.update(cx, |s, cx| s.file_gone(&name, cx));
+                        return;
+                    }
+                    let (shown, name) = (window.window_handle(), name.clone());
+                    crate::playback::toggle(path.clone(), cx, move |why, cx| {
+                        let text = say!("「{name}」を再生できませんでした: {why}", name, why);
+                        let _ = shown.update(cx, |_, window, cx| {
+                            crate::artifact_save::tell(Err(text), window, cx)
+                        });
+                    });
+                }),
+        )
+        .child(shown)
         .into_any_element()
 }
 
@@ -5056,6 +5095,17 @@ impl AiPane {
                         ),
                 )
                 .children(self.waiting_mark(ix, pane, cx))
+                .into_any_element(),
+            Item::Made(files) => row()
+                .id(("ai-made", ix))
+                .flex_wrap()
+                .gap_1()
+                .children(
+                    files
+                        .iter()
+                        .enumerate()
+                        .map(|(n, file)| made_file_row(n, file, &self.session, cx)),
+                )
                 .into_any_element(),
             Item::User(_) if self.editing == Some(ix) => {
                 let value = self.edit_input.read(cx).value();

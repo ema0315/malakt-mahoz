@@ -72,6 +72,14 @@ Cursor の CLI が古いため起動できませんでした。cursor-agent upda
 Cursor の CLI が作業フォルダーを信頼済みにできませんでした	The Cursor CLI couldn't mark the working folder as trusted
 {label} なし	No {label}
 Cursor のモデルの一覧を読めませんでした。	Couldn't read the Cursor model list.
+Cursor の返事が途中で終わりました。もう一度送ってください。	The Cursor reply ended early. Send it again.
+Cursor の API キーが正しくありません。cursor.com/dashboard で作り直して「設定」に入れてください。	The Cursor API key isn't valid. Create a new one at cursor.com/dashboard and enter it in Settings.
+Cursor の無料プランではクラウドエージェントを使えません。cursor.com/dashboard で有料プランにしてください。	Cursor's free plan can't use cloud agents. Upgrade at cursor.com/dashboard.
+Cursor のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Cursor cloud agents are off. Turn them on at cursor.com/dashboard, or ask your team admin.
+Cursor の利用の上限に達しました。時間をおいて送ってください。	You've reached a Cursor usage limit. Send it again later.
+リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。	Cloud agents without a repository are off. Turn them on at cursor.com/dashboard or ask your admin, and use an API key that isn't limited to repositories.
+Cursor の API がエラーを返しました。	The Cursor API returned an error.
+Cursor の API キーを「設定」に入れてください。	Enter your Cursor API key in Settings.
 コンテキスト	Context
 添付ファイル	Attached files
 ツールの結果	Tool results
@@ -359,4 +367,20 @@ paths が必要です	paths is required
 ごみ箱へ移せませんでした。コマンドで消すと確認が出ます。\n{failed}\n移せたもの: {done}	Couldn't move to the trash. Removing with a command asks first.\n{failed}\nMoved: {done}
 ほか {n} 件	{n} more
 このモデルは画像を受け付けないので、画像を外して送りました。	This model doesn't take images, so they were left out.
+「{name}」の中身は、このモデルに渡せませんでした。	This model couldn't be given what's in “{name}”.
+画像を生成: {prompt}	Generate image: {prompt}
+ドキュメントのフォルダーがありません	There is no Documents folder
+会話が閉じられました	The chat was closed
+画像が返ってきませんでした	No image came back
+画像のモデルの一覧を読めませんでした	Couldn't read the list of image models
+この API キーで使える画像のモデルがありません	This API key has no image model to use
+使える画像のモデル: {names}	Available image models: {names}
+音声を生成: {text}	Generate speech: {text}
+画像と音声の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます	Making images and speech costs money, so it works only in chats you start
+画像と音声の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください	Making images and speech needs an OpenAI API key. Enter the key for ChatGPT (API) in the AI settings
+text が必要です	text is required
+音声が返ってきませんでした	No audio came back
+音声のモデルの一覧を読めませんでした	Couldn't read the list of audio models
+この API キーで使える音声のモデルがありません	This API key has no audio model to use
+「{name}」を再生できませんでした: {why}	Couldn't play "{name}": {why}
 「{name}」は画像として見られません	"{name}" can't be viewed as an image

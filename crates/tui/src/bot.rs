@@ -569,7 +569,7 @@ impl Host for Mind {
             window: None,
             media: match seat.provider {
                 Provider::Local => Media::None,
-                _ => Media::All,
+                provider => Media::for_model(provider, &seat.model),
             },
             chat_stream: ChatStream::Text,
             show_writing: true,

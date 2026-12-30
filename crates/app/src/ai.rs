@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use gpui_kit::*;
 use malakt_ai::ansi;
 use malakt_ai::chatgpt;
 use malakt_ai::check;
+use malakt_ai::cursor_api::{self, Failed};
 use malakt_ai::files::{FilePart, Kind, Shelf};
 use malakt_ai::forge;
 use malakt_ai::github::{self, Link};
@@ -32,7 +33,7 @@ use malakt_core::carried;
 use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
 pub use malakt_core::chats::{Reaction, ThreadInfo, ThreadOf};
 use malakt_core::roots::Said;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::db::{self, Db};
 
@@ -518,12 +519,49 @@ fn said<'a>(items: &'a [Item], times: &HashMap<usize, i64>) -> Vec<Said<'a>> {
             Item::Assistant(text) => ("assistant", text.as_ref()),
             Item::Refs(_) => ("refs", ""),
             Item::Files(_) => ("files", ""),
+            Item::Made(_) => ("made", ""),
             _ => ("", ""),
         };
         let at = times.get(&ix).copied();
         Said { kind, at, text }
     };
     items.iter().enumerate().map(one).collect()
+}
+
+fn files_json(files: &[ShownFile]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "name": f.name, "path": f.path.to_string_lossy(), "image": f.image,
+            })
+        })
+        .collect()
+}
+
+fn files_from(listed: &Value) -> Vec<ShownFile> {
+    listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| ShownFile {
+            name: f["name"].as_str().unwrap_or_default().to_owned().into(),
+            path: PathBuf::from(f["path"].as_str().unwrap_or_default()),
+            image: f["image"].as_bool().unwrap_or(false),
+        })
+        .collect()
+}
+
+pub fn made_file(output: &str) -> Option<Item> {
+    let made: Value = serde_json::from_str(output).ok()?;
+    let path = PathBuf::from(made["path"].as_str()?);
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let image = path.extension().is_some_and(|ext| ext == "png");
+    Some(Item::Made(vec![ShownFile {
+        name: name.into(),
+        path,
+        image,
+    }]))
 }
 
 pub fn item_json(item: &Item) -> Value {
@@ -535,12 +573,8 @@ pub fn item_json(item: &Item) -> Value {
                 "kind": r.kind.key(), "id": r.id, "name": r.name,
             })).collect::<Vec<_>>(),
         }),
-        Item::Files(files) => serde_json::json!({
-            "k": "files",
-            "f": files.iter().map(|f| serde_json::json!({
-                "name": f.name, "path": f.path.to_string_lossy(), "image": f.image,
-            })).collect::<Vec<_>>(),
-        }),
+        Item::Files(files) => serde_json::json!({"k": "files", "f": files_json(files)}),
+        Item::Made(files) => serde_json::json!({"k": "made", "f": files_json(files)}),
         Item::Assistant(t) => serde_json::json!({"k": "assistant", "t": t}),
         Item::Choices(options) => serde_json::json!({"k": "choices", "c": options}),
         Item::Agent(run) => serde_json::json!({"k": "agent", "run": run}),
@@ -634,18 +668,8 @@ pub fn item_from(v: &Value) -> Item {
                 })
                 .collect(),
         ),
-        Some("files") => Item::Files(
-            v["f"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|f| ShownFile {
-                    name: f["name"].as_str().unwrap_or_default().to_owned().into(),
-                    path: PathBuf::from(f["path"].as_str().unwrap_or_default()),
-                    image: f["image"].as_bool().unwrap_or(false),
-                })
-                .collect(),
-        ),
+        Some("files") => Item::Files(files_from(&v["f"])),
+        Some("made") => Item::Made(files_from(&v["f"])),
         Some("assistant") => Item::Assistant(t),
         Some("thread") => Item::Thread(ThreadResult {
             chat: v["chat"].as_str().unwrap_or_default().to_owned(),
@@ -917,6 +941,7 @@ pub struct AiConfig {
     pub env: Arc<EnvFn>,
     pub post: Arc<PostFn>,
     pub get: Arc<GetFn>,
+    pub cursor: Option<Arc<dyn malakt_ai::cursor_api::Web>>,
     pub probe: Arc<ProbeFn>,
     pub form: Arc<chatgpt::FormFn>,
     pub gh: Arc<dyn Fn(&Link) -> Spec + Send + Sync>,
@@ -988,6 +1013,7 @@ impl Default for AiConfig {
             env: Arc::new(|name| std::env::var(name).ok()),
             post: Arc::new(malakt_ai::http::post_json_with),
             get: Arc::new(malakt_ai::http::get_text),
+            cursor: Some(Arc::new(malakt_ai::http::CursorWeb)),
             probe: Arc::new(malakt_ai::http::probe),
             form: Arc::new(malakt_ai::http::post_form),
             gh: Arc::new(Link::gh),
@@ -1097,6 +1123,7 @@ pub enum Item {
     User(SharedString),
     Refs(Vec<ShownRef>),
     Files(Vec<ShownFile>),
+    Made(Vec<ShownFile>),
     Assistant(SharedString),
     Choices(Vec<SharedString>),
     Tool {
@@ -12045,6 +12072,27 @@ impl Session {
             work,
             remembers,
         } = ask;
+        if let (Cli::Cursor, Some(web)) = (cli, config.cursor.clone()) {
+            if key.is_empty() {
+                return Err(say!("Cursor の API キーを「設定」に入れてください。").into());
+            }
+            let asked = CursorAsk {
+                key,
+                model,
+                prompt: &prompt,
+                keep: keep.as_ref(),
+            };
+            let value = Self::ask_cursor_api(this, config, web, asked, writing, cx)
+                .await
+                .map_err(Failed::why)?;
+            wire::parse(Wire::Cursor, &value)?;
+            if let crate::usage::Billing::Plan(plan) =
+                crate::usage::billing(Provider::Cursor, model)
+            {
+                cx.update(|cx| crate::usage::used(plan, cx));
+            }
+            return Ok(value);
+        }
         let (agent, need) = match cli {
             Cli::Acp(_, compat) => (true, side::Need::agent(compat.id, compat.base)),
             Cli::Cursor => (false, side::Need::cursor(!key.is_empty())),
@@ -12321,6 +12369,147 @@ impl Session {
         acp_text(compat, missing, &agent.turn, output)
     }
 
+    async fn ask_cursor_api(
+        this: &Live,
+        config: &AiConfig,
+        web: Arc<dyn malakt_ai::cursor_api::Web>,
+        ask: CursorAsk<'_>,
+        mut writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<Value, Failed> {
+        let CursorAsk {
+            key,
+            model,
+            prompt,
+            keep,
+        } = ask;
+        Self::load_cursor_models(this, config, key, cx)
+            .await
+            .map_err(Failed::Refused)?;
+        let selection = this
+            .update(cx, |s, _| s.cursor_selection(model))
+            .map_err(|e| Failed::Broke(gone(e)))?;
+        let chosen = malakt_ai::cursor::cli_model(&selection);
+        let worker = malakt_ai::talk::is_worker_prompt(prompt);
+        let held = keep.and_then(|keep| {
+            let now = cx.background_executor().now();
+            let mut kept = keep.lock();
+            if !worker {
+                kept.close_workers(&keep.chat);
+            }
+            kept.cursors.take(&keep.chat, now, |held| {
+                held.program == CURSOR_API
+                    && held.model == chosen
+                    && held.key == key
+                    && held.talked.follow(prompt).is_some()
+            })
+        });
+        let follow = held.as_ref().and_then(|held| {
+            let more = held.talked.follow(prompt)?;
+            Some((held.id.as_str(), more.to_owned()))
+        });
+        let mut done = None;
+        if let Some((agent, more)) = follow {
+            let ask = (more, Some(agent.to_owned()));
+            let writing = writing.as_deref_mut();
+            match Self::run_cursor_api(web.clone(), key, &selection, ask, writing, cx).await {
+                Ok(answered) => done = Some(answered),
+                Err(Failed::Refused(_)) => {}
+                Err(failed) => return Err(failed),
+            }
+        }
+        let done = match done {
+            Some(done) => done,
+            None => {
+                let ask = (prompt.to_owned(), None);
+                Self::run_cursor_api(web, key, &selection, ask, writing, cx).await?
+            }
+        };
+        if let Some(keep) = keep {
+            let executor = cx.background_executor();
+            let cursor = kept::Cursor {
+                program: CURSOR_API.to_owned(),
+                model: chosen,
+                key: key.to_owned(),
+                id: done.agent.clone(),
+                talked: Talked::new(prompt.to_owned(), done.result.clone()),
+                worker,
+            };
+            keep.lock().cursors.put(&keep.chat, executor.now(), cursor);
+            keep.sweep_later(executor);
+        }
+        Ok(json!({"result": done.result, "session_id": done.agent}))
+    }
+
+    async fn run_cursor_api(
+        web: Arc<dyn malakt_ai::cursor_api::Web>,
+        key: &str,
+        selection: &malakt_ai::cursor::Selection,
+        (prompt, agent): (String, Option<String>),
+        mut writing: Option<&mut Writing>,
+        cx: &mut AsyncApp,
+    ) -> Result<cursor_api::Done, Failed> {
+        let (key, selection) = (key.to_owned(), selection.clone());
+        let stopped = StopOnDrop(Arc::new(AtomicBool::new(false)));
+        let flag = stopped.0.clone();
+        let (said, says) = async_channel::unbounded::<String>();
+        let answering = cx.background_executor().spawn(async move {
+            let ask = cursor_api::Ask {
+                key: &key,
+                model: Some(&selection),
+                prompt: &prompt,
+                agent: agent.as_deref(),
+            };
+            cursor_api::answer(&*web, &ask, &flag, &|text| {
+                let _ = said.try_send(text.to_owned());
+            })
+        });
+        while let Ok(text) = says.recv().await {
+            if let Some(writing) = writing.as_deref_mut() {
+                writing.show(&text);
+            }
+        }
+        answering.await
+    }
+
+    async fn load_cursor_models(
+        this: &Live,
+        config: &AiConfig,
+        key: &str,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let loaded = this
+            .update(cx, |s, _| matches!(&s.catalog, Some((Provider::Cursor, _))))
+            .map_err(gone)?;
+        if loaded {
+            return Ok(());
+        }
+        let (config, key) = (config.clone(), key.to_owned());
+        let catalog = cx
+            .background_executor()
+            .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
+            .await
+            .map_err(|e| say!("Cursor のモデルの一覧を取得できませんでした。{e}", e))?;
+        let catalog = Arc::new(
+            catalog
+                .into_iter()
+                .map(malakt_ai::cursor::catalog_model)
+                .collect::<Vec<_>>(),
+        );
+        this.update(cx, |s, _| s.catalog = Some((Provider::Cursor, catalog)))
+            .map_err(gone)
+    }
+
+    pub fn cursor_selection(&self, model: &str) -> malakt_ai::cursor::Selection {
+        match self.cursor_entry(model) {
+            Some(entry) => malakt_ai::cursor::api_selection(entry, &self.model_values(model), &[]),
+            None => malakt_ai::cursor::Selection {
+                id: model.to_owned(),
+                params: Vec::new(),
+            },
+        }
+    }
+
     async fn ask_cursor(
         this: &Live,
         config: &AiConfig,
@@ -12336,25 +12525,7 @@ impl Session {
             keep,
             ..
         } = ask;
-        let loaded = this
-            .update(cx, |s, _| matches!(&s.catalog, Some((Provider::Cursor, _))))
-            .map_err(gone)?;
-        if !loaded {
-            let (config, key) = (config.clone(), key.to_owned());
-            let catalog = cx
-                .background_executor()
-                .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
-                .await
-                .map_err(|e| say!("Cursor のモデルの一覧を取得できませんでした。{e}", e))?;
-            let catalog = Arc::new(
-                catalog
-                    .into_iter()
-                    .map(malakt_ai::cursor::catalog_model)
-                    .collect::<Vec<_>>(),
-            );
-            this.update(cx, |s, _| s.catalog = Some((Provider::Cursor, catalog)))
-                .map_err(gone)?;
-        }
+        Self::load_cursor_models(this, config, key, cx).await?;
         let model = this
             .update(cx, |s, _| s.cursor_cli_model(model))
             .map_err(gone)?;
@@ -12897,6 +13068,12 @@ impl Session {
                     Err(e) => failed(e),
                 }
             }
+            tools::GENERATE_IMAGE | tools::GENERATE_SPEECH => {
+                match Self::generate_media(this, config, name, &call.args, cx).await {
+                    Ok(output) => Ok(Ok(output)),
+                    Err(e) => failed(e),
+                }
+            }
             tools::STAGE_FILES => match Self::stage_files(this, &call.args, cx).await {
                 Ok(output) => Ok(Ok(output)),
                 Err(e) => failed(e),
@@ -13072,6 +13249,55 @@ impl Session {
                 Ok(result.map_err(ToolError::Failed))
             }
         }
+    }
+
+    async fn generate_media(
+        this: &Live,
+        config: &AiConfig,
+        name: &str,
+        args: &Value,
+        cx: &mut AsyncApp,
+    ) -> Result<String, String> {
+        let (config, args, told) = (config.clone(), args.clone(), malakt_words::held());
+        let make = if name == tools::GENERATE_SPEECH {
+            malakt_ai::imagine::speak
+        } else {
+            malakt_ai::imagine::run
+        };
+        let made = cx
+            .background_executor()
+            .spawn(told.during(async move {
+                let found = keys::lookup(&*config.keys, Provider::OpenAi, |n| (config.env)(n))?;
+                let Some((key, _)) = found else {
+                    return Err(say!(
+                        "画像と音声の生成には OpenAI の API キーが必要です。AI の設定の「ChatGPT (API)」にキーを入れてください"
+                    )
+                    .into());
+                };
+                let Some(folder) = tools::save_dir() else {
+                    return Err(say!("ドキュメントのフォルダーがありません").into());
+                };
+                let web = malakt_ai::imagine::Web {
+                    get: &malakt_ai::http::get_text,
+                    post: &malakt_ai::http::post_json,
+                };
+                make(&args, &key, &folder, &web)
+            }))
+            .await?;
+        if let Some(tokens) = made.tokens {
+            let chat = this
+                .read_with(cx, |s, _| s.chat_id().to_owned())
+                .map_err(|_| say!("会話が閉じられました"))?;
+            cx.update(|cx| {
+                crate::usage::record(Some(&chat), "openai", &made.model, tokens, cx);
+            });
+        }
+        Ok(serde_json::json!({
+            "path": made.path,
+            "model": made.model,
+            "shown": true,
+        })
+        .to_string())
     }
 
     async fn fetch(
@@ -13763,6 +13989,23 @@ impl Cli {
     }
 }
 
+const CURSOR_API: &str = "api";
+
+struct CursorAsk<'a> {
+    key: &'a str,
+    model: &'a str,
+    prompt: &'a str,
+    keep: Option<&'a kept::Keep>,
+}
+
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 struct CliAsk<'a> {
     key: &'a str,
     model: &'a str,
@@ -14152,14 +14395,19 @@ fn seated_cursor_spec(
     key: &str,
     prompt: String,
 ) -> Result<Spec, String> {
-    let dir = std::env::temp_dir().join(match place.own_tools {
+    let wsl = place.shell.is_wsl();
+    let folder = match place.own_tools {
         true => "malakt-mahoz-cursor-own",
         false => "malakt-mahoz-cursor",
-    });
+    };
+    let side = if wsl { "-wsl" } else { "" };
+    let dir = std::env::temp_dir().join(format!("{folder}{side}"));
     match place.own_tools {
         true => std::fs::create_dir_all(&dir),
         false => malakt_ai::cursor::fence(&dir),
     }
+    .and_then(|()| std::env::current_exe())
+    .and_then(|program| malakt_ai::cursor_hook::guard(&dir, &program, wsl))
     .map_err(|e| say!("{path} を作れませんでした: {e}", path = dir.display(), e))?;
     let mut args: Vec<String> = malakt_ai::cursor::CLI_ARGS.map(String::from).into();
     if !limited {
@@ -14195,6 +14443,15 @@ fn seated_cursor_spec(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_image_is_kept_in_the_chat_as_the_reply_side_picture() {
+        let item = super::made_file(r#"{"path": "/q7xk2mvp/h3nd8wzr.png"}"#).unwrap();
+        let kept = super::item_json(&item);
+        assert_eq!(kept["k"], "made");
+        assert_eq!(kept["f"][0]["name"], "h3nd8wzr.png");
+        assert_eq!(super::item_json(&super::item_from(&kept)), kept);
+    }
+
     use super::{
         arrange_note_label, choices_follow_reply, cursor_spec, stopped_parts, Item, Output,
         ToolState, MAX_OUTPUT_BYTES, OUTPUT_HEAD_BYTES,

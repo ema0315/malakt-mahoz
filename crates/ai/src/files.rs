@@ -821,6 +821,9 @@ pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String
         let how = match part.kind {
             Kind::Image if sent => "画像として添付しています",
             Kind::Pdf if sent => "PDF として添付しています",
+            Kind::Pdf if part.text.is_some() => {
+                "PDF から取り出した文字を下に続けています"
+            }
             Kind::Image | Kind::Pdf => {
                 "中身はこのリクエストに入っていません。要るときはパスのファイルを読んでください"
             }
@@ -923,7 +926,7 @@ pub fn messages_user(message: &Message) -> Value {
                 "source": {"type": "base64", "media_type": "application/pdf", "data": base64(data)},
                 "title": part.name,
             })),
-            (Kind::Text, _, Some(text)) => blocks.push(json!({
+            (Kind::Text | Kind::Pdf, _, Some(text)) => blocks.push(json!({
                 "type": "document",
                 "source": {"type": "text", "media_type": "text/plain", "data": &**text},
                 "title": part.name,

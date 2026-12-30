@@ -15,6 +15,13 @@ fn main() {
         }
         return;
     }
+    if args == [malakt_ai::cursor_hook::HOOK_ARG] {
+        if let Err(error) = malakt_ai::cursor_hook::run() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let [mark, link] = args.as_slice() {
         if mark == malakt_ai::github::LINK_MARK {
             println!("{mark} {link}");
@@ -105,6 +112,7 @@ fn main() {
         std::process::exit(0);
     }
     malakt_mahoz::crash::record(&path);
+    malakt_ai::inputs::start(path.with_file_name("model-inputs.json"));
     let existed = path.exists();
     let first = malakt_core::home::never_used(&malakt_core::home::base_dir(), &path);
     let store = match malakt_core::Store::open(&path) {

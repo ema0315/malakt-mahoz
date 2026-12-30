@@ -3430,6 +3430,79 @@
       "in_app_only": true
     },
     {
+      "name": "generate_image",
+      "group": "data",
+      "description": "画像を 1 枚生成して、ドキュメントの malakt-mahoz に保存し、会話に表示する。OpenAI の API キーを使い、料金がかかる。ユーザーが画像を作るよう頼んだときだけ使う。prompt は作る画像の内容。name は保存するフォルダーとファイルの名前で、依頼が分かる短い名前にする。size は省くとモデルが決める。model はユーザーが指定したときだけ渡し、省くと新しい画像のモデルを使う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "1024x1024",
+              "1536x1024",
+              "1024x1536"
+            ]
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "in_app_only": true
+    },
+    {
+      "name": "generate_speech",
+      "group": "data",
+      "description": "文章を読み上げた音声を mp3 で生成して、ドキュメントの malakt-mahoz に保存し、会話に再生できる形で出す。OpenAI の API キーを使い、料金がかかる。ユーザーが音声を作るよう頼んだときだけ使う。text は読み上げる文章そのもの。name は保存するフォルダーとファイルの名前で、依頼が分かる短い名前にする。voice と instructions（話し方）はユーザーが指定したときだけ渡す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string",
+            "enum": [
+              "alloy",
+              "ash",
+              "ballad",
+              "coral",
+              "echo",
+              "fable",
+              "nova",
+              "onyx",
+              "sage",
+              "shimmer",
+              "marin",
+              "cedar"
+            ]
+          },
+          "instructions": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "in_app_only": true
+    },
+    {
       "name": "view_image",
       "group": "data",
       "description": "ユーザーの PC の画像ファイルを自分の目で見る。path は絶対パス。画像そのものが次の入力に入るので、中身を読める。スクリーンショットや、ほかのツールで保存した画像を確かめるときに使う。",

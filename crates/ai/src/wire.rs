@@ -3,6 +3,7 @@ use crate::script::{self, Script};
 use malakt_core::chats;
 use malakt_words::say;
 use serde_json::{json, Map, Value};
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::files::{
@@ -20,6 +21,19 @@ pub enum Media {
 }
 
 impl Media {
+    #[cfg(feature = "desktop")]
+    pub fn for_model(provider: crate::provider::Provider, model: &str) -> Media {
+        use crate::provider::Provider;
+        let native = matches!(
+            provider,
+            Provider::Claude | Provider::OpenAi | Provider::ChatGpt
+        );
+        match crate::inputs::takes(provider, model, "pdf").unwrap_or(native) {
+            true => Media::All,
+            false => Media::Images,
+        }
+    }
+
     fn allows(self, kind: Kind) -> bool {
         match self {
             Media::All => true,
@@ -215,6 +229,11 @@ pub fn learn_output_cap(model: &str, error: &str) -> bool {
 }
 
 pub fn body(wire: Wire, request: &Request) -> Value {
+    let turns = readable(request.turns, request.media);
+    let request = &Request {
+        turns: &turns,
+        ..*request
+    };
     match wire {
         Wire::Messages => messages_body(request),
         Wire::Chat => chat_body(request),
@@ -248,6 +267,65 @@ fn text_of(value: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+
+#[cfg(not(feature = "desktop"))]
+fn readable(turns: &[Turn], _: Media) -> Cow<'_, [Turn]> {
+    Cow::Borrowed(turns)
+}
+
+#[cfg(feature = "desktop")]
+fn readable(turns: &[Turn], media: Media) -> Cow<'_, [Turn]> {
+    let pdf = |part: &FilePart| part.kind == Kind::Pdf && part.data.is_some();
+    let any = turns
+        .iter()
+        .any(|t| matches!(t, Turn::Files(parts) if parts.iter().any(pdf)));
+    if media == Media::All || !any {
+        return Cow::Borrowed(turns);
+    }
+    let turns = turns.iter().map(|turn| {
+        let Turn::Files(parts) = turn else {
+            return turn.clone();
+        };
+        let mut shown = Vec::new();
+        for part in parts {
+            if !pdf(part) {
+                shown.push(part.clone());
+                continue;
+            }
+            let read = crate::pdf::read(part, Default::default());
+            let text = (!read.text.is_empty()).then(|| read.text.as_str().into());
+            shown.push(FilePart {
+                data: None,
+                text,
+                note: read.note.clone(),
+                ..part.clone()
+            });
+            if media == Media::Images {
+                shown.extend(read.pages.iter().cloned());
+            }
+        }
+        Turn::Files(shown)
+    });
+    Cow::Owned(turns.collect())
+}
+
+pub fn unread_files(turns: &[Turn], media: Media) -> Vec<String> {
+    let [.., Turn::Files(parts), Turn::User(_)] = turns else {
+        return Vec::new();
+    };
+    let newest = [Turn::Files(parts.clone())];
+    let shown = readable(&newest, media);
+    let Turn::Files(shown) = &shown[0] else {
+        return Vec::new();
+    };
+    let pictured = shown.len() > parts.len();
+    shown
+        .iter()
+        .filter(|p| p.mime == "application/pdf" && p.data.is_none())
+        .filter(|p| p.text.is_none() && !pictured)
+        .map(|p| p.name.clone())
+        .collect()
 }
 
 fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
@@ -1873,6 +1951,17 @@ mod tests {
         let block = call_block("q7xk2mvp", &args);
         let reply = parse(Wire::Cursor, &json!({ "result": block })).unwrap();
         assert_eq!(reply.calls[0].args, args);
+    }
+
+    #[test]
+    fn a_pdf_is_converted_for_a_model_that_does_not_take_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = files::Shelf::new(dir.path());
+        let bytes = b"%PDF-1.4\nq7xk2mvp".to_vec();
+        let part = shelf.put("h4nd.pdf", bytes).unwrap();
+        let turns = [Turn::Files(vec![part]), Turn::User("z3pw".into())];
+        assert_eq!(unread_files(&turns, Media::All), Vec::<String>::new());
+        assert_eq!(unread_files(&turns, Media::Images), ["h4nd.pdf"]);
     }
 
     #[test]

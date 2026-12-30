@@ -63,6 +63,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
     keys.set(Provider::Claude, "sk-ant-1").unwrap();
     let (sent, replies) = (world.sent.clone(), world.replies.clone());
     let config = AiConfig {
+        cursor: None,
         keys,
         env: Arc::new(|_| None),
         post: Arc::new(move |_, _, body, _| {

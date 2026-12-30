@@ -44,7 +44,7 @@ impl Repo {
             dir: tempfile::tempdir().unwrap(),
         };
         let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks");
-        for name in ["pre-commit", "pre-push"] {
+        for name in ["pre-commit", "pre-push", "rules"] {
             let text = std::fs::read_to_string(hooks.join(name)).unwrap();
             repo.script(name, &text);
         }
@@ -189,6 +189,69 @@ fn code_that_does_not_compile_stops_the_commit_until_it_does() {
     repo.ran();
     assert!(repo.hook("pre-commit", "").status.success());
     assert_eq!(repo.ran(), ["compile", "format"]);
+}
+
+#[test]
+fn a_shell_variable_right_before_japanese_text_stops_the_commit() {
+    for (name, stopped) in [("$m3kq9zt", true), ("${m3kq9zt}", false)] {
+        let repo = Repo::new();
+        repo.write(
+            "scripts/q7xk2mvp.sh",
+            &format!("echo {name}吾輩は猫である\n"),
+        );
+        repo.git(&["add", "-A"]);
+        assert_eq!(!repo.hook("pre-commit", "").status.success(), stopped);
+    }
+}
+
+#[test]
+fn a_test_that_changes_the_language_stops_the_commit_only_beside_other_tests() {
+    let changes = "#[test]\nfn m3kq9zt() {\n    malakt_words::show(w5tn8xj);\n}\n";
+    for (others, stopped) in [("", false), ("#[test]\nfn zr8w3n() {}\n", true)] {
+        let repo = Repo::new();
+        repo.write(
+            "crates/q7xk2mvp/tests/k3vd.rs",
+            &format!("{changes}{others}"),
+        );
+        repo.git(&["add", "-A"]);
+        assert_eq!(!repo.hook("pre-commit", "").status.success(), stopped);
+    }
+}
+
+#[test]
+fn the_tests_that_use_a_changed_function_are_listed_for_the_index_and_for_a_commit() {
+    let repo = Repo::new();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/related-tests.mjs");
+    repo.write(
+        "scripts/related-tests.mjs",
+        &std::fs::read_to_string(script).unwrap(),
+    );
+    repo.write(
+        "crates/q7xk2mvp/tests/k3vd.rs",
+        "#[test]\nfn zr8w3n() {\n    m3kq9zt();\n}\n",
+    );
+    repo.commit();
+    repo.write(
+        "crates/q7xk2mvp/src/lib.rs",
+        "pub fn m3kq9zt() {\n    w5tn8xj();\n}\n",
+    );
+    repo.git(&["add", "-A"]);
+    let listed = |range: &[&str]| {
+        let out = clean("node", repo.dir.path())
+            .arg("scripts/related-tests.mjs")
+            .args(range)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let expected = "crates/q7xk2mvp/tests/k3vd.rs zr8w3n ← m3kq9zt";
+    assert!(listed(&[]).contains(expected), "{}", listed(&[]));
+    repo.commit();
+    assert!(
+        listed(&["HEAD"]).contains(expected),
+        "{}",
+        listed(&["HEAD"])
+    );
 }
 
 #[test]

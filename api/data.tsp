@@ -1012,6 +1012,24 @@ op run_shell(command: string): void;
 @inAppOnly
 op trash_files(paths: string[]): void;
 
+@doc("画像を 1 枚生成して、ドキュメントの malakt-mahoz に保存し、会話に表示する。OpenAI の API キーを使い、料金がかかる。ユーザーが画像を作るよう頼んだときだけ使う。prompt は作る画像の内容。name は保存するフォルダーとファイルの名前で、依頼が分かる短い名前にする。size は省くとモデルが決める。model はユーザーが指定したときだけ渡し、省くと新しい画像のモデルを使う。")
+@inAppOnly
+op generate_image(
+  prompt: string,
+  name?: string,
+  size?: "1024x1024" | "1536x1024" | "1024x1536",
+  `model`?: string,
+): void;
+
+@doc("文章を読み上げた音声を mp3 で生成して、ドキュメントの malakt-mahoz に保存し、会話に再生できる形で出す。OpenAI の API キーを使い、料金がかかる。ユーザーが音声を作るよう頼んだときだけ使う。text は読み上げる文章そのもの。name は保存するフォルダーとファイルの名前で、依頼が分かる短い名前にする。voice と instructions（話し方）はユーザーが指定したときだけ渡す。")
+@inAppOnly
+op generate_speech(
+  text: string,
+  name?: string,
+  voice?: "alloy" | "ash" | "ballad" | "coral" | "echo" | "fable" | "nova" | "onyx" | "sage" | "shimmer" | "marin" | "cedar",
+  instructions?: string,
+): void;
+
 @doc("ユーザーの PC の画像ファイルを自分の目で見る。path は絶対パス。画像そのものが次の入力に入るので、中身を読める。スクリーンショットや、ほかのツールで保存した画像を確かめるときに使う。")
 @inAppOnly
 op view_image(path: string): void;

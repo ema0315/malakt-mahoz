@@ -141,6 +141,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     let desktop = native::on_desktop();
     let hidden = spec["phoneHidden"] == true
         && !(desktop && matches!(id, "AiUsageShell" | "AiAgentShell" | "AiAcpShell"));
+    let hidden = hidden || (cfg!(target_os = "android") && spec["androidHidden"] == true);
     if hidden || !shown(id, values) {
         return Ok(None);
     }
@@ -154,6 +155,9 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
         "search":spec["search"],
         "folds":spec["folds"] == true
     });
+    if id == "Version" {
+        native::release::shown(ctx.s, option_env!("MALAKT_COMMIT"), &mut line)?;
+    }
     let key = native::settings_key(id);
     let Some(field) = fields.iter().find(|f| f["id"] == key) else {
         if id == "WorkspaceSettings" {
