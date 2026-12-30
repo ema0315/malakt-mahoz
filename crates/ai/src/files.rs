@@ -709,6 +709,10 @@ impl Shelf {
         Ok(part.to_json().to_string())
     }
 
+    pub fn view_bytes(&self, name: &str, bytes: Vec<u8>) -> Result<String, String> {
+        Ok(self.put(name, bytes)?.to_json().to_string())
+    }
+
     fn view_pdf(&self, part: FilePart, pages: Option<&str>) -> Result<String, String> {
         if pages.is_none() && part.data.is_some() {
             return Ok(part.to_json().to_string());
