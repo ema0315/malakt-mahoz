@@ -220,7 +220,6 @@ pub fn without_done_tools(turns: &[Turn]) -> Vec<Turn> {
         out.extend(said_only(&turns[request]));
     }
     out.extend_from_slice(&turns[from..]);
-    #[cfg(feature = "desktop")]
     without_guides(&mut out);
     out
 }
@@ -399,7 +398,6 @@ pub(super) fn is_blank(turn: &Turn) -> bool {
     )
 }
 
-#[cfg(feature = "desktop")]
 pub fn without_told_guides(turns: &mut [Turn], system: &str) {
     let every = ["terminal", "ask_bot", "create_artifact"];
     let guides = crate::tools::guides_for(&every);
@@ -415,7 +413,6 @@ pub fn without_told_guides(turns: &mut [Turn], system: &str) {
     }
 }
 
-#[cfg(feature = "desktop")]
 fn without_guides(turns: &mut [Turn]) {
     let every = ["terminal", "ask_bot", "create_artifact"];
     let guides = crate::tools::guides_for(&every);

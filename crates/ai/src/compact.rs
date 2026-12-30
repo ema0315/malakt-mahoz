@@ -22,7 +22,6 @@ pub use topic::MARK as TOPIC_MARK;
 
 pub use places::{remind, said_talk, used_before, used_paths};
 pub use terminal::clip_terminal_output;
-#[cfg(feature = "desktop")]
 pub use used::without_told_guides;
 pub use used::{without_done_tools, without_read_text};
 
@@ -707,7 +706,6 @@ fn fitted(
         true => Cow::Borrowed(packed.as_ref()),
         false => used::without_old_results(&packed),
     };
-    #[cfg(feature = "desktop")]
     let room = room.saturating_sub(guide_tokens(turns));
     let short = match talking {
         true => chunked(&old, room, squeezed),
@@ -730,12 +728,10 @@ fn fitted(
     }
     used::without_repeated_notes(&mut sent);
     memo::keep(turns, &mut sent);
-    #[cfg(feature = "desktop")]
     keep_guides(turns, &mut sent);
     (sent != turns).then_some(sent)
 }
 
-#[cfg(feature = "desktop")]
 fn used_tools(turns: &[Turn]) -> Vec<String> {
     let mut used = Vec::new();
     for turn in turns {
@@ -754,7 +750,6 @@ fn used_tools(turns: &[Turn]) -> Vec<String> {
     used
 }
 
-#[cfg(feature = "desktop")]
 fn guide_tokens(turns: &[Turn]) -> u64 {
     let used = used_tools(turns);
     let used: Vec<&str> = used.iter().map(String::as_str).collect();
@@ -762,7 +757,6 @@ fn guide_tokens(turns: &[Turn]) -> u64 {
     guides.map(|(_, guide)| tokens_of(&guide)).sum()
 }
 
-#[cfg(feature = "desktop")]
 fn keep_guides(turns: &[Turn], sent: &mut Vec<Turn>) {
     let used = used_tools(turns);
     let used: Vec<&str> = used.iter().map(String::as_str).collect();
