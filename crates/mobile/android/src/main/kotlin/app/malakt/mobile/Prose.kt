@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,6 +52,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 val LocalCoated = staticCompositionLocalOf { false }
+
+private fun shade(ink: Color) = (if (ink.luminance() > .6f) Color.Black else Color.White).copy(alpha = .18f)
 
 @Composable
 private fun faint() = if (LocalCoated.current) ink() else C.mutedText
@@ -85,14 +88,22 @@ private fun Blocks(m: Mobile, blocks: List<JSONObject>, size: Float, depth: Int,
         when (block.text("k")) {
             "heading" -> Heading(m, block, size, depth, blocks.getOrNull(at - 1), last)
             "text" -> Spans(m, block.rows("spans"), style(size), room.padding(bottom = gap), wide)
-            "quote" -> Ink(if (LocalCoated.current) ink().copy(alpha = .85f) else C.mutedText) {
-                Column(Modifier.padding(bottom = gap).then(room).leftLine(2.dp, if (LocalCoated.current) ink().copy(alpha = .6f) else C.border).padding(start = rem(size * .9f))) { Blocks(m, block.rows("blocks"), size, depth, false, wide) }
+            "quote" -> {
+                val coated = LocalCoated.current
+                val line = if (coated) ink().copy(alpha = .6f) else C.border
+                val fill = if (coated) shade(ink()) else C.muted
+                Ink(if (coated) ink() else C.mutedText) {
+                    Column(
+                        Modifier.padding(bottom = gap).then(room).clip(RoundedCornerShape(Round.md)).background(fill).leftLine(2.dp, line)
+                            .padding(start = rem(size * .9f), end = rem(size * .6f), top = s(1), bottom = s(1)),
+                    ) { Blocks(m, block.rows("blocks"), size, depth, false, wide) }
+                }
             }
             "list" -> Column(Modifier.padding(bottom = gap).then(room)) { Items(m, block, size, depth, wide) }
             "code" -> Code(m, block.text("lang"), block.text("text"), Modifier.padding(bottom = gap))
             "table" -> Solid { Grid(m, block, size, Modifier.padding(bottom = gap)) }
             "image" -> Picture(m, block, Modifier.padding(bottom = gap))
-            "rule" -> Box(Modifier.padding(vertical = rem(size * 1.6f)).fillMaxWidth().height(1.dp).background(C.border))
+            "rule" -> Box(Modifier.padding(vertical = rem(size * 1.6f)).fillMaxWidth().height(1.dp).background(if (LocalCoated.current) ink().copy(alpha = .6f) else C.border))
         }
     }
 }
@@ -133,7 +144,7 @@ private fun Items(m: Mobile, list: JSONObject, size: Float, depth: Int, wide: Bo
                     contentAlignment = Alignment.Center,
                 ) { if (checked) Icon("check", size = rem(.75f), tint = if (coated) ink() else C.background) }
             }
-            Ink(if (checked == true) C.mutedText else ink()) { Column(Modifier.weight(1f, fill = wide)) { Blocks(m, item.rows("blocks"), size, depth + 1, true, wide) } }
+            Ink(if (checked == true && !LocalCoated.current) C.mutedText else ink()) { Column(Modifier.weight(1f, fill = wide)) { Blocks(m, item.rows("blocks"), size, depth + 1, true, wide) } }
         }
     }
 }
