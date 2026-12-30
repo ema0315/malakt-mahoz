@@ -189,7 +189,7 @@ fn one(words: &[String], here: &mut Option<String>, home: Option<&str>, depth: u
             each(targets().collect()).max(Harm::Lasting)
         }
         mover if MOVERS.contains(&mover) => each(targets().collect()),
-        copier if COPIERS.contains(&copier) => each(targets().last().into_iter().collect()),
+        copier if COPIERS.contains(&copier) => each(targets().next_back().into_iter().collect()),
         writer if WRITERS.contains(&writer) => each(targets().collect()),
         _ => Harm::None,
     };
