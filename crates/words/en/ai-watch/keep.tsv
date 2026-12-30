@@ -31,6 +31,8 @@ crates/ai/src/files.rs	文字にした中身を下に続けています
 crates/ai/src/files.rs	文字にした中身を文書として添付しています
 crates/ai/src/files.rs	文書から文字を取り出せませんでした: {error}
 crates/ai/src/files.rs	画像として添付しています
+crates/ai/src/files.rs	）: 画像として添付しています。パス: 
+crates/ai/src/files.rs	）: このモデルは画像を受け付けないので、画像は見えていません。パス: 
 crates/ai/src/forge_watch.rs	*
 crates/ai/src/fresh.rs	\n\n（アプリからの知らせ: 書き換えられたアーティファクト）\n
 crates/ai/src/fresh.rs	bot が前に読んだあと、または書いたあとで、ユーザーかほかの場所が次のアーティファクトを書き換えました。前の中身ではなく、この今の中身を元に作業してください。content のないものは、get_artifact で今の中身を読んでから作業してください。staged が true のものは、前に stage_files で書き出しています。CLI に今の中身を渡すときは、stage_files で書き出し直してください。

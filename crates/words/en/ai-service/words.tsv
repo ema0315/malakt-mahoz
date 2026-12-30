@@ -358,3 +358,4 @@ paths が必要です	paths is required
 この PC に見つからないので、何も消していません。WSL の中のファイルはコマンドで消してください: {paths}	Not found on this PC, so nothing was removed. Use a command for files inside WSL: {paths}
 ごみ箱へ移せませんでした。コマンドで消すと確認が出ます。\n{failed}\n移せたもの: {done}	Couldn't move to the trash. Removing with a command asks first.\n{failed}\nMoved: {done}
 ほか {n} 件	{n} more
+このモデルは画像を受け付けないので、画像を外して送りました。	This model doesn't take images, so they were left out.

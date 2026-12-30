@@ -11,6 +11,7 @@ use crate::acp_options::{
     current, effort_option, is_boolean, legacy_models, model_option, settings, values, AgentModel,
 };
 use crate::acp_tools::{Call, Desk, SERVER, STIRRED};
+use crate::files;
 use crate::handing::Handing;
 use crate::provider::CatalogModel;
 use crate::provider::{signed_out_text, Compat};
@@ -133,6 +134,9 @@ pub struct Turn {
     desk: Option<Arc<Desk>>,
     cut: Vec<Arc<Mutex<Option<Call>>>>,
     bare: Option<String>,
+    sees_images: bool,
+    pictured: Option<String>,
+    unseen: bool,
 }
 
 pub const ANSWERED_PATIENCE: Duration = Duration::from_secs(3 * 60);
@@ -209,6 +213,9 @@ impl Turn {
             desk: None,
             cut: Vec::new(),
             bare: None,
+            sees_images: false,
+            pictured: None,
+            unseen: false,
         }
     }
 
@@ -339,6 +346,7 @@ impl Turn {
     }
 
     pub fn again(&mut self, prompt: &str) {
+        self.unseen = false;
         self.text.clear();
         self.piece = 0;
         self.view.clear();
@@ -528,9 +536,21 @@ impl Turn {
     fn prompt(&mut self, text: &str) {
         self.step = Step::Prompt;
         let session = self.session.clone();
+        let mut images = files::sent_images(text);
+        let mut said = text.to_owned();
+        if !self.sees_images && !images.is_empty() {
+            images.clear();
+            said = files::without_sent_images(text);
+            self.unseen = true;
+        }
+        self.pictured = (!images.is_empty()).then(|| text.to_owned());
+        let mut content = vec![json!({"type": "text", "text": said})];
+        content.extend(images.iter().map(|image| {
+            json!({"type": "image", "mimeType": image.mime, "data": files::base64(&image.bytes)})
+        }));
         self.ask(
             "session/prompt",
-            json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
+            json!({"sessionId": session, "prompt": content}),
         );
     }
 
@@ -684,6 +704,9 @@ impl Turn {
                     ));
                 }
                 self.sign_in = sign_in_already_done(&result);
+                self.sees_images = result["agentCapabilities"]["promptCapabilities"]["image"]
+                    .as_bool()
+                    .unwrap_or(false);
                 self.ephemeral = offers_ephemeral_sessions(&result);
                 self.version = result["agentInfo"]["version"].as_str().map(str::to_owned);
                 if let Goal::Reply { prompt, .. } = &mut self.goal {
@@ -762,6 +785,12 @@ impl Turn {
             Step::Prompt if !self.cut.is_empty() => self.step = Step::Done,
             Step::Prompt => {
                 if let Some(error) = error {
+                    if files::refuses_images(&error.to_string()) {
+                        if let Some(text) = self.pictured.take() {
+                            self.sees_images = false;
+                            return self.prompt(&text);
+                        }
+                    }
                     let headline = crate::acp_trouble::headline(&self.name, error);
                     let text = self.failed_call(error, &headline);
                     return self.fail(text);
@@ -779,7 +808,11 @@ impl Turn {
                     _ => {
                         self.step = Step::Done;
                         refused_sign_in().remove(self.name.as_str());
-                        self.outcome = Some(Ok(self.reply_text()));
+                        let mut said = self.reply_text();
+                        if self.unseen {
+                            said.insert_str(0, crate::wire::IMAGES_UNSEEN);
+                        }
+                        self.outcome = Some(Ok(said));
                     }
                 }
             }
@@ -1610,6 +1643,44 @@ mod tests {
             1,
             json!({"sessionId": "h3nd8wzr", "configOptions": options()}),
         ));
+    }
+
+    #[test]
+    fn an_agent_that_takes_images_gets_the_attached_ones_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\nq7xk2mvp".to_vec();
+        let hash = malakt_core::attachment::hash_of(&bytes);
+        let path = dir.path().join(&hash[..16]).join("y9fz3wqd.png");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let text = format!(
+            "- 「y9fz3wqd.png」（image/png、16 B）: 画像として添付しています。パス: {}",
+            path.display()
+        );
+        let prompted = |takes: bool| {
+            let mut turn = Turn::reply("k3vn8rtc", &cwd(), text.clone(), "", None, Vec::new());
+            turn.opening();
+            let can = json!({"promptCapabilities": {"image": takes}});
+            turn.line(&reply(
+                0,
+                json!({"protocolVersion": 1, "agentCapabilities": can}),
+            ));
+            sent(&mut turn);
+            turn.line(&reply(1, json!({"sessionId": "h3nd8wzr"})));
+            sent(&mut turn).remove(0)["params"]["prompt"].clone()
+        };
+        let with = prompted(true);
+        assert_eq!(with[0]["text"], text.as_str());
+        assert_eq!(
+            with[1],
+            json!({"type": "image", "mimeType": "image/png", "data": crate::files::base64(&bytes)})
+        );
+        let without = prompted(false);
+        assert_eq!(without.as_array().unwrap().len(), 1);
+        assert_eq!(
+            without[0]["text"],
+            crate::files::without_sent_images(&text).as_str()
+        );
     }
 
     #[test]

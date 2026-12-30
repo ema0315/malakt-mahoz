@@ -993,10 +993,11 @@ fn cursor_prompt(request: &Request) -> String {
         ));
     }
     prompt.talk();
-    let flags: Vec<Vec<bool>> = inline_of(request.turns, request.media)
-        .into_iter()
-        .map(|g| vec![false; g.len()])
-        .collect();
+    let media = match request.media {
+        Media::None => Media::None,
+        Media::All | Media::Images => Media::Images,
+    };
+    let flags = inline_of(request.turns, media);
     let mut texts: Vec<String> = Vec::new();
     each_turn(request.turns, &flags, |step| {
         if let Step::User(message) = step {
@@ -1067,13 +1068,20 @@ pub fn calls_tools(text: &str) -> bool {
     cursor_parse(&json!({ "result": text })).is_ok_and(|reply| !reply.calls.is_empty())
 }
 
+pub const IMAGES_UNSEEN: &str = "\u{2063}images-unseen\u{2063}";
+
 fn cursor_parse(response: &Value) -> Result<Reply, String> {
     let result = response
         .get("result")
         .and_then(Value::as_str)
         .ok_or(say!("Cursor の出力に result がありません"))?;
     let mut reply = Reply::default();
-    let mut rest = result;
+    let seen = result.strip_prefix(IMAGES_UNSEEN);
+    if seen.is_some() {
+        let told = say!("このモデルは画像を受け付けないので、画像を外して送りました。");
+        reply.notice = Some(told.into());
+    }
+    let mut rest = seen.unwrap_or(result);
     let open = format!("```{CURSOR_FENCE}");
     while let Some(start) = rest.find(&open) {
         reply.text.push_str(&rest[..start]);
@@ -1992,8 +2000,19 @@ mod tests {
         let cursor = body(Wire::Cursor, &req);
         let prompt = cursor.as_str().unwrap();
         assert!(prompt.contains("パス: /files/a.png"), "{prompt}");
+        assert!(prompt.contains("画像として添付しています"), "{prompt}");
         assert!(prompt.contains("[「c.txt」の中身]\n中身"), "{prompt}");
         assert!(!prompt.contains("cG5n"));
+    }
+
+    #[test]
+    fn a_reply_to_images_that_were_left_out_comes_with_a_notice() {
+        let answered = format!("{IMAGES_UNSEEN}q7xk2mvp");
+        let reply = parse(Wire::Cursor, &json!({ "result": answered })).unwrap();
+        assert_eq!(reply.text, "q7xk2mvp");
+        assert!(reply.notice.is_some());
+        let plain = parse(Wire::Cursor, &json!({"result": "q7xk2mvp"})).unwrap();
+        assert!(plain.notice.is_none());
     }
 
     #[test]
