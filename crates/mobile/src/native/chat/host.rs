@@ -7,10 +7,10 @@ use crate::native::seat;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::files::{FilePart, Shelf};
 use malakt_ai::permit;
-use malakt_ai::provider::{Effort, Endpoint};
+use malakt_ai::provider::{Effort, Endpoint, Wire};
 use malakt_ai::talk::{
-    ChatState, Coordinator, Decision, Host, Line, Message, Rooms, Row, SentAs, Setup, Start,
-    WaitState, WaitingAct,
+    asked_to_see, ChatState, Coordinator, Decision, Host, Line, Message, Rooms, Row, SentAs, Setup,
+    Start, WaitState, WaitingAct,
 };
 use malakt_ai::tools::THREAD_NOTE;
 use malakt_ai::usage::Tokens;
@@ -525,6 +525,37 @@ struct Phoned {
 }
 
 impl Line for Voice {
+    fn seer(&self) -> Option<String> {
+        line::seer(&self.seat.values, &self.model)
+    }
+
+    fn see(&self, seer: &str, asked: &[Said]) -> Result<(Wire, Value), String> {
+        let web = line::Web {
+            place: self.seat.place.clone(),
+            agent: &self.phone.web,
+        };
+        let endpoint = web.endpoint(&self.seat.values, seer, Effort::Default);
+        let endpoint = endpoint.map_err(told)?;
+        let body = asked_to_see(seer, &endpoint, asked);
+        let open = lock::allows_outside(&held(self.phone.store), now_ms() / 1000);
+        if !open.map_err(|why| why.to_string())? {
+            return Err(say!("ロック中です").into());
+        }
+        let letter = hands::Letter {
+            values: &self.seat.values,
+            endpoint: &endpoint,
+            body: &body,
+            model: seer,
+            effort: Effort::Default,
+            turns: asked,
+            turn: None,
+        };
+        let said = web.send(&letter, &|_| {})?;
+        let tokens = malakt_ai::usage::tokens(endpoint.wire, &said);
+        web.spent(&self.seat.values, seer, tokens);
+        Ok((endpoint.wire, said))
+    }
+
     fn endpoint(&self) -> Result<Endpoint, String> {
         let web = line::Web {
             place: self.seat.place.clone(),

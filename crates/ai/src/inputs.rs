@@ -3,11 +3,21 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::provider::Provider;
 
-type Catalog = HashMap<String, HashMap<String, Vec<String>>>;
+type Catalog = HashMap<String, HashMap<String, Model>>;
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Model {
+    input: Vec<String>,
+    cost: f64,
+    retired: bool,
+}
+
+const UNPICKED: [&str; 5] = ["free", "contributor", "preview", "alpha", "beta"];
 
 static CATALOG: LazyLock<RwLock<Catalog>> = LazyLock::new(Default::default);
 
@@ -40,8 +50,14 @@ fn read(catalog: &Value) -> Catalog {
             let models = models
                 .filter_map(|(id, model)| {
                     let inputs = model["modalities"]["input"].as_array()?;
-                    let inputs = inputs.iter().filter_map(Value::as_str).map(str::to_owned);
-                    Some((id.clone(), inputs.collect()))
+                    let input = inputs.iter().filter_map(Value::as_str).map(str::to_owned);
+                    let price = |of: &str| model["cost"][of].as_f64().unwrap_or_default();
+                    let model = Model {
+                        input: input.collect(),
+                        cost: price("input") + price("output"),
+                        retired: model["status"] == "deprecated",
+                    };
+                    Some((id.clone(), model))
                 })
                 .collect();
             (service.clone(), models)
@@ -56,10 +72,31 @@ fn learn(catalog: Catalog) {
 fn found(catalog: &Catalog, provider: Provider, model: &str, input: &str) -> Option<bool> {
     let models = catalog.get(service_of(provider)?)?;
     let bare = model.strip_prefix("models/").unwrap_or(model);
-    let inputs = models
+    let model = models
         .get(bare)
         .or_else(|| models.get(bare.rsplit_once('/')?.1))?;
-    Some(inputs.iter().any(|i| i == input))
+    Some(model.input.iter().any(|i| i == input))
+}
+
+fn cheapest_seeing(catalog: &Catalog, provider: Provider, model: &str) -> Option<String> {
+    if found(catalog, provider, model, "image") != Some(false) {
+        return None;
+    }
+    let models = catalog.get(service_of(provider)?)?;
+    let picked = models.iter().filter(|(id, model)| {
+        !model.retired
+            && model.cost > 0.0
+            && model.input.iter().any(|i| i == "image")
+            && !UNPICKED.iter().any(|word| id.contains(word))
+    });
+    picked
+        .min_by(|a, b| a.1.cost.total_cmp(&b.1.cost).then_with(|| a.0.cmp(b.0)))
+        .map(|(id, _)| id.clone())
+}
+
+pub fn seer(provider: Provider, model: &str) -> Option<String> {
+    let catalog = CATALOG.read().unwrap_or_else(|e| e.into_inner());
+    cheapest_seeing(&catalog, provider, model)
 }
 
 pub fn takes(provider: Provider, model: &str, input: &str) -> Option<bool> {
@@ -128,5 +165,25 @@ mod tests {
         assert_eq!(takes("h4nd8sfa"), Some(false));
         assert_eq!(takes("z3pw9rtc"), None);
         assert_eq!(found(&catalog, Provider::Local, "q7xk2mvp", "pdf"), None);
+    }
+
+    #[test]
+    fn images_are_read_by_the_cheapest_paid_model_of_the_same_service() {
+        let model = |input: &[&str], cost: f64| json!({"modalities": {"input": input}, "cost": {"input": cost, "output": cost}});
+        let seeing = ["text", "image"];
+        let catalog = read(&json!({
+            "opencode-go": {"models": {
+                "h4nd8sfa": model(&["text"], 1.0),
+                "q7xk2mvp": model(&seeing, 2.0),
+                "z3pw9rtc": model(&seeing, 1.0),
+                "t4hz9w-free": model(&seeing, 0.1),
+                "p6wd2k": model(&seeing, 0.0),
+            }},
+            "openai": {"models": {"y64ncr": model(&seeing, 0.1)}},
+        }));
+        let seer = |model| cheapest_seeing(&catalog, Provider::OpenCodeGo, model);
+        assert_eq!(seer("h4nd8sfa").as_deref(), Some("z3pw9rtc"));
+        assert_eq!(seer("q7xk2mvp"), None);
+        assert_eq!(seer("rsv9ct"), None);
     }
 }
