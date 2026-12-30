@@ -171,6 +171,7 @@ pub enum Event {
 pub enum WindowHint {
     Pressed,
     Menu(Option<String>),
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,6 +198,7 @@ impl NewWindows {
         match hint {
             WindowHint::Pressed => self.pressed = Some((page, now)),
             WindowHint::Menu(url) => self.menu = url.map(|url| (page, url, now)),
+            WindowHint::User => {}
         }
     }
 
@@ -961,6 +963,22 @@ impl Terms {
         let id = self.add_page(url, None, true, false, cx)?;
         cx.defer(move |cx| warm_page(id, cx));
         Some(id)
+    }
+
+    pub(crate) fn note_bot_run(&mut self, id: u64, lasts: Duration, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::BotRun {
+            id,
+            millis: lasts.as_millis() as u64,
+        }) {
+            return;
+        }
+        let until = cx.background_executor().now() + lasts;
+        self.bot_runs.insert(id, until);
+    }
+
+    fn bot_runs_on(&self, id: u64, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        self.bot_runs.get(&id).is_some_and(|until| now < *until)
     }
 
     pub fn open_new_tab_for(
@@ -2469,17 +2487,21 @@ impl Terms {
         {
             return;
         }
+        if event == Event::WindowHint(WindowHint::User) {
+            self.bot_runs.remove(&id);
+        }
         if event == Event::Focused {
             self.new_windows.page_pressed(id);
         }
         match event {
             Event::NewTab(url) => {
                 let opens = self.new_windows.asked(id, &url, Instant::now());
-                if opens == Opens::Window {
+                if opens == Opens::Window && !self.bot_runs_on(id, cx) {
                     self.open_popup(id, url, cx);
                     return;
                 }
                 let echo = opens == Opens::Nothing;
+                let behind = self.bot_runs_on(id, cx);
                 let from_file = self.page(id).is_some_and(|p| is_file(&p.url));
                 let from_artifact = self
                     .page(id)
@@ -2488,7 +2510,11 @@ impl Terms {
                     return;
                 }
                 if !echo && (!is_file(&url) || from_file) {
-                    self.open_page(&url, cx);
+                    if behind {
+                        self.open_page_behind(&url, cx);
+                    } else {
+                        self.open_page(&url, cx);
+                    }
                 }
                 return;
             }
@@ -2515,7 +2541,11 @@ impl Terms {
             Event::Popup(url) => {
                 if is_web(&url) {
                     self.new_windows.opened_popup(&url, Instant::now());
-                    self.open_popup(id, url, cx);
+                    if self.bot_runs_on(id, cx) {
+                        self.open_page_behind(&url, cx);
+                    } else {
+                        self.open_popup(id, url, cx);
+                    }
                 }
                 return;
             }
@@ -2932,6 +2962,11 @@ impl Terms {
             opens => opens,
         };
         let allowed = !(from_artifact && !is_web(&url)) && (!is_file(&url) || from_file);
+        let behind = self.bot_runs_on(id, cx);
+        let opens = match opens {
+            Opens::Window if behind => Opens::Tab,
+            opens => opens,
+        };
         match opens {
             Opens::Nothing => forget(cx),
             _ if !allowed || !self.db.read(cx).unlocked => forget(cx),
@@ -2945,7 +2980,7 @@ impl Terms {
             Opens::Window => {
                 cx.defer(move |cx| crate::browser_popup::open(&url, from_window, Some(token), cx));
             }
-            Opens::Tab => self.open_opened_tab(&url, token, child, cx),
+            Opens::Tab => self.open_opened_tab(&url, token, child, !behind, cx),
         }
     }
 
@@ -2954,17 +2989,22 @@ impl Terms {
         url: &str,
         token: u64,
         child: Option<u64>,
+        front: bool,
         cx: &mut Context<Self>,
     ) {
         let id = self.take_id(cx);
         let mut page = Page::new(id, normalize(url));
         page.opened = Some(token);
         page.host = child;
-        page.host_shown = child.is_some();
+        page.host_shown = front && child.is_some();
         self.pages.push(page);
-        self.active = Some(id);
-        self.focus_wanted = false;
-        self.focus_bar = false;
+        if front {
+            self.active = Some(id);
+            self.focus_wanted = false;
+            self.focus_bar = false;
+        } else if child.is_none() {
+            cx.defer(move |cx| warm_page(id, cx));
+        }
         self.save_pages(cx);
         cx.notify();
     }
@@ -6312,6 +6352,7 @@ pub async fn call_page_tool(
         )
         .into());
     }
+    note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
     let run = next_run();
     let start = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}, {run}) : null))()",
@@ -6347,6 +6388,7 @@ async fn page_run(
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<String, String> {
     let (run, id) = (held.run, held.tab);
+    note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
     let poll = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.poll({run}) : {{ gone: true }}))()"
     );
@@ -6358,16 +6400,19 @@ async fn page_run(
         };
         if state.get("gone").is_some() {
             end_run(run);
+            note_bot_run(id, BOT_RUN_TAIL, cx);
             return Ok(json!({"tab": id, "tool": name, "navigated": true}).to_string());
         }
         if let Some(error) = state.get("error").and_then(Value::as_str) {
             end_run(run);
+            note_bot_run(id, BOT_RUN_TAIL, cx);
             engine.eval(&forget, Box::new(|_| {}))?;
             let error = held.filled.veil(error.to_owned());
             return Err(say!("ページのツールが失敗しました: {e}", e = error));
         }
         if let Some(result) = state.get("result").and_then(Value::as_str) {
             end_run(run);
+            note_bot_run(id, BOT_RUN_TAIL, cx);
             engine.eval(&forget, Box::new(|_| {}))?;
             let told = page_tool_result(id, name, &held.filled.veil(result.to_owned()));
             return Ok(match &held.filled.clipboard {
@@ -6378,7 +6423,14 @@ async fn page_run(
         cx.background_executor().timer(READER_STEP).await;
         waited += READER_STEP;
     }
+    note_bot_run(id, PAGE_WAIT + BOT_RUN_TAIL, cx);
     Ok(json!({"tab": id, "tool": name, "running": run}).to_string())
+}
+
+fn note_bot_run(id: u64, lasts: Duration, cx: &mut gpui_kit::AsyncApp) {
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| terms.note_bot_run(id, lasts, cx));
+    });
 }
 
 async fn wait_for_page_tools(engine: &Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) {
@@ -6549,6 +6601,8 @@ const READER_STEP: Duration = Duration::from_millis(50);
 const READER_SETTLE: Duration = Duration::from_millis(800);
 
 const CALL_WAIT: Duration = Duration::from_secs(60);
+
+const BOT_RUN_TAIL: Duration = Duration::from_secs(3);
 
 const PAGE_WAIT: Duration = Duration::from_secs(45);
 

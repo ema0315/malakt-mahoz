@@ -4062,6 +4062,36 @@ every_shell_place!(
     a_page_tool_answers_here
 );
 
+#[gpui_kit::test]
+fn pages_opened_while_a_bot_calls_a_page_tool_stay_behind(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
+    let windows = |cx: &mut TestAppContext| cx.update(|cx| cx.windows().len());
+    *world.fake(tab).page_tool.borrow_mut() = Some(json!({"done": true, "result": "null"}));
+    cx.update(|cx| {
+        cx.spawn(async move |cx| {
+            let args = json!({"tab": tab, "name": "q7xk2mvp", "input": {}});
+            browser::call_page_tool(&args, None, cx).await.unwrap();
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
+    world.send(tab, Event::Popup("https://ij8nrifm.example/c".into()));
+    world.opened_by(tab, "https://ij8nrifm.example/d", true);
+    cx.run_until_parked();
+    assert_eq!(terms(cx, |t| t.order()).len(), 4);
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+    assert_eq!(windows(cx), 1);
+    world.send(tab, Event::WindowHint(WindowHint::User));
+    world.send(tab, Event::NewTab("https://ij8nrifm.example/e".into()));
+    cx.run_until_parked();
+    assert_eq!(
+        terms(cx, |t| t.active_page().map(|p| p.url.clone())).as_deref(),
+        Some("https://ij8nrifm.example/e")
+    );
+}
+
 fn a_page_tool_still_running_is_waited_for_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);
