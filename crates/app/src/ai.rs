@@ -33,7 +33,7 @@ use malakt_core::carried;
 use malakt_core::chats::{self, clip as clip_chars, key as chat_key, TITLE_CHARS};
 pub use malakt_core::chats::{Reaction, ThreadInfo, ThreadOf};
 use malakt_core::roots::Said;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::db::{self, Db};
 
@@ -1013,7 +1013,7 @@ impl Default for AiConfig {
             env: Arc::new(|name| std::env::var(name).ok()),
             post: Arc::new(malakt_ai::http::post_json_with),
             get: Arc::new(malakt_ai::http::get_text),
-            cursor: Some(Arc::new(malakt_ai::http::CursorWeb)),
+            cursor: Some(cursor_api::over_http()),
             probe: Arc::new(malakt_ai::http::probe),
             form: Arc::new(malakt_ai::http::post_form),
             gh: Arc::new(Link::gh),
@@ -12085,7 +12085,6 @@ impl Session {
             let value = Self::ask_cursor_api(this, config, web, asked, writing, cx)
                 .await
                 .map_err(Failed::why)?;
-            wire::parse(Wire::Cursor, &value)?;
             if let crate::usage::Billing::Plan(plan) =
                 crate::usage::billing(Provider::Cursor, model)
             {
@@ -12438,7 +12437,7 @@ impl Session {
             keep.lock().cursors.put(&keep.chat, executor.now(), cursor);
             keep.sweep_later(executor);
         }
-        Ok(json!({"result": done.result, "session_id": done.agent}))
+        cursor_api::response(&done).map_err(Failed::Broke)
     }
 
     async fn run_cursor_api(
@@ -13281,11 +13280,7 @@ impl Session {
                 let Some(folder) = tools::save_dir() else {
                     return Err(say!("ドキュメントのフォルダーがありません").into());
                 };
-                let web = malakt_ai::imagine::Web {
-                    get: &malakt_ai::http::get_text,
-                    post: &malakt_ai::http::post_json,
-                };
-                make(&args, &key, &folder, &web)
+                make(&args, &key, &folder, &malakt_ai::imagine::over_http())
             }))
             .await?;
         if let Some(tokens) = made.tokens {

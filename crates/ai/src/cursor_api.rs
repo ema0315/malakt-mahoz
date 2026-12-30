@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
@@ -8,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::cursor::{fenced_calls, writing, Selection};
 use crate::files::{self, SentImage};
-use crate::wire::IMAGES_UNSEEN;
+use crate::wire::{Wire, IMAGES_UNSEEN};
 
 pub const AGENTS_URL: &str = "https://api.cursor.com/v1/agents";
 
@@ -48,6 +49,16 @@ pub trait Web: Send + Sync {
     fn wait(&self, time: Duration) {
         std::thread::sleep(time);
     }
+}
+
+pub fn over_http() -> Arc<dyn Web> {
+    Arc::new(crate::http::CursorWeb)
+}
+
+pub fn response(done: &Done) -> Result<Value, String> {
+    let value = json!({"result": done.result, "session_id": done.agent});
+    crate::wire::parse(Wire::Cursor, &value)?;
+    Ok(value)
 }
 
 pub struct Ask<'a> {
