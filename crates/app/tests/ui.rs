@@ -210,7 +210,7 @@ fn the_tutorial_points_at_the_bot_composer_once_bots_are_open(cx: &mut TestAppCo
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |view, cx| view.offer_tutorial(cx)));
     click(cx, window, "tutorial-start");
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     assert!(has(cx, window, "tutorial-choose") || has(cx, window, "tutorial-send"));
     assert!(!has(cx, window, "tutorial-add"));
     click(cx, window, "tutorial-hint-close");
@@ -2649,6 +2649,20 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_lock_button_on_the_header_locks_at_once(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "header-lock");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
+    press(cx, window, "escape");
+    let_dialogs_settle(cx, window);
+    enable_lock(cx);
+    click(cx, window, "header-lock");
+    cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
+}
+
+#[gpui_kit::test]
 fn notices_arrive_while_locked(cx: &mut TestAppContext) {
     start(cx);
     let today = malakt_core::view::today();
@@ -4895,7 +4909,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
                 window.find("toggle-sidebar").bounds(),
                 window.find(("theme", 0usize)).bounds(),
                 window.find("pane-split").bounds(),
-                window.find("ai-toggle").bounds(),
+                window.find("header-lock").bounds(),
                 window.find("open-notices").bounds(),
                 window.find("open-settings").bounds(),
             ]
@@ -7208,6 +7222,40 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_right_click_on_the_version_offers_the_link_menu_of_its_commit(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::build_label::Build {
+            version: "1.0.20261207".into(),
+            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        })
+    });
+    let (window, _view) = open(cx, wide());
+    let page = format!(
+        "{}0123456789abcdef0123456789abcdef01234567",
+        malakt_mahoz::build_label::COMMITS
+    );
+    for on in ["sidebar-version", "sidebar-version-commit"] {
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                on,
+                gpui_kit::test::ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        });
+        ui(cx, window, |window, _| {
+            assert!(window.try_find_by_label("リンクを開く").is_some());
+            assert!(!window
+                .find_all_by_label("ワークスペースを追加")
+                .into_iter()
+                .any(|e| format!("{:?}", e.path()).contains("popup-menu")));
+        });
+        pick_menu_item(cx, window, "ブラウザで開く");
+        assert_eq!(cx.opened_url().as_deref(), Some(page.as_str()));
+    }
+}
+
+#[gpui_kit::test]
 fn the_update_note_stays_over_a_usable_window_until_closed(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice};
     start(cx);
@@ -9413,7 +9461,7 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
             let mut at: Vec<(Pixels, &str)> = [
                 "toggle-sidebar",
                 "pane-split",
-                "ai-toggle",
+                "header-lock",
                 "open-notices",
                 "open-settings",
                 "profile-menu",
@@ -9487,7 +9535,7 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 
     let count = cx.update(|cx| cx.windows().len());
-    click(cx, bots, "ai-toggle");
+    toggle_bots(cx, bots);
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), count + 1);
 }

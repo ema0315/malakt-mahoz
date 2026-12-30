@@ -55,6 +55,7 @@ pub mod favicon;
 mod feel;
 pub mod file_drag;
 pub mod fit_row;
+mod followed;
 pub mod fonts;
 #[cfg(feature = "hangs")]
 pub mod hangs;
@@ -233,6 +234,9 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     caldav::init(cx);
     catch::init(cx);
     update::init(cx);
+    if !ipc::is_child(cx) {
+        followed::init(cx);
+    }
     idle::init(cx);
     mcp_http::init(cx);
     remote::init(cx);

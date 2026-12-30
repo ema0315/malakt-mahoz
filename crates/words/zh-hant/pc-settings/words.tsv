@@ -268,3 +268,5 @@ settings_layout は columns / stacked / fold のどれかです: {code}	settings
 開いていたターミナルを読めませんでした: {e}	無法讀取開啟的終端機: {e}
 開いていたターミナルの控えを消せませんでした: {e}	無法刪除開啟的終端機的記錄: {e}
 WSL のターミナルの場所を調べられませんでした: {error}	無法查詢 WSL 終端機的位置: {error}
+language は system / {choices} のどれかです: {code}	language 只能是 system / {choices}：{code}
+{key} は {choices} のどれかです: {id}	{key} 只能是 {choices}：{id}

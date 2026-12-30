@@ -1,7 +1,8 @@
 mod common;
 use common::{
     add_tab, click_menu_item, drop_on, drop_text_on, key, pick_menu_item, pump,
-    round_corners_show_what_is_around, shell_menu, store, wait_for_rooms,
+    round_corners_show_what_is_around, shell_menu, store, toggle_bots, toggle_bots_in,
+    wait_for_rooms,
 };
 
 use std::cell::{Cell, RefCell};
@@ -530,7 +531,7 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
             .unwrap()
         })
     });
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let url = malakt_mahoz::artifact::page_url(&note);
     let tab = open_page(cx, window, &url);
     assert_eq!(*world.fake(tab).url.borrow(), url);
@@ -656,7 +657,7 @@ fn found(
 }
 
 fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     click(cx, window, "ai-menu");
     press_keys(cx, window, &["down", "down", "enter"]);
 }
@@ -879,7 +880,7 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
 fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
@@ -1125,7 +1126,7 @@ fn open_chat(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }
@@ -1174,7 +1175,7 @@ fn the_ai_calls_a_tool_that_the_page_offers(cx: &mut TestAppContext) {
         .calls
         .borrow()
         .iter()
-        .any(|c| c.contains(r#"start("q7xk2mvp", {"v":"w3nd8kfa"})"#)));
+        .any(|c| c.contains(r#"start("q7xk2mvp", {"v":"w3nd8kfa"}, "#)));
 }
 
 #[gpui_kit::test]
@@ -1481,7 +1482,7 @@ fn other_window(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<AnyW
 fn start_with_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<MainView>) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     (world, window, view)
 }
 
@@ -1763,7 +1764,7 @@ fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
 fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     let fullscreen = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.is_fullscreen())
@@ -3238,7 +3239,7 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     let task = task_with(cx, "");
     let id = make_artifact(cx, Some(&task), "かったただ彼", "<h1>かっ</h1><p>10 件</p>");
     let other = make_artifact(cx, None, "メモ", "<p>メモ</p>");
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     open_task(cx, window, &view, &task);
     ui(cx, window, |window, cx| {
         assert!(window.find(("task-artifact", 0usize)).visible());
@@ -3357,7 +3358,7 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
             terms.close(id, cx);
         })
     });
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
 
     let gone = task_with(cx, &malakt_core::artifact::url("01NOSUCH"));
     open_task(cx, window, &view, &gone);
@@ -3745,7 +3746,7 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     let task = task_with(cx, "");
     let id = make_artifact(cx, None, "て人間と", "<p>読み込み中</p>");
     let other = make_artifact(cx, None, "メモ", "<p>メモ</p>");
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let url = malakt_mahoz::artifact::page_url(&id);
     let tab = open_page(cx, window, &url);
     let fake = world.fake(tab);
@@ -3822,7 +3823,7 @@ fn an_artifact_page_copies_text_and_saves_its_files_as_a_zip(cx: &mut TestAppCon
                 .id
         })
     });
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let url = malakt_mahoz::artifact::page_url(&id);
     let tab = open_page(cx, window, &url);
     let fake = world.fake(tab);
@@ -4059,6 +4060,51 @@ fn a_page_tool_answers_here(cx: &mut TestAppContext, spot: ShellSpot) {
 every_shell_place!(
     every_shell_place_calls_a_page_tool,
     a_page_tool_answers_here
+);
+
+fn a_page_tool_still_running_is_waited_for_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    add_tab(&mut on, window, "ブラウザ");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    pump(cx, &mut on);
+    let mut call = |args: Value, state: Value| {
+        *world.fake(tab).page_tool.borrow_mut() = Some(state);
+        let answer = Rc::new(RefCell::new(None));
+        let slot = answer.clone();
+        on.update(|cx| {
+            cx.spawn(async move |cx| {
+                *slot.borrow_mut() = Some(browser::call_page_tool(&args, None, cx).await);
+            })
+            .detach();
+        });
+        for _ in 0..100 {
+            pump(cx, &mut on);
+            if answer.borrow().is_some() {
+                break;
+            }
+            on.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+        }
+        let told = answer.borrow_mut().take().expect("返事が届く").unwrap();
+        serde_json::from_str::<Value>(&told).unwrap()
+    };
+    let first = call(
+        json!({"tab": tab, "name": "q7xk2mvp", "input": {}}),
+        json!({"done": false}),
+    );
+    let done = call(
+        json!({"name": "q7xk2mvp", "run": first["running"]}),
+        json!({"done": true, "result": r#"{"added":"w3nd8kfa"}"#}),
+    );
+    assert_eq!(done["result"]["added"], "w3nd8kfa", "{spot:?} {first}");
+}
+every_shell_place!(
+    every_shell_place_waits_for_a_running_page_tool,
+    a_page_tool_still_running_is_waited_for_here
 );
 
 fn a_page_tool_receives_a_file_here(cx: &mut TestAppContext, spot: ShellSpot) {
@@ -6131,7 +6177,7 @@ fn page_in_child(
     window: AnyWindowHandle,
     url: &str,
 ) -> u64 {
-    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, toggle_bots_in);
     ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
     ui_in(a, b, window, |window, cx| {
         window.press("down", cx);
@@ -6320,7 +6366,7 @@ fn a_small_window_of_a_link_is_known_to_another_process_until_it_closes(
     let main = start(a, Store::open_in_memory().unwrap());
     let (window, _view) = open(a);
     let _child = attach_child(a, b);
-    ui(a, window, |window, cx| window.click("ai-toggle", cx));
+    ui(a, window, toggle_bots_in);
     a.update_window(window, |_, window, cx| {
         browser::open("https://q7zt3wkp.example/a", window, cx)
     })
@@ -7339,7 +7385,7 @@ fn the_link_menu_opens_outside_and_copies_the_link(cx: &mut TestAppContext) {
 fn browser_data_is_cleared_from_the_settings(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let tab = open_page(cx, window, "https://ij8nrifm.example/q7xk2mvp");
     let fake = world.fake(tab);
     open_browser_settings(cx, window, &view);
@@ -7404,7 +7450,7 @@ fn the_downloads_list_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(restored[0].id, 7);
     assert_eq!(restored[0].state, downloads::State::Done);
     assert_eq!(cx.update(|cx| downloads::shared(cx).read(cx).unseen()), 0);
-    click(cx, window, "ai-toggle");
+    toggle_bots(cx, window);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     download(
         &world,
