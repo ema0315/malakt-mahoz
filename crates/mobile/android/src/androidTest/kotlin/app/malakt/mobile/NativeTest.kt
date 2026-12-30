@@ -2442,6 +2442,14 @@ open class NativeTest : Screens() {
         shownWhole("作成")
     }
 
+    @Test fun thePeopleOfATaskAreShownWholeInLargeText() {
+        val task = write(CAT)
+        change("new_person", "id" to task)
+        on { Look.system = Look.ROOM; window.task = task }
+        reach("p-people")
+        shownWhole("新規担当者")
+    }
+
     @Test fun theWordsOfTheMenusAreShownWhole() {
         tap("app-menu")
         shownWhole("配色", "タブを追加", "bots", "通知", "プロファイル", "設定")

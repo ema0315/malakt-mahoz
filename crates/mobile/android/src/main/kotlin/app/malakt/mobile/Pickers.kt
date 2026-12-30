@@ -22,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -828,11 +829,14 @@ private fun Bars(chart: JSONObject) = Stack(Modifier.fillMaxWidth(), s(1.5f)) {
         }
     }
     val step = ((bars.size + 7) / 8).coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(2))) {
-        bars.forEachIndexed { at, bar ->
-            val show = (bars.lastIndex - at) % step == 0
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Quiet(if (show) bar.text("name") else "", Modifier.wrapContentWidth(unbounded = true), lines = 1)
+    val rows = if (step == 1 && bars.size > 4 && LocalConfiguration.current.screenWidthDp < 600) 2 else 1
+    Stack(Modifier.fillMaxWidth(), 0.dp) {
+        for (line in 0 until rows) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(2))) {
+            bars.forEachIndexed { at, bar ->
+                val show = (bars.lastIndex - at) % step == 0 && at % rows == line
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Quiet(if (show) bar.text("name") else "", Modifier.wrapContentWidth(unbounded = true), lines = 1)
+                }
             }
         }
     }
