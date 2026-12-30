@@ -1856,11 +1856,11 @@ impl Session {
         if let Some(id) = usage_shell {
             terms.update(cx, |t, cx| t.set_usage_profile(id.as_deref(), cx));
         }
-        if let Some(id) = agent_shell {
-            self.set_agent_profile(id.as_deref(), cx);
-        }
         if let Some(provider) = provider {
             self.set_provider(provider, cx);
+        }
+        if let Some(id) = agent_shell {
+            self.set_agent_profile(id.as_deref(), cx);
         }
         if let Some(model) = model {
             self.set_model(model, cx);

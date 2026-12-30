@@ -227,13 +227,21 @@ impl Held {
 }
 
 pub fn showing<T>(shown: Shown, run: impl FnOnce() -> T) -> T {
+    held_to(Some(shown), run)
+}
+
+pub fn on_screen<T>(run: impl FnOnce() -> T) -> T {
+    held_to(None, run)
+}
+
+fn held_to<T>(shown: Option<Shown>, run: impl FnOnce() -> T) -> T {
     struct Back(Option<Shown>);
     impl Drop for Back {
         fn drop(&mut self) {
             WITHIN.set(self.0);
         }
     }
-    let _back = Back(WITHIN.replace(Some(shown)));
+    let _back = Back(WITHIN.replace(shown));
     run()
 }
 

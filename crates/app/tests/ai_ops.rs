@@ -1462,6 +1462,36 @@ fn the_ai_chooses_an_effort_only_the_model_of_an_agent_has(cx: &mut TestAppConte
     assert!(refused.contains("default / high / ultra"), "{refused}");
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_shell_the_ai_names_wins_when_it_also_switches_to_the_agent(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
+            let found = ["q7xk2mvp", "h3nd8wzr"].map(|id| common::profile(id, "/bin/sh"));
+            terms.set_profiles(found.to_vec(), cx)
+        })
+    });
+    let id = agent.as_str();
+    let set = |cx: &mut TestAppContext, args: Value| setting_tool(cx, "set_ai_settings", args);
+    set(cx, json!({"provider": id, "agent_shell": "q7xk2mvp"})).unwrap();
+    set(cx, json!({"provider": "claude"})).unwrap();
+    set(cx, json!({"provider": id, "agent_shell": "h3nd8wzr"})).unwrap();
+    let session = session(cx);
+    cx.update(|cx| assert_eq!(session.read(cx).agent_profile.as_deref(), Some("h3nd8wzr")));
+}
+
+#[gpui_kit::test]
+fn the_parts_of_the_screen_take_the_language_the_ai_chooses(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    setting_tool(cx, "set_app_options", json!({"language": "en"})).unwrap();
+    assert_eq!(&*gpui_kit::component::locale(), "en");
+    setting_tool(cx, "set_app_options", json!({"language": "ja"})).unwrap();
+    assert_eq!(&*gpui_kit::component::locale(), "ja");
+}
+
 fn plugin_copy(root: &std::path::Path) {
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/plugins/task-markdown");
