@@ -829,6 +829,8 @@ pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String
             }
             Kind::Text if text_below => "文字にした中身を下に続けています",
             Kind::Text => "文字にした中身を文書として添付しています",
+            Kind::Other if sent => "中身を添付しています",
+            Kind::Other if part.text.is_some() => "抜き出したコマを画像として続けて渡しています",
             Kind::Other => {
                 "この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしのツールなど）でパスのファイルを読んでください"
             }
@@ -949,6 +951,19 @@ pub fn chat_user(message: &Message) -> Value {
                 "type": "image_url",
                 "image_url": {"url": data_url(&part.mime, data)},
             })),
+            (Kind::Other, Some(data)) if inline && part.mime.starts_with("video/") => {
+                parts.push(json!({
+                    "type": "video_url",
+                    "video_url": {"url": data_url(&part.mime, data)},
+                }))
+            }
+            (Kind::Other, Some(data)) if inline => parts.push(json!({
+                "type": "input_audio",
+                "input_audio": {
+                    "data": base64(data),
+                    "format": if part.mime == "audio/wav" { "wav" } else { "mp3" },
+                },
+            })),
             (Kind::Pdf, Some(data)) if inline => parts.push(json!({
                 "type": "file",
                 "file": {"filename": part.name, "file_data": data_url(&part.mime, data)},
@@ -990,7 +1005,7 @@ pub fn gemini_user(message: &Message) -> Vec<Value> {
     let mut parts = vec![json!({"text": text})];
     for (part, &inline) in message.files.iter().zip(message.inline) {
         match (part.kind, &part.data) {
-            (Kind::Image | Kind::Pdf, Some(data)) if inline => parts.push(json!({
+            (Kind::Image | Kind::Pdf | Kind::Other, Some(data)) if inline => parts.push(json!({
                 "inlineData": {"mimeType": part.mime, "data": base64(data)},
             })),
             _ => {}
