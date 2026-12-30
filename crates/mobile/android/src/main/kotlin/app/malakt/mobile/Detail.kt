@@ -45,7 +45,7 @@ private val BROAD = setOf("people", "date", "menu", "elapsed")
 fun TaskSheet(m: Mobile, window: Window, id: String) {
     val task = view(m, screen("task", "id" to id)) { if (window.task == id) window.task = "" } ?: return
     val scroll = rememberScrollState()
-    val crew = steady(task.part("id", "mentions", "tracked"))
+    val crew = steady(task.part("id", "title", "mentions", "tracked"))
     val timeline = task.rows("timeline")
     val tall = LocalConfiguration.current.screenHeightDp >= 1000
     var step by rememberSaveable(id) { mutableIntStateOf(0) }
