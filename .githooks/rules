@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+cd "$(git rev-parse --show-toplevel)"
+staged() {
+  git -c core.quotePath=false diff --cached --name-only --diff-filter=d -- "$@"
+}
+high=$(printf '[\200-\377]')
+stopped=
+for file in $(staged scripts .githooks .github/workflows); do
+  if git show ":${file}" | LC_ALL=C grep -nE "\\\$[A-Za-z0-9_]+${high}"; then
+    echo "${file}: 日本語の直前のシェルの変数は \${name} の形にしてください。" >&2
+    stopped=1
+  fi
+done
+for file in $(staged ':(glob)crates/*/tests/**/*.rs'); do
+  git show ":${file}" | grep -qE '^[^"]*(malakt_words::show|set_current_dir)\(' || continue
+  [ "$(git show ":${file}" | grep -cE '^#\[(gpui_kit::)?test\]')" -gt 1 ] || continue
+  echo "${file}: プロセス全体の状態を書き換えるテストは、別のファイルにしてください。" >&2
+  stopped=1
+done
+[ -z "${stopped}" ]

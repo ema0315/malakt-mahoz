@@ -134,6 +134,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         keys.set(Provider::Cursor, &key).unwrap();
     }
     let config = AiConfig {
+        cursor: None,
         keys,
         env: Arc::new(|_| None),
         post: Arc::new({
