@@ -2322,6 +2322,7 @@ private let turnLimit = 120
             m.lockIfIdle()
             m.resumed()
             check(!m.locked && asked() == 0, "open after a short time in another app")
+            check(Mobile.stillOpen(m.profile) != nil, "still open after the app is closed")
         }
     }
 
@@ -2342,6 +2343,7 @@ private let turnLimit = 120
             m.resumed()
             await pause(1)
             check(m.locked && asked() == 0, "locked by hand")
+            check(Mobile.stillOpen(m.profile) == nil, "locked after the app is closed")
         }
     }
 
