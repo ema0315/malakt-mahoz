@@ -1,5 +1,7 @@
 package app.malakt.mobile
 
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import android.content.Context
 import android.graphics.Paint
 import android.view.ContextThemeWrapper
@@ -761,4 +763,22 @@ fun NavLink(
     if (icon.isNotEmpty()) Icon(icon, size = u(14), tint = color)
     Txt(label, Modifier.weight(1f), color = color, lines = 1)
     Count(count)
+}
+
+@Composable
+fun Evenly(gap: Dp, most: Int = 4, content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth()) { tiles, limits ->
+        val widest = tiles.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 1
+        val across = (limits.maxWidth / widest.coerceAtLeast(1)).coerceIn(1, most)
+        val cell = limits.maxWidth / across
+        val rows = tiles.map { it.measure(Constraints.fixedWidth(cell)) }.chunked(across)
+        val heights = rows.map { row -> row.maxOf { it.height } }
+        layout(limits.maxWidth, heights.sum() + gap.roundToPx() * (rows.size - 1).coerceAtLeast(0)) {
+            var y = 0
+            for ((line, row) in rows.withIndex()) {
+                for ((column, tile) in row.withIndex()) tile.placeRelative(column * cell, y)
+                y += heights[line] + gap.roundToPx()
+            }
+        }
+    }
 }

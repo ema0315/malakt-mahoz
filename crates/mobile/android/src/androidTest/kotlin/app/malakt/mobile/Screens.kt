@@ -1,5 +1,8 @@
 package app.malakt.mobile
 
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.test.hasText
 import android.app.Application
 import android.app.Instrumentation
 import android.content.ComponentName
@@ -253,6 +256,17 @@ abstract class Screens {
     protected fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
     protected fun await(tag: String) = until { shown(tag) }
+
+    protected fun shownWhole(vararg words: String) {
+        ready()
+        for (word in words) {
+            val laid = mutableListOf<TextLayoutResult>()
+            val nodes = ui.onAllNodes(hasText(word), useUnmergedTree = true).fetchSemanticsNodes()
+            assertTrue("$word is shown", nodes.isNotEmpty())
+            for (node in nodes) node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid)
+            assertTrue("$word is cut", laid.none { text -> (0 until text.lineCount).any(text::isLineEllipsized) })
+        }
+    }
 
     protected fun reach(tag: String): SemanticsNodeInteraction {
         ready()

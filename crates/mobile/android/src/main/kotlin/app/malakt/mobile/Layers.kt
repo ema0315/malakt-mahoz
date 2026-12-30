@@ -449,7 +449,7 @@ private fun Option(item: Choice, led: Boolean, modifier: Modifier, run: (Rect) -
         }
         Line(Modifier.weight(1f)) {
             if (item.face != null) Speaker(item.face, u(20))
-            Txt(item.label, if (item.whole) Modifier.width(u(248)) else Modifier.weight(1f, fill = false), color = color, lines = if (item.whole) Int.MAX_VALUE else 1)
+            Txt(item.label, if (item.whole) Modifier.width(u(248)) else Modifier.weight(1f, fill = false), color = color)
             if (item.kind == "main") MainStar()
         }
         if (item.menu != null) Icon("chevron-right", size = rem(.75f), tint = C.mutedText)

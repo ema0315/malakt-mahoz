@@ -445,7 +445,7 @@ private struct AppMenu: View {
         let _ = look
         Popover(width: min(s(72), UIScreen.main.bounds.width - 16), gap: s(2)) {
             if let page { PageCells(m: m, browsing: page, at: at) }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: s(2)) {
+            Evenly(gap: s(2)) {
                 cell(tr("配色")) {
                     Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: tr("配色")) {
                         leave { m.layers.menu(at, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight) }
@@ -467,7 +467,7 @@ private struct AppMenu: View {
     private func cell<Content: View>(_ name: String, @ViewBuilder button: () -> Content) -> some View {
         VStack(spacing: 0) {
             button()
-            Txt(name, size: Size.XS, lines: 1)
+            Txt(name, size: Size.XS, align: .center).padding(.horizontal, s(1))
         }
     }
 
