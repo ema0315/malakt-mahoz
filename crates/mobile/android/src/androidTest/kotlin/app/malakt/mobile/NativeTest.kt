@@ -3803,6 +3803,18 @@ open class NativeTest : Screens() {
         return m.talk(bot)
     }
 
+    @Test fun aSignedOutServiceOfThePcIsSignedInFromATerminal() {
+        havePc()
+        val chat = stage("signed_out").text("chat")
+        val bot = mainBot()
+        until { ask(screen("chats", "q" to "")).rows("rows").any { it.text("id") == chat } }
+        on { openChat(bot, chat) }
+        await("sign-in")
+        capture("turns-sign-in")
+        tap("sign-in")
+        until { m.window.place.kind == "terminal" && (m.window.terminal.pane as? Far)?.terminal != null }
+    }
+
     private fun seen(tag: String) = ui.onNodeWithTag("history").performScrollToNode(hasTestTag(tag))
 
     @Test fun everythingAChatOfThePcHoldsIsShown() {
