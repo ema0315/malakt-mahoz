@@ -356,6 +356,7 @@ fun Btn(
 ) {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
+    val whole = wraps || LocalFooted.current
     var presses by remember { mutableIntStateOf(0) }
     var ticked by remember { mutableStateOf(false) }
     LaunchedEffect(presses) {
@@ -393,14 +394,14 @@ fun Btn(
             .clip(RoundedCornerShape(corner))
             .background(pressed(down, back, coat.active))
             .then(coat.line?.let { Modifier.border(1.dp, it, RoundedCornerShape(corner)) } ?: Modifier)
-            .then(if (square) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
+            .then(if (square) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (whole) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
         contentAlignment = if (start) Alignment.CenterStart else Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(rem(size.gap)), verticalAlignment = Alignment.CenterVertically) {
             if (busy) Spinner(grip(rem(size.icon)), color)
             else if (icon.isNotEmpty()) Icon(if (ticked) "check" else icon, size = grip(rem(size.icon)), tint = color)
             if (label.isNotEmpty()) {
-                Txt(label, if (start || more || wraps) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
+                Txt(label, if (start || more || whole) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = if (whole) Int.MAX_VALUE else 1, leading = 1.25f)
             }
             if (more) Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
         }

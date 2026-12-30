@@ -135,7 +135,7 @@ private fun RowScope.FaultKey(icon: String, label: String, tag: String, filled: 
         Arrangement.spacedBy(s(1.5f), Alignment.CenterHorizontally), Alignment.CenterVertically,
     ) {
         Icon(icon, size = grip(rem(.875f)), tint = ink)
-        Txt(label, color = ink, lines = 1)
+        Txt(label, color = ink)
     }
 }
 

@@ -3793,7 +3793,11 @@ fn a_waiting_message_is_sent_now_or_taken_back_from_the_phone(cx: &mut TestAppCo
         );
     }
     let act = |row: &Value, act: &str| json!({"do": "waiting", "chat": chat, "at": row["at"], "text": row["text"], "act": act});
-    assert_eq!(here.ask(cx, act(&rows[0], "cancel")).get("error"), None);
+    let mut shifted = act(&rows[0], "cancel");
+    shifted["said"] = rows[0]["wait"]["said"].clone();
+    shifted["at"] = rows[1]["at"].clone();
+    assert!(shifted["said"].is_u64(), "{rows:?}");
+    assert_eq!(here.ask(cx, shifted).get("error"), None);
     assert!(here.ask(cx, act(&rows[0], "now"))["error"].is_string());
     assert_eq!(here.ask(cx, act(&rows[1], "now")).get("error"), None);
     here.hears(cx, "返答が終わる", |said| {
@@ -3897,7 +3901,12 @@ fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
             "values": {"message": "吾輩は猫である"}})
     };
     phone.ask(cx, ask(Value::Null)).unwrap();
-    let edit = json!({"at": 0, "text": "どこで生れたか"});
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let rows = phone.ask(cx, talk).unwrap()["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    let seat = rows.iter().find(|row| row["kind"] == "me").unwrap()["seat"].clone();
+    assert!(seat.is_string(), "{rows:?}");
+    let edit = json!({"at": 1, "seat": seat, "text": "どこで生れたか"});
     lock(cx);
     phone.ask(cx, ask(edit)).unwrap();
     assert!(cx.update(|cx| db::locked(cx)));

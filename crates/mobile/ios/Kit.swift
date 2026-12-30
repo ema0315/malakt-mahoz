@@ -628,6 +628,7 @@ struct Btn: View {
     @State private var anchor = Anchor()
     @Environment(\.layers) private var layers
     @Environment(\.glazed) private var glazed
+    @Environment(\.footed) private var footed
     @Environment(\.look) private var look
 
     init(
@@ -723,7 +724,7 @@ struct Btn: View {
         let floats = !glazed && !off && fill != .ghost && !Look.solid
         inside(down ? coat.activeText : off ? coat.text : tint ?? coat.text)
             .padding(.horizontal, square ? 0 : rem(size.side) + (framed ? 1 : 0))
-            .padding(.vertical, square ? 0 : whole ? s(1) : (size == .xs ? 1 : 2))
+            .padding(.vertical, square ? 0 : whole || footed ? s(1) : (size == .xs ? 1 : 2))
             .frame(minWidth: square ? high : nil, maxWidth: wide ? .infinity : nil, minHeight: high, alignment: start ? .leading : .center)
             .background(Pressed(down: down, base: floats ? .clear : on && fill == .ghost ? C.secondary : coat.fill, active: coat.active))
             .clipShape(RoundedRectangle(cornerRadius: round, style: .circular))
@@ -745,7 +746,7 @@ struct Btn: View {
     private func inside(_ color: Color) -> some View {
         HStack(spacing: rem(size.gap)) {
             if busy { Spinner(grip(rem(size.icon)), color) } else if !icon.isEmpty { Icon(ticked ? "check" : icon, size: grip(rem(size.icon)), tint: color) }
-            if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: whole ? nil : 1, leading: 1.25) }
+            if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: whole || footed ? nil : 1, leading: 1.25) }
             if start && wide && more { Spacer(minLength: 0) }
             if more { Icon("chevron-down", size: rem(0.75), tint: C.mutedText) }
         }

@@ -472,7 +472,7 @@ class Talk(private val m: Mobile, val bot: String, from: Branch? = null) {
     }
 
     fun waiting(row: JSONObject, act: String) {
-        val ask = native("waiting", "id" to id, "at" to row.opt("at"), "text" to row.text("text"), "mark" to row.text("mark"), "act" to act)
+        val ask = native("waiting", "id" to id, "at" to row.opt("at"), "text" to row.text("text"), "mark" to row.text("mark"), "act" to act, "said" to row.optJSONObject("wait")?.opt("said"))
         m.run { m.send(ask) }
     }
 

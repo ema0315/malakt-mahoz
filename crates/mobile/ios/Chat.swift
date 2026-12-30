@@ -1546,9 +1546,9 @@ private struct PcAsk: View {
             }
             Output(asks.text("text"))
             Wrap(end: true) {
-                Btn(tr("拒否"), fill: .ghost, size: .s, tag: "pc-deny") { talk.decide("deny") }
-                Btn(tr("このチャットでは常に許可"), size: .s, tag: "pc-always") { talk.decide("always") }
-                Btn(tr("許可"), fill: .primary, size: .s, tag: "pc-allow") { talk.decide("allow") }
+                Btn(tr("拒否"), fill: .ghost, size: .s, tag: "pc-deny", whole: true) { talk.decide("deny") }
+                Btn(tr("このチャットでは常に許可"), size: .s, tag: "pc-always", whole: true) { talk.decide("always") }
+                Btn(tr("許可"), fill: .primary, size: .s, tag: "pc-allow", whole: true) { talk.decide("allow") }
             }
         }
         .wide()
@@ -2028,7 +2028,7 @@ private struct ModelSheet: View {
 
     private func link(_ tag: String, _ label: String, _ value: String, mark: Badged? = nil, run: @escaping () -> Void) -> some View {
         HStack(spacing: s(2)) {
-            Txt(label, lines: 1)
+            Txt(label, lines: 1).layoutPriority(1)
             Spacer(minLength: s(2))
             if !value.isEmpty { Quiet(value, lines: 1) }
             if let mark { Mark(mark) }

@@ -323,10 +323,17 @@ private struct LayersKey: EnvironmentKey { static let defaultValue: Layers? = ni
 
 private struct LeavingKey: EnvironmentKey { static let defaultValue = false }
 
+private struct FootedKey: EnvironmentKey { static let defaultValue = false }
+
 extension EnvironmentValues {
     var leaving: Bool {
         get { self[LeavingKey.self] }
         set { self[LeavingKey.self] = newValue }
+    }
+
+    var footed: Bool {
+        get { self[FootedKey.self] }
+        set { self[FootedKey.self] = newValue }
     }
 
     var layers: Layers? {
@@ -340,7 +347,7 @@ struct Foot<Content: View>: View {
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        Wrap(gap: s(2), end: true) { content }.frame(maxWidth: .infinity, alignment: .trailing)
+        Wrap(gap: s(2), end: true) { content }.frame(maxWidth: .infinity, alignment: .trailing).environment(\.footed, true)
     }
 }
 

@@ -1461,8 +1461,22 @@ impl Rooms {
     }
 
     pub fn edit(&self, chat: &str, at: usize, text: &str) -> Result<(), String> {
+        self.rewrite(chat, |_| Some(at), text)
+    }
+
+    pub fn edit_said(&self, chat: &str, id: u64, text: &str) -> Result<(), String> {
+        self.rewrite(chat, |room| room.row_of(id), text)
+    }
+
+    fn rewrite(
+        &self,
+        chat: &str,
+        row: impl FnOnce(&Room) -> Option<usize>,
+        text: &str,
+    ) -> Result<(), String> {
         let mut rooms = open(&self.0.rooms);
         let room = self.0.room(&mut rooms, chat, None)?;
+        let at = row(room).ok_or(tell(CHANGED))?;
         let item = room.items.get_mut(at).ok_or(tell(CHANGED))?;
         if item["k"] != "user" || item["from"].is_string() {
             return Err(tell(CHANGED).into());

@@ -1542,6 +1542,7 @@ macro_rules! glance {
             unread: &$from.unread,
             queued: &$from.queued,
             routing: &$from.routing_items,
+            routing_seq: &$from.routing_seq,
             item_times: &$from.item_times,
         }
     };
@@ -1573,6 +1574,7 @@ pub(crate) struct Glance<'a> {
     unread: &'a HashSet<usize>,
     queued: &'a [Queued],
     routing: &'a [Option<usize>],
+    routing_seq: &'a [u64],
     item_times: &'a HashMap<usize, i64>,
 }
 
@@ -1645,6 +1647,29 @@ impl<'a> Glance<'a> {
                 done: p.done,
                 movable: p.movable(),
             })
+    }
+
+    pub fn waiting_id(&self, ix: usize, parallel: &[Parallel], cx: &App) -> Option<u64> {
+        match self.waiting_at(ix, parallel, cx)? {
+            Waiting::Queued(at) => Some(self.queued[at].seq),
+            Waiting::Parallel { at, .. } => parallel[at].queued.as_ref().map(|q| q.seq),
+            Waiting::Routing => {
+                let at = self.routing.iter().position(|row| *row == Some(ix))?;
+                self.routing_seq.get(at).copied()
+            }
+            Waiting::Unread => None,
+        }
+    }
+
+    pub fn waiting_row(&self, id: u64, parallel: &[Parallel], cx: &App) -> Option<usize> {
+        let waiting = self.routing.iter().flatten().copied().chain(
+            self.queued
+                .iter()
+                .chain(parallel.iter().filter_map(|p| p.queued.as_ref()))
+                .filter_map(|q| q.shown.map(|(_, last)| last)),
+        );
+        let mut waiting = waiting;
+        waiting.find(|&ix| self.waiting_id(ix, parallel, cx) == Some(id))
     }
 }
 
@@ -2898,14 +2923,13 @@ impl Session {
         !self.worker || self.guest
     }
 
-    pub fn queued_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::QueuedToParallel { ix }) {
+    pub fn queued_to_parallel(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::QueuedToParallel { id }) {
             return;
         }
-        if ix >= self.queued.len() || !self.can_parallel() {
+        if !self.can_parallel() {
             return;
         }
-        let id = self.queued[ix].seq;
         self.wait_in_room(id, WaitingAct::Parallel, cx);
     }
 
@@ -4643,18 +4667,17 @@ impl Session {
         }
     }
 
-    pub fn unqueue(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::Unqueue { ix }) {
-            return;
-        }
-        if ix >= self.queued.len() {
+    pub fn unqueue(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::Unqueue { id }) {
             return;
         }
         if self.room.is_some() {
-            let id = self.queued[ix].seq;
             self.wait_in_room(id, WaitingAct::Cancel, cx);
             return;
         }
+        let Some(ix) = self.queued.iter().position(|q| q.seq == id) else {
+            return;
+        };
         let queued = self.queued.remove(ix);
         if let Some((first, last)) = queued.shown {
             for at in first..=last {
@@ -4727,12 +4750,23 @@ impl Session {
     }
 
     pub fn waiting_at(&self, ix: usize, cx: &App) -> Option<Waiting> {
-        let list = if self.guest {
+        Glance::of(self).waiting_at(ix, self.branches(cx), cx)
+    }
+
+    fn branches<'a>(&'a self, cx: &'a App) -> &'a [Parallel] {
+        if self.guest {
             &shared(cx).read(cx).parallel
         } else {
             &self.parallel
-        };
-        Glance::of(self).waiting_at(ix, list, cx)
+        }
+    }
+
+    pub fn waiting_id(&self, ix: usize, cx: &App) -> Option<u64> {
+        Glance::of(self).waiting_id(ix, self.branches(cx), cx)
+    }
+
+    pub fn waiting_row(&self, id: u64, cx: &App) -> Option<usize> {
+        Glance::of(self).waiting_row(id, self.branches(cx), cx)
     }
 
     pub(crate) fn glance(&self, chat: &str) -> Option<Glance<'_>> {
@@ -4761,41 +4795,26 @@ impl Session {
             .map(|p| p.session.clone())
     }
 
-    pub fn waiting_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::WaitingToParallel { ix }) {
-            return;
-        }
-        if let Some(Waiting::Queued(at)) = self.waiting_at(ix, cx) {
-            self.queued_to_parallel(at, cx);
-        }
-    }
-
-    pub fn cancel_waiting(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::CancelWaiting { ix }) {
-            return;
-        }
-        if let Some(Waiting::Queued(at)) = self.waiting_at(ix, cx) {
-            self.unqueue(at, cx);
-        }
+    pub fn waiting_to_parallel(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.queued_to_parallel(id, cx);
     }
 
     pub fn can_interrupt(&self) -> bool {
         self.busy && !self.own_command
     }
 
-    pub fn waiting_now(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::WaitingNow { ix }) {
+    pub fn waiting_now(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::WaitingNow { id }) {
             return;
         }
         if !self.can_interrupt() {
             return;
         }
-        if let Some(Waiting::Queued(at)) = self.waiting_at(ix, cx) {
-            if self.room.is_some() {
-                let id = self.queued[at].seq;
-                self.wait_in_room(id, WaitingAct::Now, cx);
-                return;
-            }
+        if self.room.is_some() {
+            self.wait_in_room(id, WaitingAct::Now, cx);
+            return;
+        }
+        if let Some(at) = self.queued.iter().position(|q| q.seq == id) {
             let chosen = self.queued.remove(at);
             self.queued.insert(0, chosen);
             let kept = std::mem::take(&mut self.queued);
@@ -4827,12 +4846,9 @@ impl Session {
             return self.send_shown(text, place, None, cx);
         }
         if nothing_new {
-            let first = self
-                .queued
-                .iter()
-                .find_map(|q| q.shown.map(|(_, last)| last));
-            if let Some(ix) = first {
-                self.waiting_now(ix, cx);
+            let first = self.queued.iter().find(|q| q.in_chat()).map(Queued::seq);
+            if let Some(id) = first {
+                self.waiting_now(id, cx);
             }
             return false;
         }
@@ -4860,17 +4876,17 @@ impl Session {
         }
     }
 
-    pub fn waiting_back(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.ask_owner(cx, || Cmd::WaitingBack { ix }) {
+    pub fn waiting_back(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::WaitingBack { id }) {
             return;
         }
-        let Some(Waiting::Parallel {
-            at, movable: true, ..
-        }) = self.waiting_at(ix, cx)
-        else {
-            return;
-        };
-        self.parallel_back(at, cx);
+        let at = self
+            .branches(cx)
+            .iter()
+            .position(|p| p.movable() && p.queued.as_ref().is_some_and(|q| q.seq == id));
+        if let Some(at) = at {
+            self.parallel_back(at, cx);
+        }
     }
 
     pub fn chat_id(&self) -> &str {
@@ -5354,6 +5370,7 @@ impl Session {
 
     pub(crate) fn edit_from_phone(
         &mut self,
+        said: Option<u64>,
         ix: usize,
         text: &str,
         place: String,
@@ -5367,7 +5384,8 @@ impl Session {
         }
         self.place = place;
         self.from_phone = true;
-        let edited = !self.asked.contains_key(&ix) && self.edit_message(ix, text, cx);
+        let said = said.or_else(|| self.waiting_id(ix, cx));
+        let edited = !self.asked.contains_key(&ix) && self.edit_said(said, ix, text, cx);
         self.from_phone = false;
         if edited {
             return Ok(());
@@ -5419,6 +5437,18 @@ impl Session {
     }
 
     pub fn edit_message(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
+        let said = self.waiting_id(ix, cx);
+        self.edit_said(said, ix, text, cx)
+    }
+
+    pub fn edit_said(
+        &mut self,
+        said: Option<u64>,
+        ix: usize,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ix = said.and_then(|id| self.waiting_row(id, cx)).unwrap_or(ix);
         let Some(Item::User(old)) = self.items.get(ix) else {
             return false;
         };
@@ -5433,6 +5463,7 @@ impl Session {
                 return false;
             }
             return self.ask_owner(cx, || Cmd::EditMessage {
+                said,
                 ix,
                 text: text.to_owned(),
             });
@@ -5443,7 +5474,10 @@ impl Session {
             return false;
         }
         if self.uses_room(cx) {
-            return self.edit_in_room(ix, text, cx);
+            return match said {
+                Some(id) => self.edit_said_in_room(id, text, cx),
+                None => self.edit_in_room(ix, text, cx),
+            };
         }
         self.items[ix] = Item::User(text.to_owned().into());
         self.edited.insert(ix);

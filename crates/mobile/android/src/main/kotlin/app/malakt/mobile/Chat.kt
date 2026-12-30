@@ -915,16 +915,16 @@ private fun PcAsk(talk: Talk, asks: JSONObject) = CompositionLocalProvider(Local
         }
         Output(asks.text("text"))
         Wrap(Modifier.fillMaxWidth(), end = true) {
-            Btn(tr("拒否"), fill = Fill.Ghost, size = Big.S, tag = "pc-deny") { talk.decide("deny") }
-            Btn(tr("このチャットでは常に許可"), size = Big.S, tag = "pc-always") { talk.decide("always") }
-            Btn(tr("許可"), fill = Fill.Primary, size = Big.S, tag = "pc-allow") { talk.decide("allow") }
+            Btn(tr("拒否"), fill = Fill.Ghost, size = Big.S, tag = "pc-deny", wraps = true) { talk.decide("deny") }
+            Btn(tr("このチャットでは常に許可"), size = Big.S, tag = "pc-always", wraps = true) { talk.decide("always") }
+            Btn(tr("許可"), fill = Fill.Primary, size = Big.S, tag = "pc-allow", wraps = true) { talk.decide("allow") }
         }
     }
 }
 
 @Composable
 private fun Blank(m: Mobile, talk: Talk, bot: JSONObject, modifier: Modifier) = Column(
-    modifier.fillMaxWidth().padding(top = s(10)).padding(horizontal = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally,
+    modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = s(10), bottom = s(2)).padding(horizontal = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally,
 ) {
     val id = bot.text("id")
     Column(verticalArrangement = Arrangement.spacedBy(s(1)), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1154,8 +1154,8 @@ private fun SheetLink(tag: String, label: String, value: String, mark: Badged? =
     Modifier.fillMaxWidth().heightIn(min = TOUCH + s(2)).press(tag, if (value.isEmpty()) label else "$label: $value", active = C.pressed, run = run).padding(horizontal = s(4)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
-    Txt(label, Modifier.weight(1f), lines = 1)
-    if (value.isNotEmpty()) Quiet(value, lines = 1)
+    Txt(label)
+    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (value.isNotEmpty()) Quiet(value, lines = 1) }
     if (mark != null) Mark(mark)
     Icon("chevron-right", size = rem(1), tint = C.mutedText)
 }

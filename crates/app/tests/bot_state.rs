@@ -8801,7 +8801,8 @@ fn a_waiting_follow_up_is_taken_back_from_another_process(cx: &mut TestAppContex
     let child = start_child(cx, &world);
     let far = child.update(|cx| ai::shared(cx));
     child.run_until_parked();
-    child.update(|cx| far.update(cx, |s, cx| s.unqueue(0, cx)));
+    let id = child.update(|cx| far.read(cx).queued[0].seq());
+    child.update(|cx| far.update(cx, |s, cx| s.unqueue(id, cx)));
     child.run_until_parked();
     cx.run_until_parked();
     assert!(read(cx, |s| s.queued.is_empty()));
@@ -8817,7 +8818,9 @@ fn a_waiting_follow_up_is_taken_back_from_another_process(cx: &mut TestAppContex
     })
     .expect("書いた文が出る");
     child.run_until_parked();
-    child.update(|cx| far.update(cx, |s, cx| s.cancel_waiting(ix, cx)));
+    let id = child.update(|cx| far.read(cx).waiting_id(ix, cx));
+    let id = id.expect("送信待ちの番号が別のプロセスに届く");
+    child.update(|cx| far.update(cx, |s, cx| s.unqueue(id, cx)));
     child.run_until_parked();
     cx.run_until_parked();
     assert!(read(cx, |s| s.queued.is_empty() && s.pending.is_some()));

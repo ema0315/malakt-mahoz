@@ -2477,6 +2477,20 @@ open class NativeTest : Screens() {
         await("menu:ダーク")
     }
 
+    @Test fun theSettingsAndTheSetupOfAChatFitInLargeLetters() {
+        val bot = namedBot()
+        val before = Look.system
+        try {
+            on { Look.system = 1.3f }
+            on { openChat(bot) }
+            await("service-setup")
+            ui.onNodeWithTag("service-setup").performScrollTo().assertIsDisplayed()
+            on { settings("AiBots") }
+            await("bot-row:$bot")
+            shownWhole("h6zm9r", "設定を検索")
+        } finally { on { Look.system = before } }
+    }
+
     @Test fun settingsStartAtTheAskedSection() {
         on { settings("AiModel") }
         await("setting:AiService")
