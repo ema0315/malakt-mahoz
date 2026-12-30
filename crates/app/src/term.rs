@@ -1221,6 +1221,7 @@ impl Terms {
             None => Shelled::Native {
                 pid: tab.terminal.pid(),
                 sent: tab.terminal.sent_ago(),
+                unprompted: tab.terminal.unprompted(),
             },
         })
         .collect()
