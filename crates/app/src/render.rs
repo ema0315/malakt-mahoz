@@ -10542,6 +10542,11 @@ impl MainView {
                     .child(self.due_alert_row(item, item.key == SettingKey::AlertTimed, cx))
                     .into_any_element();
             }
+            SettingKey::AlertHour => {
+                return edge(div())
+                    .child(self.due_hour_row(item, cx))
+                    .into_any_element();
+            }
             SettingKey::People => {
                 return edge(div().py_3())
                     .child(self.people_editor(cx))
@@ -10697,6 +10702,7 @@ impl MainView {
                 | SettingKey::Download(_)
                 | SettingKey::AlertTimed
                 | SettingKey::AlertDate
+                | SettingKey::AlertHour
                 | SettingKey::People
                 | SettingKey::CalDav
                 | SettingKey::McpKeys
@@ -10770,39 +10776,6 @@ impl MainView {
                         }),
                 )
                 .into_any_element(),
-                SettingKey::AlertHour => {
-                    let hour = self.due_alert_standard(cx).hour;
-                    row()
-                        .gap_1()
-                        .flex_wrap()
-                        .children(
-                            malakt_core::alert::HOUR_CHOICES
-                                .into_iter()
-                                .enumerate()
-                                .map(|(ix, h)| {
-                                    chip(
-                                        ("alert-hour", ix),
-                                        malakt_core::alert::hour_label(h),
-                                        hour == h,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.set_due_alert_hour(h, cx);
-                                    }))
-                                    .test_support()
-                                }),
-                        )
-                        .child(
-                            reset(
-                                "alert-hour-reset",
-                                hour != malakt_core::alert::STANDARD_HOUR,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_due_alert_hour(malakt_core::alert::STANDARD_HOUR, cx);
-                            })),
-                        )
-                        .into_any_element()
-                }
                 SettingKey::Scene => {
                     let scene = crate::theme::scene(cx);
                     let has_scene = scene != crate::theme::Scene::None;
@@ -11413,9 +11386,8 @@ impl MainView {
                         .into_any_element()
                 }
             };
-        let wide = item.key == SettingKey::AlertHour;
         setting_line(
-            item.name, item.note, control, wide, first, narrow, tight, &theme,
+            item.name, item.note, control, false, first, narrow, tight, &theme,
         )
     }
 
@@ -11453,6 +11425,56 @@ impl MainView {
                     }))
                     .test_support()
             }));
+        let reset = feel::gloss_when(
+            changed,
+            button(reset_id)
+                .icon(app_icon("rotate-ccw"))
+                .ghost()
+                .small()
+                .tooltip(say!("標準に戻す"))
+                .when(!changed, |b| b.invisible().disabled(true))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if timed {
+                        this.set_due_alert_timed(base, cx);
+                    } else {
+                        this.set_due_alert_date(base, cx);
+                    }
+                })),
+        );
+        self.titled_chips(item.name, reset, chips)
+    }
+
+    fn due_hour_row(&self, item: &Setting, cx: &mut Context<Self>) -> Div {
+        use malakt_core::alert;
+        let hour = self.due_alert_standard(cx).hour;
+        let changed = hour != alert::STANDARD_HOUR;
+        let chips =
+            row()
+                .gap_1()
+                .flex_wrap()
+                .children(alert::HOUR_CHOICES.into_iter().enumerate().map(|(ix, h)| {
+                    chip(("alert-hour", ix), alert::hour_label(h), hour == h, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.set_due_alert_hour(h, cx);
+                        }))
+                        .test_support()
+                }));
+        let reset = feel::gloss_when(
+            changed,
+            button("alert-hour-reset")
+                .icon(app_icon("rotate-ccw"))
+                .ghost()
+                .small()
+                .tooltip(say!("標準に戻す"))
+                .when(!changed, |b| b.invisible().disabled(true))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_due_alert_hour(alert::STANDARD_HOUR, cx);
+                })),
+        );
+        self.titled_chips(item.name, reset, chips)
+    }
+
+    fn titled_chips(&self, name: &'static str, reset: impl IntoElement, chips: Div) -> Div {
         col()
             .map(|d| {
                 if self.settings_arrange == Arrange::Columns {
@@ -11465,23 +11487,8 @@ impl MainView {
             .child(
                 row()
                     .gap_4()
-                    .child(div().flex_1().min_w_0().text_sm().child(item.name))
-                    .child(feel::gloss_when(
-                        changed,
-                        button(reset_id)
-                            .icon(app_icon("rotate-ccw"))
-                            .ghost()
-                            .small()
-                            .tooltip(say!("標準に戻す"))
-                            .when(!changed, |b| b.invisible().disabled(true))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if timed {
-                                    this.set_due_alert_timed(base, cx);
-                                } else {
-                                    this.set_due_alert_date(base, cx);
-                                }
-                            })),
-                    )),
+                    .child(div().flex_1().min_w_0().text_sm().child(name))
+                    .child(reset),
             )
             .child(chips)
     }
