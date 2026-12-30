@@ -113,6 +113,9 @@ keep() {
   if [ "$kind" = finger ]; then
     cp "$place/fingers.log" "$results/$name.log" || true
     $node scripts/phone-tests.mjs record "${GITHUB_RUN_ID:-0}" fingers "$place/fingers.log"
+    for picture in "$place"/finger-shots/*.png; do
+      if [ -f "$picture" ]; then cp "$picture" "$results/$name-${picture##*/}"; fi
+    done
     return
   fi
   cp "$place/navigation.log" "$results/$name.log" || true

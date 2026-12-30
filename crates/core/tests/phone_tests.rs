@@ -136,7 +136,7 @@ impl Phone {
                 &script,
                 r#"echo "${0##*/} ${*:2}|$MALAKT_ONLY|$MALAKT_PART" >> crates/ran
 case "$0 $*" in
-*finger-test.sh*) printf "Test Case '-[Fingers.FingerTest %s]' started.\n" "$2" > fingers.log; test "$2" != testW8dk ;;
+*finger-test.sh*) printf "Test Case '-[Fingers.FingerTest %s]' started.\n" "$2" > fingers.log; if [ "$2" = testW8dk ]; then mkdir finger-shots; : > finger-shots/flaw-1.png; exit 1; fi ;;
 *) echo "Test q7xk2m" > navigation.log; : > navigation-errors.log ;;
 esac"#,
             );
@@ -211,6 +211,9 @@ fn every_phone_test_runs_once_after_one_that_failed() {
     for log in ["chosen", "finger-testW8dk", "fingers-2", "navigation-0"] {
         assert!(phone.path(&format!("phone-results/{log}.log")).exists());
     }
+    assert!(phone
+        .path("phone-results/finger-testW8dk-flaw-1.png")
+        .exists());
     assert_eq!(
         phone.read("crates/ran").lines().collect::<Vec<_>>(),
         [
