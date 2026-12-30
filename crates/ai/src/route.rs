@@ -1,14 +1,90 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const PROMPT: &str = "あなたは、タスク管理アプリの AI bot の振り分け役です。\n\
-ユーザーは AI と話している途中で、AI が答え終わる前に次のメッセージを送りました。\n\
-今の会話の続き（今の話題への追加、補足、質問、訂正、やり直しの指示）なら CONTINUE、\n\
-今の会話と関係のない別の依頼なら NEW とだけ答えてください。\n\
-ただし、次のメッセージが新しい依頼ではなく、直前に送って待っている発言の扱いを変える指示なら、\n\
-別の会話（別スレッド、並列）でしてほしいという指示（「↑別スレッドがいいな」「さっきのは別でやって」）には MOVE_NEW、\n\
-今の会話の続きにしてほしいという指示（「↑やっぱり続きで」「さっきのは同じ会話で」）には MOVE_CONTINUE と答えてください。\n\
-移す発言が直前のものでないとき（「さっき貼ったリンクは別で」）は、待っている発言の [ ] の番号を MOVE_NEW 2 のように続けて書いてください。\n\
-ほかのことは書かないでください。";
+ユーザーは AI が作業している途中で、次のメッセージを送りました。次のどれか 1 つだけを答えてください。\n\
+CONTINUE: 今の作業に向けた発言で、作業を続けたまま届けるもの（追加の指示、補足、質問）。\n\
+REDIRECT: 今の手順を中断して方針を変える指示（「違う」「そうじゃなくて」「やめてこうして」）。\n\
+NEXT: 今の作業が終わってから次にやる依頼（「終わったら」「そのあとで」「次は」）。\n\
+NEW: 今の作業と関係のない別の話題。\n\
+STATUS: 今の作業の進み具合や状況をたずねるだけの発言。\n\
+ただし、直前に送って待っている発言の扱いを変える指示なら、\n\
+別の会話（別スレッド、並列）でしてほしいときは MOVE_NEW、今の会話の続きにしてほしいときは MOVE_CONTINUE と答えてください。\n\
+移す発言が直前のものでないときは、待っている発言の [ ] の番号を MOVE_NEW 2 のように続けて書いてください。\n\
+決めきれないときは CONTINUE と答えてください。ほかのことは書かないでください。";
+
+pub const REDIRECT_NOTE: &str = "ユーザーが方針を変えたので、前の手順を中断しました。\
+それまでに読んだ中身やできた所を生かし、次の発言の方針で作業を続けてください。";
+
+pub const ASIDE_PROMPT: &str = "あなたは、作業中の AI bot の代わりに、ユーザーの途中の質問に答える役です。\n\
+下の会話と作業の記録だけを読み、今していること、終わったこと、うまくいっていないことを日本語で短く答えてください。\n\
+作業は別の流れで続いています。ツールは使わず、次の指示を求めないでください。記録にないことは言わないでください。";
+
+const ASIDE_LINES: usize = 60;
+const ASIDE_CHARS: usize = 600;
+const PROGRESS_CHARS: usize = 24;
+
+pub fn asks_progress(text: &str) -> bool {
+    const ASKS: [&str; 10] = [
+        "どんな感じ",
+        "どんなかんじ",
+        "どうなってる",
+        "どうなった",
+        "どこまで進",
+        "どこまでいった",
+        "どこまでできた",
+        "進捗",
+        "進み具合",
+        "順調",
+    ];
+    const ORDERS: [&str; 7] = ["して", "直", "作", "調べ", "追加", "変え", "消"];
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    cleaned.chars().count() <= PROGRESS_CHARS
+        && ASKS.iter().any(|ask| cleaned.contains(ask))
+        && !ORDERS.iter().any(|order| cleaned.contains(order))
+}
+
+fn record_line(item: &Value, now: i64) -> Option<String> {
+    let text = item["t"].as_str()?;
+    let text = match text.char_indices().nth(ASIDE_CHARS) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    };
+    Some(match item["k"].as_str()? {
+        "user" => format!("ユーザー: {text}"),
+        "assistant" => format!("AI: {text}"),
+        "notice" => format!("お知らせ: {text}"),
+        "error" => format!("エラー: {text}"),
+        "tool" => match item["s"].as_str() {
+            Some("running") => {
+                let secs = (now - item["since"].as_i64().unwrap_or(now)).max(0) / 1000;
+                format!("作業（実行中、{secs}秒経過）: {text}")
+            }
+            Some("done") => format!("作業（完了）: {text}"),
+            _ => format!("作業（失敗）: {text}"),
+        },
+        _ => return None,
+    })
+}
+
+pub fn aside_question(items: &[Value], now: i64, next: &str) -> String {
+    let mut lines: Vec<String> = items
+        .iter()
+        .rev()
+        .filter(|item| item["aside"].is_null())
+        .filter_map(|item| record_line(item, now))
+        .take(ASIDE_LINES)
+        .collect();
+    lines.reverse();
+    format!(
+        "会話と作業の記録:\n{}\n\n途中の質問:\n{next}",
+        lines.join("\n")
+    )
+}
+
+pub fn aside_note(asked: &str, answer: &str) -> String {
+    format!("ユーザーの途中の質問「{asked}」には、別の流れで次のように答えました: {answer}")
+}
 
 fn route_target(answer: &str) -> Option<u64> {
     let at = answer.find("MOVE")?;
@@ -25,6 +101,9 @@ pub enum Route {
     Continue,
     New,
     Move(Moved, Option<u64>),
+    Status,
+    Next,
+    Redirect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,12 +115,18 @@ pub enum Moved {
 impl Route {
     pub fn read(answer: &str) -> Self {
         let answer = answer.to_uppercase();
-        if answer.contains("MOVE") {
+        if answer.contains("STATUS") {
+            Self::Status
+        } else if answer.contains("MOVE") {
             let to = match answer.contains("NEW") {
                 true => Moved::Parallel,
                 false => Moved::Continue,
             };
             Self::Move(to, route_target(&answer))
+        } else if answer.contains("REDIRECT") {
+            Self::Redirect
+        } else if answer.contains("NEXT") {
+            Self::Next
         } else if answer.contains("NEW") {
             Self::New
         } else {
@@ -359,5 +444,48 @@ mod tests {
         ] {
             assert!(!is_stop(text), "{text}");
         }
+    }
+
+    #[test]
+    fn each_answer_of_the_router_is_read() {
+        for (answer, route) in [
+            ("CONTINUE", Route::Continue),
+            ("redirect", Route::Redirect),
+            ("NEXT", Route::Next),
+            ("NEW", Route::New),
+            ("STATUS", Route::Status),
+            ("q7xk2mvp", Route::Continue),
+        ] {
+            assert_eq!(Route::read(answer), route, "{answer}");
+        }
+    }
+
+    #[test]
+    fn only_a_short_question_about_progress_is_one() {
+        for text in ["今どんな感じ？", "進捗は", "どこまで進んだ？"] {
+            assert!(asks_progress(text), "{text}");
+        }
+        for text in [
+            "進捗の表を作って",
+            "吾輩は猫である",
+            "吾輩は猫である。名前はまだ無い。どこで生れたか進捗",
+        ] {
+            assert!(!asks_progress(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_question_aside_carries_the_talk_and_the_work_so_far() {
+        let items = [
+            serde_json::json!({"k": "user", "t": "吾輩は猫である"}),
+            serde_json::json!({"k": "tool", "t": "q7xk2mvp", "s": "running", "since": 1000}),
+            serde_json::json!({"k": "assistant", "t": "名前はまだ無い", "aside": true}),
+        ];
+        let question = aside_question(&items, 61_000, "どこで生れたか");
+        assert_eq!(
+            question,
+            "会話と作業の記録:\nユーザー: 吾輩は猫である\n\
+             作業（実行中、60秒経過）: q7xk2mvp\n\n途中の質問:\nどこで生れたか"
+        );
     }
 }

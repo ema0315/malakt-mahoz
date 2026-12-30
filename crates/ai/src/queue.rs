@@ -59,6 +59,8 @@ pub enum Shift {
     Kept,
     Start(u64),
     Back(u64),
+    Aside(u64),
+    Redirect(u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -68,6 +70,7 @@ pub enum Sent<P> {
     Queued(u64),
     Moved(Shift),
     Stopped,
+    Aside(Said<P>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,11 +93,14 @@ struct Parallel<P> {
 pub struct Queue<P> {
     splits: bool,
     routes: bool,
+    asides: bool,
     sent: u64,
     routing: Vec<Routing<P>>,
     queued: Vec<Said<P>>,
     parallel: Vec<Parallel<P>>,
     unread: Vec<Said<P>>,
+    aside: Vec<Said<P>>,
+    later: Vec<u64>,
     stopped: bool,
 }
 
@@ -103,11 +109,14 @@ impl<P> Queue<P> {
         Self {
             splits,
             routes: true,
+            asides: true,
             sent: 0,
             routing: Vec::new(),
             queued: Vec::new(),
             parallel: Vec::new(),
             unread: Vec::new(),
+            aside: Vec::new(),
+            later: Vec::new(),
             stopped: false,
         }
     }
@@ -122,6 +131,10 @@ impl<P> Queue<P> {
 
     pub fn set_routes(&mut self, routes: bool) {
         self.routes = routes;
+    }
+
+    pub fn set_asides(&mut self, asides: bool) {
+        self.asides = asides;
     }
 
     fn said(&mut self, text: &str, body: P) -> Said<P> {
@@ -144,6 +157,9 @@ impl<P> Queue<P> {
         if !has_files && route::is_stop(text) {
             self.stop(bot);
             return Sent::Stopped;
+        }
+        if self.asides && !has_files && route::asks_progress(text) {
+            return Sent::Aside(self.said(text, body));
         }
         if !has_files {
             if let Some(shift) = route::reroute(text).and_then(|to| self.moves(to, None)) {
@@ -211,6 +227,18 @@ impl<P> Queue<P> {
                 self.queued.push(said);
             }
             Ok(Route::Continue) => self.queued.push(said),
+            Ok(Route::Status) => {
+                self.aside.push(said);
+                return (Shift::Aside(id), None);
+            }
+            Ok(Route::Next) => {
+                self.later.push(id);
+                self.queued.push(said);
+            }
+            Ok(Route::Redirect) => {
+                self.queued.push(said);
+                return (Shift::Redirect(id), None);
+            }
             Err(why) => {
                 self.queued.push(said);
                 let why = say!("振り分けられなかったので、続きとして送ります: {why}", why);
@@ -218,6 +246,11 @@ impl<P> Queue<P> {
             }
         }
         (Shift::Kept, None)
+    }
+
+    pub fn take_aside(&mut self, id: u64) -> Option<Said<P>> {
+        let at = self.aside.iter().position(|said| said.id == id)?;
+        Some(self.aside.remove(at))
     }
 
     fn moves(&mut self, to: Moved, target: Option<u64>) -> Option<Shift> {
@@ -301,6 +334,12 @@ impl<P> Queue<P> {
 
     pub fn first(&self) -> Option<&Said<P>> {
         self.queued.first()
+    }
+
+    pub fn next_steer(&self) -> Option<&Said<P>> {
+        self.queued
+            .iter()
+            .find(|said| !self.later.contains(&said.id))
     }
 
     pub fn take_first(&mut self) -> Option<Said<P>> {
@@ -759,5 +798,41 @@ mod tests {
             opened.take_notes(),
             ["名前はまだ無い", "どこで生れたか", "薄暗いじめじめした所"].map(unread_note)
         );
+    }
+
+    #[test]
+    fn a_message_for_after_the_work_is_not_read_in_the_middle_of_it() {
+        let mut queue = queue();
+        let next = think(&mut queue, "名前はまだ無い");
+        assert_eq!(queue.routed(next, Ok(Route::Next)), (Shift::Kept, None));
+        assert_eq!(queue.wait_of(next), Some(Wait::Queued));
+        assert!(queue.next_steer().is_none());
+        let now = follow(&mut queue, "どこで生れたか");
+        assert_eq!(queue.next_steer().map(|said| said.id), Some(now));
+        assert_eq!(texts(&mut queue), ["名前はまだ無い", "どこで生れたか"]);
+    }
+
+    #[test]
+    fn a_change_of_direction_asks_to_interrupt_the_work() {
+        let mut queue = queue();
+        let id = think(&mut queue, "名前はまだ無い");
+        let routed = queue.routed(id, Ok(Route::Redirect));
+        assert_eq!(routed, (Shift::Redirect(id), None));
+        assert_eq!(queue.wait_of(id), Some(Wait::Queued));
+    }
+
+    #[test]
+    fn a_question_about_progress_is_answered_aside_without_waiting() {
+        let mut queue = queue();
+        let sent = queue.send("今どんな感じ？", "q7xk2mvp", false, Bot::Thinking);
+        assert!(matches!(sent, Sent::Aside(_)), "{sent:?}");
+        assert_eq!(queue.waits(), 0);
+        let id = think(&mut queue, "名前はまだ無い");
+        assert_eq!(
+            queue.routed(id, Ok(Route::Status)),
+            (Shift::Aside(id), None)
+        );
+        assert_eq!(queue.take_aside(id).map(|said| said.id), Some(id));
+        assert_eq!(queue.waits(), 0);
     }
 }

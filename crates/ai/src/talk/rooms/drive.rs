@@ -279,6 +279,17 @@ pub(super) fn coordinate(
     bot: &str,
     question: String,
 ) -> Result<Route, String> {
+    let (answer, _) = consult(inner, chat, bot, PROMPT, question)?;
+    Ok(Route::read(&answer))
+}
+
+pub(super) fn consult(
+    inner: &Arc<Inner>,
+    chat: &str,
+    bot: &str,
+    system: &'static str,
+    question: String,
+) -> Result<(String, String), String> {
     let host = inner.host.clone();
     let (chat, bot) = (chat.to_owned(), bot.to_owned());
     Stop::default().unless(&|_| {}, move |_| {
@@ -286,7 +297,7 @@ pub(super) fn coordinate(
         let ask = Ask {
             model: &coordinator.model,
             effort: Effort::Default,
-            system: PROMPT,
+            system,
             tools: &[],
             plugins: &[],
             window: None,
@@ -304,7 +315,7 @@ pub(super) fn coordinate(
         match (done, heard.into_inner()) {
             (Err(Halt::Failed(why)), _) | (Ok(_), (_, Some(why))) => Err(why),
             (Err(Halt::Stopped), _) => Err(malakt_words::tell(BROKEN).into()),
-            (Ok(_), (answer, None)) => Ok(Route::read(&answer)),
+            (Ok(_), (answer, None)) => Ok((answer, coordinator.model.clone())),
         }
     })
 }
@@ -547,7 +558,10 @@ impl Seat {
                 self.change(|room| {
                     room.writing.clear();
                     let last = room.items.last_mut();
-                    match last.filter(|item| joined && item["k"] == "assistant") {
+                    let same = |item: &&mut Value| {
+                        joined && item["k"] == "assistant" && item["aside"].is_null()
+                    };
+                    match last.filter(same) {
                         Some(item) => {
                             let before = item["t"].as_str().unwrap_or_default();
                             item["t"] = format!("{before}{text}").into();
@@ -632,7 +646,7 @@ impl Seat {
                 let mut rooms = open(&self.inner.rooms);
                 let room = self.inner.own(&mut rooms, &self.chat, self.serial);
                 room.and_then(|room| {
-                    let said = room.queue.first()?.clone();
+                    let said = room.queue.next_steer()?.clone();
                     let row = room.row_of(said.id);
                     Some((said, row))
                 })
@@ -648,10 +662,10 @@ impl Seat {
                 break;
             };
             let read = self.change(|room| {
-                let same = room.queue.first();
+                let same = room.queue.next_steer();
                 let same = same.is_some_and(|now| now.id == said.id && now.text == message.text);
                 if same {
-                    room.queue.take_first();
+                    room.queue.cancel(said.id);
                     show_unread_links(room, failed);
                 }
                 same
@@ -704,7 +718,8 @@ impl Seat {
                 Err(TryRecvError::Empty) => {}
             }
             let room = self.inner.own(&mut rooms, &self.chat, self.serial);
-            if room.is_some_and(|room| room.queue.first().is_some() || !room.edits.is_empty()) {
+            if room.is_some_and(|room| room.queue.next_steer().is_some() || !room.edits.is_empty())
+            {
                 if heard.get_or_insert_with(Instant::now).elapsed() >= HEARD_GRACE {
                     break;
                 }

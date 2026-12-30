@@ -1600,3 +1600,29 @@ fn a_failed_answer_is_asked_again_without_another_message_of_the_user() {
         .contains("もう一度答えてください"));
     assert!(rooms.again(CHAT).is_err());
 }
+
+#[test]
+fn a_question_about_progress_is_answered_while_the_work_goes_on() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok(REPLY)));
+    thinking(&rooms);
+    say(&rooms, "今どんな感じ？");
+    let state = until(&rooms, |state| texts(state).contains(&("bot", REPLY)));
+    assert!(state.running);
+    assert_eq!(wait_of(&state, 2), None);
+    rooms.stop(CHAT);
+    ended(&rooms);
+}
+
+#[test]
+fn a_change_of_direction_interrupts_and_goes_on_with_the_new_message() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.route = Some(Ok("REDIRECT")));
+    thinking(&rooms);
+    mock.answers(SECOND, reply(REPLY, &[]));
+    say(&rooms, SECOND);
+    until(&rooms, |state| texts(state).contains(&("bot", REPLY)));
+    ended(&rooms);
+    let sent = mock.sent();
+    assert!(sent.last().unwrap().to_string().contains("方針を変えた"));
+}
