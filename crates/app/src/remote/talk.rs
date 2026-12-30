@@ -1,5 +1,6 @@
 use malakt_words::{mark, say, tell};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -25,6 +26,7 @@ pub(super) struct Talking {
     from: usize,
     opened: bool,
     marks: BTreeMap<usize, String>,
+    waits: RefCell<HashMap<usize, u64>>,
     asked: Option<String>,
     asks: u64,
     told: Value,
@@ -82,8 +84,13 @@ impl Talking {
     fn mine(&self, seen: &Glance<'_>, at: usize, text: &str, files: Value, cx: &App) -> Value {
         let shared = ai::shared(cx);
         let parallel = &shared.read(cx).parallel;
+        let id = seen.waiting_id(at, parallel, cx);
+        if let Some(id) = id {
+            self.waits.borrow_mut().insert(at, id);
+        }
         let wait = seen.waiting_at(at, parallel, cx).map(|waiting| {
             let mut wait = waits(&waiting, self.session.read(cx));
+            wait["said"] = json!(id);
             if let Waiting::Parallel { at: own, .. } = waiting {
                 if parallel[own].session.read(cx).thread.is_some() {
                     wait["thread"] = json!(at);
@@ -98,6 +105,7 @@ impl Talking {
     }
 
     fn rows(&self, cx: &App) -> Vec<Value> {
+        self.waits.borrow_mut().clear();
         let session = self.session.read(cx);
         let Some(seen) = session.glance(&self.chat) else {
             return Vec::new();
@@ -243,22 +251,30 @@ impl Remote {
         }
         if what == "waiting" {
             let at = ask["at"].as_u64().unwrap_or(u64::MAX) as usize;
-            let seen = session
-                .read(cx)
-                .glance(chat)
-                .map(|seen| match seen.items.get(at) {
-                    Some(Item::User(text)) => ask["text"] == text.as_ref(),
-                    Some(Item::Files(_)) => ask["text"] == "" && seen.files_alone(at),
-                    _ => false,
-                });
+            let said = ask["said"]
+                .as_u64()
+                .or_else(|| talking.waits.borrow().get(&at).copied());
+            let parallel = &ai::shared(cx).read(cx).parallel;
+            let glance = session.read(cx).glance(chat);
+            let at = said
+                .zip(glance.as_ref())
+                .and_then(|(id, seen)| seen.waiting_row(id, parallel, cx))
+                .unwrap_or(at);
+            let id = said.or_else(|| glance.as_ref()?.waiting_id(at, parallel, cx));
+            let seen = glance.map(|seen| match seen.items.get(at) {
+                Some(Item::User(text)) => ask["text"] == text.as_ref(),
+                Some(Item::Files(_)) => ask["text"] == "" && seen.files_alone(at),
+                _ => false,
+            });
             (seen == Some(true)).then_some(()).ok_or(tell(MOVED))?;
+            let id = id.ok_or(tell(MOVED))?;
             let act = ask["act"].as_str().unwrap_or_default();
             session.update(cx, |session, cx| {
                 session.reached_afar(chat, cx, |session, cx| match act {
-                    "now" => session.waiting_now(at, cx),
-                    "parallel" => session.waiting_to_parallel(at, cx),
-                    "back" => session.waiting_back(at, cx),
-                    _ => session.cancel_waiting(at, cx),
+                    "now" => session.waiting_now(id, cx),
+                    "parallel" => session.waiting_to_parallel(id, cx),
+                    "back" => session.waiting_back(id, cx),
+                    _ => session.unqueue(id, cx),
                 })
             });
             return Ok(Value::Null);
@@ -344,6 +360,7 @@ impl Remote {
             from,
             opened,
             marks: BTreeMap::new(),
+            waits: RefCell::default(),
             asked: None,
             asks: 0,
             told: Value::Null,
@@ -371,6 +388,7 @@ impl Remote {
         }
         let text = ask["text"].as_str().unwrap_or_default();
         let rewrites = ask["edit"].as_u64().map(|at| at as usize);
+        let said = ask["said"].as_u64();
         let bot = ask["bot"].as_str().unwrap_or_default();
         let own = |talk: &Talking| talk.chat == chat && talk.line.id == line.id;
         let known = self.talks.iter().position(own);
@@ -424,9 +442,13 @@ impl Remote {
         let before = counts(&session, cx);
         let files = ask["files"].as_array().map_or(&[][..], Vec::as_slice);
         let again = ask["again"] == true;
+        let said = said.or_else(|| {
+            let talk = &self.talks[known?];
+            talk.waits.borrow().get(&rewrites?).copied()
+        });
         let send = |session: &mut Session, cx: &mut Context<Session>| match rewrites {
             None if again => session.again_from_phone(workspace, cx),
-            Some(at) => session.edit_from_phone(at, text, place.into(), workspace, cx),
+            Some(at) => session.edit_from_phone(said, at, text, place.into(), workspace, cx),
             None => session.with_files_from_phone(files, cx, |session, cx| {
                 session.send_from_phone(text, place.into(), workspace, cx)
             })?,
