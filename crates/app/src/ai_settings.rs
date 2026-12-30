@@ -286,7 +286,7 @@ impl AiRow {
     pub fn note(self) -> Option<&'static str> {
         Some(match self {
             AiRow::Coordinator => say!("考え中に送ったメッセージの振り分け"),
-            AiRow::AutoRun => say!("コマンド実行とタスク削除を確認なしで行う"),
+            AiRow::AutoRun => say!("コマンド実行を確認なしで行う"),
             AiRow::Routines => say!("bot への指示を定期実行"),
             AiRow::Schedules => {
                 say!("タスクを定期作成")

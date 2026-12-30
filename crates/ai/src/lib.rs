@@ -39,6 +39,7 @@ pub mod gauge;
 pub mod github;
 #[cfg(feature = "desktop")]
 mod handing;
+pub mod harm;
 #[cfg(feature = "desktop")]
 pub mod http;
 #[cfg(all(feature = "desktop", any(windows, test)))]

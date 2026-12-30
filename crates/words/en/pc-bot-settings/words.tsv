@@ -11,7 +11,7 @@ AI のタブのシェル	Shell for AI tabs
 ACP のシェル	ACP shell
 最近の通知	Recent notifications
 考え中に送ったメッセージの振り分け	Sorts messages sent while the bot is thinking
-コマンド実行とタスク削除を確認なしで行う	Runs commands and deletes tasks without asking
+コマンド実行を確認なしで行う	Runs commands without asking
 bot への指示を定期実行	Runs instructions for a bot on a schedule
 タスクを定期作成	Creates tasks on a schedule
 リンクを読んでタイトルと説明を整える	Reads links and tidies the title and description

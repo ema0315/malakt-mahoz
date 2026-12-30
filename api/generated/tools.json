@@ -4940,7 +4940,7 @@
           },
           "auto_run": {
             "type": "boolean",
-            "description": "コマンドの実行と削除を確認なしで行う"
+            "description": "コマンドの実行を確認なしで行う。削除は確認する"
           },
           "catch_os": {
             "type": "boolean",
