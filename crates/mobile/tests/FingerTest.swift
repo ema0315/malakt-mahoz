@@ -130,6 +130,10 @@ final class FingerTest: XCTestCase {
     @MainActor private func start() {
         touch("first-look-done")
         wait("closed first look") { !thing("first-look-done").exists }
+        if thing("tutorial-dismiss").waitForExistence(timeout: 5) {
+            touch("tutorial-dismiss")
+            wait("closed the offer of the tutorial") { !thing("tutorial-dismiss").exists }
+        }
     }
 
     @MainActor private func launch() {
