@@ -30,9 +30,9 @@ fn after(item: &Item) -> Option<Item> {
             image: false,
         }]),
         Item::Files(_) => Item::Made(vec![ShownFile {
-            name: "t4hz9w.png".into(),
+            name: "p6wd2k.mp3".into(),
             path: PathBuf::new(),
-            image: true,
+            image: false,
         }]),
         Item::Made(_) => Item::Assistant("名前はまだ無い。".into()),
         Item::Assistant(_) => Item::Choices(vec!["y64ncr".into(), "rsv9ct".into()]),
@@ -78,7 +78,7 @@ fn every_item() -> Vec<Item> {
     std::iter::successors(Some(first), after).collect()
 }
 
-fn phone_kinds() -> Vec<String> {
+fn phone_rows() -> Vec<(String, bool)> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w4n9zt");
     let mut s = Store::open(&path).unwrap();
@@ -95,16 +95,19 @@ fn phone_kinds() -> Vec<String> {
     let rows = told["rows"].as_array();
     rows.unwrap_or_else(|| panic!("{told}"))
         .iter()
-        .map(|row| row["kind"].as_str().unwrap().to_owned())
+        .map(|row| {
+            let kind = row["kind"].as_str().unwrap().to_owned();
+            (kind, row["made"] == true)
+        })
         .collect()
 }
 
 #[test]
 fn every_row_of_a_desktop_chat_has_its_own_row_on_the_phone() {
-    let kinds = phone_kinds();
-    assert_eq!(kinds.len(), every_item().len(), "{kinds:?}");
-    let different: BTreeSet<&String> = kinds.iter().collect();
-    assert_eq!(different.len(), kinds.len(), "{kinds:?}");
+    let rows = phone_rows();
+    assert_eq!(rows.len(), every_item().len(), "{rows:?}");
+    let different: BTreeSet<&(String, bool)> = rows.iter().collect();
+    assert_eq!(different.len(), rows.len(), "{rows:?}");
 }
 
 #[test]
@@ -120,8 +123,9 @@ fn both_phones_draw_every_row_of_a_chat() {
     };
     let turned = list(&android, "val TURNS = setOf(", ')');
     let sorted = list(&ios, "static let kinds: Set<String> = [", ']');
-    let missing: Vec<String> = phone_kinds()
+    let missing: Vec<String> = phone_rows()
         .into_iter()
+        .map(|(kind, _)| kind)
         .filter(|kind| kind != "bot")
         .flat_map(|kind| {
             let quoted = format!("\"{kind}\"");
