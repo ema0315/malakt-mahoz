@@ -1227,17 +1227,20 @@ impl Rooms {
                 let id = said.id;
                 room.show(&said);
                 self.0.aside(room, chat, said);
+                room.keep(chat, &*self.0.store);
                 SentAs::Routing.with(Some(id))
             }
             queue::Sent::Routing(id) => {
                 let body = message;
                 room.show(&Said { id, text, body });
                 self.0.route(room, chat, id);
+                room.keep(chat, &*self.0.store);
                 SentAs::Routing.with(Some(id))
             }
             queue::Sent::Queued(id) => {
                 let body = message;
                 room.show(&Said { id, text, body });
+                room.keep(chat, &*self.0.store);
                 SentAs::Queued.with(Some(id))
             }
         };
