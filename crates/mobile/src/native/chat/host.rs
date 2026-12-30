@@ -14,7 +14,7 @@ use malakt_ai::talk::{
 };
 use malakt_ai::tools::THREAD_NOTE;
 use malakt_ai::usage::Tokens;
-use malakt_ai::wire::{Media, ToolCall, Turn as Said};
+use malakt_ai::wire::{ToolCall, Turn as Said};
 use malakt_core::chats::{self, ThreadOf};
 use malakt_core::{lock, now_ms, Store};
 use malakt_words::{say, tell};
@@ -684,6 +684,7 @@ impl Phone {
         }
         let window = usage::seen_window(v, &model);
         let chat_stream = line::stream(v);
+        let media = line::media(v, &model);
         let mut voice = self.voice(chat, seat, model.clone(), effort);
         voice.turn = Some(turn);
         voice.turns = start.turns.to_vec();
@@ -696,7 +697,7 @@ impl Phone {
             tools: malakt_ai::toolbox::offered(all),
             plugins: hands.plugins(),
             window,
-            media: Media::All,
+            media,
             chat_stream,
             show_writing: true,
             line: Arc::new(voice),

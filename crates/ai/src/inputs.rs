@@ -67,7 +67,14 @@ pub fn takes(provider: Provider, model: &str, input: &str) -> Option<bool> {
     found(&catalog, provider, model, input)
 }
 
+type Get = dyn Fn(&str) -> Result<String, String> + Send;
+
+#[cfg(feature = "desktop")]
 pub fn start(path: PathBuf) {
+    start_with(path, Box::new(|url| crate::http::get_text(url, &[])));
+}
+
+pub fn start_with(path: PathBuf, get: Box<Get>) {
     std::thread::spawn(move || {
         let kept = std::fs::read(&path)
             .ok()
@@ -84,7 +91,7 @@ pub fn start(path: PathBuf) {
         if have && fresh {
             return;
         }
-        let Ok(text) = crate::http::get_text(crate::usage::PRICES_URL, &[]) else {
+        let Ok(text) = get(crate::usage::PRICES_URL) else {
             return;
         };
         let Ok(catalog) = serde_json::from_str::<Value>(&text) else {

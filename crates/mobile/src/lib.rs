@@ -435,6 +435,7 @@ pub extern "system" fn Java_app_malakt_mobile_Main_call(
     let mut run = || -> jni::errors::Result<_> {
         let path: String = env.get_string(&path)?.into();
         let input: String = env.get_string(&input)?.into();
+        native::chat::know_models(std::path::Path::new(&path));
         Ok(env.new_string(request(&path, &input))?.into_raw())
     };
     run().unwrap_or(std::ptr::null_mut())
@@ -448,6 +449,7 @@ mod ios {
     unsafe extern "C" fn malakt_call(path: *const c_char, input: *const c_char) -> *mut c_char {
         let path = CStr::from_ptr(path).to_string_lossy();
         let input = CStr::from_ptr(input).to_string_lossy();
+        super::native::chat::know_models(std::path::Path::new(path.as_ref()));
         CString::new(super::request(&path, &input))
             .unwrap()
             .into_raw()
