@@ -134,7 +134,7 @@ fun LockScreen(m: Mobile, locked: Boolean) {
                 Box(Modifier.testTag("lock-shadow").size(58.dp, 6.dp).drawBehind { drawOval(shade) })
             }
             Txt(greeting(m.greeting), Modifier.padding(horizontal = s(4)), size = 2f, bold = true, align = TextAlign.Center)
-            Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { if (m.locked) activity.authenticate(null) }
+            Btn(tr("ロックを解除して続ける"), "fingerprint-pattern", fill = Fill.Primary, tag = "unlock", wraps = true) { if (m.locked) activity.authenticate(null) }
         } else NeedsLock(m)
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {

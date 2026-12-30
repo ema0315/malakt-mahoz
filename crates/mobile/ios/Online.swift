@@ -47,7 +47,7 @@ private struct GithubSetting: View {
                 }
             }
             if place != "phone" { PcAccount(m: m).id(place) } else if let account = github.saved { joined(account) } else if github.waiting { waiting } else {
-                Btn(tr("GitHub で続ける"), size: .s, tag: "github-in") { github.signIn() }
+                Btn(tr("GitHub で続ける"), size: .s, tag: "github-in", whole: true) { github.signIn() }
             }
         }
     }

@@ -63,7 +63,7 @@ fun TutorialCard(m: Mobile, modifier: Modifier = Modifier) {
             }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
                 Btn(tr("閉じる"), fill = Fill.Ghost, tag = "tutorial-dismiss") { m.closeTutorial() }
-                Btn(tr("チュートリアルを始める"), modifier = Modifier.weight(1f), fill = Fill.Primary, tag = "tutorial-start") { m.startTutorial() }
+                Btn(tr("チュートリアルを始める"), modifier = Modifier.weight(1f), fill = Fill.Primary, tag = "tutorial-start", wraps = true) { m.startTutorial() }
             }
         }
     }

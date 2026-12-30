@@ -262,9 +262,11 @@ val LocalLayers = staticCompositionLocalOf<Layers> { error("layers") }
 fun Layer.Holds(typed: Boolean) = SideEffect { this.typed = typed }
 
 @Composable
-fun Foot(content: @Composable RowScope.() -> Unit) = Row(
-    Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2), Alignment.End), Alignment.CenterVertically, content,
-)
+fun Foot(content: @Composable RowScope.() -> Unit) = CompositionLocalProvider(LocalFooted provides true) {
+    Wrap(Modifier.fillMaxWidth(), end = true, content = content)
+}
+
+val LocalFooted = staticCompositionLocalOf { false }
 
 fun Modifier.covered(on: Boolean) = if (on) clearAndSetSemantics { } else this
 
