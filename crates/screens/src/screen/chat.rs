@@ -417,7 +417,7 @@ fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
             let chips = list(turn, "refs").iter().map(|one| sent_ref(ctx.s, one));
             json!({"kind":"refs","at":at,"rows":chips.collect::<Vec<_>>()})
         }
-        Some("files") => {
+        Some("files" | "made") => {
             let files = list(turn, "f").iter().enumerate().map(|(n, file)| {
                 let name = text(&file["name"]);
                 json!({"n":n,"icon":file_icon(&name),"name":name,"image":file["image"] == true})

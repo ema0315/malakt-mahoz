@@ -46,6 +46,8 @@ mod handing;
 pub mod harm;
 #[cfg(feature = "desktop")]
 pub mod http;
+#[cfg(feature = "desktop")]
+pub mod imagine;
 #[cfg(all(feature = "desktop", any(windows, test)))]
 mod job;
 #[cfg(feature = "desktop")]
