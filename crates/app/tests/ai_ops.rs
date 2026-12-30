@@ -186,6 +186,13 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     let (result, error) = world.last_result();
     assert!(error && result.contains("list_fonts"), "{result}");
     cx.update(|cx| assert_eq!(theme::density(cx), Density::Compact));
+}
+
+#[gpui_kit::test]
+fn the_ai_saves_and_deletes_a_theme_and_changes_the_layout(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
 
     world.call("save_theme", json!({"name": "だ彼の"}), "保存しました。");
     say(cx, window, &pane, "今の見た目を「だ彼の」で保存して");
@@ -520,7 +527,7 @@ fn the_ai_writes_its_own_skills(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
+fn the_ai_edits_workspaces_and_people(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let ws = store.create_workspace(None, "仕事").unwrap();
     let person = store.create_person("zcqb7stw", false).unwrap();
@@ -577,6 +584,13 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
             .iter()
             .any(|p| p.name == "zcqb7stwさん"))
     });
+}
+
+#[gpui_kit::test]
+fn the_ai_exports_data_and_asks_before_overwriting(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("backup.zip");
@@ -607,7 +621,7 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_ai_uses_saved_layouts(cx: &mut TestAppContext) {
+fn the_ai_saves_and_renames_layouts(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
@@ -630,6 +644,7 @@ fn the_ai_uses_saved_layouts(cx: &mut TestAppContext) {
     say(cx, window, &pane, "名前を 1 画面にして");
     let (result, error) = world.last_result();
     assert!(error && result.contains("もうあります"), "{result}");
+    let saved = cx.update(|cx| view.read(cx).pane_presets[0].1.clone());
     world.call(
         "pane",
         json!({"action": "rename_layout", "name": "配置 1", "new_name": "作業"}),
@@ -650,7 +665,26 @@ fn the_ai_uses_saved_layouts(cx: &mut TestAppContext) {
             .map(|(n, _)| n.clone())
             .collect();
         assert_eq!(names, vec!["配置 1".to_string()]);
+        assert_eq!(view.read(cx).pane_presets[0].1, saved);
     });
+}
+
+#[gpui_kit::test]
+fn the_ai_uses_saved_layouts(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    let panes = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.panes().len());
+
+    world.call(
+        "pane",
+        json!({"action": "load_layout", "name": "左に 1 つ、右に 2 つ"}),
+        "うだこの書。",
+    );
+    say(cx, window, &pane, "3 つに分けて");
+    assert_eq!(panes(cx), 3);
+    world.call("pane", json!({"action": "save_layout"}), "保存しました。");
+    say(cx, window, &pane, "この配置を保存して");
     world.call(
         "pane",
         json!({"action": "load_layout", "name": "1 画面"}),
