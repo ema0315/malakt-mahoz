@@ -381,6 +381,7 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
             view.resignFirstResponder()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak view] in
                 view?.becomeFirstResponder()
+                if let field = view as? FocusField, field.window == nil { field.focus?.wanted = true }
                 InputKeeper.turning = false
             }
         }
@@ -436,7 +437,10 @@ final class FocusField: UITextField {
         if window == nil { removals += 1 }
         guard window != nil, let focus, focus.wanted else { return }
         focus.wanted = false
-        DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.window == nil { focus.wanted = true } else { self.becomeFirstResponder() }
+        }
     }
 }
 
@@ -512,7 +516,10 @@ final class FocusArea: UITextView {
         super.didMoveToWindow()
         guard window != nil, let focus, focus.wanted else { return }
         focus.wanted = false
-        DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.window == nil { focus.wanted = true } else { self.becomeFirstResponder() }
+        }
     }
 }
 
