@@ -501,6 +501,22 @@ fn a_waiting_message_stays_below_the_rows_added_after_it() {
 }
 
 #[test]
+fn a_reaction_put_elsewhere_stays_on_a_message_that_moved_down() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    chats::react(&mut open(&store), CHAT, 1, "🎉").unwrap();
+    rooms.show_row(CHAT, "w5t2hx8b", json!({"k": "notice", "t": THIRD}));
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(REPLY, &[]));
+    ended(&rooms);
+    let kept = saved(&store, CHAT);
+    let items = kept["items"].as_array().unwrap();
+    let moved = items.iter().find(|item| item["t"] == SECOND).unwrap();
+    assert!(moved["r"].to_string().contains("🎉"), "{kept}");
+}
+
+#[test]
 fn a_follow_up_is_read_while_a_command_still_runs_and_the_result_follows() {
     let (rooms, mock, _) = rooms();
     mock.with(|world| world.holds = true);

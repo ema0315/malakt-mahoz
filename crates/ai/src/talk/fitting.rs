@@ -41,6 +41,7 @@ impl Talk {
                 true => compact::without_read_text(&self.turns),
                 false => Cow::Borrowed(self.turns.as_slice()),
             };
+            let held = super::seeing::seen(&held, line, tell, &mut self.unseen);
             let talking = self.shared || toolbox::is_talking(ask.tools);
             let agent = endpoint.wire == Wire::Cursor;
             let mut fitted = match (&self.fork, agent, talking) {
@@ -59,9 +60,9 @@ impl Talk {
                 said
             });
             let turns = said.as_deref().unwrap_or(turns);
-            let parts = compact::parts(ask.system, ask.tools, ask.plugins, turns);
-            let estimate = parts.iter().sum();
             let shown = super::seeing::seen(turns, line, tell, &mut self.unseen);
+            let parts = compact::parts(ask.system, ask.tools, ask.plugins, &shown);
+            let estimate = parts.iter().sum();
             match request(ask, &shown, &endpoint, line, tell, written) {
                 Err(error) if !line.stopped() && compact::is_overflow(&error) => {
                     if !compact::retries_left(attempt) {

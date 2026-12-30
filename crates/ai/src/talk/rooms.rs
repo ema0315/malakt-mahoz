@@ -286,6 +286,18 @@ fn take_changes(own: &mut Map<String, Value>, old: &Value, new: &Value, skip: &[
     }
 }
 
+fn seat_of(rows: &[Value], old: &Value, at: usize) -> Option<usize> {
+    let found = |row: &Value| {
+        row["k"] == old["k"]
+            && row["at"] == old["at"]
+            && talks::same_item(row) == talks::same_item(old)
+    };
+    match rows.get(at).is_some_and(found) {
+        true => Some(at),
+        false => rows.iter().position(found),
+    }
+}
+
 fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -407,13 +419,17 @@ impl Room {
             return;
         };
         let items = |chat: &Value| chat["items"].as_array().cloned().unwrap_or_default();
-        let changes = items(&old).into_iter().zip(items(&new));
-        for (own, (old, new)) in self.items.iter_mut().zip(changes) {
-            let seated = own["k"] == old["k"] && own["at"] == old["at"];
-            let own = own.as_object_mut();
-            let same = talks::same_item(&old) == talks::same_item(&new);
-            if let Some(own) = own.filter(|_| seated && same) {
-                take_changes(own, &old, &new, &["un"]);
+        let newer = items(&new);
+        for (at, old) in items(&old).iter().enumerate() {
+            let Some(new) = seat_of(&newer, old, at).map(|at| &newer[at]) else {
+                continue;
+            };
+            let seat = seat_of(&self.items, old, at).or_else(|| {
+                let own = self.items.get(at)?;
+                (own["k"] == old["k"] && own["at"] == old["at"]).then_some(at)
+            });
+            if let Some(own) = seat.and_then(|at| self.items[at].as_object_mut()) {
+                take_changes(own, old, new, &["un"]);
             }
         }
         let skip = [&OWN_KEYS[..], &[NOTES]].concat();

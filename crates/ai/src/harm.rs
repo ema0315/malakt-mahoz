@@ -673,17 +673,27 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn link(to: &std::path::Path, at: &std::path::Path) {
+        std::os::unix::fs::symlink(to, at).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn link(to: &std::path::Path, at: &std::path::Path) {
+        std::os::windows::fs::symlink_dir(to, at).unwrap();
+    }
+
     #[test]
     fn the_temporary_folder_is_told_by_its_letter_case_and_links() {
         let root = std::env::temp_dir().join(format!("q7xk2mvp-{}", malakt_core::new_id()));
         std::fs::create_dir_all(root.join("tmp")).unwrap();
         std::fs::create_dir_all(root.join("k3v")).unwrap();
-        std::os::unix::fs::symlink(root.join("k3v"), root.join("tmp/y9")).unwrap();
+        link(&root.join("k3v"), &root.join("tmp").join("y9"));
         let text = root.to_string_lossy().into_owned();
         let within = |path: String| scratch_path(&path, Some(&text));
         assert!(within(format!("{text}/tmp/k3v")));
         assert!(within(format!("{text}/tmp/*")));
-        assert!(!within(format!("{}/tmp/k3v", text.to_uppercase())));
+        let upper = format!("{}/tmp/k3v", text.to_uppercase());
+        assert_eq!(within(upper), cfg!(windows));
         assert!(!within(format!("{text}/tmp/y9/*")));
         std::fs::remove_dir_all(root).unwrap();
     }
