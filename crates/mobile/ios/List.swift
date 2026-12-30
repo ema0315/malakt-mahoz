@@ -103,17 +103,16 @@ private struct ListBody: View {
     var body: some View {
         let _ = look
         let rows = list.rows("rows")
+        let cards = Look.cards
         ScrollViewReader { reader in
             Scroll(fill: true) {
-                VStack(alignment: .leading, spacing: s(3)) {
-                    Head(m: m, window: window, scope: scope, list: list, add: add)
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            TabStrip(window: window, scope: scope, list: list)
-                            Filters(m: m, window: window, scope: scope, list: list)
-                        }
-                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
-                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)) }
+                VStack(alignment: .leading, spacing: s(1.25)) {
+                    if !list.rows("crumbs").isEmpty || !list.text("date").isEmpty || list.maybe("space") != nil {
+                        Head(m: m, window: window, list: list, scope: scope)
+                    }
+                    LazyVStack(alignment: .leading, spacing: cards ? s(1.25) : 0) {
+                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).modifier(Carded(on: cards)) }
+                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)).modifier(Carded(on: cards)) }
                         if rows.isEmpty { blank }
                         let first = pointed
                         ForEach(rows, id: \.rowKey) { row in
@@ -124,16 +123,19 @@ private struct ListBody: View {
                         }
                         if list.flag("more") && m.tutorial.text("task") != "add" { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
                         if m.edits {
-                            if m.tutorial.text("task") == "add" {
-                                TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                            VStack(alignment: .leading, spacing: 0) {
+                                if m.tutorial.text("task") == "add" {
+                                    TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                                }
+                                QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
                             }
-                            QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
+                            .modifier(Carded(on: cards))
                         }
                     }
-                    .pane(long: true)
+                    .modifier(Sheet(on: !cards))
                     .id("list-body")
                 }
-                .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
+                .padding(EdgeInsets(top: s(1.5), leading: EDGE, bottom: s(1.5), trailing: EDGE))
             }
             .accessibilityIdentifier("list")
             .onAppear { settle(list.strings("visible")) }
@@ -142,6 +144,7 @@ private struct ListBody: View {
             .onAppear { point(reader) }
             .onChange(of: m.tutorialAim) { _ in point(reader) }
             .onChange(of: m.tutorial.text("task")) { _ in point(reader) }
+            .afloat { Controls(m: m, window: window, scope: scope, list: list) }
         }
     }
 
@@ -155,8 +158,6 @@ private struct ListBody: View {
             }
         }
     }
-
-    private func add() { m.newTask(window, scope) }
 
     private func grow() { window.ask(scope, ["limit": window.query(scope).int("limit", 60) + 60]) }
 
@@ -175,7 +176,7 @@ private struct ListBody: View {
                 }
             }
         }
-        .padding(.vertical, s(8)).wide(.center).bottomLine()
+        .padding(.vertical, s(8)).wide(.center).modifier(Carded(on: Look.cards))
     }
 
     private var pointed: String? {
@@ -184,12 +185,24 @@ private struct ListBody: View {
     }
 
     @ViewBuilder private func line(_ row: Record, pointed: Bool) -> some View {
-        let cards = Look.cards
-        Group {
-            if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: cards) }
-            else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
+        if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: Look.cards) }
+        else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: Look.cards, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
+    }
+}
+
+private struct Controls: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let scope: String
+    let list: Record
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Filters(m: m, window: window, scope: scope, list: list)
+            TabStrip(window: window, scope: scope, list: list)
         }
-        .padding(.horizontal, cards ? s(2) : 0).padding(.vertical, cards ? s(1) : 0)
+        .pane(Round.pane, thick: .menu)
+        .padding(.horizontal, EDGE).padding(.bottom, s(1.5))
     }
 }
 
@@ -206,9 +219,8 @@ extension Mobile {
 private struct Head: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
-    let scope: String
     let list: Record
-    let add: () -> Void
+    let scope: String
 
     var body: some View {
         let crumbs = list.rows("crumbs")
@@ -221,16 +233,14 @@ private struct Head: View {
                 }
             }
             Push()
-            Cluster {
-                if let space = list.maybe("space") {
+            if let space = list.maybe("space") {
+                Cluster {
                     Btn(icon: "sliders-horizontal", fill: .ghost, size: .s, tip: tr("タスク追加時の初期値")) { m.spaceSettings(space.selfID) }
                     Btn(icon: "download", fill: .ghost, size: .s, tip: tr("エクスポート")) { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
                     Btn(icon: "upload", fill: .ghost, size: .s, tip: tr("インポート")) { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
                     Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteWorkspace(space.selfID) }
                 }
-                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: tr("統計")) { m.stats(scope) }
             }
-            if m.edits { Btn(tr("新しいタスク"), "plus", fill: .primary, run: add) }
         }
         .wide()
     }
@@ -285,17 +295,15 @@ private struct TabStrip: View {
 
     var body: some View {
         let _ = look
-        Side {
-            HStack(spacing: s(1)) {
-                ForEach(list.rows("tabs"), id: \.selfID) { tab in
-                    TabLook(tab.text("name"), tab.text("icon"), tab.flag("on"), count: tab.int("count"), tag: "list-tab:\(tab.selfID)") {
-                        window.ask(scope, ["tab": tab.selfID, "status": ""])
-                    }
+        Wrap(gap: s(1)) {
+            ForEach(list.rows("tabs"), id: \.selfID) { tab in
+                TabLook(tab.text("name"), tab.text("icon"), tab.flag("on"), count: tab.int("count"), tag: "list-tab:\(tab.selfID)") {
+                    window.ask(scope, ["tab": tab.selfID, "status": ""])
                 }
             }
-            .padding(s(2))
         }
-        .wide().bottomLine()
+        .padding(s(2))
+        .wide()
     }
 }
 
@@ -351,15 +359,6 @@ private struct Filters: View {
         let query = window.query(scope).text("q")
         let filters = list.rows("filters")
         VStack(alignment: .leading, spacing: s(2)) {
-            HStack(spacing: s(2)) {
-                Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", clear: true, action: .search) { window.ask(scope, ["q": $0]) }
-                if let sort = filters.first(where: { $0.selfID == "sort" }) {
-                    Btn(icon: "arrow-up-down", fill: .ghost, tip: "\(sort.text("name")) \(sort.text("value"))", tag: "filter:sort") { rect in
-                        m.setMenu(rect, sort.rows("menu")) { window.ask(scope, $0) }
-                    }
-                }
-            }
-            .padding(.horizontal, s(3))
             Side {
                 HStack(spacing: s(2)) {
                     ForEach(filters.filter { $0.selfID != "sort" }, id: \.selfID) { filter in
@@ -377,8 +376,17 @@ private struct Filters: View {
                 .frame(minHeight: TOUCH)
             }
             .wide()
+            HStack(spacing: s(2)) {
+                Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", clear: true, action: .search) { window.ask(scope, ["q": $0]) }
+                if let sort = filters.first(where: { $0.selfID == "sort" }) {
+                    Btn(icon: "arrow-up-down", fill: .ghost, tip: "\(sort.text("name")) \(sort.text("value"))", tag: "filter:sort") { rect in
+                        m.setMenu(rect, sort.rows("menu")) { window.ask(scope, $0) }
+                    }
+                }
+            }
+            .padding(.horizontal, s(3))
         }
-        .padding(.top, s(3)).padding(.bottom, s(1)).wide().bottomLine()
+        .padding(.top, s(1.5)).wide().bottomLine()
     }
 }
 
@@ -526,6 +534,11 @@ private struct Carded: ViewModifier {
     func body(content: Content) -> some View { if on { content.pane(Round.lg) } else { content } }
 }
 
+private struct Sheet: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View { if on { content.pane(long: true) } else { content } }
+}
+
 private struct TaskRow: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -541,13 +554,11 @@ private struct TaskRow: View {
         let _ = look
         let id = row.selfID
         let lit = window.picked.contains(id) || window.task == id
-        VStack(alignment: .leading, spacing: s(1)) {
-            head
-            cells
-        }
+        head
         .wide()
-        .padding(.horizontal, s(3))
-        .frame(minHeight: u(96) * Look.cardRows - (card ? 2 : 1))
+        .padding(.horizontal, s(2))
+        .padding(.vertical, s(1.5))
+        .frame(minHeight: u(64) * Look.cardRows - (card ? 0 : 1))
         .bottomLine(nil, !card)
         .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.menuOf(rect, "task", ["id": id, "among": among], .free)
@@ -558,13 +569,14 @@ private struct TaskRow: View {
     private var head: some View {
         let id = row.selfID
         let picked = window.picked.contains(id)
-        return HStack(spacing: s(3)) {
+        return HStack(alignment: .top, spacing: s(2)) {
             Check(picked, tip: tr("「{title}」を選択", ["title": row.text("title")]), tag: "pick:\(id)") {
                 if picked { window.picked.removeAll { $0 == id } } else { window.picked.append(id) }
             }
-            .frame(width: s(6), alignment: .leading)
+            .frame(width: rem(1), alignment: .leading)
             VStack(alignment: .leading, spacing: s(1)) {
                 title
+                cells
                 Marks(window: window, row: row)
             }
             .wide()
@@ -576,17 +588,14 @@ private struct TaskRow: View {
         let closed = row.flag("closed")
         return HStack(spacing: s(2)) {
             if m.handed(row.selfID).flag("busy") { Spinner(rem(0.875)) }
-            Txt(row.text("title"), color: closed ? C.mutedText : nil, bold: true, strike: closed, lines: 1)
+            Txt(row.text("title"), color: closed ? C.mutedText : nil, bold: true, strike: closed)
             if row.flag("readonly") { Icon("lock", size: u(12), tint: C.mutedText) }
             if row.flag("repeat") { Icon("repeat", size: rem(0.75), tint: C.mutedText) }
         }
     }
 
     private var cells: some View {
-        Side {
-            HStack(spacing: s(1)) { ForEach(row.rows("cells"), id: \.selfID) { cell($0) } }
-        }
-        .padding(.leading, s(8))
+        Wrap(gap: s(1)) { ForEach(row.rows("cells"), id: \.selfID) { cell($0) } }
     }
 
     private func columnMenu(_ column: String) -> (CGRect) -> Void {
@@ -658,7 +667,7 @@ struct People: View {
     var body: some View {
         let _ = look
         if people.isEmpty { Quiet(tr("未割り当て"), size: Size.SM, lines: 1) } else {
-            HStack(spacing: s(2.5)) {
+            Wrap(gap: s(2.5), gapY: s(1)) {
                 ForEach(Array(people.indices), id: \.self) { index in
                     HStack(spacing: s(1.5)) {
                         Avatar(people[index])
@@ -683,20 +692,22 @@ private struct Marks: View {
         let linked = row.int("linked")
         let columns = row.rows("columns")
         if home != nil || !labels.isEmpty || percent > 0 || linked > 0 || !columns.isEmpty {
-            Side {
-                HStack(spacing: s(1)) {
-                    if let home { place(home) }
-                    ForEach(Array(labels.indices), id: \.self) { Tag(text: labels[$0]) }
-                    if percent > 0 {
+            Wrap(gap: s(1)) {
+                if let home { place(home) }
+                ForEach(Array(labels.indices), id: \.self) { Tag(text: labels[$0]) }
+                if percent > 0 {
+                    HStack(spacing: s(1)) {
                         Percent(percent, u(48))
                         Quiet("\(percent)%", lines: 1)
                     }
-                    if linked > 0 {
+                }
+                if linked > 0 {
+                    HStack(spacing: s(1)) {
                         Icon("link", size: rem(0.75), tint: C.mutedText)
                         Quiet(tr("同期 {n}", ["n": linked]), lines: 1)
                     }
-                    ForEach(columns, id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
                 }
+                ForEach(columns, id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
             }
         }
     }

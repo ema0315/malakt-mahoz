@@ -133,10 +133,12 @@ impl Gate {
 
 pub fn resume(store: &Store, now: i64) -> Result<Option<i64>> {
     let used = store.setting(USED_KEY)?.and_then(|v| v.parse::<i64>().ok());
-    Ok(match auto_after(store)? {
-        None => used,
-        Some(minutes) => used.filter(|at| *at <= now && !idle_long_enough(*at, now, minutes)),
-    })
+    let after = auto_after(store)?;
+    Ok(used.filter(|at| still_open(*at, now, after)))
+}
+
+pub fn still_open(used: i64, now: i64, after: Option<u32>) -> bool {
+    after.is_none_or(|minutes| used <= now && !idle_long_enough(used, now, minutes))
 }
 
 pub fn forget_use(store: &mut Store) -> Result<()> {
@@ -498,6 +500,15 @@ mod tests {
         enable(&mut s).unwrap();
         Gate::default().keep_use(&mut s, 1_000).unwrap();
         assert_eq!(resume(&s, 1_000_000).unwrap(), Some(1_000));
+    }
+
+    #[test]
+    fn a_session_stays_open_until_the_time_to_lock_has_passed() {
+        assert!(still_open(1_000, 1_299, Some(5)));
+        assert!(!still_open(1_000, 1_300, Some(5)));
+        assert!(still_open(1_000, 1_000, Some(5)));
+        assert!(!still_open(1_000, 999, Some(5)));
+        assert!(still_open(1_000, 999, None));
     }
 
     #[test]

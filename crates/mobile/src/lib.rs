@@ -331,6 +331,18 @@ fn greeter(path: &str) -> Result<Value> {
     screen::look::greeter(&Client::open(path)?.store)
 }
 
+#[derive(Deserialize)]
+struct Reopen {
+    reopen: String,
+    used: i64,
+}
+
+fn reopen(ask: &Reopen) -> Result<Value> {
+    let store = Store::open(pc::far::settings_of(Path::new(&ask.reopen)))?;
+    let after = lock::phone_auto_after(&store)?;
+    Ok(json!({"open":lock::still_open(ask.used, now_ms() / 1000, after)}))
+}
+
 pub fn request(path: &str, input: &str) -> String {
     answer(path, input, false)
 }
@@ -347,6 +359,11 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
     }
     if let Ok(ask) = serde_json::from_str::<Greeter>(input) {
         return greeter(&ask.greeter)
+            .unwrap_or_else(|e| json!({"error":told(&e)}))
+            .to_string();
+    }
+    if let Ok(ask) = serde_json::from_str::<Reopen>(input) {
+        return reopen(&ask)
             .unwrap_or_else(|e| json!({"error":told(&e)}))
             .to_string();
     }
@@ -514,6 +531,20 @@ mod tests {
             asked.run()["greetings"],
             json!(malakt_core::lock::GREETINGS.as_slice())
         );
+    }
+
+    #[test]
+    fn a_phone_reopens_within_the_time_to_lock_of_the_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.sqlite3");
+        let path = path.to_str().unwrap();
+        lock::set_phone_auto_after(&mut Store::open(path).unwrap(), Some(5)).unwrap();
+        let open = |ago: i64| {
+            let ask = json!({"reopen":path,"used":now_ms() / 1000 - ago});
+            serde_json::from_str::<Value>(&request("", &ask.to_string())).unwrap()["open"].clone()
+        };
+        assert_eq!(open(60), json!(true));
+        assert_eq!(open(360), json!(false));
     }
 
     #[test]

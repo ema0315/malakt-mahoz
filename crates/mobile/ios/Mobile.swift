@@ -139,7 +139,9 @@ private let earlierKeys: [String: String] = [
         profile = current
         hasAlerts = prefs.bool(forKey: "alerts.\(current)")
         lockEnabled = prefs.bool(forKey: "lock.\(current)")
-        locked = prefs.bool(forKey: "lock.\(current)") || Mobile.mirrors(current)
+        let used = Mobile.stillOpen(current)
+        opened = used != nil
+        locked = prefs.bool(forKey: "lock.\(current)") ? used == nil : Mobile.mirrors(current)
         wanted = prefs.string(forKey: "service.\(current)") ?? ""
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
         dock = dockKept()
@@ -153,9 +155,22 @@ private let earlierKeys: [String: String] = [
         restoreWindows()
         Look.path = path
         Art.changed = { [weak self] in self?.objectWillChange.send() }
+        if let used { self.used = clock() - max(0, Date().timeIntervalSince1970 - used) }
         Task { await Art.warm() }
         asks = locked
         if locked { peek() } else { open() }
+    }
+
+    static func stillOpen(_ profile: String) -> Double? {
+        let used = UserDefaults.standard.double(forKey: "session.used")
+        guard used > 0 else { return nil }
+        let path = Folder.documents.appendingPathComponent("\(profile).sqlite3").path
+        let said = try? Rust.call(path, ["reopen": path, "used": Int(used)])
+        return said?.flag("open") == true ? used : nil
+    }
+
+    func remember() {
+        if opened { prefs.set((Date().timeIntervalSince1970 - (clock() - used)).rounded(.down), forKey: "session.used") }
     }
 
     private static func neverUsed() -> Bool {
@@ -355,7 +370,7 @@ private let earlierKeys: [String: String] = [
         if !gone.isEmpty { for window in windows { window.leave(gone) } }
         let changed = base.text("autoLock") != nextBase.text("autoLock")
         base = picked == picks ? nextBase : nextBase.with(["seats": base.obj("seats")])
-        if changed { resetTimer() }
+        if changed { arm() }
         awaitClock()
         stamp += 1
         dress()
@@ -646,6 +661,7 @@ private let earlierKeys: [String: String] = [
         record()
         awake = true
         resetTimer()
+        remember()
         if closed { open() }
         openWished()
         openPressed()
@@ -679,6 +695,7 @@ private let earlierKeys: [String: String] = [
         if !locked { greeting += 1 }
         locked = true
         opened = false
+        prefs.removeObject(forKey: "session.used")
         asks = !shown
         awake = false
         remote.rest(false)
@@ -720,15 +737,21 @@ private let earlierKeys: [String: String] = [
 
     func keep() {
         saveWindows()
+        remember()
         if !locked { do { try drafts.save() } catch { fail(tr("書きかけの文を残せませんでした")) } }
     }
 
     func resetTimer() {
-        timer?.cancel()
         used = clock()
+        arm()
+    }
+
+    private func arm() {
+        timer?.cancel()
         guard opened, let limit = idleLimit else { return }
+        let left = max(0, limit - (clock() - used))
         timer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
             if !Task.isCancelled { self?.expire() }
         }
     }
@@ -738,7 +761,11 @@ private let earlierKeys: [String: String] = [
         return minutes * 60
     }
 
-    private func expire() { if lockEnabled { lock() } else { opened = false } }
+    private func expire() {
+        guard !lockEnabled else { return lock() }
+        opened = false
+        prefs.removeObject(forKey: "session.used")
+    }
 
     func lockIfIdle() {
         if opened, let limit = idleLimit, clock() - used >= limit { expire() }

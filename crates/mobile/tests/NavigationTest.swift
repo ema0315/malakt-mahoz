@@ -512,6 +512,18 @@ private let turnLimit = 120
         }
     }
 
+    private func spills(_ mark: String, _ name: String, sideways: [String] = []) {
+        guard let inner = button(mark), let page = holders(inner).compactMap({ $0 as? UIScrollView }).last else { return flaw("page of \(mark) in \(name)") }
+        let edge = window.bounds
+        for view in views(page).compactMap({ $0 as? TouchView }) where view.enabled && !view.bounds.isEmpty {
+            let tag = view.accessibilityIdentifier ?? ""
+            if sideways.contains(where: { tag.hasPrefix($0) }) { continue }
+            let at = view.convert(view.bounds, to: window)
+            let sides = holders(view).compactMap { $0 as? UIScrollView }.map { $0.convert($0.bounds, to: window) } + [edge]
+            if sides.contains(where: { at.minX < $0.minX - 1 || at.maxX > $0.maxX + 1 }) { flaw("\(tag) spills out of \(name) at \(at)") }
+        }
+    }
+
     private func capture(_ name: String) async {
         let wrote = UIResponder.writing != nil
         dismissKeyboard()
@@ -787,7 +799,7 @@ private let turnLimit = 120
         for section in try await m.read(screen("settings", ["q": ""])).rows("pages").flatMap({ $0.rows("sections") }).map(\.selfID) {
             made.append(("press \(section)", { [self] in try await press(section) }))
         }
-        return made + [("pressed settings", pressedEnough), ("basis of the stats", statsBasis)]
+        return made + [("pressed settings", pressedEnough), ("basis of the stats", statsBasis), ("crowded list", crowdedList)]
     }
 
     private func menuPage() async throws {
@@ -1172,6 +1184,59 @@ private let turnLimit = 120
         m.dock = Mobile.usual(m.shell.rows("bots").map(\.selfID))
         await choose(.bots)
         await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
+    }
+
+    private func crowdedList() async throws {
+        let room = try await act("new_workspace").selfID
+        let long = try await act("add_task", ["scope": room, "title": "吾輩は猫である。名前はまだ無い。どこで生れたか頓と見当がつかぬ。"]).selfID
+        for name in ["q7xk2mvp9d4trwz8", "b3nf6yhc1s5gjl0a", "u8e2kq4wm7xz9pvd"] {
+            let person = try await act("make", ["kind": "person", "workspace": nil]).selfID
+            try await put("person", person, "name", name)
+            try await act("person", ["id": long, "person": person])
+        }
+        try await act("add_label", ["id": long, "text": "r4tq8zk2mw6vj1xn"])
+        try await act("percent", ["id": long, "value": 40])
+        try await act("date", ["id": long, "field": "due", "value": today(daysAhead(400))])
+        for _ in 0..<20 { try await act("add_task", ["scope": room, "title": "名前はまだ無い。"]) }
+        let zoom = try await setting("TextZoom").text("value")
+        let cards = try await setting("Cards").text("value")
+        let pair = try await act("add_task", ["scope": room, "title": "名前はまだ無い。"]).selfID
+        for (on, size) in [("false", "100"), ("false", "150"), ("true", "100"), ("true", "150")] {
+            try await put("settings", "", "Cards", on)
+            try await put("settings", "", "TextZoom", size)
+            try await m.load()
+            m.window.go(Place("list", room))
+            await seek("due:" + long)
+            await settle(0.5)
+            await seek("task:" + pair)
+            await settle(0.5)
+            let framed = touches("task:" + pair).first.map { $0.convert($0.bounds, to: window) } ?? .zero
+            let near = views(window).compactMap { $0 as? TouchView }
+                .filter { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") && !$0.bounds.isEmpty }
+                .map { $0.convert($0.bounds, to: window) }
+                .filter { $0.maxY <= framed.minY + 0.5 || $0.minY >= framed.maxY - 0.5 }
+                .map { max(framed.minY - $0.maxY, $0.minY - framed.maxY) }.min() ?? -1
+            check(on == "true" ? near > 2 : near >= -0.5 && near < 2, "room between rows with cards \(on): \(near)")
+            await seek("due:" + long)
+            await settle(0.5)
+            spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
+            ends("crowded list at \(size)")
+            await seek("quick-add")
+            await settle(0.5)
+            let row = field("quick-add").map { $0.convert($0.bounds, to: window) } ?? .zero
+            let controls = button("filter:status").map { $0.convert($0.bounds, to: window) } ?? .zero
+            check(row.height > 0 && row.maxY <= controls.minY, "last row above the controls at \(size): \(row) \(controls)")
+            field("list-search")?.becomeFirstResponder()
+            await wait("dock hidden by the keyboard of the list") { docked == nil }
+            await pause(0.4)
+            let search = field("list-search").map { $0.convert($0.bounds, to: window) } ?? .zero
+            check(search.height > 0 && search.maxY <= (Footing.shared.top ?? window.bounds.maxY), "search above the keyboard at \(size): \(search)")
+            dismissKeyboard()
+            await wait("dock after the keyboard of the list") { docked != nil }
+        }
+        try await put("settings", "", "TextZoom", zoom)
+        try await put("settings", "", "Cards", cards)
+        try await m.load()
     }
 
     private func openTask(_ id: String) async {
@@ -1644,6 +1709,11 @@ private let turnLimit = 120
         let drawn = Report.drawn(window.layer, window.layer).map { $0.insetBy(dx: -2, dy: -2) }
         let across = stride(from: title.minX + 1, to: title.maxX - 1, by: 4).map { CGPoint(x: $0, y: title.midY) }
         check(across.allSatisfy { point in drawn.contains { $0.contains(point) } }, "the title of a task is hidden from where it is drawn, even when no text is detected")
+        check(covered() < 0.5, "only words and pictures of a list are hidden")
+        if let add = button("dock-add") {
+            let middle = add.convert(CGPoint(x: add.bounds.midX, y: add.bounds.midY), to: window)
+            check(!Report.hidden(shown, window).contains { $0.contains(middle) }, "a button and its symbol stay as they are")
+        }
         UIPasteboard.general.items = []
         window.motionEnded(.motionShake, with: nil)
         await tap("report-copy")
@@ -1652,7 +1722,8 @@ private let turnLimit = 120
         let source = CGImageSourceCreateWithData(data as CFData, nil)
         let told = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
         let words = (told?[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyPNGDescription] as? String ?? ""
-        check(words.hasPrefix("list · "), "the picture of a shake names its screen, not what is on it: \(words)")
+        check(words.hasPrefix("list.workspace.open · "), "the picture of a shake names its screen, not what is on it: \(words)")
+        check(words.contains("v\(Mobile.version) · ") && !words.contains(made), "the picture of a shake tells the version and carries no name or id: \(words)")
         guard let image = source.flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }), let pixels = image.dataProvider?.data as Data? else {
             throw Failure("picture of a shake")
         }
@@ -1697,8 +1768,33 @@ private let turnLimit = 120
         check(Report.shakes, "reports by shaking can be turned on again from the menu")
         await tap("report-close")
         await wait("report put away again") { m.layers.stack.isEmpty }
+        await tap("設定")
+        await rest()
+        check(covered() < 0.5, "only words and pictures of the settings are hidden")
+        UIPasteboard.general.items = []
+        window.motionEnded(.motionShake, with: nil)
+        await tap("report-copy")
+        await wait("picture of the settings copied") { UIPasteboard.general.hasImages }
+        let paged = CGImageSourceCreateWithData((UIPasteboard.general.data(forPasteboardType: "public.png") ?? Data()) as CFData, nil)
+        let kept = paged.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+        check("\(kept ?? [:])".contains("dialog:Settings.settings."), "the picture of a shake names the page of the settings")
+        await tap("report-close")
+        await wait("report put away over the settings") { m.layers.stack.count == 1 }
+        m.layers.clear()
+        await wait("settings put away") { m.layers.stack.isEmpty }
+        m.window.go(Place("list", made))
+        await rest()
         try await act("delete_workspace", ["id": made])
         try await m.load()
+    }
+
+    private func covered() -> Double {
+        let shot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: false) }
+        let areas = Report.hidden(shot, window)
+        let across = stride(from: 2, to: window.bounds.width, by: 4).map { $0 }
+        let down = stride(from: 2, to: window.bounds.height, by: 4).map { $0 }
+        let points = across.flatMap { x in down.map { CGPoint(x: x, y: $0) } }
+        return Double(points.filter { point in areas.contains { $0.contains(point) } }.count) / Double(points.count)
     }
 
     private func place(_ word: String, _ image: CGImage?) throws -> CGRect {
@@ -1780,6 +1876,7 @@ private let turnLimit = 120
         await rest()
         m.window.go(Place())
         await capture("scene")
+        check(covered() < 0.5, "a wallpaper stays in the picture of a shake")
     }
 
     private func textZoom() async throws {
@@ -2204,6 +2301,7 @@ private let turnLimit = 120
         talk.send(second)
         await wait("answer", 60) { !talk.running && talk.history.last?.text("text") == first }
         await capture("chat-dark")
+        check(covered() < 0.5, "the background of a chat stays in the picture of a shake")
     }
 
     private func darkSettings() async throws {
@@ -2239,6 +2337,7 @@ private let turnLimit = 120
             m.lockIfIdle()
             m.resumed()
             check(!m.locked && asked() == 0, "open after a short time in another app")
+            check(Mobile.stillOpen(m.profile) != nil, "still open after the app is closed")
         }
     }
 
@@ -2259,6 +2358,7 @@ private let turnLimit = 120
             m.resumed()
             await pause(1)
             check(m.locked && asked() == 0, "locked by hand")
+            check(Mobile.stillOpen(m.profile) == nil, "locked after the app is closed")
         }
     }
 

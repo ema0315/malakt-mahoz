@@ -54,7 +54,7 @@ private struct Painted: View {
         else if kind == "veil" { C.background.opacity(layer.num(Look.dark ? "dark" : "light")) }
         else if moving.contains(kind) { if !Look.still && !colors.isEmpty { Motes(kind: kind, layer: layer, colors: colors) } }
         else if !colors.isEmpty {
-            Canvas { context, size in paint(kind, colors, context, size) }
+            Canvas { context, size in paint(kind, colors, context, size) }.background(Bare())
         }
     }
 
@@ -106,7 +106,8 @@ private struct Photo: View {
         }
     }
 
-    @ViewBuilder private func shown(_ picture: UIImage) -> some View {
+    @ViewBuilder private func shown(_ raw: UIImage) -> some View {
+        let picture = Scenery.wall(raw, own: true)
         switch layer.text("fit") {
         case "contain": Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity, maxHeight: .infinity)
         case "fill": Image(uiImage: picture).resizable()
