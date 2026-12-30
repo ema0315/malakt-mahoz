@@ -31,7 +31,7 @@ awk -v key="<key>$2</key>" '
 expect() {
   got=$(value "$1" "$2")
   if [ "$got" != "$3" ]; then
-    echo "${1#"$work/"} の $2 が「$got」です。正しい値は「$3」です。" >&2
+    echo "${1#"$work/"} の $2 が「${got}」です。正しい値は「${3}」です。" >&2
     exit 1
   fi
 }
