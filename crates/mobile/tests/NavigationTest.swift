@@ -1208,8 +1208,8 @@ private let turnLimit = 120
             m.window.go(Place("list", room))
             await seek("due:" + long)
             await settle(0.5)
-            for _ in 0..<3 {
-                if let page = longest { slide(page) { _, end in end } }
+            for _ in 0..<2 {
+                if let page = longest { await lift(page, -page.contentSize.height) }
                 await settle(0.5)
             }
             await seek("task:" + pair)
