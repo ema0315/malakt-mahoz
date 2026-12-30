@@ -504,7 +504,7 @@ private struct SlotView: View {
         case .section:
             HStack(spacing: s(2)) {
                 Icon(slot.row.text("icon"), size: rem(0.875), tint: C.mutedText)
-                Quiet(name, size: Size.BASE, lines: 1).accessibilityAddTraits(.isHeader)
+                Quiet(name, size: Size.BASE).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, s(1)).padding(.bottom, s(3))
         case .row:
@@ -817,7 +817,7 @@ struct Central: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Txt(label, lines: 1, leading: 1.25)
+            Txt(label, leading: 1.25)
             Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
         }
         .padding(.horizontal, s(2.5) + 1)
