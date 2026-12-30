@@ -73,10 +73,26 @@ pub fn widens(name: &str, args: &Value) -> bool {
             && args.get("auto_run").and_then(Value::as_bool) == Some(true))
 }
 
+#[cfg(feature = "desktop")]
+fn scratch() -> Option<String> {
+    let root = crate::stage::root(&std::env::temp_dir(), "");
+    Some(root.to_string_lossy().into_owned())
+}
+
+#[cfg(not(feature = "desktop"))]
+fn scratch() -> Option<String> {
+    None
+}
+
 fn harm(name: &str, args: &Value) -> Harm {
     let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     let home = dirs::home_dir().map(|home| home.to_string_lossy().into_owned());
-    let command = |line: &str| harm::command(line, home.as_deref());
+    let scratch = scratch();
+    let places = harm::Places {
+        home: home.as_deref(),
+        scratch: scratch.as_deref(),
+    };
+    let command = |line: &str| harm::command(line, places);
     let lasting = |yes: bool| if yes { Harm::Lasting } else { Harm::None };
     match name {
         RUN_SHELL => command(text("command")),
@@ -714,6 +730,17 @@ mod tests {
         assert_eq!(judge(routine, call(RUN_SHELL, &args)), Verdict::Run);
         assert_eq!(judge(routine, call("set_appearance", &args)), Verdict::Run);
         assert!(refused(judge(routine, call("delete_task", &args))).contains("ルーティン"));
+    }
+
+    #[test]
+    fn a_routine_removes_its_own_temporary_files() {
+        let folder = crate::stage::scratch().join("k3vb8wza");
+        let args = json!({"command": format!("rm -rf '{}'", folder.display())});
+        let routine = Run {
+            instructed: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(routine, call(RUN_SHELL, &args)), Verdict::Run);
     }
 
     #[test]
