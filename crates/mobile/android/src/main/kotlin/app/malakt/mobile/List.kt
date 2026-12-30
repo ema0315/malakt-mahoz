@@ -151,7 +151,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
         Box(Modifier.weight(1f)) {
             LazyColumn(
                 Modifier.fillMaxSize().fadingBar(state), state,
-                PaddingValues(start = EDGE, end = EDGE, top = s(1.5f), bottom = 90.dp), Arrangement.spacedBy(if (cards) s(1.25f) else 0.dp),
+                PaddingValues(start = EDGE, end = EDGE, top = s(1.5f), bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(if (cards) s(1.25f) else 0.dp),
             ) {
                 if (list.rows("crumbs").isNotEmpty() || list.text("date").isNotEmpty() || list.optJSONObject("space") != null) item("head") { Box(Modifier.padding(bottom = if (cards) 0.dp else s(1.25f))) { Head(m, window, scope, list) } }
                 if (window.picked.isNotEmpty()) item("bulk") { Box(framed("bulk").padding(s(2))) { BulkBar(m, window, list) } }

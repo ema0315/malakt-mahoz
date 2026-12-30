@@ -85,7 +85,7 @@ private struct BotRow: View {
                 m.act("rename_bot", ["id": id, "text": next])
             }
             .padding(.leading, s(1))
-        } else { Txt(bot.text("name"), lines: 1).wide() }
+        } else { Txt(bot.text("name")).wide() }
     }
 
     @ViewBuilder private var star: some View {

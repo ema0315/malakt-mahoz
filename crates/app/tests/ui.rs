@@ -5710,6 +5710,38 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_people_a_row_cannot_hold_are_counted_after_the_ones_it_shows(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let ids = (0..6)
+                .map(|at| {
+                    let name = format!("{}{at}", "吾輩は猫である".repeat(3));
+                    s.create_person(&name, false).unwrap().id
+                })
+                .collect();
+            let draft = malakt_core::TaskDraft {
+                title: "こで".into(),
+                assignee_ids: ids,
+                ..Default::default()
+            };
+            s.create_task(None, &draft).unwrap();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
+    click(cx, window, "tab-others");
+    ui(cx, window, |window, _| {
+        let cell = window.find(("assignee", 0usize)).bounds();
+        let more = window.find("assignee-more").bounds();
+        assert!(more.right() <= cell.right(), "{more:?} {cell:?}");
+        assert!(more.bottom() <= cell.bottom(), "{more:?} {cell:?}");
+        assert!(window.try_find(("assignee-name", 5usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MIN};
     start(cx);
@@ -20095,6 +20127,23 @@ fn the_hour_reset_shares_the_title_line_so_the_card_ends_at_the_hours(cx: &mut T
         let reset = window.find("alert-hour-reset").bounds();
         let chip = window.find(("alert-hour", 0usize)).bounds();
         assert!(reset.bottom() <= chip.top(), "{reset:?} {chip:?}");
+    });
+}
+
+#[gpui_kit::test]
+fn the_heading_column_holds_ten_full_width_letters_beside_the_icon(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_settings_at(cx, window, &view, CustomizeSection::NewWorkspace);
+    ui(cx, window, |window, _| {
+        let at = CustomizeSection::NewWorkspace.index();
+        let label = window.find(("settings-heading", at)).bounds();
+        let card = window.find(("settings-card", at)).bounds();
+        let letter = window.rem_size() * 0.875;
+        let title = letter * "新しいワークスペース".chars().count() as f32;
+        let room = card.left() - label.left() - window.rem_size();
+        assert!(room >= title, "{label:?} {card:?}");
     });
 }
 

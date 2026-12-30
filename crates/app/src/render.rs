@@ -457,7 +457,7 @@ const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
     (crate::theme::Choice::System, "monitor"),
 ];
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
-const SETTINGS_SIDE_WIDTH: Pixels = px(148.);
+const SETTINGS_SIDE_WIDTH: Pixels = px(154.);
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
 
@@ -4597,25 +4597,14 @@ impl MainView {
         let gap = rem * 0.25;
         let room = self.assignee_room(table, cx);
         let lines = ((room + gap) / (line + gap)).floor().max(1.);
-        let mut cell = row()
+        let names = ids
+            .iter()
+            .map(|id| SharedString::from(self.person_name(id).replace('\n', " ")))
+            .collect();
+        div()
             .min_w_0()
-            .max_h(line * lines + gap * (lines - 1.))
-            .overflow_hidden()
-            .flex_wrap()
-            .gap_x_2p5()
-            .gap_y_1()
-            .text_sm();
-        for id in ids {
-            let name = self.person_name(id);
-            cell = cell.child(
-                row()
-                    .min_w_0()
-                    .gap_1p5()
-                    .child(avatar(name, cx))
-                    .child(div().truncate().child(name.to_owned())),
-            );
-        }
-        cell
+            .text_sm()
+            .child(crate::people_fit::people_fit(names, lines as usize))
     }
 
     fn value_menu<T: Clone + 'static>(
@@ -9135,7 +9124,13 @@ impl MainView {
                 .gap_2()
                 .text_color(theme.muted_foreground)
                 .child(app_icon(section.icon()).small())
-                .child(div().min_w_0().child(section.label()))
+                .child(
+                    div()
+                        .id(("settings-heading", section.index()))
+                        .min_w_0()
+                        .child(section.label())
+                        .test_support(),
+                )
                 .children(noted.map(|note| note_mark(section.label(), note, &theme)))
         });
         let card = card.id(("settings-card", section.index())).test_support();

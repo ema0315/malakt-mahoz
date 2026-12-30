@@ -62,12 +62,12 @@ private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, 
         if (open) Typed(bot.text("name"), Modifier.weight(1f).padding(start = s(1)), tip = tr("bot の名前"), tag = "bot-name-input", small = false, start = fresh, all = true, must = true) {
             m.act("rename_bot", "id" to id, "text" to it)
         }
-        else Txt(bot.text("name"), Modifier.weight(1f), lines = 1)
+        else Txt(bot.text("name"), Modifier.weight(1f))
     }, {
         if (bot.optBoolean("main")) Box(Modifier.size(TOUCH).semantics { contentDescription = tr("メイン") }, contentAlignment = Alignment.Center) { MainStar(grip(rem(.875f))) }
         else if (open) Btn(icon = "star", fill = Fill.Ghost, size = Big.XS, tip = tr("メインにする"), tag = "bot-main:$id", tint = C.mutedText) { m.act("main_bot", "id" to id) }
-        else if (!Look.big) Spacer(Modifier.size(TOUCH))
-        if (!open && !single && !Look.big) Spacer(Modifier.size(TOUCH))
+        else if (!Look.big && roomy()) Spacer(Modifier.size(TOUCH))
+        if (!open && !single && !Look.big && roomy()) Spacer(Modifier.size(TOUCH))
         if (open && !single) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = tr("削除"), tag = "bot-delete:$id") {
             turn()
             m.drop("bot", id)
