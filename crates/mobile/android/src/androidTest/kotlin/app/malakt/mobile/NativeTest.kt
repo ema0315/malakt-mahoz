@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,6 +57,7 @@ import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1457,6 +1460,51 @@ open class NativeTest : Screens() {
         capture("columns")
         tap("detail-close")
         ui.onNodeWithTag("column-task").assertDoesNotExist()
+    }
+
+    @Test fun theNameOfAPropertyIsLevelWithAValueBesideAButton() {
+        tap("メニュー")
+        tap("ワークスペースを追加")
+        name("t9xw4d")
+        tap("space:" + m.shell.rows("workspaces").single { it.text("name") == "t9xw4d" }.text("id"))
+        writeATask(CAT)
+        tap("quick-submit")
+        ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().performClick()
+        ready()
+        val before = Look.system
+        try {
+            for (system in listOf(1f, 2f)) {
+                on { Look.system = system }
+                ready()
+                ui.onNodeWithTag("move").performScrollTo()
+                val value = baselines("移動").single()
+                val nearest = baselines("ワークスペース").minOf { abs(it - value) }
+                assertTrue("$system $nearest", nearest <= ui.density.density * 2)
+            }
+        } finally { on { Look.system = before } }
+    }
+
+    @Test fun theNameOfARowIsLevelWithATallerValue() {
+        ui.runOnUiThread {
+            ui.activity.setContent {
+                Lined("吾輩は") { Box(Modifier.height(48.dp), contentAlignment = Alignment.CenterStart) { Txt("猫である") } }
+            }
+        }
+        val before = Look.system
+        try {
+            for (system in listOf(1f, 2f)) {
+                on { Look.system = system }
+                ui.waitForIdle()
+                val apart = abs(baselines("吾輩は").single() - baselines("猫である").single())
+                assertTrue("$system $apart", apart <= ui.density.density * 2)
+            }
+        } finally { on { Look.system = before } }
+    }
+
+    private fun baselines(text: String) = ui.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().map { node ->
+        val laid = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+        node.positionInRoot.y + laid.single().firstBaseline
     }
 
     @Test fun lettersFollowThePhoneWhileGapsStopAtTheRoomTheyHave() {
