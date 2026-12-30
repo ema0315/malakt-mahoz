@@ -314,6 +314,11 @@ fn forget(path: &str) -> Result<Value> {
 }
 
 #[derive(Deserialize)]
+struct Unsaved {
+    prose: String,
+}
+
+#[derive(Deserialize)]
 struct Greeter {
     greeter: String,
 }
@@ -344,6 +349,9 @@ pub(crate) fn answer(path: &str, input: &str, home: bool) -> String {
         return greeter(&ask.greeter)
             .unwrap_or_else(|e| json!({"error":told(&e)}))
             .to_string();
+    }
+    if let Ok(ask) = serde_json::from_str::<Unsaved>(input) {
+        return json!({"blocks":malakt_core::prose::blocks(&ask.prose)}).to_string();
     }
     if let Ok(suggest) = serde_json::from_str::<suggest::Suggest>(input) {
         return suggest.run().to_string();
@@ -515,5 +523,20 @@ mod tests {
         assert_eq!(shown.len(), known.len());
         assert_eq!(shown[0], json!({"id":"ja","name":"日本語"}));
         assert_eq!(shown[1], json!({"id":"en","name":"English"}));
+    }
+
+    #[test]
+    fn a_message_not_yet_kept_is_drawn_as_markdown_with_its_line_breaks() {
+        let asked = json!({"prose":"**吾輩は**猫\n`である`\n- 名前\n"}).to_string();
+        let drawn: Value = serde_json::from_str(&request("", &asked)).unwrap();
+        assert_eq!(
+            drawn["blocks"],
+            json!([
+                {"k":"text","spans":[{"t":"吾輩は","b":true},{"t":"猫\n"},{"t":"である","c":true}]},
+                {"k":"list","start":null,"items":[
+                    {"blocks":[{"k":"text","spans":[{"t":"名前"}]}]}
+                ]}
+            ])
+        );
     }
 }

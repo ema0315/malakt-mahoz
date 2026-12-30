@@ -676,6 +676,26 @@ impl Wired {
 }
 
 impl Line for Wired {
+    fn seer(&self) -> Option<String> {
+        malakt_ai::inputs::seer(self.provider, &self.model)
+    }
+
+    fn see(&self, seer: &str, asked: &[Turn]) -> Result<(Wire, Value), String> {
+        let (provider, key, chat) = (self.provider, self.key.clone(), self.chat.clone());
+        let model = seer.to_owned();
+        let endpoint = self.ask(async move |live, config, cx| {
+            let seat = (model.as_str(), Effort::Default);
+            Session::service_endpoint(&live, &config, provider, &key, seat, &chat, cx).await
+        })?;
+        let body = malakt_ai::talk::asked_to_see(seer, &endpoint, asked);
+        let response = (self.desk.config.post)(&endpoint.url, &endpoint.headers, &body, &|_| {})?;
+        let (model, pays, wire) = (seer.to_owned(), self.pays.clone(), endpoint.wire);
+        self.ask(async move |_, _, cx| {
+            cx.update(|cx| count_use(Some(&pays), provider, &model, wire, &response, cx));
+            Ok((wire, response))
+        })
+    }
+
     fn endpoint(&self) -> Result<Endpoint, String> {
         if Cli::of(self.provider).is_some() {
             return Ok(Endpoint {

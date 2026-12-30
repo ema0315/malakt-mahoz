@@ -573,7 +573,9 @@ impl Host for Mind {
             },
             chat_stream: ChatStream::Text,
             show_writing: true,
-            line: Arc::new(Service::open(store.clone(), seat.provider, &seat.model)?),
+            line: Arc::new(
+                Service::open(store.clone(), seat.provider, &seat.model)?.paid_by(start.chat),
+            ),
             uses: Arc::new(Hands {
                 store,
                 bot,

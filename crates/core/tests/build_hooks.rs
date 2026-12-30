@@ -219,6 +219,46 @@ fn a_test_that_changes_the_language_stops_the_commit_only_beside_other_tests() {
 }
 
 #[test]
+fn indented_tests_beside_a_test_that_changes_the_language_stop_the_commit() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/q7xk2mvp/tests/k3vd.rs",
+        "mod w5tn8xj {\n    #[test]\n    fn m3kq9zt() {\n        malakt_words::show(w5tn8xj);\n    }\n    #[test]\n    fn zr8w3n() {}\n}\n",
+    );
+    repo.git(&["add", "-A"]);
+    assert!(!repo.hook("pre-commit", "").status.success());
+}
+
+#[test]
+fn functions_after_a_test_module_declaration_are_listed_for_a_three_dot_range() {
+    let repo = Repo::new();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/related-tests.mjs");
+    repo.write(
+        "scripts/related-tests.mjs",
+        &std::fs::read_to_string(script).unwrap(),
+    );
+    repo.write(
+        "crates/q7xk2mvp/tests/k3vd.rs",
+        "#[test]\nfn zr8w3n() {\n    m3kq9zt();\n}\n",
+    );
+    repo.commit();
+    repo.write(
+        "crates/q7xk2mvp/src/lib.rs",
+        "#[cfg(test)]\nmod check;\n\npub fn m3kq9zt() {\n    w5tn8xj();\n}\n",
+    );
+    repo.commit();
+    let out = clean("node", repo.dir.path())
+        .args(["scripts/related-tests.mjs", "HEAD~1...HEAD"])
+        .output()
+        .unwrap();
+    let listed = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        listed.contains("crates/q7xk2mvp/tests/k3vd.rs zr8w3n ← m3kq9zt"),
+        "{listed}"
+    );
+}
+
+#[test]
 fn the_tests_that_use_a_changed_function_are_listed_for_the_index_and_for_a_commit() {
     let repo = Repo::new();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/related-tests.mjs");

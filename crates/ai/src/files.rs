@@ -922,7 +922,7 @@ pub fn sent_images(text: &str) -> Vec<SentImage> {
         let Some((_, path)) = line.split_once(AS_IMAGE) else {
             continue;
         };
-        let path = PathBuf::from(path);
+        let path = from_wsl(path, cfg!(windows));
         if sent.len() >= MAX_INLINE_PARTS || sent.iter().any(|image| image.path == path) {
             continue;
         }
@@ -947,6 +947,17 @@ pub fn without_sent_images(text: &str) -> String {
 
 pub fn refuses_images(error: &str) -> bool {
     error.to_lowercase().contains("support image")
+        || crate::local::lacking(error) == Some(crate::local::Lack::Images)
+}
+
+pub fn from_wsl(path: &str, windows: bool) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("/mnt/").filter(|_| windows) {
+        let (letter, inside) = rest.split_once('/').unwrap_or((rest, ""));
+        if letter.len() == 1 {
+            return PathBuf::from(format!("{letter}:\\{}", inside.replace('/', "\\")));
+        }
+    }
+    PathBuf::from(path)
 }
 
 pub struct Message<'a> {
@@ -1073,6 +1084,31 @@ pub fn data_url(mime: &str, data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_of_images_is_known_in_each_wording() {
+        for said in [
+            "q7xk2mvp does not support image input",
+            "image input is not supported",
+            "This model does not support vision",
+        ] {
+            assert!(refuses_images(said), "{said}");
+        }
+        assert!(!refuses_images("tool use is not supported"));
+    }
+
+    #[test]
+    fn a_wsl_path_is_read_from_its_windows_drive() {
+        assert_eq!(
+            from_wsl("/mnt/c/q7 k/h4nd.png", true),
+            PathBuf::from(r"c:\q7 k\h4nd.png")
+        );
+        assert_eq!(
+            from_wsl("/mnt/c/h4nd.png", false),
+            PathBuf::from("/mnt/c/h4nd.png")
+        );
+        assert_eq!(from_wsl("/mnt/q7xk", true), PathBuf::from("/mnt/q7xk"));
+    }
 
     #[test]
     fn a_pdf_is_viewed_by_the_pages_asked_for() {

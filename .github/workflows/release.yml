@@ -80,6 +80,15 @@ jobs:
           bin=target/dist/malakt-mahoz
           if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
           scripts/package.sh "$VERSION" "$NAME" "$bin"
+      - name: msi を作る
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          NAME: ${{ matrix.name }}
+        run: |
+          bash scripts/msi.sh "dist/malakt-mahoz-v${VERSION}-${NAME}.zip" "$VERSION" ||
+            echo "::error::Windows の msi を作れなかったので、msi なしで公開します。"
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}

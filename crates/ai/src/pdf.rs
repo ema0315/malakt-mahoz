@@ -48,8 +48,9 @@ static KEPT: LazyLock<Mutex<Reads>> = LazyLock::new(Default::default);
 pub fn read(part: &FilePart, limits: Limits) -> Arc<Read> {
     let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
     let key = (part.hash.clone(), limits);
-    if let Some(read) = kept().get(&key) {
-        return read.clone();
+    let held = kept().get(&key).cloned();
+    if let Some(read) = held.and_then(|held| loaded(&held)) {
+        return Arc::new(read);
     }
     let read = Arc::new(match &part.data {
         Some(data) => {
@@ -60,8 +61,35 @@ pub fn read(part: &FilePart, limits: Limits) -> Arc<Read> {
         }
         None => Read::default(),
     });
-    kept().insert(key, read.clone());
+    kept().insert(key, Arc::new(unloaded(&read)));
     read
+}
+
+fn unloaded(read: &Read) -> Read {
+    let pages = read.pages.iter().map(|page| FilePart {
+        data: None,
+        ..page.clone()
+    });
+    Read {
+        text: read.text.clone(),
+        pages: pages.collect(),
+        note: read.note.clone(),
+    }
+}
+
+fn loaded(held: &Read) -> Option<Read> {
+    let pages = held.pages.iter().map(|page| {
+        let data = std::fs::read(&page.path).ok()?;
+        Some(FilePart {
+            data: Some(Arc::new(data)),
+            ..page.clone()
+        })
+    });
+    Some(Read {
+        text: held.text.clone(),
+        pages: pages.collect::<Option<_>>()?,
+        note: held.note.clone(),
+    })
 }
 
 fn convert(part: &FilePart, data: Vec<u8>, limits: Limits) -> Read {
@@ -267,6 +295,18 @@ mod tests {
         assert_eq!(read.pages[0].kind, Kind::Image);
         assert_eq!(read.pages[0].name, "h4nd-p1.jpg");
         assert_eq!(read.note, None);
+    }
+
+    #[test]
+    fn a_pdf_read_before_is_kept_without_its_page_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = Shelf::new(dir.path()).put("q7xk.pdf", pdf(3)).unwrap();
+        let first = read(&part, Limits::default());
+        let key = (part.hash.clone(), Limits::default());
+        let held = KEPT.lock().unwrap().get(&key).unwrap().clone();
+        assert!(held.pages.iter().all(|page| page.data.is_none()));
+        let again = read(&part, Limits::default());
+        assert_eq!(again.pages, first.pages);
     }
 
     #[test]

@@ -30,6 +30,7 @@ struct Tapped {
 private struct TappedKey: EnvironmentKey { static let defaultValue: Tapped? = nil }
 private struct SelectsKey: EnvironmentKey { static let defaultValue = false }
 private struct PickedKey: EnvironmentKey { static let defaultValue: Picked? = nil }
+private struct CoatedKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     var tapped: Tapped? {
@@ -39,6 +40,10 @@ extension EnvironmentValues {
     var selects: Bool {
         get { self[SelectsKey.self] }
         set { self[SelectsKey.self] = newValue }
+    }
+    var coated: Bool {
+        get { self[CoatedKey.self] }
+        set { self[CoatedKey.self] = newValue }
     }
     var picked: Picked? {
         get { self[PickedKey.self] }
@@ -102,6 +107,8 @@ private struct Block: View {
     let gap: CGFloat
     let wide: Bool
     @Environment(\.look) private var look
+    @Environment(\.ink) private var ink
+    @Environment(\.coated) private var coated
 
     var body: some View {
         let _ = look
@@ -109,8 +116,8 @@ private struct Block: View {
         case "heading": Heading(m: m, block: block, before: before, size: size, depth: depth, last: last)
         case "text": Spans(m, block.rows("spans"), size: size).padding(.bottom, gap)
         case "quote":
-            Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(C.mutedText)
-                .room(wide).padding(.leading, rem(size * 0.9)).leftLine(2).padding(.bottom, gap)
+            Blocks(m: m, blocks: block.rows("blocks"), size: size, depth: depth, item: false, wide: wide).ink(coated ? ink?.opacity(0.85) : C.mutedText)
+                .room(wide).padding(.leading, rem(size * 0.9)).leftLine(2, coated ? ink?.opacity(0.6) : nil).padding(.bottom, gap)
         case "list": Items(m: m, list: block, size: size, depth: depth, wide: wide).room(wide).padding(.bottom, gap)
         case "code": Code(m, block.text("lang"), block.text("text")).padding(.bottom, gap)
         case "table": Grid(m: m, block: block, size: size).padding(.bottom, gap)
@@ -129,13 +136,14 @@ private struct Heading: View {
     let depth: Int
     let last: Bool
     @Environment(\.look) private var look
+    @Environment(\.coated) private var coated
 
     var body: some View {
         let _ = look
         let level = block.int("level", 1)
         let head = heads[min(max(level - 1, 0), heads.count - 1)]
         let big = size * head.scale
-        Spans(m, block.rows("spans"), size: big, bold: true, leading: head.leading, color: level >= 6 ? C.mutedText : nil)
+        Spans(m, block.rows("spans"), size: big, bold: true, leading: head.leading, color: level >= 6 && !coated ? C.mutedText : nil)
             .padding(.top, rem(top(big, head.section)))
             .padding(.bottom, last ? 0 : rem(big * headGap))
     }
@@ -158,6 +166,9 @@ private struct Items: View {
     let wide: Bool
     @Environment(\.look) private var look
     @Environment(\.ink) private var ink
+    @Environment(\.coated) private var coated
+
+    private var faint: Color { coated ? ink ?? C.mutedText : C.mutedText }
 
     var body: some View {
         let _ = look
@@ -179,16 +190,16 @@ private struct Items: View {
         if item.has("checked") {
             let checked = item.flag("checked")
             ZStack {
-                RoundedRectangle(cornerRadius: 4, style: .circular).fill(checked ? C.link : .clear)
-                Frame(color: checked ? C.link : C.mutedText, corner: 4, width: 1.5)
-                if checked { Icon("check", size: rem(0.75), tint: C.background) }
+                RoundedRectangle(cornerRadius: 4, style: .circular).fill(checked && !coated ? C.link : .clear)
+                Frame(color: checked && !coated ? C.link : faint, corner: 4, width: 1.5)
+                if checked { Icon("check", size: rem(0.75), tint: coated ? faint : C.background) }
             }
             .frame(width: rem(0.9375), height: rem(0.9375))
             .frame(height: letters(size) * 1.618)
             .padding(.trailing, s(2))
             .allowsHitTesting(false)
         } else {
-            Txt(marker(list.isNull("start") ? nil : list.int("start", 1), at, depth), size: size, color: C.mutedText, lines: 1)
+            Txt(marker(list.isNull("start") ? nil : list.int("start", 1), at, depth), size: size, color: faint, lines: 1)
                 .fixedSize()
                 .frame(minWidth: indent * 0.7, alignment: .trailing)
                 .padding(.trailing, indent * 0.3)
@@ -215,6 +226,8 @@ struct Code: View {
     private let lang: String
     private let text: String
     @Environment(\.look) private var look
+    @Environment(\.ink) private var ink
+    @Environment(\.coated) private var coated
 
     init(_ m: Mobile, _ lang: String, _ text: String) {
         self.m = m
@@ -238,6 +251,8 @@ struct Code: View {
                 .padding(EdgeInsets(top: 8, leading: s(4), bottom: 14, trailing: s(4)))
         }
         .panel(C.muted, C.border, Round.md)
+        .background { if coated { RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background) } }
+        .ink(coated ? C.foreground : ink)
     }
 }
 
@@ -253,6 +268,7 @@ struct Spans: View {
     @Environment(\.ink) private var ink
     @Environment(\.tapped) private var tapped
     @Environment(\.selects) private var selects
+    @Environment(\.coated) private var coated
 
     init(
         _ m: Mobile, _ spans: [Record], size: CGFloat = Size.SM, bold: Bool = false, leading: CGFloat = 1.618, color: Color? = nil,
@@ -268,7 +284,7 @@ struct Spans: View {
     }
 
     var body: some View {
-        let script = Script(spans, size: size, bold: bold, leading: leading, color: color ?? ink ?? C.foreground, align: align, key: look)
+        let script = Script(spans, size: size, bold: bold, leading: leading, color: color ?? ink ?? C.foreground, align: align, key: look, coated: coated)
         if selects { Chosen(script: script, open: open) } else { PlainProse(script: script, tapped: tapped, open: open) }
     }
 
@@ -288,8 +304,9 @@ struct Script {
     let color: Color
     let align: NSTextAlignment
     let key: Int
+    let coated: Bool
 
-    init(_ spans: [Record], size: CGFloat, bold: Bool, leading: CGFloat, color: Color, align: NSTextAlignment, key: Int) {
+    init(_ spans: [Record], size: CGFloat, bold: Bool, leading: CGFloat, color: Color, align: NSTextAlignment, key: Int, coated: Bool = false) {
         self.spans = spans
         self.size = size
         self.bold = bold
@@ -297,9 +314,10 @@ struct Script {
         self.color = color
         self.align = align
         self.key = key
+        self.coated = coated
     }
 
-    var signature: String { "\(key).\(size).\(bold).\(leading).\(UIColor(color)).\(align.rawValue)." + line(spans) }
+    var signature: String { "\(coated).\(key).\(size).\(bold).\(leading).\(UIColor(color)).\(align.rawValue)." + line(spans) }
     var high: CGFloat { letters(size) * leading }
     var font: UIFont { Look.face(letters(size), bold: bold) }
 
@@ -331,13 +349,13 @@ struct Script {
             var marks: [NSAttributedString.Key: Any] = [.font: Look.face(letters(size), bold: heavy), .foregroundColor: ink, .paragraphStyle: style]
             if span.flag("c") {
                 marks[.font] = Look.face(letters(size) * 0.93, bold: heavy, mono: true)
-                marks[.marker] = UIColor(C.accent)
+                marks[.marker] = coated ? ink.withAlphaComponent(0.22) : UIColor(C.accent)
                 codes.append(NSRange(location: made.length, length: (span.text("t") as NSString).length))
             }
             if span.flag("i") { marks[.obliqueness] = 0.2 }
             if span.flag("s") { marks[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if !span.text("u").isEmpty {
-                marks[.foregroundColor] = UIColor(C.link)
+                marks[.foregroundColor] = coated ? ink : UIColor(C.link)
                 marks[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 marks[.span] = at
             }

@@ -5,13 +5,17 @@ use malakt_core::Store;
 use serde_json::Value;
 
 use super::Line;
-use crate::provider::{self, Endpoint, Provider};
+use crate::provider::{self, Endpoint, Provider, Wire};
 use crate::wire::Turn;
-use crate::{brief, fresh, http, keys, local};
+use crate::{brief, fresh, http, keys, local, usage};
 
 pub struct Service {
     endpoint: Endpoint,
     store: Arc<Mutex<Store>>,
+    provider: Provider,
+    model: String,
+    key: String,
+    chat: Option<String>,
 }
 
 impl Service {
@@ -40,7 +44,19 @@ impl Service {
             }
             _ => provider::endpoint(provider, model, &key)?,
         };
-        Ok(Self { endpoint, store })
+        Ok(Self {
+            endpoint,
+            store,
+            provider,
+            model: model.to_owned(),
+            key,
+            chat: None,
+        })
+    }
+
+    pub fn paid_by(mut self, chat: &str) -> Self {
+        self.chat = Some(chat.to_owned());
+        self
     }
 }
 
@@ -56,6 +72,24 @@ impl Line for Service {
         on_text: &dyn Fn(&str),
     ) -> Result<Value, String> {
         http::post_json_with(&endpoint.url, &endpoint.headers, body, on_text)
+    }
+
+    fn seer(&self) -> Option<String> {
+        crate::inputs::seer(self.provider, &self.model)
+    }
+
+    fn see(&self, seer: &str, asked: &[Turn]) -> Result<(Wire, Value), String> {
+        let endpoint = provider::endpoint(self.provider, seer, &self.key)?;
+        let body = super::asked_to_see(seer, &endpoint, asked);
+        let said = self.send(&endpoint, &body, &|_| {})?;
+        if let Some(tokens) = usage::tokens(endpoint.wire, &said) {
+            let store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+            let chat = self.chat.as_deref();
+            if let Err(error) = usage::charge(&store, chat, self.provider, seer, &tokens) {
+                eprintln!("{seer}: {error}");
+            }
+        }
+        Ok((endpoint.wire, said))
     }
 
     fn fresh_artifacts(&self, turns: &[Turn]) -> Option<String> {
@@ -104,6 +138,10 @@ mod tests {
         let service = Service {
             endpoint: provider::endpoint(Provider::Claude, "claude-opus-5-6", "k3v8").unwrap(),
             store: Arc::new(Mutex::new(store)),
+            provider: Provider::Claude,
+            model: "claude-opus-5-6".into(),
+            key: "k3v8".into(),
+            chat: None,
         };
         let note = service.fresh_artifacts(&turns).unwrap();
         assert!(note.contains("名前はまだ無い。"), "{note}");

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::api::ToolDef;
 use crate::local::Lack;
-use crate::provider::{Effort, Endpoint};
+use crate::provider::{Effort, Endpoint, Wire};
 use crate::route::{Route, PROMPT};
 use crate::talk::{
     ended_report, interrupted, Ask, ChatStream, Halt, Line, Step, Talk, ToolState, Tools,
@@ -846,6 +846,15 @@ impl Line for Seat {
 
     fn lacks(&self) -> Vec<Lack> {
         self.line.lacks()
+    }
+
+    fn seer(&self) -> Option<String> {
+        self.line.seer()
+    }
+
+    fn see(&self, seer: &str, asked: &[Turn]) -> Result<(Wire, Value), String> {
+        let (line, seer, asked) = (self.line.clone(), seer.to_owned(), asked.to_vec());
+        self.stop.unless(&|_| {}, move |_| line.see(&seer, &asked))
     }
 
     fn learn(&self, lack: Lack) -> bool {

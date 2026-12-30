@@ -389,3 +389,5 @@ pages は PDF でだけ指定できます	只有 PDF 可以指定 pages
 pages は「3」か「11-20」の形で指定してください	請以「3」或「11-20」的格式指定 pages
 「{name}」の PDF を読めませんでした	無法讀取 PDF「{name}」
 「{name}」は {total} ページです	「{name}」共 {total} 頁
+画像は {model} が読みました。	圖片由 {model} 讀取。
+{model} が画像を読めませんでした。	{model} 無法讀取圖片。

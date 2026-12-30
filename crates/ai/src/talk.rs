@@ -1,6 +1,7 @@
 use malakt_words::say;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
@@ -15,6 +16,7 @@ use crate::{compact, reply, toolbox};
 mod behind;
 mod fitting;
 mod rooms;
+mod seeing;
 #[cfg(feature = "desktop")]
 mod service;
 mod using;
@@ -32,6 +34,8 @@ pub use service::Service;
 pub use using::{interrupted, options, ToolState, Tools, CHOICE, REACT};
 pub use work::is_worker_prompt;
 
+pub use seeing::asked_to_see;
+
 pub const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";
 
 pub trait Line {
@@ -48,6 +52,14 @@ pub trait Line {
 
     fn lacks(&self) -> Vec<Lack> {
         Vec::new()
+    }
+
+    fn seer(&self) -> Option<String> {
+        None
+    }
+
+    fn see(&self, _seer: &str, _asked: &[Turn]) -> Result<(Wire, Value), String> {
+        Err(String::new())
     }
 
     fn learn(&self, _lack: Lack) -> bool {
@@ -145,6 +157,7 @@ pub struct Talk {
     shared: bool,
     sent: Vec<Turn>,
     fork: Option<Fork>,
+    unseen: HashSet<String>,
 }
 
 struct Fork {
@@ -167,6 +180,7 @@ impl Talk {
             shared: false,
             sent: Vec::new(),
             fork: None,
+            unseen: HashSet::new(),
         }
     }
 

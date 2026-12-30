@@ -97,10 +97,15 @@ fn harm(name: &str, args: &Value) -> Harm {
         scratch: scratch.as_deref(),
     };
     let command = |line: &str| harm::command(line, places);
+    let opened = || {
+        let dir = Some(text("dir")).filter(|dir| !dir.is_empty());
+        let dir = dir.map(|dir| expand_dir(dir).to_string_lossy().into_owned());
+        harm::command_in(dir.as_deref(), text("command"), places)
+    };
     let lasting = |yes: bool| if yes { Harm::Lasting } else { Harm::None };
     match name {
         RUN_SHELL => command(text("command")),
-        TERMINAL if action(args) == "open" => command(text("command")),
+        TERMINAL if action(args) == "open" => opened(),
         TERMINAL if action(args) == "send" => command(text("text")),
         GH => {
             let words = args.get("args").and_then(Value::as_array);
@@ -233,12 +238,15 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     }
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if lasting && !denied {
-        let allowed = call
-            .ruled
-            .is_some_and(|r| r.level == Level::Auto && (r.by_command || !works));
+        let confirms = run.confirms && runs_commands(&call);
+        let spared = !confirms && !call.borrows;
+        let allowed = spared
+            && call
+                .ruled
+                .is_some_and(|r| r.level == Level::Auto && (r.by_command || !works));
         return match (nobody, allowed) {
             (false, true) => Verdict::Run,
-            (false, false) if call.always && !holds_back(name) => Verdict::Run,
+            (false, false) if spared && call.always && !holds_back(name) => Verdict::Run,
             (false, false) => Verdict::Ask,
             (true, _) => Verdict::Refuse(unwatched(&run, name)),
         };
@@ -744,6 +752,29 @@ mod tests {
         let mut one = call(TERMINAL, &read);
         one.borrows = true;
         assert_eq!(judge(Run::default(), one), Verdict::Ask);
+    }
+
+    #[test]
+    fn a_rule_does_not_remove_in_a_borrowed_terminal_or_a_confirmed_run() {
+        let ruled = Some(Ruled {
+            level: Level::Auto,
+            by_command: true,
+        });
+        let send = json!({"action": "send", "text": "rm k3vb8wza"});
+        let mut borrowed = call(TERMINAL, &send);
+        borrowed.ruled = ruled;
+        assert_eq!(judge(Run::default(), borrowed), Verdict::Run);
+        borrowed.borrows = true;
+        assert_eq!(judge(Run::default(), borrowed), Verdict::Ask);
+        let rm = json!({"command": "rm k3vb8wza"});
+        let mut command = call(RUN_SHELL, &rm);
+        command.ruled = ruled;
+        let hooked = Run {
+            confirms: true,
+            ..Run::default()
+        };
+        assert_eq!(judge(Run::default(), command), Verdict::Run);
+        assert_eq!(judge(hooked, command), Verdict::Ask);
     }
 
     #[test]

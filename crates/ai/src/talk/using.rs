@@ -377,9 +377,10 @@ impl Talk {
     fn attempt_counted(&mut self, tools: &dyn Tools, call: &ToolCall) -> Outcome {
         let files = trashed_by(call);
         let done = attempt_after(tools, call, self.removed);
-        if done.is_ok() {
-            self.removed += files;
-        }
+        self.removed += match done {
+            Ok(_) => files,
+            Err(_) => files.saturating_sub(trashed_by(call)),
+        };
         done
     }
 
