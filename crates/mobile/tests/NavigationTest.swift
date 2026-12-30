@@ -1207,6 +1207,18 @@ private let turnLimit = 120
             await settle(0.5)
             spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
             ends("crowded list at \(size)")
+            await seek("quick-add")
+            await settle(0.5)
+            let row = field("quick-add").map { $0.convert($0.bounds, to: window) } ?? .zero
+            let controls = button("filter:status").map { $0.convert($0.bounds, to: window) } ?? .zero
+            check(row.height > 0 && row.maxY <= controls.minY, "last row above the controls at \(size): \(row) \(controls)")
+            field("list-search")?.becomeFirstResponder()
+            await wait("dock hidden by the keyboard of the list") { docked == nil }
+            await pause(0.4)
+            let search = field("list-search").map { $0.convert($0.bounds, to: window) } ?? .zero
+            check(search.height > 0 && search.maxY <= (Footing.shared.top ?? window.bounds.maxY), "search above the keyboard at \(size): \(search)")
+            dismissKeyboard()
+            await wait("dock after the keyboard of the list") { docked != nil }
         }
         try await put("settings", "", "TextZoom", zoom)
         try await m.load()
