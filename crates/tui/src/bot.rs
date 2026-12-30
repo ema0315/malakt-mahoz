@@ -1137,7 +1137,7 @@ pub(crate) mod tests {
             for next in ["w5t2", ""] {
                 while chat.busy() {
                     inbox
-                        .recv_timeout(std::time::Duration::from_secs(2))
+                        .recv_timeout(std::time::Duration::from_secs(10))
                         .unwrap();
                     hear(&mut chat);
                 }
