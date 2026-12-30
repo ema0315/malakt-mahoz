@@ -24,6 +24,7 @@ struct World {
     began: Vec<usize>,
     awaits: bool,
     holds: bool,
+    unrouted: bool,
     printed: Option<String>,
     made: Vec<Value>,
     offers: Vec<ToolDef>,
@@ -249,6 +250,10 @@ impl Host for Mock {
         self.with(|world| world.ended.push(done));
     }
 
+    fn routes(&self, _: &str, _: &str) -> bool {
+        !self.with(|world| world.unrouted)
+    }
+
     fn halted(&self, chat: &str) {
         self.with(|world| world.halted.push(chat.to_owned()));
     }
@@ -463,6 +468,44 @@ fn the_same_reaction_put_here_and_elsewhere_during_an_answer_is_told_once() {
     assert_eq!(ended(&rooms).rows[1].reactions, ["🎉"]);
     let kept = saved(&store, CHAT);
     assert_eq!(kept["notes"], json!([{"at": 1, "emoji": "🎉"}]));
+}
+
+fn saved_at_once_with_its_reaction(mock: &Mock, rooms: &Rooms, store: &Mutex<Store>, text: &str) {
+    let sent = say(rooms, text);
+    assert!(sent.id.is_some());
+    let items = saved(store, CHAT)["items"].as_array().unwrap().clone();
+    let at = items.iter().position(|item| item["t"] == text).unwrap();
+    chats::react(&mut open(store), CHAT, at, "🎉").unwrap();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(text, reply(REPLY, &[]));
+    ended(rooms);
+    let kept = saved(store, CHAT);
+    let items = kept["items"].as_array().unwrap();
+    let said = items.iter().find(|item| item["t"] == text).unwrap();
+    assert!(said["r"].to_string().contains("🎉"), "{kept}");
+}
+
+#[test]
+fn a_message_being_routed_during_an_answer_is_saved_at_once() {
+    let (rooms, mock, store) = rooms();
+    thinking(&rooms);
+    saved_at_once_with_its_reaction(&mock, &rooms, &store, SECOND);
+}
+
+#[test]
+fn a_queued_message_during_an_answer_is_saved_at_once() {
+    let (rooms, mock, store) = rooms();
+    mock.with(|world| world.unrouted = true);
+    thinking(&rooms);
+    saved_at_once_with_its_reaction(&mock, &rooms, &store, SECOND);
+}
+
+#[test]
+fn a_question_about_progress_during_an_answer_is_saved_at_once() {
+    let (rooms, mock, store) = rooms();
+    mock.with(|world| world.route = Some(Ok(REPLY)));
+    thinking(&rooms);
+    saved_at_once_with_its_reaction(&mock, &rooms, &store, "進捗は？");
 }
 
 #[test]

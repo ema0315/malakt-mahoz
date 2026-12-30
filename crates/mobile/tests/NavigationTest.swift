@@ -1221,7 +1221,7 @@ private let turnLimit = 120
             await settle(0.5)
             spills("due:" + long, "crowded list at \(size)", sideways: ["filter:", "clear:"])
             ends("crowded list at \(size)")
-            await seek("quick-submit")
+            await seek("quick-status")
             await settle(0.5)
             let row = field("quick-add").map { $0.convert($0.bounds, to: window) } ?? .zero
             let controls = button("filter:status").map { $0.convert($0.bounds, to: window) } ?? .zero
@@ -2194,7 +2194,7 @@ private let turnLimit = 120
     }
 
     private func importedSkill() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("r7kq2mvx")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("r7kq2mvxq4tz8kw2nd6hs9pb3fj5lc1vm0yx7ga")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("SKILL.md")
         try Data("吾輩は猫である。".utf8).write(to: file)
@@ -2203,8 +2203,19 @@ private let turnLimit = 120
         m.importRules([file], space)
         await wait("imported skill") {
             let shown = try? await m.send(screen("auto", ["kind": "rule", "workspace": space]))
-            return shown?.rows("rows").contains { $0.text("name") == "r7kq2mvx" } == true
+            return shown?.rows("rows").contains { $0.text("name") == "r7kq2mvxq4tz8kw2nd6hs9pb3fj5lc1vm0yx7ga" } == true
         }
+        let zoom = try await setting("TextZoom").text("value")
+        try await put("settings", "", "TextZoom", "150")
+        try await m.load()
+        await seek("rule-import")
+        await settle(0.5)
+        for tag in ["rule-import", "rule-add"] {
+            let at = button(tag).map { $0.convert($0.bounds, to: window) } ?? .zero
+            check(at.width > 0 && at.minX >= -0.5 && at.maxX <= window.bounds.maxX + 0.5, "\(tag) within the window with a long skill name: \(at)")
+        }
+        try await put("settings", "", "TextZoom", zoom)
+        try await m.load()
     }
 
     private func calledSkill() async throws {
