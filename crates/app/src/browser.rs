@@ -6132,7 +6132,13 @@ pub fn page_url(args: &Value, cx: &App) -> Option<String> {
     terms.page(id).map(|page| page.url.clone())
 }
 
-static SHOWN_CLIPS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+static SHOWN_CALLS: std::sync::Mutex<Vec<(String, Shown)>> = std::sync::Mutex::new(Vec::new());
+
+#[derive(Debug, Clone)]
+pub struct Shown {
+    clip: Option<u64>,
+    page: Option<(u64, String)>,
+}
 
 fn clip_key(conversation: &str, call: &ToolCall) -> String {
     format!("{conversation} {} {}", call.id, call.args)
@@ -6157,32 +6163,41 @@ fn clipboard(cx: &App) -> Option<Clip> {
     }
 }
 
-pub fn show_clip(conversation: &str, call: &ToolCall, cx: &App) -> Option<String> {
-    if !page_files::clips(&call.args) {
-        return None;
-    }
-    let clip = clipboard(cx);
+pub fn show_call(conversation: &str, call: &ToolCall, cx: &App) -> Option<String> {
+    let clips = page_files::clips(&call.args);
+    let clip = clips.then(|| clipboard(cx));
+    let tab = call.args.get("tab").and_then(Value::as_u64);
+    let terms = term::shared(cx);
+    let terms = terms.read(cx);
+    let shown = Shown {
+        clip: clip.as_ref().map(|clip| fingerprint(clip.as_ref())),
+        page: terms
+            .target_page(tab)
+            .and_then(|id| terms.page(id).map(|page| (id, page.url.clone()))),
+    };
     let key = clip_key(conversation, call);
-    if let Ok(mut shown) = SHOWN_CLIPS.lock() {
-        shown.retain(|(asked, _)| *asked != key);
-        shown.push((key, fingerprint(clip.as_ref())));
+    if let Ok(mut calls) = SHOWN_CALLS.lock() {
+        calls.retain(|(asked, _)| *asked != key);
+        calls.push((key, shown));
     }
-    Some(clip.map_or_else(
-        || say!("クリップボードに、送れる画像・文字・ファイル 1 つがありません").into(),
-        |clip| clip.described(),
-    ))
+    clip.map(|clip| {
+        clip.map_or_else(
+            || say!("クリップボードに、送れる画像・文字・ファイル 1 つがありません").into(),
+            |clip| clip.described(),
+        )
+    })
 }
 
-pub fn shown_clip(conversation: &str, call: &ToolCall) -> Option<u64> {
+pub fn shown_call(conversation: &str, call: &ToolCall) -> Option<Shown> {
     let key = clip_key(conversation, call);
-    let mut shown = SHOWN_CLIPS.lock().ok()?;
-    let at = shown.iter().position(|(asked, _)| *asked == key)?;
-    Some(shown.remove(at).1)
+    let mut calls = SHOWN_CALLS.lock().ok()?;
+    let at = calls.iter().position(|(asked, _)| *asked == key)?;
+    Some(calls.remove(at).1)
 }
 
 pub async fn call_page_tool(
     args: &Value,
-    shown: Option<u64>,
+    shown: Option<Shown>,
     cx: &mut gpui_kit::AsyncApp,
 ) -> Result<String, String> {
     let name = args
@@ -6199,7 +6214,8 @@ pub async fn call_page_tool(
     } else {
         None
     };
-    if shown.is_some_and(|shown| shown != fingerprint(clip.as_ref())) {
+    let asked = shown.as_ref().and_then(|shown| shown.clip);
+    if asked.is_some_and(|asked| asked != fingerprint(clip.as_ref())) {
         return Err(say!(
             "確認のあとでクリップボードが変わったので、送っていません。もう一度呼んで、確認を取り直してください"
         )
@@ -6221,8 +6237,19 @@ pub async fn call_page_tool(
         .spawn(async move { told.run(|| page_files::fill(&input, clip.as_ref(), &made)) })
         .await?;
     let input = &filled.input;
-    let (id, engine, _) = page_engine(args, cx).await?;
+    let approved = shown.and_then(|shown| shown.page);
+    let mut aimed = args.clone();
+    if let Some((tab, _)) = &approved {
+        aimed["tab"] = json!(tab);
+    }
+    let (id, engine, _) = page_engine(&aimed, cx).await?;
     wait_for_page_tools(&engine, cx).await;
+    if approved.is_some_and(|(_, url)| cx.update(|cx| page_url(&aimed, cx)) != Some(url)) {
+        return Err(say!(
+            "確認のあとでページが変わったので、送っていません。もう一度呼んで、確認を取り直してください"
+        )
+        .into());
+    }
     let start = format!(
         "(() => JSON.stringify(window.__malaktWebMcp ? window.__malaktWebMcp.start({}, {input}) : null))()",
         json!(name)
