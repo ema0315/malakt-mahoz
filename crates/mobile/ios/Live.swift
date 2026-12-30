@@ -32,6 +32,11 @@ import UIKit
         watch()
     }
 
+    func renew() {
+        for at in shows.indices { shows[at].renews = .distantPast }
+        Task { await turn() }
+    }
+
     func tidy() {
         let kept = Set(shows.map(\.activity.id))
         for activity in Activity<BotActivity>.activities where !kept.contains(activity.id) {
