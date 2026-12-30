@@ -2974,7 +2974,7 @@ fn the_ime_text_stays_inside_the_screen_at_the_right_edge(cx: &mut TestAppContex
     use gpui_kit::EntityInputHandler;
     let (window, view) = start(cx);
     open_terminal(cx, window);
-    run(cx, window, r"printf '\033[?25l\033[1;999H'; sleep 60");
+    run(cx, window, r"printf '\033[?25l\033[1;999H'; exec sleep 60");
     wait(
         cx,
         "しかもあとで聞くとそれは書生という",
