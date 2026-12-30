@@ -10283,7 +10283,9 @@ impl Session {
         let Some((agent, chosen)) = found else {
             return;
         };
-        let shell = crate::term::agent_shell(chosen.as_deref(), cx);
+        let shell = malakt_ai::acp::sign_in_shell(agent.name)
+            .unwrap_or_else(|| crate::term::agent_shell(chosen.as_deref(), cx));
+        let chosen = chosen.filter(|id| crate::term::agent_shell(Some(id.as_str()), cx) == shell);
         let line = malakt_ai::acp::sign_in_line(agent.base, &shell);
         crate::term::shared(cx).update(cx, |terms, cx| {
             terms.open_to_sign_in(chosen.as_deref(), &shell, &line, cx)
@@ -12039,7 +12041,13 @@ impl Session {
             let (provider, value) = match cli {
                 Cli::Acp(provider, compat) => (
                     provider,
-                    Self::ask_acp(this, provider, compat, &seat, ask, cx).await?,
+                    Self::ask_acp(this, provider, compat, &seat, ask, cx)
+                        .await
+                        .inspect_err(|_| {
+                            if malakt_ai::acp::is_signed_out(compat.name) {
+                                malakt_ai::acp::signed_out_in(compat.name, &seat.shell);
+                            }
+                        })?,
                 ),
                 Cli::Cursor => (
                     Provider::Cursor,

@@ -19709,12 +19709,12 @@ fn a_fake_agent_left_waiting_ends_once_its_test_is_gone() {
         .unwrap();
     let pid = String::from_utf8(parent.stdout).unwrap().trim().to_owned();
     let running = || {
-        Command::new("kill")
-            .args(["-0", &pid])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
+        let seen = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&seen.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
     };
     for _ in 0..200 {
         if !running() {

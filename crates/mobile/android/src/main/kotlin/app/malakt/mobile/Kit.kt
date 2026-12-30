@@ -339,6 +339,7 @@ fun Btn(
     tag: String = tip,
     enabled: Boolean = true,
     busy: Boolean = false,
+    whileBusy: Boolean = false,
     on: Boolean = false,
     corner: Dp = Round.md,
     bold: Boolean = false,
@@ -376,7 +377,7 @@ fun Btn(
             .then(if (on) Modifier.semantics { selected = true } else Modifier)
             .then(if (ticked) Modifier.semantics { stateDescription = tr("完了") } else Modifier)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
-            .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }, if (hold == null) "" else tr("メニュー")) {
+            .tap(source, enabled && (!busy || whileBusy), tag, if (label.isEmpty()) tip else "", { hold?.invoke(bounds) ?: layers.tip(tip, bounds) }, if (hold == null) "" else tr("メニュー")) {
                 if (ticks) {
                     ticked = true
                     presses++

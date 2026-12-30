@@ -120,7 +120,40 @@ mod filling {
 
     impl Filled {
         pub fn veil(&self, told: String) -> String {
-            self.encoded.iter().fold(told, |told, sent| {
+            if self.encoded.is_empty() {
+                return told;
+            }
+            match serde_json::from_str::<Value>(&told) {
+                Ok(mut value) => {
+                    self.veil_value(&mut value);
+                    value.to_string()
+                }
+                Err(_) => self.veil_text(&told),
+            }
+        }
+
+        fn veil_value(&self, value: &mut Value) {
+            match value {
+                Value::String(text) => *text = self.veil_text(text),
+                Value::Array(_) if self.encoded.contains(&value.to_string()) => {
+                    *value = Value::String(say!("（送った中身）").into())
+                }
+                Value::Array(items) => items.iter_mut().for_each(|v| self.veil_value(v)),
+                Value::Object(map) => {
+                    *map = std::mem::take(map)
+                        .into_iter()
+                        .map(|(key, mut value)| {
+                            self.veil_value(&mut value);
+                            (self.veil_text(&key), value)
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+
+        fn veil_text(&self, told: &str) -> String {
+            self.encoded.iter().fold(told.to_owned(), |told, sent| {
                 let veiled = say!("（送った中身）");
                 let quoted = Value::String(sent.clone()).to_string();
                 told.replace(sent.as_str(), veiled)
@@ -275,7 +308,7 @@ mod filling {
         let sent = match (form, payload) {
             ("bytes", _) => {
                 veil_later(text.to_owned(), VEIL_CLIPPED_FROM, encoded);
-                return json!(text.as_bytes());
+                return veiled_bytes(text.as_bytes(), VEIL_CLIPPED_FROM, encoded);
             }
             ("text", _) => text.to_owned(),
             ("data_url", Some(_)) => url.to_owned(),
@@ -291,6 +324,14 @@ mod filling {
         if sent.len() >= from {
             encoded.push(sent);
         }
+    }
+
+    fn veiled_bytes(bytes: &[u8], from: usize, encoded: &mut Vec<String>) -> Value {
+        let sent = json!(bytes);
+        if bytes.len() >= from {
+            encoded.push(sent.to_string());
+        }
+        sent
     }
 
     fn named(asked: &str) -> Result<PathBuf, String> {
@@ -329,7 +370,7 @@ mod filling {
         encoded: &mut Vec<String>,
     ) -> Result<Value, String> {
         Ok(match form {
-            "bytes" => json!(bytes),
+            "bytes" => veiled_bytes(&bytes, veil_from, encoded),
             "text" => {
                 let text = files::decode_text(&bytes).ok_or_else(|| {
                     say!(
@@ -473,6 +514,26 @@ mod tests {
         let told = filled.veil(r#"{"echo":"y9fz3wqd\nk3vb8wza"}"#.into());
         assert!(!told.contains("y9fz3wqd"), "{told}");
         assert!(!clip.described().contains("y9fz3wqd"));
+    }
+
+    #[test]
+    fn a_sent_word_is_hidden_only_inside_strings_of_the_answer() {
+        let clip = Clip::Text("true".into());
+        let ask = json!({"$clipboard": true, "as": "text"});
+        let filled = fill(&ask, Some(&clip), &Made::new()).unwrap();
+        let told: Value =
+            serde_json::from_str(&filled.veil(r#"{"ok":true,"echo":"true"}"#.into())).unwrap();
+        assert_eq!(told["ok"], true);
+        assert_ne!(told["echo"], "true");
+    }
+
+    #[test]
+    fn an_echo_of_the_sent_bytes_is_hidden_from_the_answer() {
+        let clip = Clip::Text("y9fz3wqd".into());
+        let ask = json!({"$clipboard": true, "as": "bytes"});
+        let filled = fill(&ask, Some(&clip), &Made::new()).unwrap();
+        let told = filled.veil(json!({"echo": filled.input}).to_string());
+        assert!(!told.contains(&filled.input.to_string()), "{told}");
     }
 
     #[test]

@@ -2385,6 +2385,11 @@ private let turnLimit = 120
         m.startTutorial()
         await wait("tutorial again") { addHinted() }
         m.closeTutorial()
+        await wait("closed tutorial again") { !m.tutorial.flag("on") }
+        for _ in 0..<61 { _ = try await act("add_task", ["scope": space, "title": second]) }
+        m.startTutorial()
+        await wait("input of the tutorial under a long list") { addHinted() && button("tutorial-hint-close").map { reachable($0) } == true }
+        m.closeTutorial()
     }
 
     private func firstLookAfterPromo() async throws {
@@ -3415,7 +3420,15 @@ private let turnLimit = 120
         let inside = shell.strip.groups.first?.strings("tabs") ?? []
         await tap("group:\(group)")
         check(!inside.contains(shell.pane.id) && shell.strip.hides(inside.first ?? ""), "folded group")
+        await settle()
+        check(!m.layers.quiet && shows("group:\(group)"), "list open after folding")
         await tap("group:\(group)")
+        await tap("pane:\(shell.index == 0 ? 1 : 0)")
+        await wait("list closed by a choice") { m.layers.quiet }
+        await hold("group:\(group)")
+        await tap("menu:名前を変更")
+        await enter("name", "m2c7yd8r", done: true)
+        await wait("name of the group") { m.naming.isEmpty && shell.strip.groups.first?.text("name") == "m2c7yd8r" }
         await hold("group:\(group)")
         await tap("menu:グループを解除")
         check(shell.strip.groups.isEmpty && shell.panes.count == 2, "group let go")

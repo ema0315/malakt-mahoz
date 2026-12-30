@@ -125,8 +125,8 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     val pointed = if (m.tutorial.text("task") != "complete") null
     else rows.firstOrNull { it.text("kind") != "folder" && !it.optBoolean("closed") }?.text("id")
     LaunchedEffect(list, window.place) { if (window.place == Place("list", scope)) window.picked.retainAll(list.strings("visible").toSet()) }
-    LaunchedEffect(state.canScrollForward, rows.size) {
-        if (!state.canScrollForward && list.optBoolean("more")) window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
+    LaunchedEffect(state.canScrollForward, rows.size, m.tutorial.text("task")) {
+        if (!state.canScrollForward && list.optBoolean("more") && m.tutorial.text("task") != "add") window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
     }
     val aim = m.tutorialAim && m.tutorial.text("task") == "add" && window.place == Place("list", scope)
     LaunchedEffect(aim) {
