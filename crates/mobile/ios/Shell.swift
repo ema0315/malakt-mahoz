@@ -873,7 +873,7 @@ private struct MenuPage: View {
                 NavLink(tr("すべてのタスク"), "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
                 NavLink(tr("未所属"), "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
                 NavLink(tr("チュートリアル"), "circle-question-mark", hold: pinning(.tutorial)) { m.startTutorial() }
-                NavLink(tr("不具合を報告"), "bug", tag: "report-open") { m.report() }
+                NavLink(tr("スクショ"), "camera", tag: "report-open") { m.report() }
                 Heading(name: tr("ワークスペース", of: "page"), icon: "layers", add: tr("ワークスペースを追加"), run: { m.act("new_workspace") { m.naming = $0.selfID } })
                 if !spaces.isEmpty {
                     branch { ForEach(spaces.prefix(first), id: \.selfID) { space in
