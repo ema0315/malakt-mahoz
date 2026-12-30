@@ -105,15 +105,13 @@ private struct ListBody: View {
         let rows = list.rows("rows")
         ScrollViewReader { reader in
             Scroll(fill: true) {
-                VStack(alignment: .leading, spacing: s(3)) {
-                    Head(m: m, window: window, scope: scope, list: list, add: add)
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            TabStrip(window: window, scope: scope, list: list)
-                            Filters(m: m, window: window, scope: scope, list: list)
-                        }
-                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
-                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)) }
+                VStack(alignment: .leading, spacing: s(1.25)) {
+                    if !list.rows("crumbs").isEmpty || !list.text("date").isEmpty || list.maybe("space") != nil {
+                        Head(m: m, window: window, list: list, scope: scope)
+                    }
+                    LazyVStack(alignment: .leading, spacing: s(1.25)) {
+                        if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).pane(Round.lg) }
+                        ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)).pane(Round.lg) }
                         if rows.isEmpty { blank }
                         let first = pointed
                         ForEach(rows, id: \.rowKey) { row in
@@ -124,16 +122,18 @@ private struct ListBody: View {
                         }
                         if list.flag("more") && m.tutorial.text("task") != "add" { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
                         if m.edits {
-                            if m.tutorial.text("task") == "add" {
-                                TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                            VStack(alignment: .leading, spacing: 0) {
+                                if m.tutorial.text("task") == "add" {
+                                    TutorialHint(m: m, tag: "tutorial-add", text: tr("ここに書いて Enter")).padding(.horizontal, s(3)).padding(.top, s(2)).wide()
+                                }
+                                QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
                             }
-                            QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).id("quick-row")
+                            .pane(Round.lg)
                         }
                     }
-                    .pane(long: true)
                     .id("list-body")
                 }
-                .padding(EdgeInsets(top: s(3), leading: EDGE, bottom: s(6), trailing: EDGE))
+                .padding(EdgeInsets(top: s(1.5), leading: EDGE, bottom: s(1.5), trailing: EDGE))
             }
             .accessibilityIdentifier("list")
             .onAppear { settle(list.strings("visible")) }
@@ -142,6 +142,7 @@ private struct ListBody: View {
             .onAppear { point(reader) }
             .onChange(of: m.tutorialAim) { _ in point(reader) }
             .onChange(of: m.tutorial.text("task")) { _ in point(reader) }
+            .afloat { Controls(m: m, window: window, scope: scope, list: list) }
         }
     }
 
@@ -155,8 +156,6 @@ private struct ListBody: View {
             }
         }
     }
-
-    private func add() { m.newTask(window, scope) }
 
     private func grow() { window.ask(scope, ["limit": window.query(scope).int("limit", 60) + 60]) }
 
@@ -175,7 +174,7 @@ private struct ListBody: View {
                 }
             }
         }
-        .padding(.vertical, s(8)).wide(.center).bottomLine()
+        .padding(.vertical, s(8)).wide(.center).pane(Round.lg)
     }
 
     private var pointed: String? {
@@ -184,12 +183,24 @@ private struct ListBody: View {
     }
 
     @ViewBuilder private func line(_ row: Record, pointed: Bool) -> some View {
-        let cards = Look.cards
-        Group {
-            if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row, card: cards) }
-            else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, card: cards, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
+        if row.text("kind") == "folder" { FolderRow(m: m, window: window, scope: scope, row: row) }
+        else { TaskRow(m: m, window: window, list: list, scope: scope, row: row, among: list.flag("byHand") ? list.strings("visible") : [], pointed: pointed) }
+    }
+}
+
+private struct Controls: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let scope: String
+    let list: Record
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Filters(m: m, window: window, scope: scope, list: list)
+            TabStrip(window: window, scope: scope, list: list)
         }
-        .padding(.horizontal, cards ? s(2) : 0).padding(.vertical, cards ? s(1) : 0)
+        .pane(Round.pane, thick: .menu)
+        .padding(.horizontal, EDGE).padding(.bottom, s(1.5))
     }
 }
 
@@ -206,9 +217,8 @@ extension Mobile {
 private struct Head: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
-    let scope: String
     let list: Record
-    let add: () -> Void
+    let scope: String
 
     var body: some View {
         let crumbs = list.rows("crumbs")
@@ -221,16 +231,14 @@ private struct Head: View {
                 }
             }
             Push()
-            Cluster {
-                if let space = list.maybe("space") {
+            if let space = list.maybe("space") {
+                Cluster {
                     Btn(icon: "sliders-horizontal", fill: .ghost, size: .s, tip: tr("タスク追加時の初期値")) { m.spaceSettings(space.selfID) }
                     Btn(icon: "download", fill: .ghost, size: .s, tip: tr("エクスポート")) { m.export("malakt-mahoz-\(today()).zip", edit("export")) }
                     Btn(icon: "upload", fill: .ghost, size: .s, tip: tr("インポート")) { Picker.files(m) { urls in if let url = urls.first { m.importTasks(url, scope) } } }
                     Btn(icon: "trash", fill: .ghost, size: .s, tip: tr("削除")) { m.deleteWorkspace(space.selfID) }
                 }
-                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: tr("統計")) { m.stats(scope) }
             }
-            if m.edits { Btn(tr("新しいタスク"), "plus", fill: .primary, run: add) }
         }
         .wide()
     }
@@ -293,7 +301,7 @@ private struct TabStrip: View {
             }
         }
         .padding(s(2))
-        .wide().bottomLine()
+        .wide()
     }
 }
 
@@ -349,15 +357,6 @@ private struct Filters: View {
         let query = window.query(scope).text("q")
         let filters = list.rows("filters")
         VStack(alignment: .leading, spacing: s(2)) {
-            HStack(spacing: s(2)) {
-                Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", clear: true, action: .search) { window.ask(scope, ["q": $0]) }
-                if let sort = filters.first(where: { $0.selfID == "sort" }) {
-                    Btn(icon: "arrow-up-down", fill: .ghost, tip: "\(sort.text("name")) \(sort.text("value"))", tag: "filter:sort") { rect in
-                        m.setMenu(rect, sort.rows("menu")) { window.ask(scope, $0) }
-                    }
-                }
-            }
-            .padding(.horizontal, s(3))
             Side {
                 HStack(spacing: s(2)) {
                     ForEach(filters.filter { $0.selfID != "sort" }, id: \.selfID) { filter in
@@ -375,8 +374,17 @@ private struct Filters: View {
                 .frame(minHeight: TOUCH)
             }
             .wide()
+            HStack(spacing: s(2)) {
+                Entry(query, hint: tr("キーワード"), tip: tr("検索"), tag: "list-search", icon: "search", clear: true, action: .search) { window.ask(scope, ["q": $0]) }
+                if let sort = filters.first(where: { $0.selfID == "sort" }) {
+                    Btn(icon: "arrow-up-down", fill: .ghost, tip: "\(sort.text("name")) \(sort.text("value"))", tag: "filter:sort") { rect in
+                        m.setMenu(rect, sort.rows("menu")) { window.ask(scope, $0) }
+                    }
+                }
+            }
+            .padding(.horizontal, s(3))
         }
-        .padding(.top, s(3)).padding(.bottom, s(1)).wide().bottomLine()
+        .padding(.top, s(1.5)).wide().bottomLine()
     }
 }
 
@@ -486,7 +494,6 @@ private struct FolderRow: View {
     @ObservedObject var window: Window
     let scope: String
     let row: Record
-    let card: Bool
     @Environment(\.look) private var look
 
     var body: some View {
@@ -502,12 +509,11 @@ private struct FolderRow: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, s(3) + u(24) * CGFloat(row.int("depth"))).padding(.trailing, s(3))
-        .frame(minHeight: u(44) * Look.rows - (card ? 2 : 1))
-        .bottomLine(nil, !card)
-        .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
+        .frame(minHeight: u(44) * Look.rows - 2)
+        .press("folder:\(id)", active: C.accent.opacity(0.6), corner: Round.lg, hold: { rect in
             m.layers.menu(rect, [Choice(tr("開く"), run: go), Choice(open ? tr("折りたたむ") : tr("展開"), run: fold)], .free)
         }, run: go)
-        .modifier(Carded(on: card))
+        .pane(Round.lg)
     }
 
     private func go() { window.go(Place("list", row.selfID)) }
@@ -519,18 +525,12 @@ private struct FolderRow: View {
     }
 }
 
-private struct Carded: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View { if on { content.pane(Round.lg) } else { content } }
-}
-
 private struct TaskRow: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
     let list: Record
     let scope: String
     let row: Record
-    let card: Bool
     let among: [String]
     let pointed: Bool
     @Environment(\.look) private var look
@@ -539,30 +539,28 @@ private struct TaskRow: View {
         let _ = look
         let id = row.selfID
         let lit = window.picked.contains(id) || window.task == id
-        VStack(alignment: .leading, spacing: s(1)) {
-            head
-            cells
-        }
+        head
         .wide()
         .padding(.horizontal, s(2))
-        .frame(minHeight: u(96) * Look.cardRows - (card ? 2 : 1))
-        .bottomLine(nil, !card)
-        .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
+        .padding(.vertical, s(1.5))
+        .frame(minHeight: u(64) * Look.cardRows)
+        .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: Round.lg, hold: { rect in
             m.menuOf(rect, "task", ["id": id, "among": among], .free)
         }) { window.task = id }
-        .modifier(Carded(on: card))
+        .pane(Round.lg)
     }
 
     private var head: some View {
         let id = row.selfID
         let picked = window.picked.contains(id)
-        return HStack(spacing: s(2)) {
+        return HStack(alignment: .top, spacing: s(2)) {
             Check(picked, tip: tr("「{title}」を選択", ["title": row.text("title")]), tag: "pick:\(id)") {
                 if picked { window.picked.removeAll { $0 == id } } else { window.picked.append(id) }
             }
             .frame(width: rem(1), alignment: .leading)
             VStack(alignment: .leading, spacing: s(1)) {
                 title
+                cells
                 Marks(window: window, row: row)
             }
             .wide()
@@ -574,7 +572,7 @@ private struct TaskRow: View {
         let closed = row.flag("closed")
         return HStack(spacing: s(2)) {
             if m.handed(row.selfID).flag("busy") { Spinner(rem(0.875)) }
-            Txt(row.text("title"), color: closed ? C.mutedText : nil, bold: true, strike: closed, lines: 1)
+            Txt(row.text("title"), color: closed ? C.mutedText : nil, bold: true, strike: closed)
             if row.flag("readonly") { Icon("lock", size: u(12), tint: C.mutedText) }
             if row.flag("repeat") { Icon("repeat", size: rem(0.75), tint: C.mutedText) }
         }
@@ -582,7 +580,6 @@ private struct TaskRow: View {
 
     private var cells: some View {
         Wrap(gap: s(1)) { ForEach(row.rows("cells"), id: \.selfID) { cell($0) } }
-            .padding(.leading, s(4))
     }
 
     private func columnMenu(_ column: String) -> (CGRect) -> Void {
