@@ -59,12 +59,12 @@ Linux 版は Ubuntu 24.04 でビルドします。glibc 2.39 以降で動きま�
 
 ## アーリー版
 
-main のコミットで、その OS のテストジョブ（clippy と `mise run test`）が通ると、`ci.yml` がその OS の分だけ `.github/workflows/early.yml` を起動します。書式の確認やベンチマークやほかの OS の結果は条件にしません。通常版と同じ設定でビルドし、コミットごとのプレリリースに載せます。「アーリーアップデート」をオンにしたアプリが読みます。
+main のコミットで、その OS のテストジョブ（clippy と `mise run test`）が通ると、`ci.yml` がその OS の分だけ `.github/workflows/early.yml` を起動します。書式の確認やベンチマークやほかの OS の結果は条件にしません。iPhone は `ios.yml` が main で通ると起動し、未署名の IPA を載せます。入れる前に署名します。通常版と同じ設定でビルドし、コミットごとのプレリリースに載せます。「アーリーアップデート」をオンにしたアプリが読みます。
 
 | 項目 | 形 |
 | --- | --- |
 | タグ | `early-<main の 40 桁のコミットハッシュ>`。latest にしない |
-| ファイル | `malakt-mahoz-early-<OS>.tar.gz`（Windows は `.zip`）。中身の並びは通常版と同じ |
+| ファイル | `malakt-mahoz-early-<OS>.tar.gz`（Windows は `.zip`、iPhone は `.ipa`）。中身の並びは通常版と同じ |
 | ハッシュ | ファイル名に `.sha256` を足した `sha256sum` の形式 |
 | 下限 | `minimum-os` |
 

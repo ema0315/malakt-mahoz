@@ -6,6 +6,7 @@ pack() {
   name=$2
   case "$name" in
   windows-*) kind=zip ;;
+  ios-*) kind=ipa ;;
   *) kind=tar.gz ;;
   esac
   cd dist
@@ -27,7 +28,7 @@ publish() {
     gh release create "$tag" --target "$commit" --prerelease --latest=false \
       --title "early-$(printf %.7s "$commit")" --notes "" ||
     gh release view "$tag" >/dev/null
-  for archive in "dist/malakt-mahoz-early-$name.tar.gz" "dist/malakt-mahoz-early-$name.zip"; do
+  for archive in "dist/malakt-mahoz-early-$name.tar.gz" "dist/malakt-mahoz-early-$name.zip" "dist/malakt-mahoz-early-$name.ipa"; do
     if [ ! -f "$archive" ]; then continue; fi
     gh release upload "$tag" "$archive" --clobber
     gh release upload "$tag" dist/minimum-os ||
