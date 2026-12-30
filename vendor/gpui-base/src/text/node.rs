@@ -4818,7 +4818,8 @@ impl BlockNode {
                     .pr(body_font_size(node_cx, window) * 0.6)
                     .py(body_font_size(node_cx, window) * 0.25)
                     .rounded(px(6.))
-                    .bg(node_cx.style.code_background())
+                    .overflow_hidden()
+                    .bg(node_cx.style.quote_background())
                     .refine_style(node_cx.style.blockquote_style())
                     // Nested tables measure while rendering, before this div applies its text style.
                     .children({

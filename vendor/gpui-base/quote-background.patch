@@ -1,23 +1,59 @@
 diff --git a/src/text/node.rs b/src/text/node.rs
-index 19ee729..166e952 100644
+index 19ee729..761b053 100644
 --- a/src/text/node.rs
 +++ b/src/text/node.rs
-@@ -4815,6 +4815,10 @@ impl BlockNode {
+@@ -4815,6 +4815,11 @@ impl BlockNode {
                      .border_l_2()
                      .border_color(node_cx.style.border())
                      .pl(body_font_size(node_cx, window) * 0.9)
 +                    .pr(body_font_size(node_cx, window) * 0.6)
 +                    .py(body_font_size(node_cx, window) * 0.25)
 +                    .rounded(px(6.))
-+                    .bg(node_cx.style.code_background())
++                    .overflow_hidden()
++                    .bg(node_cx.style.quote_background())
                      .refine_style(node_cx.style.blockquote_style())
                      // Nested tables measure while rendering, before this div applies its text style.
                      .children({
 diff --git a/src/text/style.rs b/src/text/style.rs
-index 5954227..8cdfbe9 100644
+index 5954227..42eaea2 100644
 --- a/src/text/style.rs
 +++ b/src/text/style.rs
-@@ -410,6 +410,15 @@ impl TextViewStyle {
+@@ -17,6 +17,7 @@ pub struct TextViewStyle {
+     link: Hsla,
+     selection: Hsla,
+     code_background: Hsla,
++    quote_background: Hsla,
+     border: Hsla,
+     paragraph_gap: Rems,
+     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
+@@ -49,6 +50,7 @@ impl PartialEq for TextViewStyle {
+             && self.link == other.link
+             && self.selection == other.selection
+             && self.code_background == other.code_background
++            && self.quote_background == other.quote_background
+             && self.border == other.border
+             && (Arc::ptr_eq(&self.heading, &other.heading)
+                 || (1..=6).all(|level| (self.heading)(level) == (other.heading)(level)))
+@@ -93,6 +95,7 @@ impl TextViewStyle {
+             link: colors.primary,
+             selection: colors.selection,
+             code_background: colors.accent,
++            quote_background: colors.muted,
+             border: colors.border,
+             paragraph_gap: rems(0.75),
+             heading: Arc::new(|_| StyleRefinement::default()),
+@@ -294,6 +297,10 @@ impl TextViewStyle {
+         self.selection
+     }
+ 
++    pub(crate) fn quote_background(&self) -> Hsla {
++        self.quote_background
++    }
++
+     /// The background of fenced code blocks and table header rows.
+     pub fn code_background(&self) -> Hsla {
+         self.code_background
+@@ -410,6 +417,15 @@ impl TextViewStyle {
              })
              .with_table_head(table_head)
              .with_dark(!self.is_dark);
