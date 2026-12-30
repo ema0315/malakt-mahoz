@@ -1217,6 +1217,11 @@ private let turnLimit = 120
             let near: CGFloat = frames
                 .filter { $0.maxY <= framed.minY + 0.5 || $0.minY >= framed.maxY - 0.5 }
                 .map { max(framed.minY - $0.maxY, $0.minY - framed.maxY) }.min() ?? -1
+            if !(on == "true" ? near > 2 : near >= -0.5 && near < 2) || touches("task:" + pair).count != 1 {
+                let copies: [CGRect] = touches("task:" + pair).map { $0.convert($0.bounds, to: window) }
+                say("copies of the row at \(size) with cards \(on): \(copies)")
+                for row in rows { say("  row \(row.accessibilityIdentifier ?? "") at \(row.convert(row.bounds, to: window)), shown \(reachable(row))") }
+            }
             check(on == "true" ? near > 2 : near >= -0.5 && near < 2, "room between rows with cards \(on): \(near)")
             await seek("due:" + long)
             await settle(0.5)
