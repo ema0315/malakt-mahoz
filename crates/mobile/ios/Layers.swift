@@ -503,7 +503,7 @@ private struct Sheetlike: View {
 
     private var head: some View {
         HStack(spacing: s(2)) {
-            Txt(layer.title, size: Size.LG, lines: 1).wide().accessibilityAddTraits(.isHeader).accessibilityIdentifier("dialog-title")
+            Txt(layer.title, size: Size.LG).wide().accessibilityAddTraits(.isHeader).accessibilityIdentifier("dialog-title")
             Btn(icon: "x", fill: .ghost, size: .s, tip: tr("閉じる"), tag: "dialog-close") { layers.leave(layer) }
         }
         .padding(.horizontal, s(4))

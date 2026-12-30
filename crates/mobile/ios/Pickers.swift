@@ -220,7 +220,7 @@ struct DatePicker: View {
     }
 
     private func head(_ days: Record) -> some View {
-        HStack(spacing: s(1)) {
+        Wrap(gap: s(1)) {
             HStack(spacing: s(0.5)) {
                 Txt(days.text("title"), bold: true, lines: 1)
                 Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
@@ -230,10 +230,12 @@ struct DatePicker: View {
             .press("month", corner: Round.md, at: { rect in
                 m.layers.menu(rect, days.rows("months").map { row in Choice(row.text("name"), "", row.flag("on")) { month = row.text("value") } })
             })
-            Spacer(minLength: 0)
-            Plain(tr("今日")) { _ in month = days.text("now") }
-            Turn(icon: "chevron-left", tip: tr("前の月")) { month = days.text("before") }
-            Turn(icon: "chevron-right", tip: tr("次の月")) { month = days.text("after") }
+            Push()
+            HStack(spacing: s(1)) {
+                Plain(tr("今日")) { _ in month = days.text("now") }
+                Turn(icon: "chevron-left", tip: tr("前の月")) { month = days.text("before") }
+                Turn(icon: "chevron-right", tip: tr("次の月")) { month = days.text("after") }
+            }
         }
     }
 
@@ -1198,7 +1200,11 @@ private struct History: View {
     private func change(_ row: Record) -> some View {
         let fields = row.rows("fields")
         return VStack(alignment: .leading, spacing: s(1.5)) {
-            Ends(spacing: s(3)) { Txt(row.text("name"), bold: true, lines: 1).wide() } tail: { Quiet(row.text("time"), size: Size.SM, lines: 1) }
+            Wrap(gap: s(3), gapY: 0) {
+                Txt(row.text("name"), bold: true)
+                Push()
+                Quiet(row.text("time"), size: Size.SM, lines: 1)
+            }
             if let who = row.maybe("who") {
                 HStack(spacing: s(1.5)) {
                     Speaker(who, who.has("motion") ? u(24) : s(6))
@@ -1320,7 +1326,7 @@ private struct Stats: View {
                     Wrap(gap: s(1)) {
                         ForEach(stats.rows("periods"), id: \.name) { row in Chip(row.text("name"), row.flag("on")) { period = row.obj("set") } }
                     }
-                    Select(stats.text("basis"), tag: "stats-basis", icon: "timer", small: true) { m.menuOf($0, stats.obj("basisMenu").text("of"), ["id": stats.obj("basisMenu").text("id")]) }
+                    Select(stats.text("basis"), tag: "stats-basis", icon: "timer", small: true, whole: true) { m.menuOf($0, stats.obj("basisMenu").text("of"), ["id": stats.obj("basisMenu").text("id")]) }
                 }
                 VStack(alignment: .leading, spacing: s(4)) {
                     VStack(alignment: .leading, spacing: s(2)) { tiles(stats) }
@@ -1441,8 +1447,8 @@ private struct StatTable: View {
         let color = head ? C.mutedText : ink ?? C.foreground
         return HStack(spacing: 0) {
             ForEach(Array(row.indices), id: \.self) { at in
-                Txt(row[at], size: size, color: color, bold: head, lines: 1)
-                    .frame(width: at == 0 ? u(110) : u(widths[min(at - 1, widths.count - 1)]) * 0.8, alignment: at == 0 ? .leading : .trailing)
+                Txt(row[at], size: size, color: color, bold: head)
+                    .frame(width: rem((at == 0 ? u(110) : u(widths[min(at - 1, widths.count - 1)]) * 0.8) / 17.6), alignment: at == 0 ? .leading : .trailing)
             }
         }
     }
