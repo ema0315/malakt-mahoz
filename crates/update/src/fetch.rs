@@ -48,13 +48,16 @@ fn text(url: &str) -> Result<(u16, String), Error> {
     Ok((status, body))
 }
 
+fn extension(platform: &str) -> &'static str {
+    match platform.split('-').next() {
+        Some("windows") => "zip",
+        Some("ios") => "ipa",
+        _ => "tar.gz",
+    }
+}
+
 fn archive_name(version: &str, platform: &str) -> String {
-    let extension = if platform.starts_with("windows") {
-        "zip"
-    } else {
-        "tar.gz"
-    };
-    format!("malakt-mahoz-v{version}-{platform}.{extension}")
+    format!("malakt-mahoz-v{version}-{platform}.{}", extension(platform))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -225,12 +228,7 @@ pub fn look(source: &Source, current: &str, platform: &str) -> Result<Looked, Er
 }
 
 fn archive_name_early(platform: &str) -> String {
-    let extension = if platform.starts_with("windows") {
-        "zip"
-    } else {
-        "tar.gz"
-    };
-    format!("malakt-mahoz-early-{platform}.{extension}")
+    format!("malakt-mahoz-early-{platform}.{}", extension(platform))
 }
 
 pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<Release>, Error> {
@@ -279,6 +277,25 @@ pub fn prepare(
     }
 }
 
+pub fn offer(
+    source: &Source,
+    running: &Running,
+    platform: &str,
+    skipped: Option<&str>,
+) -> Result<Option<Release>, Error> {
+    let wanted = |release: &Release| skipped != Some(release.version.as_str());
+    let mut found = None;
+    if running.early {
+        found = early(source, running, platform)?.filter(wanted);
+    }
+    if found.is_none() {
+        if let Looked::Newer(release) = look_from(source, running, platform)? {
+            found = Some(release).filter(wanted);
+        }
+    }
+    Ok(found)
+}
+
 pub fn check(
     source: &Source,
     running: impl Into<Running>,
@@ -293,17 +310,7 @@ pub fn check(
     if let Some(found) = staged(dir, running.clone()) {
         return Ok(Some(found));
     }
-    let wanted = |release: &Release| skipped != Some(release.version.as_str());
-    let mut found = None;
-    if running.early {
-        found = early(source, &running, platform)?.filter(wanted);
-    }
-    if found.is_none() {
-        if let Looked::Newer(release) = look_from(source, &running, platform)? {
-            found = Some(release).filter(wanted);
-        }
-    }
-    found
+    offer(source, &running, platform, skipped)?
         .map(|release| stage_from(&release, &running, dir))
         .transpose()
 }

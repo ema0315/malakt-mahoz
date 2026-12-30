@@ -21,11 +21,11 @@ const TWINS: [(&str, &str); 8] = [
 
 pub(super) fn row(id: &str) -> Option<Whose> {
     Some(match id {
-        "Version" | "AutoUpdate" | "ButtonSize" | "Language" | "NewWindow" | "Pomodoro"
-        | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import"
-        | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow"
-        | "LockedNotices" | "LockBot" | "Keys" | "AiService" | "AiModel" | "AiEffort"
-        | "Devices" | "Pcs" => Whose::Phone,
+        "Version" | "AutoUpdate" | "EarlyUpdate" | "ButtonSize" | "Language" | "NewWindow"
+        | "Pomodoro" | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData"
+        | "Import" | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock"
+        | "LockNow" | "LockedNotices" | "LockBot" | "Keys" | "AiService" | "AiModel"
+        | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
         | "SettingsArrange" | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus"
@@ -160,14 +160,7 @@ mod tests {
             let id = spec["id"].as_str().unwrap();
             assert_eq!(
                 row(id).is_none(),
-                [
-                    "Autostart",
-                    "EarlyUpdate",
-                    "SmartUpdate",
-                    "PhoneAccess",
-                    "PluginFolders"
-                ]
-                .contains(&id),
+                ["Autostart", "SmartUpdate", "PhoneAccess", "PluginFolders"].contains(&id),
                 "{id}"
             );
         }
@@ -209,8 +202,7 @@ mod tests {
         let through_mind = ["AiService", "AiModel", "AiEffort"];
         for spec in rows(&crate::settings_catalog()) {
             let id = spec["id"].as_str().unwrap();
-            let twin = !["Autostart", "EarlyUpdate"].contains(&id)
-                && TWINS.iter().any(|(phone, _)| *phone == id);
+            let twin = id != "Autostart" && TWINS.iter().any(|(phone, _)| *phone == id);
             if look.contains(&id) {
                 assert_eq!(row(id), Some(Whose::Pc), "{id}");
             }

@@ -760,9 +760,10 @@ private let earlierKeys: [String: String] = [
             if command == "watch" && !jobs.flag("watch") { continue }
             if Self.asked.contains(command) && waiting(command) == nil { continue }
             if command == "release" && !jobs.flag("refresh") { continue }
-            let key = "last.\(target).\(command)"
+            let early = command == "release" && jobs.flag("early")
+            let key = "last.\(target).\(command)\(early ? ".early" : "")"
             let now = Date().timeIntervalSince1970
-            let wait = Double(minutes * 60)
+            let wait = Double((early ? 60 : minutes) * 60)
             if now - prefs.double(forKey: key) < wait { continue }
             prefs.set(now, forKey: key)
             if command == "watch" {
@@ -853,6 +854,7 @@ private let earlierKeys: [String: String] = [
             if asks, let saved = try standing(), usable(saved) { values = saved.json }
             if asks, command != "icon" { values["bots"] = line(ownChoices()) }
             values["id"] = id
+            if command == "release" { values["version"] = Self.version }
             if command == "icon" && !values.has("endpoint") { return false }
             if asks { values["pcSecret"] = pcSecret() }
             if ["watch", "pr"].contains(command), !mirrored {
@@ -874,6 +876,11 @@ private let earlierKeys: [String: String] = [
     }
 
     private var told: [String: String] = [:]
+
+    static let version: String = {
+        let packed = Bundle.main.url(forResource: "version", withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        return packed?.trimmingCharacters(in: .whitespacesAndNewlines) ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }()
 
     func pcSecret() -> String { (try? connections.linkKey()) ?? "" }
 

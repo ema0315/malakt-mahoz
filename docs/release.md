@@ -69,6 +69,7 @@ main のコミットで、その OS のテストジョブ（clippy と `mise run
 | 下限 | `minimum-os` |
 
 - ビルドには `MALAKT_COMMIT`（40 桁）と `MALAKT_BASE_VERSION`（公開中の番号）を渡します
+- IPA の番号は、`scripts/ipa.sh` がアプリの中の `version` にも書きます。iPhone はこの番号を表示して、新旧の判定に使います
 - コミットはプレリリースの `target_commitish` で読みます
 - 新旧は GitHub の compare API で、main のコミットの前後を比べます。今のビルドより後のものだけを取ります
 - アーリー版から通常版へは、今のコミットを含むリリースが出てから移ります

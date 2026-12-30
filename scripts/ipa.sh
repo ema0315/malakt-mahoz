@@ -22,6 +22,7 @@ awk -v version="$version" '
 ' "$plist" > "$work/Info.plist"
 mv "$work/Info.plist" "$plist"
 done
+printf '%s\n' "$version" > "$work/Payload/$(basename "$app")/version"
 value() {
 awk -v key="<key>$2</key>" '
   at = index($0, key) { found = 1; $0 = substr($0, at) }
