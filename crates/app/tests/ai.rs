@@ -16700,11 +16700,12 @@ fn a_cursor_bot_refused_by_the_api_says_why_without_starting_the_cli(cx: &mut Te
     CURSOR_API.with(|web| web.replace(Some(Arc::new(CursorCloud(403)))));
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
     say(cx, window, &pane, "吾輩は猫である");
-    wait(cx, "返事", |s| !s.busy && s.error.is_some());
-    assert!(read(cx, |s| s
-        .error
-        .as_ref()
-        .is_some_and(|why| why.contains("403"))));
+    wait(cx, "返事", |s| !s.busy);
+    let why = "Cursor の API がエラーを返しました。";
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Error(why.into()))
+    );
     assert!(shell_texts(cx).iter().all(|l| !l.contains("agent -p")));
 }
 
