@@ -1694,6 +1694,11 @@ private let turnLimit = 120
         let drawn = Report.drawn(window.layer, window.layer).map { $0.insetBy(dx: -2, dy: -2) }
         let across = stride(from: title.minX + 1, to: title.maxX - 1, by: 4).map { CGPoint(x: $0, y: title.midY) }
         check(across.allSatisfy { point in drawn.contains { $0.contains(point) } }, "the title of a task is hidden from where it is drawn, even when no text is detected")
+        check(covered() < 0.5, "only words and pictures of a list are hidden")
+        if let add = button("dock-add") {
+            let middle = add.convert(CGPoint(x: add.bounds.midX, y: add.bounds.midY), to: window)
+            check(!Report.hidden(shown, window).contains { $0.contains(middle) }, "a button and its symbol stay as they are")
+        }
         UIPasteboard.general.items = []
         window.motionEnded(.motionShake, with: nil)
         await tap("report-copy")
@@ -1747,8 +1752,22 @@ private let turnLimit = 120
         check(Report.shakes, "reports by shaking can be turned on again from the menu")
         await tap("report-close")
         await wait("report put away again") { m.layers.stack.isEmpty }
+        await tap("設定")
+        await rest()
+        check(covered() < 0.5, "only words and pictures of the settings are hidden")
+        m.window.go(Place("list", made))
+        await rest()
         try await act("delete_workspace", ["id": made])
         try await m.load()
+    }
+
+    private func covered() -> Double {
+        let shot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: false) }
+        let areas = Report.hidden(shot, window)
+        let across = stride(from: 2, to: window.bounds.width, by: 4).map { $0 }
+        let down = stride(from: 2, to: window.bounds.height, by: 4).map { $0 }
+        let points = across.flatMap { x in down.map { CGPoint(x: x, y: $0) } }
+        return Double(points.filter { point in areas.contains { $0.contains(point) } }.count) / Double(points.count)
     }
 
     private func place(_ word: String, _ image: CGImage?) throws -> CGRect {
@@ -1830,6 +1849,7 @@ private let turnLimit = 120
         await rest()
         m.window.go(Place())
         await capture("scene")
+        check(covered() < 0.5, "a wallpaper stays in the picture of a shake")
     }
 
     private func textZoom() async throws {
@@ -2254,6 +2274,7 @@ private let turnLimit = 120
         talk.send(second)
         await wait("answer", 60) { !talk.running && talk.history.last?.text("text") == first }
         await capture("chat-dark")
+        check(covered() < 0.5, "the background of a chat stays in the picture of a shake")
     }
 
     private func darkSettings() async throws {
