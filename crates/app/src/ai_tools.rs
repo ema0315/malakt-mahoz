@@ -8,7 +8,7 @@ use malakt_ai::view_args::{
 };
 use malakt_ai::wire::ToolDef;
 use malakt_core::autonomy::Autonomy;
-use malakt_core::view::{AssigneeFilter, ChatTime, DueFormat, Tab};
+use malakt_core::view::{AssigneeFilter, ChatTime, DueFormat, Tab, WorkspaceFilter};
 use malakt_core::{archive, Status};
 use malakt_words::{say, tell};
 use serde_json::{json, Value};
@@ -754,6 +754,11 @@ impl MainView {
             "priority": q.priority.map(|p| key_of(&PRIORITIES, p)),
             "category": q.category,
             "time": q.time.map(|f| key_of(&TIME_FILTERS, f)),
+            "workspace": match &q.workspace {
+                WorkspaceFilter::All => Value::Null,
+                WorkspaceFilter::Unfiled => json!("unfiled"),
+                WorkspaceFilter::Only(id) => json!(id),
+            },
             "sort": key_of(&SORTS, q.sort),
             "descending": q.descending,
             "shown_tasks": self.visible.len(),
