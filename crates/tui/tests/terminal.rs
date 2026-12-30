@@ -292,8 +292,20 @@ fn stopping_ends_the_shells_and_closes_the_screen() {
     }
 }
 
-#[test]
-fn a_message_goes_through_the_app_only_while_it_is_open() {
+struct Asking<A: Iterator<Item = Value>> {
+    terminal: Terminal,
+    stream: std::net::TcpStream,
+    asks: A,
+    say: Value,
+    chat: String,
+    bot: String,
+    store: Store,
+    app: std::fs::File,
+    listener: std::net::TcpListener,
+    _desk: Desk,
+}
+
+fn asking_through_the_app(text: &str) -> Asking<impl Iterator<Item = Value>> {
     let desk = Desk::new();
     let mut store = Store::open(desk.db()).unwrap();
     let bot = store.ai_bots().unwrap().remove(0);
@@ -303,17 +315,47 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
     click(&terminal, place(&terminal, &bot.name));
     wait(&terminal, "bot が開く", |s| s.contains("Enter 送信"));
-    type_and_enter(&terminal, &["m9z4q"]);
+    type_and_enter(&terminal, &[text]);
 
-    let mut stream = accepted(&listener);
+    let stream = accepted(&listener);
     let mut asks = asked(stream.try_clone().unwrap());
     let mut next = || asks.next().unwrap();
     assert_eq!(next()["token"], "q7xk2mvp");
     assert_eq!(next()["do"], "hello");
     let say = next();
-    assert_eq!((&say["do"], &say["text"]), (&json!("say"), &json!("m9z4q")));
+    assert_eq!((&say["do"], &say["text"]), (&json!("say"), &json!(text)));
     assert_eq!(say["bot"], json!(bot.id));
     let chat = say["chat"].as_str().unwrap().to_owned();
+    Asking {
+        terminal,
+        stream,
+        asks,
+        say,
+        chat,
+        bot: bot.id,
+        store,
+        app,
+        listener,
+        _desk: desk,
+    }
+}
+
+#[test]
+fn a_message_goes_through_the_app_only_while_it_is_open() {
+    let Asking {
+        _desk,
+        listener: _listener,
+        app,
+        terminal,
+        mut stream,
+        mut asks,
+        say,
+        chat,
+        bot,
+        mut store,
+        ..
+    } = asking_through_the_app("m9z4q");
+    let mut next = || asks.next().unwrap();
     let mut tell = |value: Value| door::say(&mut stream, &value).unwrap();
     tell(json!({"id": say["id"], "ok": null}));
     let step = json!({"k": "tool", "t": "w5t2n6", "s": "done"});
@@ -337,7 +379,7 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
     wait(&terminal, "途中の答えが出る", |s| {
         s.contains("k3v8") && s.contains("考え中")
     });
-    let saved = json!({"id": chat, "bot": bot.id, "turns": [], "items": [
+    let saved = json!({"id": chat, "bot": bot, "turns": [], "items": [
         {"k": "user", "t": "m9z4q"}, step, {"k": "assistant", "t": "k3v8x1"}]});
     store
         .set_setting(&format!("ai.chat.{chat}"), Some(&saved.to_string()))
@@ -350,9 +392,23 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
         s.contains("k3v8x1") && !s.contains("考え中")
     });
     assert!(store.setting_keys("tui.chat.*").unwrap().is_empty());
+    drop(app);
+}
 
-    type_and_enter(&terminal, &["j6mz4q"]);
-    let say = next();
+#[test]
+fn a_message_the_app_refuses_returns_to_the_field_and_is_sent_again() {
+    let Asking {
+        _desk,
+        listener: _listener,
+        app,
+        terminal,
+        mut stream,
+        mut asks,
+        say,
+        ..
+    } = asking_through_the_app("j6mz4q");
+    let mut next = || asks.next().unwrap();
+    let mut tell = |value: Value| door::say(&mut stream, &value).unwrap();
     tell(json!({"id": say["id"], "error": "p2xw7d"}));
     wait(&terminal, "断られた発言は入力欄に戻る", |s| {
         s.contains("p2xw7d") && s.matches("j6mz4q").count() == 1 && !s.contains("考え中")
@@ -360,6 +416,31 @@ fn a_message_goes_through_the_app_only_while_it_is_open() {
 
     press(&terminal, &["\r"]);
     assert_eq!(next()["text"], "j6mz4q");
+    drop(app);
+}
+
+#[test]
+fn a_reply_the_app_leaves_is_told_and_the_next_message_is_sent_here() {
+    let Asking {
+        _desk,
+        listener,
+        app,
+        terminal,
+        mut stream,
+        asks,
+        say,
+        chat,
+        bot,
+        mut store,
+        ..
+    } = asking_through_the_app("j6mz4q");
+    let saved = json!({"id": chat, "bot": bot, "turns": [], "items": [
+        {"k": "user", "t": "j6mz4q"}]});
+    store
+        .set_setting(&format!("ai.chat.{chat}"), Some(&saved.to_string()))
+        .unwrap();
+    door::say(&mut stream, &json!({"id": say["id"], "ok": null})).unwrap();
+    wait(&terminal, "返事を待つ", |s| s.contains("考え中"));
     drop((asks, stream, listener, app));
     wait(&terminal, "途中で閉じたことがわかる", |s| {
         s.contains("アプリ") && !s.contains("考え中")

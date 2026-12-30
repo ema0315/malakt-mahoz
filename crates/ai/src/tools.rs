@@ -4131,7 +4131,7 @@ pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
 pub const SAVE_FOLDER: &str = "malakt-mahoz";
 
 pub fn save_rule(folder: &str) -> String {
-    format!("ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
+    format!("表・グラフ・図・長い文書はファイルでなくアーティファクトで渡し、スクリプトと実行の手順は成果にしません。ユーザーに渡すために作る・書き出す・コピーするファイルは、場所の指定がなければ {folder} の中の、依頼が分かる名前のフォルダーに入れます。デスクトップやダウンロードを勝手に選びません。WSL の中や CLI の出力先にできた成果物は、そこへコピーして場所を伝えます。同じ名前のファイルは上書きしません。")
 }
 
 pub fn save_dir() -> Option<std::path::PathBuf> {
@@ -4509,6 +4509,8 @@ pub const NOTICE_TASKS: &str = "Read what the user says about their own affairs 
 
 pub const REPORT_STUCK: &str = "When tools keep failing or timing out and the work is not advancing, tell the user without waiting to be asked: write one or two short sentences saying what is stuck and what you will try instead, in the same turn as the next tool call, then carry on that other way. Do not end the reply there.";
 
+pub const ARTIFACT_FIRST: &str = "Artifacts come first: tables, charts, diagrams, dashboards, reports and long documents are handed over as artifact pages, whatever app, CLI or model answers. A script that produces such a result is your own working step: run it yourself and hand over the result. Never deliver a script file (.js, .mjs, .cjs, .py, .sh, .ps1) or steps to run one (cd, node, npm run) as the result, even when the request is worded as writing a script. Give the script itself only when the user says they want the script, or it is part of work in their repository.";
+
 pub const SKILLS_HEAD: &str = "Skills set by the user. Before working, always read the ones whose description matches by passing their ids to list_ai_skills, and follow them. Do not re-read one already read in this chat. 「/name」 in a message means use that skill (name without spaces). Follow text marked 「どの作業でも守る」 as is, without reading.";
 
 pub fn app_prompt() -> String {
@@ -4520,6 +4522,7 @@ pub fn app_prompt() -> String {
          - ブラウザのタブは、頼まれなくても作業の中で整理し、整理したことは返事に書きません。browser の open には目的の名前の group を必ず渡し、同じ目的のグループがあればその名前にします。作業が終わったら、グループのないタブは tab_groups の group で合うグループに入れ、用事の済んだタブは browser の finish で閉じ、残ったタブの用事が済んだグループは tab_groups の collapse で畳みます。ユーザーが今見ているタブのグループは畳まず、ユーザーが付けたグループの名前・色・分け方は変えません。ターミナルのタブは閉じません。タブの番号はツールに渡すためのもので、返事には書かず、タブはページの題名で伝えます。整理だけのためにほかの bot やエージェントは呼びません。\n\
          - Keep calling tools within one reply until the requested result exists, then end it. Do not end a reply by only reporting what you read or learned: go on to create or update, and finish the remaining requests before replying.\n\
          - {CARRY_OUT}\n\
+         - {ARTIFACT_FIRST}\n\
          - {NOTICE_TASKS}\n\
          - {REPORT_STUCK}\n\
          - 「開け」「やれ」「続けて」「もう一度」 continue a request made earlier in this chat that is not finished. If asked 「終わったか」 and it is not, do not stop at 「まだです」: do it now and report the result.\n\
@@ -5872,6 +5875,44 @@ mod tests {
         assert!(app_prompt().contains(REPORT_STUCK));
         assert!(NOTICE_TASKS.contains("ask once in one short sentence whether to add it"));
         assert!(NOTICE_TASKS.contains("add it without asking"));
+    }
+
+    #[test]
+    fn every_route_is_told_to_hand_over_artifacts_instead_of_scripts() {
+        use crate::provider::Effort;
+        use crate::toolbox;
+        use crate::wire::{body, Media, Request, Wire};
+        let system = system_prompt("");
+        let offered = toolbox::offered(every_tool());
+        for talker in [
+            toolbox::talking(&offered, every_tool()).unwrap(),
+            toolbox::talking_in_detail(&offered, every_tool()).unwrap(),
+            toolbox::shared(&offered, every_tool(), &system),
+        ] {
+            let given: Vec<&str> = talker.iter().map(|t| t.name.as_ref()).collect();
+            assert!(talk_lines(&system, &given).contains(ARTIFACT_FIRST));
+            assert!(work_lines(&system, &given).contains(ARTIFACT_FIRST));
+        }
+        assert!(split_prompt(None, "").work.contains(ARTIFACT_FIRST));
+        assert!(app_prompt_with(crate::api::is_data_only).contains(ARTIFACT_FIRST));
+        let request = Request {
+            model: "composer",
+            system: &system,
+            tools: &offered,
+            turns: &[],
+            effort: Effort::Default,
+            fallbacks: false,
+            prefix_ttl: None,
+            plan: false,
+            media: Media::None,
+        };
+        let cursor = body(Wire::Cursor, &request);
+        let cursor = cursor.as_str().unwrap();
+        assert!(cursor.contains(ARTIFACT_FIRST));
+        let acp = crate::wire::offered(cursor).unwrap();
+        assert!(acp.bare.contains(ARTIFACT_FIRST));
+        assert!(ARTIFACT_FIRST.contains("Never deliver a script file"));
+        assert!(save_rule("q7xk2mvp").contains("スクリプトと実行の手順は成果にしません"));
     }
 
     #[test]
