@@ -112,6 +112,7 @@ fn main() {
         std::process::exit(0);
     }
     malakt_mahoz::crash::record(&path);
+    malakt_ai::inputs::start(path.with_file_name("model-inputs.json"));
     let existed = path.exists();
     let first = malakt_core::home::never_used(&malakt_core::home::base_dir(), &path);
     let store = match malakt_core::Store::open(&path) {

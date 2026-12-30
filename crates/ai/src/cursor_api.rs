@@ -327,7 +327,7 @@ pub fn refusal(status: u16, body: &str) -> String {
         .or_else(|| value["message"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| body.chars().take(300).collect());
-    crate::fault(&headline, format!("{status} {detail}"))
+    crate::fault(headline, format!("{status} {detail}"))
 }
 
 fn follow(
