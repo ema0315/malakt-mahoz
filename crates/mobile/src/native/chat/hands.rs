@@ -8,8 +8,8 @@ use malakt_ai::api::{self, ToolDef};
 use malakt_ai::compact::POOL_TOOL;
 use malakt_ai::peers::ASK_BOT;
 use malakt_ai::permit::{self, GH};
-use malakt_ai::provider::{Effort, Endpoint};
-use malakt_ai::talk::{Line, Step, ToolState, Tools, CHOICE, COMPACT, REACT};
+use malakt_ai::provider::{Effort, Endpoint, Wire};
+use malakt_ai::talk::{asked_to_see, Line, Step, ToolState, Tools, CHOICE, COMPACT, REACT};
 use malakt_ai::upkeep::Shown;
 use malakt_ai::usage::Tokens;
 use malakt_ai::wire::{ToolCall, Turn};
@@ -645,6 +645,36 @@ impl Speech<'_, '_> {
 }
 
 impl Line for Speech<'_, '_> {
+    fn seer(&self) -> Option<String> {
+        super::line::seer(&held(&self.hands.values), self.model)
+    }
+
+    fn see(&self, seer: &str, asked: &[Turn]) -> Result<(Wire, Value), String> {
+        let values = held(&self.hands.values).clone();
+        let endpoint = self
+            .reach
+            .endpoint(&values, seer, Effort::Default)
+            .map_err(|why| why.to_string())?;
+        let body = asked_to_see(seer, &endpoint, asked);
+        let open = lock::allows_outside(&held(self.hands.store), now_ms() / 1000);
+        if !open.map_err(|why| why.to_string())? {
+            return Err(say!("ロック中です").into());
+        }
+        let letter = Letter {
+            values: &values,
+            endpoint: &endpoint,
+            body: &body,
+            model: seer,
+            effort: Effort::Default,
+            turns: asked,
+            turn: Some(&self.hands.turn),
+        };
+        let said = self.reach.send(&letter, &|_| {})?;
+        let tokens = malakt_ai::usage::tokens(endpoint.wire, &said);
+        self.reach.spent(&values, seer, tokens);
+        Ok((endpoint.wire, said))
+    }
+
     fn endpoint(&self) -> Result<Endpoint, String> {
         let mut endpoint = self
             .reach
