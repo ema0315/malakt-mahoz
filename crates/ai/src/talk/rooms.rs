@@ -292,10 +292,12 @@ fn seat_of(rows: &[Value], old: &Value, at: usize) -> Option<usize> {
             && row["at"] == old["at"]
             && talks::same_item(row) == talks::same_item(old)
     };
-    match rows.get(at).is_some_and(found) {
+    let worded = |row: &Value| found(row) && row["t"] == old["t"];
+    let near = |is: &dyn Fn(&Value) -> bool| match rows.get(at).is_some_and(is) {
         true => Some(at),
-        false => rows.iter().position(found),
-    }
+        false => rows.iter().position(is),
+    };
+    near(&worded).or_else(|| near(&found))
 }
 
 fn open<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
