@@ -1761,6 +1761,7 @@ struct Live {
     session: WeakEntity<Session>,
     conv: Option<String>,
     anywhere: bool,
+    beside: bool,
 }
 
 impl Live {
@@ -1769,6 +1770,7 @@ impl Live {
             session,
             conv: Some(conv),
             anywhere: false,
+            beside: false,
         }
     }
 
@@ -1784,6 +1786,14 @@ impl Live {
             session,
             conv: None,
             anywhere: false,
+            beside: false,
+        }
+    }
+
+    fn beside(self) -> Self {
+        Self {
+            beside: true,
+            ..self
         }
     }
 
@@ -13515,10 +13525,15 @@ impl Session {
                 let _ = handle.kill();
             });
         }
+        let beside = this.beside;
         this.update(cx, |s, cx| {
-            s.running = Some(handle.clone());
-            s.cli_thinking = thinking;
-            s.cli_doing = None;
+            if beside {
+                s.agent_handles.push(handle.clone());
+            } else {
+                s.running = Some(handle.clone());
+                s.cli_thinking = thinking;
+                s.cli_doing = None;
+            }
             cx.notify();
         })
         .map_err(|_| dropped())?;
@@ -13546,9 +13561,14 @@ impl Session {
                         stream.give_up();
                     }
                     output.code = Some(0);
+                    let beside = this.beside;
                     this.update(cx, |s, cx| {
-                        s.running = None;
-                        s.cli_doing = None;
+                        if beside {
+                            s.agent_handles.retain(|one| !one.same(handle));
+                        } else {
+                            s.running = None;
+                            s.cli_doing = None;
+                        }
                         if !stays {
                             if let Err(e) = handle.kill() {
                                 s.push_shell(LineKind::Err, &say!("止められませんでした: {e}", e));
@@ -13560,6 +13580,7 @@ impl Session {
                     break;
                 }
             };
+            let beside = this.beside;
             this.update(cx, |s, cx| {
                 for event in events {
                     if finished {
@@ -13572,7 +13593,7 @@ impl Session {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
                                     let changed = s.cli_doing.as_deref() != stream.doing();
-                                    if changed {
+                                    if changed && !beside {
                                         s.cli_doing = stream.doing().map(str::to_owned);
                                         cx.emit(TextChanged);
                                     }
@@ -13592,8 +13613,12 @@ impl Session {
                                     if stream.done() {
                                         output.code = Some(0);
                                         finished = true;
-                                        s.running = None;
-                                        s.cli_doing = None;
+                                        if beside {
+                                            s.agent_handles.retain(|one| !one.same(handle));
+                                        } else {
+                                            s.running = None;
+                                            s.cli_doing = None;
+                                        }
                                         if !stays {
                                             if let Err(e) = handle.kill() {
                                                 s.push_shell(

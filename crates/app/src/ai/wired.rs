@@ -457,7 +457,7 @@ impl Host for Desk {
         })?;
         let line = Arc::new(Wired {
             desk: self.clone(),
-            live: self.live(chat),
+            live: self.live(chat).beside(),
             ticket,
             chat: own,
             pays: self.conversation_of(chat),
