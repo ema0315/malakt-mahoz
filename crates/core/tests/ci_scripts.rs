@@ -577,6 +577,14 @@ case "$*" in
   *early.yml/runs*) echo "$NEWEST" ;;
 esac"#,
         );
+        fake_command(
+            early.place.path(),
+            "git",
+            r#"case "$1" in
+  ls-remote) cat tags 2>/dev/null || true ;;
+  merge-base) exit 1 ;;
+esac"#,
+        );
         early
     }
 
@@ -622,14 +630,17 @@ fn an_early_build_is_a_prerelease_of_its_commit_with_the_hash_uploaded_last() {
         sum,
         "0a1740c6d6f2c60e20556328f879f7f65bdaa2e5fc13cded7666b4aad7230081  malakt-mahoz-early-linux-x86_64.tar.gz\n"
     );
-    early.run(&["publish", "0123456789abcdef", "linux-x86_64"], &[]);
+    early.run(
+        &["publish", "0123456789abcdef", "linux-x86_64"],
+        &[("MALAKT_MONTH", "202612")],
+    );
     assert_eq!(
         early.calls(),
-        "release view early-0123456789abcdef\n\
-         release create early-0123456789abcdef --target 0123456789abcdef --prerelease --latest=false --title early-0123456 --notes \n\
-         release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz --clobber\n\
-         release upload early-0123456789abcdef dist/minimum-os\n\
-         release upload early-0123456789abcdef dist/malakt-mahoz-early-linux-x86_64.tar.gz.sha256 --clobber\n"
+        "release view v1.0.20261201-linux.rc-1\n\
+         release create v1.0.20261201-linux.rc-1 --target 0123456789abcdef --prerelease --latest=false --title v1.0.20261201-linux.rc-1 --notes \n\
+         release upload v1.0.20261201-linux.rc-1 dist/malakt-mahoz-early-linux-x86_64.tar.gz --clobber\n\
+         release upload v1.0.20261201-linux.rc-1 dist/minimum-os\n\
+         release upload v1.0.20261201-linux.rc-1 dist/malakt-mahoz-early-linux-x86_64.tar.gz.sha256 --clobber\n"
     );
 }
 
@@ -647,6 +658,31 @@ fn an_early_build_goes_on_when_another_os_already_put_the_shared_file() {
     assert!(early
         .calls()
         .ends_with("dist/malakt-mahoz-early-windows-x86_64.zip.sha256 --clobber\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_early_tag_counts_up_per_os_and_keeps_the_number_of_its_commit() {
+    for (commit, tag) in [("k3vd", "rc-3"), ("w8pz", "rc-2")] {
+        let early = Early::new();
+        let dist = early.place.path().join("dist");
+        std::fs::create_dir_all(&dist).unwrap();
+        std::fs::write(dist.join("malakt-mahoz-early-macos-aarch64.tar.gz"), "k3vd").unwrap();
+        std::fs::write(
+            early.place.path().join("tags"),
+            "q7xk\trefs/tags/v1.0.20261201-macos.rc-1\n\
+             w8pz\trefs/tags/v1.0.20261201-macos.rc-2\n\
+             zr8w\trefs/tags/v1.0.20261201-linux.rc-7\n",
+        )
+        .unwrap();
+        early.run(
+            &["publish", commit, "macos-aarch64"],
+            &[("MALAKT_MONTH", "202612")],
+        );
+        assert!(early
+            .calls()
+            .starts_with(&format!("release view v1.0.20261201-macos.{tag}\n")));
+    }
 }
 
 #[test]

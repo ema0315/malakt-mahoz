@@ -20,13 +20,30 @@ pack() {
   printf '%s  %s\n' "${sum%% *}" "$archive" > "$archive.sha256"
   cp ../packaging/minimum-os minimum-os
 }
+name_tag() {
+  commit=$1
+  os=${2%%-*}
+  here=$(cd "$(dirname "$0")" && pwd)
+  version=$(sh "$here/version.sh" last)
+  if [ -z "$version" ] || ! git merge-base --is-ancestor "$commit" "v$version"; then
+    version=$(sh "$here/version.sh" next)
+  fi
+  tags=$(git ls-remote --tags origin)
+  printf '%s\n' "$tags" | awk -v commit="$commit" -v prefix="v$version-$os.rc-" '
+    index($2, "refs/tags/" prefix) == 1 {
+      number = substr($2, length("refs/tags/" prefix) + 1) + 0
+      if (number > max) max = number
+      if ($1 == commit) kept = number
+    }
+    END { print prefix (kept ? kept : max + 1) }'
+}
 publish() {
   commit=$1
   name=$2
-  tag=early-$commit
+  tag=$(name_tag "$commit" "$name")
   gh release view "$tag" >/dev/null 2>&1 ||
     gh release create "$tag" --target "$commit" --prerelease --latest=false \
-      --title "early-$(printf %.7s "$commit")" --notes "" ||
+      --title "$tag" --notes "" ||
     gh release view "$tag" >/dev/null
   for archive in "dist/malakt-mahoz-early-$name.tar.gz" "dist/malakt-mahoz-early-$name.zip" "dist/malakt-mahoz-early-$name.ipa"; do
     if [ ! -f "$archive" ]; then continue; fi
