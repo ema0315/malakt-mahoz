@@ -531,6 +531,8 @@ pub struct PageShown {
     opened: Option<u64>,
     #[serde(default)]
     rereading: bool,
+    #[serde(default)]
+    bot: Option<(String, String)>,
 }
 
 impl Page {
@@ -557,6 +559,7 @@ impl Page {
             },
             opened: self.opened,
             rereading: self.rereading,
+            bot: self.bot.clone(),
         })
     }
 
@@ -593,6 +596,7 @@ impl Page {
         self.find_missing = shown.find_missing;
         self.held = shown.held;
         self.opened = shown.opened;
+        self.bot = shown.bot;
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -5935,6 +5939,19 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
 }
 
 impl Terms {
+    pub(crate) fn note_page_bot(&mut self, id: u64, bot: (String, String), cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::PageBot {
+            id,
+            bot: bot.clone(),
+        }) {
+            return;
+        }
+        if let Some(page) = self.page_mut(id) {
+            page.bot = Some(bot);
+            cx.notify();
+        }
+    }
+
     fn closable(&self, id: u64, bot: &str) -> Result<Option<Rc<dyn Engine>>, &'static str> {
         let Some(page) = self.page(id).filter(|page| page.reader.is_none()) else {
             return Err(match self.tab(id) {
@@ -5966,11 +5983,9 @@ pub fn note_bot(args: &Value, output: &str, bot: (String, String), cx: &mut App)
         .or_else(|| args.get("tab"))
         .and_then(Value::as_u64);
     let terms = term::shared(cx);
-    terms.update(cx, |terms, _| {
-        if let Some(page) = id.and_then(|id| terms.page_mut(id)) {
-            page.bot = Some(bot);
-        }
-    });
+    if let Some(id) = id {
+        terms.update(cx, |terms, cx| terms.note_page_bot(id, bot, cx));
+    }
 }
 
 async fn busy_reason(engine: Rc<dyn Engine>, cx: &mut gpui_kit::AsyncApp) -> Option<&'static str> {
