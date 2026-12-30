@@ -737,7 +737,7 @@ private let turnLimit = 120
             ("dock terminal", dockTerminal), ("sort stops", sortStops), ("sort new bot", sortBot), ("sort names", sortNames), ("sort by moving", sortMoves), ("sort beside", sortBeside),
             ("sort page", sortPage), ("earlier pins", earlierPins), ("every stop", everyStop), ("dock window", dockWindow), ("dock choices", dockChoices), ("dock home off", dockHomeOff),
             ("pinned rows", pinnedRows), ("pin taken off", pinOff), ("bots all pinned", pinnedAll),
-            ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail due", detailDue), ("detail history", detailHistory),
+            ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail places", detailPlaces), ("detail places large", detailPlacesLarge), ("detail due", detailDue), ("detail history", detailHistory),
             ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("open file by its link", openLinkedFile), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
             ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
@@ -1200,6 +1200,43 @@ private let turnLimit = 120
         reveal(box)
         await settle()
         await capture("comments")
+    }
+
+    private func detailPlaces() async throws {
+        await openTask(task)
+        guard await wait("place of the task", 3, { button("move") != nil && button("p-status") != nil }), let move = button("move"), let cell = button("p-status") else { return }
+        reveal(move)
+        await settle()
+        let at = move.convert(move.bounds, to: window)
+        let left = cell.convert(cell.bounds, to: window).minX - s(2) - u(96)
+        let name = inkMiddle(CGRect(x: left, y: at.midY - u(16), width: u(96), height: u(32)))
+        check(name.map { abs($0 - at.midY) <= 2 } == true, "name of a property beside its value \(name ?? -1) \(at.midY)")
+    }
+
+    private func detailPlacesLarge() async throws {
+        guard #available(iOS 17, *), let stage = m.stage else { return }
+        stage.traitOverrides.preferredContentSizeCategory = .accessibilityMedium
+        defer { stage.traitOverrides.remove(UITraitPreferredContentSizeCategory.self) }
+        guard await wait("large letters", 3, { Look.big }) else { return }
+        try await detailPlaces()
+    }
+
+    private func inkMiddle(_ area: CGRect) -> CGFloat? {
+        let image = shot()
+        let whole = CGRect(x: area.minX * image.scale, y: area.minY * image.scale, width: area.width * image.scale, height: area.height * image.scale)
+        guard let part = image.cgImage?.cropping(to: whole) else { return nil }
+        let (wide, tall) = (part.width, part.height)
+        var bytes = [UInt8](repeating: 0, count: wide * tall * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            let paper = CGContext(data: raw.baseAddress, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: wide * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            paper?.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: tall))
+        }
+        let inked = (0..<tall).filter { row in
+            let edge = row * wide * 4
+            return (1..<wide).contains { column in (0..<3).contains { abs(Int(bytes[edge + column * 4 + $0]) - Int(bytes[edge + $0])) > 60 } }
+        }
+        guard let top = inked.first, let bottom = inked.last else { return nil }
+        return area.minY + CGFloat(top + bottom + 1) / 2 / image.scale
     }
 
     private func detailStatus() async throws {

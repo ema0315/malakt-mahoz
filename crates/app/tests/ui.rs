@@ -7317,6 +7317,36 @@ fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_sidebar_version_has_the_same_room_above_and_below(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme;
+    start(cx);
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::build_label::Build {
+            version: "1.0.20261207".into(),
+            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        })
+    });
+    let (window, _) = open(cx, wide());
+    for floating in [false, true] {
+        cx.update(|cx| theme::set_floating(floating, cx).unwrap());
+        for scale in [1., 1.25, 1.5] {
+            cx.simulate_window_scale(window, scale);
+            cx.run_until_parked();
+            ui(cx, window, |window, _| {
+                let row = window.find("sidebar-version-row").bounds();
+                let shown = window.find("sidebar-version").bounds();
+                let above = shown.top() - row.top();
+                let below = row.bottom() - shown.bottom();
+                assert!(
+                    (above - below).abs() <= gpui_kit::px(1.),
+                    "{floating} {scale} {above:?} {below:?}"
+                );
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn the_floating_sidebar_keeps_the_version_inside_the_round_corners(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice};
     start(cx);
@@ -18365,7 +18395,7 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext) {
-    use malakt_core::view::{Sort, TimeFilter};
+    use malakt_core::view::{Sort, TimeFilter, WorkspaceFilter};
     start(cx);
     let (window, view) = open(cx, wide());
     cx.update(|cx| {
@@ -18399,6 +18429,12 @@ fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext)
     pick(cx, window, "予想工数なし");
     assert_eq!(titles(cx), ["q8tz"]);
     click(cx, window, "f-time-clear");
+    assert_eq!(titles(cx).len(), 2);
+
+    click(cx, window, "f-workspace");
+    pick(cx, window, "未所属");
+    cx.update(|cx| assert_eq!(view.read(cx).query.workspace, WorkspaceFilter::Unfiled));
+    click(cx, window, "f-workspace-clear");
     assert_eq!(titles(cx).len(), 2);
 
     click(cx, window, "f-sort");

@@ -2934,6 +2934,10 @@ impl App {
                 if let Some((at, text)) = chat.editable() {
                     *editor = Editor::with(&text);
                     editor.editing = Some((id.clone(), at));
+                    editor.said = chat
+                        .items()
+                        .get(chat.row_of(at))
+                        .and_then(|one| one["at"].as_i64());
                     *back = 0;
                 }
             }
@@ -2957,9 +2961,11 @@ impl App {
                 let editing = editor.editing.take();
                 let text = editor.take();
                 if let Some((_, at)) = editing.filter(|(chat, _)| chat == id) {
+                    let said = editor.said;
+                    let at = self.chats.get(id).map_or(at, |chat| chat.seated(at, said));
                     if let Some(text) = self.rewrite(id, at, text) {
                         *editor = Editor::with(&text);
-                        editor.editing = Some((id.clone(), at));
+                        (editor.editing, editor.said) = (Some((id.clone(), at)), said);
                     }
                 } else if let Some(text) = self.send(id, text) {
                     *editor = Editor::with(&text);
@@ -4037,6 +4043,8 @@ impl TaskList {
         let tasks = store.listed_tasks(scope)?;
         let people = store.people()?;
         let workspaces = store.workspaces()?;
+        self.query.forget_missing(&workspaces);
+        let query = self.query.in_place(self.place == Place::All);
         let (counts, outline) = self.listing.read(&view::Source {
             tasks: &tasks,
             inner_texts: store.searched_texts(&self.query)?.as_ref(),
@@ -4047,14 +4055,14 @@ impl TaskList {
                 standard: store.time_basis_standard()?,
                 now: malakt_core::now_ms(),
             },
-            query: &self.query,
+            query: &query,
             root: match &self.place {
                 Place::Workspace(id) => Some(id),
                 _ => None,
             },
             open: &self.folded_out,
         });
-        self.empty = view::empty_text(&tasks, &self.query);
+        self.empty = view::empty_text(&tasks, &query);
         self.counts = counts;
         self.rows = outline
             .rows

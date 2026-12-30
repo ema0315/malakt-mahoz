@@ -614,11 +614,11 @@ fun Mobile.notices() = layers.dialog(tr("通知"), bare = true) { layer ->
                     }
                     Column(Modifier.weight(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
-                            Txt(notice.text("title"), Modifier.weight(1f), color = ink, lines = if (opened == id) Int.MAX_VALUE else 1)
-                            if (!notice.isNull("many")) Box(Modifier.clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
+                            Txt(notice.text("title"), Modifier.weight(1f).alignByBaseline(), color = ink, lines = if (opened == id) Int.MAX_VALUE else 1)
+                            if (!notice.isNull("many")) Box(Modifier.alignByBaseline().clip(CircleShape).background(C.danger).padding(horizontal = s(2))) {
                                 Txt(notice.optInt("many").toString(), color = C.dangerText)
                             }
-                            Quiet(notice.text(if (new) "stamp" else "clock"))
+                            Quiet(notice.text(if (new) "stamp" else "clock"), Modifier.alignByBaseline())
                         }
                         if (opened == id) {
                             if (notice.text("body").isNotEmpty()) Txt(notice.text("body"), color = ink)

@@ -430,7 +430,7 @@ private struct KeyLine<Content: View>: View {
 
     var body: some View {
         let _ = look
-        Beside(lead: u(96), gap: s(3), least: u(280), drop: s(1)) {
+        Beside(lead: u(96), gap: s(3), least: u(280), drop: s(1), level: true) {
             Quiet(name, size: Size.SM)
             ZStack(alignment: .topLeading) { content }
         }

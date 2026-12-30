@@ -457,7 +457,8 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     {
         end_row(item, &ToolState::Failed(tell(INTERRUPTED).into()));
     }
-    let made = room.items.iter_mut().rev();
+    let end = room.end();
+    let made = room.items[..end].iter_mut().rev();
     let mut made = made.take_while(|item| item["k"] != "user");
     if let Some(said) = made.find(|item| !redirected && item["k"] == "assistant") {
         said["elapsed"] = (now_ms() - since).max(0).into();
@@ -574,7 +575,8 @@ impl Seat {
             Step::Said { text, joined } => {
                 self.change(|room| {
                     room.writing.clear();
-                    let last = room.items.last_mut();
+                    let end = room.end();
+                    let last = room.items[..end].last_mut();
                     let same = |item: &&mut Value| {
                         joined && item["k"] == "assistant" && item["aside"].is_null()
                     };
@@ -664,7 +666,8 @@ impl Seat {
                 let room = self.inner.own(&mut rooms, &self.chat, self.serial);
                 room.and_then(|room| {
                     let said = room.queue.next_steer()?.clone();
-                    let row = room.row_of(said.id);
+                    let rows = room.shown.get(&said.id);
+                    let row = rows.map(|(first, last)| room.end() + last - first);
                     Some((said, row))
                 })
             };

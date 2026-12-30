@@ -283,9 +283,9 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
     val id = task.text("id")
     val kind = prop.text("kind")
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
-        Txt(prop.text("name"), Modifier.width(u(96)).padding(top = s(1)), color = C.mutedText, bold = true)
+        Txt(prop.text("name"), Modifier.width(u(96)).alignByBaseline().padding(top = s(1)), color = C.mutedText, bold = true)
         val menu = { at: Rect -> m.menuOf(at, prop.obj("menu").text("of"), "id" to id); Unit }
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).alignByBaseline()) {
             when (kind) {
                 "status" -> Cell("p-status", menu) { StatusBadge(prop.obj("status")) }
                 "priority" -> Cell("p-priority", menu) { PriorityLabel(prop.obj("priority")) }

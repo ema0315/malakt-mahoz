@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{AssigneeFilter, ListQuery, Priority, TimeFilter};
+use super::{AssigneeFilter, ListQuery, Priority, TimeFilter, WorkspaceFilter};
 use crate::{Result, Role, Status, Store};
 
 pub const WINDOWS_SETTING: &str = "session.windows";
@@ -15,6 +15,7 @@ pub struct KeptFilters {
     pub priority: Option<String>,
     pub category: Option<String>,
     pub time: Option<String>,
+    pub workspace: String,
 }
 
 fn named<T: std::fmt::Debug + Copy>(all: &[T], saved: Option<&str>) -> Option<T> {
@@ -36,6 +37,7 @@ impl KeptFilters {
             priority: query.priority.map(|v| format!("{v:?}")),
             category: query.category.clone(),
             time: query.time.map(|v| format!("{v:?}")),
+            workspace: query.workspace.as_str().to_owned(),
         }
     }
 
@@ -53,6 +55,7 @@ impl KeptFilters {
         query.priority = named(&Priority::ALL, self.priority.as_deref());
         query.category = self.category.clone();
         query.time = named(&TimeFilter::ALL, self.time.as_deref());
+        query.workspace = WorkspaceFilter::parse(&self.workspace);
     }
 }
 
@@ -102,6 +105,7 @@ mod tests {
             priority: Some(Priority::High),
             category: Some("m2v".into()),
             time: Some(TimeFilter::Over),
+            workspace: WorkspaceFilter::Only("h5r".into()),
             ..Default::default()
         };
         store.keep_filters(&KeptFilters::of(&query)).unwrap();
