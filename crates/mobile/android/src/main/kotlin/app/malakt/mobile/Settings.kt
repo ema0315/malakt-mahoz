@@ -532,7 +532,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "themes" -> Themes(m, row)
         "layouts" -> Layouts(m, row)
         "menu" -> Kept(reset) {
-            Select(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true, wraps = true) { m.setMenu(it, row.rows("menu")) {} }
+            Select(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true, whole = true) { m.setMenu(it, row.rows("menu")) {} }
         }
         "place" -> Kept(reset) { Opener(row.text("text"), "", "place", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickPlace(row) } }
         "workspace" -> Kept(reset) { Opener(row.text("text"), "", "workspace", Modifier.weight(1f, false).widthIn(max = CONTROL), hug = true) { m.pickSpace(row.text("name")) } }

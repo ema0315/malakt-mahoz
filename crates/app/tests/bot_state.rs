@@ -6904,7 +6904,7 @@ fn keeps_a_waiting_message_below_the_reply_being_written_here(cx: &mut TestAppCo
         })
     });
     frame_at(&mut on, here.window);
-    let ix = said(&on).expect("送信待ちの発言");
+    let ix = said(&on).expect("q7xk2mvp");
     let writing = bounds_here(cx, &here, "ai-streaming");
     let waiting = bounds_here(cx, &here, ("ai-user", ix));
     assert!(
@@ -6918,7 +6918,7 @@ fn keeps_a_waiting_message_below_the_reply_being_written_here(cx: &mut TestAppCo
         talking(cx, &on, &|s| !s.busy && s.queued.is_empty()),
         "{spot:?}"
     );
-    let ix = said(&on).expect("渡った発言");
+    let ix = said(&on).expect("t4hz9w");
     let tool = on.update(|cx| {
         talk.read(cx)
             .items
@@ -8801,7 +8801,8 @@ fn a_waiting_follow_up_is_taken_back_from_another_process(cx: &mut TestAppContex
     let child = start_child(cx, &world);
     let far = child.update(|cx| ai::shared(cx));
     child.run_until_parked();
-    child.update(|cx| far.update(cx, |s, cx| s.unqueue(0, cx)));
+    let id = child.update(|cx| far.read(cx).queued[0].seq());
+    child.update(|cx| far.update(cx, |s, cx| s.unqueue(id, cx)));
     child.run_until_parked();
     cx.run_until_parked();
     assert!(read(cx, |s| s.queued.is_empty()));
@@ -8817,7 +8818,9 @@ fn a_waiting_follow_up_is_taken_back_from_another_process(cx: &mut TestAppContex
     })
     .expect("書いた文が出る");
     child.run_until_parked();
-    child.update(|cx| far.update(cx, |s, cx| s.cancel_waiting(ix, cx)));
+    let id = child.update(|cx| far.read(cx).waiting_id(ix, cx));
+    let id = id.expect("送信待ちの番号が別のプロセスに届く");
+    child.update(|cx| far.update(cx, |s, cx| s.unqueue(id, cx)));
     child.run_until_parked();
     cx.run_until_parked();
     assert!(read(cx, |s| s.queued.is_empty() && s.pending.is_some()));

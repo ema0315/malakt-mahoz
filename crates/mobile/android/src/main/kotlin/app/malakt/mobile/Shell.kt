@@ -242,7 +242,7 @@ fun TopRow(m: Mobile, terminal: Terminal? = null, page: Browsing? = null, middle
                     m.layers.popup(at, Corner.TopRight) { PaneList(m, terminal) }
                 }) {}
             }
-            if (window.place.kind == "list" && window.task.isEmpty()) Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("統計")) { m.stats(window.place.id) }
+            if (window.place.kind == "list" && (window.task.isEmpty() || Look.beside && LocalConfiguration.current.screenWidthDp >= 700)) Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = tr("統計")) { m.stats(window.place.id) }
             if (m.mirrored) SyncButton(m)
             val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
             Box {

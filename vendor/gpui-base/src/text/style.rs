@@ -17,6 +17,7 @@ pub struct TextViewStyle {
     link: Hsla,
     selection: Hsla,
     code_background: Hsla,
+    quote_background: Hsla,
     border: Hsla,
     paragraph_gap: Rems,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
@@ -49,6 +50,7 @@ impl PartialEq for TextViewStyle {
             && self.link == other.link
             && self.selection == other.selection
             && self.code_background == other.code_background
+            && self.quote_background == other.quote_background
             && self.border == other.border
             && (Arc::ptr_eq(&self.heading, &other.heading)
                 || (1..=6).all(|level| (self.heading)(level) == (other.heading)(level)))
@@ -93,6 +95,7 @@ impl TextViewStyle {
             link: colors.primary,
             selection: colors.selection,
             code_background: colors.accent,
+            quote_background: colors.muted,
             border: colors.border,
             paragraph_gap: rems(0.75),
             heading: Arc::new(|_| StyleRefinement::default()),
@@ -292,6 +295,10 @@ impl TextViewStyle {
     /// The background painted behind selected text.
     pub fn selection(&self) -> Hsla {
         self.selection
+    }
+
+    pub(crate) fn quote_background(&self) -> Hsla {
+        self.quote_background
     }
 
     /// The background of fenced code blocks and table header rows.

@@ -139,10 +139,11 @@ private func shade(_ ink: Color) -> Color {
 private struct Solid: ViewModifier {
     @Environment(\.ink) private var ink
     @Environment(\.coated) private var coated
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     func body(content: Content) -> some View {
         content.environment(\.coated, false).ink(coated ? C.foreground : ink)
-            .background { if coated { RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background) } }
+            .background { if coated { RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background.opacity(solid ? 1 : 0.7)) } }
     }
 }
 

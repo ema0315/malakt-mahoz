@@ -16,7 +16,7 @@ fn lines_of(widths: &[f32], room: f32, gap: f32) -> usize {
     let (mut lines, mut used) = (0, 0.);
     for width in widths {
         let width = width.min(room);
-        if lines == 0 || used + gap + width > room + 0.5 {
+        if lines == 0 || used + gap + width > room + SLACK {
             lines += 1;
             used = width;
         } else {
@@ -26,7 +26,16 @@ fn lines_of(widths: &[f32], room: f32, gap: f32) -> usize {
     lines
 }
 
-fn fit(widths: &[f32], room: f32, gap: f32, max_lines: usize, more: impl Fn(usize) -> f32) -> Fit {
+const SLACK: f32 = 0.5;
+
+fn fit(
+    widths: &[f32],
+    room: f32,
+    gap: f32,
+    max_lines: usize,
+    face: f32,
+    more: impl Fn(usize) -> f32,
+) -> Fit {
     let lines = lines_of(widths, room, gap);
     if lines <= max_lines {
         return Fit {
@@ -47,10 +56,11 @@ fn fit(widths: &[f32], room: f32, gap: f32, max_lines: usize, more: impl Fn(usiz
             };
         }
     }
+    let first_room = (room - gap - more(widths.len() - 1)).max(0.);
     Fit {
-        shown: 1,
+        shown: usize::from(first_room >= face),
         lines: 1,
-        first_room: (room - gap - more(widths.len() - 1)).max(0.),
+        first_room,
     }
 }
 
@@ -74,7 +84,7 @@ impl Measure {
     }
 
     fn widths(&self, window: &mut Window) -> Vec<f32> {
-        let face = f32::from(window.rem_size()) * 1.875;
+        let face = face(window) + f32::from(window.rem_size()) * 0.375;
         self.names
             .iter()
             .map(|name| face + self.text(name.clone(), window))
@@ -87,8 +97,14 @@ impl Measure {
             .map(|rest| self.text(format!("+{rest}").into(), window))
             .collect();
         let gap = f32::from(window.rem_size()) * 0.625;
-        fit(&widths, room, gap, self.max_lines, |rest| more[rest])
+        fit(&widths, room, gap, self.max_lines, face(window), |rest| {
+            more[rest]
+        })
     }
+}
+
+fn face(window: &Window) -> f32 {
+    f32::from(window.rem_size()) * 1.5
 }
 
 pub struct PeopleFit {
@@ -155,7 +171,11 @@ impl Element for PeopleFit {
         let measure = measure.take()?;
         let fit = measure.fit(f32::from(bounds.size.width), window);
         let rest = measure.names.len() - fit.shown;
-        let mut cell = row().w(bounds.size.width).flex_wrap().gap_x_2p5().gap_y_1();
+        let mut cell = row()
+            .w(bounds.size.width + px(SLACK))
+            .flex_wrap()
+            .gap_x_2p5()
+            .gap_y_1();
         for (at, name) in measure.names.iter().take(fit.shown).enumerate() {
             cell = cell.child(
                 row()
@@ -218,7 +238,7 @@ mod tests {
     use super::{fit, Fit};
 
     fn shown(widths: &[f32], room: f32, max_lines: usize) -> Fit {
-        fit(widths, room, 10., max_lines, |_| 20.)
+        fit(widths, room, 10., max_lines, 24., |_| 20.)
     }
 
     #[test]
@@ -233,6 +253,13 @@ mod tests {
     fn the_rest_are_counted_beside_the_names_that_fit() {
         for (room, count) in [(110., 2), (109., 1)] {
             assert_eq!(shown(&[40., 30., 90.], room, 1).shown, count, "{room}");
+        }
+    }
+
+    #[test]
+    fn only_the_count_is_shown_when_no_face_fits_beside_it() {
+        for (room, count) in [(54., 1), (53., 0)] {
+            assert_eq!(shown(&[200., 200.], room, 1).shown, count, "{room}");
         }
     }
 
