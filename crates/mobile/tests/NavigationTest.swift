@@ -1596,12 +1596,17 @@ private let turnLimit = 120
     }
 
     private func shaken() async throws {
-        _ = try await act("add_task", ["scope": space, "title": "WKT7RAH4"])
+        let made = try await act("new_workspace").selfID
+        _ = try await act("add_task", ["scope": made, "title": "WKT7RAH4"])
         try await m.load()
-        m.window.go(Place("list", space))
+        m.window.go(Place("list", made))
         await settle(1)
         let shown = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: false) }
         check(try read(shown.cgImage).contains("T7RAH"), "the title of a task can be read on the screen")
+        let title = try place("T7RAH", shown.cgImage)
+        let drawn = Report.drawn(window.layer, window.layer).map { $0.insetBy(dx: -2, dy: -2) }
+        let across = stride(from: title.minX + 1, to: title.maxX - 1, by: 4).map { CGPoint(x: $0, y: title.midY) }
+        check(across.allSatisfy { point in drawn.contains { $0.contains(point) } }, "the title of a task is hidden from where it is drawn, even when no text is detected")
         UIPasteboard.general.items = []
         window.motionEnded(.motionShake, with: nil)
         await tap("report-copy")
@@ -1655,6 +1660,19 @@ private let turnLimit = 120
         check(Report.shakes, "reports by shaking can be turned on again from the menu")
         await tap("report-close")
         await wait("report put away again") { m.layers.stack.isEmpty }
+        try await act("delete_workspace", ["id": made])
+        try await m.load()
+    }
+
+    private func place(_ word: String, _ image: CGImage?) throws -> CGRect {
+        guard let image else { throw Failure("picture to read") }
+        let request = VNRecognizeTextRequest()
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let found = (request.results ?? []).first { $0.topCandidates(1).first?.string.uppercased().replacingOccurrences(of: " ", with: "").contains(word) == true }
+        guard let box = found?.boundingBox else { throw Failure("place of \(word)") }
+        let size = window.bounds.size
+        return CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
     }
 
     private func read(_ image: CGImage?) throws -> String {
