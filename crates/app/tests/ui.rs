@@ -25940,3 +25940,30 @@ fn a_long_workspace_name_stays_inside_the_task_detail(cx: &mut TestAppContext) {
         assert!(name.right() <= panel.right(), "{name:?} {panel:?}");
     });
 }
+
+#[gpui_kit::test]
+fn long_labels_shorten_inside_the_task_row(cx: &mut TestAppContext) {
+    start(cx);
+    let long = "吾輩は猫である名前はまだ無い".repeat(8);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft {
+                title: "の掌に載せ".into(),
+                categories: vec![long.clone(), format!("{long}書生"), format!("{long}人間")],
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, cx| {
+        view.update(cx, |v, cx| v.go(Nav::All, cx))
+    });
+    ui(cx, window, |window, _| {
+        let right = window.find(("title", 0usize)).bounds().right();
+        for at in 0..3 {
+            let label = window.find(format!("row-label-0-{at}")).bounds();
+            assert!(label.right() <= right, "{at} {label:?} {right:?}");
+        }
+    });
+}

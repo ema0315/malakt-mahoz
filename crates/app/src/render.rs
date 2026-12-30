@@ -5066,18 +5066,22 @@ impl MainView {
                     .test_support(),
             );
         }
-        for category in &task.categories {
+        for (at, category) in task.categories.iter().enumerate() {
             has_chips = true;
             chips = chips.child(
                 div()
-                    .flex_none()
+                    .id(SharedString::from(format!("row-label-{ix}-{at}")))
+                    .flex_shrink(1.)
+                    .min_w(px(48.))
+                    .max_w(rems(16.))
                     .px_2()
                     .rounded_full()
                     .border_1()
                     .border_color(theme.foreground.opacity(0.2))
                     .bg(theme.secondary)
                     .text_xs()
-                    .child(category.clone()),
+                    .child(div().min_w_0().truncate().child(category.clone()))
+                    .test_support(),
             );
         }
         if !closed && task.percent > 0 {

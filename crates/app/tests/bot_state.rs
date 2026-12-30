@@ -7059,7 +7059,17 @@ fn sends_now_over_a_running_bot_here(cx: &mut TestAppContext, spot: Spot) {
     );
     let said = shown("どこで生れたか").expect("とんと見当がつかぬ");
     let waited = shown("名前はまだ無").expect("とんと見当がつかぬ");
-    assert!(waited < said, "{spot:?}: 薄暗いじめじめ");
+    let reply = |text: &str| {
+        on.update(|cx| {
+            talk.read(cx)
+                .items
+                .iter()
+                .position(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        })
+        .expect("返事")
+    };
+    let order = [said, reply("ーニャー"), waited, reply("スーと持ち上げ")];
+    assert!(order.is_sorted(), "{spot:?}: {order:?}");
     assert_eq!(sent_with("どこで生れたか"), 2, "{spot:?}");
     assert_eq!(sent_with("名前はまだ無"), 1, "{spot:?}");
     assert_eq!(typed_here(cx, &here), "", "{spot:?}");
