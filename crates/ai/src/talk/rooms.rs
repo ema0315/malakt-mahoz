@@ -1,6 +1,7 @@
 use malakt_words::{mark, say, tell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -114,6 +115,8 @@ pub struct Coordinator {
     pub line: SharedLine,
 }
 
+const ROUTE_HOLD: Duration = Duration::from_secs(5);
+
 pub trait Host: Send + Sync + 'static {
     fn begin(&self, start: &Start) -> Result<Setup, String>;
 
@@ -125,6 +128,10 @@ pub trait Host: Send + Sync + 'static {
 
     fn routes(&self, _chat: &str, _bot: &str) -> bool {
         true
+    }
+
+    fn route_hold(&self) -> Duration {
+        ROUTE_HOLD
     }
 
     fn words(&self, _chat: &str, message: &Message) -> Result<String, String> {
@@ -1110,9 +1117,30 @@ impl Inner {
         };
         let (inner, chat, bot) = (self.clone(), chat.to_owned(), room.bot.clone());
         std::thread::spawn(move || {
-            let route = drive::coordinate(&inner, &chat, &bot, question);
+            let (told, hears) = channel();
+            let (asker, asked) = (inner.clone(), chat.clone());
+            std::thread::spawn(move || {
+                let _gone = told.send(drive::coordinate(&asker, &asked, &bot, question));
+            });
+            let heard = match hears.recv_timeout(inner.host.route_hold()) {
+                Err(RecvTimeoutError::Timeout) => {
+                    inner.release(&chat, id);
+                    hears.recv().ok()
+                }
+                heard => heard.ok(),
+            };
+            let route = heard.unwrap_or_else(|| Err(tell(drive::BROKEN).into()));
             inner.routed(&chat, id, route);
         });
+    }
+
+    fn release(self: &Arc<Self>, chat: &str, id: u64) {
+        let mut rooms = open(&self.rooms);
+        let Some(room) = rooms.get_mut(chat) else {
+            return;
+        };
+        let shift = room.queue.release(id);
+        self.settle(rooms, chat, shift, None);
     }
 
     fn routed(self: &Arc<Self>, chat: &str, id: u64, route: Result<Route, String>) {
@@ -1121,6 +1149,16 @@ impl Inner {
             return;
         };
         let (shift, why) = room.queue.routed(id, route);
+        self.settle(rooms, chat, shift, why);
+    }
+
+    fn settle(
+        self: &Arc<Self>,
+        mut rooms: MutexGuard<'_, All>,
+        chat: &str,
+        shift: Shift,
+        why: Option<String>,
+    ) {
         let gone = self.shift(&mut rooms, chat, shift);
         if let Some(room) = rooms.get_mut(chat) {
             self.start_next(room, chat);

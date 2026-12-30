@@ -256,27 +256,57 @@ private fun Crumbs(m: Mobile, window: Window, crumbs: List<JSONObject>) {
 }
 
 @Composable
-private fun TabStrip(window: Window, scope: String, list: JSONObject) = Wrap(
-    Modifier.fillMaxWidth().padding(s(2)),
-    gap = s(1),
-) {
-    for (tab in list.rows("tabs")) {
-        val on = tab.optBoolean("on")
-        TabLook(tab.text("name"), tab.text("icon"), on, tab.optInt("count"), "list-tab:${tab.text("id")}") {
-            window.ask(scope, json("tab" to tab.text("id"), "status" to ""))
+private fun TabStrip(window: Window, scope: String, list: JSONObject) {
+    val gap = s(1)
+    val spare = (s(3) - s(1)) * 2
+    Layout(
+        {
+            for (tab in list.rows("tabs")) {
+                val on = tab.optBoolean("on")
+                TabLook(tab.text("name"), tab.text("icon"), on, tab.optInt("count"), "list-tab:${tab.text("id")}", side = s(1)) {
+                    window.ask(scope, json("tab" to tab.text("id"), "status" to ""))
+                }
+            }
+        },
+        Modifier.fillMaxWidth().padding(s(2)),
+    ) { tabs, limits ->
+        val natural = tabs.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val room = limits.maxWidth - natural.sum()
+        val between = gap.roundToPx()
+        val roomy = room >= spare.roundToPx() * tabs.size + between * maxOf(0, tabs.size - 1)
+        val apart = if (roomy || room < 0) between else 0
+        val placed = tabs.mapIndexed { index, tab ->
+            tab.measure(Constraints(minWidth = minOf(limits.maxWidth, natural[index] + if (roomy) spare.roundToPx() else 0), maxWidth = limits.maxWidth))
+        }
+        var x = 0
+        var y = 0
+        var line = 0
+        val spots = placed.map {
+            if (x > 0 && x + it.width > limits.maxWidth) {
+                x = 0
+                y += line + between
+                line = 0
+            }
+            val spot = x to y
+            x += it.width + apart
+            line = maxOf(line, it.height)
+            spot
+        }
+        layout(limits.maxWidth, y + line) {
+            placed.forEachIndexed { index, tab -> tab.place(spots[index].first, spots[index].second) }
         }
     }
 }
 
 @Composable
-fun TabLook(name: String, icon: String, on: Boolean, count: Int? = null, tag: String = name, run: () -> Unit) {
+fun TabLook(name: String, icon: String, on: Boolean, count: Int? = null, tag: String = name, side: Dp = s(3), run: () -> Unit) {
     val mark = C.primary
     Row(
         Modifier.semantics { selected = on }.press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
             .drawBehind {
                 if (on) drawRoundRect(mark, Offset(u(6).toPx(), size.height - u(2.5f).toPx()), Extent(size.width - u(12).toPx(), u(2.5f).toPx()), CornerRadius(u(2).toPx()))
-            }.heightIn(min = 36.dp).padding(horizontal = s(3), vertical = s(1.5f)),
-        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+            }.heightIn(min = 36.dp).padding(horizontal = side, vertical = s(1.5f)),
+        Arrangement.spacedBy(s(1.5f), Alignment.CenterHorizontally), Alignment.CenterVertically,
     ) {
         if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = if (on) C.primary else C.mutedText)
         Txt(name, color = if (on) C.accentText else C.mutedText, bold = on, lines = 1)
