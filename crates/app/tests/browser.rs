@@ -355,6 +355,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
     let slack_asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let asked = slack_asked.clone();
     let config = AiConfig {
+        cursor: None,
         keys,
         env: Arc::new(|_| None),
         post: Arc::new(move |_, _, body, _| {
