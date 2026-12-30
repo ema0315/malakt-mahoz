@@ -333,16 +333,10 @@ fn pick<'a>(whole: &'a [ToolDef], name: &str, picked: &mut Vec<&'a str>, left: &
 }
 
 fn guide_tokens(names: &[&str]) -> u64 {
-    #[cfg(feature = "desktop")]
-    return crate::tools::guides_for(names)
+    crate::tools::guides_for(names)
         .iter()
         .map(|(_, guide)| crate::compact::tokens_of(guide))
-        .sum();
-    #[cfg(not(feature = "desktop"))]
-    {
-        let _ = names;
-        0
-    }
+        .sum()
 }
 
 pub fn worker(all: Vec<ToolDef>, wanted: &[&str]) -> Vec<ToolDef> {
@@ -520,13 +514,11 @@ pub fn read(all: &[ToolDef], args: &Value) -> Result<String, String> {
     if names.is_empty() {
         return Err(no_such(&unknown, all));
     }
-    #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
     let mut found: Vec<Value> = names
         .iter()
         .filter_map(|n| all.iter().find(|t| t.name == *n))
         .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}))
         .collect();
-    #[cfg(feature = "desktop")]
     found.extend(
         crate::tools::guides_for(&names)
             .into_iter()
