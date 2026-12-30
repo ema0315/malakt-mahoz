@@ -1,3 +1,4 @@
+use gpui_kit::base::TestTextExt;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
@@ -204,7 +205,13 @@ impl Element for PeopleFit {
                     .items_center()
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("+{rest}"))
-                    .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        let all = all.clone();
+                        Tooltip::element(move |_, _| {
+                            div().child(all.clone()).test_text(all.clone())
+                        })
+                        .build(window, cx)
+                    })
                     .test_support(),
             );
         }
