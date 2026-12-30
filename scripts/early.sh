@@ -42,14 +42,35 @@ name_tag() {
     }
     END { print prefix (kept ? kept : max + 1) }'
 }
+create() {
+  gh release view "$2" >/dev/null 2>&1 ||
+    gh release create "$2" --target "$1" --prerelease --latest=false \
+      --title "$2" --notes "" ||
+    gh release view "$2" >/dev/null
+}
+open() {
+  commit=$1
+  tag=$(name_tag "$commit" "$2")
+  if create "$commit" "$tag"; then
+    echo "tag=$tag" >> "$GITHUB_OUTPUT"
+    return
+  fi
+  git fetch -q origin main
+  if git diff --quiet "$commit" FETCH_HEAD -- .github/workflows; then exit 1; fi
+  echo "::warning::main のワークフローが変わったので、このコミットのアーリー版は作りません。"
+}
+close() {
+  if [ -z "$1" ]; then return; fi
+  if [ "$(gh release view "$1" --json assets --jq '.assets | length')" = 0 ]; then
+    gh release delete "$1" --yes --cleanup-tag
+  fi
+}
 publish() {
   commit=$1
   name=$2
-  tag=$(name_tag "$commit" "$name")
-  gh release view "$tag" >/dev/null 2>&1 ||
-    gh release create "$tag" --target "$commit" --prerelease --latest=false \
-      --title "$tag" --notes "" ||
-    gh release view "$tag" >/dev/null
+  tag=${3:-}
+  if [ -z "$tag" ]; then tag=$(name_tag "$commit" "$name"); fi
+  create "$commit" "$tag"
   for archive in "dist/malakt-mahoz-early-$name.tar.gz" "dist/malakt-mahoz-early-$name.zip" "dist/malakt-mahoz-early-$name.ipa"; do
     if [ ! -f "$archive" ]; then continue; fi
     gh release upload "$tag" "$archive" --clobber
@@ -73,6 +94,7 @@ again() {
     --jq "[.workflow_runs[] | select(.display_title == \"アーリー版（${name}）\")][0].id")
   if [ "$newest" != "$GITHUB_RUN_ID" ]; then
     echo "新しいコミットの実行があるので、やり直しません。"
+    close "${3:-}"
     return
   fi
   gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/early.yml/dispatches" \
@@ -81,10 +103,12 @@ again() {
 
 case "${1:-}" in
 pack) pack "$2" "$3" ;;
-publish) publish "$2" "$3" ;;
-again) again "$2" "$3" ;;
+open) open "$2" "$3" ;;
+publish) publish "$2" "$3" "${4:-}" ;;
+close) close "${2:-}" ;;
+again) again "$2" "$3" "${4:-}" ;;
 *)
-  echo "pack、publish、again のどれかを渡してください。" >&2
+  echo "pack、open、publish、close、again のどれかを渡してください。" >&2
   exit 2
   ;;
 esac

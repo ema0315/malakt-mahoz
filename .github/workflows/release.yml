@@ -42,11 +42,19 @@ jobs:
             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status)" = completed ] && break
             sleep 5
           done
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/release-tag.sh tidy
       - id: version
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/release-decision.sh
+      - name: ビルドの前にタグを作る
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: sh scripts/release-tag.sh hold "$VERSION"
 
   build:
     name: ビルド（${{ matrix.name }}）
@@ -206,8 +214,11 @@ jobs:
           last=$(sh scripts/version.sh last)
           set --
           if [ -n "$last" ]; then set -- --notes-start-tag "v$last"; fi
+          sh scripts/release-tag.sh hold "$VERSION"
           gh release create "v$VERSION" dist/* \
-            --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes "$@"
+            --verify-tag --title "v$VERSION" --generate-notes "$@"
+          sh scripts/release-tag.sh done "$VERSION" ||
+            echo "::warning::v${VERSION}.pending のタグを消せませんでした。次の実行で消します。"
       - id: site
         continue-on-error: true
         uses: actions/create-github-app-token@v3
