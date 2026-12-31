@@ -33,6 +33,7 @@ private let earlierKeys: [String: String] = [
     let drafts = Drafts()
     let lift = Lift()
     private(set) lazy var sync = Sync(self)
+    private(set) lazy var agenda = Agenda(self)
     private(set) lazy var plan = Plan(self)
     private(set) lazy var github = Github(self)
     private(set) lazy var remote = Remote(self)
@@ -380,6 +381,7 @@ private let earlierKeys: [String: String] = [
         }
         promoteAi()
         showLook()
+        agenda.soon()
         if hasAlerts { try await tellNews() }
         feed()
         if nextBase.flag("away"), finishing != target {

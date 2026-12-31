@@ -138,6 +138,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val autos = mutableStateMapOf<String, JSONObject>()
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
+    val agenda = Agenda(this, app)
     val remote = Remote(this)
     var awake by mutableStateOf(true)
         private set
@@ -426,6 +427,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
         promoteAi()
         showLook()
+        agenda.soon()
         if (hasAlerts) tellNews()
     }
 

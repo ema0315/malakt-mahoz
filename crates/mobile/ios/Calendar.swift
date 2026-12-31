@@ -76,6 +76,67 @@ struct CalendarPair: Codable, Equatable {
     }
 }
 
+private let settle: UInt64 = 1_500_000_000
+
+@MainActor final class Agenda {
+    private unowned let m: Mobile
+    private var waiting: Task<Void, Never>?
+    private var last: Task<Void, Never>?
+    private var plans: [EKEntityType: CalendarPlan] = [:]
+    private var told = ""
+
+    init(_ m: Mobile) {
+        self.m = m
+        NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.soon() }
+        }
+    }
+
+    func soon() {
+        waiting?.cancel()
+        waiting = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: settle)
+            guard !Task.isCancelled else { return }
+            self?.start()
+        }
+    }
+
+    func take(_ work: @escaping @MainActor () async throws -> Void) async throws {
+        let before = last
+        let next = Task {
+            await before?.value
+            try await work()
+        }
+        last = Task { _ = await next.result }
+        try await next.value
+    }
+
+    private func start() {
+        Task {
+            do {
+                try await take { [self] in try await pass() }
+                told = ""
+            } catch is CancellationError {
+            } catch {
+                guard told != error.localizedDescription else { return }
+                told = error.localizedDescription
+                m.fail(error)
+            }
+        }
+    }
+
+    private func pass() async throws {
+        var changed = 0
+        for kind in [EKEntityType.event, .reminder] {
+            guard !m.locked, CalendarPlan.wants(m, kind) else { continue }
+            let plan = plans[kind] ?? CalendarPlan(m, kind)
+            plans[kind] = plan
+            changed += try await plan.follow()
+        }
+        if changed > 0, !m.locked { try await m.load() }
+    }
+}
+
 @MainActor private final class CalendarPlan: ObservableObject {
     let m: Mobile
     let kind: EKEntityType
@@ -110,23 +171,33 @@ struct CalendarPair: Codable, Equatable {
     }
     func into(_ pair: CalendarPair) -> String { (places.first { $0.selfID == pair.into } ?? places.first { $0.selfID == unfiled })?.text("name") ?? "" }
 
-    private func shelf(_ kind: EKEntityType) -> String { "agenda.\(profile).\(kind == .reminder ? "reminders" : "calendar")" }
-    private func kept(_ kind: EKEntityType) -> [CalendarPair] {
-        m.prefs.data(forKey: shelf(kind)).flatMap { try? JSONDecoder().decode([CalendarPair].self, from: $0) } ?? []
+    private static func shelf(_ profile: String, _ kind: EKEntityType) -> String { "agenda.\(profile).\(kind == .reminder ? "reminders" : "calendar")" }
+    private static func kept(_ m: Mobile, _ profile: String, _ kind: EKEntityType) -> [CalendarPair] {
+        m.prefs.data(forKey: shelf(profile, kind)).flatMap { try? JSONDecoder().decode([CalendarPair].self, from: $0) } ?? []
     }
+    private static func ties(_ profile: String, _ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
+    private static func held(_ profile: String, _ calendar: String) -> String { "held.\(profile).\(calendar)" }
+    private static func synced(_ m: Mobile, _ profile: String, _ kind: EKEntityType) -> [CalendarPair] {
+        kept(m, profile, kind).filter { !$0.spaces.isEmpty && !m.prefs.bool(forKey: held(profile, $0.calendar)) && m.prefs.object(forKey: ties(profile, $0.calendar)) != nil }
+    }
+    private static func allowed(_ kind: EKEntityType) -> Bool {
+        let state = EKEventStore.authorizationStatus(for: kind)
+        if #available(iOS 17.0, *) { return state == .fullAccess }
+        return state == .authorized
+    }
+    static func wants(_ m: Mobile, _ kind: EKEntityType) -> Bool { allowed(kind) && !synced(m, m.profile, kind).isEmpty }
+
+    private func shelf(_ kind: EKEntityType) -> String { Self.shelf(profile, kind) }
+    private func kept(_ kind: EKEntityType) -> [CalendarPair] { Self.kept(m, profile, kind) }
     private func keep(_ next: [CalendarPair]) {
         guard let data = try? JSONEncoder().encode(next) else { return }
         withAnimation(quint(0.2)) { pairs = next }
         m.prefs.set(data, forKey: shelf(kind))
     }
-    private func ties(_ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
+    private func ties(_ calendar: String) -> String { Self.ties(profile, calendar) }
     private func links(_ calendar: String) -> [String: String] { m.prefs.dictionary(forKey: ties(calendar)) as? [String: String] ?? [:] }
 
-    var allowed: Bool {
-        let state = EKEventStore.authorizationStatus(for: kind)
-        if #available(iOS 17.0, *) { return state == .fullAccess }
-        return state == .authorized
-    }
+    var allowed: Bool { Self.allowed(kind) }
 
     func turn() {
         guard !busy else { return }
@@ -149,6 +220,7 @@ struct CalendarPair: Codable, Equatable {
             try await look()
             if calendars.isEmpty { throw Failure(reminders ? tr("リマインダーのリストがありません") : tr("カレンダーがありません")) }
             guard let next = free.first(where: \.allowsContentModifications) ?? free.first else { return }
+            m.prefs.set(true, forKey: Self.held(profile, next.calendarIdentifier))
             keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, spaces: [everywhere], into: unfiled)])
         }
     }
@@ -226,12 +298,29 @@ struct CalendarPair: Codable, Equatable {
             try await look()
             store.refreshSourcesIfNecessary()
             defer { m.run { try await self.m.load() } }
-            for pair in pairs {
-                guard let calendar = calendar(pair), !pair.spaces.isEmpty else { continue }
-                guard profile == m.profile, !m.locked else { return }
-                _ = try await sync(pair, calendar)
+            try await m.agenda.take { [self] in
+                for pair in pairs {
+                    guard let calendar = calendar(pair), !pair.spaces.isEmpty else { continue }
+                    guard profile == m.profile, !m.locked else { return }
+                    _ = try await sync(pair, calendar)
+                    m.prefs.removeObject(forKey: Self.held(profile, pair.calendar))
+                }
             }
         }
+    }
+
+    func follow() async throws -> Int {
+        profile = m.profile
+        pairs = kept(kind)
+        calendars = store.calendars(for: kind)
+        var changed = 0
+        for pair in Self.synced(m, profile, kind) {
+            guard let calendar = calendar(pair) else { continue }
+            guard profile == m.profile, !m.locked else { break }
+            let made = try await sync(pair, calendar)
+            changed += made.added + made.updated
+        }
+        return changed
     }
 
     private func sync(_ pair: CalendarPair, _ calendar: EKCalendar) async throws -> (added: Int, updated: Int) {
