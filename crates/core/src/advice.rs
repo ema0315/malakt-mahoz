@@ -1,10 +1,65 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::catch::DEFAULT_PROMPT;
+use crate::prefs::WATCH_INSTRUCTION;
 use crate::routine::Routine;
+use crate::settings::WATCH_ASK;
 use crate::{Id, Result, Store};
 
 const KEY: &str = "ai.routine.advice.";
 const CHAT: &str = "ai.routine.chat.";
+const EXPECT: &str = "ai.expect.";
+const EXPECT_CHAT: &str = "ai.expect.chat.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    Catch,
+    Watch,
+}
+
+impl Trigger {
+    const ALL: [Trigger; 2] = [Trigger::Catch, Trigger::Watch];
+
+    fn key(self) -> String {
+        let name = match self {
+            Trigger::Catch => "catch",
+            Trigger::Watch => "watch",
+        };
+        format!("{EXPECT}{name}")
+    }
+
+    fn usual(self) -> &'static str {
+        match self {
+            Trigger::Catch => DEFAULT_PROMPT,
+            Trigger::Watch => WATCH_INSTRUCTION,
+        }
+    }
+
+    fn fixed(self, instruction: &str) -> &'static [&'static str] {
+        if !(instruction.is_empty() || instruction == self.usual()) {
+            return &[];
+        }
+        match self {
+            Trigger::Catch => &["tool:create_task"],
+            Trigger::Watch => &[
+                "tool:add_comment",
+                "tool:close_task",
+                "tool:update_task",
+                "program:gh",
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    pub trigger: Trigger,
+    pub name: String,
+    pub instruction: String,
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Kept {
@@ -155,6 +210,125 @@ impl Store {
             .unwrap_or_default())
     }
 
+    fn expectations(&self, trigger: Trigger) -> Result<BTreeMap<String, Kept>> {
+        Ok(self
+            .setting(&trigger.key())?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    fn keep_expectations(&mut self, trigger: Trigger, all: &BTreeMap<String, Kept>) -> Result<()> {
+        self.set_setting(&trigger.key(), Some(&serde_json::to_string(all)?))
+    }
+
+    fn instructed(&self, trigger: Trigger) -> Result<Vec<(String, String)>> {
+        let mut found: Vec<(String, String)> = match trigger {
+            Trigger::Catch => self
+                .catch_rules()?
+                .into_iter()
+                .filter(|rule| rule.enabled)
+                .map(|rule| (rule.name, rule.prompt.trim().to_owned()))
+                .collect(),
+            Trigger::Watch => {
+                let asked = self.setting(WATCH_ASK)?.unwrap_or_default();
+                vec![("GitHub".to_owned(), asked.trim().to_owned())]
+            }
+        };
+        found.retain(|(_, asked)| !asked.is_empty() && trigger.fixed(asked).is_empty());
+        Ok(found)
+    }
+
+    pub fn want_expects(&mut self) -> Result<bool> {
+        let mut wanted = false;
+        for trigger in Trigger::ALL {
+            let mut all = self.expectations(trigger)?;
+            let mut changed = false;
+            for (_, instruction) in self.instructed(trigger)? {
+                match all.get_mut(&instruction) {
+                    None => {
+                        all.insert(instruction, Kept::default());
+                        changed = true;
+                    }
+                    Some(kept) if kept.failed && !kept.retried => {
+                        kept.asked = false;
+                        kept.failed = false;
+                        kept.retried = true;
+                        changed = true;
+                    }
+                    Some(_) => {}
+                }
+            }
+            if changed {
+                self.keep_expectations(trigger, &all)?;
+                wanted = true;
+            }
+        }
+        Ok(wanted)
+    }
+
+    pub fn claim_expects(&mut self) -> Result<Option<Wanted>> {
+        for trigger in Trigger::ALL {
+            let mut all = self.expectations(trigger)?;
+            if all.values().all(|kept| kept.asked) {
+                continue;
+            }
+            for (name, instruction) in self.instructed(trigger)? {
+                let Some(kept) = all.get_mut(&instruction).filter(|kept| !kept.asked) else {
+                    continue;
+                };
+                kept.asked = true;
+                self.keep_expectations(trigger, &all)?;
+                return Ok(Some(Wanted {
+                    trigger,
+                    name,
+                    instruction,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn expects_judged(&mut self, wanted: &Wanted, expects: Option<Vec<String>>) -> Result<()> {
+        let mut all = self.expectations(wanted.trigger)?;
+        let Some(kept) = all.get_mut(&wanted.instruction) else {
+            return Ok(());
+        };
+        match expects {
+            Some(expects) => kept.expects.extend(expects),
+            None => kept.failed = true,
+        }
+        self.keep_expectations(wanted.trigger, &all)
+    }
+
+    pub fn expected_for(&self, trigger: Trigger, instruction: &str) -> Result<Vec<String>> {
+        let instruction = instruction.trim();
+        let mut expected: Vec<String> = trigger
+            .fixed(instruction)
+            .iter()
+            .map(|one| (*one).to_owned())
+            .collect();
+        if let Some(kept) = self.expectations(trigger)?.remove(instruction) {
+            expected.extend(kept.expects);
+        }
+        Ok(expected)
+    }
+
+    pub fn start_expecting(
+        &mut self,
+        chat: &str,
+        trigger: Trigger,
+        instruction: &str,
+    ) -> Result<()> {
+        let kept = serde_json::to_string(&(trigger, instruction.trim()))?;
+        self.set_setting(&format!("{EXPECT_CHAT}{chat}"), Some(&kept))
+    }
+
+    fn expecting_in(&self, chat: &str) -> Result<Option<(Trigger, String)>> {
+        Ok(self
+            .setting(&format!("{EXPECT_CHAT}{chat}"))?
+            .and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
     pub fn start_hooked(&mut self, chat: &str, routine: &str) -> Result<()> {
         self.set_setting(&format!("{CHAT}{chat}"), Some(routine))
     }
@@ -167,13 +341,25 @@ impl Store {
     pub fn expected_in(&self, chat: &str) -> Result<Vec<String>> {
         match self.hooked_in(chat)? {
             Some(routine) => self.expected(&routine),
-            None => Ok(Vec::new()),
+            None => match self.expecting_in(chat)? {
+                Some((trigger, instruction)) => self.expected_for(trigger, &instruction),
+                None => Ok(Vec::new()),
+            },
         }
     }
 
     pub fn learn_in(&mut self, chat: &str, operations: &[String]) -> Result<()> {
         let Some(routine) = self.hooked_in(chat)? else {
-            return Ok(());
+            let Some((trigger, instruction)) = self.expecting_in(chat)? else {
+                return Ok(());
+            };
+            let mut all = self.expectations(trigger)?;
+            let kept = all.entry(instruction).or_insert_with(|| Kept {
+                asked: true,
+                ..Kept::default()
+            });
+            kept.expects.extend_from_slice(operations);
+            return self.keep_expectations(trigger, &all);
         };
         let of = basis(&routine)?;
         let Some(mut kept) = self.kept_advice(&routine.id)?.filter(|kept| kept.of == of) else {
@@ -363,5 +549,61 @@ mod tests {
         prompted(&mut s, &r.id, "とんと見当がつかぬ。");
         assert!(!s.advised(&r, found()).unwrap());
         assert!(s.advice(&s.routine(&r.id).unwrap()).unwrap().is_none());
+    }
+
+    fn ruled(s: &mut Store, prompt: &str) {
+        let rule = s.create_catch_rule("q7xk2mvp").unwrap();
+        let patch = crate::catch::CatchPatch {
+            prompt: Some(prompt.into()),
+            ..Default::default()
+        };
+        s.update_catch_rule(&rule.id, &patch).unwrap();
+    }
+
+    #[test]
+    fn the_built_in_instructions_expect_fixed_work_without_being_judged() {
+        let mut s = Store::open_in_memory().unwrap();
+        ruled(&mut s, "");
+        assert!(!s.want_expects().unwrap());
+        assert!(s.claim_expects().unwrap().is_none());
+        assert_eq!(
+            s.expected_for(Trigger::Catch, "").unwrap(),
+            ["tool:create_task"]
+        );
+        s.start_expecting("t4hz9w", Trigger::Watch, WATCH_INSTRUCTION)
+            .unwrap();
+        assert!(s
+            .expected_in("t4hz9w")
+            .unwrap()
+            .contains(&"tool:add_comment".to_owned()));
+    }
+
+    #[test]
+    fn a_written_instruction_is_judged_once_and_keeps_what_a_person_allows() {
+        let mut s = Store::open_in_memory().unwrap();
+        ruled(&mut s, "吾輩は猫である。");
+        s.set_setting(WATCH_ASK, Some("名前はまだ無い。")).unwrap();
+        assert!(s.want_expects().unwrap());
+        assert!(!s.want_expects().unwrap());
+        let caught = s.claim_expects().unwrap().unwrap();
+        assert_eq!(caught.trigger, Trigger::Catch);
+        assert_eq!(caught.name, "q7xk2mvp");
+        s.expects_judged(&caught, Some(vec!["tool:add_comment".into()]))
+            .unwrap();
+        let watch = s.claim_expects().unwrap().unwrap();
+        assert_eq!(watch.instruction, "名前はまだ無い。");
+        assert!(s.claim_expects().unwrap().is_none());
+        s.expects_judged(&watch, None).unwrap();
+        assert!(s.want_expects().unwrap());
+        assert_eq!(s.claim_expects().unwrap().unwrap(), watch);
+        s.expects_judged(&watch, None).unwrap();
+        assert!(!s.want_expects().unwrap());
+        s.start_expecting("t4hz9w", Trigger::Catch, "吾輩は猫である。")
+            .unwrap();
+        s.learn_in("t4hz9w", &["program:gh".into()]).unwrap();
+        assert_eq!(
+            s.expected_in("t4hz9w").unwrap(),
+            ["tool:add_comment", "program:gh"]
+        );
     }
 }

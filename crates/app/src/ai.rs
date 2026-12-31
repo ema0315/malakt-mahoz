@@ -27,6 +27,7 @@ use malakt_ai::upkeep::{self, find_links, links_of, Linked};
 use malakt_ai::watch;
 use malakt_ai::wire::{self, Media, Reply, Talked, ToolCall, Turn, Wire};
 use malakt_ai::{clip_tail, tools, Effort, Provider, MAX_TOOL_OUTPUT_CHARS};
+use malakt_core::advice::Trigger;
 use malakt_core::botcall::{not_for_me, NOT_FOR_ME};
 use malakt_core::bots::AiBot;
 use malakt_core::carried;
@@ -2133,6 +2134,14 @@ pub fn follow_lock(unlocked: bool, cx: &mut App) {
 fn same_source(a: Provider, b: Provider) -> bool {
     let target = |p: Provider| p.compat().map(|c| (c.base, c.shape));
     a == b && target(a) == target(b)
+}
+
+pub(crate) fn want_expects(cx: &mut App) {
+    crate::db::shared(cx).update(cx, |db, cx| {
+        if matches!(db.store.want_expects(), Ok(true)) {
+            cx.notify();
+        }
+    });
 }
 
 pub fn shared(cx: &App) -> Entity<Session> {
@@ -4970,6 +4979,21 @@ impl Session {
             .map(|_| (self.auto_kind, self.auto_tasks.as_slice()))
     }
 
+    pub fn autos_asking(&self) -> Vec<(String, SharedString)> {
+        self.background
+            .iter()
+            .filter(|conv| conv.auto_mark.is_some())
+            .filter_map(|conv| {
+                let pending = conv.pending.as_ref()?;
+                Some((conv.conversation.clone(), pending.text.clone()))
+            })
+            .collect()
+    }
+
+    pub fn answer_behind(&mut self, conv: &str, decision: Decision, cx: &mut Context<Self>) {
+        self.in_conv(conv, false, cx, |s, cx| s.answer(decision, cx));
+    }
+
     pub fn autos_running(&self) -> Vec<(RunKind, &[(String, SharedString)])> {
         let behind = self
             .background
@@ -6983,12 +7007,15 @@ impl Session {
         }
         let claimed = self.db.update(cx, |db, _| db.store.claim_advice());
         let Ok(Some(routine)) = claimed else {
+            self.expect_work(cx);
             return;
         };
         let config = self.config.clone();
         cx.spawn(async move |this, cx| {
             let this = Live::front(this).beside();
-            let judged = Self::advice_run(&this, &config, &routine, cx).await;
+            let question = (routine.name.clone(), routine.prompt.clone());
+            let system = malakt_ai::advice::PROMPT;
+            let judged = Self::advice_run(&this, &config, system, question, cx).await;
             let _ = this.update(cx, |s, cx| {
                 s.db.update(cx, |db, cx| {
                     match db.store.advised(&routine, judged.ok().flatten()) {
@@ -7002,10 +7029,34 @@ impl Session {
         .detach();
     }
 
+    fn expect_work(&mut self, cx: &mut Context<Self>) {
+        let claimed = self.db.update(cx, |db, _| db.store.claim_expects());
+        let Ok(Some(wanted)) = claimed else {
+            return;
+        };
+        let config = self.config.clone();
+        cx.spawn(async move |this, cx| {
+            let this = Live::front(this).beside();
+            let question = (wanted.name.clone(), wanted.instruction.clone());
+            let system = malakt_ai::advice::EXPECT_PROMPT;
+            let judged = Self::advice_run(&this, &config, system, question, cx).await;
+            let _ = this.update(cx, |s, cx| {
+                s.db.update(cx, |db, _| {
+                    let expects = judged.ok().flatten().map(|judged| judged.expects);
+                    if let Err(e) = db.store.expects_judged(&wanted, expects) {
+                        eprintln!("{e}");
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
     async fn advice_run(
         this: &Live,
         config: &AiConfig,
-        routine: &malakt_core::routine::Routine,
+        system: &'static str,
+        (name, instruction): (String, String),
         cx: &mut AsyncApp,
     ) -> Result<Option<malakt_core::advice::Judged>, String> {
         let (provider, model) = this
@@ -7022,14 +7073,14 @@ impl Session {
         };
         let language = malakt_words::shown().code();
         let turns = [Turn::User(malakt_ai::advice::question(
-            &routine.name,
-            &routine.prompt,
+            &name,
+            &instruction,
             language,
         ))];
         let request = wire::Request {
             model: &model,
             effort: Effort::Default,
-            system: malakt_ai::advice::PROMPT,
+            system,
             turns: &turns,
             tools: &[],
             fallbacks: false,
@@ -7150,7 +7201,9 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        Self::talk_apart(this, message, malakt_core::catch::PLACE.to_owned(), cx).await
+        let expecting = Some((Trigger::Catch, job.prompt.clone()));
+        let place = malakt_core::catch::PLACE.to_owned();
+        Self::talk_expecting(this, message, place, expecting, cx).await
     }
 
     fn repeat_jobs(&mut self, cx: &mut Context<Self>) {
@@ -7296,6 +7349,7 @@ impl Session {
         if !saved {
             return;
         }
+        want_expects(cx);
         self.watch = Watch {
             instruction: watch.instruction.trim().to_owned(),
             ..watch
@@ -14344,7 +14398,13 @@ impl check::Desk for Checking<'_> {
                 cx.notify();
             })
             .map_err(gone)?;
-        Session::talk_apart(self.this, message, check::PLACE.to_owned(), self.cx).await
+        let instruction = self
+            .this
+            .read_with(self.cx, |s, _| s.watch.instruction.clone())
+            .map_err(gone)?;
+        let expecting = Some((Trigger::Watch, instruction));
+        let place = check::PLACE.to_owned();
+        Session::talk_expecting(self.this, message, place, expecting, self.cx).await
     }
 }
 
