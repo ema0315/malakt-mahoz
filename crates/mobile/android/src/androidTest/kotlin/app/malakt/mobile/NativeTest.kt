@@ -5085,8 +5085,15 @@ open class NativeTest : Screens() {
         return id
     }
 
+    private fun openFromTheList(id: String) {
+        waitForTheKeyboard(reach("task:$id"))
+        ui.onAllNodes(hasAnyAncestor(hasTestTag("task:$id")) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), true).onFirst().performClick()
+        until { m.window.task == id }
+        ready()
+    }
+
     private fun deletedInTheList(id: String) {
-        tap("task:$id")
+        openFromTheList(id)
         tap("このタスクを削除")
         tap("confirm")
         until { m.window.task.isEmpty() }
@@ -5097,7 +5104,7 @@ open class NativeTest : Screens() {
         val names = listOf("b6wt2k", "n5rj8c")
         val ids = names.map(::writtenInTheList)
         for ((name, id) in names.zip(ids)) {
-            tap("task:$id")
+            openFromTheList(id)
             for ((button, status) in listOf("完了にする" to "completed", "再開する" to "needs_action", "中止にする" to "cancelled", "再開する" to "needs_action")) {
                 tap(button)
                 until { statusOf(id) == status }
@@ -5134,7 +5141,7 @@ open class NativeTest : Screens() {
         val id = ids.first()
         fun task() = ask(screen("task", "id" to id))
         on { window.go(Place("list", "all")) }
-        tap("task:$id")
+        openFromTheList(id)
         type("composer", "w8kd3n")
         tap("comment-send")
         until { commented(id, "w8kd3n").isNotEmpty() }
@@ -5156,7 +5163,7 @@ open class NativeTest : Screens() {
         tap("subtask:$sub")
         until { m.window.task == sub }
         tap("detail-close")
-        tap("task:$id")
+        openFromTheList(id)
 
         entered("label-input", "k9tq4z")
         await("unlabel:k9tq4z")
@@ -5205,7 +5212,7 @@ open class NativeTest : Screens() {
         val event = made("b6wt2k")
         until { idOf("b6wt2k").isNotEmpty() }
         val task = idOf("b6wt2k")
-        tap("task:$task")
+        openFromTheList(task)
         tap("detail-title")
         type("title-input", "n5rj8c")
         tap("detail-close")
@@ -5306,7 +5313,7 @@ open class NativeTest : Screens() {
     @Test fun aCommentIsPinnedAndAReviewIsResolvedAndOpenedAgain() {
         workspaceShown("h3qd7m")
         val id = writtenInTheList("b6wt2k")
-        tap("task:$id")
+        openFromTheList(id)
         type("composer", "w8kd3n")
         tap("comment-send")
         until { commented(id, "w8kd3n").isNotEmpty() }
