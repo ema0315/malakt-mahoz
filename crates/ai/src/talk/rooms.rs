@@ -243,6 +243,7 @@ struct Room {
     edits: Vec<Edit>,
     notes: Vec<String>,
     asides: usize,
+    began: usize,
     run: Option<Run>,
     carried: Option<i64>,
     ask: Option<Asked>,
@@ -346,6 +347,7 @@ impl Room {
             edits: Vec::new(),
             notes: Vec::new(),
             asides: 0,
+            began: 0,
             run: None,
             carried: None,
             ask: None,
@@ -675,7 +677,7 @@ impl Room {
 
     fn fail(&mut self, why: &str) {
         let why = brief(why);
-        let last = self.items.last();
+        let last = self.items.get(self.began..).and_then(<[Value]>::last);
         if !last.is_some_and(|item| item["k"] == "error" && item["t"] == why) {
             self.items.push(json!({"k": "error", "t": why}));
         }
@@ -969,6 +971,7 @@ impl Inner {
         });
         room.workspace.clone_from(&lead.message.workspace);
         room.place.clone_from(&lead.message.place);
+        room.began = room.items.len();
         room.keep(chat, &*self.store);
         self.touched(room);
         let (inner, chat) = (self.clone(), chat.to_owned());

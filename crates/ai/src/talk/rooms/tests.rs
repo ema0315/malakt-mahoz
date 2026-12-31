@@ -1850,3 +1850,18 @@ fn a_message_sent_after_stopping_during_routing_is_answered_and_the_routed_one_w
     let state = ended(&rooms);
     assert!(texts(&state).contains(&("bot", REPLY)));
 }
+
+#[test]
+fn asking_again_and_failing_the_same_way_adds_a_row() {
+    let (rooms, mock, _store) = rooms();
+    mock.fails(FIRST, "m3k9q");
+    mock.fails(FIRST, "m3k9q");
+    say(&rooms, FIRST);
+    ended(&rooms);
+    rooms.again(CHAT).unwrap();
+    let state = ended(&rooms);
+    let errors = texts(&state)
+        .into_iter()
+        .filter(|(kind, _)| *kind == "error");
+    assert_eq!(errors.count(), 2);
+}
