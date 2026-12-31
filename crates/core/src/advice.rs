@@ -17,6 +17,10 @@ struct Kept {
     fix: String,
     #[serde(default)]
     expects: Vec<String>,
+    #[serde(default)]
+    failed: bool,
+    #[serde(default)]
+    retried: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,8 +99,17 @@ impl Store {
 
     pub fn advised(&mut self, asked: &Routine, judged: Option<Judged>) -> Result<bool> {
         let of = basis(asked)?;
-        let same = basis(&self.routine(&asked.id)?)? == of;
-        let Some(judged) = judged.filter(|_| same) else {
+        if basis(&self.routine(&asked.id)?)? != of {
+            return Ok(false);
+        }
+        let Some(judged) = judged else {
+            if let Some(kept) = self.kept_advice(&asked.id)?.filter(|kept| kept.of == of) {
+                let failed = Kept {
+                    failed: true,
+                    ..kept
+                };
+                self.keep_advice(&asked.id, &failed)?;
+            }
             return Ok(false);
         };
         let offered = judged.advice.is_some();
@@ -111,9 +124,26 @@ impl Store {
                 risk,
                 fix,
                 expects: judged.expects,
+                ..Kept::default()
             },
         )?;
         Ok(offered)
+    }
+
+    pub fn retry_advice(&mut self, id: &str) -> Result<bool> {
+        let of = basis(&self.routine(id)?)?;
+        let kept = self.kept_advice(id)?;
+        let Some(kept) = kept.filter(|k| k.of == of && k.failed && !k.retried) else {
+            return Ok(false);
+        };
+        let again = Kept {
+            asked: false,
+            failed: false,
+            retried: true,
+            ..kept
+        };
+        self.keep_advice(id, &again)?;
+        Ok(true)
     }
 
     pub fn expected(&self, r: &Routine) -> Result<Vec<String>> {
@@ -285,6 +315,44 @@ mod tests {
             s.expected_in("t4hz9w").unwrap(),
             ["tool:create_task", "program:gh"]
         );
+    }
+
+    #[test]
+    fn a_failed_judgment_is_tried_once_more() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = hooked(&mut s);
+        s.claim_advice().unwrap();
+        assert!(!s.retry_advice(&r.id).unwrap());
+        s.advised(&r, None).unwrap();
+        assert!(s.claim_advice().unwrap().is_none());
+        assert!(s.retry_advice(&r.id).unwrap());
+        assert_eq!(s.claim_advice().unwrap().unwrap().id, r.id);
+        s.advised(&r, None).unwrap();
+        assert!(!s.retry_advice(&r.id).unwrap());
+    }
+
+    #[test]
+    fn what_was_judged_survives_reopening_and_stays_with_its_routine() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut s = Store::open(&path).unwrap();
+        let r = hooked(&mut s);
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.claim_advice().unwrap().unwrap().id, r.id);
+        s.advised(&r, found()).unwrap();
+        let other = hooked(&mut s);
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.advice(&r).unwrap(), advice());
+        assert_eq!(s.expected(&r).unwrap(), ["tool:create_task"]);
+        assert!(s.advice(&other).unwrap().is_none());
+        assert!(s.expected(&other).unwrap().is_empty());
+        s.close_advice(&r.id).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert!(s.advice(&r).unwrap().is_none());
+        assert_eq!(s.expected(&r).unwrap(), ["tool:create_task"]);
     }
 
     #[test]
