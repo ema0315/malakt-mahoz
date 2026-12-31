@@ -748,3 +748,23 @@ fn a_task_moved_to_another_workspace_is_not_written_into_a_second_calendar() {
     p.others = vec![vec![home]];
     assert_eq!(p.sync(), (0, 0));
 }
+
+#[test]
+fn only_what_was_made_after_its_task_is_moved_to_the_calendar_of_the_app() {
+    let mut p = Phone::new(Kind::Reminder);
+    let task = p.write(CAT, None, None);
+    let born = task.created_at / 1000;
+    let links: BTreeMap<String, String> = ["k1", "k2", "k3", "k4"]
+        .map(|key| (key.to_owned(), task.id.clone()))
+        .into_iter()
+        .chain([("k5".to_owned(), "x74ph2".to_owned())])
+        .collect();
+    let made = BTreeMap::from([
+        ("k1".to_owned(), born + 1),
+        ("k2".to_owned(), born),
+        ("k3".to_owned(), born - 1),
+        ("k5".to_owned(), born + 1),
+        ("k6".to_owned(), born + 1),
+    ]);
+    assert_eq!(p.s.agenda_moves(&links, &made).unwrap(), ["k1"]);
+}

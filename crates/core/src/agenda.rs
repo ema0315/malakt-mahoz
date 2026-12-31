@@ -564,6 +564,27 @@ impl Store {
         Ok(made)
     }
 
+    pub fn agenda_moves(
+        &self,
+        links: &BTreeMap<String, String>,
+        made: &BTreeMap<String, i64>,
+    ) -> Result<Vec<String>> {
+        let born: HashMap<String, i64> = self
+            .tasks(Scope::All, &TaskFilter::default())?
+            .into_iter()
+            .map(|task| (task.id, task.created_at / 1000))
+            .collect();
+        Ok(links
+            .iter()
+            .filter(|(key, raw)| {
+                made.get(*key)
+                    .zip(born.get(&Link::read(raw).task))
+                    .is_some_and(|(item, task)| item > task)
+            })
+            .map(|(key, _)| key.clone())
+            .collect())
+    }
+
     pub fn agenda_places(&self) -> Result<Vec<Place>> {
         let workspaces = self.workspaces()?;
         let parents: HashMap<&str, Option<&str>> = workspaces

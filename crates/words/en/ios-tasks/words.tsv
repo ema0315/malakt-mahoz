@@ -1,6 +1,8 @@
 リマインダーへのアクセスを許可してください	Allow access to Reminders
 カレンダーへのアクセスを許可してください	Allow access to Calendar
 リマインダーのリストがありません	No reminder lists
+専用のリストを作れませんでした	Couldn't create the malakt-mahoz list
+専用のカレンダーを作れませんでした	Couldn't create the malakt-mahoz calendar
 カレンダーがありません	No calendars
 「{title}」の日時を読めませんでした	Couldn't read the date of "{title}"
 連携@button	Connect

@@ -92,6 +92,10 @@ pub enum Action {
         #[serde(flatten)]
         outside: malakt_core::agenda::Outside,
     },
+    AgendaMoves {
+        links: std::collections::BTreeMap<String, String>,
+        made: std::collections::BTreeMap<String, i64>,
+    },
     AgendaPlaces,
     AgendaToggle {
         chosen: Vec<String>,
@@ -428,6 +432,9 @@ impl Action {
             Self::Agenda { outside } => {
                 let made = lock::write_while_unlocked(s, |s| s.sync_agenda(&outside))?;
                 serde_json::to_value(made)?
+            }
+            Self::AgendaMoves { links, made } => {
+                json!({ "moves": s.agenda_moves(&links, &made)? })
             }
             Self::AgendaPlaces => {
                 json!({ "places": s.agenda_places()? })

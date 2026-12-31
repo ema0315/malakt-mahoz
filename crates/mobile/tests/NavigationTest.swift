@@ -5762,10 +5762,19 @@ private let turnLimit = 120
         return store.events(matching: found)
     }
 
+    private func ownPlace(_ type: EKEntityType, _ store: EKEventStore) throws -> EKCalendar {
+        if let found = store.calendars(for: type).first(where: { $0.title == "malakt-mahoz" && $0.allowsContentModifications }) { return found }
+        let made = EKCalendar(for: type, eventStore: store)
+        made.title = "malakt-mahoz"
+        made.source = (type == .event ? store.defaultCalendarForNewEvents : store.defaultCalendarForNewReminders())?.source
+        try store.saveCalendar(made, commit: true)
+        return made
+    }
+
     private func calendarPlace() throws -> (store: EKEventStore, place: EKCalendar) {
         guard EKEventStore.authorizationStatus(for: .event).rawValue == 3 else { throw Failure("access to the calendar") }
         let store = EKEventStore()
-        guard let place = store.calendars(for: .event).first(where: { $0.allowsContentModifications }) else { throw Failure("calendar") }
+        let place = try ownPlace(.event, store)
         func old() -> EKEvent? { store.events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(30), calendars: [place])).first { calendarNames.contains($0.title) } }
         while let event = old() { try store.remove(event, span: .futureEvents, commit: true) }
         return (store, place)
@@ -5807,13 +5816,9 @@ private let turnLimit = 120
     private func calendarChosen() async throws {
         let place = try calendarPlace().place
         m.settings("Sync")
-        await tap("calendar-start")
-        await wait("calendar to sync") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("calendar-list:") == true } }
         let id = place.calendarIdentifier
-        if button("calendar-list:" + id) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("calendar-list:") }) {
-            await tap(other)
-            await tap("pick:" + id)
-        }
+        if button("calendar-remove:" + id) == nil { await tap("calendar-start") }
+        await wait("calendar to sync") { button("calendar-remove:" + id) != nil }
         await tap("calendar-space:" + id)
         await tap("pick:all")
         await tap("pick:" + space)
@@ -6054,20 +6059,19 @@ private let turnLimit = 120
     }
 
     private func linkedByClosingTheSettings(_ tag: String, _ place: String, _ space: String) async {
+        m.prefs.removeObject(forKey: "agenda.\(key).\(tag)")
         m.settings("Sync")
         await tap("\(tag)-start")
-        await wait("\(tag) to link") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("\(tag)-list:") == true } }
-        if button("\(tag)-list:" + place) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("\(tag)-list:") }) {
-            await tap(other)
-            await tap("pick:" + place)
-        }
+        await wait("\(tag) to link") { button("\(tag)-remove:" + place) != nil }
         await tap("\(tag)-space:" + place)
         await tap("pick:all")
         await tap("pick:" + space)
         await tap("dialog-close")
-        await tap("\(tag)-into:" + place)
-        await tap("pick:" + space)
-        await tap("dialog-close")
+        if tag == "calendar" {
+            await tap("\(tag)-into:" + place)
+            await tap("pick:" + space)
+            await tap("dialog-close")
+        }
         await wait("settings closed") { m.layers.stack.isEmpty }
         await wait("\(tag) synced without the button", 20) { m.prefs.bool(forKey: "armed.\(key).\(place)") }
     }
@@ -6132,7 +6136,7 @@ private let turnLimit = 120
         guard EKEventStore.authorizationStatus(for: .reminder).rawValue == 3 else { throw Failure("access to the reminders") }
         let old = await reminderItems()
         for item in old.found { try old.store.remove(item, commit: true) }
-        guard let place = old.store.calendars(for: .reminder).first(where: { $0.allowsContentModifications }) else { throw Failure("list of reminders") }
+        let place = try ownPlace(.reminder, old.store)
         let space = try await workspaceShown("h3qd7m")
         await linkedByClosingTheSettings("reminders", place.calendarIdentifier, space)
         let id = await writtenInTheList("r4mz7q")
@@ -6368,8 +6372,7 @@ private let turnLimit = 120
         guard EKEventStore.authorizationStatus(for: .reminder).rawValue == 3 else { throw Failure("access to the reminders") }
         let old = await reminderItems()
         for item in old.found { try old.store.remove(item, commit: true) }
-        guard let place = old.store.calendars(for: .reminder).first(where: { $0.allowsContentModifications }) else { throw Failure("list of reminders") }
-        return place.calendarIdentifier
+        return try ownPlace(.reminder, old.store).calendarIdentifier
     }
 
     private func remindersRenamed() async throws {

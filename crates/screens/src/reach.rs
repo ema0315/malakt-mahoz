@@ -49,7 +49,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
         "native" => match ask["action"].as_str()? {
             "alerts" | "news" | "edit" | "preview" | "copy_file" | "chat_file" | "clock_sound"
             | "bundle" | "page_open" | "page_body" | "page_link" | "home" | "export"
-            | "agenda_places" | "agenda_toggle" => Some(Kind::Read),
+            | "agenda_moves" | "agenda_places" | "agenda_toggle" => Some(Kind::Read),
             "page_say" => Some(writes(native::pages::writes(
                 ask["text"].as_str().unwrap_or_default(),
             ))),

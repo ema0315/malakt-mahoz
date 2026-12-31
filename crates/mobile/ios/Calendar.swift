@@ -44,6 +44,7 @@ private extension EKCalendarItem {
     }
 }
 
+private let ownName = "malakt-mahoz"
 private let everywhere = "all"
 private let unfiled = "unfiled"
 
@@ -156,8 +157,7 @@ private let settle: UInt64 = 1_500_000_000
     }
 
     private var reminders: Bool { kind == .reminder }
-    var free: [EKCalendar] { calendars.filter { place in !pairs.contains { $0.calendar == place.calendarIdentifier } } }
-    var ready: Bool { pairs.contains { calendar($0) != nil && !$0.spaces.isEmpty } }
+    var ready: Bool { pairs.contains { !$0.spaces.isEmpty } }
 
     func calendar(_ pair: CalendarPair) -> EKCalendar? { calendars.first { $0.calendarIdentifier == pair.calendar } }
     func checked(_ pair: CalendarPair, _ place: Record) -> Bool {
@@ -178,6 +178,7 @@ private let settle: UInt64 = 1_500_000_000
     private static func ties(_ profile: String, _ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
     private static func held(_ profile: String, _ calendar: String) -> String { "held.\(profile).\(calendar)" }
     private static func armed(_ profile: String, _ calendar: String) -> String { "armed.\(profile).\(calendar)" }
+    private var own: String { "own.\(shelf(kind))" }
     private static func synced(_ m: Mobile, _ profile: String, _ kind: EKEntityType) -> [CalendarPair] {
         kept(m, profile, kind).filter { !$0.spaces.isEmpty && !m.prefs.bool(forKey: held(profile, $0.calendar)) }
     }
@@ -224,20 +225,93 @@ private let settle: UInt64 = 1_500_000_000
                 store = EKEventStore()
             }
             try await look()
-            if calendars.isEmpty { throw Failure(reminders ? tr("リマインダーのリストがありません") : tr("カレンダーがありません")) }
-            guard let next = free.first(where: \.allowsContentModifications) ?? free.first else { return }
-            m.prefs.set(true, forKey: Self.held(profile, next.calendarIdentifier))
-            m.prefs.removeObject(forKey: Self.armed(profile, next.calendarIdentifier))
-            keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, spaces: [everywhere], into: unfiled)])
+            guard let place = try dedicated(create: true) else { return }
+            calendars = store.calendars(for: kind)
+            m.prefs.set(true, forKey: Self.held(profile, place.calendarIdentifier))
+            m.prefs.removeObject(forKey: Self.armed(profile, place.calendarIdentifier))
+            keep([CalendarPair(calendar: place.calendarIdentifier, spaces: [everywhere], into: unfiled)])
         }
     }
 
-    func put(_ pair: CalendarPair, calendar: String? = nil, spaces: [String]? = nil, into: String? = nil) {
+    private func dedicated(create: Bool) throws -> EKCalendar? {
+        let saved = m.prefs.string(forKey: own)
+        let all = store.calendars(for: kind)
+        if let found = all.first(where: { $0.calendarIdentifier == saved }) { return found }
+        if let found = all.first(where: { $0.title == ownName && $0.allowsContentModifications }) {
+            use(found)
+            return found
+        }
+        guard create else { return nil }
+        let usual = reminders ? store.defaultCalendarForNewReminders()?.source : store.defaultCalendarForNewEvents?.source
+        let cloud = store.sources.filter { $0.sourceType == .calDAV && $0.title == "iCloud" }
+        for source in cloud + [usual].compactMap({ $0 }) + store.sources.filter({ $0.sourceType == .local }) {
+            let made = EKCalendar(for: kind, eventStore: store)
+            made.title = ownName
+            made.source = source
+            do { try store.saveCalendar(made, commit: true) } catch {
+                store.reset()
+                continue
+            }
+            use(made)
+            return made
+        }
+        throw Failure(reminders ? tr("専用のリストを作れませんでした") : tr("専用のカレンダーを作れませんでした"))
+    }
+
+    private func use(_ place: EKCalendar) {
+        m.prefs.set(place.calendarIdentifier, forKey: own)
+        m.prefs.removeObject(forKey: Self.armed(profile, place.calendarIdentifier))
+    }
+
+    private func settled(asked: Bool) async throws -> EKCalendar? {
+        guard !pairs.isEmpty, let place = try dedicated(create: asked || m.prefs.string(forKey: own) == nil) else { return nil }
+        calendars = store.calendars(for: kind)
+        let id = place.calendarIdentifier
+        let old = pairs.filter { $0.calendar != id }
+        guard !old.isEmpty else { return place }
+        let owner = profile
+        var failed: Error?
+        for pair in old {
+            do { try await move(pair.calendar, to: place) } catch { failed = error }
+            guard owner == m.profile, !m.locked else { throw CancellationError() }
+        }
+        if let failed { throw failed }
+        var seen = Set<String>()
+        let spaces = pairs.flatMap(\.spaces).filter { seen.insert($0).inserted }
+        if pairs.allSatisfy({ m.prefs.bool(forKey: Self.held(profile, $0.calendar)) }) { m.prefs.set(true, forKey: Self.held(profile, id)) }
+        m.prefs.removeObject(forKey: Self.armed(profile, id))
+        keep([CalendarPair(calendar: id, spaces: spaces.contains(everywhere) ? [everywhere] : spaces, into: pairs[0].into)])
+        return place
+    }
+
+    private func move(_ from: String, to place: EKCalendar) async throws {
+        var left = links(from)
+        let found = left.keys.reduce(into: [String: EKCalendarItem]()) { found, key in
+            guard let item = store.calendarItem(withIdentifier: key), item.calendar?.calendarIdentifier == from,
+                  item.calendar?.allowsContentModifications == true, !item.hasRecurrenceRules else { return }
+            found[key] = item
+        }
+        let made = found.compactMapValues { $0.creationDate.map { Int($0.timeIntervalSince1970) } }
+        let moves = try await m.send(native("agenda_moves", ["links": left, "made": made]), profile)["moves"] as? [String] ?? []
+        var kept = links(place.calendarIdentifier)
+        for key in moves {
+            guard let item = found[key] else { continue }
+            item.calendar = place
+            if let event = item as? EKEvent { try store.save(event, span: .thisEvent, commit: true) }
+            if let reminder = item as? EKReminder { try store.save(reminder, commit: true) }
+            kept[item.linkKey] = left[key]
+            left[key] = nil
+            m.prefs.set(kept, forKey: ties(place.calendarIdentifier))
+            m.prefs.set(left, forKey: ties(from))
+        }
+        m.prefs.removeObject(forKey: ties(from))
+    }
+
+    func put(_ pair: CalendarPair, spaces: [String]? = nil, into: String? = nil) {
         guard let at = pairs.firstIndex(of: pair) else { return }
-        if let calendar, calendar != pair.calendar { m.prefs.removeObject(forKey: Self.armed(profile, calendar)) }
-        if spaces?.isEmpty == true { m.prefs.removeObject(forKey: Self.armed(profile, calendar ?? pair.calendar)) }
+        if spaces?.isEmpty == true { m.prefs.removeObject(forKey: Self.armed(profile, pair.calendar)) }
         var next = pairs
-        next[at] = CalendarPair(calendar: calendar ?? pair.calendar, spaces: spaces ?? pair.spaces, into: into ?? pair.into)
+        next[at] = CalendarPair(calendar: pair.calendar, spaces: spaces ?? pair.spaces, into: into ?? pair.into)
         keep(next)
     }
 
@@ -309,8 +383,9 @@ private let settle: UInt64 = 1_500_000_000
             store.refreshSourcesIfNecessary()
             defer { m.run { try await self.m.load() } }
             try await m.agenda.take { [self] in
+                guard let place = try await settled(asked: true) else { return }
                 for pair in pairs {
-                    guard let calendar = calendar(pair), !pair.spaces.isEmpty else { continue }
+                    guard let calendar = calendar(pair), calendar.calendarIdentifier == place.calendarIdentifier, !pair.spaces.isEmpty else { continue }
                     guard profile == m.profile, !m.locked else { return }
                     _ = try await sync(pair, calendar)
                 }
@@ -323,6 +398,7 @@ private let settle: UInt64 = 1_500_000_000
         pairs = kept(kind)
         calendars = store.calendars(for: kind)
         var changed = 0
+        guard try await settled(asked: false) != nil else { return 0 }
         for pair in Self.synced(m, profile, kind) {
             guard let calendar = calendar(pair) else { continue }
             guard profile == m.profile, !m.locked else { break }
@@ -423,7 +499,6 @@ struct CalendarSetting: View {
     }
 
     private var tag: String { kind == .reminder ? "reminders" : "calendar" }
-    private var name: String { kind == .reminder ? tr("リスト") : tr("カレンダー") }
     private var icon: String { kind == .reminder ? "list-todo" : "calendar" }
 
     var body: some View {
@@ -433,7 +508,9 @@ struct CalendarSetting: View {
                 if !plan.pairs.isEmpty {
                     Btn(tr("同期する"), "refresh-cw", size: .s, tag: "\(tag)-sync", enabled: plan.ready, busy: plan.busy) { plan.sync() }
                 }
-                Btn(plan.pairs.isEmpty ? tr("連携", of: "button") : tr("追加"), plan.pairs.isEmpty ? "calendar-sync" : "plus", fill: plan.pairs.isEmpty ? .framed : .ghost, size: .s, tag: "\(tag)-start", enabled: !plan.busy && (plan.calendars.isEmpty || !plan.free.isEmpty)) { plan.add() }
+                if plan.pairs.isEmpty {
+                    Btn(tr("連携", of: "button"), "calendar-sync", fill: .framed, size: .s, tag: "\(tag)-start", enabled: !plan.busy) { plan.add() }
+                }
             }
             if !plan.fault.isEmpty { Txt(plan.fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
         }
@@ -446,20 +523,16 @@ struct CalendarSetting: View {
 
     private func card(_ pair: CalendarPair) -> some View {
         let place = plan.calendar(pair)
-        let shown = place?.title ?? tr("未選択")
         return VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Select(
-                    shown, tag: "\(tag)-list:\(pair.calendar)", tip: name, small: true, enabled: !plan.busy,
-                    dot: place.map { Color(cgColor: $0.cgColor) }, note: place?.source.title ?? "",
-                    open: { _ in pick(.calendar, pair.calendar) }
-                )
-                .layoutPriority(1)
+                if let place { Circle().fill(Color(cgColor: place.cgColor)).frame(width: s(2.5), height: s(2.5)) }
+                Txt(ownName, lines: 1).layoutPriority(1).accessibilityIdentifier("\(tag)-list:\(pair.calendar)")
+                Quiet(place?.source.title ?? "", size: Size.SM)
                 Spacer(minLength: 0)
-                Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("連携を外す"), tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, shown) }
+                Btn(icon: "trash", fill: .ghost, size: .xs, tip: tr("連携を外す"), tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, ownName) }
             }
             line(tr("ワークスペース"), plan.spaces(pair), "layers", "\(tag)-space:\(pair.calendar)") { pick(.spaces, pair.calendar) }
-            line(tr("追加先"), plan.into(pair), "inbox", "\(tag)-into:\(pair.calendar)") { pick(.into, pair.calendar) }
+            if kind == .event { line(tr("追加先"), plan.into(pair), "inbox", "\(tag)-into:\(pair.calendar)") { pick(.into, pair.calendar) } }
         }
         .padding(s(3))
         .pane(Round.lg)
@@ -483,7 +556,6 @@ struct CalendarSetting: View {
 
     private func pick(_ what: CalendarPick.What, _ calendar: String) {
         let title = switch what {
-        case .calendar: name
         case .spaces: tr("ワークスペース")
         case .into: tr("追加先")
         }
@@ -513,7 +585,7 @@ struct CalendarSetting: View {
 }
 
 private struct CalendarPick: View {
-    enum What { case calendar, spaces, into }
+    enum What { case spaces, into }
 
     @ObservedObject var plan: CalendarPlan
     let what: What
@@ -540,33 +612,8 @@ private struct CalendarPick: View {
         }
     }
 
-    private var sources: [EKSource] {
-        var seen = Set<String>()
-        return plan.calendars.compactMap(\.source).filter { seen.insert($0.sourceIdentifier).inserted }
-    }
-
     @ViewBuilder private func rows(_ pair: CalendarPair) -> some View {
         switch what {
-        case .calendar:
-            ForEach(sources, id: \.sourceIdentifier) { source in
-                Quiet(source.title).padding(.horizontal, s(3))
-                block {
-                    ForEach(plan.calendars.filter { $0.source?.sourceIdentifier == source.sourceIdentifier }, id: \.calendarIdentifier) { one in
-                        let id = one.calendarIdentifier
-                        let mine = id == pair.calendar
-                        let free = mine || plan.free.contains(one)
-                        row("pick:\(id)", one.title, mine, enabled: free) {
-                            Circle().fill(Color(cgColor: one.cgColor)).frame(width: s(2.5), height: s(2.5))
-                        } tail: {
-                            if mine { Icon("check", size: rem(1), tint: C.primary) }
-                            else if !one.allowsContentModifications { Icon("lock", size: rem(0.875), tint: C.mutedText) }
-                        } run: {
-                            plan.put(pair, calendar: id)
-                            close()
-                        }
-                    }
-                }
-            }
         case .spaces:
             let every = pair.spaces.contains(everywhere)
             block { check("pick:\(everywhere)", tr("すべて"), "layers", every) { plan.toggle(pair, everywhere) } }
