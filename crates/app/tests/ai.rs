@@ -9494,6 +9494,45 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&stored).unwrap(), tiny_png());
 }
 
+#[gpui_kit::test]
+fn a_file_that_cannot_be_passed_is_told_with_the_shown_name_of_the_model(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting("ai.model_names", Some(r#"{"k9tb4xhw":"K9tb 4xhw"}"#))
+        .unwrap();
+    let world = start_keyed(cx, store, "k");
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.set_arrange(false, cx);
+            s.set_model("k9tb4xhw", cx);
+        })
+    });
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("h4nd.mp3");
+    std::fs::write(&song, [0xFF, 0xFB, 0x90, 0, 1, 2, 3]).unwrap();
+    drop_files(cx, window, vec![song]);
+    wait(cx, "いうものを見た", |s| {
+        s.files.len() == 1 && !s.files_loading()
+    });
+
+    world.reply(text_reply("とも思わなか。"));
+    say(cx, window, &pane, "たしかも？");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 3);
+    assert_eq!(world.sent()[0].2["model"], "k9tb4xhw");
+    let items = read(cx, |s| s.items.clone());
+    assert!(
+        items.iter().any(|item| matches!(item, Item::Notice(n)
+            if n.contains("h4nd.mp3")
+                && n.contains(Provider::Claude.label())
+                && n.contains("K9tb 4xhw")
+                && !n.contains("k9tb4xhw"))),
+        "{items:?}"
+    );
+}
+
 fn ollama_text(text: &str) -> Value {
     json!({"done": true, "done_reason": "stop", "message": {"role": "assistant", "content": text}})
 }

@@ -755,7 +755,7 @@ private let turnLimit = 120
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
-            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview), ("tasks exported and imported", tasksExportedAndImported),
+            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("events of new tasks", eventsOfNewTasks), ("renamed reminders", remindersRenamed), ("reminders on return", remindersOnReturn), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview), ("tasks exported and imported", tasksExportedAndImported),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
@@ -6286,6 +6286,103 @@ private let turnLimit = 120
         }
         await openTask(ids[0])
         await wait("imported comment") { await !commented(ids[0], "w8kd3n").isEmpty }
+    }
+
+    private func eventsOfNewTasks() async throws {
+        let (_, place) = try calendarPlace()
+        let names = ["p7hx3m", "q2vd9k"]
+        func mine() -> (store: EKEventStore, found: [EKEvent]) {
+            let store = EKEventStore()
+            let places = store.calendars(for: .event).filter { $0.calendarIdentifier == place.calendarIdentifier }
+            let found = store.events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(16), calendars: places))
+            return (store, found.filter { (names + ["t5nb8r"]).contains($0.title) })
+        }
+        func titles() -> [String] { mine().found.compactMap(\.title).sorted() }
+        func removeMine() throws {
+            let old = mine()
+            for event in old.found { try old.store.remove(event, span: .thisEvent, commit: true) }
+        }
+        try removeMine()
+        let space = try await workspaceShown("h3qd7m")
+        await linkedByClosingTheSettings("calendar", place.calendarIdentifier, space)
+        var ids: [String] = []
+        for name in names { ids.append(await writtenInTheList(name)) }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        let day = format.string(from: daysAhead(2))
+        for id in ids {
+            _ = try await act("date", ["id": id, "field": "due", "value": "\(day) 15:00"])
+            _ = try await act("date", ["id": id, "field": "start", "value": "\(day) 14:00"])
+        }
+        try await m.load()
+        await wait("events of the new tasks", 20) { titles() == names }
+        let other = mine()
+        guard let event = other.found.first(where: { $0.title == "q2vd9k" }) else { throw Failure("event to rename") }
+        event.title = "t5nb8r"
+        try other.store.save(event, span: .thisEvent, commit: true)
+        await wait("task renamed with its event", 20) { await idOf("t5nb8r") == ids[1] }
+        let kept = await idOf("p7hx3m")
+        check(kept == ids[0] && titles() == ["p7hx3m", "t5nb8r"], "one event for each task")
+        try removeMine()
+    }
+
+    private func emptyReminders() async throws -> String {
+        guard EKEventStore.authorizationStatus(for: .reminder).rawValue == 3 else { throw Failure("access to the reminders") }
+        let old = await reminderItems()
+        for item in old.found { try old.store.remove(item, commit: true) }
+        guard let place = old.store.calendars(for: .reminder).first(where: { $0.allowsContentModifications }) else { throw Failure("list of reminders") }
+        return place.calendarIdentifier
+    }
+
+    private func remindersRenamed() async throws {
+        let place = try await emptyReminders()
+        let space = try await workspaceShown("h3qd7m")
+        await linkedByClosingTheSettings("reminders", place, space)
+        let ids = [await writtenInTheList("r4mz7q"), await writtenInTheList("w8kd3n")]
+        await wait("reminders of the new tasks", 20) {
+            let found = await reminderItems().found.compactMap(\.title).sorted()
+            return found == ["r4mz7q", "w8kd3n"]
+        }
+        await renamedInTheList(ids[0], "j2vc9t")
+        await wait("renamed reminder", 20) {
+            let found = await reminderItems().found.compactMap(\.title).sorted()
+            return found == ["j2vc9t", "w8kd3n"]
+        }
+        let there = await reminderItems()
+        guard let item = there.found.first(where: { $0.title == "j2vc9t" }) else { throw Failure("reminder to rename") }
+        item.title = "r4mz7q"
+        try there.store.save(item, commit: true)
+        await wait("task renamed with its reminder", 20) { await idOf("r4mz7q") == ids[0] }
+        m.settings("Sync")
+        await tap("reminders-remove:" + place)
+        await tap("confirm")
+        await wait("list let go") { button("reminders-sync") == nil && button("reminders-start") != nil }
+        let left = await reminderItems()
+        check(left.found.compactMap(\.title).sorted() == ["r4mz7q", "w8kd3n"], "reminders stay")
+        let tasks = try await calendarTasks(["r4mz7q", "w8kd3n"])
+        check(tasks.count == 2, "tasks stay")
+        for one in left.found { try left.store.remove(one, commit: true) }
+    }
+
+    private func remindersOnReturn() async throws {
+        let place = try await emptyReminders()
+        let space = try await workspaceShown("h3qd7m")
+        await linkedByClosingTheSettings("reminders", place, space)
+        try await away { now, _ in
+            now(300)
+            m.lockIfIdle()
+            let store = EKEventStore()
+            let made = EKReminder(eventStore: store)
+            made.calendar = store.calendars(for: .reminder).first { $0.calendarIdentifier == place }
+            made.title = "w8kd3n"
+            try store.save(made, commit: true)
+            await pause(2)
+            m.resumed()
+            await wait("task of a reminder made while away", 20) { await !idOf("w8kd3n").isEmpty && !m.locked }
+        }
+        let left = await reminderItems()
+        for one in left.found { try left.store.remove(one, commit: true) }
     }
 
     private func feels(_ what: String, most: Int? = nil, _ work: () async throws -> Void) async rethrows {

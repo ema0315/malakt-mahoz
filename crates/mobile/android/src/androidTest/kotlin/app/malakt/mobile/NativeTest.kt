@@ -5354,6 +5354,58 @@ open class NativeTest : Screens() {
         file.delete()
     }
 
+    private fun linkedToAWorkspace(calendar: String) {
+        val space = workspaceShown("h3qd7m")
+        open("Sync", "calendar")
+        tap("calendar-start")
+        until { shown("calendar-sync") }
+        val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
+        if (first != "calendar-list:$calendar") {
+            tap(first)
+            tap("pick:$calendar")
+        }
+        tap("calendar-space:$calendar")
+        tap("pick:all")
+        tap("pick:$space")
+        tap("dialog-close")
+        tap("calendar-into:$calendar")
+        tap("pick:$space")
+        tap("dialog-close")
+        until { app.getSharedPreferences("calendar", 0).contains("armed.$mine.$calendar") }
+    }
+
+    @Test fun newTasksBecomeEventsAndARenamedEventRenamesItsTask() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        fun titles() = events(resolver, calendar).map { it.text("title") }.sorted()
+        linkedToAWorkspace(calendar)
+        val day = LocalDate.now().plusDays(2)
+        val names = listOf("p7hx3m", "q2vd9k")
+        val ids = names.map(::writtenInTheList)
+        for (id in ids) {
+            change("date", "id" to id, "field" to "due", "value" to "$day 15:00")
+            change("date", "id" to id, "field" to "start", "value" to "$day 14:00")
+        }
+        until { titles() == names }
+        val event = events(resolver, calendar).single { it.text("title") == names.last() }.text("id")
+        resolver.update(Uri.withAppendedPath(Events.CONTENT_URI, event), ContentValues().apply { put(Events.TITLE, "t5nb8r") }, null, null)
+        until { idOf("t5nb8r") == ids.last() }
+        assertEquals(ids.first(), idOf(names.first()))
+        assertEquals(listOf(names.first(), "t5nb8r"), titles())
+    }
+
+    @Test fun anEventMadeWhileTheAppIsLockedBecomesATaskWhenItIsOpenedAgain() = withCalendar { calendar ->
+        linkedToAWorkspace(calendar)
+        on {
+            authentication = mine to true
+            verified(true)
+        }
+        on { lock() }
+        anEvent(calendar)
+        Thread.sleep(2_000)
+        unlock()
+        until { idOf(CAT).isNotEmpty() }
+    }
+
     private fun promoted(): Boolean {
         on { offerAi() }
         return shown("ai-promo-open")
