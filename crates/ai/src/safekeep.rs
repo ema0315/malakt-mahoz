@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use malakt_words::say;
 
-use crate::harm;
+use crate::{download, harm};
 
 pub const MKDIR: &str = "Blocked by the app, nothing was run: folders are made with mkdir only. Write mkdir instead. To make a file with New-Item, pass -ItemType File.";
 
@@ -486,17 +486,8 @@ fn check(
         ]
         .contains(&name)
         {
-            let flags: &[&str] = match name {
-                "curl" => &["-o", "--output"],
-                "wget" => &["-O", "--output-document"],
-                _ => &["-outfile"],
-            };
-            let saved = args
-                .iter()
-                .position(|a| flags.contains(&a.as_str()) || a.eq_ignore_ascii_case("-outfile"))
-                .and_then(|i| args.get(i + 1));
-            if let Some(saved) = saved.filter(|s| *s != "-") {
-                let target = places.path(&here, saved);
+            for saved in download::saved_to(name, &args) {
+                let target = places.path(&here, &saved);
                 plan.put(&target.join("\0"), target.clone())?;
             }
         } else if MOVERS.contains(&name) || COPIERS.contains(&name) || RENAMERS.contains(&name) {
@@ -884,5 +875,63 @@ mod tests {
         };
         assert!(run("q7x.pdf").is_err());
         assert_eq!(run("w8r.pdf"), Ok(None));
+    }
+
+    #[test]
+    fn a_download_onto_a_file_that_is_there_is_stopped_however_the_output_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("k3v")).unwrap();
+        for name in ["q7x.pdf", "k3v/j5n.pdf"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let why = |line: &str| overwrites(line, dir.path(), None);
+        for line in [
+            "curl -o q7x.pdf https://q7xk2mvp.example",
+            "curl -oq7x.pdf https://q7xk2mvp.example",
+            "curl -sSLo q7x.pdf https://q7xk2mvp.example",
+            "curl -sLoq7x.pdf https://q7xk2mvp.example",
+            "curl --output q7x.pdf https://q7xk2mvp.example",
+            "curl --output=q7x.pdf https://q7xk2mvp.example",
+            "curl --output='q7x.pdf' https://q7xk2mvp.example",
+            "curl -O https://q7xk2mvp.example/w8r/q7x.pdf?y9=1",
+            "curl https://q7xk2mvp.example/q7x.pdf -sO",
+            "curl -O q7xk2mvp.example/q7x.pdf",
+            "curl --remote-name https://q7xk2mvp.example/q7x.pdf",
+            "curl --remote-name-all https://q7xk2mvp.example/y9 https://q7xk2mvp.example/q7x.pdf",
+            "curl -H 'Accept: w8r/y9' -O https://q7xk2mvp.example/q7x.pdf",
+            "curl -o y9 https://q7xk2mvp.example -O https://q7xk2mvp.example/q7x.pdf",
+            "curl -o y9 https://q7xk2mvp.example --next -o q7x.pdf https://q7xk2mvp.example",
+            "curl --output-dir k3v -O https://q7xk2mvp.example/j5n.pdf",
+            "curl --output-dir=k3v/ -o j5n.pdf https://q7xk2mvp.example",
+            "wget -O q7x.pdf https://q7xk2mvp.example",
+            "wget -Oq7x.pdf https://q7xk2mvp.example",
+            "wget -qO q7x.pdf https://q7xk2mvp.example",
+            "wget -qOq7x.pdf https://q7xk2mvp.example",
+            "wget --output-document q7x.pdf https://q7xk2mvp.example",
+            "wget --output-document=q7x.pdf https://q7xk2mvp.example",
+            "wget --output-doc=q7x.pdf https://q7xk2mvp.example",
+            "wget -e output_document=q7x.pdf https://q7xk2mvp.example",
+            "wget --execute=output_document=q7x.pdf https://q7xk2mvp.example",
+        ] {
+            assert_eq!(why(line), Some(TAKEN), "{line}");
+        }
+        for line in [
+            "curl -o w8r.pdf https://q7xk2mvp.example/q7x.pdf",
+            "curl --output=w8r.pdf https://q7xk2mvp.example/q7x.pdf",
+            "curl -o - https://q7xk2mvp.example/q7x.pdf",
+            "curl https://q7xk2mvp.example/q7x.pdf",
+            "curl -O https://q7xk2mvp.example/w8r.pdf",
+            "curl -e https://q7xk2mvp.example/q7x.pdf -O https://q7xk2mvp.example/w8r.pdf",
+            "curl --no-clobber -O https://q7xk2mvp.example/q7x.pdf",
+            "curl --output-dir k3v -O https://q7xk2mvp.example/q7x.pdf",
+            "curl --output-dir=k3v -o q7x.pdf https://q7xk2mvp.example",
+            "wget --output-document=w8r.pdf https://q7xk2mvp.example/q7x.pdf",
+            "wget -qO- https://q7xk2mvp.example/q7x.pdf",
+            "wget https://q7xk2mvp.example/q7x.pdf",
+            "wget -P k3v https://q7xk2mvp.example/j5n.pdf",
+            "wget -o w8r.log https://q7xk2mvp.example/q7x.pdf",
+        ] {
+            assert_eq!(why(line), None, "{line}");
+        }
     }
 }

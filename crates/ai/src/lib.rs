@@ -33,6 +33,8 @@ pub mod cursor_api;
 #[cfg(feature = "desktop")]
 pub mod cursor_hook;
 pub mod doing;
+#[cfg(feature = "desktop")]
+mod download;
 
 #[cfg(feature = "files")]
 pub mod fence;
