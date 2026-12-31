@@ -7302,7 +7302,7 @@ mod tests {
         assert_eq!(offered.last(), Some(&json!(NO_FRAME)));
 
         let prompt = told();
-        for word in ["フレームワーク", "options", "none", "ask_choice"] {
+        for word in [super::FRAME_RULE, "framework", "options", "ask_choice"] {
             assert!(prompt.contains(word), "{word}");
         }
     }
