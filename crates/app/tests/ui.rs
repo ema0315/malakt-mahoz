@@ -26913,3 +26913,84 @@ fn a_title_changed_both_here_and_on_the_caldav_server_takes_the_server_one_and_s
     click(cx, window, "fault-close");
     assert!(!found(cx, window, "fault-card"));
 }
+
+#[gpui_kit::test]
+fn a_plugin_url_is_cancelled_and_an_added_folder_is_opened(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugin_net::Net;
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    let root = tempfile::tempdir().unwrap();
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    change_store(cx, |s| {
+        s.set_setting(plugins::SETTING_DEFAULT, Some("off"))?;
+        s.set_setting(plugins::SETTING_DIRS, Some(&folders))
+    });
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(Net(std::sync::Arc::new(move |_, _, _| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(malakt_plugins::Reply {
+                status: 404,
+                location: None,
+                body: Vec::new(),
+            })
+        })))
+    });
+    let (window, view) = open(cx, win(1280., 1600.));
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+
+    for _ in 0..2 {
+        click(cx, window, "plugin-from-url");
+        ui(cx, window, |window, cx| {
+            tap(window, "plugin-url", cx);
+            type_text(window, "https://q7xk2mvp.example/w5c8hz.toml", cx);
+        });
+        click(cx, window, "plugin-url-cancel");
+        cx.run_until_parked();
+        assert!(!found(cx, window, "plugin-url"));
+    }
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    click(cx, window, ("plugin-folder-open", 1usize));
+    assert_eq!(cx.opened_paths(), [root.path().to_path_buf()]);
+}
+
+#[gpui_kit::test]
+fn an_app_icon_image_is_chosen_with_its_button(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look::AppLook;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_settings_at(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::App,
+    );
+    click(cx, window, "app-icon-open");
+    let dir = tempfile::tempdir().unwrap();
+    let text = dir.path().join("w5c8hz4n.txt");
+    std::fs::write(&text, "吾輩は猫である。").unwrap();
+    let picture = dir.path().join("q7xk2mvp.png");
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([10, 200, 30, 255]))
+        .save(&picture)
+        .unwrap();
+    let choose = |cx: &mut TestAppContext, path: Option<std::path::PathBuf>| {
+        click(cx, window, "app-icon-add-image");
+        cx.simulate_path_prompt_response(move |_| path.map(|path| vec![path]));
+        cx.run_until_parked();
+    };
+
+    choose(cx, None);
+    assert_eq!(app_look(cx), AppLook::default());
+
+    choose(cx, Some(text));
+    assert_eq!(app_look(cx), AppLook::default());
+    cx.update(|cx| assert!(view.read(cx).error.is_some()));
+
+    choose(cx, Some(picture));
+    let chosen = app_look(cx).icon.expect("追加した画像");
+    assert!(malakt_core::icon::is_custom(&chosen));
+    assert!(found(cx, window, ("app-icon-image", 0usize)));
+}
