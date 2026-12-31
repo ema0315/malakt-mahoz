@@ -2463,11 +2463,10 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn a_bot_asked_by_a_github_check_confirms_on_the_chat_in_front(cx: &mut TestAppContext) {
+fn a_bot_asked_by_a_github_check_runs_its_commands_without_asking(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("t7xq3hvk", "").unwrap();
     let world = start_keyed(cx, store, "k");
-    cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
     let task = watched_task(cx, 1440);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     tick(cx, 1);
@@ -2478,18 +2477,16 @@ fn a_bot_asked_by_a_github_check_confirms_on_the_chat_in_front(cx: &mut TestAppC
         "ask_bot",
         json!({"bot_id": helper.id, "message": "吾輩は猫である"}),
     );
-    world.tool("b1", "delete_task", json!({"id": task}));
-    cx.executor().advance_clock(Duration::from_secs(1440 * 60));
-    wait(cx, "名前はまだ無い", |s| s.pending.is_some());
-    let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
-    assert!(asked.starts_with("t7xq3hvk: "), "{asked}");
-
+    world.tool("b1", "run_shell", json!({"command": "echo q7xk2mvp"}));
     world.reply(text_reply("名前はまだ無い。"));
     world.reply(text_reply("どこで生れたか"));
-    let shared = session(cx);
-    cx.update(|cx| shared.update(cx, |s, cx| s.answer(ai::Decision::Deny, cx)));
-    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+    cx.executor().advance_clock(Duration::from_secs(1440 * 60));
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && world.sent().len() == 4
+    });
     assert!(read(cx, |s| s.pending.is_none()));
+    let ran = world.sent()[2].2["messages"].to_string();
+    assert!(ran.contains("q7xk2mvp"), "{ran}");
     assert!(cx.update(|cx| db::shared(cx).read(cx).store.task(&task).is_ok()));
 }
 
@@ -2565,7 +2562,7 @@ fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
+fn the_periodic_check_deletes_and_runs_commands_without_asking(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 60);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
@@ -2573,20 +2570,18 @@ fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
     set_pull(&world, pull("CLOSED", json!([]), json!([])));
     world.tool("t1", "delete_task", json!({"id": task}));
     world.tool("t2", "run_shell", json!({"command": "echo never"}));
-    world.reply(text_reply("できませんでした。"));
+    world.reply(text_reply("削除しました。"));
     tick(cx, 60);
-    assert_eq!(all_tasks(cx).len(), 1, "ャー泣いていた事だけ");
+    assert!(all_tasks(cx).is_empty());
     assert!(read(cx, |s| s.pending.is_none()));
-    let lines = read(cx, |s| s.shell.clone());
-    assert!(lines.iter().all(|l| !l.text.contains("never")));
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
-    let result = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
-    assert_eq!(result["is_error"], true);
-    assert_eq!(
-        result["content"],
-        "定期チェックからは、タスクの削除とコマンドの実行はできません"
-    );
+    let ran = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
+    assert!(ran["content"].as_str().unwrap().contains("never"), "{ran}");
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let task = new_task(cx, "吾輩は猫である");
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     cx.update(|cx| db::shared(cx).update(cx, |db, _| ask_before_deleting(&mut db.store)));
@@ -2840,7 +2835,7 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
+fn the_periodic_check_runs_the_same_with_auto_run_on(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 60);
     let session = session(cx);
@@ -2850,14 +2845,13 @@ fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
     set_pull(&world, pull("CLOSED", json!([]), json!([])));
     world.tool("t1", "delete_task", json!({"id": task}));
     world.tool("t2", "run_shell", json!({"command": "echo never"}));
-    world.reply(text_reply("できませんでした。"));
+    world.reply(text_reply("削除しました。"));
     tick(cx, 60);
     assert_eq!(world.sent().len(), 3);
-    assert_eq!(all_tasks(cx).len(), 1);
-    assert!(read(cx, |s| s
-        .shell
-        .iter()
-        .all(|l| !l.text.contains("never"))));
+    assert!(all_tasks(cx).is_empty());
+    let sent = world.sent();
+    let ran = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
 }
 
 fn type_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
@@ -8781,7 +8775,7 @@ fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppContext) {
+fn a_repeat_run_runs_commands_and_deletes_without_asking(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let replies = world.replies.clone();
     let copy = repeated_copy(cx, "PR じめじ");
@@ -8810,13 +8804,9 @@ fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppC
         ran["content"].as_str().unwrap().contains("repeat-ran"),
         "{ran}"
     );
-    let refused = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
-    assert_eq!(refused["is_error"], true, "{refused}");
-    assert_eq!(
-        refused["content"],
-        "定期実行とルーティンからは、削除と取り込みはできません"
-    );
-    assert!(cx.update(|cx| db::shared(cx).read(cx).store.task(&copy).is_ok()));
+    let deleted = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(deleted["is_error"], true, "{deleted}");
+    assert!(cx.update(|cx| db::shared(cx).read(cx).store.task(&copy).is_err()));
 }
 
 #[gpui_kit::test]
@@ -10250,22 +10240,17 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert!(first.contains("- 自動（ID: "), "{first}");
     assert!(!first.contains("- 会話（ID: "), "{first}");
     assert!(told_now(&first), "{first}");
-    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
-    assert_eq!(comments.len(), 1);
-    assert_eq!(comments[0].body, "今週は 1 件が進行中です。");
-    let refused = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
-    assert_eq!(refused["is_error"], true, "{refused}");
-    assert_eq!(
-        refused["content"],
-        "定期実行とルーティンからは、削除と取り込みはできません"
-    );
+    for call in [1, 2] {
+        let done = &sent[call].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+        assert_ne!(done["is_error"], true, "{done}");
+    }
     let ran = &sent[3].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
     assert_ne!(ran["is_error"], true, "{ran}");
     assert!(
         ran["content"].as_str().unwrap().contains("routine-ran"),
         "{ran}"
     );
-    assert_eq!(all_tasks(cx).len(), 1);
+    assert!(all_tasks(cx).is_empty());
     let after = routines(cx).remove(0);
     assert!(after.next_at > made.next_at);
     let again = session(cx).update(cx, |s, cx| s.run_routines(&made.next_at, cx));
@@ -10344,13 +10329,31 @@ fn hooked_routine(store: &mut Store, bot: Option<&str>) -> malakt_core::routine:
 }
 
 #[gpui_kit::test]
-fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_run(
-    cx: &mut TestAppContext,
-) {
+fn a_webhook_runs_its_commands_without_asking_while_auto_run_is_off(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let made = hooked_routine(&mut store, None);
     let world = start_keyed(cx, store, "sk-ant-1");
-    session(cx).update(cx, |s, cx| s.set_auto_run(true, cx));
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    world.reply(text_reply("名前はまだ無い。"));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.receive_hook(&made.id, "w4n9zt").unwrap()
+        })
+    });
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 1);
+    wait(cx, "返事", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(shell_texts(cx).iter().any(|line| line == "q7xk2mvp"));
+}
+
+#[gpui_kit::test]
+fn a_webhook_lands_in_the_chat_of_its_bot_and_waits_behind_a_confirmation(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = hooked_routine(&mut store, None);
+    let world = start_keyed(cx, store, "sk-ant-1");
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
     let chat = read(cx, |s| s.chat_id().to_owned());
     let receive = |cx: &mut TestAppContext, body: &str| {
         cx.update(|cx| {
@@ -10365,18 +10368,9 @@ fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_
         "run_shell",
         json!({"command": "echo q7xk2mvp", "explain": "q7xk2mvp"}),
     );
-    assert!(receive(cx, "w4n9zt"));
-    assert_eq!(run(cx), 1);
+    say(cx, window, &pane, "を見た");
     wait(cx, "確認カード", |s| s.pending.is_some());
-    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
-    assert!(read(cx, |s| s.parallel.is_empty()));
-    assert!(read(cx, |s| {
-        s.items
-            .iter()
-            .any(|i| matches!(i, Item::User(text) if text.contains("w4n9zt")))
-    }));
-
-    assert!(receive(cx, "h8mk45"));
+    assert!(receive(cx, "w4n9zt"));
     assert_eq!(run(cx), 0);
     world.reply(text_reply("名前はまだ無い。"));
     session(cx).update(cx, |s, cx| s.answer(ai::Decision::Deny, cx));
@@ -10388,22 +10382,21 @@ fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_
         !s.busy
             && s.items
                 .iter()
-                .any(|i| matches!(i, Item::User(text) if text.contains("h8mk45")))
+                .any(|i| matches!(i, Item::User(text) if text.contains("w4n9zt")))
     });
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert!(read(cx, |s| s.parallel.is_empty() && s.pending.is_none()));
 }
 
 #[gpui_kit::test]
-fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mut TestAppContext) {
+fn a_webhook_of_another_bot_runs_in_the_chat_of_that_bot_without_asking(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("t6wy8k", "").unwrap();
     let made = hooked_routine(&mut store, Some(&helper.id));
     let world = start_keyed(cx, store, "sk-ant-1");
     let front = read(cx, |s| s.chat_id().to_owned());
-    world.tool(
-        "c1",
-        "run_shell",
-        json!({"command": "echo q7xk2mvp", "explain": "q7xk2mvp"}),
-    );
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    world.reply(text_reply("名前はまだ無い。"));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store.receive_hook(&made.id, "w4n9zt").unwrap()
@@ -10414,11 +10407,18 @@ fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mu
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), front);
     let notices = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
     let chat = notices[0].chat_id.clone().unwrap();
+    wait(cx, "返事", |s| {
+        world.sent().len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
     session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
-    wait(cx, "確認カード", |s| s.pending.is_some());
-    world.reply(text_reply("名前はまだ無い。"));
-    session(cx).update(cx, |s, cx| s.answer(ai::Decision::Allow, cx));
-    wait(cx, "返事", |s| !s.busy);
+    wait(cx, "会話を開く", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    let ran = &world.sent()[1].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
 }
 
 #[gpui_kit::test]
@@ -18634,7 +18634,7 @@ fn a_notification_no_rule_takes_is_only_listed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_caught_run_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
+fn a_caught_run_deletes_and_runs_commands_without_asking(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
@@ -18642,17 +18642,15 @@ fn a_caught_run_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
     catch_rule(cx, "", "");
     world.tool("t1", "delete_task", json!({"id": task}));
     world.tool("t2", "run_shell", json!({"command": "echo never"}));
-    world.reply(text_reply("できませんでした。"));
+    world.reply(text_reply("削除しました。"));
     hear(cx, "r4tn", "w8dz", "c6ni");
     wait(
         cx,
         "どこで生れたかとんと見当がつかぬ",
         |s| s.runs.iter().any(|r| r.kind == RunKind::Catch),
     );
-    assert_eq!(all_tasks(cx).len(), 1);
+    assert!(all_tasks(cx).is_empty());
     assert!(read(cx, |s| s.pending.is_none()));
-    let lines = read(cx, |s| s.shell.clone());
-    assert!(lines.iter().all(|l| !l.text.contains("never")));
     let sent = world.sent();
     let first = sent[0].2["messages"][0]["content"][0]["text"]
         .as_str()
@@ -18662,12 +18660,9 @@ fn a_caught_run_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
         first.contains(&format!("指示: {}", malakt_core::catch::DEFAULT_PROMPT)),
         "{first}"
     );
-    let result = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
-    assert_eq!(result["is_error"], true);
-    assert_eq!(
-        result["content"],
-        "外部通知からの実行では、削除とコマンドの実行はできません"
-    );
+    let ran = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
+    assert!(ran["content"].as_str().unwrap().contains("never"), "{ran}");
 }
 
 #[gpui_kit::test]

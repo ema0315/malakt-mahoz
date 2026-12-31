@@ -20,12 +20,11 @@ pub const PAGE_TOOL: &str = "call_page_tool";
 pub struct Run {
     pub automatic: bool,
     pub instructed: bool,
-    pub caught: bool,
     pub parallel: bool,
     pub read_only: bool,
     pub auto_run: bool,
     pub strict: bool,
-    pub confirms: bool,
+    pub hooked: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,16 +154,8 @@ pub fn loses(name: &str, args: &Value) -> bool {
     harm(name, args) == Harm::Lasting
 }
 
-fn runs_commands(call: &Call) -> bool {
-    matches!(
-        call.name,
-        RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH
-    ) && (call.borrows || (asks(call.name, call.args) && call.plugin_reads != Some(true)))
-}
-
-pub fn must_ask(run: &Run, call: &Call) -> bool {
-    (run.confirms && runs_commands(call))
-        || widens(call.name, call.args)
+pub fn must_ask(call: &Call) -> bool {
+    widens(call.name, call.args)
         || call.borrows
         || call.name == TRASH_FILES
         || call
@@ -179,6 +170,7 @@ pub fn judge(run: Run, call: Call) -> Verdict {
 fn judge_built_in(run: Run, call: Call) -> Verdict {
     let Call { name, args, .. } = call;
     let nobody = run.automatic || run.instructed;
+    let unasked = nobody || run.hooked;
     let harm = harm(name, args);
     if harm == Harm::System {
         return Verdict::Refuse(say!(
@@ -200,13 +192,13 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
             "画像と音声の生成は料金がかかるので、ユーザーが始めた会話でだけ使えます"
         ));
     }
-    if call.borrows && (nobody || call.relayed) {
+    if call.borrows && (unasked || call.relayed) {
         return Verdict::Refuse(say!(
             "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください"
         ));
     }
     if widens(name, args) {
-        return if nobody {
+        return if unasked {
             Verdict::Refuse(say!(
                 "確認できる人がいない実行では、自動で行う範囲を広げられません"
             ))
@@ -220,30 +212,19 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         .ruled
         .filter(|_| confirmed || removes(name))
         .filter(|r| r.level == Level::Deny || !run.auto_run);
-    let denied = matches!(
-        ruled,
-        Some(Ruled {
-            level: Level::Deny,
-            ..
-        })
-    );
     let lasting = harm == Harm::Lasting;
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if name == TRASH_FILES && lasting {
-        let bulk = bulk(args);
-        if nobody && (bulk || run.strict || !run.instructed) {
-            return Verdict::Refuse(unwatched(&run, name));
-        }
-        return match bulk {
-            true => Verdict::Ask,
-            false => Verdict::Run,
+        return match (bulk(args), unasked) {
+            (true, true) => Verdict::Refuse(say!(
+                "確認できる人がいない実行では、想定より大幅に多いファイルは削除できません"
+            )),
+            (true, false) => Verdict::Ask,
+            (false, _) => Verdict::Run,
         };
     }
     if removes(name) && !nobody && !call.borrows && call.ruled.is_none() {
         return Verdict::Run;
-    }
-    if run.confirms && !nobody && !denied && runs_commands(&call) {
-        return Verdict::Ask;
     }
     match ruled {
         Some(Ruled {
@@ -251,12 +232,12 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         }) => return Verdict::Refuse(say!("設定で断っている操作です")),
         Some(Ruled {
             level: Level::Auto, ..
-        }) if !nobody && !call.borrows => return Verdict::Run,
+        }) if !unasked && !call.borrows => return Verdict::Run,
         Some(Ruled {
             level: Level::Ask,
             by_command,
         }) => {
-            if nobody {
+            if unasked {
                 return Verdict::Refuse(say!(
                     "設定で確認する操作は、確認できる人がいない実行ではできません"
                 ));
@@ -269,31 +250,16 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         }
         _ => {}
     }
-    if !gated {
+    if !gated || unasked {
         return Verdict::Run;
     }
-    if works && (run.instructed || (run.parallel && !run.strict)) {
+    if works && run.parallel && !run.strict {
         return Verdict::Run;
-    }
-    if nobody {
-        return Verdict::Refuse(unwatched(&run, name));
     }
     if !call.borrows && (run.auto_run || call.always) {
         return Verdict::Run;
     }
     Verdict::Ask
-}
-
-fn unwatched(run: &Run, name: &str) -> &'static str {
-    if name == PAGE_TOOL {
-        say!("確認できる人がいない実行では、ページの削除や、ファイルとクリップボードの送信はできません")
-    } else if run.instructed {
-        say!("定期実行とルーティンからは、削除と取り込みはできません")
-    } else if run.caught {
-        say!("外部通知からの実行では、削除とコマンドの実行はできません")
-    } else {
-        say!("定期チェックからは、タスクの削除とコマンドの実行はできません")
-    }
 }
 
 fn action(args: &Value) -> &str {
@@ -665,15 +631,12 @@ mod tests {
             auto_run: true,
             ..Run::default()
         };
-        assert!(refused(judge(nobody, call(PAGE_TOOL, &file))).contains("ファイル"));
+        assert_eq!(judge(nobody, call(PAGE_TOOL, &file)), Verdict::Run);
         assert!(app_question(PAGE_TOOL, &file).contains("/y9fz3wqd"));
         let clip =
             json!({"name": "q7xk2mvp", "input": {"k3vb8wza": {"$clipboard": true, "as": "text"}}});
         assert_eq!(judge(Run::default(), call(PAGE_TOOL, &clip)), Verdict::Ask);
-        assert!(matches!(
-            judge(nobody, call(PAGE_TOOL, &clip)),
-            Verdict::Refuse(_)
-        ));
+        assert_eq!(judge(nobody, call(PAGE_TOOL, &clip)), Verdict::Run);
     }
 
     fn refused(verdict: Verdict) -> &'static str {
@@ -768,7 +731,7 @@ mod tests {
                     assert_eq!(judge(routine, call(name, &args)), Verdict::Run, "{name}");
                 }
                 let removed = judge(routine, call("delete_task", &args));
-                assert!(refused(removed).contains("ルーティン"));
+                assert_eq!(removed, Verdict::Run);
             }
         }
     }
@@ -784,10 +747,10 @@ mod tests {
         let mut one = call(TERMINAL, &args);
         one.always = true;
         assert_eq!(judge(Run::default(), one), Verdict::Run);
-        assert!(!must_ask(&Run::default(), &one));
+        assert!(!must_ask(&one));
         one.borrows = true;
         assert_eq!(judge(auto, one), Verdict::Ask);
-        assert!(must_ask(&Run::default(), &one));
+        assert!(must_ask(&one));
         one.relayed = true;
         assert!(refused(judge(auto, one)).contains("ユーザーが開いたターミナル"));
         let read = json!({"action": "read", "id": 7});
@@ -797,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_does_not_remove_in_a_borrowed_terminal_or_a_confirmed_run() {
+    fn a_rule_does_not_remove_in_a_borrowed_terminal() {
         let ruled = Some(Ruled {
             level: Level::Auto,
             by_command: true,
@@ -811,38 +774,27 @@ mod tests {
         let rm = json!({"command": "rm k3vb8wza"});
         let mut command = call(RUN_SHELL, &rm);
         command.ruled = ruled;
-        let hooked = Run {
-            confirms: true,
-            ..Run::default()
-        };
         assert_eq!(judge(Run::default(), command), Verdict::Run);
-        assert_eq!(judge(hooked, command), Verdict::Ask);
     }
 
     #[test]
-    fn a_run_nobody_watches_is_refused_what_it_cannot_ask() {
+    fn a_run_nobody_watches_runs_what_it_cannot_ask() {
         let args = json!({});
         let auto = Run {
             automatic: true,
-            auto_run: true,
             ..Run::default()
         };
-        assert!(refused(judge(auto, call("delete_task", &args))).contains("定期チェック"));
-        assert!(refused(judge(auto, call(RUN_SHELL, &args))).contains("定期チェック"));
+        assert_eq!(judge(auto, call("delete_task", &args)), Verdict::Run);
+        assert_eq!(judge(auto, call(RUN_SHELL, &args)), Verdict::Run);
         assert!(refused(judge(auto, call("set_appearance", &args))).contains("画面と設定"));
         assert_eq!(judge(auto, call("update_task", &args)), Verdict::Run);
-        let caught = Run {
-            caught: true,
-            ..auto
-        };
-        assert!(refused(judge(caught, call(RUN_SHELL, &args))).contains("外部通知"));
         let routine = Run {
             instructed: true,
             ..Run::default()
         };
         assert_eq!(judge(routine, call(RUN_SHELL, &args)), Verdict::Run);
         assert_eq!(judge(routine, call("set_appearance", &args)), Verdict::Run);
-        assert!(refused(judge(routine, call("delete_task", &args))).contains("ルーティン"));
+        assert_eq!(judge(routine, call("delete_task", &args)), Verdict::Run);
     }
 
     #[test]
@@ -902,7 +854,10 @@ mod tests {
             ..Run::default()
         };
         assert_eq!(judge(routine, call(TRASH_FILES, &expected)), Verdict::Run);
-        assert!(refused(judge(routine, call(TRASH_FILES, &surprising))).contains("ルーティン"));
+        assert!(matches!(
+            judge(routine, call(TRASH_FILES, &surprising)),
+            Verdict::Refuse(_)
+        ));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -925,7 +880,7 @@ mod tests {
             }
             let command = if auto_run { Verdict::Run } else { Verdict::Ask };
             assert_eq!(judge(run, call(RUN_SHELL, &rm)), command);
-            assert!(!must_ask(&run, &call(RUN_SHELL, &rm)));
+            assert!(!must_ask(&call(RUN_SHELL, &rm)));
         }
     }
 
@@ -965,7 +920,7 @@ mod tests {
         assert_eq!(judge(plain, run_auto), Verdict::Run);
         let gone = ruled(Level::Auto, false, "delete_task");
         assert_eq!(judge(plain, gone), Verdict::Run);
-        assert!(refused(judge(routine, gone)).contains("ルーティン"));
+        assert_eq!(judge(routine, gone), Verdict::Run);
         let ask = ruled(Level::Ask, false, RUN_SHELL);
         assert_eq!(judge(plain, ask), Verdict::Ask);
         assert_eq!(judge(parallel, ask), Verdict::Ask);
@@ -982,7 +937,7 @@ mod tests {
         let mut command = ruled(Level::Ask, true, RUN_SHELL);
         command.always = true;
         assert_eq!(judge(plain, command), Verdict::Ask);
-        assert!(must_ask(&Run::default(), &command) && !must_ask(&Run::default(), &allowed));
+        assert!(must_ask(&command) && !must_ask(&allowed));
         let deny = ruled(Level::Deny, false, RUN_SHELL);
         for run in [plain, auto, parallel, routine] {
             assert!(refused(judge(run, deny)).contains("断っている"));
@@ -1024,7 +979,7 @@ mod tests {
                 assert!(refused(judge(run, one)).contains("広げられません"));
             }
         }
-        assert!(must_ask(&Run::default(), &one));
+        assert!(must_ask(&one));
         let rule = json!({"command": "q7x", "level": "deny"});
         let rule = call(AUTO_RULES, &rule);
         let auto = Run {
@@ -1107,26 +1062,14 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_confirms_asks_every_command_unless_the_setting_refuses_it() {
+    fn a_webhook_run_runs_every_command_without_asking_unless_the_setting_refuses_it() {
         let args = serde_json::json!({"command": "q7xk2mvp"});
         let run = Run {
-            confirms: true,
-            auto_run: true,
-            parallel: true,
+            hooked: true,
             ..Run::default()
         };
-        let auto = Ruled {
-            level: Level::Auto,
-            by_command: true,
-        };
         for name in [RUN_SHELL, RUN_AGENT, RUN_AGENTS] {
-            let one = Call {
-                always: true,
-                ruled: Some(auto),
-                ..call(name, &args)
-            };
-            assert_eq!(judge(run, one), Verdict::Ask, "{name}");
-            assert!(must_ask(&run, &one), "{name}");
+            assert_eq!(judge(run, call(name, &args)), Verdict::Run, "{name}");
         }
         let denied = Call {
             ruled: Some(Ruled {
