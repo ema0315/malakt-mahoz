@@ -16,7 +16,6 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 const CUT: &str = "中止しました。";
-const REMOVED: &str = "この PC は登録されていません";
 
 struct Room {
     s: Store,
@@ -352,7 +351,10 @@ fn a_new_message_ends_the_reply_before_it() {
     values.insert("endpoint".into(), endpoint);
     let ended = ask(&mut room.s, original, values, &web());
     let next = told.recv().unwrap();
-    assert_eq!(ended.unwrap_err().to_string(), "止めました");
+    assert_eq!(
+        ended.unwrap_err().to_string(),
+        malakt_words::tell(malakt_mobile::pc::STOPPED)
+    );
     assert!(room.ran().is_empty());
     assert_eq!(next["history"][1]["t"], "名前はまだ無い。");
 }
@@ -488,13 +490,17 @@ fn a_pc_removed_on_the_phone_runs_nothing_more_for_a_reply_in_progress() {
     let replies = [shell("git status"), shell("git log"), json!("ok")];
     let (chat, _) = room.say_in(original, &replies);
     user.join().unwrap();
-    assert_eq!(chat["history"][1]["d"], REMOVED);
-    assert_eq!(chat["history"][2]["d"], REMOVED);
+    let removed = malakt_words::tell(malakt_mobile::pc::UNLINKED);
+    assert_eq!(chat["history"][1]["d"], removed);
+    assert_eq!(chat["history"][2]["d"], removed);
     let ran = room.ran();
     assert_eq!(ran.len(), 1);
     assert_eq!(room.far.front.stops.lock().unwrap()[0], ran[0]["call"]);
     let left = linked(json!({"link": "wait", "id": room.far.id}));
-    assert_eq!(left["error"], "PC につながっていません");
+    assert_eq!(
+        left["error"],
+        malakt_words::tell(malakt_mobile::pc::OFFLINE)
+    );
 }
 
 #[test]
@@ -510,7 +516,7 @@ fn a_routine_started_twice_runs_its_commands_once() {
     let late = ask(&mut again, second, values, &web());
     assert_eq!(
         late.unwrap_err().to_string(),
-        "このルーティンは、すでに実行されています"
+        malakt_words::tell(malakt_mobile::pc::DONE_ALREADY)
     );
     assert_eq!(room.ran().len(), 1);
 }

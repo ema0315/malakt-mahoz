@@ -1502,11 +1502,12 @@ fn a_chat_of_a_deleted_bot_waits_for_another_bot() {
 
     s.delete_ai_bot(&old).unwrap();
     assert_eq!(listed(&mut s)["id"], "");
-    assert_eq!(listed(&mut s)["name"], "bot が削除されました");
+    let gone = malakt_words::tell(native::talk::BOT_GONE);
+    assert_eq!(listed(&mut s)["name"], gone);
     for ask in [talk(&main), branch(&main)] {
         let shown = see(&mut s, ask);
         assert_eq!(shown["gone"], true);
-        assert_eq!(shown["face"]["name"], "bot が削除されました");
+        assert_eq!(shown["face"]["name"], gone);
     }
 
     choose(&mut s, &next).unwrap();
