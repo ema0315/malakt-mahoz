@@ -370,8 +370,20 @@ paths が必要です	paths is required
 ごみ箱へ移せませんでした。コマンドで消せます。\n{failed}\n移せたもの: {done}	Couldn't move to the trash. You can remove it with a command.\n{failed}\nMoved: {done}
 ほか {n} 件	{n} more
 このモデルは画像を受け付けないので、画像を外して送りました。	This model doesn't take images, so they were left out.
-「{name}」の中身は、このモデルに渡せませんでした。	This model couldn't be given what's in “{name}”.
-「{name}」の中身は、{model} に渡せませんでした。	{model} couldn't be given what's in “{name}”.
+「{name}」の中身は、{to} に渡せませんでした: {why}	{to} couldn't be given what's in “{name}”: {why}
+{service} の {model}	{model} on {service}
+このモデル	This model
+ファイルを読み込めません	the file couldn't be loaded
+PDF を開けません	the PDF couldn't be opened
+このモデルは PDF に対応せず、取り出せる文字もありません	the model doesn't take PDFs and there is no text to extract
+このモデルは PDF に対応せず、文字もページの画像も取り出せません	the model doesn't take PDFs and no text or page images could be extracted
+このモデルは動画に対応していません	the model doesn't take video
+このモデルは音声に対応していません	the model doesn't take audio
+このサービスには動画を送れません	this service can't be sent video
+このサービスには音声を送れません	this service can't be sent audio
+このサービスに送れる音声は WAV と MP3 だけです	this service only takes WAV and MP3 audio
+大きさが {n} MB を超えています	it is over {n} MB
+動画のコマを取り出せません	no frames could be taken from the video
 画像を生成: {prompt}	Generate image: {prompt}
 ドキュメントのフォルダーがありません	There is no Documents folder
 会話が閉じられました	The chat was closed

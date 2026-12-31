@@ -828,6 +828,10 @@ impl Line for Wired {
         known.ok().flatten().into_iter().flatten().collect()
     }
 
+    fn service(&self) -> String {
+        self.provider.label().to_owned()
+    }
+
     fn named(&self, model: &str) -> String {
         let asked = model.to_owned();
         let label = self.ask(async move |live, _, cx| {

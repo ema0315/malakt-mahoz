@@ -101,6 +101,11 @@ fn convert(part: &FilePart, data: Vec<u8>, limits: Limits) -> Read {
     part_of_pdf(&pdf, &part.name, shelf, 0..total, 0..limits.pages, limits)
 }
 
+pub fn opens(data: &[u8]) -> bool {
+    let data = data.to_vec();
+    std::panic::catch_unwind(move || Pdf::new(data).is_ok()).unwrap_or(false)
+}
+
 pub fn read_pages(
     name: &str,
     data: Vec<u8>,

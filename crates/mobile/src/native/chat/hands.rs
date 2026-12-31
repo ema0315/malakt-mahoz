@@ -684,6 +684,10 @@ impl Speech<'_, '_> {
 }
 
 impl Line for Speech<'_, '_> {
+    fn service(&self) -> String {
+        super::line::service(&held(&self.hands.values))
+    }
+
     fn seer(&self) -> Option<String> {
         super::line::seer(&held(&self.hands.values), self.model)
     }

@@ -307,6 +307,10 @@ struct Wired<'a> {
 }
 
 impl Line for Wired<'_> {
+    fn service(&self) -> String {
+        service(self.values)
+    }
+
     fn seer(&self) -> Option<String> {
         seer(self.values, self.model)
     }
@@ -398,6 +402,11 @@ impl Script {
 pub(super) fn seer(v: &Values, model: &str) -> Option<String> {
     let provider = v.get("provider").and_then(|id| Provider::parse(id))?;
     malakt_ai::inputs::seer(provider, model)
+}
+
+pub(super) fn service(v: &Values) -> String {
+    let provider = v.get("provider").and_then(|id| Provider::parse(id));
+    provider.map_or_else(String::new, |p| p.label().to_owned())
 }
 
 pub(super) fn media(v: &Values, model: &str) -> Media {

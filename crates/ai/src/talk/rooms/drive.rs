@@ -860,6 +860,10 @@ impl Line for Seat {
         self.stop.unless(&|_| {}, move |_| line.see(&seer, &asked))
     }
 
+    fn service(&self) -> String {
+        self.line.service()
+    }
+
     fn named(&self, model: &str) -> String {
         self.line.named(model)
     }
