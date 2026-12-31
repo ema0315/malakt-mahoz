@@ -755,6 +755,7 @@ private let turnLimit = 120
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
+            ("task from start to end", taskFromStartToEnd), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
@@ -5885,6 +5886,166 @@ private let turnLimit = 120
         await tap("caldav-remove:" + account)
         await tap("confirm")
         await wait("removed account") { await kept("c7ge82").isEmpty }
+    }
+
+    private func workspaceShown(_ name: String) async throws -> String {
+        let made = try await act("new_workspace").selfID
+        try await act("rename_workspace", ["id": made, "text": name])
+        try await m.load()
+        m.window.go(Place("list", made))
+        await wait("list of \(name)") { m.window.place == Place("list", made) && button("fab") != nil }
+        return made
+    }
+
+    private func idOf(_ title: String) async -> String { (try? await calendarTasks([title]))?.first?.selfID ?? "" }
+
+    private func statusOf(_ id: String) async -> String { await sheet(id).obj("status").selfID }
+
+    private func writtenInTheList(_ title: String) async -> String {
+        await tap("fab")
+        await enter("title-input", title)
+        dismissKeyboard()
+        await tap("detail-close")
+        await wait("task \(title)", 20) { await !idOf(title).isEmpty && m.window.task.isEmpty }
+        let id = await idOf(title)
+        await wait("row of \(title)") { shows("task:" + id) }
+        return id
+    }
+
+    private func taskFromStartToEnd() async throws {
+        _ = try await workspaceShown("h3qd7m")
+        let names = ["b6wt2k", "n5rj8c"]
+        var ids: [String] = []
+        for name in names { ids.append(await writtenInTheList(name)) }
+        for (at, id) in ids.enumerated() {
+            await openTask(id)
+            for (button, status) in [("完了にする", "completed"), ("再開する", "needs_action"), ("中止にする", "cancelled"), ("再開する", "needs_action")] {
+                await tap(button)
+                await wait("\(status) by \(button)") { await statusOf(id) == status }
+            }
+            await tap("このタスクを削除")
+            await tap("キャンセル")
+            await wait("delete cancelled") { button("キャンセル") == nil }
+            let kept = await idOf(names[at])
+            check(kept == id, "task kept by the cancel")
+            await tap("このタスクを削除")
+            await tap("confirm")
+            await wait("deleted task") { await idOf(names[at]).isEmpty && m.window.task.isEmpty && button("task:" + id) == nil }
+            if at == 0 {
+                let other = await idOf(names[1])
+                check(other == ids[1] && shows("task:" + ids[1]), "other task kept")
+            }
+        }
+    }
+
+    private func linkedByClosingTheSettings(_ tag: String, _ place: String, _ space: String) async {
+        m.settings("Sync")
+        await tap("\(tag)-start")
+        await wait("\(tag) to link") { controls().contains { $0.accessibilityIdentifier?.hasPrefix("\(tag)-list:") == true } }
+        if button("\(tag)-list:" + place) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("\(tag)-list:") }) {
+            await tap(other)
+            await tap("pick:" + place)
+        }
+        await tap("\(tag)-space:" + place)
+        await tap("pick:all")
+        await tap("pick:" + space)
+        await tap("dialog-close")
+        await tap("\(tag)-into:" + place)
+        await tap("pick:" + space)
+        await tap("dialog-close")
+        await wait("settings closed") { m.layers.stack.isEmpty }
+        await wait("\(tag) synced without the button", 20) { m.prefs.bool(forKey: "armed.\(key).\(place)") }
+    }
+
+    private func renamedInTheList(_ id: String, _ title: String) async {
+        await openTask(id)
+        await tap("detail-title")
+        await enter("title-input", title)
+        await tap("detail-close")
+    }
+
+    private func deletedInTheList(_ id: String) async {
+        await openTask(id)
+        await tap("このタスクを削除")
+        await tap("confirm")
+        await wait("deleted task") { m.window.task.isEmpty }
+    }
+
+    private func calendarFollows() async throws {
+        let (store, place) = try calendarPlace()
+        let space = try await workspaceShown("h3qd7m")
+        await linkedByClosingTheSettings("calendar", place.calendarIdentifier, space)
+        func made(_ title: String) throws {
+            let event = EKEvent(eventStore: store)
+            event.calendar = place
+            event.title = title
+            event.startDate = daysAhead(2)
+            event.endDate = event.startDate.addingTimeInterval(3600)
+            try store.save(event, span: .thisEvent, commit: true)
+        }
+        func there(_ title: String) -> Bool { events(place).contains { $0.title == title } }
+        try made("b6wt2k")
+        await wait("task of a new event", 20) { await !idOf("b6wt2k").isEmpty }
+        let first = await idOf("b6wt2k")
+        await renamedInTheList(first, "n5rj8c")
+        await wait("renamed event", 20) { there("n5rj8c") && !there("b6wt2k") }
+        let other = EKEventStore()
+        let mine = other.calendars(for: .event).filter { $0.calendarIdentifier == place.calendarIdentifier }
+        guard let event = other.events(matching: other.predicateForEvents(withStart: Date(), end: daysAhead(16), calendars: mine)).first(where: { $0.title == "n5rj8c" }) else { throw Failure("renamed event") }
+        try other.remove(event, span: .thisEvent, commit: true)
+        await wait("task deleted with its event", 20) { await idOf("n5rj8c").isEmpty }
+        try made("d9xk4v")
+        await wait("task of another event", 20) { await !idOf("d9xk4v").isEmpty }
+        let second = await idOf("d9xk4v")
+        await deletedInTheList(second)
+        await wait("event deleted with its task", 20) { !there("d9xk4v") }
+    }
+
+    private var reminderNames: [String] { ["r4mz7q", "w8kd3n", "j2vc9t"] }
+
+    private func reminderItems() async -> (store: EKEventStore, found: [EKReminder]) {
+        let store = EKEventStore()
+        let found: [EKReminder] = await withCheckedContinuation { done in
+            store.fetchReminders(matching: store.predicateForReminders(in: nil)) { fetched in done.resume(returning: fetched ?? []) }
+        }
+        return (store, found.filter { reminderNames.contains($0.title) })
+    }
+
+    private func reminder(_ title: String) async -> EKReminder? { await reminderItems().found.first { $0.title == title } }
+
+    private func remindersFollow() async throws {
+        guard EKEventStore.authorizationStatus(for: .reminder).rawValue == 3 else { throw Failure("access to the reminders") }
+        let old = await reminderItems()
+        for item in old.found { try old.store.remove(item, commit: true) }
+        guard let place = old.store.calendars(for: .reminder).first(where: { $0.allowsContentModifications }) else { throw Failure("list of reminders") }
+        let space = try await workspaceShown("h3qd7m")
+        await linkedByClosingTheSettings("reminders", place.calendarIdentifier, space)
+        let id = await writtenInTheList("r4mz7q")
+        await wait("reminder of a new task", 20) { await reminder("r4mz7q") != nil }
+        await openTask(id)
+        await tap("完了にする")
+        await wait("completed reminder", 20) { await reminder("r4mz7q")?.isCompleted == true }
+        await tap("再開する")
+        await wait("reopened reminder", 20) { await reminder("r4mz7q")?.isCompleted == false }
+        await tap("detail-close")
+        let done = await reminderItems()
+        guard let item = done.found.first(where: { $0.title == "r4mz7q" }) else { throw Failure("reminder to complete") }
+        item.isCompleted = true
+        try done.store.save(item, commit: true)
+        await wait("task completed with its reminder", 20) { await statusOf(id) == "completed" }
+        let gone = await reminderItems()
+        guard let removed = gone.found.first(where: { $0.title == "r4mz7q" }) else { throw Failure("reminder to delete") }
+        try gone.store.remove(removed, commit: true)
+        await wait("task deleted with its reminder", 20) { await idOf("r4mz7q").isEmpty }
+        let store = EKEventStore()
+        let made = EKReminder(eventStore: store)
+        made.calendar = store.calendars(for: .reminder).first { $0.calendarIdentifier == place.calendarIdentifier }
+        made.title = "w8kd3n"
+        try store.save(made, commit: true)
+        await wait("task of a new reminder", 20) { await !idOf("w8kd3n").isEmpty }
+        let second = await idOf("w8kd3n")
+        await deletedInTheList(second)
+        await wait("reminder deleted with its task", 20) { await reminder("w8kd3n") == nil }
     }
 
     private func feels(_ what: String, most: Int? = nil, _ work: () async throws -> Void) async rethrows {

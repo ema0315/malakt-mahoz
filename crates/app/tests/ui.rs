@@ -26125,3 +26125,597 @@ every_task_place!(
     every_task_place_counts_the_people_a_row_cannot_hold_here,
     counts_the_people_a_row_cannot_hold_here
 );
+
+fn shown_titles(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<String> {
+    cx.update(|cx| {
+        let v = view.read(cx);
+        let mut titles = v
+            .visible
+            .iter()
+            .map(|&ix| v.tasks[ix].title.clone())
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles
+    })
+}
+
+fn tab_counts(cx: &mut TestAppContext, view: &Entity<MainView>) -> (usize, usize) {
+    cx.update(|cx| {
+        let counts = view.read(cx).counts;
+        (counts.open, counts.closed)
+    })
+}
+
+fn row_titled(cx: &mut TestAppContext, view: &Entity<MainView>, title: &str) -> usize {
+    cx.update(|cx| {
+        let v = view.read(cx);
+        v.visible
+            .iter()
+            .position(|&ix| v.tasks[ix].title == title)
+            .unwrap()
+    })
+}
+
+fn titles(expected: &[&str]) -> Vec<String> {
+    let mut titles = expected.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    titles.sort();
+    titles
+}
+
+#[gpui_kit::test]
+fn tasks_finished_reopened_and_deleted_in_turn_stay_that_way_in_a_new_window(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    click(cx, window, "nav-all");
+    for title in [
+        "吾輩は猫",
+        "名前はまだ",
+        "どこで生れた",
+        "薄暗い所",
+        "泣いていた",
+    ] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    assert_eq!(tab_counts(cx, &view), (5, 0));
+
+    for title in ["吾輩は猫", "名前はまだ"] {
+        let row = row_titled(cx, &view, title);
+        click(cx, window, ("title", row));
+        click(cx, window, "to-completed");
+        click(cx, window, "close-panel");
+    }
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["どこで生れた", "薄暗い所", "泣いていた"])
+    );
+    assert_eq!(tab_counts(cx, &view), (3, 2));
+
+    click(cx, window, "tab-closed");
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
+    let row = row_titled(cx, &view, "名前はまだ");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-reopen");
+    click(cx, window, "close-panel");
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫"]));
+    assert_eq!(tab_counts(cx, &view), (4, 1));
+
+    click(cx, window, "tab-open");
+    for title in ["どこで生れた", "薄暗い所"] {
+        let row = row_titled(cx, &view, title);
+        click(cx, window, ("select", row));
+    }
+    click(cx, window, "bulk-delete");
+    click(cx, window, "confirm-delete-tasks");
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["名前はまだ", "泣いていた"])
+    );
+    assert_eq!(tab_counts(cx, &view), (2, 1));
+
+    press(cx, window, "secondary-z");
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["名前はまだ", "どこで生れた", "薄暗い所", "泣いていた"])
+    );
+    assert_eq!(tab_counts(cx, &view), (4, 1));
+    press(cx, window, "secondary-shift-z");
+    assert_eq!(tab_counts(cx, &view), (2, 1));
+
+    let (again, view) = open(cx, win(1280., 2400.));
+    click(cx, again, "nav-all");
+    click(cx, again, "tab-open");
+    assert_eq!(
+        shown_titles(cx, &view),
+        titles(&["名前はまだ", "泣いていた"])
+    );
+    click(cx, again, "tab-closed");
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫"]));
+}
+
+fn server_ics(server: &malakt_caldav::memory::Shared, title: &str) -> Option<String> {
+    let summary = format!("SUMMARY:{title}\r\n");
+    server
+        .lock()
+        .objects
+        .values()
+        .map(|(_, ics)| ics.clone())
+        .find(|ics| ics.contains(&summary))
+}
+
+fn let_the_sync_settle(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+}
+
+fn let_the_next_poll_run(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(61));
+    cx.run_until_parked();
+}
+
+fn synced_workspace(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+) -> String {
+    add_caldav_account(cx, window, view);
+    click(cx, window, "dialog-close");
+    let id = store(cx, |s| s.workspaces().unwrap())
+        .into_iter()
+        .find(|w| w.name == "という話である")
+        .unwrap()
+        .id;
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(id.clone()), cx)));
+    cx.run_until_parked();
+    id
+}
+
+#[gpui_kit::test]
+fn a_task_finished_reopened_deleted_and_undone_here_reaches_the_caldav_server(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+
+    for title in ["吾輩は猫", "名前はまだ"] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    let_the_sync_settle(cx);
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+
+    let row = row_titled(cx, &view, "吾輩は猫");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-completed");
+    let_the_sync_settle(cx);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:COMPLETED"));
+    assert!(server_ics(&server, "名前はまだ")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+
+    click(cx, window, "to-reopen");
+    let_the_sync_settle(cx);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+
+    click(cx, window, "delete-task");
+    click(cx, window, "confirm-delete-tasks");
+    let_the_sync_settle(cx);
+    assert_eq!(server.lock().objects.len(), 1);
+    assert!(server_ics(&server, "吾輩は猫").is_none());
+
+    press(cx, window, "secondary-z");
+    let_the_sync_settle(cx);
+    let_the_next_poll_run(cx);
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫").is_some());
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
+    assert_eq!(all_tasks(cx).len(), 2);
+}
+
+#[gpui_kit::test]
+fn tasks_added_finished_and_removed_on_the_caldav_server_follow_on_the_open_screen(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+
+    let todo = |uid: &str, title: &str, status: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//q7xk2mvp//EN\r\nBEGIN:VTODO\r\n\
+             UID:{uid}\r\nSUMMARY:{title}\r\nSTATUS:{status}\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    server
+        .lock()
+        .edit("/dav/cal/r1.ics", &todo("r1", "吾輩は猫", "NEEDS-ACTION"));
+    server
+        .lock()
+        .edit("/dav/cal/r2.ics", &todo("r2", "名前はまだ", "NEEDS-ACTION"));
+    let_the_next_poll_run(cx);
+    assert_eq!(shown_titles(cx, &view), titles(&["吾輩は猫", "名前はまだ"]));
+
+    server
+        .lock()
+        .edit("/dav/cal/r1.ics", &todo("r1", "吾輩は猫", "COMPLETED"));
+    let_the_next_poll_run(cx);
+    assert_eq!(shown_titles(cx, &view), titles(&["名前はまだ"]));
+    assert_eq!(tab_counts(cx, &view), (1, 1));
+
+    let row = row_titled(cx, &view, "名前はまだ");
+    click(cx, window, ("title", row));
+    cx.update(|cx| assert!(view.read(cx).panel.is_some()));
+    server.lock().remove("/dav/cal/r2.ics");
+    let_the_next_poll_run(cx);
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+    assert!(shown_titles(cx, &view).is_empty());
+    assert_eq!(tab_counts(cx, &view), (0, 1));
+
+    server.lock().edit(
+        "/dav/cal/r1.ics",
+        &todo("r1", "どこで生れた", "NEEDS-ACTION"),
+    );
+    let_the_next_poll_run(cx);
+    assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
+    assert_eq!(tab_counts(cx, &view), (1, 0));
+    assert_eq!(all_tasks(cx).len(), 1);
+    assert_eq!(server.lock().objects.len(), 1);
+}
+
+#[gpui_kit::test]
+fn tasks_added_finished_and_deleted_while_the_caldav_server_is_away_go_out_when_it_returns(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+    for title in ["吾輩は猫", "名前はまだ"] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    let_the_sync_settle(cx);
+    assert_eq!(server.lock().objects.len(), 2);
+
+    server.lock().offline = true;
+    click_input_press(cx, window, "quick-add", "どこで生れた", "enter");
+    let row = row_titled(cx, &view, "吾輩は猫");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-completed");
+    click(cx, window, "close-panel");
+    let row = row_titled(cx, &view, "名前はまだ");
+    click(cx, window, ("title", row));
+    click(cx, window, "delete-task");
+    click(cx, window, "confirm-delete-tasks");
+    let_the_sync_settle(cx);
+
+    let account = store(cx, |s| s.caldav_accounts().unwrap()).remove(0).id;
+    let offline = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            malakt_mahoz::caldav::shared(cx)
+                .read(cx)
+                .state(&account)
+                .offline
+        })
+    };
+    assert!(offline(cx));
+    assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
+    assert_eq!(tab_counts(cx, &view), (1, 1));
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+    assert!(server_ics(&server, "どこで生れた").is_none());
+
+    server.lock().offline = false;
+    let_the_next_poll_run(cx);
+    assert!(!offline(cx));
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:COMPLETED"));
+    assert!(server_ics(&server, "名前はまだ").is_none());
+    assert!(server_ics(&server, "どこで生れた").is_some());
+    assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
+    assert_eq!(tab_counts(cx, &view), (1, 1));
+    assert_eq!(all_tasks(cx).len(), 2);
+}
+
+fn settings_switches() -> [(malakt_mahoz::state::CustomizeSection, &'static str); 11] {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    [
+        (Section::Display, "cards-switch"),
+        (Section::Display, "float-switch"),
+        (Section::DoneNotices, "done-switch"),
+        (Section::Browser, "tabs-beside-switch"),
+        (Section::Browser, "download-ask"),
+        (Section::Browser, "download-subfolder"),
+        (Section::NewTask, "task-remember-switch"),
+        (Section::NewWorkspace, "workspace-ai-icon-switch"),
+        (Section::Update, "early-update-switch"),
+        (Section::Update, "smart-update-switch"),
+        (Section::Update, "auto-update-switch"),
+    ]
+}
+
+fn switch_in_settings(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    section: malakt_mahoz::state::CustomizeSection,
+    id: &'static str,
+    flip: bool,
+) -> bool {
+    open_section(cx, window, view, section);
+    if flip {
+        click(cx, window, id);
+    }
+    let mut on = None;
+    ui(cx, window, |window, _| {
+        let switch = window.find(id);
+        assert!(switch.visible(), "{id}");
+        on = switch.checked();
+    });
+    click(cx, window, "dialog-close");
+    on.unwrap_or_else(|| panic!("{id}"))
+}
+
+#[gpui_kit::test]
+fn every_switch_of_the_settings_stays_flipped_after_closing_them_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    let launch = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+        updater(cx, Ok(None), Ok(()));
+        open(cx, win(1280., 1600.))
+    };
+
+    let (window, view) = launch(first);
+    let mut flipped = Vec::new();
+    for (section, id) in settings_switches() {
+        let before = switch_in_settings(first, window, &view, section, id, false);
+        let after = switch_in_settings(first, window, &view, section, id, true);
+        assert_ne!(after, before, "{id}");
+        flipped.push(after);
+    }
+    for ((section, id), on) in settings_switches().into_iter().zip(&flipped) {
+        let shown = switch_in_settings(first, window, &view, section, id, false);
+        assert_eq!(shown, *on, "{id}");
+    }
+
+    let (window, view) = launch(second);
+    for ((section, id), on) in settings_switches().into_iter().zip(&flipped) {
+        let shown = switch_in_settings(second, window, &view, section, id, false);
+        assert_eq!(shown, *on, "{id}");
+        let back = switch_in_settings(second, window, &view, section, id, true);
+        assert_ne!(back, *on, "{id}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_plugin_folder_is_added_read_again_and_removed_from_the_settings(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    change_store(cx, |s| s.set_setting(plugins::SETTING_DEFAULT, Some("off")));
+    let root = tempfile::tempdir().unwrap();
+    let put = |id: &str| {
+        let dir = root.path().join(id);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            format!(
+                "id = \"{id}\"\nname = \"{id}\"\nversion = \"1\"\napi = 1\npermissions = []\nwasm_base64 = \"AGFzbQ==\"\n"
+            ),
+        )
+        .unwrap();
+    };
+    put("q7xk2mvp");
+    let has_plugin =
+        |cx: &mut TestAppContext, id: &str| cx.update(|cx| plugins::get(cx).plugin(id).is_some());
+    let (window, view) = open(cx, win(1280., 1600.));
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    assert!(!has_plugin(cx, "q7xk2mvp"));
+
+    click(cx, window, "plugin-folder-add");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert!(!has_plugin(cx, "q7xk2mvp"));
+
+    click(cx, window, "plugin-folder-add");
+    let chosen = root.path().to_path_buf();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    assert!(has_plugin(cx, "q7xk2mvp"));
+
+    put("w5c8hz4n");
+    assert!(!has_plugin(cx, "w5c8hz4n"));
+    click(cx, window, "plugins-reload");
+    assert!(has_plugin(cx, "w5c8hz4n"));
+    assert!(found(cx, window, ("plugin", 1usize)));
+
+    std::fs::remove_dir_all(root.path().join("q7xk2mvp")).unwrap();
+    click(cx, window, "plugins-reload");
+    assert!(!has_plugin(cx, "q7xk2mvp"));
+    assert!(!found(cx, window, ("plugin", 1usize)));
+
+    click(cx, window, "dialog-close");
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    assert!(found(cx, window, ("plugin", 0usize)));
+    click(cx, window, ("plugin-folder-remove", 1usize));
+    assert!(!has_plugin(cx, "w5c8hz4n"));
+    assert!(!found(cx, window, ("plugin", 0usize)));
+    assert!(root.path().join("w5c8hz4n/plugin.toml").is_file());
+}
+
+#[gpui_kit::test]
+fn an_update_is_found_and_installed_after_a_failed_check_and_a_failed_install(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection;
+    use malakt_mahoz::update::{Error, Staged, Updater, Wanted};
+    use std::sync::{Arc, Mutex};
+    start(cx);
+    let (window, view) = open(cx, win(1280., 1600.));
+    let found_now: Arc<Mutex<Result<Option<Staged>, Error>>> =
+        Arc::new(Mutex::new(Err(Error::Offline("q7xk2mvp".into()))));
+    let install_fails = Arc::new(Mutex::new(true));
+    let skipped = Arc::new(Mutex::new(Vec::new()));
+    let (answer, fails, log) = (found_now.clone(), install_fails.clone(), skipped.clone());
+    cx.update(|cx| {
+        cx.set_global(Updater {
+            available: true,
+            check: Arc::new(move |wanted: Wanted| {
+                log.lock().unwrap().push(wanted.skipped);
+                answer.lock().unwrap().clone()
+            }),
+            install: Arc::new(move |_| {
+                if *fails.lock().unwrap() {
+                    Err("w5c8hz4n".to_owned())
+                } else {
+                    Ok(())
+                }
+            }),
+        });
+        malakt_mahoz::update::check_now(cx);
+    });
+    cx.run_until_parked();
+    let failed = |cx: &mut TestAppContext| !told(cx, &view).is_empty();
+    let acknowledge = |cx: &mut TestAppContext| {
+        click(cx, window, "dialog-close");
+        click(cx, window, "fault-close");
+        assert!(told(cx, &view).is_empty());
+        open_section(cx, window, &view, CustomizeSection::Update);
+    };
+    assert!(!failed(cx));
+
+    open_section(cx, window, &view, CustomizeSection::Update);
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert!(failed(cx));
+    acknowledge(cx);
+
+    *found_now.lock().unwrap() = Ok(None);
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert!(!failed(cx));
+    assert!(!has(cx, window, "update-restart"));
+
+    let root = tempfile::tempdir().unwrap();
+    *found_now.lock().unwrap() = Ok(Some(staged_update(root.path())));
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    click(cx, window, "dialog-close");
+    open_section(cx, window, &view, CustomizeSection::Update);
+    let mut restart = cx.expect_restart();
+    click(cx, window, "update-restart");
+    wait_for_update_window(cx);
+    assert!(update_window(cx).is_none());
+    assert!(restart.try_recv().unwrap().is_none());
+    assert!(failed(cx));
+    assert!(!has(cx, window, "update-restart"));
+    acknowledge(cx);
+
+    *install_fails.lock().unwrap() = false;
+    *found_now.lock().unwrap() = Ok(Some(staged_update(root.path())));
+    click(cx, window, "update-check");
+    cx.run_until_parked();
+    assert_eq!(skipped.lock().unwrap().last().unwrap(), &None);
+    assert!(!failed(cx));
+    click(cx, window, "update-restart");
+    wait_for_update_window(cx);
+    assert!(restart.try_recv().unwrap().is_some());
+}
+
+#[gpui_kit::test]
+fn attachments_added_one_after_another_stay_after_reopening_and_go_one_at_a_time(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let task = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| s.add_task_in(None, "吾輩は猫である"))
+                .unwrap()
+        })
+    });
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["q7xk2mvp.zip", "w3nq8tdz.zip", "h6pv9sne.zip"];
+    let files = names.map(|name| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        path
+    });
+    let add = |cx: &mut TestAppContext, chosen: Vec<std::path::PathBuf>| {
+        click(cx, window, "att-add");
+        cx.simulate_path_prompt_response(move |_| Some(chosen));
+        cx.run_until_parked();
+    };
+    let attached = |cx: &mut TestAppContext| -> Vec<String> {
+        store(cx, |s| s.attachments(&task.id).unwrap())
+            .into_iter()
+            .map(|a| a.name)
+            .collect()
+    };
+    let opens = |cx: &mut TestAppContext, at: usize, name: &str| {
+        click(cx, window, ("att-open", at));
+        let opened = cx.opened_paths().pop().expect("吾輩は猫である");
+        assert_eq!(opened.file_name().unwrap(), name);
+        assert_eq!(std::fs::read_to_string(opened).unwrap(), name);
+    };
+    let reopen = |cx: &mut TestAppContext| {
+        click(cx, window, "close-panel");
+        click(cx, window, ("title", 0usize));
+    };
+
+    add(cx, files[..2].to_vec());
+    add(cx, files[2..].to_vec());
+    assert_eq!(attached(cx), names);
+    reopen(cx);
+    for (at, name) in names.iter().enumerate() {
+        opens(cx, at, name);
+    }
+    opens(cx, 0, names[0]);
+
+    let saved = dir.path().join("m2vx8rjd.zip");
+    click(cx, window, ("att-save", 2usize));
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert!(!saved.exists());
+    for (at, name) in [(2usize, names[2]), (0, names[0])] {
+        click(cx, window, ("att-save", at));
+        let to = saved.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), name);
+    }
+
+    click(cx, window, ("att-del", 1usize));
+    assert_eq!(attached(cx), [names[0], names[2]]);
+    opens(cx, 1, names[2]);
+    reopen(cx);
+    add(cx, files[1..2].to_vec());
+    assert_eq!(attached(cx), [names[0], names[2], names[1]]);
+    opens(cx, 2, names[1]);
+    assert!(files.iter().all(|f| f.is_file()));
+    cx.update(|cx| assert!(view.read(cx).error.is_none()));
+}
