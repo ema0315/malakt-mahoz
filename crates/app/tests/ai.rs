@@ -21272,3 +21272,44 @@ fn the_cancel_buttons_leave_the_saved_key_and_stop_the_sign_in(cx: &mut TestAppC
     click(cx, window, "ai-chatgpt-cancel");
     assert!(stopped.load(Ordering::SeqCst));
 }
+
+#[gpui_kit::test]
+fn the_periodic_check_switch_stays_flipped_after_closing_the_settings_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    let launch = |cx: &mut TestAppContext| {
+        start_with(cx, Store::open(&path).unwrap());
+        open(cx, size(px(1600.), px(2000.)))
+    };
+    let shown =
+        |cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>, flip: bool| {
+            open_section(
+                cx,
+                window,
+                view,
+                malakt_mahoz::state::CustomizeSection::AiGithub,
+            );
+            if flip {
+                click(cx, window, "ai-watch");
+                cx.run_until_parked();
+            }
+            let mut on = None;
+            ui(cx, window, |window, _| {
+                on = window.find("ai-watch").checked();
+            });
+            click(cx, window, "dialog-close");
+            on.unwrap()
+        };
+
+    let (window, view) = launch(first);
+    let before = shown(first, window, &view, false);
+    assert_eq!(shown(first, window, &view, true), !before);
+    assert_eq!(shown(first, window, &view, false), !before);
+
+    let (window, view) = launch(second);
+    assert_eq!(shown(second, window, &view, false), !before);
+    assert_eq!(shown(second, window, &view, true), before);
+}
