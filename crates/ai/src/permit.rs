@@ -25,7 +25,6 @@ pub struct Run {
     pub auto_run: bool,
     pub strict: bool,
     pub confirms: bool,
-    pub removed: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -142,17 +141,17 @@ fn trash_harm(_: &Value, _: Option<&str>) -> Harm {
 }
 
 #[cfg(feature = "desktop")]
-fn too_many(run: &Run, args: &Value) -> bool {
-    run.removed + crate::trash::count(args) >= crate::trash::MANY
+fn bulk(args: &Value) -> bool {
+    crate::trash::bulk(args)
 }
 
 #[cfg(not(feature = "desktop"))]
-fn too_many(_: &Run, _: &Value) -> bool {
-    true
+fn bulk(_: &Value) -> bool {
+    false
 }
 
-fn holds_back(name: &str) -> bool {
-    matches!(name, RUN_SHELL | TERMINAL | GH | PAGE_TOOL)
+pub fn loses(name: &str, args: &Value) -> bool {
+    harm(name, args) == Harm::Lasting
 }
 
 fn runs_commands(call: &Call) -> bool {
@@ -167,7 +166,6 @@ pub fn must_ask(run: &Run, call: &Call) -> bool {
         || widens(call.name, call.args)
         || call.borrows
         || call.name == TRASH_FILES
-        || (holds_back(call.name) && harm(call.name, call.args) == Harm::Lasting)
         || call
             .ruled
             .is_some_and(|r| r.level == Level::Ask && r.by_command)
@@ -229,27 +227,18 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         })
     );
     let lasting = harm == Harm::Lasting;
+    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
+    if lasting && nobody && !denied {
+        return Verdict::Refuse(unwatched(&run, name));
+    }
     if name == TRASH_FILES && lasting {
-        return match (nobody, too_many(&run, args)) {
-            (true, _) => Verdict::Refuse(unwatched(&run, name)),
-            (false, true) => Verdict::Ask,
-            (false, false) => Verdict::Run,
+        return match bulk(args) {
+            true => Verdict::Ask,
+            false => Verdict::Run,
         };
     }
-    let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
-    if lasting && !denied {
-        let confirms = run.confirms && runs_commands(&call);
-        let spared = !confirms && !call.borrows;
-        let allowed = spared
-            && call
-                .ruled
-                .is_some_and(|r| r.level == Level::Auto && (r.by_command || !works));
-        return match (nobody, allowed) {
-            (false, true) => Verdict::Run,
-            (false, false) if spared && call.always && !holds_back(name) => Verdict::Run,
-            (false, false) => Verdict::Ask,
-            (true, _) => Verdict::Refuse(unwatched(&run, name)),
-        };
+    if removes(name) && !nobody && !call.borrows && call.ruled.is_none() {
+        return Verdict::Run;
     }
     if run.confirms && !nobody && !denied && runs_commands(&call) {
         return Verdict::Ask;
@@ -526,8 +515,7 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
         ),
         AUTO_RULES => malakt_core::autonomy::question(args),
         "set_ai_settings" => {
-            say!("オート実行をオンにします。オンの間、コマンドの実行を確認なしで行います。削除は確認します。")
-                .into()
+            say!("オート実行をオンにします。オンの間、コマンドの実行を確認なしで行います。").into()
         }
         other if removes(other) => {
             let about = api::tools().iter().find(|t| t.name == other);
@@ -665,27 +653,11 @@ mod tests {
         }
     }
 
-    const PC_ASKS: [&str; 21] = [
-        "delete_artifact",
-        "delete_ai_bot",
-        "delete_ai_skill",
-        "delete_schedule",
-        "delete_schedule_attachment",
-        "delete_routine",
-        "delete_catch_rule",
-        "restore_default_ai_skills",
-        "forget_for_bot",
-        "delete_task",
-        "delete_workspace",
-        "delete_person",
-        "delete_comment",
-        "delete_attachment",
-        "revoke_tickets",
+    const PC_ASKS: [&str; 5] = [
         "run_shell",
         "run_agent",
         "run_agents",
         "import_data",
-        "delete_theme",
         "set_auto_rules",
     ];
 
@@ -714,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn the_operations_that_ask_on_the_phone_still_ask() {
+    fn the_phone_asks_for_commands_and_not_for_removals() {
         let phone = Run {
             strict: true,
             ..Run::default()
@@ -737,10 +709,11 @@ mod tests {
             "revoke_tickets",
             "restore_default_ai_skills",
             "forget_for_bot",
-            RUN_SHELL,
-            GH,
         ];
         for name in removing {
+            assert_eq!(judge(phone, call(name, &args)), Verdict::Run, "{name}");
+        }
+        for name in [RUN_SHELL, GH] {
             assert_eq!(judge(phone, call(name, &args)), Verdict::Ask, "{name}");
         }
         for name in ["create_task", "update_task", "add_comment"] {
@@ -778,15 +751,6 @@ mod tests {
         };
         let args = json!({"action": "send", "id": 7});
         assert_eq!(judge(auto, call("update_task", &args)), Verdict::Run);
-        assert_eq!(judge(auto, call("delete_task", &args)), Verdict::Ask);
-        let mut removed = call("delete_task", &args);
-        removed.always = true;
-        assert_eq!(judge(Run::default(), removed), Verdict::Run);
-        let rm = json!({"command": "rm k3vb8wza"});
-        let mut command = call(RUN_SHELL, &rm);
-        command.always = true;
-        assert_eq!(judge(auto, command), Verdict::Ask);
-        assert!(must_ask(&Run::default(), &command));
         let mut one = call(TERMINAL, &args);
         one.always = true;
         assert_eq!(judge(Run::default(), one), Verdict::Run);
@@ -886,33 +850,63 @@ mod tests {
     }
 
     #[test]
-    fn ten_files_in_one_job_ask_before_they_go_to_the_trash() {
+    fn only_a_bulk_delete_far_beyond_the_expected_number_asks() {
         let dir = std::env::temp_dir().join(format!("q7xk2mvp-{}", malakt_core::new_id()));
-        std::fs::write(&dir, "k3v").unwrap();
-        let args = json!({"paths": [dir.to_string_lossy()]});
-        let after = |removed| Run {
-            removed,
-            ..Run::default()
-        };
-        assert_eq!(judge(after(8), call(TRASH_FILES, &args)), Verdict::Run);
-        assert_eq!(judge(after(9), call(TRASH_FILES, &args)), Verdict::Ask);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 0..10 {
+            std::fs::write(dir.join(n.to_string()), "k3v").unwrap();
+        }
+        let path = dir.to_string_lossy();
+        let expected = json!({"paths": [path], "expected": 10});
+        let surprising = json!({"paths": [path], "expected": 1});
+        for auto_run in [false, true] {
+            let run = Run {
+                auto_run,
+                ..Run::default()
+            };
+            assert_eq!(judge(run, call(TRASH_FILES, &expected)), Verdict::Run);
+            assert_eq!(judge(run, call(TRASH_FILES, &surprising)), Verdict::Ask);
+        }
         let routine = Run {
             instructed: true,
             ..Run::default()
         };
-        assert!(refused(judge(routine, call(TRASH_FILES, &args))).contains("ルーティン"));
-        std::fs::remove_file(dir).unwrap();
+        assert!(refused(judge(routine, call(TRASH_FILES, &expected))).contains("ルーティン"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn parallel_work_runs_commands_and_asks_before_deleting() {
+    fn a_removal_asks_neither_with_auto_run_on_nor_off() {
+        let item = json!({"id": "k3vb8wza"});
+        let rm = json!({"command": "rm k3vb8wza"});
+        for auto_run in [false, true] {
+            let run = Run {
+                auto_run,
+                ..Run::default()
+            };
+            for tool in api::tools().iter().filter(|tool| removes(tool.name)) {
+                assert_eq!(
+                    judge(run, call(tool.name, &item)),
+                    Verdict::Run,
+                    "{}",
+                    tool.name
+                );
+            }
+            let command = if auto_run { Verdict::Run } else { Verdict::Ask };
+            assert_eq!(judge(run, call(RUN_SHELL, &rm)), command);
+            assert!(!must_ask(&run, &call(RUN_SHELL, &rm)));
+        }
+    }
+
+    #[test]
+    fn parallel_work_runs_commands_and_removes_without_asking() {
         let args = json!({});
         let parallel = Run {
             parallel: true,
             ..Run::default()
         };
         assert_eq!(judge(parallel, call(RUN_AGENT, &args)), Verdict::Run);
-        assert_eq!(judge(parallel, call("delete_task", &args)), Verdict::Ask);
+        assert_eq!(judge(parallel, call("delete_task", &args)), Verdict::Run);
     }
 
     #[test]
@@ -945,22 +939,6 @@ mod tests {
         assert_eq!(judge(plain, ask), Verdict::Ask);
         assert_eq!(judge(parallel, ask), Verdict::Ask);
         assert_eq!(judge(auto, ask), Verdict::Run);
-        let rm = json!({"command": "rm k3vb8wza"});
-        let mut removing = call(RUN_SHELL, &rm);
-        for run in [plain, auto, parallel] {
-            assert_eq!(judge(run, removing), Verdict::Ask);
-        }
-        assert!(refused(judge(routine, removing)).contains("ルーティン"));
-        removing.ruled = Some(Ruled {
-            level: Level::Auto,
-            by_command: false,
-        });
-        assert_eq!(judge(auto, removing), Verdict::Ask);
-        removing.ruled = Some(Ruled {
-            level: Level::Auto,
-            by_command: true,
-        });
-        assert_eq!(judge(auto, removing), Verdict::Run);
         let gone_all = json!({"command": "rm -rf /etc"});
         assert!(matches!(
             judge(auto, call(RUN_SHELL, &gone_all)),

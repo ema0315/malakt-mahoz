@@ -78,7 +78,6 @@ impl Talk {
         tools: &dyn Tools,
         tell: &dyn Fn(Step),
     ) -> Result<(), Halt> {
-        self.removed = 0;
         let after_words = Cell::new(false);
         let replied = Cell::new(false);
         let tell = |step: Step| {
@@ -318,14 +317,14 @@ impl Talk {
                 } else if lone == Some(at) {
                     Err(Fault::Failed(peers::LONE_SPLIT.into()))
                 } else if is_pool(&call.name) {
-                    allow(tools, call, 0)
+                    allow(tools, call)
                         .and_then(|()| self.use_pool(&call.name, &call.args).map_err(Fault::Failed))
                 } else {
                     match asked {
                         Some(asked) => asked
                             .join()
                             .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                        None => self.attempt_counted(tools, call),
+                        None => attempt(tools, call),
                     }
                 };
                 only_reacted &= call.name == REACT && done.is_ok();
@@ -372,16 +371,6 @@ impl Talk {
         } else {
             Used::Tools
         })
-    }
-
-    fn attempt_counted(&mut self, tools: &dyn Tools, call: &ToolCall) -> Outcome {
-        let files = trashed_by(call);
-        let done = attempt_after(tools, call, self.removed);
-        self.removed += match done {
-            Ok(_) => files,
-            Err(_) => files.saturating_sub(trashed_by(call)),
-        };
-        done
     }
 
     fn keep_result(&mut self, call: &ToolCall, done: Result<String, String>) {
@@ -448,19 +437,6 @@ fn is_shown(call: &ToolCall) -> bool {
     call.name != REACT && call.name != CHOICE && call.name != toolbox::DELEGATE
 }
 
-#[cfg(feature = "desktop")]
-fn trashed_by(call: &ToolCall) -> usize {
-    match call.name == tools::TRASH_FILES {
-        true => crate::trash::count(&call.args),
-        false => 0,
-    }
-}
-
-#[cfg(not(feature = "desktop"))]
-fn trashed_by(_: &ToolCall) -> usize {
-    0
-}
-
 static TRASH_FAILED: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
@@ -472,27 +448,25 @@ fn trash_failed() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<S
 
 fn trash_instead(tools: &dyn Tools, call: &ToolCall) -> Option<String> {
     let command = call.args["command"].as_str()?;
-    let deletes = call.name == tools::RUN_SHELL && crate::harm::deletes_files(command);
+    let deletes = call.name == tools::RUN_SHELL
+        && crate::harm::deletes_files(command)
+        && permit::loses(&call.name, &call.args);
     if !deletes || !tools.all().iter().any(|t| t.name == tools::TRASH_FILES) {
         return None;
     }
     (!trash_failed().remove(&tools.bot())).then(|| {
         format!(
-            "このコマンドは実行していません。同じコマンドをもう一度呼んでも実行しません。ファイルの削除は {} に絶対パスを渡してください。10 個より少なければ、確認なしでごみ箱へ移せます。上書きで足りるときは消さないでください。",
+            "このコマンドは実行していません。同じコマンドをもう一度呼んでも実行しません。ファイルの削除は {} に絶対パスを渡してください。expected に消える見込みのファイル数を渡せば、確認なしでごみ箱へ移せます。上書きで足りるときは消さないでください。",
             tools::TRASH_FILES
         )
     })
 }
 
 fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
-    attempt_after(tools, call, 0)
-}
-
-fn attempt_after(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Outcome {
     if call.name == toolbox::READ_TOOLS {
         return toolbox::read(&tools.all(), &call.args).map_err(Fault::Failed);
     }
-    allow(tools, call, removed)?;
+    allow(tools, call)?;
     let done = tools.run(call);
     if call.name == tools::TRASH_FILES {
         match done {
@@ -503,9 +477,8 @@ fn attempt_after(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Outcome 
     done.map_err(Fault::Failed)
 }
 
-fn allow(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Result<(), Fault> {
-    let (mut run, asked) = tools.permit(call);
-    run.removed = removed;
+fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
+    let (run, asked) = tools.permit(call);
     #[cfg(feature = "desktop")]
     if let Some(cli) = (call.name == tools::RUN_SHELL && !run.read_only)
         .then(|| call.args["command"].as_str())
@@ -515,7 +488,9 @@ fn allow(tools: &dyn Tools, call: &ToolCall, removed: usize) -> Result<(), Fault
         return Err(Fault::Failed(crate::agent::shell_work_refusal(cli)));
     }
     let verdict = permit::judge(run, asked);
-    if verdict == Verdict::Ask && !run.confirms && asked.ruled.is_none() {
+    let watched = !run.automatic && !run.instructed;
+    let refused = matches!(verdict, Verdict::Refuse(_));
+    if !refused && watched && !run.confirms && asked.ruled.is_none() {
         if let Some(why) = trash_instead(tools, call) {
             return Err(Fault::Failed(why));
         }

@@ -239,16 +239,15 @@ fn a_bot_is_asked_with_its_own_model_and_depth() {
 }
 
 #[test]
-fn deleting_asks_first_even_when_auto_run_is_on() {
+fn deleting_a_task_never_asks() {
     for auto in ["0", "1"] {
         let mut desk = Desk::new();
         let id = add_task(&mut desk, String::new());
         desk.store.set_setting("ai.auto_run", Some(auto)).unwrap();
         let (url, _) = service(vec![calls("delete_task", json!({"id": id})), says("k5")]);
-        let (turns, asked) = talk(&mut desk, &url, false);
-        assert_eq!(asked, 1);
-        assert_eq!(turns[1]["e"], true);
-        assert!(desk.store.task(&id).is_ok());
+        let (_, asked) = talk(&mut desk, &url, false);
+        assert_eq!(asked, 0);
+        assert!(desk.store.task(&id).is_err());
     }
 }
 

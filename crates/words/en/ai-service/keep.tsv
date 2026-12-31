@@ -74,4 +74,4 @@ crates/ai/src/talk/seeing.rs	画像を見られない相手の代わりに、画
 crates/ai/src/talk/seeing.rs	この画像の内容を伝えてください。
 crates/ai/src/talk/seeing.rs	このモデルは画像を読めず、ほかのモデルでも読めませんでした
 crates/ai/src/talk/seeing.rs	{seer} が読んだ内容:\n{text}
-crates/ai/src/talk/using.rs	このコマンドは実行していません。同じコマンドをもう一度呼んでも実行しません。ファイルの削除は {} に絶対パスを渡してください。10 個より少なければ、確認なしでごみ箱へ移せます。上書きで足りるときは消さないでください。
+crates/ai/src/talk/using.rs	このコマンドは実行していません。同じコマンドをもう一度呼んでも実行しません。ファイルの削除は {} に絶対パスを渡してください。expected に消える見込みのファイル数を渡せば、確認なしでごみ箱へ移せます。上書きで足りるときは消さないでください。

@@ -75,7 +75,6 @@ impl Talk {
         };
         let briefed = worker.turns.len();
         worker.lean = true;
-        worker.removed = self.removed;
         self.works += 1;
         let base = self.works * 1000;
         let report = RefCell::new(String::new());
@@ -115,7 +114,6 @@ impl Talk {
             worker.turns.extend(steered.iter().cloned());
             heard.extend(steered);
         };
-        self.removed = worker.removed;
         let log = log(&worker.turns[briefed..]);
         let report = report.into_inner();
         let report = match report.trim() {

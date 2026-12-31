@@ -203,7 +203,7 @@ fn tools_run_in_order_until_the_bot_answers_in_words() {
 
 #[test]
 fn a_tool_that_needs_a_yes_runs_only_after_it() {
-    let delete = || vec![reply("", &[("delete_task", json!({}))]), reply(TEXT, &[])];
+    let delete = || vec![reply("", &[("import_data", json!({}))]), reply(TEXT, &[])];
     for (allow, ran, state, output) in [
         (
             true,
@@ -218,7 +218,7 @@ fn a_tool_that_needs_a_yes_runs_only_after_it() {
             ..Mock::default()
         };
         let (_, turns, steps) = answer(&tools, delete());
-        assert_eq!(*tools.asked.lock().unwrap(), ["delete_task"]);
+        assert_eq!(*tools.asked.lock().unwrap(), ["import_data"]);
         assert_eq!(tools.ran.lock().unwrap().len(), ran);
         assert_eq!(states(&steps)[1], (0, state));
         assert_eq!(results(&turns), [output]);
@@ -650,7 +650,7 @@ fn an_agent_nobody_watches_does_its_tool_work_and_reports_in_one_conversation() 
     let tools = Mock::default();
     let calls =
         "```malakt-tool\n{\"name\": \"list_tasks\", \"arguments\": {\"gives\": \"m9z4q\"}}\n```\n\
-                 ```malakt-tool\n{\"name\": \"delete_task\"}\n```";
+                 ```malakt-tool\n{\"name\": \"import_data\"}\n```";
     let answers = vec![json!({ "result": calls }), json!({ "result": TEXT })];
     let (bodies, turns) = unwatched(Wire::Cursor, &tools, answers);
     assert_eq!(bodies.len(), 2);
@@ -659,7 +659,7 @@ fn an_agent_nobody_watches_does_its_tool_work_and_reports_in_one_conversation() 
     assert!(prompt.contains("- read_tools:"));
     assert!(!prompt.contains("- delegate:"));
     assert_eq!(*tools.ran.lock().unwrap(), ["list_tasks"]);
-    assert_eq!(*tools.asked.lock().unwrap(), ["delete_task"]);
+    assert_eq!(*tools.asked.lock().unwrap(), ["import_data"]);
     assert_eq!(results(&turns), [("m9z4q", false), (DENIED, true)]);
 }
 
