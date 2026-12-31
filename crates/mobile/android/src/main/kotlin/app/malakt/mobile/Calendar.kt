@@ -273,9 +273,8 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
     val ready get() = pairs.any { calendar(it) != null && it.spaces.isNotEmpty() }
     fun calendar(pair: CalendarPair) = calendars.firstOrNull { it.id == pair.calendar }
 
-    private fun mark(calendar: String) = "synced.$profile.$calendar"
     private fun held(calendar: String) = "held.$profile.$calendar"
-    private val due get() = pairs.filter { it.spaces.isNotEmpty() && !links.contains(held(it.calendar)) && (links.contains(mark(it.calendar)) || ties(it.calendar).isNotEmpty()) }
+    private val due get() = pairs.filter { it.spaces.isNotEmpty() && !links.contains(held(it.calendar)) }
     val synced get() = due.isNotEmpty()
     fun checked(pair: CalendarPair, place: JSONObject) = pair.spaces.any { it == EVERYWHERE || it == place.text("id") || it in place.strings("within") }
 
@@ -335,10 +334,14 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
                     val calendar = calendar(pair) ?: continue
                     if (pair.spaces.isEmpty()) continue
                     sync(pair, calendar)
-                    links.edit().remove(held(pair.calendar)).apply()
                 }
             }
         } finally { m.run { m.load() } }
+    }
+
+    fun unhold() {
+        links.edit().apply { for (pair in pairs) remove(held(pair.calendar)) }.apply()
+        m.agenda.soon()
     }
 
     suspend fun follow(): Int {
@@ -368,7 +371,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
             profile,
         )
         val prefix = "$profile.${pair.calendar}."
-        links.edit().putBoolean(mark(pair.calendar), true).apply { for ((key, link) in made.map("links")) putString(prefix + key, link) }.apply()
+        links.edit().apply { for ((key, link) in made.map("links")) putString(prefix + key, link) }.apply()
         for (write in made.rows("writes")) {
             val id = write.text("id")
             if (id.isNotEmpty() && !alive(resolver, pair.calendar, id)) continue
@@ -399,6 +402,7 @@ fun CalendarSetting(m: Mobile) {
     val needs = arrayOf(READ_CALENDAR, WRITE_CALENDAR)
     val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) { given -> if (given.values.all { it }) plan.add() else plan.refuse() }
     LaunchedEffect(plan) { if (plan.pairs.isNotEmpty() && allowed(context)) plan.start() }
+    DisposableEffect(plan) { onDispose { plan.unhold() } }
     Stack(Modifier.fillMaxWidth().testTag("calendar"), s(3)) {
         for (pair in plan.pairs) key(pair.calendar) { Tie(m, plan, pair) }
         Wrap {
