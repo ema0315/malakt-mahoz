@@ -772,7 +772,7 @@ mod tests {
         assert!(queue.first().is_none());
         assert_eq!(
             queue.take_notes(),
-            [STOPPED_NOTE, &unread_note("名前はまだ無い")]
+            [STOPPED_NOTE.to_owned(), unread_note("名前はまだ無い")]
         );
         assert_eq!(queue.wait_of(first), None);
         assert!(queue.take_notes().is_empty());

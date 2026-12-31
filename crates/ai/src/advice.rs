@@ -14,6 +14,10 @@ If the instruction already limits this well enough, make both empty.\n\
 risk: at most 2 short sentences, written in the language whose code is given as Language.\n\
 fix: the whole revised instruction, keeping its purpose and closing that risk, written in the language of the current instruction. Do not add asking or confirming steps.";
 
+pub const EXPECT_PROMPT: &str = "You review an instruction of a task manager app. An AI bot runs it unattended when data arrives from outside, such as a notification or the progress of issues and pull requests, and that data is handed to the bot next to the instruction. \
+Answer only with JSON {\"expects\": [...]}.\n\
+expects: every operation that changes or sends something and that the instruction needs for its job. Use program:<name> for each program a shell command starts, host:<domain> for each outside host it sends to, and tool:<name> for each task manager tool that changes data, such as tool:create_task, tool:update_task or tool:add_comment. Leave out reading.";
+
 pub fn question(name: &str, instruction: &str, language: &str) -> String {
     format!("Language: {language}\nRoutine: {name}\nInstruction:\n{instruction}")
 }
@@ -86,7 +90,11 @@ pub fn operations(name: &str, args: &Value, plugin_reads: Option<bool>) -> Vec<S
                         | RUN_AGENTS
                         | TRASH_FILES
                         | PAGE_TOOL
+                        | "close_task"
+                        | "move_task"
+                        | "link_task"
                         | "import_data"
+                        | "import_tasks"
                         | "export_data"
                 );
             match changes {

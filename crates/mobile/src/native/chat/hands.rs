@@ -461,7 +461,7 @@ impl Tools for Hands<'_, '_> {
 
     fn surprise(&self, call: &ToolCall) -> Vec<String> {
         let (run, asked) = self.permit(call);
-        if !run.hooked {
+        if !(run.hooked || run.automatic || run.instructed) {
             return Vec::new();
         }
         let expected = held(self.store).expected_in(&self.turn.chat);

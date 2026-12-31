@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(model, "n3v8qd");
         assert!(last(&asked).starts_with("薄暗いじめじめ"));
         assert!(last(&asked).contains(&peers::sent_by("m2c7yd")));
-        assert!(last(&asked).contains(&peers::users_words("吾輩は猫である。")));
+        assert!(last(&asked).contains("「吾輩は猫である。」"));
         let rows = done["history"].as_array().unwrap();
         let kinds: Vec<_> = rows.iter().map(|row| row["k"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["user", "tool", "thread", "assistant"]);

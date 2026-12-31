@@ -2563,7 +2563,7 @@ fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_periodic_check_deletes_and_runs_commands_without_asking(cx: &mut TestAppContext) {
+fn the_periodic_check_asks_only_before_work_outside_its_instruction(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 60);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
@@ -2572,7 +2572,11 @@ fn the_periodic_check_deletes_and_runs_commands_without_asking(cx: &mut TestAppC
     world.tool("t1", "delete_task", json!({"id": task}));
     world.tool("t2", "run_shell", json!({"command": "echo never"}));
     world.reply(text_reply("削除しました。"));
-    tick(cx, 60);
+    cx.executor().advance_clock(Duration::from_secs(60 * 60));
+    allow_the_delete(cx);
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && world.sent().len() == 3
+    });
     assert!(all_tasks(cx).is_empty());
     assert!(read(cx, |s| s.pending.is_none()));
     let sent = world.sent();
@@ -18556,6 +18560,14 @@ fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppC
     wait_terminal(cx, id, "got-1b5b420d-end");
 }
 
+fn allow_the_delete(cx: &mut TestAppContext) {
+    wait(cx, "とんと見当がつかぬ", |s| s.pending.is_some());
+    let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
+    assert!(asked.contains("delete_task"), "{asked}");
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.answer(ai::Decision::Allow, cx)));
+}
+
 fn catch_rule(cx: &mut TestAppContext, app: &str, prompt: &str) -> malakt_core::catch::CatchRule {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -18639,7 +18651,7 @@ fn a_notification_no_rule_takes_is_only_listed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_caught_run_deletes_and_runs_commands_without_asking(cx: &mut TestAppContext) {
+fn a_caught_run_asks_only_before_work_outside_the_rule(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
@@ -18649,6 +18661,7 @@ fn a_caught_run_deletes_and_runs_commands_without_asking(cx: &mut TestAppContext
     world.tool("t2", "run_shell", json!({"command": "echo never"}));
     world.reply(text_reply("削除しました。"));
     hear(cx, "r4tn", "w8dz", "c6ni");
+    allow_the_delete(cx);
     wait(
         cx,
         "どこで生れたかとんと見当がつかぬ",

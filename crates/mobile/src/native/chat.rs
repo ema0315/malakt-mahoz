@@ -1870,10 +1870,8 @@ mod tests {
                 ))),
                 "{told}"
             );
-            assert!(
-                told.contains(&format!("{}h8mk45", tools::SAID_BY_USER)),
-                "{told}"
-            );
+            let root = format!("{}h8mk45", tools::SAID_BY_USER);
+            assert!(told.contains(&root), "{told}");
             Ok("とんと見当がつかぬ".into())
         })
         .unwrap();
