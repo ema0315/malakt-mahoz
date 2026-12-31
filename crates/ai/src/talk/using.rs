@@ -55,6 +55,7 @@ pub enum ToolState {
 enum Fault {
     Denied,
     Failed(String),
+    Unexplained,
 }
 
 type Outcome = Result<String, Fault>;
@@ -282,8 +283,11 @@ impl Talk {
             stopped.set(stopped.get() || line.stopped());
             stopped.get()
         };
+        let bounced: Vec<bool> = calls.iter().map(|call| bounces(tools, call)).collect();
         if !is_stopped() {
-            (0..calls.len()).for_each(|at| state(at, ToolState::Running));
+            (0..calls.len())
+                .filter(|at| !bounced[*at])
+                .for_each(|at| state(at, ToolState::Running));
         }
         std::thread::scope(|scope| {
             let mut asked = HashMap::new();
@@ -331,22 +335,27 @@ impl Talk {
                 };
                 only_reacted &= call.name == REACT && done.is_ok();
                 let stopped = done.is_err() && is_stopped();
-                state(
-                    at,
-                    match &done {
-                        Ok(output) => ToolState::Done(output.clone()),
-                        Err(_) if stopped => {
-                            ToolState::Failed(malakt_words::tell(STOPPED_SHOWN).into())
-                        }
-                        Err(Fault::Denied) => ToolState::Denied,
-                        Err(Fault::Failed(e)) => {
-                            ToolState::Failed(tools::shown_failure(&call.name, e))
-                        }
-                    },
-                );
+                let shown = match &done {
+                    Ok(output) => Some(ToolState::Done(output.clone())),
+                    Err(_) if stopped => {
+                        Some(ToolState::Failed(malakt_words::tell(STOPPED_SHOWN).into()))
+                    }
+                    Err(Fault::Denied) => Some(ToolState::Denied),
+                    Err(Fault::Failed(e)) => {
+                        Some(ToolState::Failed(tools::shown_failure(&call.name, e)))
+                    }
+                    Err(Fault::Unexplained) => None,
+                };
+                if let Some(shown) = shown {
+                    if bounced[at] {
+                        state(at, ToolState::Running);
+                    }
+                    state(at, shown);
+                }
                 let done = done.map_err(|fault| match fault {
                     _ if stopped => STOPPED.to_owned(),
                     Fault::Denied => DENIED.to_owned(),
+                    Fault::Unexplained => permit::explain_first(),
                     Fault::Failed(e) => match toolbox::mismatch(&call.name, &call.args) {
                         Some(how) => format!("{e}\n{how}"),
                         None => e,
@@ -481,6 +490,13 @@ fn attempt(tools: &dyn Tools, call: &ToolCall) -> Outcome {
     done.map_err(Fault::Failed)
 }
 
+fn bounces(tools: &dyn Tools, call: &ToolCall) -> bool {
+    permit::unexplained(&call.name, &call.args) && {
+        let (run, asked) = tools.permit(call);
+        permit::judge(run, asked) == Verdict::Ask
+    }
+}
+
 fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
     let (run, asked) = tools.permit(call);
     #[cfg(feature = "desktop")]
@@ -501,9 +517,7 @@ fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
     }
     match verdict {
         Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
-        Verdict::Ask if permit::unexplained(&call.name, &call.args) => {
-            Err(Fault::Failed(permit::explain_first()))
-        }
+        Verdict::Ask if permit::unexplained(&call.name, &call.args) => Err(Fault::Unexplained),
         Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
         Verdict::Ask | Verdict::Run => Ok(()),
     }

@@ -315,9 +315,10 @@ fn a_command_without_an_explanation_goes_back_to_the_bot_instead_of_asking() {
         command(json!({"command": "rm /q7xk2mvp/k3vb8wza", "explain": "h4n8wz"})),
         reply(TEXT, &[]),
     ];
-    let (_, turns, _) = answer(&tools, calls);
+    let (_, turns, steps) = answer(&tools, calls);
     assert!(results(&turns)[0].1);
     assert_eq!(*tools.asked.lock().unwrap(), ["run_shell"]);
+    assert_eq!(states(&steps).len(), 2);
 }
 
 #[test]
