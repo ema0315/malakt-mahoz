@@ -5115,6 +5115,71 @@ open class NativeTest : Screens() {
         }
     }
 
+    private fun commented(id: String, body: String) =
+        ask(screen("task", "id" to id)).rows("timeline").firstOrNull { it.text("body") == body }?.text("id").orEmpty()
+
+    private fun workspaceOf(id: String) = ask(native("edit", "kind" to "task", "id" to id)).obj("values").text("workspace")
+
+    private fun entered(tag: String, text: String) {
+        type(tag, text)
+        ui.onNodeWithTag(tag).performImeAction()
+        ready()
+    }
+
+    @Test fun thePartsOfATaskAreWrittenAndTwoTasksAreMovedAndDeleted() {
+        val other = change("new_workspace").text("id")
+        change("rename_workspace", "id" to other, "text" to "s6pj2w")
+        workspaceShown("h3qd7m")
+        val ids = listOf("b6wt2k", "n5rj8c").map(::writtenInTheList)
+        val id = ids.first()
+        fun task() = ask(screen("task", "id" to id))
+        on { window.go(Place("list", "all")) }
+        tap("task:$id")
+        type("composer", "w8kd3n")
+        tap("comment-send")
+        until { commented(id, "w8kd3n").isNotEmpty() }
+        val comment = commented(id, "w8kd3n")
+        tap("bubble:$comment")
+        tap("編集")
+        until { ui.onAllNodes(hasTestTag("composer") and hasText("w8kd3n")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasTestTag("composer") and hasText("w8kd3n")).performTextReplacement("j2vc9t")
+        ready()
+        tap("edit-save")
+        until { commented(id, "j2vc9t") == comment }
+        tap("bubble:$comment")
+        tap("削除")
+        until { commented(id, "j2vc9t").isEmpty() }
+
+        entered("subtask-input", "r4mz7q")
+        until { task().obj("subtasks").rows("rows").firstOrNull()?.text("title") == "r4mz7q" }
+        val sub = task().obj("subtasks").rows("rows").first().text("id")
+        tap("subtask:$sub")
+        until { m.window.task == sub }
+        tap("detail-close")
+        tap("task:$id")
+
+        entered("label-input", "k9tq4z")
+        await("unlabel:k9tq4z")
+        tap("unlabel:k9tq4z")
+        until { !shown("unlabel:k9tq4z") }
+
+        tap("URL を追加")
+        entered("url-input", "https://q7xk2mvp.example/x2hv7c")
+        until { task().rows("urls").isNotEmpty() }
+        tap("unlink:${task().rows("urls").first().text("label")}")
+        until { task().rows("urls").isEmpty() }
+        tap("detail-close")
+
+        for (one in ids) tap("pick:$one")
+        tap("移動")
+        tap("place:$other")
+        until { ids.all { workspaceOf(it) == other } && m.window.picked.isEmpty() }
+        for (one in ids) tap("pick:$one")
+        tap("削除")
+        tap("confirm")
+        until { idOf("b6wt2k").isEmpty() && idOf("n5rj8c").isEmpty() && m.window.picked.isEmpty() }
+    }
+
     @Test fun theCalendarAndTheTasksFollowEachOtherWithoutTheSyncButton() = withCalendar { calendar ->
         val resolver = app.contentResolver
         val space = workspaceShown("h3qd7m")
