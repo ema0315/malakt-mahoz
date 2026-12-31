@@ -15971,3 +15971,161 @@ fn a_failed_reply_is_followed_by_a_new_send_and_the_chat_comes_back(cx: &mut Tes
         assert!(items.contains(text), "{text}: {items}");
     }
 }
+
+fn focused_bot_pane(cx: &mut TestAppContext, panes: &Entity<MainView>) -> Entity<AiPane> {
+    cx.update(|cx| {
+        let panes = panes.read(cx);
+        panes.children[&panes.layout.focus()]
+            .read(cx)
+            .bot_pane
+            .clone()
+            .expect("bot のペイン")
+    })
+}
+
+#[gpui_kit::test]
+fn typing_stays_with_the_pane_through_swap_zoom_resize_tabs_and_copies(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, chat) = open_bots_window(cx);
+    set_bot(cx, &world.a.id);
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+    prefixed(cx, window, "v");
+    let right = pick_new_pane(cx, window, &panes, &world.b.name);
+    let talks = [&chat, &right];
+    let width = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let layout = &panes.read(cx).layout;
+            let at = layout.focus();
+            let rects = layout.rects();
+            let rect = rects.iter().find(|(id, _)| *id == at).unwrap().1;
+            (rect.x, rect.w)
+        })
+    };
+
+    let before = width(cx);
+    prefixed(cx, window, "shift-h");
+    assert!(width(cx).0 < before.0);
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "q7xk1"),
+        [false, true]
+    );
+
+    prefixed(cx, window, "z");
+    assert!(cx.update(|cx| panes.read(cx).layout.zoomed()));
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "y9fz2"),
+        [false, true]
+    );
+    prefixed(cx, window, "z");
+    assert!(!cx.update(|cx| panes.read(cx).layout.zoomed()));
+
+    let before = width(cx);
+    prefixed(cx, window, "r");
+    cx.simulate_keystrokes(window, "l");
+    ui(cx, window, |_, _| {});
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    assert!(width(cx).1 > before.1);
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "w4kd3"),
+        [false, true]
+    );
+
+    prefixed(cx, window, "t");
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert_eq!(pane_count(cx, &panes), 3);
+    let tab = focused_bot_pane(cx, &panes);
+    let three = [&chat, &right, &tab];
+    prefixed(cx, window, "p");
+    assert_eq!(
+        said_by_keys(cx, window, &world, &three, "m2pv4"),
+        [false, true, false]
+    );
+    prefixed(cx, window, "n");
+    assert_eq!(
+        said_by_keys(cx, window, &world, &three, "j8tn5"),
+        [false, false, true]
+    );
+
+    prefixed(cx, window, "d");
+    assert_eq!(pane_count(cx, &panes), 4);
+    let copy = focused_bot_pane(cx, &panes);
+    assert_eq!(said_by_keys(cx, window, &world, &[&copy], "c5rb6"), [true]);
+    prefixed(cx, window, "x");
+    assert_eq!(pane_count(cx, &panes), 3);
+
+    let windows = cx.update(|cx| cx.windows().len());
+    prefixed(cx, window, "w");
+    assert_eq!(pane_count(cx, &panes), 2);
+    assert_eq!(cx.update(|cx| cx.windows().len()), windows + 1);
+}
+
+#[gpui_kit::test]
+fn a_bot_pressed_in_the_main_window_takes_what_is_typed_next(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (main, view) = open(cx);
+    let order: Vec<String> =
+        cx.update(|cx| view.read(cx).bots.iter().map(|b| b.id.clone()).collect());
+    let row = |id: &str| {
+        order
+            .iter()
+            .position(|b| b == id)
+            .expect("左のメニューの行")
+    };
+    let (bots, chat) = open_bots_window(cx);
+    set_bot(cx, &world.a.id);
+    let panes = cx
+        .update_window(bots, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    ui(cx, bots, |window, cx| {
+        window.activate_window();
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+    prefixed(cx, bots, "v");
+    let right = pick_new_pane(cx, bots, &panes, &world.b.name);
+    let talks = [&chat, &right];
+
+    for (bot, text, went) in [
+        (&world.a, "q7xk1", [true, false]),
+        (&world.b, "y9fz2", [false, true]),
+        (&world.a, "w4kd3", [true, false]),
+    ] {
+        ui(cx, main, |window, _| window.activate_window());
+        click(cx, main, ("bot", row(&bot.id)));
+        assert_eq!(cx.update(|cx| cx.active_window()), Some(bots), "{text}");
+        assert_eq!(said_by_keys(cx, bots, &world, &talks, text), went);
+    }
+
+    drop((chat, panes, right));
+    cx.update_window(bots, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let (bots, chat) = open_bots_window(cx);
+    let (_, panes) = bots_window_panes(cx, bots);
+    let panes = panes.expect("ペインが戻る");
+    let right = cx.update(|cx| {
+        let panes = panes.read(cx);
+        panes
+            .children
+            .values()
+            .find_map(|child| child.read(cx).bot_pane.clone())
+            .expect("bot のペイン")
+    });
+    ui(cx, main, |window, _| window.activate_window());
+    click(cx, main, ("bot", row(&world.b.id)));
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(bots));
+    assert_eq!(
+        said_by_keys(cx, bots, &world, &[&chat, &right], "m2pv4"),
+        [false, true]
+    );
+}
