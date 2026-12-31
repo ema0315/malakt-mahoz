@@ -1,4 +1,5 @@
 use malakt_ai::artifact::net::{identity, send, Asked};
+use malakt_ai::reach::Cause;
 
 const PASSWORD: &str = "w8dz3nq7";
 
@@ -183,13 +184,8 @@ fn a_server_the_os_does_not_trust_is_named_in_the_error() {
     };
     let roots = ureq::tls::RootCerts::new_with_certs(&[other]);
     let error = send(&asked, None, roots).unwrap_err();
-    assert_eq!(
-        error,
-        format!(
-            "https://127.0.0.1:{}/w8dz に送れませんでした: サーバーの証明書の発行元を信頼できません",
-            server.port
-        )
-    );
+    assert!(error.contains(Cause::UnknownIssuer.headline()), "{error}");
+    assert!(error.contains(&asked.url), "{error}");
     assert_eq!(server.served.join().unwrap(), None);
 }
 

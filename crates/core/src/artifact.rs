@@ -103,6 +103,13 @@ pub struct Composition {
     pub parts: Vec<Part>,
 }
 
+pub fn rewritten_while_writing(title: &str) -> String {
+    say!(
+        "「{title}」が、書いている間にほかの場所で書き換えられました",
+        title
+    )
+}
+
 pub fn not_composition(e: impl std::fmt::Display) -> String {
     format!("組み合わせのアーティファクトの中身は、frame と parts の JSON にしてください: {e}")
 }
@@ -817,10 +824,7 @@ impl Store {
             }
             let now = self.artifact(&edit.id)?;
             if now.updated_at != edit.at {
-                return Err(Error::Invalid(say!(
-                    "「{title}」が、書いている間にほかの場所で書き換えられました",
-                    title = now.title
-                )));
+                return Err(Error::Invalid(rewritten_while_writing(&now.title)));
             }
             let body = match (&edit.wrote, now.kind) {
                 (Wrote::Blocks(pieces), Kind::Markdown) => {
