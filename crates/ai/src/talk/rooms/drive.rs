@@ -449,7 +449,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.title = None;
     room.close_own_ask();
     if redirected || done != Err(Halt::Stopped) {
-        room.queue.release_all();
+        room.queue.release_at_answer_end();
     }
     room.slots.clear();
     room.placed.clear();
@@ -938,6 +938,10 @@ impl Line for Seat {
 impl Tools for Seat {
     fn bot(&self) -> String {
         self.uses.bot()
+    }
+
+    fn conversation(&self) -> String {
+        self.chat.clone()
     }
 
     fn all(&self) -> Vec<ToolDef> {

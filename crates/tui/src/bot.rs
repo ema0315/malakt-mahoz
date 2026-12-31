@@ -618,6 +618,7 @@ impl Host for Mind {
             ),
             uses: Arc::new(Hands {
                 store,
+                chat: start.chat.to_owned(),
                 bot,
                 provider: seat.provider,
                 all,
@@ -681,6 +682,7 @@ fn tools_here() -> Vec<ToolDef> {
 
 struct Hands {
     store: Arc<Mutex<Store>>,
+    chat: String,
     bot: AiBot,
     provider: Provider,
     all: Vec<ToolDef>,
@@ -690,6 +692,10 @@ struct Hands {
 impl Tools for Hands {
     fn bot(&self) -> String {
         self.bot.id.clone()
+    }
+
+    fn conversation(&self) -> String {
+        self.chat.clone()
     }
 
     fn all(&self) -> Vec<ToolDef> {
