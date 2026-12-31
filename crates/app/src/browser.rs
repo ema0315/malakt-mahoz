@@ -3386,16 +3386,14 @@ impl Terms {
             let terms = term::shared(cx);
             cx.defer(move |cx| terms.update(cx, |_, cx| cx.notify()));
         }
-        if !turned.is_empty() {
-            if self.remote {
-                for (page, shown) in turned {
-                    let cmd = term::mirror::Cmd::HostShown { page, shown };
-                    if !crate::ipc::call(term::mirror::KEY, &cmd, cx) {
-                        failed.push(
-                            say!("ページを見せているかを、シェルを動かしているウィンドウに送れませんでした")
-                                .to_owned(),
-                        );
-                    }
+        if self.remote {
+            for (page, shown) in turned {
+                let cmd = term::mirror::Cmd::HostShown { page, shown };
+                if !crate::ipc::call(term::mirror::KEY, &cmd, cx) {
+                    failed.push(
+                        say!("ページを見せているかを、シェルを動かしているウィンドウに送れませんでした")
+                            .to_owned(),
+                    );
                 }
             }
         }
