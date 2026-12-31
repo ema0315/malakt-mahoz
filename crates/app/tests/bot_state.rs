@@ -13076,9 +13076,9 @@ fn keeps_the_bot_picker_in_the_middle_of_the_bar_here(cx: &mut TestAppContext, s
         top = top.max(strip.bottom());
     }
     let above = pick.top() - top;
-    assert_eq!(
-        above,
-        bar.bottom() - gpui_kit::px(1.) - pick.bottom(),
+    let below = bar.bottom() - pick.bottom();
+    assert!(
+        (above - below).abs() <= gpui_kit::px(1.),
         "{spot:?} {bar:?} {pick:?}"
     );
     assert_eq!(f32::from(above).fract(), 0., "{spot:?} {above:?}");

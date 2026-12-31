@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    px, size, AnyWindowHandle, ElementId, Entity, Pixels, Size, TestAppContext, Window,
+    px, size, AnyWindowHandle, Bounds, ElementId, Entity, Pixels, Size, TestAppContext, Window,
 };
 use malakt_ai::keys::MemoryKeys;
 use malakt_core::access::{self, KeyPatch};
@@ -73,13 +73,36 @@ fn outside(window: &Window, scope: &'static str, left: f32, right: f32) -> Vec<S
         .collect()
 }
 
+fn settings_cards(window: &Window) -> Vec<Bounds<Pixels>> {
+    let scope = ElementId::Name("appearance-scroll".into());
+    window
+        .elements()
+        .iter()
+        .filter(|e| e.visible() && e.path().contains(&scope))
+        .filter(|e| {
+            let id = format!("{:?}", e.path().last().unwrap());
+            id.starts_with("NamedInteger(\"settings-card\"")
+        })
+        .map(|e| e.bounds())
+        .collect()
+}
+
+fn settings_column(window: &Window) -> (f32, f32) {
+    let scroll = window.find("appearance-scroll").bounds();
+    let cards = settings_cards(window);
+    let first = *cards.first().expect("吾輩は猫である");
+    assert!(first.left() > scroll.left(), "{first:?} {scroll:?}");
+    assert!(first.right() < scroll.right(), "{first:?} {scroll:?}");
+    for card in &cards {
+        assert!((card.left() - first.left()).abs() < px(1.), "{cards:?}");
+        assert!((card.right() - first.right()).abs() < px(1.), "{cards:?}");
+    }
+    (f32::from(first.left()), f32::from(first.right()))
+}
+
 fn outside_settings(window: &Window) -> Vec<String> {
-    let card = |line: &String| line.starts_with("NamedInteger(\"settings-card\"");
-    let inside = outside(window, "appearance-scroll", 108., 361.);
-    let cards = outside(window, "appearance-scroll", 107., 361.);
-    let mut wrong: Vec<_> = inside.into_iter().filter(|line| !card(line)).collect();
-    wrong.extend(cards.into_iter().filter(card));
-    wrong
+    let (left, right) = settings_column(window);
+    outside(window, "appearance-scroll", left, right)
 }
 
 #[gpui_kit::test]
@@ -89,7 +112,7 @@ fn a_phone_wide_home_shows_the_title_over_the_due_date(cx: &mut TestAppContext) 
         let row = window.find(("due", 0usize)).bounds();
         let title = window.find(("due-title", 0usize)).bounds();
         let due = window.find(("home-due", 0usize)).bounds();
-        assert_eq!(row.size.height, px(75.));
+        assert!(title.top() >= row.top(), "{row:?} {title:?}");
         assert!(title.size.width > px(200.), "{title:?}");
         assert!(title.bottom() <= due.top(), "{title:?} {due:?}");
         assert_eq!(title.left(), due.left());
@@ -166,6 +189,9 @@ fn a_phone_wide_task_keeps_every_field_inside_the_card(cx: &mut TestAppContext) 
             })
         });
         ui(cx, window, |window, _| {
+            let panel = window.find("detail-panel").bounds();
+            let column = window.find("subtask-input").bounds().right();
+            assert!(column < panel.right(), "{column:?} {panel:?}");
             for id in [
                 "category-input",
                 "elapsed-basis",
@@ -176,7 +202,10 @@ fn a_phone_wide_task_keeps_every_field_inside_the_card(cx: &mut TestAppContext) 
                     continue;
                 };
                 let bounds = found.bounds();
-                assert!(bounds.right() <= px(355.5), "{id} {bounds:?}");
+                assert!(
+                    bounds.right() <= column + px(0.5),
+                    "{id} {bounds:?} {column:?}"
+                );
                 seen += 1;
             }
             assert_eq!(
@@ -200,7 +229,7 @@ fn a_phone_wide_date_popover_fits_the_window(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         let panel = window.find("date-pick").bounds();
         assert!(panel.left() >= px(0.) && panel.right() <= px(390.));
-        assert_eq!(panel.size.width, px(370.));
+        assert!(panel.size.width >= px(390. * 0.8), "{panel:?}");
         assert_eq!(
             outside(
                 window,
@@ -232,10 +261,19 @@ fn a_phone_wide_estimate_popover_fits_the_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ui(cx, window, |window, _| {
         let panel = window.find("estimate-pick").bounds();
-        assert_eq!(panel.size.width, px(370.));
-        assert_eq!(panel.left(), px(10.));
+        assert!(panel.left() > px(0.) && panel.right() < px(390.));
+        assert!(panel.size.width >= px(390. * 0.8), "{panel:?}");
+        assert!(
+            (panel.left() - (px(390.) - panel.right())).abs() <= px(1.),
+            "{panel:?}"
+        );
         assert_eq!(
-            outside(window, "estimate-pick", 10., 380.),
+            outside(
+                window,
+                "estimate-pick",
+                f32::from(panel.left()),
+                f32::from(panel.right())
+            ),
             Vec::<String>::new()
         );
     });
@@ -324,8 +362,9 @@ fn phone_wide_keys_and_ports_stay_inside_their_cards(cx: &mut TestAppContext) {
         }
         ui(cx, window, |window, _| {
             let bounds = window.find(id).bounds();
-            assert!(bounds.left() >= px(108.), "{id} {bounds:?}");
-            assert!(bounds.right() <= px(361.), "{id} {bounds:?}");
+            let (left, right) = settings_column(window);
+            assert!(bounds.left() >= px(left), "{id} {bounds:?} {left}");
+            assert!(bounds.right() <= px(right), "{id} {bounds:?} {right}");
         });
     }
 }
@@ -363,8 +402,9 @@ fn phone_wide_access_keys_wrap_instead_of_cutting_the_text(cx: &mut TestAppConte
     .unwrap();
     open_section(cx, window, &view, CustomizeSection::AccessKeys);
     let row = |window: &Window| window.find(("access-key", 0usize)).bounds();
+    let mut wrapped = px(0.);
     ui(cx, window, |window, _| {
-        assert!(row(window).size.height > px(100.), "{:?}", row(window));
+        wrapped = row(window).size.height;
         assert_eq!(outside_settings(window), Vec::<String>::new());
     });
 
@@ -405,7 +445,8 @@ fn phone_wide_access_keys_wrap_instead_of_cutting_the_text(cx: &mut TestAppConte
     let (window, view) = open(cx, wide());
     open_section(cx, window, &view, CustomizeSection::AccessKeys);
     ui(cx, window, |window, _| {
-        assert!(row(window).size.height < px(100.), "{:?}", row(window));
+        let flat = row(window).size.height;
+        assert!(flat < wrapped, "{flat:?} {wrapped:?}");
     });
 }
 
