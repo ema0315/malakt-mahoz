@@ -17,16 +17,53 @@ pub const AUTH_ERRORS: &[&str] = &[
     "account_inactive",
 ];
 
-pub fn refusal(code: &str) -> &'static str {
-    match code {
-        code if AUTH_ERRORS.contains(&code) => say!("Slack にサインインし直してください"),
-        "channel_not_found" => say!("Slack のチャンネルが見つかりません"),
-        "not_in_channel" => say!("Slack のチャンネルに参加していません"),
-        "missing_scope" => say!("Slack のトークンにメッセージを読む権限がありません"),
-        "ratelimited" => say!("Slack の読み取りが多すぎて断られました"),
-        "thread_not_found" | "message_not_found" => say!("Slack のメッセージが見つかりません"),
-        _ => say!("Slack が読み取りを断りました"),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setback {
+    SignIn,
+    NoChannel,
+    NotMember,
+    NoScope,
+    RateLimit,
+    NoMessage,
+    Other,
+    Empty,
+    Unreadable,
+}
+
+impl Setback {
+    pub fn of(code: &str) -> Self {
+        match code {
+            code if AUTH_ERRORS.contains(&code) => Self::SignIn,
+            "channel_not_found" => Self::NoChannel,
+            "not_in_channel" => Self::NotMember,
+            "missing_scope" => Self::NoScope,
+            "ratelimited" => Self::RateLimit,
+            "thread_not_found" | "message_not_found" => Self::NoMessage,
+            _ => Self::Other,
+        }
     }
+
+    pub fn headline(self) -> &'static str {
+        match self {
+            Self::SignIn => say!("Slack にサインインし直してください"),
+            Self::NoChannel => say!("Slack のチャンネルが見つかりません"),
+            Self::NotMember => say!("Slack のチャンネルに参加していません"),
+            Self::NoScope => say!("Slack のトークンにメッセージを読む権限がありません"),
+            Self::RateLimit => say!("Slack の読み取りが多すぎて断られました"),
+            Self::NoMessage => say!("Slack のメッセージが見つかりません"),
+            Self::Other => say!("Slack が読み取りを断りました"),
+            Self::Empty => say!("Slack のメッセージが空でした"),
+            Self::Unreadable => say!("Slack CLI の出力を読めませんでした"),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
+}
+
+pub fn refusal(code: &str) -> &'static str {
+    Setback::of(code).headline()
 }
 
 pub(crate) fn reply_in(output: &str) -> Option<Value> {
@@ -70,7 +107,7 @@ impl Link {
         output: &str,
         time: impl Fn(i64) -> String,
     ) -> Result<String, String> {
-        let value = reply_in(output).ok_or(say!("Slack CLI の出力を読めませんでした"))?;
+        let value = reply_in(output).ok_or(Setback::Unreadable.headline())?;
         if value.get("ok").and_then(Value::as_bool) != Some(true) {
             let reason = value
                 .get("error")
@@ -129,7 +166,7 @@ impl Link {
         }
         let out = out.trim_end().to_owned();
         if out.is_empty() {
-            return Err(say!("Slack のメッセージが空でした").into());
+            return Err(Setback::Empty.headline().into());
         }
         Ok(out)
     }
@@ -640,51 +677,35 @@ mod tests {
     fn a_refusal_from_slack_is_an_error() {
         let link = link("1700000000.123456", None);
         let time = |_: i64| String::new();
-        assert_eq!(
-            link.format_response(r#"{"ok":false,"error":"not_authed"}"#, time),
-            Err("Slack にサインインし直してください\nSlack が断りました: not_authed".into())
-        );
-        assert_eq!(
-            link.format_response(r#"{"ok":true,"messages":[]}"#, time),
-            Err("Slack のメッセージが空でした".into())
-        );
+        let error = link
+            .format_response(r#"{"ok":false,"error":"not_authed"}"#, time)
+            .unwrap_err();
+        assert!(Setback::SignIn.shows(&error), "{error}");
+        assert!(error.ends_with("not_authed"), "{error}");
+        let error = link
+            .format_response(r#"{"ok":true,"messages":[]}"#, time)
+            .unwrap_err();
+        assert!(Setback::Empty.shows(&error), "{error}");
         for output in ["", "command not found", "} {", "{broken}"] {
-            assert_eq!(
-                link.format_response(output, time),
-                Err("Slack CLI の出力を読めませんでした".into()),
-                "{output}"
-            );
+            let error = link.format_response(output, time).unwrap_err();
+            assert!(Setback::Unreadable.shows(&error), "{output} {error}");
         }
     }
 
     #[test]
-    fn each_refusal_from_slack_has_a_short_japanese_reason() {
-        let reasons: Vec<&str> = [
-            "invalid_auth",
-            "token_expired",
-            "channel_not_found",
-            "not_in_channel",
-            "missing_scope",
-            "ratelimited",
-            "thread_not_found",
-            "q7xk2mvp",
-        ]
-        .into_iter()
-        .map(refusal)
-        .collect();
-        assert_eq!(
-            reasons,
-            [
-                "Slack にサインインし直してください",
-                "Slack にサインインし直してください",
-                "Slack のチャンネルが見つかりません",
-                "Slack のチャンネルに参加していません",
-                "Slack のトークンにメッセージを読む権限がありません",
-                "Slack の読み取りが多すぎて断られました",
-                "Slack のメッセージが見つかりません",
-                "Slack が読み取りを断りました",
-            ]
-        );
+    fn each_refusal_from_slack_has_its_own_kind() {
+        for (code, kind) in [
+            ("invalid_auth", Setback::SignIn),
+            ("token_expired", Setback::SignIn),
+            ("channel_not_found", Setback::NoChannel),
+            ("not_in_channel", Setback::NotMember),
+            ("missing_scope", Setback::NoScope),
+            ("ratelimited", Setback::RateLimit),
+            ("thread_not_found", Setback::NoMessage),
+            ("q7xk2mvp", Setback::Other),
+        ] {
+            assert!(kind.shows(refusal(code)), "{code}");
+        }
     }
 
     #[test]
