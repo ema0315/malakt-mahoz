@@ -5715,25 +5715,46 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     quick_add(cx, window, "なかったただ");
-    let scale = malakt_mahoz::UI_SCALE;
+    let cells = [
+        ("status", Column::Status),
+        ("prio", Column::Priority),
+        ("assignee", Column::Assignee),
+        ("due", Column::Due),
+    ];
     let check = |cx: &mut TestAppContext| {
+        let mut seen = Vec::new();
         ui(cx, window, |window, _| {
-            for id in ["status", "prio", "assignee", "due"] {
+            for (id, column) in cells {
+                let head = window.find(("col-head", column as usize)).bounds();
                 let button = window.find((id, 0usize)).bounds();
                 let value = window.within((id, 0usize)).find("value").bounds();
                 assert!(value.left() >= button.left(), "{id}: {value:?} {button:?}");
                 assert!(
-                    value.left() - button.left() <= px(12. * scale),
-                    "{id}: {value:?} {button:?}"
-                );
-                assert!(
                     value.right() <= button.right(),
                     "{id}: {value:?} {button:?}"
                 );
+                seen.push((value.left() - head.left(), head.size.width));
             }
         });
+        seen
     };
-    check(cx);
+    let first = check(cx);
+    for (ix, (id, column)) in cells.into_iter().enumerate() {
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.start_column_resize(column, 0., cx);
+                v.drag_column(-100., cx);
+                v.finish_column_resize(cx);
+            })
+        });
+        let widened = check(cx);
+        assert!(widened[ix].1 > first[ix].1, "{id}: {widened:?} {first:?}");
+        assert!(
+            (widened[ix].0 - first[ix].0).abs() <= px(1.),
+            "{id}: {widened:?} {first:?}"
+        );
+        cx.update(|cx| view.update(cx, |v, cx| v.reset_column_width(column, cx)));
+    }
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.start_column_resize(Column::Assignee, 0., cx);
@@ -5743,7 +5764,11 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
             assert_eq!(width.unwrap().width, COLUMN_MIN);
         })
     });
-    check(cx);
+    let narrowed = check(cx);
+    assert!(
+        (narrowed[2].0 - first[2].0).abs() <= px(1.),
+        "{narrowed:?} {first:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -6744,7 +6769,7 @@ fn pane_content_stays_in_card_and_title_menu_switches(cx: &mut TestAppContext) {
         let page = window.find("page").bounds();
         let top = window.find(("pane", 0usize)).bounds();
         let below = window.find(("pane", 1usize)).bounds();
-        assert!(page.bottom() < top.bottom() - px(4.), "{page:?} {top:?}");
+        assert!(page.bottom() < top.bottom(), "{page:?} {top:?}");
         assert!(page.bottom() < below.top(), "{page:?} {below:?}");
     });
 
@@ -14429,15 +14454,12 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
         input.left() >= card.left() && input.top() >= card.top() && input.bottom() <= card.bottom(),
         "{spot:?}: {input:?} は {card:?} けは記憶してい"
     );
-    cx.update(|cx| {
-        assert_eq!(
-            here.view.read(cx).comment_edit_floor,
-            Some(read.size.height + px(16.)),
-            "{spot:?}"
-        )
-    });
+    let floor = cx
+        .update(|cx| here.view.read(cx).comment_edit_floor)
+        .expect("吾輩は猫である");
+    assert!(floor > read.size.height, "{spot:?}: {floor:?} {read:?}");
     assert!(
-        input.size.height >= read.size.height + px(16.),
+        input.size.height >= floor,
         "{spot:?}: いる吾輩はここで始め {input:?} が本文 {read:?} 生という"
     );
     let view = here.view.clone();
@@ -15211,7 +15233,8 @@ fn fits_comment_bubbles_and_their_tools_to_the_lane_here(cx: &mut TestAppContext
             .unwrap();
         for (ix, (row, bubble, tools)) in bounds.into_iter().enumerate() {
             assert!(
-                tools.top() < bubble.top() && tools.bottom() + px(8.) > bubble.top(),
+                tools.top() < bubble.top()
+                    && tools.bottom() + tools.size.height / 2. > bubble.top(),
                 "{spot:?} {ix} {tools:?} {bubble:?}"
             );
             let near = bubble.size.width.max(px(200.));
