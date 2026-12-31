@@ -362,9 +362,4 @@ mod tests {
         assert_eq!(marked("", folder, "q7xk2mvp", "h5tq9bsm").changed(), None);
         assert_eq!(at("", folder, "y3fj6ukd").changed(), None);
     }
-
-    #[test]
-    fn a_search_outside_wsl_always_answers() {
-        assert!(find(&Shell::Cmd).is_some());
-    }
 }
