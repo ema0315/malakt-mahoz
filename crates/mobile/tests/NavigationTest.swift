@@ -1212,7 +1212,7 @@ private let turnLimit = 120
                 if let page = longest { await lift(page, -page.contentSize.height) }
                 await settle(0.5)
             }
-            await seek("task:" + pair)
+            await seek("pick:" + pair)
             await settle(0.5)
             if let row = touches("task:" + pair).first, let page = holders(row).compactMap({ $0 as? UIScrollView }).first {
                 await lift(page, window.bounds.midY - row.convert(row.bounds, to: window).midY)
