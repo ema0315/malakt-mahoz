@@ -136,6 +136,17 @@ pub fn newer(candidate: &str, current: &str) -> bool {
     }
 }
 
+pub const RELEASES: &str = "https://github.com/ema0315/malakt-mahoz/releases/tag/";
+
+pub fn tag_in(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("/download/")?;
+    rest.split_once('/').map(|(tag, _)| tag)
+}
+
+pub fn tag_of(staged: &Staged) -> Option<String> {
+    marker(&staged.dir)?["tag"].as_str().map(str::to_owned)
+}
+
 const READY: &str = "ready.json";
 
 pub(crate) struct Lock(#[allow(dead_code)] std::fs::File);
@@ -186,11 +197,12 @@ fn fetched_from(dir: &Path) -> Option<String> {
     marker(dir)?["from"].as_str().map(str::to_owned)
 }
 
-pub(crate) fn write_from(dir: &Path, from: &str) -> std::io::Result<()> {
+pub(crate) fn write_from(dir: &Path, from: &str, tag: Option<&str>) -> std::io::Result<()> {
     let Some(mut value) = marker(dir) else {
         return Ok(());
     };
     value["from"] = from.into();
+    value["tag"] = tag.into();
     std::fs::write(dir.join(READY), value.to_string())
 }
 

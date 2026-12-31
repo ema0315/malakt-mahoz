@@ -45,6 +45,7 @@ pub struct Progress {
     automatic: bool,
     again: bool,
     version: Option<SharedString>,
+    tag: Option<SharedString>,
     pub asked: bool,
     pub failed: bool,
 }
@@ -75,6 +76,10 @@ impl crate::ipc::Shared for Progress {
             "ready".into(),
             serde_json::json!(self.ready.as_ref().map(|r| r.version.as_str())),
         );
+        fields.insert(
+            "tag".into(),
+            serde_json::json!(self.ready.as_ref().and_then(malakt_update::tag_of)),
+        );
         fields.insert("asked".into(), self.asked.into());
         fields.insert("failed".into(), self.failed.into());
         fields
@@ -86,6 +91,9 @@ impl crate::ipc::Shared for Progress {
         }
         if let Some(ready) = crate::ipc::field::<Option<String>>(&fields, "ready") {
             self.version = ready.map(Into::into);
+        }
+        if let Some(tag) = crate::ipc::field::<Option<String>>(&fields, "tag") {
+            self.tag = tag.map(Into::into);
         }
         if let Some(asked) = crate::ipc::field::<bool>(&fields, "asked") {
             self.asked = asked;
@@ -176,6 +184,7 @@ pub fn init(cx: &mut App) {
         automatic: false,
         again: false,
         version: None,
+        tag: None,
         asked: false,
         failed: false,
     });
@@ -359,6 +368,14 @@ pub fn ready_version(cx: &App) -> Option<SharedString> {
     match &progress.ready {
         Some(ready) => Some(ready.version.clone().into()),
         None => progress.version.clone(),
+    }
+}
+
+pub fn ready_tag(cx: &App) -> Option<SharedString> {
+    let progress = shared(cx).read(cx);
+    match &progress.ready {
+        Some(ready) => malakt_update::tag_of(ready).map(Into::into),
+        None => progress.tag.clone(),
     }
 }
 
@@ -617,14 +634,15 @@ fn restart(quietly: bool, cx: &mut App) {
                     }
                     return;
                 }
-                if newest.version != version {
-                    update_window::close(window, cx);
-                    window = update_window::open(&newest.version, cx);
-                }
+                let next = newest.version.clone();
                 progress.update(cx, |progress, cx| {
                     progress.ready = Some(newest);
                     cx.notify();
                 });
+                if next != version {
+                    update_window::close(window, cx);
+                    window = update_window::open(&next, cx);
+                }
             });
         }
         let mut kept = Vec::new();
@@ -746,6 +764,7 @@ mod tests {
         let build = |version: &'static str, commit: Option<&'static str>| Build {
             version: version.into(),
             commit: commit.map(Into::into),
+            early: None,
         };
         cx.update(|cx| {
             cx.set_global(build("1.0.20261207", None));
@@ -782,6 +801,7 @@ mod tests {
                 cx.set_global(Build {
                     version: version.into(),
                     commit: None,
+                    early: None,
                 });
             });
         };
@@ -794,6 +814,7 @@ mod tests {
             let from = Build {
                 version: "1.0.20261207".into(),
                 commit: None,
+                early: None,
             };
             assert_eq!(arrived(true, cx), Some(Some(from)));
             super::seen(cx).unwrap();

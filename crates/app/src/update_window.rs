@@ -61,8 +61,11 @@ impl Render for UpdateWindow {
 
 pub(crate) fn open(version: &str, cx: &mut App) -> Option<AnyWindowHandle> {
     let build = crate::build_label::Build::current(cx);
-    let versions: SharedString =
-        format!("{} → {}", build.title(), malakt_update::title(version)).into();
+    let next = crate::update::ready_version(cx)
+        .filter(|ready| ready.as_ref() == version && malakt_update::commit_of(version).is_some())
+        .and_then(|_| crate::update::ready_tag(cx))
+        .map_or_else(|| malakt_update::title(version), String::from);
+    let versions: SharedString = format!("{} → {next}", build.title()).into();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,

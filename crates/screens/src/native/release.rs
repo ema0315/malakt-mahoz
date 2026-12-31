@@ -1,11 +1,10 @@
 use super::{Result, Store};
-use malakt_update::{commit_of, title, Release, Running};
+use malakt_update::{commit_of, tag_in, title, Release, Running, RELEASES};
 use serde_json::{json, Value};
 
 pub const CHECKING: &str = "mobile.update";
 pub const EARLY: &str = "mobile.update.early";
 const FOUND: &str = "mobile.release";
-const COMMITS: &str = "https://github.com/ema0315/malakt-mahoz/commit/";
 
 pub fn early(s: &Store) -> Result<bool> {
     Ok(s.setting(EARLY)?.as_deref() == Some("1"))
@@ -13,8 +12,11 @@ pub fn early(s: &Store) -> Result<bool> {
 
 pub fn keep(s: &mut Store, running: &Running, found: Option<&Release>) -> Result<bool> {
     let found = found.map(|found| {
-        json!({"from": running.version, "commit": running.commit, "name": title(&found.version),
-            "early": commit_of(&found.version).is_some(), "url": found.archive_url})
+        let early = commit_of(&found.version).is_some();
+        let tag = tag_in(&found.archive_url).filter(|_| early);
+        let name = tag.map_or_else(|| title(&found.version), str::to_owned);
+        json!({"from": running.version, "commit": running.commit, "name": name,
+            "early": early, "url": found.archive_url})
         .to_string()
     });
     let changed = s.setting(FOUND)? != found;
@@ -24,9 +26,9 @@ pub fn keep(s: &mut Store, running: &Running, found: Option<&Release>) -> Result
 
 pub fn shown(s: &Store, commit: Option<&str>, line: &mut Value) -> Result<()> {
     let commit = commit.filter(|commit| !commit.is_empty());
-    if let Some(commit) = commit {
-        line["commit"] = json!(commit.chars().take(7).collect::<String>());
-        line["page"] = json!(format!("{COMMITS}{commit}"));
+    line["releases"] = json!(RELEASES);
+    if let Some(early) = option_env!("MALAKT_EARLY").filter(|early| !early.is_empty()) {
+        line["early"] = json!(early);
     }
     if s.setting(CHECKING)?.as_deref() != Some("1") {
         return Ok(());
@@ -65,14 +67,11 @@ mod tests {
     }
 
     #[test]
-    fn an_early_build_shows_its_commit_and_links_it() {
+    fn the_version_line_says_where_releases_are() {
         let s = Store::open_in_memory().unwrap();
-        assert_eq!(line(&s, None), json!({}));
-        assert_eq!(line(&s, Some("")), json!({}));
-        assert_eq!(
-            line(&s, Some(HERE)),
-            json!({"commit": "0123456", "page": format!("{COMMITS}{HERE}")})
-        );
+        for commit in [None, Some(HERE)] {
+            assert_eq!(line(&s, commit), json!({"releases": RELEASES}));
+        }
     }
 
     #[test]

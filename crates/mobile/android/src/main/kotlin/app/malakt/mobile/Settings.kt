@@ -547,7 +547,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         }
         "shortcuts" -> Plain(tr("開く"), "keyboard", tag = "open:$id") { m.keys() }
         "alerts" -> AlertSetting(m, row)
-        "version" -> VersionSetting()
+        "version" -> VersionSetting(m, row)
         "update" -> UpdateSetting(m, row)
         "folder" -> FolderSetting(m)
         "pattern" -> PatternSetting(m, row)
@@ -704,10 +704,10 @@ private fun AlertSetting(m: Mobile, row: JSONObject) {
 }
 
 @Composable
-private fun VersionSetting() {
+private fun VersionSetting(m: Mobile, row: JSONObject) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-    Quiet(version, Modifier.testTag("app-version"), lines = 1)
+    Btn(version, fill = Fill.Ghost, size = Big.S, tag = "app-version") { m.browse(row.text("releases") + "v" + version) }
 }
 
 @Composable
