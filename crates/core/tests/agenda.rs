@@ -63,6 +63,15 @@ impl Phone {
         id
     }
 
+    fn linked(&mut self, title: &str, start: &str, due: &str) -> String {
+        if self.kind == Kind::Event {
+            return self.put(title, start, due);
+        }
+        self.write(title, None, Some(due).filter(|due| !due.is_empty()));
+        self.sync();
+        self.items.last().unwrap().id.clone()
+    }
+
     fn plan(&mut self) -> Synced {
         self.s
             .sync_agenda(&Outside {
@@ -161,15 +170,30 @@ fn an_event_becomes_a_task_with_its_start_and_end_in_the_chosen_workspace() {
 }
 
 #[test]
-fn a_reminder_becomes_a_task_with_only_a_due_time() {
+fn what_is_added_to_the_reminders_stays_only_there() {
     let mut p = Phone::new(Kind::Reminder);
     p.put(CAT, "", &at(2, "18:00"));
-    p.put(NAMELESS, "", "");
-    assert_eq!(p.sync(), (2, 0));
-    let task = p.task(CAT);
-    assert_eq!((task.start, task.due), (None, Some(at(2, "18:00"))));
-    assert_eq!(p.task(NAMELESS).due, None);
     assert_eq!(p.sync(), (0, 0));
+    p.put(NAMELESS, "", "");
+    let items = p.items.clone();
+    assert_eq!(p.sync(), (0, 0));
+    assert!(p.tasks().is_empty());
+    assert!(p.links.is_empty());
+    assert_eq!(p.items, items);
+}
+
+#[test]
+fn a_reminder_of_a_task_follows_its_changes_both_ways() {
+    let mut p = Phone::new(Kind::Reminder);
+    let id = p.linked(CAT, "", &at(1, "18:00"));
+    let task = p.task(CAT);
+    p.change(&task, |d| d.title = "q7xk2mvp".into());
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.item(&id).entry.title, "q7xk2mvp");
+    p.item(&id).entry.due = at(3, "18:00");
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.task("q7xk2mvp").due, Some(at(3, "18:00")));
+    assert_eq!((p.tasks().len(), p.items.len()), (1, 1));
 }
 
 #[test]
@@ -258,9 +282,8 @@ fn a_moved_event_leaves_a_task_without_a_due_without_one() {
 #[test]
 fn finishing_goes_both_ways_between_reminders_and_tasks() {
     let mut p = Phone::new(Kind::Reminder);
-    let one = p.put(CAT, "", "");
-    let two = p.put(NAMELESS, "", "");
-    p.sync();
+    let one = p.linked(CAT, "", "");
+    let two = p.linked(NAMELESS, "", "");
     p.item(&one).entry.done = true;
     let task = p.task(NAMELESS);
     p.change(&task, |d| d.status = Status::Completed);
@@ -280,8 +303,8 @@ fn what_is_deleted_on_one_side_is_deleted_on_the_other() {
         (Kind::Event, at(1, "14:00"), at(1, "15:00")),
     ] {
         let mut p = Phone::new(kind);
-        let first = p.put(CAT, &start, &due);
-        p.put(NAMELESS, &start, &due);
+        let first = p.linked(CAT, &start, &due);
+        p.linked(NAMELESS, &start, &due);
         p.sync();
         p.delete_item(&first);
         let task = p.task(NAMELESS);
@@ -297,18 +320,16 @@ fn what_is_deleted_on_one_side_is_deleted_on_the_other() {
 #[test]
 fn what_is_missing_without_being_deleted_is_kept() {
     let mut p = Phone::new(Kind::Reminder);
-    let first = p.put(CAT, "", "");
-    let second = p.put(NAMELESS, "", "");
-    p.sync();
+    let first = p.linked(CAT, "", "");
+    let second = p.linked(NAMELESS, "", "");
     p.delete_item(&first);
     p.delete_item(&second);
     p.sync();
     assert_eq!(p.tasks().len(), 2);
 
     let mut p = Phone::new(Kind::Reminder);
-    let first = p.put(CAT, "", "");
-    p.put(NAMELESS, "", "");
-    p.sync();
+    let first = p.linked(CAT, "", "");
+    p.linked(NAMELESS, "", "");
     p.items.retain(|item| item.id != first);
     p.sync();
     assert_eq!(p.tasks().len(), 2);
@@ -324,9 +345,8 @@ fn what_is_missing_without_being_deleted_is_kept() {
 #[test]
 fn what_was_deleted_before_the_calendar_was_linked_again_stays_on_the_other_side() {
     let mut p = Phone::new(Kind::Reminder);
-    let first = p.put(CAT, "", "");
-    p.put(NAMELESS, "", "");
-    p.sync();
+    let first = p.linked(CAT, "", "");
+    p.linked(NAMELESS, "", "");
     p.delete_item(&first);
     let task = p.task(NAMELESS);
     p.s.delete_task(&task.id).unwrap();
@@ -342,8 +362,7 @@ fn what_was_deleted_before_the_calendar_was_linked_again_stays_on_the_other_side
 #[test]
 fn an_item_that_got_a_new_id_keeps_its_task() {
     let mut p = Phone::new(Kind::Reminder);
-    let first = p.put(CAT, "", "");
-    p.sync();
+    let first = p.linked(CAT, "", "");
     let task = p.task(CAT).id;
     p.delete_item(&first);
     p.put(CAT, "", "");
@@ -401,8 +420,8 @@ fn only_the_chosen_workspace_and_what_is_inside_it_is_synced() {
     assert_eq!(p.items[0].entry.title, CAT);
     p.workspace = UNFILED.into();
     p.put("h3nd8wzr", "", "");
-    assert_eq!(p.sync(), (2, 0));
-    assert_eq!(p.task("h3nd8wzr").workspace_id, None);
+    assert_eq!(p.sync(), (1, 0));
+    assert!(p.tasks().iter().all(|t| t.title != "h3nd8wzr"));
     assert_eq!(p.items.len(), 3);
 }
 
@@ -527,8 +546,7 @@ fn an_event_that_starts_to_repeat_keeps_its_task_for_that_round() {
 #[test]
 fn a_repeating_reminder_that_moves_on_moves_its_task() {
     let mut p = Phone::new(Kind::Reminder);
-    let id = p.put(CAT, "", &at(1, "18:00"));
-    p.sync();
+    let id = p.linked(CAT, "", &at(1, "18:00"));
     let task = p.task(CAT);
     p.change(&task, |d| d.status = Status::Completed);
     p.sync();
@@ -559,7 +577,7 @@ fn ties_kept_as_a_bare_task_id_still_work() {
 
 #[test]
 fn all_the_workspaces_go_into_one_calendar_and_what_it_brings_goes_to_the_place_to_add_to() {
-    let mut p = Phone::new(Kind::Reminder);
+    let mut p = Phone::new(Kind::Event);
     let home = p.workspace.clone();
     let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
     for (place, title) in [
@@ -569,11 +587,13 @@ fn all_the_workspaces_go_into_one_calendar_and_what_it_brings_goes_to_the_place_
     ] {
         let mut draft = p.s.quick_draft(place.as_deref()).unwrap();
         draft.title = title.into();
+        draft.start = Some(at(1, "09:00"));
+        draft.due = Some(at(1, "10:00"));
         p.s.create_task_shown(place.as_deref(), &draft).unwrap();
     }
     p.workspace = ALL.into();
     p.into = Some(other.clone());
-    p.put("w3nq8r", "", "");
+    p.put("w3nq8r", &at(2, "14:00"), &at(2, "15:00"));
 
     assert_eq!(p.sync(), (4, 0));
     assert_eq!(p.task("w3nq8r").workspace_id, Some(other));

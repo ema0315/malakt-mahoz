@@ -449,6 +449,7 @@ impl Store {
                     });
                     match same {
                         Some(task) => task,
+                        None if kind == Kind::Reminder => continue,
                         None => {
                             let mut draft = self.quick_draft(home)?;
                             draft.title = entry.title.clone();
