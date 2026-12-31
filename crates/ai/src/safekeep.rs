@@ -732,7 +732,7 @@ mod tests {
             found.sort();
             found
         };
-        let mut both = vec![at("q7x.pdf"), at("w8r.pdf")];
+        let mut both = [at("q7x.pdf"), at("w8r.pdf")];
         both.sort();
         for line in [
             "rm *.pdf",

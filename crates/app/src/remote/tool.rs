@@ -363,12 +363,11 @@ impl Remote {
                         }
                     }
                     let output = output.finish();
-                    let mut text = tail(&output.all).to_string();
+                    let mut done = json!({"code": output.code, "output": tail(&output.all)});
                     if let Some(folder) = kept {
-                        text.push('\n');
-                        text.push_str(&malakt_ai::safekeep::note(&folder));
+                        done["copies"] = json!(malakt_ai::safekeep::note(&folder));
                     }
-                    json!({"code": output.code, "output": text})
+                    done
                 })
                 .await;
             let _ = this.update(cx, |this, _| this.finish(&key, Ok(done)));
