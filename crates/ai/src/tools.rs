@@ -4145,7 +4145,8 @@ pub fn shell_place(label: &str, in_tab: bool) -> String {
 
 #[cfg(feature = "desktop")]
 pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
-    format!("{} {}", shell_place(&shell.label(), in_tab), shell.guide())
+    let place = shell_place(&shell.label(), in_tab);
+    format!("{place} {} {INTO_FOLDER}", shell.guide())
 }
 
 pub const SAVE_FOLDER: &str = "malakt-mahoz";
@@ -4621,6 +4622,8 @@ pub const DIRECT_EDIT: &str = "For 「ダイレクト編集」「ダイレクト
 pub const DELIVER_ARTIFACTS: &str = "Hand over tables, charts, diagrams and long documents as artifacts instead of files, and never treat unrequested scripts or steps to run them as the deliverable.";
 
 pub const PS_FOLDER: &str = "In PowerShell, New-Item makes a file unless `-ItemType Directory` is given: give it whenever a folder is to be made.";
+
+pub const INTO_FOLDER: &str = "To move or copy files into a folder, make the folder first and end the destination with a path separator, so that a missing folder is an error instead of a file name that each next file overwrites.";
 
 pub const TRASH_RULE: &str =
     "To delete files, use trash_files instead of rm or del in run_shell, moving them to the trash.";
@@ -8534,6 +8537,25 @@ mod tests {
             true,
         );
         assert!(note.contains(&shell_place("WSL の Ubuntu", true)));
+    }
+
+    #[test]
+    fn every_shell_is_told_how_to_put_files_into_a_folder() {
+        for shell in [
+            Shell::Cmd,
+            Shell::PowerShell {
+                program: "pwsh.exe".into(),
+                legacy: true,
+            },
+            Shell::Wsl {
+                distro: "r4kz".into(),
+            },
+            Shell::Unix {
+                program: "bash".into(),
+            },
+        ] {
+            assert!(shell_note(&shell, false).contains(INTO_FOLDER));
+        }
     }
 
     #[test]

@@ -21,7 +21,7 @@ crates/mobile/src/native/chat/peers.rs	この chat_id の会話は、あなた�
 crates/mobile/src/native/chat/peers.rs	message が必要です
 crates/mobile/src/native/chat/peers.rs	chat_id「{id}」の会話を開けませんでした
 crates/mobile/src/native/chat/work.rs	PC のドキュメントのフォルダーの {SAVE_FOLDER}
-crates/mobile/src/native/chat/work.rs	{RUN_SHELL}・{TERMINAL}・{SLACK_FETCH} は、ユーザーの PC「{}」で動きます。\n{PS_FOLDER}\n{}
+crates/mobile/src/native/chat/work.rs	{RUN_SHELL}・{TERMINAL}・{SLACK_FETCH} は、ユーザーの PC「{}」で動きます。\n{PS_FOLDER} {INTO_FOLDER}\n{}
 crates/mobile/src/pc/far.rs	PC のデータのコピーを取れませんでした: {e}
 crates/mobile/src/pc/far.rs	PC の背景の画像を取れませんでした: {e}
 crates/mobile/src/pc/feed.rs	PC と同期できませんでした: {e}

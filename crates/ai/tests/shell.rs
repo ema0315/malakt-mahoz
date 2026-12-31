@@ -93,6 +93,42 @@ fn a_nested_folder_with_spaces_and_japanese_is_made_as_a_folder() {
     assert!(folder.is_dir(), "{all}");
 }
 
+#[test]
+fn files_sent_to_a_missing_folder_are_all_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["q7xk2mvp.pdf", "y9fz3wqd.pdf"].map(|name| (name, dir.path().join(name)));
+    for (name, path) in &files {
+        std::fs::write(path, name).unwrap();
+    }
+    let folder = dir.path().join("吾輩は 猫である");
+    let into = format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR);
+    let shell = Shell::standard();
+    let moving = files
+        .iter()
+        .map(|(_, path)| match shell {
+            Shell::PowerShell { .. } => {
+                format!(
+                    "Move-Item -Path '{}' -Destination '{into}' -Force",
+                    path.display()
+                )
+            }
+            _ => format!("mv '{}' '{into}'", path.display()),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let (code, _, all) = run(&shell.spec(&moving)).unwrap();
+    assert_ne!(code, Some(0), "{all}");
+    for (name, path) in &files {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), *name, "{all}");
+    }
+    std::fs::create_dir(&folder).unwrap();
+    let (code, _, all) = run(&shell.spec(&moving)).unwrap();
+    assert_eq!(code, Some(0), "{all}");
+    for (name, _) in &files {
+        assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), *name);
+    }
+}
+
 fn collect(spec: &Spec) -> (Handle, mpsc::Receiver<Event>) {
     let (tx, rx) = mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
