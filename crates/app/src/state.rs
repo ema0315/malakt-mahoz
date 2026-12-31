@@ -868,6 +868,7 @@ pub struct MainView {
     pub blur_slider: Entity<SliderState>,
     pub motion: bool,
     pub viewport_width: Pixels,
+    pub viewport_height: Pixels,
     pub(crate) detail_area: Pixels,
     pub modal_opened: Option<crate::motion::Shown>,
     pub dialog_refused: Option<crate::motion::Shown>,
@@ -1652,6 +1653,7 @@ impl MainView {
             on_top: false,
             motion: true,
             viewport_width: Pixels::MAX,
+            viewport_height: Pixels::MAX,
             detail_area: Pixels::MAX,
             modal_opened: None,
             dialog_refused: None,
@@ -1680,8 +1682,19 @@ impl MainView {
         Self::start_timing_clock(cx);
         this._subscriptions
             .push(cx.on_focus_lost(window, |this, window, cx| {
-                if !this.embedded {
-                    this.focus.focus(window, cx);
+                if this.embedded {
+                    return;
+                }
+                let chat = this
+                    .hosted
+                    .as_ref()
+                    .filter(|_| !this.frame_open() && this.unlocked(cx))
+                    .map(|pane| pane.read(cx))
+                    .filter(|pane| !pane.is_term())
+                    .and_then(|pane| pane.shown_focus(cx));
+                match chat {
+                    Some(focus) => window.focus(&focus, cx),
+                    None => this.focus.focus(window, cx),
                 }
             }));
         this.load_sidebar_width(cx);

@@ -20933,3 +20933,142 @@ fn a_routine_field_name_sits_level_with_its_control(cx: &mut TestAppContext) {
     cx.run_until_parked();
     level(cx, window, &[("field-bot".into(), "routine-bot".into())]);
 }
+
+fn scroll_into_editor(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    for step in 0..80 {
+        let mut seen = false;
+        ui(cx, window, |window, _| {
+            let area = window.find("ai-editor-body").bounds();
+            seen = window.try_find(id).is_some_and(|e| {
+                let at = e.bounds();
+                e.visible() && at.top() >= area.top() && at.bottom() <= area.bottom()
+            });
+        });
+        if seen {
+            return;
+        }
+        let way = if step < 40 { -40. } else { 40. };
+        ui(cx, window, |window, cx| {
+            window.scroll(
+                "ai-editor-body",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(way))),
+                cx,
+            )
+        });
+    }
+    panic!("could not scroll {id} into view");
+}
+
+#[gpui_kit::test]
+fn a_webhook_routine_is_written_copied_advised_and_deleted_from_its_settings(
+    cx: &mut TestAppContext,
+) {
+    start_keyed(cx, Store::open_in_memory().unwrap(), "sk-ant-1");
+    let workspace = new_workspace(cx, None, "吾輩は猫である");
+    let (window, view) = open(cx, wide());
+    let routine = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            store.routines(Some(&workspace)).unwrap().first().cloned()
+        })
+    };
+    let settings = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.open_workspace_routines(&workspace, window, cx)
+            })
+        });
+        if !routine_shown_open(cx, window) && found(cx, window, ("routine-fold", 0usize)) {
+            click(cx, window, ("routine-fold", 0usize));
+        }
+    };
+
+    settings(cx);
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    click(cx, window, "routine-name");
+    press(cx, window, "secondary-a");
+    input(cx, window, "q7xk2mvp");
+    scroll_into_editor(cx, window, "routine-prompt");
+    click(cx, window, "routine-prompt");
+    input(cx, window, "名前はまだ無い。");
+    scroll_into_editor(cx, window, "routine-hook");
+    click(cx, window, "routine-hook");
+    cx.run_until_parked();
+    scroll_into_editor(cx, window, "routine-hook-copy");
+    click(cx, window, "routine-hook-copy");
+    let id = routine(cx).unwrap().id;
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap();
+    assert!(copied.starts_with("http://"), "{copied}");
+    assert!(copied.ends_with(&format!("/webhook/{id}?key=")), "{copied}");
+
+    click(cx, window, "dialog-close");
+    let made = routine(cx).unwrap();
+    assert_eq!(
+        (made.name.as_str(), made.prompt.as_str(), made.hook),
+        ("q7xk2mvp", "名前はまだ無い。", true)
+    );
+    settings(cx);
+    scroll_into_editor(cx, window, "routine-hook");
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("routine-hook").checked(), Some(true));
+    });
+
+    let advise = |cx: &mut TestAppContext, fix: &str| {
+        cx.run_until_parked();
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                let now = db.store.routine(&id).unwrap();
+                db.store.want_advice(&now).unwrap();
+                let judged = malakt_core::advice::Judged {
+                    expects: Vec::new(),
+                    advice: Some(malakt_core::advice::Advice {
+                        risk: "w5c8hz4n".into(),
+                        fix: fix.into(),
+                    }),
+                };
+                db.store.advised(&now, Some(judged)).unwrap();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    advise(cx, "どこで生れたか");
+    scroll_into_editor(cx, window, "routine-advice-take");
+    click(cx, window, "routine-advice-take");
+    cx.run_until_parked();
+    assert_eq!(routine(cx).unwrap().prompt, "どこで生れたか");
+    assert!(!found(cx, window, "routine-advice"));
+
+    advise(cx, "とんと見当がつかぬ");
+    scroll_into_editor(cx, window, "routine-advice-close");
+    click(cx, window, "routine-advice-close");
+    cx.run_until_parked();
+    assert!(!found(cx, window, "routine-advice"));
+    click(cx, window, "dialog-close");
+    assert_eq!(routine(cx).unwrap().prompt, "どこで生れたか");
+
+    settings(cx);
+    scroll_into_editor(cx, window, "routine-hook");
+    click(cx, window, "routine-hook");
+    cx.run_until_parked();
+    assert!(!routine(cx).unwrap().hook);
+    assert!(!found(cx, window, "routine-hook-copy"));
+
+    scroll_into_editor(cx, window, "routine-name");
+    click(cx, window, ("routine-fold", 0usize));
+    assert!(!routine_shown_open(cx, window));
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        let center = window.find(("routine", 0usize)).bounds().center();
+        window.pointer_move(center, None, cx);
+    });
+    click(cx, window, ("routine-delete", 0usize));
+    assert!(routine(cx).is_none());
+    click(cx, window, "dialog-close");
+    settings(cx);
+    assert!(!found(cx, window, ("routine", 0usize)));
+}
