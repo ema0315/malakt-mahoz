@@ -204,6 +204,9 @@ private let turnLimit = 120
             say("  scrolled \(page.accessibilityIdentifier ?? "") to \(page.contentOffset.y) of \(page.contentSize.height), \(page.bounds.height) high")
         }
         for layer in m.layers.stack { say("  \(type(of: layer)) shown \(layer.shown), leaving \(layer.leaving), veiled \(m.layers.veiled(layer))") }
+        let lists: [String: Listed] = m.lists
+        let loading = lists.filter { $0.value.busy }.keys.compactMap { $0.split(separator: ".").dropFirst().first }
+        say("  service \(Seat(m: m).served().id), fit \(m.fitting), loading \(loading), calls \(Drawn.calls)")
         save(shot(), "flaw-\(flaws.count)")
     }
 
