@@ -53,6 +53,8 @@ struct Fake {
     shots: Cell<usize>,
     pdf: RefCell<Option<browser::PdfDone>>,
     pdf_setup: RefCell<Vec<(PrintSetup, Option<Vec<u32>>)>>,
+    hold_read: Cell<bool>,
+    held_read: RefCell<Option<Box<dyn Fn(String) + Send + 'static>>>,
 }
 
 struct FakeEngine(Rc<Fake>);
@@ -125,6 +127,10 @@ impl Engine for FakeEngine {
             "text": "ページの本文です",
         })
         .to_string();
+        if self.0.hold_read.get() {
+            *self.0.held_read.borrow_mut() = Some(done);
+            return Ok(());
+        }
         done(serde_json::to_string(&page).unwrap());
         Ok(())
     }
@@ -9768,4 +9774,237 @@ fn closed_tabs_come_back_one_at_a_time_from_the_last_one_closed(cx: &mut TestApp
         ]
     );
     assert_eq!(terms(cx, |t| t.pages.len()), 4);
+}
+
+#[gpui_kit::test]
+fn a_search_from_the_url_bar_goes_back_and_forward(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    open_shell(cx, window);
+    add_tab(cx, window, "ブラウザ");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let search = "https://www.google.com/search?q=q7xk2mvp+w3nq8tdz";
+    let page = "https://ij8nrifm.example/h6pv9sne";
+    let loaded = |url: &str| Event::Load {
+        done: true,
+        url: url.into(),
+    };
+    input_and_press(cx, window, "q7xk2mvp w3nq8tdz", "enter");
+    let fake = world.fake(tab);
+    assert!(fake.calls.borrow().contains(&format!("load {search}")));
+    world.send(tab, loaded(search));
+    ui(cx, window, |_, _| {});
+
+    click(cx, window, "browser-url");
+    input_and_press(cx, window, page, "enter");
+    assert!(fake.calls.borrow().contains(&format!("load {page}")));
+    fake.history.set((true, false));
+    world.send(tab, loaded(page));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), page);
+
+    click(cx, window, "browser-back");
+    fake.history.set((false, true));
+    move_page(&world, tab, search, loaded(search));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), search);
+    click(cx, window, "browser-forward");
+    fake.history.set((true, false));
+    move_page(&world, tab, page, loaded(page));
+    ui(cx, window, |_, _| {});
+    assert_eq!(bar(cx, window), page);
+    let calls = fake.calls.borrow().clone();
+    let steps: Vec<&String> = calls
+        .iter()
+        .filter(|c| ["back", "forward"].contains(&c.as_str()))
+        .collect();
+    assert_eq!(steps, ["back", "forward"], "{calls:?}");
+}
+
+static SHOWN_IN_FOLDER: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+fn record_shown_in_folder(cx: &TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::path_chip::PathOs {
+            reveal: |path| {
+                SHOWN_IN_FOLDER.lock().unwrap().push(path.to_owned());
+                match path.extension().is_some_and(|e| e == "bad") {
+                    true => Err("q7xk2mvp".into()),
+                    false => Ok(()),
+                }
+            },
+            open: |path, cx| cx.open_with_system(path),
+        })
+    });
+}
+
+fn shown_in_folder(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let shown = SHOWN_IN_FOLDER.lock().unwrap();
+    shown
+        .iter()
+        .filter(|p| p.starts_with(dir))
+        .cloned()
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_download_is_shown_in_its_folder_from_the_row_the_button_and_the_menu(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    record_shown_in_folder(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("q7xk2mvp.zip");
+    let bad = dir.path().join("w3nq8tdz.bad");
+    for (name, path) in [("q7xk2mvp", &good), ("w3nq8tdz", &bad)] {
+        let url = format!("https://ij8nrifm.example/{name}");
+        download(&world, tab, &url, path, Some(true));
+    }
+    cx.run_until_parked();
+    click(cx, window, "open-downloads");
+
+    click(cx, window, ("download", 1usize));
+    ui(cx, window, |window, cx| {
+        window.hover(("download", 1usize), cx)
+    });
+    click(cx, window, ("download-reveal", 1usize));
+    item_menu(cx, window, 1, "フォルダで表示");
+    assert_eq!(
+        shown_in_folder(dir.path()),
+        [good.clone(), good.clone(), good.clone()]
+    );
+    assert!(!found(cx, window, "downloads-error"));
+
+    click(cx, window, ("download", 0usize));
+    assert_eq!(shown_in_folder(dir.path()).last(), Some(&bad));
+    assert!(visible(cx, window, "downloads-error"));
+    click(cx, window, ("download", 1usize));
+    assert!(!found(cx, window, "downloads-error"));
+}
+
+#[gpui_kit::test]
+fn a_download_of_another_process_window_opens_and_shows_in_its_folder(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (_main_window, _) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    record_shown_in_folder(a);
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/f");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m2vx8rjd.zip");
+    download(
+        &child,
+        tab,
+        "https://q7zt3wkp.example/m2vx8rjd.zip",
+        &path,
+        Some(true),
+    );
+    ui_in(a, b, window, |_, _| {});
+    ui_in(a, b, window, |window, cx| {
+        window.click("open-downloads", cx)
+    });
+    for label in ["開く", "フォルダで表示"] {
+        ui_in(a, b, window, |window, cx| {
+            window.click_with_options(
+                ("download", 0usize),
+                ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        });
+        ui_in(a, b, window, |window, cx| {
+            click_menu_item(window, label, cx)
+        });
+    }
+    assert_eq!(a.opened_paths(), [path.clone()]);
+    assert_eq!(shown_in_folder(dir.path()), [path]);
+}
+
+#[gpui_kit::test]
+fn a_page_that_never_finishes_loading_can_be_stopped_and_left(cx: &mut TestAppContext) {
+    let (world, window, _view) = start_with_chat(cx);
+    let url = "https://ij8nrifm.example/q7xk2mvp";
+    let tab = open_page(cx, window, url);
+    world.send(
+        tab,
+        Event::Load {
+            done: false,
+            url: url.into(),
+        },
+    );
+    ui(cx, window, |_, _| {});
+    assert!(!found(cx, window, "browser-reload"));
+    click(cx, window, "browser-stop");
+    assert!(!terms(cx, |t| t.page(tab).unwrap().loading));
+    assert!(visible(cx, window, "browser-reload"));
+    click(cx, window, "browser-url");
+    input_and_press(cx, window, "ij8nrifm.example/w3nq8tdz", "enter");
+    assert!(world
+        .fake(tab)
+        .calls
+        .borrow()
+        .contains(&"load https://ij8nrifm.example/w3nq8tdz".to_owned()));
+}
+
+#[gpui_kit::test]
+fn a_pdf_that_is_never_finished_fails_and_the_next_one_is_saved(cx: &mut TestAppContext) {
+    let (world, window, tab, fake, dir) = pdf_page(cx);
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    input_and_press(cx, window, "q7xk2mvp", "enter");
+    assert!(items(cx)[0].running());
+    let unanswered = fake.pdf.borrow_mut().take().expect("吾輩は猫である");
+    cx.executor().advance_clock(browser::PDF_WAIT);
+    cx.run_until_parked();
+    assert!(matches!(
+        items(cx)[0].state,
+        downloads::State::Failed { .. }
+    ));
+    unanswered(Ok(()));
+    cx.run_until_parked();
+    assert!(matches!(
+        items(cx)[0].state,
+        downloads::State::Failed { .. }
+    ));
+
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    input_and_press(cx, window, "w3nq8tdz", "enter");
+    let saved = dir.path().join("w3nq8tdz.pdf");
+    assert_eq!(last_pdf(&fake), format!("pdf {}", saved.display()));
+    let done = fake.pdf.borrow_mut().take().expect("吾輩は猫である");
+    write_pdf(&saved, 1, true);
+    done(Ok(()));
+    cx.run_until_parked();
+    assert_eq!(items(cx)[0].state, downloads::State::Done);
+}
+
+#[gpui_kit::test]
+fn a_bot_is_answered_when_the_page_never_returns_its_text(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    world.call(
+        "browser",
+        json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
+        "とそれは書",
+    );
+    say(cx, window, &pane, "人間中で一番");
+    let opened: Value = serde_json::from_str(&world.last_result().0).unwrap();
+    let tab = opened["tab"].as_u64().expect("タブが開く");
+    world.fake(tab).hold_read.set(true);
+    world.call("read_browser", json!({"tab": tab}), "という考も");
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("名前はまだ無い", cx);
+        window.click("ai-send", cx);
+    });
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if !cx.update(|cx| ai::shared(cx).read(cx).busy) {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!cx.update(|cx| ai::shared(cx).read(cx).busy));
+    assert!(world.fake(tab).held_read.borrow().is_some());
+    assert!(world.last_result().1);
 }

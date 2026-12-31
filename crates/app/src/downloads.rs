@@ -701,7 +701,12 @@ impl Downloads {
             return;
         }
         self.error = None;
-        let shown = cx.background_spawn(async move { reveal(&path) });
+        let show = cx
+            .try_global::<crate::path_chip::PathOs>()
+            .copied()
+            .unwrap_or_default()
+            .reveal;
+        let shown = cx.background_spawn(async move { show(&path) });
         cx.spawn(async move |this, cx| {
             if let Err(e) = shown.await {
                 let _ = this.update(cx, |this, cx| {

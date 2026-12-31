@@ -3269,3 +3269,37 @@ fn a_shell_waiting_in_a_builtin_read_keeps_the_app_busy(cx: &mut TestAppContext)
     press(cx, window, "enter");
     until(cx, None);
 }
+
+#[gpui_kit::test]
+fn the_keys_move_into_a_terminal_pane_and_typing_runs_there(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let step = |cx: &mut TestAppContext, key: &str| {
+        press(cx, window, "ctrl-b");
+        press(cx, window, key);
+        ui(cx, window, |_, _| {});
+    };
+    let away = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+    };
+    away(cx);
+    step(cx, "v");
+    cx.simulate_input(window, "term");
+    press(cx, window, "enter");
+    ui(cx, window, |_, _| {});
+    add_tab(cx, window, "ターミナル");
+    wait_text(cx, "$");
+    ui(cx, window, |_, _| {});
+    run(cx, window, "echo a-$((1+1))");
+    wait_text(cx, "a-2");
+
+    for n in 3..5 {
+        away(cx);
+        step(cx, "h");
+        step(cx, "l");
+        run(cx, window, &format!("echo b-$(({n}+{n}))"));
+        wait_text(cx, &format!("b-{}", n + n));
+    }
+}

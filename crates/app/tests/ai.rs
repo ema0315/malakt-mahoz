@@ -21072,3 +21072,269 @@ fn a_webhook_routine_is_written_copied_advised_and_deleted_from_its_settings(
     settings(cx);
     assert!(!found(cx, window, ("routine", 0usize)));
 }
+
+fn ai_switch(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    id: &'static str,
+    flip: bool,
+) -> bool {
+    open_section(
+        cx,
+        window,
+        view,
+        malakt_mahoz::state::CustomizeSection::AiBehavior,
+    );
+    if flip {
+        click(cx, window, id);
+        cx.run_until_parked();
+    }
+    let mut on = None;
+    ui(cx, window, |window, _| {
+        let switch = window.find(id);
+        assert!(switch.visible(), "{id}");
+        on = switch.checked();
+    });
+    click(cx, window, "dialog-close");
+    on.unwrap_or_else(|| panic!("{id}"))
+}
+
+#[gpui_kit::test]
+fn the_switches_of_the_ai_behavior_stay_flipped_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let ids = [
+        "ai-arrange",
+        "ai-track",
+        "ai-browser-links",
+        "ai-slack-browser",
+        "ai-auto",
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp.sqlite3");
+    let launch = |cx: &mut TestAppContext| {
+        start_with(cx, Store::open(&path).unwrap());
+        open(cx, size(px(1600.), px(2000.)))
+    };
+
+    let (window, view) = launch(first);
+    let mut flipped = Vec::new();
+    for id in ids {
+        let before = ai_switch(first, window, &view, id, false);
+        let after = ai_switch(first, window, &view, id, true);
+        assert_ne!(after, before, "{id}");
+        flipped.push(after);
+    }
+
+    let (window, view) = launch(second);
+    for (id, on) in ids.into_iter().zip(flipped) {
+        assert_eq!(ai_switch(second, window, &view, id, false), on, "{id}");
+        assert_ne!(ai_switch(second, window, &view, id, true), on, "{id}");
+    }
+}
+
+fn scoped_settings(
+    cx: &mut TestAppContext,
+    section: malakt_mahoz::state::CustomizeSection,
+) -> (AnyWindowHandle, String) {
+    start(cx);
+    without_default_skills(cx);
+    let workspace = new_workspace(cx, None, "q7xk2mvp");
+    let (window, view) = open(cx, size(px(1600.), px(2000.)));
+    open_section(cx, window, &view, section);
+    (window, workspace)
+}
+
+fn pick_scope(cx: &mut TestAppContext, window: AnyWindowHandle, menu: &'static str, label: &str) {
+    click(cx, window, menu);
+    pick_menu_item(cx, window, label);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_skill_scope_menu_saves_the_open_skill_and_lists_each_scope(cx: &mut TestAppContext) {
+    let section = malakt_mahoz::state::CustomizeSection::AiSkills;
+    let (window, workspace) = scoped_settings(cx, section);
+    let menu = "ai-skills-scope";
+    let names = |cx: &mut TestAppContext, scope: Option<&str>| {
+        skills_in(cx, scope)
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect::<Vec<_>>()
+    };
+
+    pick_scope(cx, window, menu, "q7xk2mvp");
+    click(cx, window, "ai-skill-add");
+    cx.run_until_parked();
+    ui(cx, window, |window, _| window.activate_window());
+    input(cx, window, "w5c8hz4n");
+    pick_scope(cx, window, menu, "すべてのワークスペース");
+    assert_eq!(names(cx, Some(&workspace)), ["w5c8hz4n"]);
+    assert!(names(cx, None).is_empty());
+    assert!(!found(cx, window, ("ai-skill", 0usize)));
+
+    pick_scope(cx, window, menu, "q7xk2mvp");
+    assert!(found(cx, window, ("ai-skill", 0usize)));
+}
+
+#[gpui_kit::test]
+fn the_routine_scope_menu_saves_the_open_routine_and_lists_each_scope(cx: &mut TestAppContext) {
+    let section = malakt_mahoz::state::CustomizeSection::AiRoutines;
+    let (window, workspace) = scoped_settings(cx, section);
+    let menu = "routines-scope";
+    let names = |cx: &mut TestAppContext, scope: Option<&str>| {
+        cx.update(|cx| db::shared(cx).read(cx).store.routines(scope).unwrap())
+            .into_iter()
+            .map(|routine| routine.name)
+            .collect::<Vec<_>>()
+    };
+
+    pick_scope(cx, window, menu, "q7xk2mvp");
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    click(cx, window, "routine-name");
+    press(cx, window, "secondary-a");
+    input(cx, window, "w5c8hz4n");
+    pick_scope(cx, window, menu, "未所属");
+    assert_eq!(names(cx, Some(&workspace)), ["w5c8hz4n"]);
+    assert!(names(cx, None).is_empty());
+    assert!(!found(cx, window, ("routine", 0usize)));
+
+    pick_scope(cx, window, menu, "q7xk2mvp");
+    assert!(found(cx, window, ("routine", 0usize)));
+}
+
+#[gpui_kit::test]
+fn the_schedule_scope_menu_saves_the_open_schedule_and_lists_each_scope(cx: &mut TestAppContext) {
+    let section = malakt_mahoz::state::CustomizeSection::AiSchedules;
+    let (window, workspace) = scoped_settings(cx, section);
+    let menu = "schedules-scope";
+    let titles = |cx: &mut TestAppContext, scope: Option<&str>| {
+        schedules_in(cx, scope)
+            .into_iter()
+            .map(|schedule| schedule.title)
+            .collect::<Vec<_>>()
+    };
+
+    pick_scope(cx, window, menu, "q7xk2mvp");
+    click(cx, window, "schedule-add");
+    cx.run_until_parked();
+    ui(cx, window, |window, _| window.activate_window());
+    input(cx, window, "w5c8hz4n");
+    pick_scope(cx, window, menu, "未所属");
+    assert_eq!(titles(cx, Some(&workspace)), ["w5c8hz4n"]);
+    assert!(titles(cx, None).is_empty());
+    assert!(!found(cx, window, ("schedule", 0usize)));
+
+    pick_scope(cx, window, menu, "q7xk2mvp");
+    assert!(found(cx, window, ("schedule", 0usize)));
+}
+
+#[gpui_kit::test]
+fn the_cancel_buttons_leave_the_saved_key_and_stop_the_sign_in(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    open_settings(cx, window, &pane);
+    cx.run_until_parked();
+    let saved = |world: &World| world.keys.get(Provider::Claude).unwrap();
+
+    reveal(cx, window, "ai-chat", "ai-key-edit");
+    click(cx, window, "ai-key-edit");
+    input(cx, window, "sk-ant-2");
+    reveal(cx, window, "ai-chat", "ai-key-cancel");
+    click(cx, window, "ai-key-cancel");
+    assert!(!found(cx, window, "ai-key-input"));
+    assert_eq!(saved(&world).as_deref(), Some("sk-ant-1"));
+    click(cx, window, "ai-key-edit");
+    press(cx, window, "enter");
+    assert_eq!(saved(&world).as_deref(), Some("sk-ant-1"));
+
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "ai-chat",
+            ScrollDelta::Pixels(point(px(0.), px(10_000.))),
+            cx,
+        )
+    });
+    pick_service(cx, window, Provider::ChatGpt);
+    cx.run_until_parked();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let session = cx.update(|cx| pane.read(cx).session().clone());
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.chatgpt = ai::ChatGptSignIn::Waiting(stopped.clone());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    reveal(cx, window, "ai-chat", "ai-chatgpt-cancel");
+    click(cx, window, "ai-chatgpt-cancel");
+    assert!(stopped.load(Ordering::SeqCst));
+}
+
+#[gpui_kit::test]
+fn a_reply_stopped_while_written_is_followed_by_a_new_send(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let session = session(cx);
+    for (round, text) in ["q7xk1", "y9fz2"].into_iter().enumerate() {
+        world.write_until_stopped("名前はまだ無い。");
+        cx.update(|cx| {
+            session.update(cx, |s, cx| {
+                assert!(s.send(text, String::new(), cx));
+            })
+        });
+        for _ in 0..1000 {
+            while cx.executor().tick() {}
+            if read(cx, |s| s.streaming.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(read(cx, |s| s.busy), "{text}");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("ai-stop", cx);
+        })
+        .unwrap();
+        world.writing.store(false, Ordering::SeqCst);
+        cx.run_until_parked();
+        assert!(read(cx, |s| !s.busy && s.streaming.is_none()), "{text}");
+
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "w4kd3");
+        wait(cx, text, |s| !s.busy);
+        assert_eq!(world.sent().len(), round * 2 + 2, "{text}");
+        assert_eq!(
+            read(cx, |s| s.items.last().cloned()),
+            Some(Item::Assistant("吾輩は猫である。".into())),
+            "{text}"
+        );
+    }
+    let asked = world.sent().last().unwrap().2["messages"].to_string();
+    for text in ["q7xk1", "y9fz2"] {
+        assert!(asked.contains(text), "{asked}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_failed_send_goes_again_on_the_model_picked_after_it(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    world.fail("どこで生れたか");
+    say(cx, window, &pane, "q7xk1");
+    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let failed = world.sent().last().unwrap().2["model"].clone();
+    assert_eq!(failed, json!(Provider::Claude.models()[0]));
+
+    click(cx, window, "ai-pick-model");
+    press_keys(cx, window, &["down", "enter"]);
+    for text in ["y9fz2", "w4kd3"] {
+        world.reply(text_reply("名前はまだ無い。"));
+        say(cx, window, &pane, text);
+        wait(cx, text, |s| !s.busy);
+        let body = world.sent().last().unwrap().2.clone();
+        assert_eq!(body["model"], json!(Provider::Claude.models()[1]));
+        let asked = body["messages"].to_string();
+        assert!(asked.contains("q7xk1") && asked.contains(text), "{asked}");
+    }
+}

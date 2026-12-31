@@ -1475,8 +1475,17 @@ impl MainView {
 
     fn follow_pane_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane_prefix_back = None;
-        if let Some(pane) = self.pane_talk(self.layout.focus(), cx) {
-            pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        let at = self.layout.focus();
+        let pane = match self.children.get(&at) {
+            Some(child) => child.read(cx).bot_pane.clone(),
+            None if self.own_is_chat(at) => None,
+            None => self.bot_pane.clone(),
+        };
+        if let Some(pane) = pane {
+            pane.update(cx, |pane, cx| match pane.is_term() {
+                true => pane.claim_shell(cx),
+                false => pane.focus_input(window, cx),
+            });
         }
     }
 
