@@ -265,6 +265,19 @@ pub struct SharedTerms(pub Entity<Terms>);
 
 impl Global for SharedTerms {}
 
+pub(crate) fn keep_first(
+    line: &str,
+    dir: &std::path::Path,
+    shell: &Shell,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let wsl = match shell {
+        Shell::Wsl { distro } => Some(distro.as_str()),
+        _ => None,
+    };
+    let root = malakt_ai::safekeep::root();
+    malakt_ai::safekeep::before(line, dir, wsl, root.as_deref())
+}
+
 pub fn command_shell(cx: &App) -> (Shell, bool) {
     match cx.try_global::<SharedTerms>() {
         Some(terms) => terms.0.read(cx).command_shell(),

@@ -10963,6 +10963,17 @@ impl Session {
             .map_err(|_| dropped())?;
             return Ok(output);
         }
+        let kept = match by_bot {
+            true => {
+                let (line, dir, shell) = (command.to_owned(), cwd.clone(), shell.clone());
+                let told = malakt_words::held();
+                cx.background_executor()
+                    .spawn(async move { told.run(|| crate::term::keep_first(&line, &dir, &shell)) })
+                    .await
+                    .map_err(std::io::Error::other)?
+            }
+            false => None,
+        };
         let mut spec = shell.spec(command);
         spec.cwd = Some(cwd);
         if *shell != ai_shell {
@@ -10970,7 +10981,12 @@ impl Session {
         }
         spec.env.extend(crate::mcp::shell_env());
         spec.env.extend(bot);
-        Self::run_command(this, spec, cx).await
+        let mut output = Self::run_command(this, spec, cx).await?;
+        if let Some(folder) = kept {
+            output.all.push('\n');
+            output.all.push_str(&malakt_ai::safekeep::note(&folder));
+        }
+        Ok(output)
     }
 
     pub fn agent_runs(&self) -> Vec<AgentRun> {

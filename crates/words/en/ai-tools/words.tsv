@@ -198,3 +198,4 @@ PC のブラウザのツールを呼ぶ: {name}	Call PC browser page tool: {name
 ファイルを見る: {path}	View file: {path}
 path が必要です	path is required
 ページの画像を見る	View the page image
+変える前のコピーを取れなかったので、コマンドは実行していません: {e}	Couldn't copy the files before changing them, so the command was not run: {e}
