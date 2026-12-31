@@ -14561,6 +14561,7 @@ impl Render for MainView {
                 .is_focused(window)
         });
         self.viewport_width = window.viewport_size().width;
+        self.viewport_height = window.viewport_size().height;
         if self.embedded {
             return self.render_embedded(window, cx);
         }

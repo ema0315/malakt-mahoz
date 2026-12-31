@@ -579,3 +579,65 @@ fn a_change_in_one_profile_stays_out_of_the_other_and_removing_one_keeps_the_res
         Some(columns.as_str())
     );
 }
+
+#[gpui_kit::test]
+fn profiles_beyond_the_window_height_scroll_to_the_last_one_which_renames_and_opens(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, base) = tmp();
+    let long = "吾輩は猫である名前はまだ無い".repeat(4);
+    for n in 0..30 {
+        profiles::add(&base, &format!("{long}{n}")).unwrap();
+    }
+    let opened = start(cx, &base, "");
+    let (window, view) = open(cx);
+    let last = ("profile-row", 30usize);
+    let inside_the_window = |window: &gpui_kit::Window, bounds: Bounds<gpui_kit::Pixels>| {
+        bounds.bottom() <= window.viewport_size().height
+            && bounds.right() <= window.viewport_size().width
+    };
+
+    click(cx, window, "profile-menu");
+    ui(cx, window, |window, cx| {
+        let panel = window.find("profile-panel").bounds();
+        assert!(inside_the_window(window, panel), "{panel:?}");
+        assert!(window.find("profile-add").visible());
+        assert!(window.find("profile-sync").visible());
+        window.scroll(
+            ("profile-row", 0usize),
+            gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(-5000.))),
+            cx,
+        );
+    });
+    ui(cx, window, |window, cx| {
+        let panel = window.find("profile-panel").bounds();
+        let row = window.find(last);
+        assert!(row.visible());
+        let row = row.bounds();
+        assert!(
+            row.right() <= panel.right() && row.bottom() <= panel.bottom(),
+            "{row:?} {panel:?}"
+        );
+        window.hover(last, cx);
+    });
+
+    click(cx, window, ("profile-rename", 30usize));
+    input_and_press(cx, window, "q7xk2mvp", "enter");
+    assert_eq!(names(&base).len(), 31);
+    assert_eq!(names(&base)[30], "q7xk2mvp");
+
+    press(cx, window, "escape");
+    cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
+    click(cx, window, "profile-menu");
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            ("profile-row", 0usize),
+            gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(-5000.))),
+            cx,
+        );
+    });
+    click(cx, window, last);
+    let list = profiles::read(&base).unwrap();
+    assert_eq!(*opened.lock().unwrap(), [list[30].id.clone()]);
+    cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
+}

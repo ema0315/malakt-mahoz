@@ -21,6 +21,8 @@ use crate::scroll::Menus;
 use crate::state::{MainView, Modal};
 
 const PANEL_WIDTH: f32 = 280.;
+const ROW_HEIGHT: f32 = 34.;
+const LIST_ROOM: f32 = 200.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Naming {
@@ -463,6 +465,18 @@ impl MainView {
                 }))
                 .test_support()
                 .into_any_element()
+        };
+        let list_height = (self.viewport_height - px(LIST_ROOM)).max(px(ROW_HEIGHT));
+        let scrolls = px(ROW_HEIGHT) * menu.list.len() as f32 > list_height;
+        let rows = if scrolls {
+            div()
+                .id("profile-list")
+                .h(list_height)
+                .overflow_y_scrollbar()
+                .child(rows.pr_3())
+                .into_any_element()
+        } else {
+            rows.into_any_element()
         };
         let phones = crate::remote::shared(cx).read(cx).phones(cx).len();
         let sync = row()
