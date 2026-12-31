@@ -199,6 +199,12 @@ fn clean_color(color: Option<&str>) -> Result<Option<String>> {
     }
 }
 
+pub fn missing_background_image(name: &str) -> String {
+    format!(
+        "bot の背景の画像「{name}」が見つかりません。画像ファイルの絶対パスか、create_image で作った画像の名前を書いてください"
+    )
+}
+
 fn clean_background(background: Option<&str>) -> Result<Option<String>> {
     let Some(text) = background.map(str::trim).filter(|b| !b.is_empty()) else {
         return Ok(None);
@@ -207,9 +213,7 @@ fn clean_background(background: Option<&str>) -> Result<Option<String>> {
     for layer in &scene.layers {
         if let Layer::Paint(Backdrop::Image(name), _) = layer {
             if !crate::icon::is_custom(name) {
-                return Err(Error::Invalid(format!(
-                    "bot の背景の画像「{name}」が見つかりません。画像ファイルの絶対パスか、create_image で作った画像の名前を書いてください"
-                )));
+                return Err(Error::Invalid(missing_background_image(name)));
             }
         }
     }

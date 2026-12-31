@@ -373,6 +373,12 @@ fn keys_of(kind: &str) -> &'static [&'static str] {
     }
 }
 
+pub fn unknown_token(token: &str) -> String {
+    format!(
+        "「{token}」は背景の書き方にありません。{KINDS}・{EXTRAS} を空白で区切って並べてください"
+    )
+}
+
 fn layer_of(token: &str) -> Result<Layer, String> {
     let (kind, body) = match token.split_once(':') {
         Some((kind, body)) => (kind.trim().to_ascii_lowercase(), body),
@@ -386,9 +392,7 @@ fn layer_of(token: &str) -> Result<Layer, String> {
     }
     let effect = Effect::parse(&kind);
     if effect.is_none() && !["tint", "fade", "lines", "image"].contains(&kind.as_str()) {
-        return Err(format!(
-            "「{token}」は背景の書き方にありません。{KINDS}・{EXTRAS} を空白で区切って並べてください"
-        ));
+        return Err(unknown_token(token));
     }
     let (colors, tuning, name) = items_of(&kind, body)?;
     Ok(match (kind.as_str(), effect) {

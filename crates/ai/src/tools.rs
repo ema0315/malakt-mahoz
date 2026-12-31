@@ -7644,10 +7644,8 @@ mod tests {
             &json!({"id": id, "background": format!("image:{}", missing.display())}),
         )
         .unwrap_err();
-        assert!(
-            error.contains("が見つかりません。画像ファイルの絶対パスか"),
-            "{error}"
-        );
+        let not_found = malakt_core::bots::missing_background_image(&missing.display().to_string());
+        assert!(error.contains(&not_found), "{error}");
         let error = execute(
             &mut store,
             None,
@@ -7655,7 +7653,8 @@ mod tests {
             &json!({"id": id, "background": "q7xk2mvp"}),
         )
         .unwrap_err();
-        assert!(error.contains("は背景の書き方にありません"), "{error}");
+        let unknown = malakt_core::backdrop::unknown_token("q7xk2mvp");
+        assert!(error.contains(&unknown), "{error}");
         assert_eq!(
             store.ai_bot(&id).unwrap().background.as_deref(),
             Some(background.as_str())

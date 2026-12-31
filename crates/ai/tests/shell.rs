@@ -355,7 +355,13 @@ mod wsl_job {
         let note = wsl_refusal_note(3, WslLoad { live: 0, recent: 0 }, None);
         let head = note.split('。').next().unwrap();
         assert!(said(&events, head), "{events:?}");
-        assert!(said(&events, "3 回試しました"), "{events:?}");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                Event::Stderr(line) if wsl_refusal_tries(line) == Some(3)
+            )),
+            "{events:?}"
+        );
         assert!(said(&events, "WSL の実行は 0 個"), "{events:?}");
         assert!(handle.is_done());
         assert_eq!(started(dir.path(), "run").len(), 3);
@@ -374,7 +380,10 @@ mod wsl_job {
         let (events, code) = wait_exit(&rx);
         assert_eq!(code, Some(3));
         assert!(events.contains(&Event::Stdout("Wsl/Service/q7xk2mvp".into())));
-        assert!(!said(&events, "回試しました"));
+        assert!(events.iter().all(|event| !matches!(
+            event,
+            Event::Stderr(line) if wsl_refusal_note_in(line).is_some()
+        )));
         assert_eq!(started(dir.path(), "run").len(), 1);
         nothing_is_left(dir.path());
     }
@@ -430,7 +439,11 @@ mod wsl_job {
             refused.to_string().contains("Wsl/Service/q7xk2mvp"),
             "{refused}"
         );
-        assert!(refused.to_string().contains("2 回試しました"), "{refused}");
+        assert_eq!(
+            wsl_refusal_tries(&refused.to_string()),
+            Some(2),
+            "{refused}"
+        );
         assert_eq!(started(dir.path(), "run").len(), 4);
         nothing_is_left(dir.path());
     }
