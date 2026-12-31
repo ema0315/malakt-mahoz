@@ -5059,6 +5059,23 @@ open class NativeTest : Screens() {
         assertEquals(1, events(app.contentResolver, calendar).size)
     }
 
+    @Test fun theDestinationOfTheCalendarStaysAfterTheAppIsReopened() = withCalendar("malakt-mahoz") { calendar ->
+        val space = aSpace()
+        val kept = { app.getSharedPreferences("agenda", 0).getString(mine, "[]")!! }
+        open("Sync", "calendar")
+        tap("calendar-start")
+        await("calendar-list:$calendar")
+        tap("calendar-into:$calendar")
+        tap("pick:$space")
+        until { JSONArray(kept()).optJSONObject(0)?.text("into") == space }
+        val chosen = kept()
+        ui.activityRule.scenario.recreate()
+        ready()
+        open("Sync", "calendar")
+        await("calendar-list:$calendar")
+        assertEquals(chosen, kept())
+    }
+
     private fun calendarsOfTheApp(): List<String> =
         app.contentResolver.query(Calendars.CONTENT_URI, arrayOf(Calendars._ID), "${Calendars.CALENDAR_DISPLAY_NAME}=?", arrayOf("malakt-mahoz"), null)!!
             .use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } }
