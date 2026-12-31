@@ -5225,6 +5225,35 @@ open class NativeTest : Screens() {
         until { titles().isEmpty() }
     }
 
+    @Test fun aPairingLeftHeldFollowsAndKeepsItsTaskWhenTheWorkspacesArePickedAgain() = withCalendar { calendar ->
+        val space = workspaceShown("h3qd7m")
+        val links = app.getSharedPreferences("calendar", 0)
+        val held = "held.$mine.$calendar"
+        val armed = "armed.$mine.$calendar"
+        app.getSharedPreferences("agenda", 0).edit().putString(mine, JSONArray(listOf(json("calendar" to calendar, "spaces" to JSONArray(listOf(space)), "into" to space))).toString()).commit()
+        links.edit().putBoolean(held, true).commit()
+        on { Agenda(this, app).close() }
+        assertFalse(links.contains(held))
+        anEvent(calendar)
+        on { agenda.soon() }
+        until { idOf(CAT).isNotEmpty() && links.contains(armed) }
+        val task = idOf(CAT)
+        open("Sync", "calendar")
+        fun toggled() {
+            tap("calendar-space:$calendar")
+            tap("pick:$space")
+            tap("dialog-close")
+        }
+        toggled()
+        until { !links.contains(armed) }
+        val event = events(app.contentResolver, calendar).single().text("id")
+        app.contentResolver.delete(Uri.withAppendedPath(Events.CONTENT_URI, event), null, null)
+        toggled()
+        tap("calendar-sync")
+        until { links.contains(armed) }
+        assertEquals(task, idOf(CAT))
+    }
+
     private fun chatted(bot: String, text: String) {
         type("message", text)
         tap("送信")

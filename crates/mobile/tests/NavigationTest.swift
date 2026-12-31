@@ -754,7 +754,7 @@ private let turnLimit = 120
             ("command on a PC", pcAllowed), ("question in a closed tab", pcAskedInClosedTab), ("question of a shortcut", pcAskedByShortcut), ("routine on a PC", pcRoutine),
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
-            ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
+            ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft), ("calendar picked again", calendarPickedAgain),
             ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("events of new tasks", eventsOfNewTasks), ("renamed reminders", remindersRenamed), ("reminders on return", remindersOnReturn), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview), ("tasks exported and imported", tasksExportedAndImported),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
@@ -5854,6 +5854,39 @@ private let turnLimit = 120
         await wait("calendar let go") { button("calendar-sync") == nil && button("calendar-start") != nil }
         check(events(place).contains { $0.title == "v4n8xw" }, "event stays")
         check(try await calendarTasks(["v4n8xw"]).count == 1, "task stays")
+    }
+
+    private func calendarPickedAgain() async throws {
+        let (store, place) = try calendarPlace()
+        let space = try await workspaceShown("h3qd7m")
+        let id = place.calendarIdentifier
+        let held = "held.\(key).\(id)", armed = "armed.\(key).\(id)"
+        m.prefs.set(try JSONEncoder().encode([CalendarPair(calendar: id, spaces: [space], into: space)]), forKey: "agenda.\(key).calendar")
+        m.prefs.set(true, forKey: held)
+        _ = Mobile()
+        check(!m.prefs.bool(forKey: held), "pairing held no longer")
+        let event = EKEvent(eventStore: store)
+        event.calendar = place
+        event.title = "v4n8xw"
+        event.startDate = daysAhead(2)
+        event.endDate = event.startDate.addingTimeInterval(3600)
+        try store.save(event, span: .thisEvent, commit: true)
+        await wait("task of the event", 20) { await !idOf("v4n8xw").isEmpty && m.prefs.bool(forKey: armed) }
+        let task = await idOf("v4n8xw")
+        m.settings("Sync")
+        func toggled() async {
+            await tap("calendar-space:" + id)
+            await tap("pick:" + space)
+            await tap("dialog-close")
+        }
+        await toggled()
+        await wait("sync forgotten") { !m.prefs.bool(forKey: armed) }
+        try store.remove(event, span: .thisEvent, commit: true)
+        await toggled()
+        await calendarSynced(place)
+        await wait("synced again", 20) { m.prefs.bool(forKey: armed) }
+        let kept = await idOf("v4n8xw")
+        check(kept == task, "task stays")
     }
 
     private func calendars() async throws {
