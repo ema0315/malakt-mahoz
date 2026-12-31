@@ -1683,13 +1683,15 @@ impl MainView {
                 if this.embedded {
                     return;
                 }
-                let chat = this.hosted.clone().filter(|pane| {
-                    pane.read(cx).mode == PaneMode::ChatWindow
-                        && !this.frame_open()
-                        && this.unlocked(cx)
-                });
+                let chat = this
+                    .hosted
+                    .as_ref()
+                    .filter(|_| !this.frame_open() && this.unlocked(cx))
+                    .map(|pane| pane.read(cx))
+                    .filter(|pane| !pane.is_term())
+                    .and_then(|pane| pane.shown_focus(cx));
                 match chat {
-                    Some(chat) => chat.update(cx, |chat, cx| chat.focus_shown_pane(window, cx)),
+                    Some(focus) => window.focus(&focus, cx),
                     None => this.focus.focus(window, cx),
                 }
             }));

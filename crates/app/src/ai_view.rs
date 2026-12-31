@@ -2791,16 +2791,18 @@ impl AiPane {
         self.input.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    pub(crate) fn focus_shown_pane(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.panes.as_ref().and_then(|panes| {
-            let panes = panes.read(cx);
-            panes.pane_talk(panes.layout.focus(), cx)
-        });
-        let focus = match shown {
-            Some(pane) => pane.read(cx).focus.clone(),
-            None => self.focus.clone(),
+    pub(crate) fn shown_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let Some(panes) = &self.panes else {
+            return Some(self.focus.clone());
         };
-        window.focus(&focus, cx);
+        let panes = panes.read(cx);
+        let at = panes.layout.focus();
+        if panes.own_is_chat(at) {
+            return Some(self.focus.clone());
+        }
+        panes
+            .pane_talk(at, cx)
+            .map(|pane| pane.read(cx).focus.clone())
     }
 
     pub fn drop_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
