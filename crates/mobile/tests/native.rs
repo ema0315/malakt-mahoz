@@ -2289,7 +2289,7 @@ fn a_page_sends_only_where_it_is_allowed_and_keeps_its_certificates() {
     assert!(no["script"]
         .as_str()
         .unwrap()
-        .contains(&malakt_screens::native::page_net::not_allowed(origin)));
+        .contains(&malakt_screens::native::page_net::not_allowed(&origin)));
 
     decide(&mut m, true, Value::Null);
     let ready = net(&mut m, "ask", json!({"text":text}));
