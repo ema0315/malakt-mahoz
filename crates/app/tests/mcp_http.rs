@@ -191,17 +191,20 @@ fn open_to_other_machines_still_refuses_other_sites() {
     let http = Http::start_at(path, "0.0.0.0", 0).unwrap();
     let port = http.port();
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
-    let ask = |origin: &str| {
+    let ask_at = |host: &str, origin: &str| {
         let raw = format!(
-            "POST /mcp HTTP/1.1\r\nHost: 192.0.2.7:{port}\r\n{origin}Content-Length: {}\r\n\
+            "POST /mcp HTTP/1.1\r\nHost: {host}:{port}\r\n{origin}Content-Length: {}\r\n\
              Connection: close\r\n\r\n{body}",
             body.len()
         );
         send(port, &raw).0
     };
+    let ask = |origin: &str| ask_at("192.0.2.7", origin);
     assert_eq!(ask("Origin: http://q7xk2mvp.example\r\n"), 403);
     assert_eq!(ask(""), 401);
     assert_eq!(ask(&format!("Origin: http://192.0.2.7:{port}\r\n")), 401);
+    let named = format!("Origin: http://q7xk2mvp.example:{port}\r\n");
+    assert_eq!(ask_at("q7xk2mvp.example", &named), 401);
 }
 
 #[test]
