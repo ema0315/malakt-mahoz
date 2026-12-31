@@ -248,6 +248,33 @@ fn an_older_version_already_downloaded_is_replaced_by_the_release() {
 }
 
 #[test]
+fn checking_again_swaps_an_older_fetched_version_for_the_newest() {
+    let source = release_server("0.2.0", LINUX, linux_archive(), None);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("update");
+    let ready = r#"{"version":"0.1.5","payload":"malakt-mahoz"}"#;
+    std::fs::create_dir_all(dir.join("payload")).unwrap();
+    std::fs::write(dir.join("payload/malakt-mahoz"), "x7pq").unwrap();
+    std::fs::write(dir.join("ready.json"), ready).unwrap();
+    let offline = Source {
+        latest: "http://127.0.0.1:9/latest".into(),
+        ..source.clone()
+    };
+    let held = check(&offline, "0.1.0", "linux-x86_64", None, &dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.version, "0.1.5");
+
+    let got = check(&source, "0.1.0", "linux-x86_64", None, &dir)
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.version, "0.2.0");
+    assert_eq!(std::fs::read(&got.payload).unwrap(), b"new binary");
+    assert_eq!(staged(&dir, "0.1.0"), Some(got));
+    assert!(!dir.with_extension("next").exists());
+}
+
+#[test]
 fn a_release_that_needs_a_newer_os_is_left_alone() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -549,6 +576,27 @@ fn an_early_build_later_on_main_is_fetched_only_when_asked_for() {
         Some(NEXT)
     );
     assert_eq!(fetched(&source, running("0.1.0", Some(NEXT), true)), None);
+}
+
+#[test]
+fn a_release_holding_the_early_build_is_fetched_instead_of_it() {
+    for (status, expected) in [("identical", "0.2.0"), ("ahead", "0.2.0"), ("behind", NEXT)] {
+        let compared: &'static [(&str, &str, &str)] = Box::leak(Box::new([
+            (HERE, NEXT, "ahead"),
+            (HERE, "v0.2.0", "ahead"),
+            (NEXT, "v0.2.0", status),
+        ]));
+        let source = published(Published {
+            release: "0.2.0",
+            early: NEXT,
+            compared,
+        });
+        assert_eq!(
+            fetched(&source, running("0.1.0", Some(HERE), true)).as_deref(),
+            Some(expected),
+            "{status}"
+        );
+    }
 }
 
 #[test]
