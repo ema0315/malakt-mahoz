@@ -4044,7 +4044,7 @@ private let turnLimit = 120
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         UIColor(C.background).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         let page = [red, green, blue].map { Int(($0 * 255).rounded()) }
-        for part in [0.65, 0.72, 0.79] {
+        for part in [0.35, 0.5, 0.65] {
             for x in [4, window.bounds.width - 4] {
                 let seen = colour(CGPoint(x: x, y: window.bounds.height * part)).prefix(3)
                 check(seen.count == 3 && zip(seen, page).allSatisfy { abs($0 - $1) < 8 }, "\(label) at \(x) \(part): \(seen), not \(page)")
