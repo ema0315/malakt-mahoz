@@ -454,20 +454,27 @@ abstract class Screens {
         saving += savers.submit { place.openFileOutput("screen-$name.jpg", 0).use { assertTrue(seen.compress(Bitmap.CompressFormat.JPEG, 90, it)) } }
     }
 
-    protected fun withCalendar(block: (String) -> Unit) {
+    private fun localCalendars(account: String) = Calendars.CONTENT_URI.buildUpon()
+        .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+        .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
+        .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+        .build()
+
+    protected fun dropTheCalendarOfTheApp() {
+        app.contentResolver.delete(localCalendars("malakt-mahoz"), "account_name=?", arrayOf("malakt-mahoz"))
+    }
+
+    protected fun withCalendar(name: String? = null, block: (String) -> Unit) {
         val resolver = app.contentResolver
         val account = UUID.randomUUID().toString()
-        val uri = Calendars.CONTENT_URI.buildUpon()
-            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
-            .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
-            .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
-            .build()
+        val uri = localCalendars(account)
+        dropTheCalendarOfTheApp()
         val calendar = resolver.insert(uri, ContentValues().apply {
             put(Calendars.ACCOUNT_NAME, account)
             put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
             put(Calendars.OWNER_ACCOUNT, account)
-            put(Calendars.NAME, account)
-            put(Calendars.CALENDAR_DISPLAY_NAME, account)
+            put(Calendars.NAME, name ?: account)
+            put(Calendars.CALENDAR_DISPLAY_NAME, name ?: account)
             put(Calendars.CALENDAR_COLOR, 0xff487ab1.toInt())
             put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
             put(Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().id)
@@ -476,6 +483,7 @@ abstract class Screens {
         })!!.lastPathSegment!!
         try { block(calendar) } finally {
             resolver.delete(uri, "_id=? AND account_name=?", arrayOf(calendar, account))
+            dropTheCalendarOfTheApp()
         }
     }
 }
