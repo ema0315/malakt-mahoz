@@ -6987,8 +6987,17 @@ impl Session {
         };
         let config = self.config.clone();
         cx.spawn(async move |this, cx| {
-            let this = Live::front(this);
-            let _ = Self::advice_run(&this, &config, routine, cx).await;
+            let this = Live::front(this).beside();
+            let judged = Self::advice_run(&this, &config, &routine, cx).await;
+            let _ = this.update(cx, |s, cx| {
+                s.db.update(cx, |db, cx| {
+                    match db.store.advised(&routine, judged.ok().flatten()) {
+                        Ok(true) => cx.notify(),
+                        Ok(false) => {}
+                        Err(e) => eprintln!("{e}"),
+                    }
+                })
+            });
         })
         .detach();
     }
@@ -6996,9 +7005,9 @@ impl Session {
     async fn advice_run(
         this: &Live,
         config: &AiConfig,
-        routine: malakt_core::routine::Routine,
+        routine: &malakt_core::routine::Routine,
         cx: &mut AsyncApp,
-    ) -> Result<(), String> {
+    ) -> Result<Option<malakt_core::advice::Judged>, String> {
         let (provider, model) = this
             .read_with(cx, |s, _| (s.provider, s.model().to_owned()))
             .map_err(gone)?;
@@ -7009,7 +7018,7 @@ impl Session {
                 .await?
         };
         let Some((key, _)) = found else {
-            return Ok(());
+            return Ok(None);
         };
         let language = malakt_words::shown().code();
         let turns = [Turn::User(malakt_ai::advice::question(
@@ -7031,20 +7040,7 @@ impl Session {
         let conversation = malakt_core::new_id();
         let (_, reply) =
             Self::request(this, config, provider, &key, &conversation, request, cx).await?;
-        let advice = malakt_ai::advice::read(&reply.text);
-        this.update(cx, |s, cx| {
-            s.db.update(cx, |db, cx| {
-                if db
-                    .store
-                    .advised(&routine, advice)
-                    .map_err(|e| e.to_string())?
-                {
-                    cx.notify();
-                }
-                Ok(())
-            })
-        })
-        .map_err(gone)?
+        Ok(malakt_ai::advice::read(&reply.text))
     }
 
     pub fn set_auto_run(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -7683,6 +7679,9 @@ impl Session {
             }),
             ..Default::default()
         };
+        self.db
+            .update(cx, |db, _| db.store.start_hooked(&chat, &routine.id))
+            .map_err(|e| e.to_string())?;
         let say =
             |s: &mut Session, cx: &mut Context<Session>| s.say_hooked(bot, message, choice, cx);
         let sent = if holder == cx.entity() {

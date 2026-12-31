@@ -122,6 +122,12 @@ pub trait Host: Send + Sync + 'static {
 
     fn coordinator(&self, chat: &str, bot: &str) -> Result<Coordinator, String>;
 
+    fn expected(&self, _chat: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn learn(&self, _chat: &str, _operations: &[String]) {}
+
     fn splits(&self, _chat: &str, _bot: &str) -> bool {
         true
     }

@@ -5,6 +5,7 @@ use super::{
 use crate::pc::DONE_ALREADY;
 use crate::{data_tools, gh, manifest, plugins};
 use anyhow::Result;
+use malakt_ai::advice;
 use malakt_ai::api::{self, ToolDef};
 use malakt_ai::compact::POOL_TOOL;
 use malakt_ai::peers::ASK_BOT;
@@ -448,10 +449,35 @@ impl Tools for Hands<'_, '_> {
     }
 
     fn confirm(&self, call: &ToolCall) -> bool {
-        let (text, place) = self.asked(call);
+        let (mut text, place) = self.asked(call);
+        let new = self.surprise(call);
+        if !new.is_empty() {
+            text = format!("{}\n{text}", advice::told(&new));
+        }
         let (_, asked) = self.permit(call);
-        let once = permit::must_ask(&asked);
+        let once = permit::must_ask(&asked) || !new.is_empty();
         work::permitted(&self.turn, &self.asker, place, &call.name, &text, once)
+    }
+
+    fn surprise(&self, call: &ToolCall) -> Vec<String> {
+        let (run, asked) = self.permit(call);
+        if !run.hooked {
+            return Vec::new();
+        }
+        let expected = held(self.store).expected_in(&self.turn.chat);
+        advice::surprise(
+            &expected.unwrap_or_default(),
+            &call.name,
+            &call.args,
+            asked.plugin_reads,
+        )
+    }
+
+    fn learn(&self, operations: &[String]) {
+        let learnt = held(self.store).learn_in(&self.turn.chat, operations);
+        if let Err(why) = learnt {
+            held(&self.made).halted = Some(why.to_string());
+        }
     }
 
     fn run(&self, call: &ToolCall) -> Result<String, String> {

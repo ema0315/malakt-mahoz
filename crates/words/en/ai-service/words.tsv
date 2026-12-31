@@ -394,3 +394,7 @@ pages は「3」か「11-20」の形で指定してください	Give pages as "3
 「{name}」は {total} ページです	“{name}” has {total} pages
 画像は {model} が読みました。	{model} read the image.
 {model} が画像を読めませんでした。	{model} could not read the image.
+コマンド {name}	Command {name}
+送信先 {name}	Destination {name}
+操作 {name}	Operation {name}
+想定と違う操作です: {what}	Not the expected work: {what}
