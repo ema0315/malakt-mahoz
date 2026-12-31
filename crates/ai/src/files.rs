@@ -278,11 +278,15 @@ fn looks_like_text(text: &str) -> bool {
     control * 100 <= text.chars().take(8192).count().max(1)
 }
 
+fn unreadable_image(why: &str) -> String {
+    say!("画像として読めませんでした: {e}", e = why)
+}
+
 fn prepare_image(mime: &'static str, bytes: Vec<u8>) -> Result<Prepared, String> {
-    let fail = |e: image::ImageError| say!("画像として読めませんでした: {e}", e);
+    let fail = |e: image::ImageError| unreadable_image(&e.to_string());
     let (width, height) = image::ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
-        .map_err(|e| say!("画像として読めませんでした: {e}", e))?
+        .map_err(|e| unreadable_image(&e.to_string()))?
         .into_dimensions()
         .map_err(fail)?;
     let fits = width <= IMAGE_EDGE && height <= IMAGE_EDGE && bytes.len() <= IMAGE_BYTES;
@@ -1228,7 +1232,7 @@ mod tests {
         let mut bytes = png(10, 10, false);
         bytes.truncate(30);
         let error = prepare("a.png", bytes).unwrap_err();
-        assert!(error.contains("画像として読めませんでした"), "{error}");
+        assert!(error.starts_with(&unreadable_image("")), "{error}");
     }
 
     #[test]
