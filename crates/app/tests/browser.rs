@@ -9427,6 +9427,87 @@ every_shell_place!(
     a_plus_follows_the_last_tab_of_the_column_here
 );
 
+fn open_nth_page(cx: &mut TestAppContext, on: &mut TestAppContext, n: usize) -> usize {
+    on.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| {
+            t.open_page(&format!("https://ij8nrifm.example/{n}"), cx);
+        })
+    });
+    pump(cx, on);
+    terms(on, |t| t.pages.last().map(|p| p.id)).expect("q7xk2mvp") as usize
+}
+
+fn the_plus_below_the_tabs_is_as_wide_as_every_tab_card_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let same_width = |on: &mut TestAppContext, tabs: &[ElementId], what: &str| {
+        ui(on, window, |window, cx| {
+            let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.)));
+            window.scroll("term-tabs", delta, cx);
+        });
+        ui(on, window, |window, _| {
+            let plus = window.find("term-new-below").bounds();
+            for tab in tabs {
+                let card = window.find(tab.clone()).bounds();
+                assert_eq!(
+                    (plus.left(), plus.right()),
+                    (card.left(), card.right()),
+                    "{spot:?} {what} {tab:?}"
+                );
+            }
+        });
+    };
+    let first = open_nth_page(cx, &mut on, 0);
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.set_tabs_beside(true, cx)));
+    pump(cx, &mut on);
+    same_width(&mut on, &[("browser-tab", first).into()], "one");
+    on.update(|cx| term::shared(cx).update(cx, |t, cx| t.show_ai(cx)));
+    pump(cx, &mut on);
+    same_width(
+        &mut on,
+        &["term-tab-ai".into(), ("browser-tab", first).into()],
+        "with the bot",
+    );
+    let mut last = first;
+    for n in 1..30 {
+        last = open_nth_page(cx, &mut on, n);
+    }
+    same_width(
+        &mut on,
+        &["term-tab-ai".into(), ("browser-tab", last).into()],
+        "many",
+    );
+    for from_right in [false, true] {
+        ui(&mut on, window, |window, cx| {
+            let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-4000.)));
+            window.scroll("term-tabs", delta, cx);
+        });
+        ui(&mut on, window, |window, cx| {
+            let width = window.find("term-new-below").bounds().size.width;
+            let x = if from_right { width - px(2.) } else { px(2.) };
+            window.click_at("term-new-below", point(x, px(2.)), cx);
+        });
+        ui(&mut on, window, |window, _| {
+            assert_eq!(
+                window.find_all("popup-menu").len(),
+                1,
+                "{spot:?} {from_right}"
+            );
+        });
+        pick_menu_item(&mut on, window, "ブラウザ");
+        pump(cx, &mut on);
+    }
+    assert_eq!(terms(&mut on, |t| t.pages.len()), 32, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_keeps_the_plus_as_wide_as_the_tabs,
+    the_plus_below_the_tabs_is_as_wide_as_every_tab_card_here
+);
+
 fn the_vertical_tabs_keep_inside_the_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {
     use malakt_mahoz::theme::{self, Choice};
     let _world = start_for(cx, spot);
