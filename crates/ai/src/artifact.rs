@@ -1312,7 +1312,7 @@ mod tests {
             stale["error"]
                 .as_str()
                 .unwrap()
-                .contains(&core::rewritten_while_writing(&title)),
+                .contains(&malakt_core::artifact::rewritten_while_writing(&title)),
             "{stale}"
         );
         assert!(store.undo().unwrap());
