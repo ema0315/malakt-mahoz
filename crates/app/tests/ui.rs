@@ -26435,23 +26435,6 @@ fn tasks_added_finished_and_deleted_while_the_caldav_server_is_away_go_out_when_
     assert_eq!(all_tasks(cx).len(), 2);
 }
 
-fn settings_switches() -> [(malakt_mahoz::state::CustomizeSection, &'static str); 11] {
-    use malakt_mahoz::state::CustomizeSection as Section;
-    [
-        (Section::Display, "cards-switch"),
-        (Section::Display, "float-switch"),
-        (Section::DoneNotices, "done-switch"),
-        (Section::Browser, "tabs-beside-switch"),
-        (Section::Browser, "download-ask"),
-        (Section::Browser, "download-subfolder"),
-        (Section::NewTask, "task-remember-switch"),
-        (Section::NewWorkspace, "workspace-ai-icon-switch"),
-        (Section::Update, "early-update-switch"),
-        (Section::Update, "smart-update-switch"),
-        (Section::Update, "auto-update-switch"),
-    ]
-}
-
 fn switch_in_settings(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -26474,8 +26457,8 @@ fn switch_in_settings(
     on.unwrap_or_else(|| panic!("{id}"))
 }
 
-#[gpui_kit::test]
-fn every_switch_of_the_settings_stays_flipped_after_closing_them_and_after_a_restart(
+fn switches_stay_flipped(
+    switches: &[(malakt_mahoz::state::CustomizeSection, &'static str)],
     first: &mut TestAppContext,
     second: &mut TestAppContext,
 ) {
@@ -26489,24 +26472,68 @@ fn every_switch_of_the_settings_stays_flipped_after_closing_them_and_after_a_res
 
     let (window, view) = launch(first);
     let mut flipped = Vec::new();
-    for (section, id) in settings_switches() {
+    for &(section, id) in switches {
         let before = switch_in_settings(first, window, &view, section, id, false);
         let after = switch_in_settings(first, window, &view, section, id, true);
         assert_ne!(after, before, "{id}");
         flipped.push(after);
     }
-    for ((section, id), on) in settings_switches().into_iter().zip(&flipped) {
+    for (&(section, id), on) in switches.iter().zip(&flipped) {
         let shown = switch_in_settings(first, window, &view, section, id, false);
         assert_eq!(shown, *on, "{id}");
     }
 
     let (window, view) = launch(second);
-    for ((section, id), on) in settings_switches().into_iter().zip(&flipped) {
+    for (&(section, id), on) in switches.iter().zip(&flipped) {
         let shown = switch_in_settings(second, window, &view, section, id, false);
         assert_eq!(shown, *on, "{id}");
         let back = switch_in_settings(second, window, &view, section, id, true);
         assert_ne!(back, *on, "{id}");
     }
+}
+
+#[gpui_kit::test]
+fn the_display_notice_and_tab_switches_stay_flipped_after_closing_the_settings_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    let switches = [
+        (Section::Display, "cards-switch"),
+        (Section::Display, "float-switch"),
+        (Section::DoneNotices, "done-switch"),
+        (Section::Browser, "tabs-beside-switch"),
+    ];
+    switches_stay_flipped(&switches, first, second);
+}
+
+#[gpui_kit::test]
+fn the_download_and_new_item_switches_stay_flipped_after_closing_the_settings_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    let switches = [
+        (Section::Browser, "download-ask"),
+        (Section::Browser, "download-subfolder"),
+        (Section::NewTask, "task-remember-switch"),
+        (Section::NewWorkspace, "workspace-ai-icon-switch"),
+    ];
+    switches_stay_flipped(&switches, first, second);
+}
+
+#[gpui_kit::test]
+fn the_update_switches_stay_flipped_after_closing_the_settings_and_after_a_restart(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::CustomizeSection as Section;
+    let switches = [
+        (Section::Update, "early-update-switch"),
+        (Section::Update, "smart-update-switch"),
+        (Section::Update, "auto-update-switch"),
+    ];
+    switches_stay_flipped(&switches, first, second);
 }
 
 #[gpui_kit::test]
