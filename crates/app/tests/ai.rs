@@ -9785,7 +9785,7 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     let pane = open_chat(cx, window, &view);
     choose_local(cx, window, &pane);
     let error = read(cx, |s| s.local_error.clone()).expect("生というのは時々我々を");
-    assert!(error.contains("見つかりません"), "{error}");
+    assert!(malakt_ai::local::Unfound::NoServer.shows(&error), "{error}");
     assert!(visible(cx, window, "ai-local-error"));
 
     world.serve("http://192.168.1.20:1337/api/version", 401, json!({}));
