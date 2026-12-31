@@ -326,29 +326,28 @@ impl Shared {
     }
 
     fn check_origin(&self, request: &Request) -> Option<Response> {
-        let local = |text: &str, scheme: &str| {
-            let port = self.port;
-            let open = !local_host(&self.host);
-            let anywhere = open
-                && self
-                    .host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_unspecified());
-            anywhere && text.starts_with(scheme)
-                || [
-                    format!("{scheme}127.0.0.1:{port}"),
-                    format!("{scheme}localhost:{port}"),
-                    format!("{scheme}[::1]:{port}"),
-                    format!(
-                        "{scheme}{}:{port}",
-                        if open { &self.host } else { USUAL_HOST }
-                    ),
-                ]
-                .iter()
-                .any(|ok| ok.eq_ignore_ascii_case(text))
+        let port = self.port;
+        let open = !local_host(&self.host);
+        let anywhere = open
+            && self
+                .host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_unspecified());
+        let listed = |text: &str, scheme: &str| {
+            [
+                format!("{scheme}127.0.0.1:{port}"),
+                format!("{scheme}localhost:{port}"),
+                format!("{scheme}[::1]:{port}"),
+                format!(
+                    "{scheme}{}:{port}",
+                    if open { &self.host } else { USUAL_HOST }
+                ),
+            ]
+            .iter()
+            .any(|ok| ok.eq_ignore_ascii_case(text))
         };
-        match request.header("host") {
-            Some(host) if local(host, "") => {}
+        let host = match request.header("host") {
+            Some(host) if anywhere || listed(host, "") => host,
             _ => {
                 return Some(Response::text(
                     403,
@@ -356,10 +355,11 @@ impl Shared {
                     say!("この PC の 127.0.0.1 からだけつなげます。").into(),
                 ))
             }
-        }
+        };
         match request.header("origin") {
             None => None,
-            Some(origin) if local(origin, "http://") => None,
+            Some(origin) if listed(origin, "http://") => None,
+            Some(origin) if anywhere && malakt_core::mcp_config::ip_origin(origin, host) => None,
             Some(_) => Some(Response::text(
                 403,
                 "Forbidden",
