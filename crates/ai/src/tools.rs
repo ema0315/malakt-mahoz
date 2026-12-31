@@ -4620,6 +4620,8 @@ pub const DIRECT_EDIT: &str = "For 「ダイレクト編集」「ダイレクト
 
 pub const DELIVER_ARTIFACTS: &str = "Hand over tables, charts, diagrams and long documents as artifacts instead of files, and never treat unrequested scripts or steps to run them as the deliverable.";
 
+pub const PS_FOLDER: &str = "In PowerShell, New-Item makes a file unless `-ItemType Directory` is given: give it whenever a folder is to be made.";
+
 pub const TRASH_RULE: &str =
     "To delete files, use trash_files instead of rm or del in run_shell, moving them to the trash.";
 
