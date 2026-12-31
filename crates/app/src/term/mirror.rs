@@ -543,6 +543,10 @@ impl ipc::Shared for Terms {
                 url,
                 history,
             } => {
+                if let crate::browser::remote::Note::Download { note } = note {
+                    crate::downloads::shared(cx).update(cx, |d, cx| d.on_note(note, cx));
+                    return;
+                }
                 let child = ipc::caller(cx);
                 let Some(p) = self
                     .page(page)
