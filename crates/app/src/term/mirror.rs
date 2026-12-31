@@ -862,6 +862,7 @@ impl Terms {
         let engine = crate::browser::remote::RemoteEngine::new(child, page, gen, peer, calls);
         p.seen = Some(engine.seen.clone());
         p.engine = Some(std::rc::Rc::new(engine));
+        p.cut = None;
         p.host = Some(child);
         p.host_shown = true;
         p.window = None;

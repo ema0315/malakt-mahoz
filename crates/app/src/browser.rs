@@ -489,6 +489,8 @@ pub struct Page {
     pub(crate) host_shown: bool,
     pub(crate) held: Option<(u64, bool)>,
     pub(crate) wanted: bool,
+    pub(crate) drawn_by: Option<EntityId>,
+    pub(crate) cut: Option<Pixels>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -651,7 +653,18 @@ impl Page {
             host_shown: false,
             held: None,
             wanted: false,
+            drawn_by: None,
+            cut: None,
         }
+    }
+
+    fn on_screen(&self) -> Option<Bounds<Pixels>> {
+        self.bounds.map(|bounds| left_of(bounds, self.cut))
+    }
+
+    pub(crate) fn still(&self) -> Option<Still> {
+        let width = self.cut.and(self.on_screen()).map(|b| b.size.width);
+        self.shot.clone().map(|shot| (shot, width))
     }
 
     fn forget_shot(&mut self) {
@@ -2103,6 +2116,14 @@ impl Terms {
         self.covering.push((here, frame, bounds));
     }
 
+    fn lay_over_area(&mut self, left: Pixels, by: EntityId, window: &Window) {
+        let here = window.window_handle().window_id();
+        let frame = *self.frames.entry(here).or_default();
+        self.laid_over
+            .retain(|(w, f, _, _)| *w != here || *f == frame);
+        self.laid_over.push((here, frame, left, by));
+    }
+
     fn cover_page(&mut self, id: u64, window: &Window) {
         let here = window.window_handle().window_id();
         let frame = *self.frames.entry(here).or_default();
@@ -2872,13 +2893,21 @@ impl Terms {
         }
     }
 
-    fn place_page(&mut self, id: u64, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    fn place_page(
+        &mut self,
+        id: u64,
+        by: EntityId,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let here = window.window_handle().window_id();
         let frame = *self.frames.entry(here).or_default();
         let Some(page) = self.page_mut(id) else {
             return;
         };
         page.painted = Some((here, frame));
+        page.drawn_by = Some(by);
         if page.engine.is_some() && page.window != Some(here) {
             if let Some(engine) = page.engine.take() {
                 if page.shown {
@@ -2897,7 +2926,7 @@ impl Terms {
                     page.forget_shot();
                     let placed = match page.parked {
                         true => Ok(()),
-                        false => engine.place(bounds),
+                        false => engine.place(left_of(bounds, page.cut)),
                     };
                     if let Err(e) = placed {
                         page.error = Some(say!("ページを置けませんでした: {e}", e).into());
@@ -3158,6 +3187,7 @@ impl Terms {
                     }
                 }
                 page.window = Some(window);
+                page.cut = None;
                 page.shown = false;
                 page.parked = false;
                 page.loading = page.url != BLANK;
@@ -3238,6 +3268,13 @@ impl Terms {
             .filter(|(w, f, _)| drawn(Some((*w, *f))))
             .map(|(_, _, area)| *area)
             .collect();
+        let laid_over: Vec<(Pixels, EntityId)> = self
+            .laid_over
+            .iter()
+            .filter(|(w, f, _, _)| drawn(Some((*w, *f))))
+            .map(|(_, _, left, by)| (*left, *by))
+            .collect();
+        let mut recut = false;
         for page in &mut self.pages {
             if page.window != Some(here) {
                 continue;
@@ -3250,10 +3287,28 @@ impl Terms {
                 page.wanted = wanted;
                 turned.push((page.id, wanted));
             }
+            let limit = laid_over
+                .iter()
+                .filter(|(_, by)| page.drawn_by != Some(*by))
+                .map(|(left, _)| *left)
+                .reduce(Pixels::min)
+                .filter(|left| page.bounds.is_some_and(|b| b.right() > *left));
+            let under = limit.is_some_and(|left| page.bounds.is_some_and(|b| b.left() >= left));
+            if !under && page.cut != limit {
+                page.cut = limit;
+                page.forget_shot();
+                recut = true;
+                if let (true, Some(bounds)) = (page.shown, page.on_screen()) {
+                    if let Err(e) = engine.place(bounds) {
+                        failed.push(say!("ページを置けませんでした: {e}", e));
+                    }
+                }
+            }
             let covered = covered
+                || under
                 || drawn(page.covered)
                 || page
-                    .bounds
+                    .on_screen()
                     .is_some_and(|bounds| areas.iter().any(|area| area.intersects(&bounds)));
             let mut visible = wanted && !covered;
             if wanted && covered && page.shown && page.shot.is_none() && !page.shot_failed {
@@ -3318,7 +3373,7 @@ impl Terms {
                     Err(e) => failed.push(say!("ページにキーの入力先を移せませんでした: {e}", e)),
                 }
             }
-            if let (true, Some(bounds)) = (page.shown, page.bounds) {
+            if let (true, Some(bounds)) = (page.shown, page.on_screen()) {
                 if let Err(e) = engine.place(bounds) {
                     failed.push(say!("ページを置けませんでした: {e}", e));
                 }
@@ -3326,6 +3381,10 @@ impl Terms {
         }
         if focused_page {
             self.focus_page = None;
+        }
+        if recut || !turned.is_empty() {
+            let terms = term::shared(cx);
+            cx.defer(move |cx| terms.update(cx, |_, cx| cx.notify()));
         }
         if !turned.is_empty() {
             if self.remote {
@@ -3339,8 +3398,6 @@ impl Terms {
                     }
                 }
             }
-            let terms = term::shared(cx);
-            cx.defer(move |cx| terms.update(cx, |_, cx| cx.notify()));
         }
         if let Some(error) = failed.into_iter().next() {
             self.error = Some(error.into());
@@ -5317,6 +5374,16 @@ fn to_ascii_digits(text: &str) -> String {
         .collect()
 }
 
+type Still = (Arc<RenderImage>, Option<Pixels>);
+
+fn left_of(mut bounds: Bounds<Pixels>, limit: Option<Pixels>) -> Bounds<Pixels> {
+    if let Some(limit) = limit {
+        let room = (limit - bounds.left()).max(gpui_kit::px(0.));
+        bounds.size.width = bounds.size.width.min(room);
+    }
+    bounds
+}
+
 pub(crate) struct ZoomBadge {
     zoom: f64,
     turn: u64,
@@ -5396,7 +5463,12 @@ impl ZoomBadge {
     }
 }
 
-pub(crate) fn page_view(id: u64, shot: Option<Arc<RenderImage>>, background: Hsla) -> AnyElement {
+pub(crate) fn page_view(
+    id: u64,
+    by: EntityId,
+    still: Option<Still>,
+    background: Hsla,
+) -> AnyElement {
     div()
         .id("browser-page")
         .relative()
@@ -5404,13 +5476,14 @@ pub(crate) fn page_view(id: u64, shot: Option<Arc<RenderImage>>, background: Hsl
         .min_h_0()
         .w_full()
         .bg(background)
-        .children(shot.map(|shot| {
+        .children(still.map(|(shot, width)| {
             img(shot)
                 .id("browser-shot")
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
+                .when_some(width, |d, width| d.w(width))
                 .object_fit(ObjectFit::Fill)
                 .test_support()
         }))
@@ -5418,7 +5491,7 @@ pub(crate) fn page_view(id: u64, shot: Option<Arc<RenderImage>>, background: Hsl
             canvas(
                 move |bounds, window, cx| {
                     let terms = term::shared(cx);
-                    terms.update(cx, |terms, cx| terms.place_page(id, bounds, window, cx));
+                    terms.update(cx, |terms, cx| terms.place_page(id, by, bounds, window, cx));
                 },
                 move |bounds, _, window, cx| {
                     let corners = window.rounded_corners_of(bounds);
@@ -5437,6 +5510,24 @@ pub(crate) fn cover_under() -> AnyElement {
         |bounds, window, cx| {
             if cx.try_global::<term::SharedTerms>().is_some() {
                 term::shared(cx).update(cx, |terms, _| terms.cover_area(bounds, window));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+pub(crate) fn lay_over(by: EntityId) -> AnyElement {
+    canvas(
+        move |bounds, window, cx| {
+            if cx.try_global::<term::SharedTerms>().is_some() {
+                term::shared(cx).update(cx, |terms, _| {
+                    terms.lay_over_area(bounds.left(), by, window)
+                });
             }
         },
         |_, _, _, _| {},
@@ -5510,7 +5601,7 @@ impl Render for BrowserPane {
                     (p.can_back, p.can_forward),
                     p.error.clone(),
                     elsewhere,
-                    p.shot.clone(),
+                    p.still(),
                     ZoomBadge::of(p),
                     p.focused,
                     p.task.clone(),
@@ -5823,7 +5914,7 @@ impl Render for BrowserPane {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(page_view(id, shot, theme.background))
+                .child(page_view(id, cx.entity_id(), shot, theme.background))
                 .child(self.print.clone())
                 .into_any_element()
         };

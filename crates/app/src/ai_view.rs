@@ -1157,6 +1157,10 @@ struct ListedTab {
 type ListedGroup = Option<(SharedString, Hsla)>;
 
 impl AiPane {
+    pub(crate) fn browser_id(&self) -> EntityId {
+        self.browser.entity_id()
+    }
+
     pub fn new(
         mode: PaneMode,
         main: Option<WeakEntity<MainView>>,

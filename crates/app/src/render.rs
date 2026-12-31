@@ -14689,6 +14689,7 @@ impl Render for MainView {
             self.parts.watch(&pane, cx);
         }
         self.watch_children(cx);
+        let chat_browser = ai.as_ref().map(|ai| ai.read(cx).browser_id());
         let ai = ai.map(|ai| self.parts.view(ai, crate::part::full()));
         let (ai_beside, ai_over) = match ai_width {
             Some(w) => (ai.map(|ai| div().flex_none().h_full().w(w).child(ai)), None),
@@ -14702,6 +14703,7 @@ impl Render for MainView {
                         .right_0()
                         .w(chat_over)
                         .max_w_full()
+                        .children(chat_browser.map(crate::browser::lay_over))
                         .child(ai)
                 }),
             ),
