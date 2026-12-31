@@ -16129,3 +16129,110 @@ fn a_bot_pressed_in_the_main_window_takes_what_is_typed_next(cx: &mut TestAppCon
         [false, true]
     );
 }
+
+fn tmux_bots_window(
+    cx: &mut TestAppContext,
+) -> (World, AnyWindowHandle, Entity<AiPane>, Entity<MainView>) {
+    let world = start(cx);
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store.set_setting("panes.keys", Some("tmux")).unwrap()
+        })
+    });
+    let (window, chat) = open_bots_window(cx);
+    set_bot(cx, &world.a.id);
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx))
+    });
+    (world, window, chat, panes)
+}
+
+#[gpui_kit::test]
+fn the_tmux_keys_split_down_and_move_between_the_panes_that_take_the_typing(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, chat, panes) = tmux_bots_window(cx);
+    prefixed(cx, window, "shift-'");
+    let below = pick_new_pane(cx, window, &panes, &world.b.name);
+    let talks = [&chat, &below];
+
+    for (key, text, went) in [
+        ("o", "q7xk1", [true, false]),
+        (";", "y9fz2", [false, true]),
+        ("up", "w4kd3", [true, false]),
+        ("down", "m2pv4", [false, true]),
+    ] {
+        prefixed(cx, window, key);
+        assert_eq!(said_by_keys(cx, window, &world, &talks, text), went);
+    }
+}
+
+#[gpui_kit::test]
+fn typing_stays_with_the_pane_through_the_tmux_keys(cx: &mut TestAppContext) {
+    let (world, window, chat, panes) = tmux_bots_window(cx);
+    prefixed(cx, window, "shift-5");
+    let right = pick_new_pane(cx, window, &panes, &world.b.name);
+    let talks = [&chat, &right];
+    let left_edge = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let layout = &panes.read(cx).layout;
+            let at = layout.focus();
+            let rects = layout.rects();
+            rects.iter().find(|(id, _)| *id == at).unwrap().1.x
+        })
+    };
+
+    let before = left_edge(cx);
+    prefixed(cx, window, "shift-[");
+    assert!(left_edge(cx) < before);
+    prefixed(cx, window, "z");
+    assert!(cx.update(|cx| panes.read(cx).layout.zoomed()));
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "q7xk1"),
+        [false, true]
+    );
+    prefixed(cx, window, "z");
+    prefixed(cx, window, "r");
+    cx.simulate_keystrokes(window, "l");
+    ui(cx, window, |_, _| {});
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        said_by_keys(cx, window, &world, &talks, "y9fz2"),
+        [false, true]
+    );
+
+    prefixed(cx, window, "c");
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert_eq!(pane_count(cx, &panes), 3);
+    let tab = focused_bot_pane(cx, &panes);
+    let three = [&chat, &right, &tab];
+    prefixed(cx, window, "p");
+    assert_eq!(
+        said_by_keys(cx, window, &world, &three, "w4kd3"),
+        [false, true, false]
+    );
+    prefixed(cx, window, "n");
+    assert_eq!(
+        said_by_keys(cx, window, &world, &three, "m2pv4"),
+        [false, false, true]
+    );
+
+    prefixed(cx, window, "d");
+    assert_eq!(pane_count(cx, &panes), 4);
+    let copy = focused_bot_pane(cx, &panes);
+    assert_eq!(said_by_keys(cx, window, &world, &[&copy], "j8tn5"), [true]);
+    prefixed(cx, window, "x");
+    assert_eq!(pane_count(cx, &panes), 3);
+
+    let windows = cx.update(|cx| cx.windows().len());
+    prefixed(cx, window, "shift-1");
+    assert_eq!(pane_count(cx, &panes), 2);
+    assert_eq!(cx.update(|cx| cx.windows().len()), windows + 1);
+}
