@@ -77,7 +77,7 @@ const FILE_DELETERS: [&str; 8] = [
     "ri",
 ];
 
-fn first_program(words: &[String]) -> Option<usize> {
+pub(crate) fn first_program(words: &[String]) -> Option<usize> {
     words.iter().position(|word| {
         let skipped = BEFORE.contains(&program(word).as_str())
             || word.starts_with('-')
@@ -287,7 +287,7 @@ fn nested(args: &[&str], here: Option<String>, places: Places, depth: u8) -> Har
     weigh(&args.join(" "), here, places, depth + 1)
 }
 
-fn parts(line: &str) -> Vec<Vec<String>> {
+pub(crate) fn parts(line: &str) -> Vec<Vec<String>> {
     let mut parts = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word: Option<String> = None;
@@ -343,7 +343,7 @@ fn parts(line: &str) -> Vec<Vec<String>> {
     parts
 }
 
-fn program(word: &str) -> String {
+pub(crate) fn program(word: &str) -> String {
     let name = word
         .rsplit(['/', '\\'])
         .next()

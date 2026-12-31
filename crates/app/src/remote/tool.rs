@@ -297,7 +297,15 @@ impl Remote {
             self.finish(&key, Err(text));
             return;
         }
-        let mut spec = shell.spec(inside.as_deref().unwrap_or(command));
+        let line = inside.as_deref().unwrap_or(command);
+        let kept = match crate::term::keep_first(line, &dir, &shell) {
+            Ok(kept) => kept,
+            Err(why) => {
+                self.finish(&key, Err(why));
+                return;
+            }
+        };
+        let mut spec = shell.spec(line);
         spec.cwd = Some(dir);
         spec.env.extend(crate::mcp::shell_env());
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
@@ -324,7 +332,12 @@ impl Remote {
                         }
                     }
                     let output = output.finish();
-                    json!({"code": output.code, "output": tail(&output.all)})
+                    let mut text = tail(&output.all).to_string();
+                    if let Some(folder) = kept {
+                        text.push('\n');
+                        text.push_str(&malakt_ai::safekeep::note(&folder));
+                    }
+                    json!({"code": output.code, "output": text})
                 })
                 .await;
             let _ = this.update(cx, |this, _| this.finish(&key, Ok(done)));

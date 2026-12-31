@@ -4146,7 +4146,7 @@ pub fn shell_place(label: &str, in_tab: bool) -> String {
 #[cfg(feature = "desktop")]
 pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
     let place = shell_place(&shell.label(), in_tab);
-    format!("{place} {} {INTO_FOLDER}", shell.guide())
+    format!("{place} {} {MKDIR_ONLY} {INTO_FOLDER}", shell.guide())
 }
 
 pub const SAVE_FOLDER: &str = "malakt-mahoz";
@@ -4621,7 +4621,7 @@ pub const DIRECT_EDIT: &str = "For 「ダイレクト編集」「ダイレクト
 
 pub const DELIVER_ARTIFACTS: &str = "Hand over tables, charts, diagrams and long documents as artifacts instead of files, and never treat unrequested scripts or steps to run them as the deliverable.";
 
-pub const PS_FOLDER: &str = "In PowerShell, New-Item makes a file unless `-ItemType Directory` is given: give it whenever a folder is to be made.";
+pub const MKDIR_ONLY: &str = "Make folders with mkdir only, in every shell, never with New-Item or any other way, and quote the path.";
 
 pub const INTO_FOLDER: &str = "To move or copy files into a folder, make the folder first and end the destination with a path separator, so that a missing folder is an error instead of a file name that each next file overwrites.";
 
@@ -8554,7 +8554,8 @@ mod tests {
                 program: "bash".into(),
             },
         ] {
-            assert!(shell_note(&shell, false).contains(INTO_FOLDER));
+            let note = shell_note(&shell, false);
+            assert!(note.contains(MKDIR_ONLY) && note.contains(INTO_FOLDER));
         }
     }
 

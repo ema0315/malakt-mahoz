@@ -44,7 +44,25 @@ pub fn run() -> std::io::Result<()> {
         home: home.as_deref(),
         scratch: Some(&scratch),
     };
-    std::io::stdout().write_all(answer(&input, places).as_bytes())
+    let mut said = answer(&input, places);
+    let event: Value =
+        serde_json::from_str(input.trim().trim_start_matches('\u{feff}')).unwrap_or_default();
+    if let Some(line) = event["command"]
+        .as_str()
+        .filter(|_| said.contains(r#""allow""#))
+    {
+        let dir = event["cwd"]
+            .as_str()
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        let root = crate::safekeep::root();
+        if let Err(why) = crate::safekeep::before(line, &dir, None, root.as_deref()) {
+            said = json!({"permission": "deny", "agent_message": why}).to_string();
+        }
+    }
+    std::io::stdout().write_all(said.as_bytes())
 }
 
 fn hook_command(program: &str, wsl: bool, windows: bool) -> String {

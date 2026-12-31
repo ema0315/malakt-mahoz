@@ -79,6 +79,8 @@ pub mod reach;
 pub mod reply;
 pub mod route;
 pub mod runs;
+#[cfg(feature = "desktop")]
+pub mod safekeep;
 pub mod script;
 pub mod seat;
 pub mod settings_patch;

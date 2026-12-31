@@ -83,9 +83,7 @@ fn a_nested_folder_with_spaces_and_japanese_is_made_as_a_folder() {
     let folder = dir.path().join("q7xk2mvp").join("吾輩は 猫である");
     let shell = Shell::standard();
     let command = match shell {
-        Shell::PowerShell { .. } => {
-            format!("New-Item -ItemType Directory -Path '{}'", folder.display())
-        }
+        Shell::PowerShell { .. } => format!("mkdir '{}'", folder.display()),
         _ => format!("mkdir -p '{}'", folder.display()),
     };
     let (code, _, all) = run(&shell.spec(&command)).unwrap();
