@@ -86,13 +86,7 @@ fn shelved(dir: &Path, made: &Path) -> Result<Value, String> {
 
 fn answered(url: &str, headers: &[(&str, String)], body: Option<&Value>) -> Result<String, String> {
     let agent = crate::web();
-    let unreached = |e: ureq::Error| {
-        say!(
-            "スマホからサーバーに接続できませんでした。{why}。",
-            why = reach::why(&e)
-        )
-        .to_string()
-    };
+    let unreached = |e: ureq::Error| reach::Cause::of(&e).told_by_phone();
     let mut response = match body {
         Some(body) => {
             let mut request = agent
