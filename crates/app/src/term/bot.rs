@@ -688,6 +688,51 @@ fn find(id: u64, gate: Gate, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String>
     })
 }
 
+async fn guarded(id: u64, text: &str, cx: &mut AsyncApp) -> Result<Option<String>, String> {
+    let at = cx.update(|cx| {
+        let terms = super::shared(cx);
+        let tab = terms.read(cx).tab(id)?;
+        let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
+        let lags = cfg!(windows) && !tab.profile.program.to_ascii_lowercase().contains("cmd");
+        let reported = tab.terminal.reported_dir().map(PathBuf::from);
+        let own = tab.terminal.own_dir();
+        let dir = match lags || matches!(shell, malakt_ai::shell::Shell::Wsl { .. }) {
+            true => reported.or(own),
+            false => own.or(reported),
+        };
+        let dir = dir.or_else(|| tab.options.cwd.clone()).unwrap_or_default();
+        Some((shell, dir, tab.agent.is_some() || tab.resume.is_some()))
+    });
+    let Some((shell, dir, to_agent)) = at else {
+        return Ok(None);
+    };
+    let (line, told) = (text.to_owned(), malakt_words::held());
+    let kept = cx
+        .background_executor()
+        .spawn(async move {
+            told.run(|| {
+                let wsl = match &shell {
+                    malakt_ai::shell::Shell::Wsl { distro } => Some(distro.as_str()),
+                    _ => None,
+                };
+                let root = malakt_ai::safekeep::root();
+                let root = root.as_deref();
+                malakt_ai::safekeep::before_typed(&line, &dir, wsl, root, to_agent)
+            })
+        })
+        .await?;
+    Ok(kept.map(|folder| malakt_ai::safekeep::note(&folder)))
+}
+
+fn with_copies(report: String, copies: Option<String>) -> Result<String, String> {
+    let Some(copies) = copies else {
+        return Ok(report);
+    };
+    let mut out: Value = serde_json::from_str(&report).map_err(|e| e.to_string())?;
+    out["copies"] = json!(copies);
+    Ok(out.to_string())
+}
+
 fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> Result<String, String> {
     let shell = cx.update(|cx| {
         let tab = super::shared(cx).read(cx).tab(id);
@@ -1009,15 +1054,17 @@ pub async fn run(
             });
             if let Some(id) = open {
                 let terminal = find(id, gate, cx)?;
+                let mut copies = None;
                 if let Some(command) = text_arg(args, "command") {
                     free(command, Some(id), gate, cx)?;
+                    copies = guarded(id, command, cx).await?;
                     let mut typed = Typed::text(&terminal, &launched(id, command, false, cx)?);
                     typed.press("enter", cx).await?;
                 }
                 let text = report(id, &terminal, args, (WAIT, IDLE), gate, cx).await?;
                 let mut out: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
                 out["already_open"] = json!(true);
-                return Ok(out.to_string());
+                return with_copies(out.to_string(), copies);
             }
             let id = terms.update(cx, |terms, cx| {
                 if terms.profiles.is_none() {
@@ -1040,6 +1087,7 @@ pub async fn run(
                 });
             }
             let terminal = find(id, gate, cx)?;
+            let mut copies = None;
             if let Some(command) = text_arg(args, "command") {
                 for _ in 0..ticks(PROMPT_WAIT) {
                     if terminal.exited() || !terminal.tail(1).is_empty() {
@@ -1047,10 +1095,12 @@ pub async fn run(
                     }
                     cx.background_executor().timer(STEP).await;
                 }
+                copies = guarded(id, command, cx).await?;
                 let command = launched(id, command, true, cx)?;
                 terminal.input(&format!("{command}\r"));
             }
-            report(id, &terminal, args, (WAIT, IDLE), gate, cx).await
+            let text = report(id, &terminal, args, (WAIT, IDLE), gate, cx).await?;
+            with_copies(text, copies)
         }
         "send" => {
             let id = id_arg(args)?;
@@ -1071,8 +1121,10 @@ pub async fn run(
                 return Err(format!("ターミナル {id} のシェルは終わっています"));
             }
             let mut typed = Typed::left(&terminal, "");
+            let mut copies = None;
             if let Some(text) = text {
                 free(text, Some(id), gate, cx)?;
+                copies = guarded(id, text, cx).await?;
                 let enter = args.get("enter").and_then(Value::as_bool) != Some(false);
                 typed = if text.contains('\n') {
                     terminal.paste(text);
@@ -1090,7 +1142,8 @@ pub async fn run(
                 typed.press(key, cx).await?;
             }
             typed.left = 0;
-            report(id, &terminal, args, (WAIT, IDLE), gate, cx).await
+            let text = report(id, &terminal, args, (WAIT, IDLE), gate, cx).await?;
+            with_copies(text, copies)
         }
         "read" => {
             let id = id_arg(args)?;

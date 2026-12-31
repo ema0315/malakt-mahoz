@@ -584,6 +584,22 @@ fn kept_in(paths: &[PathBuf], root: Option<&Path>) -> Result<Option<PathBuf>, St
     })
 }
 
+pub fn before_typed(
+    line: &str,
+    dir: &Path,
+    wsl: Option<&str>,
+    root: Option<&Path>,
+    to_agent: bool,
+) -> Result<Option<PathBuf>, String> {
+    if !to_agent {
+        return before(line, dir, wsl, root);
+    }
+    if overwrites(line, dir, wsl) == Some(TAKEN) {
+        return Err(TAKEN.to_owned());
+    }
+    kept_in(&touched(line, dir, wsl), root)
+}
+
 pub fn note(folder: &Path) -> String {
     format!(
         "Copies of the files as they were are in {} and its list.txt names where each came from. To undo, copy them back.",
@@ -684,6 +700,22 @@ mod tests {
         assert_eq!(from_git_bash("/c/q7x/k3v").as_deref(), Some("C:/q7x/k3v"));
         for word in ["/etc/q7x", "q7x/c/k3v", "/c"] {
             assert_eq!(from_git_bash(word), None, "{word}");
+        }
+    }
+
+    #[test]
+    fn words_typed_to_an_agent_run_on_unless_they_would_overwrite_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("k3vb8wza");
+        for name in ["q7x.pdf", "w8r.pdf"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let typed =
+            |line: &str, to_agent| before_typed(line, dir.path(), None, Some(&root), to_agent);
+        assert!(typed("install q7xk2mvp", true).is_ok());
+        assert_eq!(typed("install q7xk2mvp", false), Err(UNCLEAR.to_owned()));
+        for to_agent in [true, false] {
+            assert_eq!(typed("mv q7x.pdf w8r.pdf", to_agent), Err(TAKEN.to_owned()));
         }
     }
 
