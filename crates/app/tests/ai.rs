@@ -13749,7 +13749,7 @@ fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
     let back = sent[1].2["messages"].to_string();
-    assert!(back.contains("bot（ID: nai）が見つかりません"), "{back}");
+    assert!(back.contains(&malakt_ai::agent::no_bot("nai")), "{back}");
     assert!(read(cx, |s| s.parallel.is_empty()));
 }
 
