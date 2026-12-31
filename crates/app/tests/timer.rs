@@ -388,7 +388,11 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
                 "timer",
                 &serde_json::json!({"action": "set", "face": "tomato"}),
             );
-            assert!(bad.unwrap_err().contains("face は"));
+            let refused = malakt_ai::tools::bad_face(
+                malakt_core::face::Owner::Timer,
+                &serde_json::json!("tomato"),
+            );
+            assert!(bad.unwrap_err().contains(&refused));
             cx.notify();
         })
     });

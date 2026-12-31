@@ -7428,7 +7428,7 @@ fn a_failed_routing_falls_back_to_a_follow_up(cx: &mut TestAppContext) {
     say(cx, window, &pane, "当時は何という");
     wait(cx, "感じがあったば", |s| s.queued.len() == 1);
     let error = read(cx, |s| s.error.clone()).expect("まだ無いどこ");
-    assert!(error.contains("振り分けられなかった"), "{error}");
+    assert!(error.contains(&malakt_ai::queue::unrouted("")), "{error}");
     let ix = user_at(cx, "当時は何という").unwrap();
     click(cx, window, ("ai-waiting-cancel", ix));
     assert!(read(cx, |s| s.queued.is_empty()));
@@ -9785,7 +9785,7 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     let pane = open_chat(cx, window, &view);
     choose_local(cx, window, &pane);
     let error = read(cx, |s| s.local_error.clone()).expect("生というのは時々我々を");
-    assert!(error.contains("見つかりません"), "{error}");
+    assert!(malakt_ai::local::Unfound::NoServer.shows(&error), "{error}");
     assert!(visible(cx, window, "ai-local-error"));
 
     world.serve("http://192.168.1.20:1337/api/version", 401, json!({}));
@@ -13749,7 +13749,7 @@ fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
     let back = sent[1].2["messages"].to_string();
-    assert!(back.contains("bot（ID: nai）が見つかりません"), "{back}");
+    assert!(back.contains(&malakt_ai::agent::no_bot("nai")), "{back}");
     assert!(read(cx, |s| s.parallel.is_empty()));
 }
 
