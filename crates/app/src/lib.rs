@@ -230,6 +230,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     ai_tools::init(cx);
     serve_shell_panes(cx);
     serve_open_in_place(cx);
+    bot_focus::serve(cx);
     ipc::watch_windows(cx);
     faults::init(cx);
     reminders::init(cx);
