@@ -99,7 +99,7 @@ impl Routine {
         let body = store.hooked_body(self)?.unwrap_or_default();
         let asked = in_shown_language(format!(
             "ルーティン「{}」の実行です（Webhook を受け取ったアプリが始めました）。\
-             コマンドはユーザーが確認してから実行します。終わったら、したことを 3 文までで書いてください。\n\n{}",
+             終わったら、したことを 3 文までで書いてください。\n\n{}",
             self.name, self.prompt
         ));
         Ok(format!("{asked}\n\n{FROM_OUTSIDE}\n{body}"))
