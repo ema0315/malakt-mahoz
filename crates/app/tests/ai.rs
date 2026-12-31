@@ -10414,11 +10414,8 @@ fn a_webhook_of_another_bot_runs_in_the_chat_of_that_bot_without_asking(cx: &mut
     session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
     wait(cx, "会話を開く", |s| !s.busy);
     assert!(read(cx, |s| s.pending.is_none()));
-    let ran = &world.sent()[1].2["messages"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["content"][0];
+    let sent = world.sent();
+    let ran = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
     assert_ne!(ran["is_error"], true, "{ran}");
 }
 
