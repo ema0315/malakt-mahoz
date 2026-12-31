@@ -344,8 +344,12 @@ struct TopRow<Middle: View>: View {
                 m.layers.popup(rect, .topRight) { _ in AppMenu(m: m, at: rect, page: page) }
             })
             .pressedWhileBusy()
-            .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
             .modifier(Lone())
+            .overlay {
+                Color.clear.frame(width: reach(rem(Big.s.height)), height: reach(rem(Big.s.height)))
+                    .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5 - Big.s.margin, y: Big.s.margin - 5) }
+                    .allowsHitTesting(false)
+            }
         }
         .padding(.horizontal, 6)
         .snug()
