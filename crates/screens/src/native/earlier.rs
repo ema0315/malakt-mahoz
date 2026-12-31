@@ -338,6 +338,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
             };
             let changed = s.update_routine(&id, &patch, &now)?;
             s.want_advice(&changed)?;
+            s.retry_advice(&id)?;
         }
         "schedule" => {
             let before = s.schedule(&id)?;
@@ -378,6 +379,7 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 enabled,
             };
             s.update_catch_rule(&id, &patch)?;
+            s.want_expects()?;
         }
     }
     Ok(id)

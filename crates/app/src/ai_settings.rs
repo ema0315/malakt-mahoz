@@ -426,6 +426,7 @@ pub struct SetUp {
 impl EventEmitter<SetUp> for AiSettings {}
 
 pub struct AiSettings {
+    expects_wanted: std::cell::Cell<bool>,
     window: AnyWindowHandle,
     session: Entity<Session>,
     home: Entity<Session>,
@@ -784,6 +785,7 @@ impl AiSettings {
             ),
         ]);
         let mut this = Self {
+            expects_wanted: Default::default(),
             window: window.window_handle(),
             focus: cx.focus_handle(),
             home: session.clone(),
@@ -1297,6 +1299,10 @@ impl AiSettings {
     }
 
     pub fn control(&self, row_kind: AiRow, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let instructs = matches!(row_kind, AiRow::WatchInstruction | AiRow::CatchRules);
+        if instructs && !self.expects_wanted.replace(true) {
+            cx.defer(crate::ai::want_expects);
+        }
         let theme = cx.theme().clone();
         let session = if row_kind.follows_place() {
             self.pick.read(cx)

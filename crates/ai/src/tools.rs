@@ -3031,7 +3031,10 @@ fn execute_built_in(
                 ..patch
             };
             match store.update_catch_rule(&made.id, &rest) {
-                Ok(r) => catch_json(&r),
+                Ok(r) => {
+                    store.want_expects().map_err(core)?;
+                    catch_json(&r)
+                }
                 Err(e) => {
                     store.delete_catch_rule(&made.id).map_err(core)?;
                     return Err(core(e));
@@ -3042,6 +3045,7 @@ fn execute_built_in(
             let r = store
                 .update_catch_rule(required(args, "id")?, &catch_patch(args)?)
                 .map_err(core)?;
+            store.want_expects().map_err(core)?;
             catch_json(&r)
         }
         "delete_catch_rule" => {

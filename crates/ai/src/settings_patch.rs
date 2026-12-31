@@ -120,6 +120,7 @@ impl SettingsPatch {
         }
         if let Some(text) = &self.instruction {
             store.set_setting(WATCH_ASK, Some(text.trim()))?;
+            store.want_expects()?;
         }
         Ok(())
     }

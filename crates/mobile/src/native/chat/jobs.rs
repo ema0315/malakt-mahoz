@@ -19,6 +19,7 @@ use malakt_ai::{
     watch::{self, Snapshot},
     watched::{self, Round, Watched},
 };
+use malakt_core::advice::Trigger;
 use malakt_core::routine::{head_args, parse_head, Looked};
 use malakt_core::{
     chats, lock, now_ms,
@@ -240,22 +241,50 @@ fn advise(s: &mut Store, v: &Values, agent: &ureq::Agent) -> bool {
     if validate(v).is_err() {
         return false;
     }
+    let swept = lock::write_while_unlocked(s, |s| s.want_expects());
+    if swept.is_err() {
+        return false;
+    }
     let Ok(Some(routine)) = lock::write_while_unlocked(s, |s| s.claim_advice()) else {
+        expect(s, v, agent);
         return false;
     };
+    let question = advice::question(&routine.name, &routine.prompt, malakt_words::shown().code());
+    let found = judge(s, v, agent, advice::PROMPT, question);
+    lock::write_while_unlocked(s, |s| s.advised(&routine, found)).unwrap_or(false)
+}
+
+fn expect(s: &mut Store, v: &Values, agent: &ureq::Agent) {
+    let Ok(Some(wanted)) = lock::write_while_unlocked(s, |s| s.claim_expects()) else {
+        return;
+    };
+    let language = malakt_words::shown().code();
+    let question = advice::question(&wanted.name, &wanted.instruction, language);
+    let found = judge(s, v, agent, advice::EXPECT_PROMPT, question);
+    let expects = found.map(|judged| judged.expects);
+    let kept = lock::write_while_unlocked(s, |s| s.expects_judged(&wanted, expects));
+    if let Err(why) = kept {
+        eprintln!("{why}");
+    }
+}
+
+fn judge(
+    s: &mut Store,
+    v: &Values,
+    agent: &ureq::Agent,
+    system: &str,
+    question: String,
+) -> Option<malakt_core::advice::Judged> {
     let answered = (|| {
         let place = Place::of(s, v)?;
-        let question =
-            advice::question(&routine.name, &routine.prompt, malakt_words::shown().code());
         let mut body = json!({"model":v["model"],"messages":[
-            {"role":"system","content":advice::PROMPT},
+            {"role":"system","content":system},
             {"role":"user","content":question}
         ]});
         effort(s, v, &mut body)?;
         complete(place.as_ref(), agent, v, &body)
     })();
-    let found = answered.ok().and_then(|text| advice::read(&text));
-    lock::write_while_unlocked(s, |s| s.advised(&routine, found)).unwrap_or(false)
+    answered.ok().and_then(|text| advice::read(&text))
 }
 
 fn uses_agent(v: &Values) -> Result<bool> {
@@ -353,6 +382,16 @@ fn by_the_main_bot(s: &mut Store, v: &Values, message: String) -> Result<Value> 
     as_bot(&mut v, &bot.id)?;
     validate(&v)?;
     let draft = open(s, &bot.id, None, None, None)?;
+    let expecting = [
+        (runs::EXPECT_CATCH, Trigger::Catch),
+        (runs::EXPECT_WATCH, Trigger::Watch),
+    ];
+    for (key, trigger) in expecting {
+        if let Some(instruction) = v.get(key) {
+            let chat = draft["id"].as_str().context(say!("会話を開けません"))?;
+            lock::write_while_unlocked(s, |s| s.start_expecting(chat, trigger, instruction))?;
+        }
+    }
     alone(s, draft, &v, message, &crate::web())
 }
 
@@ -459,6 +498,8 @@ fn watch_links(s: &mut Store, v: &Values) -> Result<Value> {
     };
     let mut asked = v.clone();
     asked.remove("github");
+    let watch = watched::Watch::read(s, true)?;
+    asked.insert(runs::EXPECT_WATCH.into(), watch.instruction);
     check(
         s,
         &asked,
