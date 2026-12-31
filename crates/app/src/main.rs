@@ -22,16 +22,6 @@ fn main() {
         }
         return;
     }
-    if args
-        .first()
-        .is_some_and(|arg| arg == malakt_ai::claude_hook::HOOK_ARG)
-    {
-        if let Err(error) = malakt_ai::claude_hook::run(args.get(1).map(String::as_str)) {
-            eprintln!("{error}");
-            std::process::exit(2);
-        }
-        return;
-    }
     if let [mark, link] = args.as_slice() {
         if mark == malakt_ai::github::LINK_MARK {
             println!("{mark} {link}");

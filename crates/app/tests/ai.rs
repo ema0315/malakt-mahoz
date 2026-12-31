@@ -11695,14 +11695,7 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     );
     assert!(result.ends_with(&format!("session_id: {id}")), "{result}");
     let logged = std::fs::read_to_string(&log).unwrap();
-    let settings = std::env::temp_dir()
-        .join("malakt-mahoz-agent")
-        .join("claude-hooks.json");
-    let settings = settings.display();
-    assert_eq!(
-        logged,
-        format!("args: -p --session-id {id} --settings {settings}\n")
-    );
+    assert_eq!(logged, format!("args: -p --session-id {id}\n"));
 
     world.tool(
         "t2",
@@ -11715,9 +11708,7 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     wait(cx, "うものを見た", |s| !s.busy);
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
-        logged.ends_with(&format!(
-            "args: -p --resume {id} --settings {settings} --model sonnet\n"
-        )),
+        logged.ends_with(&format!("args: -p --resume {id} --model sonnet\n")),
         "{logged}"
     );
     let items = read(cx, |s| s.items.clone());

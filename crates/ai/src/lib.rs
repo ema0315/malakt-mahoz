@@ -21,8 +21,6 @@ mod av;
 #[cfg(feature = "desktop")]
 pub mod chatgpt;
 pub mod check;
-#[cfg(feature = "desktop")]
-pub mod claude_hook;
 pub mod cli;
 #[cfg(feature = "files")]
 pub mod compact;
