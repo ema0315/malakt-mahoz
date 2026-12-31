@@ -7,6 +7,10 @@ on:
         description: msi のないリリースに載せる
         type: boolean
         default: false
+      smoke:
+        description: 公開せずに、ビルドしたアプリの起動と操作だけを確かめる
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,8 +20,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  smoke:
+    name: 起動して確かめる
+    if: inputs.smoke
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
+      - run: cargo build --release --locked -p malakt-mahoz
+      - shell: pwsh
+        run: Compress-Archive -Path target/release/malakt-mahoz.exe -DestinationPath smoke.zip
+      - shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/early-smoke.ps1 -Archive smoke.zip
   msi:
     name: 作って確かめる
+    if: ${{ !inputs.smoke }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
