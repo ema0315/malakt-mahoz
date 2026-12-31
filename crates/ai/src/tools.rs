@@ -4151,12 +4151,13 @@ pub fn save_note(shell: &Shell, folder: &str) -> String {
 }
 
 const INSTRUCTIONS_HEAD: &str = "ユーザーが決めた、この bot へのインストラクションです。";
+const PERSONA_END: &str = "覚えたことが古くなったら forget_for_bot で消してください。";
 
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
         "\n\nあなたは「{}」という名前の AI bot です（bot の ID: {}）。\
          ユーザーの好み、直されたこと、これから先も覚えておいてほしいことが会話で分かったら、\
-         remember_for_bot でこの bot に覚えてください。覚えたことが古くなったら forget_for_bot で消してください。",
+         remember_for_bot でこの bot に覚えてください。{PERSONA_END}",
         bot.name, bot.id
     );
     if !bot.instructions.trim().is_empty() {
@@ -4702,9 +4703,9 @@ pub fn work_lines(system: &str, given: &[&str]) -> String {
     let skills = system.find(SKILLS_HEAD).map_or("", |at| &system[at..]);
     let head = &system[..system.len() - skills.len()];
     let (head, persona) = head.split_once("\n\nあなたは「").unwrap_or((head, ""));
-    let instructions = persona
-        .find(INSTRUCTIONS_HEAD)
-        .map_or("", |at| persona[at..].trim_end());
+    let after = persona
+        .split_once(PERSONA_END)
+        .map_or("", |(_, after)| after.trim());
     let used = |line: &&str| uses_only(line, given);
     let lines: Vec<&str> = head
         .lines()
@@ -4713,7 +4714,7 @@ pub fn work_lines(system: &str, given: &[&str]) -> String {
         .filter(used)
         .collect();
     let lines = lines.join("\n");
-    [lines.trim(), instructions, skills]
+    [lines.trim(), after, skills]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -5948,6 +5949,15 @@ mod tests {
             assert!(told.contains(words), "{words}");
         }
         assert!(!told.contains("あなたは「"));
+    }
+
+    #[test]
+    fn a_worker_keeps_the_notes_after_a_bot_without_instructions_or_skills() {
+        let store = Store::open_in_memory().unwrap();
+        let mut bot = store.main_ai_bot().unwrap();
+        bot.instructions = String::new();
+        let system = format!("q7xk2mvp{}\n\nw4n9zt\n\nk3vn8rtc", bot_prompt(&bot));
+        assert_eq!(work_lines(&system, &[]), "q7xk2mvp\n\nw4n9zt\n\nk3vn8rtc");
     }
 
     #[test]
