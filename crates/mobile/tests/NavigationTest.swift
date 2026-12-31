@@ -1278,6 +1278,17 @@ private let turnLimit = 120
         try await m.load()
     }
 
+    private func tapTitle(_ id: String) async {
+        await seek("pick:" + id)
+        guard let box = button("pick:" + id) else { return }
+        let at = box.convert(box.bounds, to: window)
+        let row = window.hitTest(CGPoint(x: at.maxX + 24, y: at.midY), with: nil) as? TouchView
+        check(tagged(row?.accessibilityIdentifier, "task:" + id), "title of task:\(id)")
+        meter.begin("tap task:#")
+        row?.fire()
+        await settle()
+    }
+
     private func openTask(_ id: String) async {
         m.window.task = id
         await wait("task page") { shows("detail-close") }
@@ -6651,7 +6662,7 @@ private let turnLimit = 120
         m.window.go(Place("list", space))
         await seek("task:" + task)
         await capture("fault-list")
-        await tap("task:" + task)
+        await tapTitle(task)
         await seek("detail-close")
         await tap("detail-close")
         _ = try await m.send(native("plugin", ["command": "disable", "values": ["id": made]]))
