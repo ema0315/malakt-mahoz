@@ -755,7 +755,7 @@ private let turnLimit = 120
             ("question in a left profile", pcAskedInLeftProfile), ("shell of a PC", pcShell), ("GitHub account of a PC", pcGithub), ("page left while it opens", pageLeft), ("message over the lock", keptOverLock),
             ("chosen agent", agentChosen), ("answer of an agent", agentAnswer), ("stopped agent", agentStopped), ("refused agent", agentRefused),
             ("chosen calendar", calendarChosen), ("event of a calendar", calendarEvent), ("round of a calendar", calendarRound), ("calendar let go", calendarLeft),
-            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview),
+            ("task from start to end", taskFromStartToEnd), ("parts of a task", partsOfATask), ("calendar that follows", calendarFollows), ("reminders that follow", remindersFollow), ("chats deleted", chatsDeleted), ("tasks changed together", tasksChangedTogether), ("pin and review", pinAndReview), ("tasks exported and imported", tasksExportedAndImported),
             ("menu page", menuPage), ("last row of the menu", menuEnd), ("home page", homePage), ("list page", listPage), ("newest comment", newestComment),
             ("hidden column", hiddenColumn), ("resolved review", resolvedReview), ("list search", listSearch), ("stats", statsPage),
             ("pane in this window", paneHere), ("pane of the chats", paneChats), ("picture of a shake", shaken),
@@ -6253,6 +6253,31 @@ private let turnLimit = 120
         await wait("resolved") { await review().flag("resolved") }
         await tap("resolve:" + thread)
         await wait("opened again") { await !review().flag("resolved") }
+    }
+
+    private func tasksExportedAndImported() async throws {
+        _ = try await workspaceShown("h3qd7m")
+        let names = ["b6wt2k", "n5rj8c"]
+        var ids: [String] = []
+        for name in names { ids.append(await writtenInTheList(name)) }
+        _ = try await act("comment", ["id": ids[0], "body": "w8kd3n"])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("x2hv7c.zip")
+        defer { try? FileManager.default.removeItem(at: file) }
+        _ = try await m.send(edit("export", ["path": file.path]))
+        for id in ids {
+            await openTask(id)
+            await tap("このタスクを削除")
+            await tap("confirm")
+            await wait("deleted") { m.window.task.isEmpty && button("task:" + id) == nil }
+        }
+        m.importTasks(file, "all")
+        await wait("imported", 20) { shows("task:" + ids[0]) && shows("task:" + ids[1]) }
+        for (name, id) in zip(names, ids) {
+            let found = await idOf(name)
+            check(found == id, "imported \(name)")
+        }
+        await openTask(ids[0])
+        await wait("imported comment") { await !commented(ids[0], "w8kd3n").isEmpty }
     }
 
     private func feels(_ what: String, most: Int? = nil, _ work: () async throws -> Void) async rethrows {

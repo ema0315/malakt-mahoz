@@ -5330,6 +5330,23 @@ open class NativeTest : Screens() {
         until { review()?.optBoolean("resolved") == false }
     }
 
+    @Test fun theTasksExportedToAFileComeBackFromIt() {
+        workspaceShown("h3qd7m")
+        val names = listOf("b6wt2k", "n5rj8c")
+        val ids = names.map(::writtenInTheList)
+        change("comment", "id" to ids.first(), "body" to "w8kd3n")
+        val file = File(app.cacheDir, "x2hv7c.zip").apply { delete() }
+        on { export(Uri.fromFile(file), edit("export")) }
+        until { file.length() > 0 && m.working == 0 }
+        for (id in ids) deletedInTheList(id)
+        until { names.all { idOf(it).isEmpty() } }
+        on { importTasks(Uri.fromFile(file), "all") }
+        until { ids.all { shown("task:$it") } }
+        assertEquals(ids, names.map(::idOf))
+        assertTrue(commented(ids.first(), "w8kd3n").isNotEmpty())
+        file.delete()
+    }
+
     private fun promoted(): Boolean {
         on { offerAi() }
         return shown("ai-promo-open")
