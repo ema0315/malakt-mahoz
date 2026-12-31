@@ -4155,12 +4155,17 @@ const PERSONA_START: &str = "\n\nYou are an AI bot named \"";
 const PERSONA_END: &str =
     "When something remembered becomes outdated, delete it with forget_for_bot.";
 
+pub fn persona_head(name: &str) -> String {
+    format!("{PERSONA_START}{name}\"")
+}
+
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
-        "{PERSONA_START}{}\" (bot ID: {}). \
+        "{} (bot ID: {}). \
          When the chat shows the user's preferences, corrections or things to keep remembering, \
          remember them for this bot with remember_for_bot. {PERSONA_END}",
-        bot.name, bot.id
+        persona_head(&bot.name),
+        bot.id
     );
     if !bot.instructions.trim().is_empty() {
         text.push_str(&format!(

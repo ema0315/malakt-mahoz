@@ -23,7 +23,7 @@ pub fn no_bot(id: &str) -> String {
 }
 
 pub fn not_their_chat(chat: &str, theirs: &str, bot: &str) -> String {
-    format!("chat_id 「{chat}」 is a chat with 「{theirs}」. To send to 「{bot}」, omit chat_id or pass the chat_id of a chat with 「{bot}」")
+    format!("chat_id「{chat}」は「{theirs}」との会話です。「{bot}」に送るときは、chat_id を省くか、「{bot}」との会話の chat_id を渡してください")
 }
 
 pub fn answer_of(reply: &str, error: Option<&str>, chat: &str) -> Result<String, String> {

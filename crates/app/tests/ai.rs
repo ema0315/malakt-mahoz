@@ -18,6 +18,7 @@ use malakt_ai::forge;
 use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
 use malakt_ai::route::PROMPT as ROUTE_PROMPT;
 use malakt_ai::shell::{Shell, Spec};
+use malakt_ai::tools::persona_head;
 use malakt_ai::{Effort, Provider, Turn};
 use malakt_core::{Scope, Status, Store, TaskDraft, TaskFilter};
 use malakt_mahoz::ai::{
@@ -6318,7 +6319,7 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
     let sent = world.sent();
     let parallel = sent.last().unwrap();
     let system = parallel.2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("「rwxwacxl」という名前"), "{system}");
+    assert!(system.contains(&persona_head("rwxwacxl")), "{system}");
     assert!(system.contains("一番獰「に載せ」捕えて煮"), "{system}");
     assert!(system.contains("- Slack（ID: "), "{system}");
     assert_eq!(
@@ -9852,7 +9853,7 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
             .unwrap()
             .to_owned()
     };
-    assert!(system(0).contains("「AI bot」という名前"), "{}", system(0));
+    assert!(system(0).contains(&persona_head("AI bot")), "{}", system(0));
     assert!(!system(0).contains("たば"));
     let first_chat = read(cx, |s| s.chat_id().to_owned());
 
@@ -9863,7 +9864,7 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
     world.reply(text_reply("別段恐ろ。"));
     say(cx, window, &pane, "予定を入れて");
-    assert!(system(1).contains("「たば」という名前"), "{}", system(1));
+    assert!(system(1).contains(&persona_head("たば")), "{}", system(1));
     assert!(system(1).contains("一番獰「です」時は何という考もな"));
     let message = world.sent()[1].2["messages"][0]["content"][0]["text"]
         .as_str()
@@ -9959,7 +9960,7 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     assert_eq!(sent.len(), 3);
     let system = |n: usize| sent[n].2["system"][0]["text"].as_str().unwrap().to_owned();
     for n in 0..3 {
-        assert!(system(n).contains("「たば」という名前"), "{}", system(n));
+        assert!(system(n).contains(&persona_head("たば")), "{}", system(n));
         assert!(system(n).contains("かったから"), "{}", system(n));
     }
     let first = sent[0].2["messages"][0]["content"][0]["text"]
@@ -10034,7 +10035,7 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     assert!(last.2["system"][0]["text"]
         .as_str()
         .unwrap()
-        .contains("「たば」という名前"));
+        .contains(&persona_head("たば")));
     let history = last.2["messages"].to_string();
     assert!(history.contains("た所でニャーニャー泣いてい"), "{history}");
 
@@ -10205,7 +10206,7 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     let sent = world.sent();
     assert_eq!(sent.len(), 4);
     let system = sent[0].2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains(&persona_head("たば")), "{system}");
     let first = sent[0].2["messages"][0]["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -10518,7 +10519,7 @@ fn a_chat_without_a_bot_goes_to_the_bot_picked_as_main(cx: &mut TestAppContext) 
     say(cx, window, &pane, "泣いていた");
     wait(cx, "生れたかと", |s| !s.busy);
     let system = system_text(&world, 0);
-    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains(&persona_head("たば")), "{system}");
 }
 
 #[gpui_kit::test]
@@ -10557,9 +10558,9 @@ fn a_new_task_is_arranged_by_the_main_bot(cx: &mut TestAppContext) {
         })
         .expect("の書生というのは時");
     let system = system_text(&world, arrange);
-    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains(&persona_head("たば")), "{system}");
     assert!(system.contains("一番獰「です」時は何という考もな"));
-    assert!(!system.contains("「AI bot」という名前"));
+    assert!(!system.contains(&persona_head("AI bot")));
     let message = sent[arrange].2["messages"][0]["content"].to_string();
     assert!(message.contains("掌に載せられてぷうわりと浮"), "{message}");
 }
@@ -10580,7 +10581,7 @@ fn a_new_task_goes_to_the_main_bot_while_another_bot_is_open(cx: &mut TestAppCon
         !s.busy && s.autos_running().is_empty()
     });
     let system = system_text(&world, before);
-    assert!(system.contains("「たば」という名前"), "{system}");
+    assert!(system.contains(&persona_head("たば")), "{system}");
 }
 
 #[gpui_kit::test]
@@ -12229,7 +12230,9 @@ fn a_follow_up_reaches_the_bot_while_its_command_keeps_running(cx: &mut TestAppC
     let messages = sent.last().unwrap().2["messages"].as_array().unwrap();
     let n = messages.len();
     assert!(
-        messages[n - 2].to_string().contains("まだ動いています"),
+        messages[n - 2]
+            .to_string()
+            .contains(malakt_ai::talk::STILL_RUNNING),
         "{}",
         messages[n - 2]
     );
@@ -13222,8 +13225,8 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
             .unwrap()
             .to_owned()
     };
-    assert!(system(0).contains("「AI bot」という名前"), "{}", system(0));
-    assert!(system(1).contains("「たば」という名前"), "{}", system(1));
+    assert!(system(0).contains(&persona_head("AI bot")), "{}", system(0));
+    assert!(system(1).contains(&persona_head("たば")), "{}", system(1));
     assert!(system(1).contains("かったから"));
     cx.update(|cx| {
         assert_eq!(
@@ -13358,7 +13361,7 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
     let system = sent[1].2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("「t7xq3hvk」という名前"), "{system}");
+    assert!(system.contains(&persona_head("t7xq3hvk")), "{system}");
     assert!(system.contains("かったから"), "{system}");
     let theirs = sent[1].2["messages"].to_string();
     assert!(theirs.contains("食うという話であるし"), "{theirs}");
@@ -15775,7 +15778,7 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
     let system = sent[0].2["system"][0]["text"].as_str().unwrap();
-    assert!(system.contains("「q7xk2mvp」という名前"), "{system}");
+    assert!(system.contains(&persona_head("q7xk2mvp")), "{system}");
     let first = sent[0].2["messages"][0]["content"][0]["text"]
         .as_str()
         .unwrap()

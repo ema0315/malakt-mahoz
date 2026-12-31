@@ -39,6 +39,7 @@ crates/ai/src/handing.rs	\n## ユーザー\n
 crates/ai/src/handing.rs	\n（アプリから: 会話が長いので、ここにあった古いやり取りを省きました。）\n
 crates/ai/src/handing.rs	（アプリから: 指示とここまでの会話はシステムプロンプトにあります。その続きです。）\n
 crates/ai/src/page.rs	\n…（全 {total} 文字のうち、はじめの {MAX_CHARS} 文字）
+crates/ai/src/peers.rs	chat_id「{chat}」は「{theirs}」との会話です。「{bot}」に送るときは、chat_id を省くか、「{bot}」との会話の chat_id を渡してください
 crates/ai/src/peers.rs	bot_id を省いた ask_bot（分けて実行）は、1 回の返事で 2 つ以上の対象に分けるときだけ動きます。この作業は分けずに、この会話で自分でツールを呼んで、すぐに実行してください。
 crates/ai/src/peers.rs	このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。
 crates/ai/src/peers.rs	この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。
