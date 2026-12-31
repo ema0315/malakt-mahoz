@@ -9,6 +9,7 @@ use crate::gh;
 use crate::native::runs;
 use anyhow::{anyhow, bail, ensure, Context};
 use malakt_ai::{
+    advice,
     check::{self, Desk, Missed},
     link::github::parse_link,
     pr,
@@ -231,6 +232,28 @@ pub(super) fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
         v.extend(own);
     }
     Ok(())
+}
+
+fn advise(s: &mut Store, v: &Values, agent: &ureq::Agent) -> bool {
+    if validate(v).is_err() {
+        return false;
+    }
+    let Ok(Some(routine)) = lock::write_while_unlocked(s, |s| s.claim_advice()) else {
+        return false;
+    };
+    let answered = (|| {
+        let place = Place::of(s, v)?;
+        let question =
+            advice::question(&routine.name, &routine.prompt, malakt_words::shown().code());
+        let mut body = json!({"model":v["model"],"messages":[
+            {"role":"system","content":advice::PROMPT},
+            {"role":"user","content":question}
+        ]});
+        effort(s, v, &mut body)?;
+        complete(place.as_ref(), agent, v, &body)
+    })();
+    let found = answered.ok().and_then(|text| advice::read(&text));
+    lock::write_while_unlocked(s, |s| s.advised(&routine, found)).unwrap_or(false)
 }
 
 fn uses_agent(v: &Values) -> Result<bool> {
@@ -527,6 +550,9 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             daily(s, &view::now(), v, &reach)
         }
         "routine" => {
+            if advise(s, &v, &agent) {
+                return Ok(json!({"changed":true}));
+            }
             crate::plugins::hand_task_events(s)?;
             watch_branches(s, &v)?;
             let now = view::now();

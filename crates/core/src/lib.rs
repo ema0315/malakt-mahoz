@@ -3,6 +3,7 @@
 pub mod access;
 pub mod act;
 pub mod actor;
+pub mod advice;
 pub mod agenda;
 pub mod ai_usage;
 pub mod alert;
