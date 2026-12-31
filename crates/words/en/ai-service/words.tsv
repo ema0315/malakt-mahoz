@@ -79,7 +79,12 @@ Grok Build の無料プランではクラウドエージェントを使えませ
 Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Grok Build cloud agents are off. Turn them on at cursor.com/dashboard, or ask your team admin.
 Grok Build の利用の上限に達しました。時間をおいて送ってください。	You've reached a Grok Build usage limit. Send it again later.
 リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。	Cloud agents without a repository are off. Turn them on at cursor.com/dashboard or ask your admin, and use an API key that isn't limited to repositories.
-Grok Build の API がエラーを返しました。	The Grok Build API returned an error.
+Grok Build の利用の上限に達しました。cursor.com/dashboard で上限を確認してください。	Grok Build's usage limit has been reached. Check the limit at cursor.com/dashboard.
+Grok Build で前の返事がまだ中止されていません。少し待ってから送ってください。	Grok Build has not stopped the previous reply yet. Send again in a moment.
+Grok Build でこのモデルを使えません。別のモデルを選んでください。	This model is not available in Grok Build. Choose another model.
+Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。	The Grok Build server did not respond. Send again in a moment.
+Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。	Grok Build did not accept the message. The error number is {status}. Send with another model or service.
+Grok Build が送信を受け付けませんでした。クラウドエージェントの同時実行の上限なら、約 10 分で空きます。	Grok Build did not accept the message. If this is the concurrent cloud agent limit, a slot frees up in about 10 minutes.
 Grok Build の API キーを「設定」に入れてください。	Enter your Grok Build API key in Settings.
 コンテキスト	Context
 添付ファイル	Attached files

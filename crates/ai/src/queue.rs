@@ -101,6 +101,7 @@ pub struct Queue<P> {
     unread: Vec<Said<P>>,
     aside: Vec<Said<P>>,
     later: Vec<u64>,
+    judging: Vec<u64>,
     stopped: bool,
 }
 
@@ -117,6 +118,7 @@ impl<P> Queue<P> {
             unread: Vec::new(),
             aside: Vec::new(),
             later: Vec::new(),
+            judging: Vec::new(),
             stopped: false,
         }
     }
@@ -205,9 +207,39 @@ impl<P> Queue<P> {
         Some(route::question(&recent, &waiting, &own.said.text))
     }
 
+    pub fn release(&mut self, id: u64) -> Shift {
+        let Some(at) = self.routing.iter().position(|one| one.said.id == id) else {
+            return Shift::Kept;
+        };
+        let Routing { said, chosen } = self.routing.remove(at);
+        match chosen {
+            Some(Moved::Parallel) => {
+                let from = self.queued.len();
+                return self.starts(said, from);
+            }
+            Some(Moved::Continue) => {}
+            None => self.judging.push(said.id),
+        }
+        self.queued.push(said);
+        Shift::Kept
+    }
+
+    pub fn is_routing(&self) -> bool {
+        !self.routing.is_empty() || !self.judging.is_empty()
+    }
+
+    pub fn release_all(&mut self) {
+        for Routing { said, chosen } in self.routing.drain(..) {
+            if chosen.is_none() {
+                self.judging.push(said.id);
+            }
+            self.queued.push(said);
+        }
+    }
+
     pub fn routed(&mut self, id: u64, route: Result<Route, String>) -> (Shift, Option<String>) {
         let Some(at) = self.routing.iter().position(|one| one.said.id == id) else {
-            return (Shift::Kept, None);
+            return self.judged(id, route);
         };
         let Routing { said, chosen } = self.routing.remove(at);
         let route = match chosen {
@@ -215,32 +247,43 @@ impl<P> Queue<P> {
             Some(Moved::Continue) => Ok(Route::Continue),
             None => route,
         };
+        let at = self.queued.len();
+        self.queued.push(said);
+        self.apply(at, route)
+    }
+
+    fn judged(&mut self, id: u64, route: Result<Route, String>) -> (Shift, Option<String>) {
+        let asked = self.judging.len();
+        self.judging.retain(|one| *one != id);
+        match self.queued.iter().position(|said| said.id == id) {
+            Some(at) if self.judging.len() < asked => self.apply(at, route),
+            _ => (Shift::Kept, None),
+        }
+    }
+
+    fn apply(&mut self, at: usize, route: Result<Route, String>) -> (Shift, Option<String>) {
+        let id = self.queued[at].id;
         match route {
             Ok(Route::New) => {
-                let from = self.queued.len();
-                return (self.starts(said, from), None);
+                let said = self.queued.remove(at);
+                return (self.starts(said, at), None);
             }
             Ok(Route::Move(to, target)) => {
+                let said = self.queued.remove(at);
                 if let Some(shift) = self.moves(to, target) {
                     return (shift, None);
                 }
-                self.queued.push(said);
+                self.queued.insert(at, said);
             }
-            Ok(Route::Continue) => self.queued.push(said),
+            Ok(Route::Continue) => {}
             Ok(Route::Status) => {
+                let said = self.queued.remove(at);
                 self.aside.push(said);
                 return (Shift::Aside(id), None);
             }
-            Ok(Route::Next) => {
-                self.later.push(id);
-                self.queued.push(said);
-            }
-            Ok(Route::Redirect) => {
-                self.queued.push(said);
-                return (Shift::Redirect(id), None);
-            }
+            Ok(Route::Next) => self.later.push(id),
+            Ok(Route::Redirect) => return (Shift::Redirect(id), None),
             Err(why) => {
-                self.queued.push(said);
                 let why = say!("振り分けられなかったので、続きとして送ります: {why}", why);
                 return (Shift::Kept, Some(why));
             }
@@ -842,5 +885,30 @@ mod tests {
         );
         assert_eq!(queue.take_aside(id).map(|said| said.id), Some(id));
         assert_eq!(queue.waits(), 0);
+    }
+
+    #[test]
+    fn a_released_message_waits_as_a_follow_up_until_its_judgement_moves_it() {
+        let mut queue = queue();
+        let id = think(&mut queue, "名前はまだ無い");
+        assert_eq!(queue.release(id), Shift::Kept);
+        assert_eq!(queue.wait_of(id), Some(Wait::Queued));
+        assert_eq!(queue.routed(id, Ok(Route::New)), (Shift::Start(id), None));
+        let id = think(&mut queue, "どこで生れたか");
+        queue.release_all();
+        assert_eq!(
+            queue.routed(id, Ok(Route::Redirect)),
+            (Shift::Redirect(id), None)
+        );
+    }
+
+    #[test]
+    fn a_judgement_that_comes_after_the_message_was_read_changes_nothing() {
+        let mut queue = queue();
+        let id = think(&mut queue, "名前はまだ無い");
+        queue.release(id);
+        assert!(queue.take_first().is_some());
+        assert_eq!(queue.routed(id, Ok(Route::New)), (Shift::Kept, None));
+        assert_eq!(queue.wait_of(id), None);
     }
 }

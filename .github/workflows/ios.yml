@@ -169,7 +169,8 @@ jobs:
     permissions:
       actions: write
     steps:
-      - env:
+      - continue-on-error: true
+        env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/early.yml/dispatches" -f ref=main -f "inputs[os]=ios-arm64" -f "inputs[commit]=$GITHUB_SHA"
   release:

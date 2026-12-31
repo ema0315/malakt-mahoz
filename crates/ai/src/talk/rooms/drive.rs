@@ -25,7 +25,7 @@ use crate::talk::{
 use crate::wire::{Media, ToolCall, Turn};
 use crate::{clip_tail, permit, tools, MAX_TOOL_OUTPUT_CHARS};
 
-const BROKEN: &str = mark!("処理が途中で止まりました");
+pub(super) const BROKEN: &str = mark!("処理が途中で止まりました");
 const STOPPED: &str = mark!("中止しました");
 const NO_REPLY: &str = mark!("返事が空でした");
 const NOTHING_TO_REACT: &str = mark!("リアクションを付けるユーザーの発言がありません");
@@ -448,6 +448,9 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     room.writing.clear();
     room.title = None;
     room.close_own_ask();
+    if redirected || done != Err(Halt::Stopped) {
+        room.queue.release_all();
+    }
     room.slots.clear();
     room.placed.clear();
     for item in room
@@ -466,7 +469,7 @@ fn finish(inner: &Arc<Inner>, chat: &str, serial: u64, talk: Option<Talk>, done:
     match &done {
         Ok(()) => {}
         Err(Halt::Stopped) if redirected => show_interrupted(room, since),
-        Err(Halt::Failed(why)) => room.items.push(json!({"k": "error", "t": brief(why)})),
+        Err(Halt::Failed(why)) => room.fail(why),
         Err(Halt::Stopped) => {
             for item in &mut room.items {
                 super::end_jobs(item, tell(STOPPED), Some(now_ms()));
@@ -595,7 +598,7 @@ impl Seat {
                 self.change(|room| room.items.push(json!({"k": "notice", "t": text})));
             }
             Step::Failed(why) => {
-                self.change(|room| room.items.push(json!({"k": "error", "t": brief(&why)})));
+                self.change(|room| room.fail(&why));
             }
             Step::Used(tokens) => host.used(&self.chat, tokens),
             Step::Context { used, parts } => {

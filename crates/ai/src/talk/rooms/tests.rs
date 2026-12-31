@@ -25,6 +25,7 @@ struct World {
     awaits: bool,
     holds: bool,
     unrouted: bool,
+    slow_route: bool,
     printed: Option<String>,
     made: Vec<Value>,
     offers: Vec<ToolDef>,
@@ -129,7 +130,7 @@ impl Line for Mock {
     }
 }
 
-struct Router(Result<&'static str, String>);
+struct Router(Result<&'static str, String>, Option<Mock>);
 
 impl Line for Router {
     fn endpoint(&self) -> Result<Endpoint, String> {
@@ -137,6 +138,12 @@ impl Line for Router {
     }
 
     fn send(&self, _: &Endpoint, _: &Value, _: &dyn Fn(&str)) -> Result<Value, String> {
+        if let Some(mock) = &self.1 {
+            let mut world = open(&mock.0 .0);
+            while world.slow_route {
+                world = mock.0 .1.wait(world).unwrap();
+            }
+        }
         self.0.clone().map(|answer| reply(answer, &[]))
     }
 
@@ -205,9 +212,10 @@ impl Host for Mock {
 
     fn coordinator(&self, _: &str, _: &str) -> Result<Coordinator, String> {
         let route = self.with(|world| world.route.clone());
+        let slow = self.with(|world| world.slow_route).then(|| self.clone());
         Ok(Coordinator {
             model: "k3vn8rtc".into(),
-            line: Arc::new(Router(route.unwrap_or(Ok("CONTINUE")))),
+            line: Arc::new(Router(route.unwrap_or(Ok("CONTINUE")), slow)),
         })
     }
 
@@ -252,6 +260,13 @@ impl Host for Mock {
 
     fn routes(&self, _: &str, _: &str) -> bool {
         !self.with(|world| world.unrouted)
+    }
+
+    fn route_hold(&self) -> Duration {
+        match self.with(|world| world.slow_route) {
+            true => Duration::from_millis(10),
+            false => Duration::from_secs(2),
+        }
     }
 
     fn halted(&self, chat: &str) {
@@ -1007,6 +1022,31 @@ fn a_message_that_could_not_be_routed_waits_as_a_follow_up() {
 }
 
 #[test]
+fn a_message_stops_showing_as_routing_while_a_slow_judgement_goes_on() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.slow_route = true);
+    thinking(&rooms);
+    follow(&rooms, SECOND);
+    mock.with(|world| world.slow_route = false);
+    rooms.stop(CHAT);
+    ended(&rooms);
+}
+
+#[test]
+fn a_message_does_not_wait_for_its_judgement_after_the_answer_ends() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.slow_route = true);
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    mock.answers(SECOND, reply(THIRD, &[]));
+    let state = until(&rooms, |state| texts(state).contains(&("bot", THIRD)));
+    assert!(wait_of(&state, id).is_none());
+    mock.with(|world| world.slow_route = false);
+    ended(&rooms);
+}
+
+#[test]
 fn a_tool_waits_for_the_answer_and_always_is_not_asked_again() {
     let (rooms, mock, _) = rooms();
     let delete = || reply("", &[("import_data", json!({"id": "x5"}))]);
@@ -1630,7 +1670,7 @@ fn an_unlisted_errand_tells_how_it_ended_and_leaves_no_chat() {
 
 #[test]
 fn a_line_has_no_notice_about_what_a_model_lacks_unless_it_gives_one() {
-    assert_eq!(Router(Ok("CONTINUE")).lack_notice(Lack::Tools), None);
+    assert_eq!(Router(Ok("CONTINUE"), None).lack_notice(Lack::Tools), None);
 }
 
 #[test]
@@ -1772,4 +1812,37 @@ fn an_interrupted_work_goes_on_counting_from_where_it_began() {
     assert_eq!(rooms.look(CHAT, None).unwrap().since, since);
     rooms.stop(CHAT);
     ended(&rooms);
+}
+
+#[test]
+fn the_same_failure_after_waiting_for_agents_is_shown_once() {
+    let (rooms, mock, _store) = rooms();
+    mock.with(|world| {
+        world.awaits = true;
+        world.report = Some("w8k3n".into());
+    });
+    mock.fails(FIRST, "m3k9q");
+    mock.fails("w8k3n", "m3k9q");
+    say(&rooms, FIRST);
+    let state = ended(&rooms);
+    let errors = texts(&state)
+        .into_iter()
+        .filter(|(kind, _)| *kind == "error");
+    assert_eq!(errors.count(), 1);
+}
+
+#[test]
+fn a_message_sent_after_stopping_during_routing_is_answered_and_the_routed_one_waits_unread() {
+    let (rooms, mock, _store) = rooms();
+    mock.with(|world| world.slow_route = true);
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    rooms.stop(CHAT);
+    let state = ended(&rooms);
+    assert_eq!(wait_of(&state, id).unwrap().state, WaitState::Unread);
+    mock.with(|world| world.slow_route = false);
+    mock.answers(THIRD, reply(REPLY, &[]));
+    say(&rooms, THIRD);
+    let state = ended(&rooms);
+    assert!(texts(&state).contains(&("bot", REPLY)));
 }

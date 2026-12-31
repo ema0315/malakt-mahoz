@@ -79,7 +79,12 @@ Grok Build の無料プランではクラウドエージェントを使えませ
 Grok Build のクラウドエージェントが無効です。cursor.com/dashboard で有効にするか、チームの管理者に依頼してください。	Grok Build 雲端代理未啟用。請在 cursor.com/dashboard 啟用，或聯絡團隊管理員。
 Grok Build の利用の上限に達しました。時間をおいて送ってください。	已達到 Grok Build 的使用上限。請稍後傳送。
 リポジトリなしのクラウドエージェントが無効です。cursor.com/dashboard で有効にするか管理者に依頼し、リポジトリ限定でない API キーを使ってください。	沒有儲存庫的雲端代理未啟用。請在 cursor.com/dashboard 啟用或聯絡管理員，並使用不限定儲存庫的 API 金鑰。
-Grok Build の API がエラーを返しました。	Grok Build API 傳回了錯誤。
+Grok Build の利用の上限に達しました。cursor.com/dashboard で上限を確認してください。	已達到 Grok Build 的使用上限。請在 cursor.com/dashboard 確認上限。
+Grok Build で前の返事がまだ中止されていません。少し待ってから送ってください。	Grok Build 尚未停止上一則回覆。請稍後傳送。
+Grok Build でこのモデルを使えません。別のモデルを選んでください。	Grok Build 無法使用此模型。請選擇其他模型。
+Grok Build のサーバーが応答できませんでした。少し待ってから送ってください。	Grok Build 伺服器沒有回應。請稍後傳送。
+Grok Build が送信を受け付けませんでした。エラー番号は {status} です。別のモデルかサービスで送ってください。	Grok Build 未接受傳送的內容。錯誤編號為 {status}。請改用其他模型或服務傳送。
+Grok Build が送信を受け付けませんでした。クラウドエージェントの同時実行の上限なら、約 10 分で空きます。	Grok Build 未接受傳送的內容。如果是雲端代理的同時執行上限，約 10 分鐘後會空出。
 Grok Build の API キーを「設定」に入れてください。	請在「設定」中填入 Grok Build 的 API 金鑰。
 コンテキスト	上下文
 添付ファイル	附件

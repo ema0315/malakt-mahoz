@@ -450,8 +450,7 @@ impl Host for Desk {
 
     fn coordinator(&self, chat: &str, bot: &str) -> Result<Coordinator, String> {
         let own = malakt_core::new_id();
-        let mut ticket = self.bridge.ticket(&own);
-        ticket.by = route_of(chat);
+        let ticket = self.bridge.ticket(&route_of(chat));
         let (live, config) = (self.live(chat), self.config.clone());
         let (provider, model, key) = self.bridge.ask(&ticket, async move |cx| {
             let (provider, model) = live
@@ -585,6 +584,10 @@ impl Host for Desk {
     fn take_report(&self, chat: &str, _: bool) -> Option<String> {
         let reports = open(&self.agents).get(chat).cloned()?;
         reports.ready(None)
+    }
+
+    fn drop_routes(&self, chat: &str) {
+        self.bridge.halt(&route_of(chat), |_| {});
     }
 
     fn halted(&self, chat: &str) {
