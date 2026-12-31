@@ -259,7 +259,7 @@ extension Mobile {
     func slot(_ m: Mobile, _ x: CGFloat, _ bar: CGRect) -> Int? {
         let count = m.stops.count
         guard count > 0 else { return nil }
-        guard let first = slots[0], let last = slots[count - 1], m.sorting || m.rolls else {
+        guard let first = slots[0], let last = slots[count - 1] else {
             return min(count - 1, max(0, Int((x - bar.minX - 4) / ((bar.width - 8) / CGFloat(count)))))
         }
         if m.rolls {
@@ -279,8 +279,7 @@ extension Mobile {
         guard let index = slot(m, point.x, bar) else { return }
         clock?.cancel()
         let wide = (bar.width - 8) / CGFloat(m.stops.count)
-        let place = m.sorting || m.rolls ? slots[index] : CGRect(x: bar.minX + 4 + wide * CGFloat(index), y: bar.minY + 4, width: wide, height: bar.height - 8)
-        guard let place else { return }
+        let place = slots[index] ?? CGRect(x: bar.minX + 4 + wide * CGFloat(index), y: bar.minY + 4, width: wide, height: bar.height - 8)
         grab = point.x - place.midX
         finger.at = CGPoint(x: place.midX, y: place.midY)
         held = m.stops[index]
@@ -555,7 +554,7 @@ struct Dock: View {
     var body: some View {
         let _ = look
         HStack(spacing: 10) {
-            stops.frame(height: Dock.height)
+            GeometryReader { room in stops(room.size.width) }.frame(height: Dock.height)
                 .background(DockHold(m: m, lift: lift, shown: shown))
             if m.edits { side }
         }
@@ -599,11 +598,17 @@ struct Dock: View {
         }
     }
 
-    @ViewBuilder private var stops: some View {
+    private func cramped(_ all: [StopLook], _ width: CGFloat) -> Bool {
+        let room = (width - 8) / CGFloat(max(1, all.count)) - 2
+        let font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        return all.contains { ($0.name as NSString).size(withAttributes: [.font: font]).width > room }
+    }
+
+    @ViewBuilder private func stops(_ width: CGFloat) -> some View {
         let on = m.stop(of: window)
         let all = m.stops
         let rolls = m.rolls
-        let drawing = rolls || m.sorting || lift.held != nil
+        let drawing = rolls || m.sorting || lift.held != nil || cramped(all, width)
         if #available(iOS 26.0, *) {
             ZStack {
                 SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: drawing, tint: C.primary, ink: C.foreground, deep: C.deep, now: { m.stop(of: window) }) { next in
@@ -640,6 +645,36 @@ private struct Slotted: Equatable {
     let frame: CGRect
 }
 
+private struct Named: Layout {
+    static let least: CGFloat = 42
+
+    static func widths(_ wants: [CGFloat], _ room: CGFloat) -> [CGFloat] {
+        let asks = wants.map { max($0, least) }
+        let fits = asks.reduce(0, +) <= room
+        var widths = asks
+        var rest = room
+        let order = asks.indices.sorted { fits ? asks[$0] > asks[$1] : asks[$0] < asks[$1] }
+        for (done, index) in order.enumerated() {
+            let even = rest / CGFloat(order.count - done)
+            widths[index] = (fits ? asks[index] > even : asks[index] <= even) ? asks[index] : even
+            rest -= widths[index]
+        }
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (view, wide) in zip(subviews, Named.widths(subviews.map { $0.sizeThatFits(.unspecified).width }, bounds.width)) {
+            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: wide, height: bounds.height))
+            x += wide
+        }
+    }
+}
+
 private struct DrawnStops: View {
     static let cell: CGFloat = 56
 
@@ -655,7 +690,8 @@ private struct DrawnStops: View {
 
     var body: some View {
         let _ = look
-        HStack(spacing: 0) {
+        let row = rolls || sorting ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(Named())
+        return row {
             if rolls, let first = stops.first, let last = stops.last {
                 stop(first).frame(width: DrawnStops.cell).id(first.stop)
                 middle
