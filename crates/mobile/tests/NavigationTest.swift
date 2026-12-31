@@ -752,7 +752,7 @@ private let turnLimit = 120
             ("detail top", detailTop), ("detail middle", detailMiddle), ("detail end", detailEnd), ("detail status", detailStatus), ("detail places", detailPlaces), ("detail places large", detailPlacesLarge), ("detail due", detailDue), ("detail history", detailHistory),
             ("undo bot", undoBot), ("undo file", undoFile), ("open picture", openPicture), ("open file by its link", openLinkedFile), ("undo by the menu", { [self] in try await undoStatus { m.headerMenu(.zero) } }),
             ("undo by the key", { [self] in try await undoStatus { m.shortcut("元に戻す") } }), ("rows upside down", rowsTurned), ("pick every row", pickAll), ("redo", redo),
-            ("notice page", noticePage), ("notice row", noticeRow), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
+            ("notice page", noticePage), ("notice row", noticeRow), ("badge of the header", headerBadge), ("pressed notification", noticePressed), ("notification behind the lock", noticeLocked),
             ("timer", { [self] in try await clockPage("timer", "running") }), ("pomodoro", { [self] in try await clockPage("pomodoro", "active") }), ("worked time", clockTip), ("clock sounds", clockSounds), ("music that is not there", musicAbsent), ("live activity", liveActivity),
             ("settings pages", settingsPages), ("settings scroll", settingsScroll), ("settings jumps stay level", settingsJumps), ("settings under the finger", settingsUnderFinger), ("settings search", settingsSearch),
             ("saved theme", themeSaved), ("scene", scenePage), ("text zoom", textZoom),
@@ -1480,6 +1480,42 @@ private let turnLimit = 120
         await tap("通知")
         await seek("notice:" + notice)
         await capture("notices")
+    }
+
+    private func headerBadge() async throws {
+        _ = try await noticed()
+        let chosen = Buttons.chosen
+        defer { m.resize(chosen) }
+        m.resize(Buttons.sizes.last ?? chosen)
+        m.window.go(Place("list", space))
+        await settle(0.5)
+        await wait("whole badge of the header") { badged("app-menu") }
+    }
+
+    private func badged(_ tag: String) -> Bool {
+        guard let view = button(tag) else { return false }
+        let at = view.convert(view.bounds, to: window).insetBy(dx: -8, dy: -8)
+        let image = shot()
+        let area = CGRect(x: at.minX * image.scale, y: at.minY * image.scale, width: at.width * image.scale, height: at.height * image.scale).integral
+        guard let part = image.cgImage?.cropping(to: area) else { return false }
+        let (wide, high) = (part.width, part.height)
+        var bytes = [UInt8](repeating: 0, count: 4 * wide * high)
+        bytes.withUnsafeMutableBytes { raw in
+            let paper = CGContext(data: raw.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: 4 * wide, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            paper?.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: high))
+        }
+        func red(_ x: Int, _ y: Int) -> Bool {
+            guard x >= 0, x < wide, y >= 0, y < high else { return false }
+            let start = 4 * (y * wide + x)
+            return Int(bytes[start]) - Int(bytes[start + 1]) > 60 && Int(bytes[start]) - Int(bytes[start + 2]) > 40
+        }
+        let marks: [(x: Int, y: Int)] = (0..<high).flatMap { y in (0..<wide).filter { red($0, y) }.map { (x: $0, y: y) } }
+        guard let left = marks.map({ $0.x }).min(), let low = marks.map({ $0.y }).max() else { return false }
+        let radius = badgeHeight(small: true, snug: true) * image.scale / 2
+        let middle = (x: CGFloat(left) + radius, y: CGFloat(low + 1) - radius)
+        let rim = (radius - 2) * 0.707
+        let corners: [(CGFloat, CGFloat)] = [(-1, -1), (1, -1), (1, 1)]
+        return corners.allSatisfy { across, down in red(Int(middle.x + across * rim), Int(middle.y + down * rim)) }
     }
 
     private func noticeRow() async throws {
