@@ -2391,13 +2391,6 @@ mod tests {
         )
     }
 
-    fn said(events: &[Event], text: &str) -> bool {
-        events.iter().any(|event| match event {
-            Event::Stdout(line) | Event::Stderr(line) => line.contains(text),
-            Event::Exit(_) => false,
-        })
-    }
-
     fn wsl(command: &str) -> Spec {
         Shell::Wsl {
             distro: "q7xk2mvp".into(),
