@@ -26377,6 +26377,65 @@ fn tasks_added_finished_and_removed_on_the_caldav_server_follow_on_the_open_scre
 }
 
 #[gpui_kit::test]
+fn tasks_added_finished_and_deleted_while_the_caldav_server_is_away_go_out_when_it_returns(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (server, _secrets) = caldav(cx, None);
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.run_until_parked();
+    synced_workspace(cx, window, &view);
+    for title in ["吾輩は猫", "名前はまだ"] {
+        click_input_press(cx, window, "quick-add", title, "enter");
+    }
+    let_the_sync_settle(cx);
+    assert_eq!(server.lock().objects.len(), 2);
+
+    server.lock().offline = true;
+    click_input_press(cx, window, "quick-add", "どこで生れた", "enter");
+    let row = row_titled(cx, &view, "吾輩は猫");
+    click(cx, window, ("title", row));
+    click(cx, window, "to-completed");
+    click(cx, window, "close-panel");
+    let row = row_titled(cx, &view, "名前はまだ");
+    click(cx, window, ("title", row));
+    click(cx, window, "delete-task");
+    click(cx, window, "confirm-delete-tasks");
+    let_the_sync_settle(cx);
+
+    let account = store(cx, |s| s.caldav_accounts().unwrap()).remove(0).id;
+    let offline = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            malakt_mahoz::caldav::shared(cx)
+                .read(cx)
+                .state(&account)
+                .offline
+        })
+    };
+    assert!(offline(cx));
+    assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
+    assert_eq!(tab_counts(cx, &view), (1, 1));
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:NEEDS-ACTION"));
+    assert!(server_ics(&server, "どこで生れた").is_none());
+
+    server.lock().offline = false;
+    let_the_next_poll_run(cx);
+    assert!(!offline(cx));
+    assert_eq!(server.lock().objects.len(), 2);
+    assert!(server_ics(&server, "吾輩は猫")
+        .unwrap()
+        .contains("STATUS:COMPLETED"));
+    assert!(server_ics(&server, "名前はまだ").is_none());
+    assert!(server_ics(&server, "どこで生れた").is_some());
+    assert_eq!(shown_titles(cx, &view), titles(&["どこで生れた"]));
+    assert_eq!(tab_counts(cx, &view), (1, 1));
+    assert_eq!(all_tasks(cx).len(), 2);
+}
+
+#[gpui_kit::test]
 fn attachments_added_one_after_another_stay_after_reopening_and_go_one_at_a_time(
     cx: &mut TestAppContext,
 ) {
