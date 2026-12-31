@@ -1,4 +1,4 @@
-use malakt_words::{mark, say};
+use malakt_words::mark;
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
