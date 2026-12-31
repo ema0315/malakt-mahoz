@@ -3,6 +3,8 @@ use std::net::TcpListener;
 
 use malakt_ai::brief;
 use malakt_ai::http::{get_text, post_form, post_json, post_json_with, probe};
+use malakt_ai::reach::Cause;
+use malakt_ai::reply::Trouble;
 use serde_json::{json, Value};
 
 fn serve(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
@@ -81,12 +83,12 @@ fn text_is_fetched_and_broken_json_is_reported() {
     let (url, server) = serve("200 OK", "plain");
     let error = post_json(&url, &[], &json!({})).unwrap_err();
     server.join().unwrap();
-    assert!(error.contains("返事を読めませんでした"));
+    assert!(Trouble::BadBody.shows(&error), "{error}");
     assert!(!error.contains("expected"));
     let (url, server) = serve("200 OK", "");
     let error = post_json(&url, &[], &json!({})).unwrap_err();
     server.join().unwrap();
-    assert!(error.contains("空でした"));
+    assert!(Trouble::EmptyBody.shows(&error), "{error}");
 }
 
 #[test]
@@ -127,10 +129,7 @@ fn connection_failures_name_the_url() {
         .port();
     let url = format!("http://127.0.0.1:{port}/");
     let error = get_text(&url, &[]).unwrap_err();
-    assert_eq!(
-        brief(&error),
-        "サーバーに接続できませんでした。送り先が接続を受け付けませんでした。"
-    );
+    assert_eq!(brief(&error), Cause::Refused.told());
     assert!(error.contains(&url));
 }
 
@@ -175,18 +174,12 @@ fn an_error_status_is_told_with_its_detail() {
     );
     let error = post_json(&url, &[], &json!({})).unwrap_err();
     server.join().unwrap();
-    assert_eq!(
-        brief(&error),
-        "API キーが通りませんでした。「設定」で API キーを確認してください。"
-    );
+    assert!(Trouble::Key.shows(&error), "{error}");
     assert!(error.ends_with("401 q7xk2mvp"));
 
     let (url, server) = serve("404 Not Found", "y9fz3wqd");
     let error = get_text(&url, &[]).unwrap_err();
     server.join().unwrap();
-    assert_eq!(
-        brief(&error),
-        "モデルが見つかりませんでした。「設定」でモデルを確認してください。"
-    );
+    assert!(Trouble::NoModel.shows(&error), "{error}");
     assert!(error.ends_with("404 y9fz3wqd"));
 }

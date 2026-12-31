@@ -32,6 +32,8 @@ pub enum Trouble {
     PlanNotEligible,
     Refusal,
     Truncated,
+    BadBody,
+    EmptyBody,
 }
 
 impl Trouble {
@@ -67,6 +69,8 @@ impl Trouble {
             Self::PlanNotEligible => say!("この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。"),
             Self::Refusal => say!("モデルがこの依頼への回答を断りました。"),
             Self::Truncated => say!("返事が長さの上限に達して、途中で終わりました。"),
+            Self::BadBody => say!("サーバーの返事を読めませんでした。もう一度送ってください。"),
+            Self::EmptyBody => say!("サーバーの返事が空でした。もう一度送ってください。"),
         }
     }
 
@@ -174,9 +178,9 @@ pub fn read_reply(text: &str) -> Result<Value, String> {
         return read_events(text.as_bytes(), &|_| {});
     }
     if text.trim().is_empty() {
-        return Err(say!("サーバーの返事が空でした。もう一度送ってください。").into());
+        return Err(Trouble::EmptyBody.headline().into());
     }
-    Err(say!("サーバーの返事を読めませんでした。もう一度送ってください。").into())
+    Err(Trouble::BadBody.headline().into())
 }
 
 #[derive(Default)]
@@ -384,12 +388,7 @@ pub fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Res
         }
         let event: Value = match serde_json::from_str(data) {
             Ok(event) => event,
-            Err(_) => {
-                return Some(Err(say!(
-                    "サーバーの返事を読めませんでした。もう一度送ってください。"
-                )
-                .into()))
-            }
+            Err(_) => return Some(Err(Trouble::BadBody.headline().into())),
         };
         let kind = event.get("type").and_then(Value::as_str);
         if kind.is_none() && event.get("choices").is_some() {

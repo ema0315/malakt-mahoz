@@ -32,12 +32,9 @@ pub(super) fn get(
     for (name, value) in headers {
         request = request.header(*name, value.as_str());
     }
-    let mut response = request.call().map_err(|e| {
-        say!(
-            "スマホからサーバーに接続できませんでした。{why}。",
-            why = reach::why(&e)
-        )
-    })?;
+    let mut response = request
+        .call()
+        .map_err(|e| reach::Cause::of(&e).told_by_phone())?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = response.body_mut().read_to_string().unwrap_or_default();
