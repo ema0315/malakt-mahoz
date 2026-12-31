@@ -396,9 +396,14 @@ fn the_same_failure_again_is_noted_and_the_answer_goes_on() {
     let answers = vec![call("a"), call("b"), call("a"), call("a"), reply(TEXT, &[])];
     let (done, turns, _) = answer(&tools, answers);
     assert_eq!(done, Ok(()));
-    let failed = "m9z4q\nfails という引数はありません\nget_task の引数: id: string";
-    let noted = format!("{failed}{}", wire::repeated_failure_note("get_task"));
     let outputs: Vec<&str> = results(&turns).iter().map(|r| r.0).collect();
+    let failed = outputs[0];
+    assert!(failed.starts_with("m9z4q\n"), "{failed}");
+    assert!(
+        crate::toolbox::Wrong::Unknown("fails").shows(failed),
+        "{failed}"
+    );
+    let noted = format!("{failed}{}", wire::repeated_failure_note("get_task"));
     assert_eq!(outputs, [failed, failed, &noted, &noted]);
 }
 

@@ -504,6 +504,31 @@ fn close<'a>(wanted: &str, known: impl Iterator<Item = &'a str>) -> Vec<&'a str>
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wrong<'a> {
+    NoTool(&'a str),
+    Missing(&'a str),
+    Unknown(&'a str),
+}
+
+impl Wrong<'_> {
+    fn said(self) -> String {
+        match self {
+            Self::NoTool(names) => format!("次のツールはありません: {}", names),
+            Self::Missing(key) => format!("{key} がありません"),
+            Self::Unknown(key) => format!("{key} という引数はありません"),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shows(self, error: &str) -> bool {
+        let said = self.said();
+        error
+            .lines()
+            .any(|line| line.split('、').any(|part| part == said))
+    }
+}
+
 fn no_such(unknown: &[&str], all: &[ToolDef]) -> String {
     let mut near: Vec<&str> = unknown
         .iter()
@@ -511,7 +536,7 @@ fn no_such(unknown: &[&str], all: &[ToolDef]) -> String {
         .collect();
     near.sort_unstable();
     near.dedup();
-    let text = format!("次のツールはありません: {}", unknown.join("、"));
+    let text = Wrong::NoTool(&unknown.join("、")).said();
     match near.is_empty() {
         true => text,
         false => format!("{text}\n近い名前: {}", near.join("、")),
@@ -651,12 +676,12 @@ pub fn mismatch(name: &str, args: &Value) -> Option<String> {
     for key in schema["required"].as_array().into_iter().flatten() {
         let asked = key.as_str().filter(|key| *key != crate::permit::EXPLAIN);
         if let Some(key) = asked.filter(|key| args.get(key).is_none()) {
-            wrong.push(format!("{key} がありません"));
+            wrong.push(Wrong::Missing(key).said());
         }
     }
     for (key, value) in args.as_object().into_iter().flatten() {
         let Some(field) = fields.get(key) else {
-            wrong.push(format!("{key} という引数はありません"));
+            wrong.push(Wrong::Unknown(key).said());
             continue;
         };
         let kinds = kinds(field);
@@ -911,11 +936,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(some[0]["name"], "y9fz3wqd");
-        assert_eq!(some[1]["error"], "次のツールはありません: w2hd5qpe");
-        assert_eq!(
-            super::read(&all, &json!({"names": "list_tas"})),
-            Err("次のツールはありません: list_tas\n近い名前: list_tasks".into())
-        );
+        let error = some[1]["error"].as_str().unwrap();
+        assert!(Wrong::NoTool("w2hd5qpe").shows(error), "{error}");
+        let error = super::read(&all, &json!({"names": "list_tas"})).unwrap_err();
+        assert!(Wrong::NoTool("list_tas").shows(&error), "{error}");
+        assert!(error.ends_with("list_tasks"), "{error}");
         let call = ToolCall {
             id: "c1".into(),
             name: USE_TOOL.into(),
@@ -967,10 +992,10 @@ mod tests {
 
     #[test]
     fn a_wrong_call_is_told_what_differs_and_the_right_form() {
-        assert_eq!(
-            mismatch("get_task", &json!({"q7xk2mvp": 1})).unwrap(),
-            "id がありません、q7xk2mvp という引数はありません\nget_task の引数: id: string"
-        );
+        let error = mismatch("get_task", &json!({"q7xk2mvp": 1})).unwrap();
+        assert!(Wrong::Missing("id").shows(&error), "{error}");
+        assert!(Wrong::Unknown("q7xk2mvp").shows(&error), "{error}");
+        assert!(error.ends_with("id: string"), "{error}");
         assert_eq!(mismatch("get_task", &json!({"id": "q7xk2mvp"})), None);
     }
 

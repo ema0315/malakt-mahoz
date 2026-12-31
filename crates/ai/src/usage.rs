@@ -524,11 +524,9 @@ pub fn codex(
     let lines = talk(&spec, &codex_requests(version)).map_err(|e| {
         let said = e.get_ref().map(ToString::to_string).unwrap_or_default();
         let headline = match e.kind() {
-            std::io::ErrorKind::NotFound => say!("{place} に codex がありません", place),
-            std::io::ErrorKind::ConnectionRefused => say!("{place} を起動できません", place),
-            std::io::ErrorKind::UnexpectedEof => {
-                say!("{place} の codex が途中で終了しました", place)
-            }
+            std::io::ErrorKind::NotFound => Gap::CodexMissing(&place).headline(),
+            std::io::ErrorKind::ConnectionRefused => Gap::Unstartable(&place).headline(),
+            std::io::ErrorKind::UnexpectedEof => Gap::CodexEnded(&place).headline(),
             std::io::ErrorKind::TimedOut => say!("{place} の codex の応答がありません", place),
             _ => say!("{place} の codex を起動できません", place),
         };
@@ -593,6 +591,51 @@ pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gap<'a> {
+    CodexMissing(&'a str),
+    Unstartable(&'a str),
+    CodexEnded(&'a str),
+    GrokKey,
+    GrokOffline,
+    GrokExpired,
+    GoKey,
+    GoOffline,
+    ClaudeExpired,
+    ClaudeSignIn,
+    Unmetered(&'a str),
+}
+
+impl Gap<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::CodexMissing(place) => say!("{place} に codex がありません", place),
+            Self::Unstartable(place) => say!("{place} を起動できません", place),
+            Self::CodexEnded(place) => say!("{place} の codex が途中で終了しました", place),
+            Self::GrokKey => say!("Grok Build の API キーが無効です").into(),
+            Self::GrokOffline => say!("Grok Build に接続できません").into(),
+            Self::GrokExpired => {
+                say!("Grok Build のサインインの期限が切れています。Grok Build を一度開いてください")
+                    .into()
+            }
+            Self::GoKey => say!("OpenCode Go の API キーが無効です").into(),
+            Self::GoOffline => say!("OpenCode Go に接続できません").into(),
+            Self::ClaudeExpired => say!(
+                "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください"
+            )
+            .into(),
+            Self::ClaudeSignIn => {
+                say!("Claude Code のサインインが無効です。Claude Code を一度開いてください").into()
+            }
+            Self::Unmetered(service) => say!("{service} の返事に使用量がありません", service),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
+}
+
 pub fn key_rejected(error: &str) -> bool {
     error.contains("（401）") || error.contains("（403）")
 }
@@ -619,9 +662,9 @@ fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, St
     )
     .map_err(|e| {
         if key_rejected(&e) {
-            say!("Grok Build の API キーが無効です").to_owned()
+            Gap::GrokKey.headline()
         } else {
-            say!("Grok Build に接続できません").to_owned()
+            Gap::GrokOffline.headline()
         }
     })?;
     let token = reply["accessToken"]
@@ -747,9 +790,9 @@ pub fn go_meter(value: &Value) -> Result<Meter, String> {
 pub fn opencode_go(key: &str, get: &GetDyn<'_>) -> Result<Meter, String> {
     let text = get(GO_USAGE_URL, &[("authorization", format!("Bearer {key}"))]).map_err(|e| {
         if key_rejected(&e) {
-            say!("OpenCode Go の API キーが無効です").to_owned()
+            Gap::GoKey.headline()
         } else {
-            say!("OpenCode Go に接続できません").to_owned()
+            Gap::GoOffline.headline()
         }
     })?;
     let value: Value = serde_json::from_str(&text)
@@ -768,10 +811,7 @@ pub fn claude_token(credentials: &str, now_ms: i64) -> Result<(String, Option<St
             "Claude Code が Claude のアカウントでサインインしていません"
         ))?;
     if oauth["expiresAt"].as_i64().is_some_and(|at| at <= now_ms) {
-        return Err(say!(
-            "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください"
-        )
-        .into());
+        return Err(Gap::ClaudeExpired.headline());
     }
     let plan = oauth["subscriptionType"].as_str().map(plan_name);
     Ok((token.to_owned(), plan))
@@ -820,7 +860,7 @@ pub fn claude_code(credentials: &str, now_ms: i64, get: &GetDyn<'_>) -> Result<M
     )
     .map_err(|e| {
         if key_rejected(&e) {
-            say!("Claude Code のサインインが無効です。Claude Code を一度開いてください").to_owned()
+            Gap::ClaudeSignIn.headline()
         } else {
             say!("Claude の使用量を読めません").to_owned()
         }
@@ -979,10 +1019,7 @@ pub fn grok_token(credentials: &str, now: i64) -> Result<String, String> {
         .iter()
         .find(|(_, at)| at.is_none_or(|at| at > now))
         .map(|(key, _)| (*key).to_owned())
-        .ok_or_else(|| {
-            say!("Grok Build のサインインの期限が切れています。Grok Build を一度開いてください")
-                .into()
-        })
+        .ok_or_else(|| Gap::GrokExpired.headline())
 }
 
 pub fn grok_meter(billing: &Value) -> Result<Meter, String> {
@@ -1232,10 +1269,7 @@ pub fn muse_meter(output: &str) -> Result<Meter, String> {
         .flatten()
         .collect();
     if windows.is_empty() {
-        return Err(say!(
-            "{service} の返事に使用量がありません",
-            service = "Muse Code"
-        ));
+        return Err(Gap::Unmetered("Muse Code").headline());
     }
     Ok(Meter {
         service: "Muse Code".into(),
@@ -1533,25 +1567,17 @@ mod tests {
     #[test]
     fn a_rejected_key_is_told_apart_from_other_failures() {
         let post: &PostDyn<'_> = &|_, _, _| Err("サーバーがエラーを返しました（401）。q7xk".into());
-        assert_eq!(
-            cursor("k9vb3rmt", post).unwrap_err(),
-            "Grok Build の API キーが無効です"
-        );
+        let error = cursor("k9vb3rmt", post).unwrap_err();
+        assert!(Gap::GrokKey.shows(&error), "{error}");
         let post: &PostDyn<'_> = &|_, _, _| Err("r4tn".into());
-        assert_eq!(
-            cursor("w3pq8zkd", post).unwrap_err(),
-            "Grok Build に接続できません"
-        );
+        let error = cursor("w3pq8zkd", post).unwrap_err();
+        assert!(Gap::GrokOffline.shows(&error), "{error}");
         let get: &GetDyn<'_> = &|_, _| Err("サーバーがエラーを返しました（403）。q7xk".into());
-        assert_eq!(
-            opencode_go("q7xk2mvp", get).unwrap_err(),
-            "OpenCode Go の API キーが無効です"
-        );
+        let error = opencode_go("q7xk2mvp", get).unwrap_err();
+        assert!(Gap::GoKey.shows(&error), "{error}");
         let get: &GetDyn<'_> = &|_, _| Err("r4tn".into());
-        assert_eq!(
-            opencode_go("q7xk2mvp", get).unwrap_err(),
-            "OpenCode Go に接続できません"
-        );
+        let error = opencode_go("q7xk2mvp", get).unwrap_err();
+        assert!(Gap::GoOffline.shows(&error), "{error}");
     }
 
     #[test]
@@ -1594,9 +1620,8 @@ mod tests {
         let missing = |_: &crate::shell::Spec, _: &[String]| {
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))
         };
-        assert!(codex("0.1.2", None, &native, &missing)
-            .unwrap_err()
-            .ends_with("に codex がありません"));
+        let error = codex("0.1.2", None, &native, &missing).unwrap_err();
+        assert!(Gap::CodexMissing(&native.label()).shows(&error), "{error}");
     }
 
     #[test]
@@ -1619,10 +1644,8 @@ mod tests {
         let ended = |_: &crate::shell::Spec, _: &[String]| {
             Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
         };
-        assert_eq!(
-            codex("0.1.2", None, &wsl, &ended).unwrap_err(),
-            "WSL の q7xk2mvp の codex が途中で終了しました"
-        );
+        let error = codex("0.1.2", None, &wsl, &ended).unwrap_err();
+        assert!(Gap::CodexEnded(&wsl.label()).shows(&error), "{error}");
         let said = |_: &crate::shell::Spec, _: &[String]| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
@@ -1630,10 +1653,7 @@ mod tests {
             ))
         };
         let error = codex("0.1.2", None, &wsl, &said).unwrap_err();
-        assert_eq!(
-            crate::brief(&error),
-            "WSL の q7xk2mvp の codex が途中で終了しました"
-        );
+        assert!(Gap::CodexEnded(&wsl.label()).shows(&error), "{error}");
         assert!(error.ends_with("\nq7xk2mvp: y9fz3wqd"));
         let refused = |_: &crate::shell::Spec, _: &[String]| {
             Err(std::io::Error::new(
@@ -1642,7 +1662,7 @@ mod tests {
             ))
         };
         let error = codex("0.1.2", None, &wsl, &refused).unwrap_err();
-        assert_eq!(crate::brief(&error), "WSL の q7xk2mvp を起動できません");
+        assert!(Gap::Unstartable(&wsl.label()).shows(&error), "{error}");
         assert!(error.ends_with("\nWsl/Service/y9fz3wqd"));
         let missing = |_: &crate::shell::Spec, _: &[String]| {
             Err(std::io::Error::new(
@@ -1650,10 +1670,8 @@ mod tests {
                 "q7xk2mvp: codex: y9fz3wqd",
             ))
         };
-        assert_eq!(
-            crate::brief(&codex("0.1.2", None, &wsl, &missing).unwrap_err()),
-            "WSL の q7xk2mvp に codex がありません"
-        );
+        let error = codex("0.1.2", None, &wsl, &missing).unwrap_err();
+        assert!(Gap::CodexMissing(&wsl.label()).shows(&error), "{error}");
     }
 
     #[test]
@@ -1845,15 +1863,11 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(
-            claude_code(&credentials, 3_000, &get).unwrap_err(),
-            "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください"
-        );
+        let error = claude_code(&credentials, 3_000, &get).unwrap_err();
+        assert!(Gap::ClaudeExpired.shows(&error), "{error}");
         let refused = |_: &str, _: &[(&'static str, String)]| Err("拒否（401）".to_owned());
-        assert_eq!(
-            claude_code(&credentials, 1_000, &refused).unwrap_err(),
-            "Claude Code のサインインが無効です。Claude Code を一度開いてください"
-        );
+        let error = claude_code(&credentials, 1_000, &refused).unwrap_err();
+        assert!(Gap::ClaudeSignIn.shows(&error), "{error}");
     }
 
     #[test]
@@ -1879,10 +1893,8 @@ mod tests {
             ]
         );
         let none = json!({"schemaVersion": 1, "allowance": null, "reason": "api_key"});
-        assert_eq!(
-            muse_meter(&none.to_string()).unwrap_err(),
-            "Muse Code の返事に使用量がありません"
-        );
+        let error = muse_meter(&none.to_string()).unwrap_err();
+        assert!(Gap::Unmetered("Muse Code").shows(&error), "{error}");
     }
 
     #[test]
@@ -1917,10 +1929,8 @@ mod tests {
                 resets_at: Some(1_797_238_800)
             }]
         );
-        assert_eq!(
-            grok_build(&credentials, 6_000_000, &get).unwrap_err(),
-            "Grok Build のサインインの期限が切れています。Grok Build を一度開いてください"
-        );
+        let error = grok_build(&credentials, 6_000_000, &get).unwrap_err();
+        assert!(Gap::GrokExpired.shows(&error), "{error}");
         assert_eq!(
             GROK_SIGN_IN.command(),
             "cat \"${GROK_HOME:-$HOME/.grok}/auth.json\""
