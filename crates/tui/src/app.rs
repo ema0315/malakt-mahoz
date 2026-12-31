@@ -629,6 +629,9 @@ pub struct Tab {
 
 pub const DOCK: PaneId = PaneId::MAX;
 const QUIT_WAIT: Duration = Duration::from_secs(2);
+const BUSY_TICK: Duration = Duration::from_millis(120);
+const LOOK: Duration = Duration::from_millis(250);
+const IDLE_TICK: Duration = Duration::from_secs(1);
 
 pub struct App {
     pub store: Store,
@@ -4236,19 +4239,29 @@ pub fn serve(db: &Path) -> Result<(), String> {
 
 fn run(app: &mut App, inbox: &Receiver<Msg>) {
     let mut guest: Option<Guest> = None;
+    let mut ticked = Instant::now();
     loop {
         let wait = match (&guest, app.busy() || app.quit_asked.is_some()) {
-            (Some(_), true) => Duration::from_millis(120),
-            _ => Duration::from_secs(1),
+            (Some(_), true) => BUSY_TICK,
+            (Some(_), false) => LOOK,
+            (None, _) => IDLE_TICK,
         };
         let first = inbox.recv_timeout(wait).ok();
         app.beat(&view::now());
         let lapsed = app.lapse(Instant::now());
         if first.is_none() {
-            app.tick += 1;
+            let due = ticked.elapsed()
+                >= match app.busy() {
+                    true => BUSY_TICK,
+                    false => IDLE_TICK,
+                };
+            if due {
+                app.tick += 1;
+                ticked = Instant::now();
+            }
             let changed = app.store.data_version().is_ok_and(|v| v != app.seen);
             let changed = changed || home::held(&app.db) != app.app_open;
-            if changed || app.locked || app.tick.is_multiple_of(30) {
+            if changed || due && (app.locked || app.tick.is_multiple_of(30)) {
                 app.note(Ok(()));
             } else if !app.busy() && !lapsed {
                 continue;
