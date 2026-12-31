@@ -1870,7 +1870,8 @@ mod tests {
                 ))),
                 "{told}"
             );
-            assert!(told.contains("ユーザー: h8mk45"), "{told}");
+            let root = format!("{}h8mk45", tools::SAID_BY_USER);
+            assert!(told.contains(&root), "{told}");
             Ok("とんと見当がつかぬ".into())
         })
         .unwrap();

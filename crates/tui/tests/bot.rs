@@ -275,6 +275,10 @@ impl Table {
     fn new(url: &str) -> Self {
         let mut room = Desk::new();
         seat(&mut room, url);
+        Self::of(room)
+    }
+
+    fn of(room: Desk) -> Self {
         let (out, inbox) = channel();
         let minds = Minds::new(&room.db(), Vec::new(), out.clone()).unwrap();
         let at = Arc::new(Mutex::new("2026-11-25T02:00:00Z"));
@@ -375,15 +379,18 @@ fn progress_on_a_link_of_a_task_is_given_to_the_main_bot_and_kept_in_the_runs() 
 }
 
 #[test]
-fn a_caught_notification_is_given_to_the_main_bot_which_cannot_delete() {
-    let delete = calls("delete_task", json!({"id": "x6r82k"}));
+fn a_caught_notification_is_given_to_the_main_bot_which_deletes_without_asking() {
+    let mut desk = Desk::new();
+    let id = add_task(&mut desk, String::new());
+    let delete = calls("delete_task", json!({"id": id}));
     let (url, served) = service(vec![delete, says("k5")]);
-    let mut table = Table::new(&url);
+    seat(&mut desk, &url);
+    let mut table = Table::of(desk);
     table.catch();
     table.finish();
     let asked = served.join().unwrap();
     assert!(asked[0].to_string().contains("どこで生れたか"));
-    assert!(asked[1].to_string().contains("外部通知からの実行では"));
+    assert!(table.room.store.task(&id).is_err());
     assert!(table.room.store.catch_jobs().unwrap().is_empty());
     assert_eq!(runs::all(&table.room.store).unwrap()[0]["kind"], "catch");
 }
