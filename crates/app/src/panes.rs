@@ -993,7 +993,7 @@ impl MainView {
         true
     }
 
-    fn own_is_chat(&self, id: PaneId) -> bool {
+    pub(crate) fn own_is_chat(&self, id: PaneId) -> bool {
         self.bots_window && !self.children.contains_key(&id)
     }
 
@@ -1473,6 +1473,13 @@ impl MainView {
         }
     }
 
+    fn follow_pane_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane_prefix_back = None;
+        if let Some(pane) = self.pane_talk(self.layout.focus(), cx) {
+            pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        }
+    }
+
     pub fn pane_key(
         &mut self,
         keystroke: &Keystroke,
@@ -1503,7 +1510,11 @@ impl MainView {
         if self.pane_prefix {
             self.pane_prefix = false;
             if let Some(action) = self.pane_keys.action(&key, shift) {
+                let before = self.layout.focus();
                 self.pane_action(action, window, cx);
+                if self.layout.focus() != before && self.pane_pick.is_none() {
+                    self.follow_pane_focus(window, cx);
+                }
             }
             self.give_back_prefix_focus(window, cx);
             cx.notify();

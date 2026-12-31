@@ -2791,6 +2791,20 @@ impl AiPane {
         self.input.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    pub(crate) fn shown_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let Some(panes) = &self.panes else {
+            return Some(self.focus.clone());
+        };
+        let panes = panes.read(cx);
+        let at = panes.layout.focus();
+        if panes.own_is_chat(at) {
+            return Some(self.focus.clone());
+        }
+        panes
+            .pane_talk(at, cx)
+            .map(|pane| pane.read(cx).focus.clone())
+    }
+
     pub fn drop_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_draft_bot(window, cx);
         self.input.update(cx, |input, cx| {
@@ -7662,7 +7676,13 @@ impl AiPane {
                     let Some(panes) = this.panes.clone() else {
                         return;
                     };
+                    let before = panes.read(cx).layout.focus();
                     if panes.update(cx, |p, cx| p.pane_key(&event.keystroke, window, cx)) {
+                        let now = panes.read(cx);
+                        let at = now.layout.focus();
+                        if at != before && now.pane_pick.is_none() && now.own_is_chat(at) {
+                            this.focus_input(window, cx);
+                        }
                         crate::caret::cancel(cx);
                         cx.stop_propagation();
                     }
