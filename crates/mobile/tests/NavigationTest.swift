@@ -827,7 +827,8 @@ private let turnLimit = 120
         let card = button("card:" + space).map { $0.convert($0.bounds, to: window) } ?? .zero
         check(card.width > 0 && abs(card.minX - (window.bounds.width - card.maxX)) < 1.5, "room beside the card \(card)")
         await capture("home")
-        plain("one colour behind the home page")
+        let cards = views(window).compactMap { $0 as? TouchView }.filter { $0.accessibilityIdentifier?.hasPrefix("card:") == true }.map { $0.convert($0.bounds, to: window).maxY }
+        plain("one colour behind the home page", under: cards.max() ?? card.maxY)
         shaded(card, "shadow under the card")
         await seek("due:" + task)
     }
@@ -4040,13 +4041,15 @@ private let turnLimit = 120
         return spot.minX >= from.maxX - 1 && spot.maxX <= to.minX + 1
     }
 
-    private func plain(_ label: String) {
+    private func plain(_ label: String, under lowest: CGFloat) {
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         UIColor(C.background).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         let page = [red, green, blue].map { Int(($0 * 255).rounded()) }
-        for part in [0.35, 0.5, 0.65] {
+        let top = lowest + Shade.reach, bottom = window.bounds.height - Dock.height - 30 - Shade.reach
+        check(top < bottom, "room for \(label) from \(top) to \(bottom)")
+        for part in [0.25, 0.5, 0.75] {
             for x in [4, window.bounds.width - 4] {
-                let seen = colour(CGPoint(x: x, y: window.bounds.height * part)).prefix(3)
+                let seen = colour(CGPoint(x: x, y: top + (bottom - top) * part)).prefix(3)
                 check(seen.count == 3 && zip(seen, page).allSatisfy { abs($0 - $1) < 8 }, "\(label) at \(x) \(part): \(seen), not \(page)")
             }
         }
