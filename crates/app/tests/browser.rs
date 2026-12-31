@@ -9696,6 +9696,8 @@ fn closed_tabs_come_back_one_at_a_time_from_the_last_one_closed(cx: &mut TestApp
         .map(|name| open_page(cx, window, &url(name)))
         .collect();
     for at in [1, 3, 0] {
+        cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tabs[at]), cx)));
+        ui(cx, window, |_, _| {});
         click(cx, window, ("term-close", tabs[at] as usize));
     }
     assert_eq!(terms(cx, |t| t.order()), [tabs[2]]);
