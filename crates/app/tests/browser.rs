@@ -3629,7 +3629,8 @@ fn a_composed_artifact_is_made_wired_and_downloaded_by_hand(cx: &mut TestAppCont
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::ArtifactEdit);
-        assert!(v.error.as_ref().unwrap().contains("frame と parts の JSON"));
+        let broken = malakt_core::artifact::not_composition("");
+        assert!(v.error.as_ref().unwrap().contains(&broken));
     });
     assert_eq!(artifact_now(cx, &made.id).unwrap(), saved);
     click(cx, window, "artifact-cancel");
@@ -4622,7 +4623,7 @@ fn a_page_is_rewritten_where_it_is_shown_here(cx: &mut TestAppContext, spot: She
     assert!(
         refused["error"]
             .as_str()
-            .is_some_and(|e| e.contains("ほかの場所で書き換えられました")),
+            .is_some_and(|e| e.contains(malakt_ai::artifact::direct::rewritten_elsewhere())),
         "{spot:?}: {refused}"
     );
     assert_eq!(

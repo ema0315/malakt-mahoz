@@ -7428,7 +7428,7 @@ fn a_failed_routing_falls_back_to_a_follow_up(cx: &mut TestAppContext) {
     say(cx, window, &pane, "当時は何という");
     wait(cx, "感じがあったば", |s| s.queued.len() == 1);
     let error = read(cx, |s| s.error.clone()).expect("まだ無いどこ");
-    assert!(error.contains("振り分けられなかった"), "{error}");
+    assert!(error.contains(&malakt_ai::queue::unrouted("")), "{error}");
     let ix = user_at(cx, "当時は何という").unwrap();
     click(cx, window, ("ai-waiting-cancel", ix));
     assert!(read(cx, |s| s.queued.is_empty()));
