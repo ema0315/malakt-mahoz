@@ -464,19 +464,22 @@ impl Tools for Hands<'_, '_> {
         if !(run.hooked || run.automatic || run.instructed) {
             return Vec::new();
         }
-        let expected = held(self.store).expected_in(&self.turn.chat);
-        advice::surprise(
-            &expected.unwrap_or_default(),
-            &call.name,
-            &call.args,
-            asked.plugin_reads,
-        )
+        let expected = [&self.turn.chat, &self.asker]
+            .into_iter()
+            .map(|chat| held(self.store).expected_in(chat).unwrap_or_default())
+            .find(|expected| !expected.is_empty())
+            .unwrap_or_default();
+        advice::surprise(&expected, &call.name, &call.args, asked.plugin_reads)
     }
 
     fn learn(&self, operations: &[String]) {
-        let learnt = held(self.store).learn_in(&self.turn.chat, operations);
-        if let Err(why) = learnt {
-            held(&self.made).halted = Some(why.to_string());
+        let mut chats = vec![&self.turn.chat, &self.asker];
+        chats.dedup();
+        for chat in chats {
+            let learnt = held(self.store).learn_in(chat, operations);
+            if let Err(why) = learnt {
+                held(&self.made).halted = Some(why.to_string());
+            }
         }
     }
 

@@ -29,7 +29,7 @@ pub fn read(answer: &str) -> Option<Judged> {
         let text = told[key].as_str()?.trim();
         (!text.is_empty()).then(|| text.to_owned())
     };
-    let expects = told["expects"].as_array().into_iter().flatten();
+    let expects = told["expects"].as_array()?.iter();
     let expects = expects.filter_map(Value::as_str).map(str::to_owned);
     let advice = text("risk")
         .zip(text("fix"))
@@ -45,6 +45,56 @@ const READERS: [&str; 22] = [
     "uniq", "cut", "tr", "cd", "true", "sleep", "which", "diff", "test",
 ];
 
+const WRITING_FLAGS: [(&str, &str); 4] = [
+    ("sort", "--output"),
+    ("sort", "--compress-program"),
+    ("diff", "--output"),
+    ("rg", "--pre"),
+];
+
+const APP_CHANGES: [&str; 9] = [
+    "undo",
+    "redo",
+    "apply_theme",
+    "apply_layout",
+    "save_theme",
+    "rename_theme",
+    "run_plugin_command",
+    "import_staged_artifacts",
+    "new_language_plugin",
+];
+
+fn writes_files(started: &crate::harm::Started) -> bool {
+    let program = started.program.as_str();
+    let args = &started.words[started.at + 1..];
+    let long = args.iter().any(|arg| {
+        WRITING_FLAGS
+            .iter()
+            .any(|(of, flag)| *of == program && arg.split('=').next() == Some(flag))
+    });
+    let short = |letter: char| {
+        args.iter()
+            .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains(letter))
+    };
+    let named = || {
+        let mut skipped = false;
+        let mut count = 0;
+        for arg in args {
+            if !skipped && !arg.starts_with('-') {
+                count += 1;
+            }
+            skipped = matches!(arg.as_str(), "-f" | "-s" | "-w");
+        }
+        count
+    };
+    long || match program {
+        "sort" => short('o'),
+        "date" => short('s') || args.iter().any(|arg| arg.starts_with("--set")),
+        "uniq" => named() > 1,
+        _ => false,
+    } || started.words.iter().any(|word| word == ">")
+}
+
 const CHANGES: [&str; 8] = [
     "create_", "update_", "add_", "delete_", "set_", "remove_", "send_", "revoke_",
 ];
@@ -52,8 +102,7 @@ const CHANGES: [&str; 8] = [
 fn commands(line: &str) -> Vec<String> {
     let mut found = Vec::new();
     for started in crate::harm::started(line) {
-        let writes = started.words.iter().any(|word| word == ">");
-        if READERS.contains(&started.program.as_str()) && !writes {
+        if READERS.contains(&started.program.as_str()) && !writes_files(&started) {
             continue;
         }
         found.push(format!("program:{}", started.program));
@@ -83,6 +132,8 @@ pub fn operations(name: &str, args: &Value, plugin_reads: Option<bool>) -> Vec<S
         GH => vec!["program:gh".to_owned()],
         _ => {
             let changes = plugin_reads == Some(false)
+                || crate::tools::writes(name)
+                || APP_CHANGES.contains(&name)
                 || CHANGES.iter().any(|start| name.starts_with(start))
                 || matches!(
                     name,
@@ -90,11 +141,7 @@ pub fn operations(name: &str, args: &Value, plugin_reads: Option<bool>) -> Vec<S
                         | RUN_AGENTS
                         | TRASH_FILES
                         | PAGE_TOOL
-                        | "close_task"
-                        | "move_task"
-                        | "link_task"
                         | "import_data"
-                        | "import_tasks"
                         | "export_data"
                 );
             match changes {
@@ -102,6 +149,17 @@ pub fn operations(name: &str, args: &Value, plugin_reads: Option<bool>) -> Vec<S
                 false => Vec::new(),
             }
         }
+    }
+}
+
+fn comes_with(one: &str, known: impl Fn(&str) -> bool) -> bool {
+    match one {
+        "tool:remember_for_bot" => true,
+        "tool:set_assignee" | "tool:create_ai_skill" | "tool:update_ai_skill" => {
+            known("tool:create_task")
+        }
+        "tool:set_assignee_done" => known("tool:update_task"),
+        _ => false,
     }
 }
 
@@ -115,7 +173,8 @@ pub fn surprise(
         return Vec::new();
     }
     let mut new = operations(name, args, plugin_reads);
-    new.retain(|one| !expected.iter().any(|known| known.eq_ignore_ascii_case(one)));
+    let known = |one: &str| expected.iter().any(|work| work.eq_ignore_ascii_case(one));
+    new.retain(|one| !known(one) && !comes_with(one, known));
     new.dedup();
     new
 }
@@ -172,5 +231,22 @@ mod tests {
             ["tool:delete_task"]
         );
         assert!(surprise(&[], "delete_task", &none, None).is_empty());
+        for tool in ["move_task", "reorder_tasks", "forget_for_bot", "undo"] {
+            assert!(!surprise(&expected, tool, &none, None).is_empty(), "{tool}");
+        }
+        for tool in ["remember_for_bot", "set_assignee", "update_ai_skill"] {
+            assert!(surprise(&expected, tool, &none, None).is_empty(), "{tool}");
+        }
+        for line in [
+            "sort -o q7xk2mvp t4hz9w",
+            "sort --output=q7xk2mvp t4hz9w",
+            "uniq q7xk2mvp t4hz9w",
+            "cat q7xk2mvp >& t4hz9w",
+        ] {
+            assert!(!shell(line).is_empty(), "{line}");
+        }
+        assert!(shell("sort -r q7xk2mvp | uniq -f 1 t4hz9w 2>&1").is_empty());
+        let nothing = ["none".to_owned()];
+        assert!(!surprise(&nothing, "create_task", &none, None).is_empty());
     }
 }

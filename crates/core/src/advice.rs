@@ -12,6 +12,14 @@ const KEY: &str = "ai.routine.advice.";
 const CHAT: &str = "ai.routine.chat.";
 const EXPECT: &str = "ai.expect.";
 const EXPECT_CHAT: &str = "ai.expect.chat.";
+const NOTHING: &str = "none";
+
+fn found_work(mut expects: Vec<String>) -> Vec<String> {
+    if expects.is_empty() {
+        expects.push(NOTHING.to_owned());
+    }
+    expects
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,12 +52,7 @@ impl Trigger {
         }
         match self {
             Trigger::Catch => &["tool:create_task"],
-            Trigger::Watch => &[
-                "tool:add_comment",
-                "tool:close_task",
-                "tool:update_task",
-                "program:gh",
-            ],
+            Trigger::Watch => &["tool:add_comment", "tool:update_task", "program:gh"],
         }
     }
 }
@@ -178,7 +181,7 @@ impl Store {
                 asked: true,
                 risk,
                 fix,
-                expects: judged.expects,
+                expects: found_work(judged.expects),
                 ..Kept::default()
             },
         )?;
@@ -294,7 +297,7 @@ impl Store {
             return Ok(());
         };
         match expects {
-            Some(expects) => kept.expects.extend(expects),
+            Some(expects) => kept.expects.extend(found_work(expects)),
             None => kept.failed = true,
         }
         self.keep_expectations(wanted.trigger, &all)
@@ -549,6 +552,24 @@ mod tests {
         prompted(&mut s, &r.id, "とんと見当がつかぬ。");
         assert!(!s.advised(&r, found()).unwrap());
         assert!(s.advice(&s.routine(&r.id).unwrap()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_judgment_that_finds_no_change_is_told_apart_from_no_judgment() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = hooked(&mut s);
+        s.claim_advice().unwrap();
+        assert!(s.expected(&r).unwrap().is_empty());
+        s.advised(&r, Some(Judged::default())).unwrap();
+        assert_eq!(s.expected(&r).unwrap(), [NOTHING]);
+        ruled(&mut s, "名前はまだ無い。");
+        s.want_expects().unwrap();
+        let wanted = s.claim_expects().unwrap().unwrap();
+        s.expects_judged(&wanted, Some(Vec::new())).unwrap();
+        assert_eq!(
+            s.expected_for(Trigger::Catch, "名前はまだ無い。").unwrap(),
+            [NOTHING]
+        );
     }
 
     fn ruled(s: &mut Store, prompt: &str) {

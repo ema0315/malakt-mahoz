@@ -92,6 +92,7 @@ fn first_program(words: &[String]) -> Option<usize> {
 
 pub struct Started {
     pub program: String,
+    pub at: usize,
     pub words: Vec<String>,
 }
 
@@ -99,8 +100,9 @@ pub fn started(line: &str) -> Vec<Started> {
     let parts = parts(line).into_iter();
     parts
         .filter_map(|words| {
-            let program = program(&words[first_program(&words)?]);
-            Some(Started { program, words })
+            let at = first_program(&words)?;
+            let program = program(&words[at]);
+            Some(Started { program, at, words })
         })
         .collect()
 }
@@ -316,9 +318,12 @@ fn parts(line: &str) -> Vec<Vec<String>> {
                 }
                 words.extend(word.take());
                 while chars.next_if(|n| *n == '>').is_some() {}
-                if chars.next_if_eq(&'&').is_some() {
-                    while chars.next_if(char::is_ascii_digit).is_some() {}
-                } else {
+                let joined = chars.next_if_eq(&'&').is_some();
+                let mut stream_only = joined && chars.next_if_eq(&'-').is_some();
+                while joined && chars.next_if(char::is_ascii_digit).is_some() {
+                    stream_only = true;
+                }
+                if !stream_only {
                     words.push(">".into());
                 }
             }
