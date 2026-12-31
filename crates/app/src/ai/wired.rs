@@ -866,7 +866,6 @@ impl talk::Tools for Wired {
                 let apart = s.worker && !s.guest;
                 let run = permit::Run {
                     automatic: s.auto,
-                    caught: s.auto && s.auto_kind == RunKind::Catch,
                     instructed: s.unattended(),
                     parallel: apart && !s.auto && !s.read_only && !s.routine && !s.bot_talk(),
                     read_only: s.read_only,
@@ -908,7 +907,9 @@ impl talk::Tools for Wired {
                     }
                 });
             }
-            let instructed = live.read_with(cx, |s, _| s.unattended()).map_err(gone)?;
+            let instructed = live
+                .read_with(cx, |s, _| s.unattended() || s.auto)
+                .map_err(gone)?;
             let done = malakt_words::built_in(malakt_words::held)
                 .during(Session::run_tool(&live, &config, &call, instructed, cx))
                 .await?;

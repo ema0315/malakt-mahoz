@@ -14,12 +14,20 @@ struct Kept {
     risk: String,
     #[serde(default)]
     fix: String,
+    #[serde(default)]
+    expects: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Advice {
     pub risk: String,
     pub fix: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Judged {
+    pub expects: Vec<String>,
+    pub advice: Option<Advice>,
 }
 
 fn basis(r: &Routine) -> Result<String> {
@@ -84,22 +92,36 @@ impl Store {
         Ok(None)
     }
 
-    pub fn advised(&mut self, asked: &Routine, found: Option<Advice>) -> Result<bool> {
+    pub fn advised(&mut self, asked: &Routine, judged: Option<Judged>) -> Result<bool> {
         let of = basis(asked)?;
         let same = basis(&self.routine(&asked.id)?)? == of;
-        let Some(found) = found.filter(|_| same) else {
+        let Some(judged) = judged.filter(|_| same) else {
             return Ok(false);
         };
+        let offered = judged.advice.is_some();
+        let (risk, fix) = judged
+            .advice
+            .map_or_else(Default::default, |a| (a.risk, a.fix));
         self.keep_advice(
             &asked.id,
             &Kept {
                 of,
                 asked: true,
-                risk: found.risk,
-                fix: found.fix,
+                risk,
+                fix,
+                expects: judged.expects,
             },
         )?;
-        Ok(true)
+        Ok(offered)
+    }
+
+    pub fn expected(&self, r: &Routine) -> Result<Vec<String>> {
+        let of = basis(r)?;
+        Ok(self
+            .kept_advice(&r.id)?
+            .filter(|kept| kept.of == of)
+            .map(|kept| kept.expects)
+            .unwrap_or_default())
     }
 
     pub fn advice(&self, r: &Routine) -> Result<Option<Advice>> {
@@ -118,11 +140,13 @@ impl Store {
 
     pub fn close_advice(&mut self, id: &str) -> Result<()> {
         let of = basis(&self.routine(id)?)?;
+        let expects = self.kept_advice(id)?.map(|kept| kept.expects);
         self.keep_advice(
             id,
             &Kept {
                 of,
                 asked: true,
+                expects: expects.unwrap_or_default(),
                 ..Kept::default()
             },
         )
@@ -160,10 +184,17 @@ mod tests {
         r
     }
 
-    fn found() -> Option<Advice> {
+    fn advice() -> Option<Advice> {
         Some(Advice {
             risk: "名前はまだ無い。".into(),
             fix: "どこで生れたか".into(),
+        })
+    }
+
+    fn found() -> Option<Judged> {
+        Some(Judged {
+            expects: vec!["tool:create_task".into()],
+            advice: advice(),
         })
     }
 
@@ -183,7 +214,7 @@ mod tests {
         assert_eq!(s.claim_advice().unwrap().unwrap().id, r.id);
         assert!(s.claim_advice().unwrap().is_none());
         assert!(s.advised(&r, found()).unwrap());
-        assert_eq!(s.advice(&r).unwrap(), found());
+        assert_eq!(s.advice(&r).unwrap(), advice());
         s.close_advice(&r.id).unwrap();
         let patch = RoutinePatch {
             name: Some("y9fz3wqd".into()),
@@ -206,6 +237,7 @@ mod tests {
         s.take_advice(&r.id, NOW).unwrap();
         let now = s.routine(&r.id).unwrap();
         assert_eq!(now.prompt, "どこで生れたか");
+        assert_eq!(s.expected(&now).unwrap(), ["tool:create_task"]);
         assert!(s.advice(&now).unwrap().is_none());
         assert!(s.claim_advice().unwrap().is_none());
     }

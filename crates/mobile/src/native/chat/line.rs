@@ -26,10 +26,7 @@ fn unsent(error: ureq::Error) -> String {
         ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => {
             say!("サーバーの URL を確認してください。").to_owned()
         }
-        error => say!(
-            "スマホからサーバーに接続できませんでした。{why}。",
-            why = malakt_ai::reach::why(&error)
-        ),
+        error => malakt_ai::reach::Cause::of(&error).told_by_phone(),
     }
 }
 
