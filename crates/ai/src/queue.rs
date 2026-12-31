@@ -20,7 +20,7 @@ fn clip(text: &str, max: usize) -> String {
 
 pub fn unread_note(text: &str) -> String {
     format!(
-        "ユーザーが前に送った発言「{}」は、止めたので読んでいません。",
+        "The message 「{}」 the user sent earlier was not read because of the stop.",
         clip(text, UNREAD_CHARS)
     )
 }

@@ -4155,12 +4155,17 @@ const PERSONA_START: &str = "\n\nYou are an AI bot named \"";
 const PERSONA_END: &str =
     "When something remembered becomes outdated, delete it with forget_for_bot.";
 
+pub fn persona_head(name: &str) -> String {
+    format!("{PERSONA_START}{name}\"")
+}
+
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
-        "{PERSONA_START}{}\" (bot ID: {}). \
+        "{} (bot ID: {}). \
          When the chat shows the user's preferences, corrections or things to keep remembering, \
          remember them for this bot with remember_for_bot. {PERSONA_END}",
-        bot.name, bot.id
+        persona_head(&bot.name),
+        bot.id
     );
     if !bot.instructions.trim().is_empty() {
         text.push_str(&format!(
@@ -4530,7 +4535,7 @@ pub const BOT_SEND: &str = "Do not hand work that was not asked for to other bot
 
 pub const BOT_SPLIT: &str = "Decide yourself to split large independent work over several targets into two or more by target, and give each target, instruction and way to return the result to ask_bot without bot_id. It cannot be used for just one. Call several bots at the same time in one reply and report the key points of all results together.";
 
-pub const ARTIFACT_MAKE: &str = "Make tables, charts, diagrams, dashboards, long text and the like into a page with create_artifact, and give related tasks a task_id. Build output imported with folder also works offline. For fixes, do not create a new artifact: change the same one with update_artifact.";
+pub const ARTIFACT_MAKE: &str = "Make tables, charts, diagrams, dashboards, long text and the like into a page with create_artifact, and when there is a related task, pass its ID as task_id. Build output imported with folder also works offline. For fixes, do not create a new artifact: change the same one with update_artifact.";
 
 pub const DIRECT_EDIT: &str = "For 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」, the user can rewrite on top of the shown page and save with the pencil in the in-app Browser or Ctrl+E (⌘E on Mac). For HTML figures keep the shapes and layout, and make all wording including buttons and notes into HTML text or inline SVG <text>/<tspan> that stays readable with scripts stopped. For text drawn only with images, canvas or scripts, keep the figure and change the text into this form. In combinations, put the wording to edit in parts that go into <malakt-slot>. No custom editor is needed. An edit button calls window.malakt.edit(). Make a screen that shows the source (Markdown or HTML) beside and rewrites a preview only when the user clearly asks for it.";
 
@@ -5700,6 +5705,13 @@ mod tests {
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
         assert!(system.contains(REPLY_STYLE));
+    }
+
+    #[test]
+    fn the_rules_of_the_tools_count_within_the_share_of_the_window() {
+        let system = system_prompt("");
+        let window = (crate::compact::tokens_of(&system) - 1) * 100 / 15;
+        assert!(crate::compact::fit_rules(&system, window).is_some());
     }
 
     #[test]

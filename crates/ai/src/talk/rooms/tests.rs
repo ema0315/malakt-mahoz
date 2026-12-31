@@ -880,7 +880,7 @@ fn steering_now_stops_and_answers_the_new_message_before_the_waiting_ones() {
     let kinds: Vec<_> = state.rows.iter().map(|row| row.kind).collect();
     assert_eq!(kinds, ["user", "bot", "user", "bot", "user", "bot"]);
     let sent = mock.sent();
-    assert!(sent[1].contains("途中で新しい指示が来た"));
+    assert!(sent[1].contains(crate::route::REDIRECT_NOTE));
     assert!(!sent[1].contains("途中で止めました"));
     assert!(sent[1].contains(THIRD) && !sent[1].contains(SECOND));
     assert!(sent[2].contains(SECOND));
@@ -1826,7 +1826,7 @@ fn a_change_of_direction_interrupts_and_goes_on_with_the_new_message() {
         .last()
         .unwrap()
         .to_string()
-        .contains("途中で新しい指示が来た"));
+        .contains(crate::route::REDIRECT_NOTE));
 }
 
 #[test]

@@ -25,18 +25,17 @@ const ARRANGE: &str = "（アプリからの自動のメッセージです）\n\
     - タスクを新しく作らない。消さない。\n\
     - タイトルと説明には、タスクの中身だけを書く。読めなかったリンクや、確認できなかったことについての注記を書かない。\n";
 
-const TRACK: &str = "（アプリからの自動のメッセージです）\n\
-    次のタスクにコメントが書かれました。コメントから読み取れることを、それぞれのタスクに update_task で反映してください。\n\
-    - percent（進捗率、0〜100）を、説明とコメントの流れから見積もる。作業の何割が終わったかが分かるときだけ変える。\n\
-    - 着手したと読み取れれば status を in_process に、終わったと読み取れれば completed に、やめたと読み取れれば cancelled にする。\n\
-    - 期限や開始日、優先度が変わったと読み取れれば、due、start、priority を変える。\n\
-    - 読み取れることがなければ、何も変えない。推測で変えない。\n\
-    - タイトルと説明は変えない。コメントを書かない。タスクを作らない。消さない。\n\
-    - ユーザーに聞き返さない。\n";
+const TRACK: &str = "(Automatic message from the app)\nComments were written on the following tasks. Apply what can be read from the comments to each task with update_task.\n\
+    - Estimate percent (progress, 0-100) from the flow of the description and comments. Change it only when you can tell how much of the work is done.\n\
+    - Set status to in_process if it reads as started, completed if finished, cancelled if dropped.\n\
+    - If it reads that the due date, start date or priority changed, change due, start, priority.\n\
+    - If nothing can be read, change nothing. Do not change on guesses.\n\
+    - Do not change title or description. Do not write comments. Do not create tasks. Do not delete.\n\
+    - Do not ask the user back.\n";
 
-pub const ICON_PROMPT: &str = "ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n\
-- 具体的な物や生き物を表す、小文字の英語の名詞を 5 つまで、合う順にコンマで区切って書く（例: cat, plane, book, wrench, house）。\n\
-- 英単語のほかには何も書かない。";
+pub const ICON_PROMPT: &str = "You receive the name of a workspace (a folder that groups tasks) and answer with English words for finding an icon that fits the name.\n\
+- Write up to 5 lowercase English nouns for concrete things or creatures, separated by commas, best first (example: cat, plane, book, wrench, house).\n\
+- Write nothing but the English words.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Linked {

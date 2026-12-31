@@ -44,7 +44,7 @@ const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここ�
 
 const SKILLS_KEPT: &str = "この会話で読んだスキルです。続けて従ってください。";
 
-const RULES_CUT: &str = "（アプリから: 指示が長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）";
+const RULES_CUT: &str = "(From the app: the instructions are long, so the rest from here was left out. The rest can be read with rules of read_context_pool.)";
 
 const RULES_PERCENT: u64 = 15;
 
@@ -324,7 +324,7 @@ pub fn fit_rules(system: &str, window: u64) -> Option<String> {
         .unwrap_or(system.len());
     let (words, skills) = system.split_at(at);
     let room = window * RULES_PERCENT / 100;
-    if tokens_of(words) <= room + crate::tools::told_guides(words) {
+    if tokens_of(words) <= room {
         return None;
     }
     let mut used = 0;
