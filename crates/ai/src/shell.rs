@@ -728,6 +728,12 @@ pub fn wsl_refusal_note_in(text: &str) -> Option<&str> {
     })
 }
 
+pub fn wsl_refusal_tries(text: &str) -> Option<usize> {
+    wsl_refusal_note_in(text)?
+        .split(|c: char| !c.is_ascii_digit())
+        .find_map(|number| number.parse().ok())
+}
+
 pub fn wsl_refusal_note(tries: usize, load: WslLoad, system: Option<(usize, usize)>) -> String {
     let mut note = say!("{note}{tries} 回試しました。\
          Windows と WSL の間の同時接続が多いと起き、減ると戻ります。\
@@ -2379,11 +2385,10 @@ mod tests {
         }
     }
 
-    fn said(events: &[Event], text: &str) -> bool {
-        events.iter().any(|event| match event {
-            Event::Stdout(line) | Event::Stderr(line) => line.contains(text),
-            Event::Exit(_) => false,
-        })
+    fn told_after(events: &[Event], tries: usize) -> bool {
+        events.iter().any(
+            |event| matches!(event, Event::Stderr(line) if wsl_refusal_tries(line) == Some(tries)),
+        )
     }
 
     fn wsl(command: &str) -> Spec {
@@ -2631,7 +2636,7 @@ mod tests {
         let (events, code) = wait_exit(&rx);
         assert_eq!(code, Some(255));
         assert!(events.contains(&Event::Stdout("Error code: Wsl/Service/q7xk2mvp".into())));
-        assert!(said(&events, "3 回試しました"), "{events:?}");
+        assert!(told_after(&events, 3), "{events:?}");
         assert!(handle.is_done());
         assert_eq!(fake.started(), 3);
     }
@@ -2754,7 +2759,7 @@ mod tests {
         assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
         let text = refused.to_string();
         assert!(text.contains("Wsl/Service/q7xk2mvp"), "{text}");
-        assert!(text.contains("2 回試しました"), "{text}");
+        assert_eq!(wsl_refusal_tries(&text), Some(2), "{text}");
         assert_eq!(fake.started(), 2);
     }
 }
