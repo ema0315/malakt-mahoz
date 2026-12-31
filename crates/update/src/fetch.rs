@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::os::{runs, MINIMUM};
 use crate::{
-    commit_of, lock, newer, staged, title, write_from, write_ready, Error, Lock, Release, Running,
-    Source, Staged,
+    commit_of, lock, newer, parse, staged, tag_in, title, write_from, write_ready, Error, Lock,
+    Release, Running, Source, Staged,
 };
 
 const SUMS: &str = "SHA256SUMS";
@@ -139,21 +139,23 @@ fn early(source: &Source, running: &Running, platform: &str) -> Result<Option<Re
     };
     let archive = archive_name_early(platform);
     let sums = format!("{archive}.sha256");
-    let found = list.as_array().into_iter().flatten().find_map(|release| {
+    let found = list.as_array().into_iter().flatten().filter_map(|release| {
         if release["draft"] == true || release["prerelease"] != true {
             return None;
         }
-        let (_, count) = release["tag_name"].as_str()?.rsplit_once(".rc-")?;
-        count.parse::<u32>().ok()?;
+        let (name, count) = release["tag_name"].as_str()?.rsplit_once(".rc-")?;
+        let order = (parse(name.split_once('-')?.0), count.parse::<u32>().ok()?);
         let commit = commit_of(release["target_commitish"].as_str()?)?;
         Some((
+            order,
             release,
             commit,
             asset_url(source, release, &archive)?,
             asset_url(source, release, &sums)?,
         ))
     });
-    let Some((release, commit, archive_url, sums_url)) = found else {
+    let found = found.max_by_key(|(order, ..)| *order);
+    let Some((_, release, commit, archive_url, sums_url)) = found else {
         return Ok(None);
     };
     if running.commit.as_deref() == Some(commit)
@@ -250,7 +252,7 @@ fn hold(dir: &Path) -> Result<Option<Lock>, Error> {
 
 fn stage_from(release: &Release, running: &Running, dir: &Path) -> Result<Staged, Error> {
     let staged = stage(release, dir)?;
-    if let Err(e) = write_from(dir, &running.position()) {
+    if let Err(e) = write_from(dir, &running.position(), tag_in(&release.archive_url)) {
         let _ = std::fs::remove_dir_all(dir);
         return Err(Error::Failed(say!(
             "{version} を入れる準備ができませんでした。{what}: {e}",

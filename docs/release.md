@@ -85,7 +85,8 @@ main のコミットで、その OS のテストジョブ（clippy と `mise run
 | ハッシュ | ファイル名に `.sha256` を足した `sha256sum` の形式 |
 | 下限 | `minimum-os` |
 
-- ビルドには `MALAKT_COMMIT`（40 桁）と `MALAKT_BASE_VERSION`（公開中の番号）を渡します
+- ビルドには `MALAKT_COMMIT`（40 桁）と `MALAKT_BASE_VERSION`（公開中の番号）と `MALAKT_EARLY`（タグから `v` を除いた表記）を渡します
+- 「バージョン」の表示は、アーリー版がタグ（`v` と `MALAKT_EARLY`）、リリースが番号です。押すと GitHub のリリースのページを開きます
 - IPA の番号は、`scripts/ipa.sh` がアプリの中の `version` にも書きます。iPhone はこの番号を表示して、新旧の判定に使います
 - コミットはプレリリースの `target_commitish` で読みます
 - プレリリースは、ビルドの前に配布物なしで作ります。配布物がないプレリリースは、アプリが読みません。ビルドできなかったときは消します

@@ -921,19 +921,21 @@ fn settings_version(view: Entity<MainView>, cx: &App) -> Div {
                         .aria_label(version.clone())
                         .text_lg()
                         .font_weight(FontWeight::BOLD)
-                        .map(|name| match malakt_update::commit_of(&version) {
-                            Some(commit) => {
-                                let build = crate::build_label::Build {
-                                    version: version.clone(),
-                                    commit: Some(commit.to_owned().into()),
-                                };
-                                name.children(crate::build_label::commit_link(
-                                    "settings-update",
-                                    &build,
+                        .map(|name| {
+                            let released = malakt_update::commit_of(&version)
+                                .is_none()
+                                .then(|| (version.clone(), format!("v{version}")));
+                            let early = crate::update::ready_tag(cx)
+                                .map(|tag| (tag.clone(), tag.to_string()));
+                            match released.or(early) {
+                                Some((shown, tag)) => name.child(crate::build_label::release_link(
+                                    "settings-update-release".into(),
+                                    shown,
+                                    format!("{}{tag}", crate::build_label::RELEASES),
                                     cx,
-                                ))
+                                )),
+                                None => name.child(malakt_update::title(&version)),
                             }
-                            None => name.child(version.clone()),
                         })
                         .test_support(),
                 )

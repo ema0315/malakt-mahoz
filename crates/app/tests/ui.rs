@@ -7222,15 +7222,25 @@ fn settings_show_the_version_of_the_app_without_an_updater(cx: &mut TestAppConte
     });
 }
 
+fn an_early_build() -> malakt_mahoz::build_label::Build {
+    malakt_mahoz::build_label::Build {
+        version: "1.0.20261207".into(),
+        commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        early: Some("1.0.20261208-linux.rc-2".into()),
+    }
+}
+
+fn an_early_release_page() -> String {
+    format!(
+        "{}v1.0.20261208-linux.rc-2",
+        malakt_mahoz::build_label::RELEASES
+    )
+}
+
 #[gpui_kit::test]
-fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppContext) {
+fn the_version_opens_its_release_on_github(cx: &mut TestAppContext) {
     start(cx);
-    cx.update(|cx| {
-        cx.set_global(malakt_mahoz::build_label::Build {
-            version: "1.0.20261207".into(),
-            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
-        })
-    });
+    cx.update(|cx| cx.set_global(an_early_build()));
     let (window, view) = open(cx, wide());
     click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
@@ -7239,58 +7249,46 @@ fn the_commit_beside_the_version_opens_that_commit_on_github(cx: &mut TestAppCon
         })
     });
     ui(cx, window, |window, _| {
-        assert_eq!(window.find("app-version").label(), Some("1.0.20261207"));
-        assert_eq!(window.find("app-version-commit").label(), Some("0123456"));
+        assert_eq!(
+            window.find("app-version").label(),
+            Some("v1.0.20261208-linux.rc-2")
+        );
     });
-    click(cx, window, "app-version-commit");
+    click(cx, window, "app-version");
     cx.update(|cx| {
         assert_eq!(view.read(cx).modal, Modal::None);
         let terms = malakt_mahoz::term::shared(cx).read(cx);
         assert_eq!(
             terms.active_page().map(|page| page.url.as_str()),
-            Some(
-                format!(
-                    "{}0123456789abcdef0123456789abcdef01234567",
-                    malakt_mahoz::build_label::COMMITS
-                )
-                .as_str()
-            )
+            Some(an_early_release_page().as_str())
         );
     });
 }
 
 #[gpui_kit::test]
-fn a_right_click_on_the_version_offers_the_link_menu_of_its_commit(cx: &mut TestAppContext) {
+fn a_right_click_on_the_version_offers_the_link_menu_of_its_release(cx: &mut TestAppContext) {
     start(cx);
-    cx.update(|cx| {
-        cx.set_global(malakt_mahoz::build_label::Build {
-            version: "1.0.20261207".into(),
-            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
-        })
-    });
+    cx.update(|cx| cx.set_global(an_early_build()));
     let (window, _view) = open(cx, wide());
-    let page = format!(
-        "{}0123456789abcdef0123456789abcdef01234567",
-        malakt_mahoz::build_label::COMMITS
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            "sidebar-version",
+            gpui_kit::test::ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("リンクを開く").is_some());
+        assert!(!window
+            .find_all_by_label("ワークスペースを追加")
+            .into_iter()
+            .any(|e| format!("{:?}", e.path()).contains("popup-menu")));
+    });
+    pick_menu_item(cx, window, "ブラウザで開く");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some(an_early_release_page().as_str())
     );
-    for on in ["sidebar-version", "sidebar-version-commit"] {
-        ui(cx, window, |window, cx| {
-            window.click_with_options(
-                on,
-                gpui_kit::test::ClickOptions::new().with_button(MouseButton::Right),
-                cx,
-            )
-        });
-        ui(cx, window, |window, _| {
-            assert!(window.try_find_by_label("リンクを開く").is_some());
-            assert!(!window
-                .find_all_by_label("ワークスペースを追加")
-                .into_iter()
-                .any(|e| format!("{:?}", e.path()).contains("popup-menu")));
-        });
-        pick_menu_item(cx, window, "ブラウザで開く");
-        assert_eq!(cx.opened_url().as_deref(), Some(page.as_str()));
-    }
 }
 
 #[gpui_kit::test]
@@ -7353,12 +7351,7 @@ fn the_bottom_left_of_the_sidebar_shows_the_version(cx: &mut TestAppContext) {
 fn the_sidebar_version_has_the_same_room_above_and_below(cx: &mut TestAppContext) {
     use malakt_mahoz::theme;
     start(cx);
-    cx.update(|cx| {
-        cx.set_global(malakt_mahoz::build_label::Build {
-            version: "1.0.20261207".into(),
-            commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
-        })
-    });
+    cx.update(|cx| cx.set_global(an_early_build()));
     let (window, _) = open(cx, wide());
     for floating in [false, true] {
         cx.update(|cx| theme::set_floating(floating, cx).unwrap());
@@ -7395,7 +7388,7 @@ fn the_floating_sidebar_keeps_the_version_inside_the_round_corners(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn an_early_update_card_shows_the_short_commit_and_opens_it(cx: &mut TestAppContext) {
+fn an_early_update_card_shows_its_release_and_opens_it(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Choice};
     start(cx);
     let (window, view) = open(cx, wide());
@@ -7405,13 +7398,18 @@ fn an_early_update_card_shows_the_short_commit_and_opens_it(cx: &mut TestAppCont
         version: commit.into(),
         ..staged_update(root.path())
     };
+    std::fs::write(
+        staged.dir.join("ready.json"),
+        r#"{"tag":"v1.0.20261208-linux.rc-2"}"#,
+    )
+    .unwrap();
     cx.update(|cx| malakt_mahoz::update::set_early(true, cx).unwrap());
     updater(cx, Ok(Some(staged)), Ok(()));
     click(cx, window, "open-settings");
     ui(cx, window, |window, _| {
         assert_eq!(
-            window.find("settings-update-commit").label(),
-            Some("0123456")
+            window.find("settings-update-release").label(),
+            Some("v1.0.20261208-linux.rc-2")
         );
     });
     for choice in [Choice::Light, Choice::Dark] {
@@ -7420,13 +7418,13 @@ fn an_early_update_card_shows_the_short_commit_and_opens_it(cx: &mut TestAppCont
         });
         round_corners_show_what_is_around(cx, window, &format!("early-update-card {choice:?}"));
     }
-    click(cx, window, "settings-update-commit");
+    click(cx, window, "settings-update-release");
     cx.update(|cx| {
         assert_eq!(view.read(cx).modal, Modal::None);
         let terms = malakt_mahoz::term::shared(cx).read(cx);
         assert_eq!(
             terms.active_page().map(|page| page.url.as_str()),
-            Some(format!("{}{commit}", malakt_mahoz::build_label::COMMITS).as_str())
+            Some(an_early_release_page().as_str())
         );
     });
 }

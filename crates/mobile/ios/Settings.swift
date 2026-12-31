@@ -1198,19 +1198,14 @@ private struct VersionSetting: View {
     let row: Record
 
     var body: some View {
-        let commit = row.text("commit")
+        let early = row.text("early")
+        let version = early.isEmpty ? Mobile.version : "v" + early
         let newer = row.obj("newer")
         VStack(alignment: .trailing, spacing: s(1)) {
-            HStack(spacing: 0) {
-                Quiet(Mobile.version, lines: 1).accessibilityIdentifier("app-version")
-                if !commit.isEmpty {
-                    Quiet("+", lines: 1)
-                    Btn(commit, fill: .ghost, size: .s, tag: "version-commit") { m.browse(row.text("page")) }
-                }
-            }
+            Btn(version, fill: .ghost, size: .s, tag: "app-version") { m.browse(row.text("releases") + (early.isEmpty ? "v" + version : version)) }
             if newer.text("from") == Mobile.version {
                 HStack(spacing: s(2)) {
-                    Quiet(newer.text("name"), lines: 1)
+                    Btn(newer.text("name"), fill: .ghost, size: .s, tag: "update-release") { m.browse(row.text("releases") + newer.text("name")) }
                     Plain(tr("ダウンロード", of: "save"), "download", tag: "update-download") { _ in m.browse(newer.text("url")) }
                 }
             }
