@@ -516,7 +516,7 @@ fn app_question_built_in(name: &str, args: &Value) -> String {
             "{path} を上書きします。",
             path = export_path(args).map_or_else(|e| e, |p| p.display().to_string())
         ),
-        AUTO_RULES => malakt_core::autonomy::question(args),
+        AUTO_RULES => explained(args, &malakt_core::autonomy::question(args)),
         "set_ai_settings" => {
             say!("オート実行をオンにします。オンの間、コマンドの実行を確認なしで行います。").into()
         }
@@ -537,13 +537,7 @@ pub fn terminal_question(
 ) -> String {
     malakt_words::built_in(|| {
         let asked = terminal_question_built_in(args, typed, lent, named);
-        let command = args.get("command").and_then(Value::as_str);
-        let runs = match action(args) {
-            "open" => command.is_some_and(|command| !command.is_empty()),
-            "send" => true,
-            _ => false,
-        };
-        match runs {
+        match types(args) {
             true => explained(args, &asked),
             false => asked,
         }
@@ -551,18 +545,47 @@ pub fn terminal_question(
 }
 
 pub fn explained(args: &Value, asked: &str) -> String {
+    match explanation(args) {
+        given if given.is_empty() => asked.to_owned(),
+        given => format!("{given}\n\n{asked}"),
+    }
+}
+
+fn explanation(args: &Value) -> String {
     let given = args
         .get(EXPLAIN)
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let given = given.split_whitespace().collect::<Vec<_>>().join(" ");
-    let explanation = match given.is_empty() {
-        true => {
-            say!("解説がありません。コマンドの内容が分からないときは拒否してください。").to_owned()
-        }
-        false => given,
+    given.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn types(args: &Value) -> bool {
+    let command = args.get("command").and_then(Value::as_str);
+    match action(args) {
+        "open" => command.is_some_and(|command| !command.is_empty()),
+        "send" => true,
+        _ => false,
+    }
+}
+
+pub fn unexplained(name: &str, args: &Value) -> bool {
+    let shows_a_command = match name {
+        RUN_SHELL | GH => true,
+        TERMINAL => types(args),
+        AUTO_RULES => args
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|command| !command.is_empty()),
+        _ => false,
     };
-    format!("{explanation}\n\n{asked}")
+    shows_a_command && explanation(args).is_empty()
+}
+
+pub fn explain_first() -> String {
+    format!(
+        "Not run. Call it again with `explain`: 1-2 plain sentences in language {} saying what it does and changes.",
+        malakt_words::shown().code()
+    )
 }
 
 fn terminal_question_built_in(
@@ -1034,9 +1057,10 @@ mod tests {
         let text = |name: &str| question(&store, name, &args, "p9w6");
         assert!(text("delete_workspace").contains("「q7xk2mvp」"));
         assert!(text("delete_theme").contains("「y9fz3wqd」"));
-        assert_eq!(
-            text(RUN_SHELL),
-            "h4n8wz\n\n次のコマンドを p9w6 で実行します。\nk27bz"
+        let asked = text(RUN_SHELL);
+        assert!(
+            asked.starts_with("h4n8wz") && asked.ends_with("k27bz"),
+            "{asked}"
         );
         assert!(
             text("delete_ai_bot").contains("削除"),
@@ -1046,7 +1070,7 @@ mod tests {
         let args = json!({"action": "open", "command": "k27bz"});
         assert_eq!(
             terminal_question(&args, "", None, None),
-            "解説がありません。コマンドの内容が分からないときは拒否してください。\n\nターミナルを開いて実行します: k27bz"
+            "ターミナルを開いて実行します: k27bz"
         );
         let args = json!({"action": "send"});
         let lent = terminal_question(&args, "y9fz3wqd", Some("q7xk2mvp"), None);

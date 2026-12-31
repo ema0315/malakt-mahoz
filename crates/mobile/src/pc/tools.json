@@ -6,7 +6,8 @@
       "type": "object",
       "properties": {
         "command": { "type": "string" },
-        "dir": { "type": "string" }
+        "dir": { "type": "string" },
+        "explain": { "type": "string", "description": "Required when confirmation is needed: 1-2 plain sentences in the user's language on what the command does and changes" }
       },
       "required": ["command"]
     }
@@ -29,7 +30,8 @@
         "keys": { "type": "array", "items": { "type": "string" } },
         "wait": { "type": "number" },
         "idle": { "type": "number" },
-        "lines": { "type": "integer" }
+        "lines": { "type": "integer" },
+        "explain": { "type": "string", "description": "Required with command, text or keys: 1-2 plain sentences in the user's language on what it does and changes" }
       },
       "required": ["action"]
     }

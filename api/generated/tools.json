@@ -4392,7 +4392,7 @@
           },
           "explain": {
             "type": "string",
-            "description": "Required with command or text. Shown before it: 1-2 plain sentences on what it does and changes, for a non-programmer"
+            "description": "Required with command, text or keys. Shown before it: 1-2 plain sentences on what it does and changes, for a non-programmer"
           },
           "text": {
             "type": "string",
@@ -5008,6 +5008,10 @@
           },
           "level": {
             "type": "string"
+          },
+          "explain": {
+            "type": "string",
+            "description": "Required with command: 1-2 plain sentences on what the command does, for a non-programmer"
           }
         },
         "required": [

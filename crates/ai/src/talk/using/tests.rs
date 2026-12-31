@@ -272,7 +272,10 @@ fn a_delete_command_asks_after_the_trash_tool_failed() {
     };
     let calls = [
         ("trash_files", json!({"fails": "m9z4q"})),
-        ("run_shell", json!({"command": "rm /q7xk2mvp/k3vb8wza"})),
+        (
+            "run_shell",
+            json!({"command": "rm /q7xk2mvp/k3vb8wza", "explain": "h4n8wz"}),
+        ),
     ];
     let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
     assert_eq!(*tools.asked.lock().unwrap(), ["run_shell"]);
@@ -289,13 +292,33 @@ fn a_failed_trash_in_one_conversation_opens_no_delete_in_another() {
     };
     let (first, second) = (at("w8fz3hqa"), at("j2rd6tmy"));
     let fails = ("trash_files", json!({"fails": "m9z4q"}));
-    let removes = || ("run_shell", json!({"command": "rm /q7xk2mvp/k3vb8wza"}));
+    let removes = || {
+        (
+            "run_shell",
+            json!({"command": "rm /q7xk2mvp/k3vb8wza", "explain": "h4n8wz"}),
+        )
+    };
     let _ = answer(&first, vec![reply("", &[fails]), reply(TEXT, &[])]);
     let (_, turns, _) = answer(&second, vec![reply("", &[removes()]), reply(TEXT, &[])]);
     assert!(second.asked.lock().unwrap().is_empty());
     assert!(results(&turns)[0].0.contains("trash_files"));
     let _ = answer(&first, vec![reply("", &[removes()]), reply(TEXT, &[])]);
     assert_eq!(*first.asked.lock().unwrap(), ["run_shell"]);
+}
+
+#[test]
+fn a_command_without_an_explanation_goes_back_to_the_bot_instead_of_asking() {
+    let tools = Mock::default();
+    let command = |args| reply("", &[("run_shell", args)]);
+    let calls = vec![
+        command(json!({"command": "rm /q7xk2mvp/k3vb8wza"})),
+        command(json!({"command": "rm /q7xk2mvp/k3vb8wza", "explain": "h4n8wz"})),
+        reply(TEXT, &[]),
+    ];
+    let (_, turns, steps) = answer(&tools, calls);
+    assert!(results(&turns)[0].1);
+    assert_eq!(*tools.asked.lock().unwrap(), ["run_shell"]);
+    assert_eq!(states(&steps).len(), 2);
 }
 
 #[test]

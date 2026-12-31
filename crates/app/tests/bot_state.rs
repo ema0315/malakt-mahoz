@@ -11,6 +11,7 @@ use std::time::Duration;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Entity, TestAppContext};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
+use malakt_ai::route::PROMPT as ROUTE_PROMPT;
 use malakt_ai::shell::Spec;
 use malakt_ai::Provider;
 use malakt_core::bots::{AiBot, BotPatch};
@@ -171,7 +172,10 @@ fn start_with(cx: &mut TestAppContext, mut store: Store, bots: (AiBot, AiBot, Ai
                         _ => json!({"planInfo": {"planName": "Pro"}}),
                     });
                 }
-                if body["system"].to_string().contains("振り分け役") {
+                if body["system"]
+                    .to_string()
+                    .contains(ROUTE_PROMPT.lines().next().unwrap())
+                {
                     let answer = routes.lock().unwrap().pop_front();
                     return answer
                         .map(|a| text_reply(&a))
@@ -959,13 +963,7 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         world.say_back(&format!("{} です。", bot.name));
         say(cx, window, &pane, text);
         wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 2);
-        assert!(
-            world
-                .system(ix)
-                .contains(&format!("「{}」という名前", bot.name)),
-            "{}",
-            world.system(ix)
-        );
+        assert!(world.system(ix).contains(&bot.id), "{}", world.system(ix));
         for (other, _) in talks.iter().filter(|(other, _)| other.id != bot.id) {
             if !other.instructions.is_empty() {
                 assert!(!world.system(ix).contains(&other.instructions));
@@ -1015,9 +1013,7 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         say(cx, window, &pane, "続き");
         wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 4);
         assert!(
-            world
-                .system(n)
-                .contains(&format!("「{}」という名前", bot.name)),
+            world.system(n).contains(&bot.id),
             "{case}: {}",
             world.system(n)
         );
@@ -10615,7 +10611,7 @@ fn bot_opens_two_terminals(cx: &mut TestAppContext, spot: Spot) -> (World, Here,
     world.reply(tool_reply(
         "t1",
         "terminal",
-        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))", "idle": SETTLED}),
+        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))", "idle": SETTLED, "explain": "q7xk2mvp"}),
     ));
     world.reply(tool_reply(
         "t2",
