@@ -88,14 +88,27 @@ for stack in $stacks; do
   done
 done
 
+retry() {
+  for _ in 1 2 3 4 5; do
+    if out=$("$@"); then
+      printf '%s\n' "$out"
+      return
+    fi
+    sleep "${MALAKT_STACK_WAIT:-3}"
+  done
+  return 1
+}
 start() {
-  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref="${2:-main}"
+  if ! retry gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref="${2:-main}" >/dev/null; then
+    echo "$1 を ${2:-main} で起動できませんでした。" >&2
+    missed=1
+  fi
 }
 start_on_main() {
   for _ in 1 2 3 4 5; do
-    run=$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" \
-      -f ref=main -F return_run_details=true --jq .workflow_run_id)
-    head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)
+    run=$(retry gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" \
+      -f ref=main -F return_run_details=true --jq .workflow_run_id) || break
+    head=$(retry gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha) || break
     if within "$land" "$head"; then return; fi
     echo "$1 が前の main の ${head} で起動したので、起動し直します。"
     gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" >/dev/null ||
