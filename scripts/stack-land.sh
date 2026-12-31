@@ -35,6 +35,7 @@ for name in $names; do
 done
 
 land=
+missed=
 if [ -n "$tested" ]; then
   if [ "$tested" != "$old" ] && within "$old" "$tested" && within "$tested" "$combined"; then
     land=$tested
@@ -90,6 +91,20 @@ done
 start() {
   gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref="${2:-main}"
 }
+start_on_main() {
+  for _ in 1 2 3 4 5; do
+    run=$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" \
+      -f ref=main -F return_run_details=true --jq .workflow_run_id)
+    head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)
+    if within "$land" "$head"; then return; fi
+    echo "$1 が前の main の ${head} で起動したので、起動し直します。"
+    gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" >/dev/null ||
+      echo "${head} の実行を取り消せませんでした。" >&2
+    sleep "${MALAKT_STACK_WAIT:-3}"
+  done
+  echo "$1 を main の ${land} で起動できませんでした。" >&2
+  missed=1
+}
 changed() {
   ! git diff --quiet "$old" "$land" -- "$@"
 }
@@ -99,9 +114,10 @@ if [ -z "$land" ]; then
 else
   git push -q origin "$land:refs/heads/main"
   git log --first-parent --format='main に入れました: %s' "$old..$land"
-  start ci.yml
+  start_on_main ci.yml
   phone="crates/mobile crates/ai crates/core crates/link crates/screens crates/update crates/home-icons crates/words crates/caldav crates/plugins crates/reminders crates/app/assets crates/app/plugins api/generated Cargo.toml Cargo.lock rust-toolchain.toml"
-  if changed $phone .github/workflows/mobile.yml; then start mobile.yml; fi
-  if changed $phone .github/workflows/ios.yml; then start ios.yml; fi
+  if changed $phone .github/workflows/mobile.yml; then start_on_main mobile.yml; fi
+  if changed $phone .github/workflows/ios.yml; then start_on_main ios.yml; fi
 fi
 if [ "$combined" != "${land:-$old}" ]; then start stack-ci.yml "$next"; fi
+if [ -n "$missed" ]; then exit 1; fi

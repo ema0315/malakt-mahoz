@@ -1342,6 +1342,9 @@ impl Stack {
             "gh",
             r#"echo "$*" >> "$GH_LOG"
 case "$*" in
+  *"-F return_run_details=true"*) echo 5 ;;
+  *"actions/runs/5 --jq .head_sha")
+    if [ -f ../behind ]; then cat ../behind; rm ../behind; else cat ../origin/refs/heads/main; fi ;;
   *git/ref/heads/stack*)
     call=$*
     name=${call#*git/ref/heads/}
@@ -1524,6 +1527,18 @@ fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
     stack.put_on_the_stack("crates/app/w8pz", "w8pz");
     assert_eq!(stack.started_by_landing(), ["ci.yml"]);
     assert_eq!(stack.tip("main"), stack.head());
+}
+
+#[test]
+fn a_ci_that_started_on_the_previous_main_is_cancelled_and_started_again() {
+    let stack = Stack::new();
+    let before = stack.tip("main");
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    std::fs::write(stack.root.path().join("behind"), before).unwrap();
+    let calls = stack.run("stack-land.sh", &[]);
+    assert_eq!(Stack::started(&calls), ["ci.yml", "ci.yml"]);
+    let cancel = "api -X POST repos/q7xk2mvp/zr8w3n/actions/runs/5/cancel";
+    assert!(calls.iter().any(|call| call == cancel), "{calls:?}");
 }
 
 fn crates_the_phone_app_is_made_of() -> std::collections::BTreeSet<String> {
