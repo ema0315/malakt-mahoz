@@ -3442,6 +3442,25 @@ fn set_editor_body(
 }
 
 #[gpui_kit::test]
+fn the_artifact_preview_stays_clear_of_a_chat_laid_over_the_page(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = common::open(cx, size(px(1470.), px(900.)));
+    cx.run_until_parked();
+    make_artifact(cx, None, "かっ", "<h1>かっ</h1>");
+    toggle_bots(cx, window);
+    click(cx, window, "nav-artifacts");
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    let page = terms(cx, |t| t.pages.iter().map(|p| p.id).next()).expect("かしその当");
+    let shown = world.fake(page).bounds.get().expect("書生というのは時々");
+    let mut chat = Bounds::default();
+    ui(cx, window, |window, _| {
+        chat = window.find("ai-chat").bounds()
+    });
+    assert!(shown.right() <= chat.left(), "{shown:?} {chat:?}");
+}
+
+#[gpui_kit::test]
 fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
