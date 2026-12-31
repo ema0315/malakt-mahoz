@@ -322,6 +322,23 @@ fn a_command_without_an_explanation_goes_back_to_the_bot_instead_of_asking() {
 }
 
 #[test]
+fn a_delete_command_of_a_webhook_run_goes_to_the_trash_tool() {
+    let tools = Mock {
+        run: permit::Run {
+            hooked: true,
+            ..Default::default()
+        },
+        trashes: true,
+        ..Mock::default()
+    };
+    let calls = [("run_shell", json!({"command": "rm /q7xk2mvp/k3vb8wza"}))];
+    let (_, turns, _) = answer(&tools, vec![reply("", &calls), reply(TEXT, &[])]);
+    assert!(tools.asked.lock().unwrap().is_empty());
+    assert!(tools.ran.lock().unwrap().is_empty());
+    assert!(results(&turns)[0].1);
+}
+
+#[test]
 fn a_script_that_rebuilds_a_work_folder_does_not_ask_the_user() {
     let tools = Mock {
         run: permit::Run {

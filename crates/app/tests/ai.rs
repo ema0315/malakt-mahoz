@@ -10313,14 +10313,36 @@ fn hooked_routine(store: &mut Store, bot: Option<&str>) -> malakt_core::routine:
     store.update_routine(&made.id, &patch, now).unwrap()
 }
 
+fn ask_before_commands(store: &mut Store) {
+    let rule = json!({"operation": "run_shell", "level": "ask"});
+    malakt_core::autonomy::Autonomy::change_saved(store, &rule).unwrap();
+}
+
 #[gpui_kit::test]
-fn a_webhook_lands_in_the_chat_of_its_bot_and_every_command_asks_even_with_auto_run(
-    cx: &mut TestAppContext,
-) {
+fn a_webhook_runs_its_commands_without_asking_while_auto_run_is_off(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let made = hooked_routine(&mut store, None);
     let world = start_keyed(cx, store, "sk-ant-1");
-    session(cx).update(cx, |s, cx| s.set_auto_run(true, cx));
+    world.tool("c1", "run_shell", json!({"command": "echo q7xk2mvp"}));
+    world.reply(text_reply("名前はまだ無い。"));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.receive_hook(&made.id, "w4n9zt").unwrap()
+        })
+    });
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 1);
+    wait(cx, "返事", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(shell_texts(cx).iter().any(|line| line == "q7xk2mvp"));
+}
+
+#[gpui_kit::test]
+fn a_webhook_lands_in_the_chat_of_its_bot_and_waits_behind_a_confirmation(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = hooked_routine(&mut store, None);
+    ask_before_commands(&mut store);
+    let world = start_keyed(cx, store, "sk-ant-1");
     let chat = read(cx, |s| s.chat_id().to_owned());
     let receive = |cx: &mut TestAppContext, body: &str| {
         cx.update(|cx| {
@@ -10367,6 +10389,7 @@ fn a_webhook_of_another_bot_waits_for_a_decision_in_the_chat_of_that_bot(cx: &mu
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("t6wy8k", "").unwrap();
     let made = hooked_routine(&mut store, Some(&helper.id));
+    ask_before_commands(&mut store);
     let world = start_keyed(cx, store, "sk-ant-1");
     let front = read(cx, |s| s.chat_id().to_owned());
     world.tool(

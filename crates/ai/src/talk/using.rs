@@ -509,7 +509,7 @@ fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
     let verdict = permit::judge(run, asked);
     let watched = !run.automatic && !run.instructed;
     let refused = matches!(verdict, Verdict::Refuse(_));
-    if !refused && watched && !run.confirms && asked.ruled.is_none() {
+    if !refused && watched && asked.ruled.is_none() {
         if let Some(why) = trash_instead(tools, call) {
             return Err(Fault::Failed(why));
         }

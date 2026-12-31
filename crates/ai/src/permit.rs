@@ -25,7 +25,7 @@ pub struct Run {
     pub read_only: bool,
     pub auto_run: bool,
     pub strict: bool,
-    pub confirms: bool,
+    pub hooked: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,16 +155,8 @@ pub fn loses(name: &str, args: &Value) -> bool {
     harm(name, args) == Harm::Lasting
 }
 
-fn runs_commands(call: &Call) -> bool {
-    matches!(
-        call.name,
-        RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH
-    ) && (call.borrows || (asks(call.name, call.args) && call.plugin_reads != Some(true)))
-}
-
-pub fn must_ask(run: &Run, call: &Call) -> bool {
-    (run.confirms && runs_commands(call))
-        || widens(call.name, call.args)
+pub fn must_ask(call: &Call) -> bool {
+    widens(call.name, call.args)
         || call.borrows
         || call.name == TRASH_FILES
         || call
@@ -220,13 +212,6 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
         .ruled
         .filter(|_| confirmed || removes(name))
         .filter(|r| r.level == Level::Deny || !run.auto_run);
-    let denied = matches!(
-        ruled,
-        Some(Ruled {
-            level: Level::Deny,
-            ..
-        })
-    );
     let lasting = harm == Harm::Lasting;
     let works = matches!(name, RUN_SHELL | RUN_AGENT | RUN_AGENTS | TERMINAL | GH) && !call.borrows;
     if name == TRASH_FILES && lasting {
@@ -241,9 +226,6 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     }
     if removes(name) && !nobody && !call.borrows && call.ruled.is_none() {
         return Verdict::Run;
-    }
-    if run.confirms && !nobody && !denied && runs_commands(&call) {
-        return Verdict::Ask;
     }
     match ruled {
         Some(Ruled {
@@ -272,7 +254,7 @@ fn judge_built_in(run: Run, call: Call) -> Verdict {
     if !gated {
         return Verdict::Run;
     }
-    if works && (run.instructed || (run.parallel && !run.strict)) {
+    if works && (run.hooked || run.instructed || (run.parallel && !run.strict)) {
         return Verdict::Run;
     }
     if nobody {
@@ -784,10 +766,10 @@ mod tests {
         let mut one = call(TERMINAL, &args);
         one.always = true;
         assert_eq!(judge(Run::default(), one), Verdict::Run);
-        assert!(!must_ask(&Run::default(), &one));
+        assert!(!must_ask(&one));
         one.borrows = true;
         assert_eq!(judge(auto, one), Verdict::Ask);
-        assert!(must_ask(&Run::default(), &one));
+        assert!(must_ask(&one));
         one.relayed = true;
         assert!(refused(judge(auto, one)).contains("ユーザーが開いたターミナル"));
         let read = json!({"action": "read", "id": 7});
@@ -797,7 +779,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_does_not_remove_in_a_borrowed_terminal_or_a_confirmed_run() {
+    fn a_rule_does_not_remove_in_a_borrowed_terminal() {
         let ruled = Some(Ruled {
             level: Level::Auto,
             by_command: true,
@@ -811,12 +793,7 @@ mod tests {
         let rm = json!({"command": "rm k3vb8wza"});
         let mut command = call(RUN_SHELL, &rm);
         command.ruled = ruled;
-        let hooked = Run {
-            confirms: true,
-            ..Run::default()
-        };
         assert_eq!(judge(Run::default(), command), Verdict::Run);
-        assert_eq!(judge(hooked, command), Verdict::Ask);
     }
 
     #[test]
@@ -925,7 +902,7 @@ mod tests {
             }
             let command = if auto_run { Verdict::Run } else { Verdict::Ask };
             assert_eq!(judge(run, call(RUN_SHELL, &rm)), command);
-            assert!(!must_ask(&run, &call(RUN_SHELL, &rm)));
+            assert!(!must_ask(&call(RUN_SHELL, &rm)));
         }
     }
 
@@ -982,7 +959,7 @@ mod tests {
         let mut command = ruled(Level::Ask, true, RUN_SHELL);
         command.always = true;
         assert_eq!(judge(plain, command), Verdict::Ask);
-        assert!(must_ask(&Run::default(), &command) && !must_ask(&Run::default(), &allowed));
+        assert!(must_ask(&command) && !must_ask(&allowed));
         let deny = ruled(Level::Deny, false, RUN_SHELL);
         for run in [plain, auto, parallel, routine] {
             assert!(refused(judge(run, deny)).contains("断っている"));
@@ -1024,7 +1001,7 @@ mod tests {
                 assert!(refused(judge(run, one)).contains("広げられません"));
             }
         }
-        assert!(must_ask(&Run::default(), &one));
+        assert!(must_ask(&one));
         let rule = json!({"command": "q7x", "level": "deny"});
         let rule = call(AUTO_RULES, &rule);
         let auto = Run {
@@ -1107,26 +1084,14 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_confirms_asks_every_command_unless_the_setting_refuses_it() {
+    fn a_webhook_run_runs_every_command_without_asking_unless_the_setting_refuses_it() {
         let args = serde_json::json!({"command": "q7xk2mvp"});
         let run = Run {
-            confirms: true,
-            auto_run: true,
-            parallel: true,
+            hooked: true,
             ..Run::default()
         };
-        let auto = Ruled {
-            level: Level::Auto,
-            by_command: true,
-        };
         for name in [RUN_SHELL, RUN_AGENT, RUN_AGENTS] {
-            let one = Call {
-                always: true,
-                ruled: Some(auto),
-                ..call(name, &args)
-            };
-            assert_eq!(judge(run, one), Verdict::Ask, "{name}");
-            assert!(must_ask(&run, &one), "{name}");
+            assert_eq!(judge(run, call(name, &args)), Verdict::Run, "{name}");
         }
         let denied = Call {
             ruled: Some(Ruled {

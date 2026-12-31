@@ -450,8 +450,8 @@ impl Tools for Hands<'_, '_> {
 
     fn confirm(&self, call: &ToolCall) -> bool {
         let (text, place) = self.asked(call);
-        let (run, asked) = self.permit(call);
-        let once = permit::must_ask(&run, &asked);
+        let (_, asked) = self.permit(call);
+        let once = permit::must_ask(&asked);
         work::permitted(&self.turn, &self.asker, place, &call.name, &text, once)
     }
 

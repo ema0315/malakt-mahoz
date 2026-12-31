@@ -496,7 +496,7 @@ fn respond_with(
             instructed,
             read_only,
             strict: true,
-            confirms: hooked,
+            hooked,
             ..Default::default()
         },
         pc,

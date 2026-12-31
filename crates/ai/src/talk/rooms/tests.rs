@@ -1644,7 +1644,7 @@ fn a_chat_asked_by_a_bot_goes_on_asking_on_the_chat_of_that_bot_while_it_runs() 
 }
 
 #[test]
-fn a_hooked_request_asks_its_commands_every_time_and_is_saved_while_it_waits() {
+fn a_hooked_request_runs_its_commands_without_asking_and_is_saved_while_it_works() {
     let (rooms, mock, store) = rooms();
     let sent = Message {
         errand: Some(Errand {
@@ -1658,10 +1658,12 @@ fn a_hooked_request_asks_its_commands_every_time_and_is_saved_while_it_waits() {
         }),
         ..message(FIRST)
     };
-    let command = json!({"command": "h3nq8w", "explain": "h4n8wz"});
+    mock.with(|world| world.holds = true);
+    let command = json!({"command": "h3nq8w"});
     mock.answers(FIRST, reply("", &[(tools::RUN_SHELL, command)]));
     rooms.say(CHAT, BOT, sent, None).unwrap();
-    let ask = until(&rooms, |state| state.ask.is_some()).ask.unwrap();
+    mock.until_a_tool_runs();
+    assert_eq!(rooms.state(CHAT).unwrap().ask, None);
     let items = saved(&store, CHAT)["items"].clone();
     assert_eq!(
         (&items[0]["t"], &items[0]["from"]),
@@ -1669,9 +1671,9 @@ fn a_hooked_request_asks_its_commands_every_time_and_is_saved_while_it_waits() {
     );
     assert_eq!(chats::index(&open(&store)).unwrap().chats[0].title, FIRST);
     mock.answers(FIRST, reply(REPLY, &[]));
-    rooms.decide(CHAT, ask.id, Decision::Deny).unwrap();
+    mock.with(|world| world.holds = false);
     ended(&rooms);
-    assert!(mock.with(|world| world.ran.is_empty()));
+    assert_eq!(mock.with(|world| world.ran.len()), 1);
 }
 
 #[test]
