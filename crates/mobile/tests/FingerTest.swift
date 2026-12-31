@@ -34,8 +34,16 @@ final class FingerTest: XCTestCase {
     @MainActor private func stop(_ name: String) -> XCUIElement {
         let system = app.tabBars.firstMatch.buttons[name]
         if system.exists && pressable(system) { return system }
-        let drawn = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:' AND label == %@", name))
-        return drawn.allElementsBoundByIndex.first { pressable($0) } ?? system
+        return drawn(name).allElementsBoundByIndex.first { pressable($0) } ?? system
+    }
+
+    @MainActor private func drawn(_ name: String) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:' AND label == %@", name))
+    }
+
+    @MainActor private func dockOverKeyboard() -> Bool {
+        let stops = [app.tabBars.firstMatch.buttons["タスク"]] + drawn("タスク").allElementsBoundByIndex
+        return stops.contains { $0.exists && $0.frame.minY < keyboard.frame.minY && pressable($0) }
     }
 
     @MainActor private var dock: XCUIElement { stop("タスク") }
@@ -214,7 +222,7 @@ final class FingerTest: XCTestCase {
                 say("press beside \(tag): buttons \(before) then \(app.buttons.count)")
             }
         }
-        wait("no dock over the keyboard") { !dock.exists || !pressable(dock) }
+        wait("no dock over the keyboard") { !dockOverKeyboard() }
     }
 
     @MainActor
