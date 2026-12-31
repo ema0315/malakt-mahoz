@@ -339,7 +339,7 @@ private class CalendarPlan(private val m: Mobile, context: Context) {
         } finally { m.run { m.load() } }
     }
 
-    fun release() {
+    fun unhold() {
         links.edit().apply { for (pair in pairs) remove(held(pair.calendar)) }.apply()
         m.agenda.soon()
     }
