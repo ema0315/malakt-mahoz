@@ -779,7 +779,7 @@ private let turnLimit = 120
             ("window in the menu", menuWindow), ("window chosen", menuWindowChosen), ("window closed", menuWindowClosed), ("window from the menu", menuWindowNew),
             ("star", starred), ("light glass", lightGlass), ("dark theme", darkTheme), ("dark home", darkHome), ("dark detail", darkDetail), ("dark chat", darkChat), ("dark settings", darkSettings),
             ("form behind the lock", form), ("short leave", leaveShort), ("long leave", leaveLong), ("lock by hand", leaveByHand), ("lock of another profile", leaveProfile),
-            ("key of a service", bare), ("automatic update", autoUpdate), ("work in the app", pulseOnce),
+            ("key of a service", bare), ("automatic update", autoUpdate), ("version on its button", versionButton), ("work in the app", pulseOnce),
             ("conditions", conditions), ("forward", forward), ("columns", columns), ("glass", glass), ("quote", quote), ("tracked", tracked), ("history", history),
             ("sync", sync), ("calendars", calendars), ("faults", faults),
             ("model of a bot", chatModel), ("answer", chatAnswer), ("next message", nextMessage), ("chats", chatList), ("chats folded", chatsFolded), ("steady chat", chatSteady), ("converted words", chatConverted), ("glass while typing", typedGlass),
@@ -2728,8 +2728,21 @@ private let turnLimit = 120
         await wait("server chosen from the found ones") { Seat(m: m, fit: m.fitting).served().own.endpoint == "http://w8r3kd.example:1234" }
     }
 
+    private func versionButton() async throws {
+        m.settings("Update")
+        await seek("app-version")
+        let digits = Mobile.version.filter(\.isNumber)
+        await wait("version on the button") {
+            guard let view = button("app-version") else { return false }
+            let at = view.convert(view.bounds, to: window).insetBy(dx: -8, dy: -8)
+            let image = shot()
+            let part = image.cgImage?.cropping(to: at.applying(CGAffineTransform(scaleX: image.scale, y: image.scale)))
+            return (try? read(part))?.replacingOccurrences(of: "O", with: "0").filter(\.isNumber).contains(digits) == true
+        }
+    }
+
     private func press(_ section: String) async throws {
-        let leaving: Set<String> = ["lock-now", "lock:on"]
+        let leaving: Set<String> = ["lock-now", "lock:on", "app-version"]
         let below = Set(controls().compactMap(\.accessibilityIdentifier))
         func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
         m.settings(section)

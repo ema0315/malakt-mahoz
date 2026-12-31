@@ -580,10 +580,20 @@ const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub fn watch(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut day = malakt_core::view::today();
+        let mut unswept = true;
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
             let today = malakt_core::view::today();
             let new_day = std::mem::replace(&mut day, today.clone()) != today;
+            if std::mem::take(&mut unswept) || new_day {
+                cx.background_executor()
+                    .spawn(async {
+                        if let Some(root) = malakt_ai::safekeep::root() {
+                            malakt_ai::safekeep::expire(&root, malakt_core::now_ms());
+                        }
+                    })
+                    .detach();
+            }
             cx.update(|cx| {
                 follow_outside(unix_now(), cx);
                 lock_if_idle(unix_now(), cx);

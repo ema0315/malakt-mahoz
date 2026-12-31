@@ -93,11 +93,13 @@ jobs:
         shell: bash
         env:
           COMMIT: ${{ inputs.commit }}
+          TAG: ${{ needs.open.outputs.tag }}
         run: |
           base=$(sh scripts/version.sh current)
           sh scripts/version.sh write "$base"
           echo "MALAKT_BASE_VERSION=$base" >> "$GITHUB_ENV"
           echo "MALAKT_COMMIT=$COMMIT" >> "$GITHUB_ENV"
+          echo "MALAKT_EARLY=${TAG#v}" >> "$GITHUB_ENV"
       - name: ビルドする
         id: dist
         shell: bash

@@ -12,6 +12,10 @@ pub const UNCLEAR: &str = "Blocked by the app, nothing was run: a file is never 
 
 pub const FOLDER: &str = "backup";
 
+pub const KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+const LIST: &str = "list.txt";
+
 const DELETERS: [&str; 10] = [
     "rm",
     "rmdir",
@@ -50,7 +54,39 @@ const INSIDE: [&str; 9] = [
 const SCRIPTS: [&str; 6] = ["python", "python3", "node", "perl", "ruby", "deno"];
 
 pub fn root() -> Option<PathBuf> {
+    Some(malakt_core::home::base_dir().join("tmp").join(FOLDER))
+}
+
+fn earlier_root() -> Option<PathBuf> {
     crate::tools::save_dir().map(|folder| folder.join(FOLDER))
+}
+
+fn taken_at(name: &str) -> Option<i64> {
+    let (stamp, again) = name.split_once('-').unwrap_or((name, "0"));
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    stamp
+        .parse()
+        .ok()
+        .filter(|_| digits(stamp) && digits(again))
+}
+
+pub fn expire(root: &Path, now: i64) {
+    let folder = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    if !folder(root) {
+        return;
+    }
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let old = entry
+            .file_name()
+            .to_str()
+            .and_then(taken_at)
+            .is_some_and(|at| now.saturating_sub(at) >= KEPT_MS);
+        let path = entry.path();
+        let listed = std::fs::symlink_metadata(path.join(LIST)).is_ok_and(|m| m.is_file());
+        if old && folder(&path) && listed {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
 }
 
 pub fn makes_folder_without_mkdir(line: &str) -> bool {
@@ -557,6 +593,7 @@ pub fn keep(paths: &[PathBuf], root: &Path) -> std::io::Result<Option<PathBuf>> 
         folder = root.join(format!("{stamp}-{again}"));
     }
     let mut list = String::new();
+    std::fs::write(folder.join(LIST), &list)?;
     for (at, path) in paths.iter().enumerate() {
         let name = path.file_name().map_or_else(
             || "root".to_owned(),
@@ -566,7 +603,7 @@ pub fn keep(paths: &[PathBuf], root: &Path) -> std::io::Result<Option<PathBuf>> 
         std::fs::create_dir(&slot)?;
         copy(path, &slot.join(&name), root)?;
         list.push_str(&format!("{at}/{name}\t{}\n", path.display()));
-        std::fs::write(folder.join("list.txt"), &list)?;
+        std::fs::write(folder.join(LIST), &list)?;
     }
     Ok(Some(folder))
 }
@@ -598,10 +635,21 @@ pub fn before(
 }
 
 pub fn note(folder: &Path) -> String {
-    format!(
+    noted(folder, earlier_root().filter(|old| old.is_dir()).as_deref())
+}
+
+fn noted(folder: &Path, earlier: Option<&Path>) -> String {
+    let mut note = format!(
         "Copies of the files as they were are in {} and its list.txt names where each came from. To undo, copy them back.",
         folder.display()
-    )
+    );
+    if let Some(earlier) = earlier {
+        note.push_str(&format!(
+            " Older copies are in the folders under {}, each with its own list.txt.",
+            earlier.display()
+        ));
+    }
+    note
 }
 
 #[cfg(test)]
@@ -655,6 +703,82 @@ mod tests {
                 name
             );
         }
+    }
+
+    #[test]
+    fn a_copy_is_removed_three_months_after_it_was_taken_and_not_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("k3vb8wza");
+        let file = dir.path().join("q7xk2mvp");
+        std::fs::write(&file, "w8r").unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let held = std::fs::File::options().write(true).open(&file).unwrap();
+        held.set_modified(old).unwrap();
+        let before = malakt_core::now_ms();
+        let kept = keep(std::slice::from_ref(&file), &root).unwrap().unwrap();
+        let after = malakt_core::now_ms();
+        expire(&root, before + KEPT_MS - 1);
+        assert!(kept.join("0/q7xk2mvp").is_file());
+        expire(&root, after + KEPT_MS);
+        assert!(!kept.exists());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "w8r");
+    }
+
+    #[test]
+    fn only_copy_folders_of_the_app_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("k3vb8wza");
+        let listed = [root.join("1"), root.join("1-2"), root.join("y9")];
+        for folder in listed.iter().chain([&dir.path().join("2")]) {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("list.txt"), "").unwrap();
+        }
+        std::fs::create_dir(root.join("3")).unwrap();
+        std::fs::write(root.join("4"), "").unwrap();
+        expire(&root, 4 + KEPT_MS);
+        assert!(!listed[0].exists());
+        assert!(!listed[1].exists());
+        for left in [
+            listed[2].clone(),
+            dir.path().join("2"),
+            root.join("3"),
+            root.join("4"),
+        ] {
+            assert!(left.exists(), "{}", left.display());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_old_copies_does_not_follow_links_out_of_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("q7x");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("list.txt"), "w8r").unwrap();
+        let root = dir.path().join("k3v");
+        std::fs::create_dir_all(root.join("1")).unwrap();
+        std::fs::write(root.join("1/list.txt"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("1/y9")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("2")).unwrap();
+        std::os::unix::fs::symlink(&root, dir.path().join("j5n")).unwrap();
+        expire(&dir.path().join("j5n"), 2 + KEPT_MS);
+        assert!(root.join("1").exists());
+        expire(&root, 2 + KEPT_MS);
+        assert!(!root.join("1").exists());
+        assert!(root.join("2").exists());
+        assert_eq!(
+            std::fs::read_to_string(outside.join("list.txt")).unwrap(),
+            "w8r"
+        );
+    }
+
+    #[test]
+    fn the_bot_is_told_where_the_earlier_copies_are_too() {
+        let note = noted(Path::new("q7xk2mvp"), Some(Path::new("k3vb8wza")));
+        assert!(
+            note.contains("q7xk2mvp") && note.contains("k3vb8wza"),
+            "{note}"
+        );
     }
 
     #[test]

@@ -2597,7 +2597,7 @@ open class NativeTest : Screens() {
 
     @Test fun updatesShowTheVersionAndTheSwitchIsKept() {
         open("Update", "app-version")
-        ui.onNodeWithTag("app-version", true).assertTextEquals(app.packageManager.getPackageInfo(app.packageName, 0).versionName!!)
+        ui.onNodeWithTag("app-version").assertTextEquals(app.packageManager.getPackageInfo(app.packageName, 0).versionName!!)
         tap("switch:AutoUpdate")
         until { m.base.obj("jobs").optBoolean("refresh") }
         ui.onNodeWithTag("switch:AutoUpdate").assertIsOn()
