@@ -1959,7 +1959,7 @@ fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContex
     let refused = during(cx, || guest.ask(call, WAIT));
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "このプロファイルは閲覧のみです"
+        malakt_screens::serve::VIEW_ONLY
     );
     assert_eq!(titles(cx), ["吾輩は猫である"]);
     with(cx, |remote, cx| remote.can_edit(&id, true, cx));
