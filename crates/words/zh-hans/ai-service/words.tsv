@@ -394,3 +394,7 @@ pages は「3」か「11-20」の形で指定してください	请按“3”或
 「{name}」は {total} ページです	“{name}”共 {total} 页
 画像は {model} が読みました。	图片由 {model} 读取。
 {model} が画像を読めませんでした。	{model} 无法读取图片。
+コマンド {name}	命令 {name}
+送信先 {name}	发送目标 {name}
+操作 {name}	操作 {name}
+想定と違う操作です: {what}	与预期不同的操作：{what}

@@ -40,6 +40,12 @@ pub trait Tools: Sync {
 
     fn confirm(&self, call: &ToolCall) -> bool;
 
+    fn surprise(&self, _call: &ToolCall) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn learn(&self, _operations: &[String]) {}
+
     fn run(&self, call: &ToolCall) -> Result<String, String>;
 }
 
@@ -518,8 +524,21 @@ fn allow(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
         Verdict::Refuse(why) => Err(Fault::Failed(why.into())),
         Verdict::Ask if permit::unexplained(&call.name, &call.args) => Err(Fault::Unexplained),
         Verdict::Ask if !tools.confirm(call) => Err(Fault::Denied),
+        Verdict::Run if run.hooked => unsurprised(tools, call),
         Verdict::Ask | Verdict::Run => Ok(()),
     }
+}
+
+fn unsurprised(tools: &dyn Tools, call: &ToolCall) -> Result<(), Fault> {
+    let new = tools.surprise(call);
+    if new.is_empty() {
+        return Ok(());
+    }
+    if !tools.confirm(call) {
+        return Err(Fault::Denied);
+    }
+    tools.learn(&new);
+    Ok(())
 }
 
 pub fn options(args: &Value) -> Result<Vec<String>, String> {
