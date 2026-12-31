@@ -11163,13 +11163,19 @@ impl Session {
             reads,
         };
         let prompts = std::env::temp_dir().join("malakt-mahoz-agent");
-        let (mut spec, prompt_file) = agent::spec(&shell, &run, &prompts).map_err(|e| {
+        let mut guarded = run.clone();
+        if cli == Cli::Claude {
+            let flag = malakt_ai::claude_hook::flag(&shell)?;
+            guarded.options = format!("{flag} {}", run.options).trim().to_owned();
+        }
+        let (mut spec, prompt_file) = agent::spec(&shell, &guarded, &prompts).map_err(|e| {
             say!(
                 "頼む文を {path} に書けませんでした: {e}",
                 path = prompts.display(),
                 e
             )
         })?;
+        spec.display = agent::display(&shell, &run);
         spec.cwd = Some(dir.clone());
         if shell != crate::term::ai_shell(cx) {
             spec.mark = format!("[{}] {}", shell.label(), shell.mark());

@@ -127,6 +127,9 @@ impl Places<'_> {
                 return PathBuf::from(format!(r"\\wsl.localhost\{distro}{inside}"));
             }
         }
+        if let Some(drive) = from_git_bash(word).filter(|_| cfg!(windows) && self.wsl.is_none()) {
+            return PathBuf::from(drive);
+        }
         here.join(crate::files::from_wsl(word, cfg!(windows)))
     }
 
@@ -173,6 +176,23 @@ fn matches(pattern: &[char], name: &[char]) -> bool {
             .split_first()
             .is_some_and(|(c, left)| (*first == '?' || first == c) && matches(rest, left)),
     }
+}
+
+pub fn resolve(dir: &Path, word: &str, wsl: Option<&str>) -> PathBuf {
+    let places = Places {
+        wsl,
+        home: dirs::home_dir(),
+    };
+    places.path(dir, word)
+}
+
+fn from_git_bash(word: &str) -> Option<String> {
+    let rest = word.strip_prefix('/')?;
+    let mut letters = rest.chars();
+    let drive = letters.next().filter(char::is_ascii_alphabetic)?;
+    let tail = letters.as_str();
+    tail.starts_with('/')
+        .then(|| format!("{}:{tail}", drive.to_ascii_uppercase()))
 }
 
 pub fn touched(line: &str, dir: &Path, wsl: Option<&str>) -> Vec<PathBuf> {
@@ -534,9 +554,25 @@ pub fn before(
     if makes_folder_without_mkdir(line) {
         return Err(MKDIR.to_owned());
     }
-    let paths = touched(line, dir, wsl);
+    kept_in(&touched(line, dir, wsl), root)
+}
+
+pub fn before_edit(file: &Path, root: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let linked = std::fs::symlink_metadata(file).is_ok_and(|held| held.is_symlink());
+    let real = match linked {
+        true => std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf()),
+        false => file.to_path_buf(),
+    };
+    let paths = match std::fs::symlink_metadata(&real) {
+        Ok(_) => vec![real],
+        Err(_) => Vec::new(),
+    };
+    kept_in(&paths, root)
+}
+
+fn kept_in(paths: &[PathBuf], root: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let kept = match root {
-        Some(root) => keep(&paths, root),
+        Some(root) => keep(paths, root),
         None if paths.is_empty() => Ok(None),
         None => Err(std::io::ErrorKind::NotFound.into()),
     };
@@ -640,6 +676,14 @@ mod tests {
             "Set-Content q7x.pdf k3v",
         ] {
             assert_eq!(why(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_drive_as_git_bash_writes_it_is_read_and_other_paths_are_not() {
+        assert_eq!(from_git_bash("/c/q7x/k3v").as_deref(), Some("C:/q7x/k3v"));
+        for word in ["/etc/q7x", "q7x/c/k3v", "/c"] {
+            assert_eq!(from_git_bash(word), None, "{word}");
         }
     }
 

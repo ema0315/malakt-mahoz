@@ -688,7 +688,19 @@ fn find(id: u64, gate: Gate, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String>
     })
 }
 
-fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
+fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> Result<String, String> {
+    let shell = cx.update(|cx| {
+        let tab = super::shared(cx).read(cx).tab(id);
+        tab.map(|tab| malakt_ai::shell::Shell::of_profile(&tab.profile))
+    });
+    let line = named(id, line, relaunch, cx);
+    match shell {
+        Some(shell) => malakt_ai::claude_hook::hooked_line(&shell, &line),
+        None => Ok(line),
+    }
+}
+
+fn named(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
     cx.update(|cx| {
         super::shared(cx).update(cx, |terms, _| {
             let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
@@ -934,6 +946,7 @@ async fn resume(
         let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
         let line =
             malakt_ai::agent::resume_line(&shell, cli, &program, &run.id, run.inner.as_deref());
+        let line = malakt_ai::claude_hook::hooked_line(&shell, &line)?;
         Ok::<_, String>((id, line))
     })?;
     let terminal = find(id, gate, cx)?;
@@ -998,7 +1011,7 @@ pub async fn run(
                 let terminal = find(id, gate, cx)?;
                 if let Some(command) = text_arg(args, "command") {
                     free(command, Some(id), gate, cx)?;
-                    let mut typed = Typed::text(&terminal, &launched(id, command, false, cx));
+                    let mut typed = Typed::text(&terminal, &launched(id, command, false, cx)?);
                     typed.press("enter", cx).await?;
                 }
                 let text = report(id, &terminal, args, (WAIT, IDLE), gate, cx).await?;
@@ -1034,7 +1047,7 @@ pub async fn run(
                     }
                     cx.background_executor().timer(STEP).await;
                 }
-                let command = launched(id, command, true, cx);
+                let command = launched(id, command, true, cx)?;
                 terminal.input(&format!("{command}\r"));
             }
             report(id, &terminal, args, (WAIT, IDLE), gate, cx).await
@@ -1065,7 +1078,7 @@ pub async fn run(
                     terminal.paste(text);
                     Typed::left(&terminal, text)
                 } else if enter {
-                    Typed::text(&terminal, &launched(id, text, false, cx))
+                    Typed::text(&terminal, &launched(id, text, false, cx)?)
                 } else {
                     Typed::text(&terminal, text)
                 };
