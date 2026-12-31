@@ -850,6 +850,18 @@ fn a_stop_word_stops_and_stays_in_the_chat() {
 }
 
 #[test]
+fn a_stop_word_during_routing_leaves_the_routed_message_unread() {
+    let (rooms, mock, _) = rooms();
+    mock.with(|world| world.slow_route = true);
+    thinking(&rooms);
+    let id = say(&rooms, SECOND).id.unwrap();
+    say(&rooms, "ストップ");
+    let state = ended(&rooms);
+    assert_eq!(wait_of(&state, id).unwrap().state, WaitState::Unread);
+    mock.with(|world| world.slow_route = false);
+}
+
+#[test]
 fn steering_now_stops_and_answers_the_new_message_before_the_waiting_ones() {
     let (rooms, mock, _) = rooms();
     thinking(&rooms);
