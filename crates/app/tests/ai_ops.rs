@@ -651,7 +651,8 @@ fn the_ai_saves_and_renames_layouts(cx: &mut TestAppContext) {
     );
     say(cx, window, &pane, "名前を 1 画面にして");
     let (result, error) = world.last_result();
-    assert!(error && result.contains("もうあります"), "{result}");
+    let taken = malakt_mahoz::panes::name_taken("1 画面");
+    assert!(error && result.contains(&taken), "{result}");
     let saved = cx.update(|cx| view.read(cx).pane_presets[0].1.clone());
     world.call(
         "pane",

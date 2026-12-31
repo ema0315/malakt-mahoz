@@ -2640,10 +2640,7 @@ fn the_phone_opens_a_file_of_a_chat_that_is_on_the_pc(cx: &mut TestAppContext) {
     phone.ask(cx, file(0)).unwrap();
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "吾輩は猫である。");
     let gone = phone.ask(cx, file(1)).unwrap_err().to_string();
-    assert!(
-        gone.contains("「y9fz3w.txt」のファイルが見つかりません"),
-        "{gone}"
-    );
+    assert!(gone.contains(&ai::file_missing("y9fz3w.txt")), "{gone}");
 }
 
 #[gpui_kit::test]

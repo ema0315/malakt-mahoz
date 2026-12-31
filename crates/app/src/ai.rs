@@ -752,6 +752,7 @@ pub const UNSENT_LOADING: &str = mark!("ファイルの読み込み中");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoKey {
+    Send,
     Notice,
     Instruction,
 }
@@ -760,6 +761,10 @@ impl NoKey {
     pub fn text(self, provider: Provider) -> String {
         let service = provider.label();
         match self {
+            Self::Send => say!(
+                "{service} の API キーが設定されていません。「設定」で API キーを保存してください。",
+                service
+            ),
             Self::Notice => say!(
                 "{service} の API キーが設定されていないので、通知を渡せませんでした",
                 service
@@ -770,6 +775,22 @@ impl NoKey {
             ),
         }
     }
+}
+
+pub fn no_tools(label: &str) -> String {
+    say!("{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください", label)
+}
+
+pub fn open_in_a_pane(title: &str) -> String {
+    say!("「{title}」はペインで開いています", title)
+}
+
+pub fn stopped_reason() -> &'static str {
+    say!("中止しました")
+}
+
+pub fn file_missing(name: &str) -> String {
+    say!("「{name}」のファイルが見つかりません", name)
 }
 
 pub fn no_folder(dir: &str) -> String {
@@ -9919,7 +9940,7 @@ impl Session {
             return;
         }
         if self.chat_in_pane(id, cx) {
-            self.error = Some(say!("「{title}」はペインで開いています", title = info.title).into());
+            self.error = Some(open_in_a_pane(&info.title).into());
             cx.notify();
             return;
         }
@@ -10289,7 +10310,7 @@ impl Session {
         }) {
             return;
         }
-        self.error = Some(say!("「{name}」のファイルが見つかりません", name).into());
+        self.error = Some(file_missing(&name).into());
         cx.notify();
     }
 
@@ -10660,7 +10681,7 @@ impl Session {
             )));
         }
         self.task = None;
-        self.auto_error = Some(say!("中止しました").into());
+        self.auto_error = Some(stopped_reason().into());
         self.finish();
         cx.notify();
     }
@@ -11915,9 +11936,7 @@ impl Session {
             .background_executor()
             .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
             .await?;
-        let (key, _) = found.ok_or_else(|| {
-            say!("{service} の API キーが設定されていません。「設定」で API キーを保存してください。", service = provider.label())
-        })?;
+        let (key, _) = found.ok_or_else(|| NoKey::Send.text(provider))?;
         Ok(key)
     }
 
