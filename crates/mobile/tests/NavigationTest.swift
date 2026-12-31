@@ -6070,8 +6070,8 @@ private let turnLimit = 120
         if tag == "calendar" {
             await tap("\(tag)-into:" + place)
             await tap("pick:" + space)
-            await tap("dialog-close")
         }
+        await tap("dialog-close")
         await wait("settings closed") { m.layers.stack.isEmpty }
         await wait("\(tag) synced without the button", 20) { m.prefs.bool(forKey: "armed.\(key).\(place)") }
     }
