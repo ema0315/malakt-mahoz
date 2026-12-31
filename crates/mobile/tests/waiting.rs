@@ -10,7 +10,10 @@ use malakt_screens::own;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
+
+const SOON: Duration = Duration::from_secs(20);
 
 fn last_said(body: &Value) -> &str {
     let all = body["messages"].as_array().unwrap();
@@ -25,6 +28,11 @@ fn passes(gate: &AtomicBool) {
     while !gate.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn ended(run: JoinHandle<Value>) -> Value {
+    until("会話が終わる", || run.is_finished());
+    run.join().unwrap()
 }
 
 fn by_routine(talk: &mut Talking) -> Value {
@@ -320,7 +328,7 @@ fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
         std::thread::spawn(move || ask(&mut s, chat, values, &web()).unwrap())
     };
     let [busy, over] = [(); 2].map(|()| {
-        let chat = says(None, "名前はまだ無い。").join().unwrap();
+        let chat = ended(says(None, "名前はまだ無い。"));
         chat["id"].as_str().unwrap().to_owned()
     });
     *calls.lock().unwrap() = json!([
@@ -329,22 +337,22 @@ fn stopping_the_talk_leaves_the_talks_it_only_waits_for_or_has_finished() {
         asks(&other, "薄暗い", ""),
     ]);
     let working = says(Some(&busy), "どこで生れたか");
-    assert_eq!(reached.recv().unwrap(), "どこで生れたか");
+    assert_eq!(reached.recv_timeout(SOON), Ok("どこで生れたか"));
     talk.chat = by_routine(&mut talk);
     let run = talk.sent();
-    assert_eq!(reached.recv().unwrap(), "薄暗い");
+    assert_eq!(reached.recv_timeout(SOON), Ok("薄暗い"));
     until("先の会話が終わる", || {
         let chat = conversation(&talk.s, &other, Some(&over)).unwrap();
         kinds(&chat).len() == 4 && watch(&over, 0)["running"] == false
     });
     let next = says(Some(&over), "獰悪な種族");
-    assert_eq!(reached.recv().unwrap(), "獰悪な種族");
+    assert_eq!(reached.recv_timeout(SOON), Ok("獰悪な種族"));
     stop(&path, talk.chat["id"].as_str().unwrap());
-    let done = run.join().unwrap();
+    let done = ended(run);
     assert!(stopped_row(&done, "t6wy8k: 薄暗い"), "{done}");
     open.store(true, Ordering::SeqCst);
     for kept in [working, next] {
-        let chat = kept.join().unwrap();
+        let chat = ended(kept);
         assert!(chat["failed"].is_null());
         assert_eq!(kinds(&chat).last().unwrap().1, "書生という人間");
     }

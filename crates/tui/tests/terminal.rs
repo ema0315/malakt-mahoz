@@ -125,8 +125,9 @@ fn type_and_enter(terminal: &Terminal, keys: &[&str]) {
     press(terminal, before);
     let old = screen(terminal);
     terminal.write(text.as_bytes().to_vec());
+    let shown = old.matches(text).count();
     wait(terminal, "打った文が出る", |s| {
-        s != old && s.contains(text)
+        s.matches(text).count() > shown
     });
     press(terminal, &["\r"]);
 }
