@@ -187,6 +187,10 @@ pub(crate) fn save(conn: &Connection, d: &TaskDefaults) -> Result<()> {
     Ok(())
 }
 
+pub fn bad_basis_date(date: &str) -> String {
+    say!("基準日の日付が正しくありません: {date}", date)
+}
+
 impl Store {
     pub fn set_workspace_time_basis(
         &mut self,
@@ -232,12 +236,7 @@ impl Store {
         let date = match date.map(str::trim) {
             None | Some("") => None,
             Some(d) if is_valid_date(d) => Some(d),
-            Some(d) => {
-                return Err(Error::Invalid(say!(
-                    "基準日の日付が正しくありません: {date}",
-                    date = d
-                )))
-            }
+            Some(d) => return Err(Error::Invalid(bad_basis_date(d))),
         };
         let n = self.conn.execute(
             "UPDATE workspaces SET date = ?2, updated_at = ?3 WHERE id = ?1",

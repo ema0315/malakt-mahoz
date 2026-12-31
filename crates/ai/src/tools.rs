@@ -1982,8 +1982,12 @@ fn face_arg(
             .and_then(malakt_core::face::Face::parse)
             .filter(|face| owner.faces().contains(face))
             .map(Some)
-            .ok_or_else(|| format!("face は {} です: {v}", owner.names())),
+            .ok_or_else(|| bad_face(owner, v)),
     }
+}
+
+pub fn bad_face(owner: malakt_core::face::Owner, v: &Value) -> String {
+    format!("face は {} です: {v}", owner.names())
 }
 
 fn timer_json(store: &mut Store) -> Result<Value, String> {
