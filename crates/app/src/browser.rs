@@ -58,6 +58,7 @@ const SEARCH: &str = "https://www.google.com/search?q=";
 const SHOT_WAIT: Duration = Duration::from_millis(300);
 const PREVIEW_SIDE_BY_SIDE: f32 = 760.;
 pub const PREVIEW_WAIT: Duration = Duration::from_millis(250);
+pub const PDF_WAIT: Duration = Duration::from_secs(300);
 
 pub type Shot = Box<dyn FnOnce(Result<Arc<RenderImage>, String>) + Send + 'static>;
 
@@ -1842,7 +1843,7 @@ impl Terms {
                 return;
             };
             let started = match self.page(job.id).and_then(|p| p.engine.clone()) {
-                Some(engine) => self.pdf_pass(&engine, &job),
+                Some(engine) => self.pdf_pass(&engine, &job, cx),
                 None => Err(say!("PDF にするページが閉じられました").to_owned()),
             };
             match started {
@@ -1940,27 +1941,51 @@ impl Terms {
         }
     }
 
-    fn pdf_pass(&self, engine: &Rc<dyn Engine>, job: &PdfJob) -> Result<(), String> {
+    fn pdf_pass(
+        &self,
+        engine: &Rc<dyn Engine>,
+        job: &PdfJob,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let events = self.page_events.clone();
         let (id, target, counting) = (job.id, job.target, job.counting);
         let (saved, kept) = (job.path.clone(), Box::new(job.setup.clone()));
+        let (tell, told) = async_channel::bounded(1);
+        let late = tell.clone();
         let done: PdfDone = Box::new(move |result| {
-            let _ = events.try_send((
-                id,
-                Event::PdfSaved {
-                    target,
-                    result,
-                    path: saved,
-                    setup: kept,
-                    counting,
-                },
-            ));
+            let _ = tell.try_send(result);
         });
         let mut pass = job.setup.clone();
         if counting {
             pass.per_sheet = 1;
         }
-        engine.save_pdf(&job.path, &pass, job.pages.as_deref(), done)
+        engine.save_pdf(&job.path, &pass, job.pages.as_deref(), done)?;
+        let limit = cx.background_executor().timer(PDF_WAIT);
+        let unfinished = say!("PDF の作成が終わりませんでした").to_owned();
+        cx.background_executor()
+            .spawn(async move {
+                limit.await;
+                let _ = late.try_send(Err(unfinished));
+            })
+            .detach();
+        cx.background_executor()
+            .spawn(async move {
+                let Ok(result) = told.recv().await else {
+                    return;
+                };
+                let _ = events.try_send((
+                    id,
+                    Event::PdfSaved {
+                        target,
+                        result,
+                        path: saved,
+                        setup: kept,
+                        counting,
+                    },
+                ));
+            })
+            .detach();
+        Ok(())
     }
 
     fn pdf_saved(&mut self, job: PdfJob, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -6280,10 +6305,7 @@ pub async fn finish_pages(
     Ok(json!({"closed": closed, "kept": kept}).to_string())
 }
 
-pub async fn read_page(
-    args: &Value,
-    cx: &mut gpui_kit::AsyncApp,
-) -> Result<async_channel::Receiver<String>, String> {
+pub async fn read_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<String, String> {
     let max = args
         .get("max_chars")
         .and_then(Value::as_u64)
@@ -6291,11 +6313,26 @@ pub async fn read_page(
     let (id, engine, loading) = page_engine(args, cx).await?;
     wait_for_page_tools(&engine, cx).await;
     let (tx, rx) = async_channel::bounded(1);
+    let late = tx.downgrade();
     let told = malakt_words::held();
     engine.read(Box::new(move |raw: String| {
-        let _ = tx.try_send(told.run(|| page_text(id, &raw, loading, max)));
+        let _ = tx.try_send(Ok(told.run(|| page_text(id, &raw, loading, max))));
     }))?;
-    Ok(rx)
+    drop(engine);
+    let limit = cx.background_executor().timer(READER_WAIT);
+    let unfinished = say!("ページを読み終わりませんでした").to_owned();
+    cx.background_executor()
+        .spawn(async move {
+            limit.await;
+            if let Some(late) = late.upgrade() {
+                let _ = late.try_send(Err(unfinished));
+            }
+        })
+        .detach();
+    match rx.recv().await {
+        Ok(read) => read,
+        Err(_) => Err(say!("ページを読む前に、タブが閉じられました").into()),
+    }
 }
 
 pub async fn shoot_page(args: &Value, cx: &mut gpui_kit::AsyncApp) -> Result<Vec<u8>, String> {

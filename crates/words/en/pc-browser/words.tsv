@@ -6,6 +6,7 @@ GTK を準備できませんでした: {e}	Couldn't initialize GTK: {e}
 PDF にするページが閉じられました	The page to save as PDF was closed
 PDF にフォントを埋め込めませんでした: {fonts}	Couldn't embed fonts in the PDF: {fonts}
 PDF に保存	Save as PDF
+PDF の作成が終わりませんでした	Couldn't finish creating the PDF
 PDF の保存先を選ぶ画面が閉じられました	The PDF save dialog was closed
 PDF の保存先を選べませんでした: {e}	Couldn't choose where to save the PDF: {e}
 PDF は画面の処理の中でしか作れません	PDFs can only be created on the main thread
