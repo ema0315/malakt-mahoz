@@ -8775,7 +8775,9 @@ impl AiPane {
                 .absolute()
                 .size_full()
             })
-            .children(ai_tab.map(|tab| tab.when(beside, |d| d.ml_1().mr(px(TAB_BAR_GUTTER)))))
+            .children(
+                ai_tab.map(|tab| tab.when(beside, |d| d.w_auto().ml_1().mr(px(TAB_BAR_GUTTER)))),
+            )
             .child(tabs)
             .when(!beside, |d| d.child(self.render_strip_grip()))
             .when(beside, |d| {
