@@ -13511,7 +13511,7 @@ fn a_bot_asked_by_a_bot_gets_the_words_of_the_user(cx: &mut TestAppContext) {
     let to_first = sent[1].2["messages"].to_string();
     assert!(to_first.contains("一番獰悪な種族"), "{to_first}");
     assert!(
-        to_first.contains("ユーザーの発言は「ここで始めて人間」"),
+        to_first.contains(&malakt_ai::peers::users_words("ここで始めて人間")),
         "{to_first}"
     );
     let to_second = sent[2].2["messages"].to_string();
@@ -13521,11 +13521,11 @@ fn a_bot_asked_by_a_bot_gets_the_words_of_the_user(cx: &mut TestAppContext) {
         "{to_second}"
     );
     assert!(
-        to_second.contains("ユーザーの発言は「ここで始めて人間」"),
+        to_second.contains(&malakt_ai::peers::users_words("ここで始めて人間")),
         "{to_second}"
     );
     assert!(
-        !to_second.contains("ユーザーの発言は「一番獰悪な種族」"),
+        !to_second.contains(&malakt_ai::peers::users_words("一番獰悪な種族")),
         "{to_second}"
     );
 }
@@ -13652,7 +13652,7 @@ fn a_bot_asked_after_a_parallel_message_gets_the_words_of_its_turn(cx: &mut Test
 
     let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
     assert!(
-        to_helper.contains("ユーザーの発言は「ャーニャー」"),
+        to_helper.contains(&malakt_ai::peers::users_words("ャーニャー")),
         "{to_helper}"
     );
     assert!(!to_helper.contains("吾輩は猫であ？"), "{to_helper}");
@@ -13667,7 +13667,9 @@ fn a_bot_asked_after_a_follow_up_gets_both_messages_of_the_user(cx: &mut TestApp
 
     let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
     assert!(
-        to_helper.contains("ユーザーの発言は「ャーニャー\\n吾輩は猫であ？」"),
+        to_helper.contains(&malakt_ai::peers::users_words(
+            "ャーニャー\\n吾輩は猫であ？"
+        )),
         "{to_helper}"
     );
 }
@@ -13679,7 +13681,7 @@ fn a_bot_asked_after_an_edit_gets_the_edited_words_of_the_user(cx: &mut TestAppC
 
     let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
     assert!(
-        to_helper.contains("ユーザーの発言は「は何だかフワフワした感」"),
+        to_helper.contains(&malakt_ai::peers::users_words("は何だかフワフワした感")),
         "{to_helper}"
     );
 }
@@ -13696,7 +13698,9 @@ fn a_bot_asked_after_a_follow_up_and_an_edit_gets_the_edit_and_the_follow_up(
 
     let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
     assert!(
-        to_helper.contains("ユーザーの発言は「は何だかフワフワした感\\n吾輩は猫であ？」"),
+        to_helper.contains(&malakt_ai::peers::users_words(
+            "は何だかフワフワした感\\n吾輩は猫であ？"
+        )),
         "{to_helper}"
     );
 }
@@ -13716,7 +13720,7 @@ fn a_bot_asked_in_one_chat_gets_the_words_said_in_that_chat(cx: &mut TestAppCont
     assert!(read(cx, |s| s.busy && s.pending.is_some()));
     let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
     assert!(
-        to_helper.contains("ユーザーの発言は「ャーニャー」"),
+        to_helper.contains(&malakt_ai::peers::users_words("ャーニャー")),
         "{to_helper}"
     );
 }
@@ -13736,7 +13740,7 @@ fn a_bot_asked_after_a_reaction_gets_the_last_words_of_the_user(cx: &mut TestApp
     });
     let to_helper = sent_to_the_helper(&world);
     assert!(
-        to_helper.contains("ユーザーの発言は「どこで生れたか」"),
+        to_helper.contains(&malakt_ai::peers::users_words("どこで生れたか")),
         "{to_helper}"
     );
 }
