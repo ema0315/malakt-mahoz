@@ -5504,4 +5504,78 @@ mod tests {
         assert!(app.sorting.1);
         assert!(app.tick as u64 <= started.elapsed().as_secs());
     }
+
+    #[test]
+    fn a_weekly_repeat_marks_midnight_and_workdays_only_when_chosen() {
+        let (_dir, mut app) = open_with_tasks(1);
+        let id = row_id(&app, 0);
+        press(&mut app, KeyCode::Char('y'));
+        typed(&mut app, say!("毎週"));
+        press(&mut app, KeyCode::Enter);
+        let marked = |app: &App| {
+            let picking = Picking::read(&app.store, &id, Of::RepeatDays, None).unwrap();
+            picking.options.last().unwrap().2
+        };
+        assert!(!marked(&app));
+        let hours = Picking::read(&app.store, &id, Of::RepeatTime, None).unwrap();
+        let on = hours.options.iter().filter(|o| o.2).map(|o| o.0.as_str());
+        assert_eq!(on.collect::<Vec<_>>(), ["00:00"]);
+        press(&mut app, KeyCode::Char('y'));
+        typed(&mut app, say!("曜日"));
+        press(&mut app, KeyCode::Enter);
+        typed(&mut app, say!("平日"));
+        press(&mut app, KeyCode::Enter);
+        assert!(marked(&app));
+    }
+
+    #[test]
+    fn the_focus_moves_to_the_pane_on_the_right_and_back() {
+        let (_dir, mut app) = open_with_tasks(1);
+        app.act(Action::Split(Dir::Right));
+        let moved = [Dir::Left, Dir::Right].map(|dir| {
+            app.act(Action::Focus(dir));
+            app.focus()
+        });
+        assert_eq!(moved, [0, 1]);
+    }
+
+    #[test]
+    fn the_status_of_the_server_is_put_on_the_server_page() {
+        let (_dir, mut app) = open_app();
+        let pane = Pane::Settings {
+            at: 0,
+            bot: None,
+            editor: None,
+            page: Some(Box::new(Manage::new(Page::Http))),
+        };
+        app.panes.insert(9, pane);
+        app.served(&serde_json::json!({"ok": {"running": false}}));
+        match app.panes.get(&9) {
+            Some(Pane::Settings {
+                page: Some(page), ..
+            }) => assert_eq!(page.server, Some(serde_json::json!({"running": false}))),
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn scrolling_over_a_model_chooser_leaves_the_chat_behind_it_in_place() {
+        let (_dir, mut app, bot) = docked_app();
+        let now = Seat::of_chat(&app.store, &bot, &serde_json::json!({}));
+        let open = Chooser::open(now, "", &Known::read(&app.store), app.around());
+        match app.panes.get_mut(&DOCK) {
+            Some(Pane::Bot { chooser, .. }) => *chooser = Some(Box::new(open)),
+            _ => panic!(),
+        }
+        app.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 5,
+            row: 25,
+            modifiers: KeyModifiers::NONE,
+        });
+        match app.panes.get(&DOCK) {
+            Some(Pane::Bot { back, .. }) => assert_eq!(*back, 0),
+            _ => panic!(),
+        }
+    }
 }

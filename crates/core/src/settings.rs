@@ -454,4 +454,10 @@ mod tests {
         assert_eq!(watch_minutes("59"), None);
         assert_eq!(watch_minutes("1441"), None);
     }
+
+    #[test]
+    fn cards_are_further_apart_when_roomy_and_closer_when_compact() {
+        assert!(Density::Roomy.cards() > Density::Standard.cards());
+        assert!(Density::Compact.cards() < Density::Standard.cards());
+    }
 }

@@ -744,4 +744,12 @@ mod tests {
             Duration::from_secs(3)
         );
     }
+
+    #[test]
+    fn a_watch_state_is_taken_up_to_its_limit() {
+        let told = |length: usize| watch_state(&json!({"state": "w".repeat(length)}).to_string());
+        let most = told(MAX_OUTCOME_CHARS).unwrap().unwrap();
+        assert_eq!(most.len(), MAX_OUTCOME_CHARS);
+        assert!(told(MAX_OUTCOME_CHARS + 1).is_err());
+    }
 }

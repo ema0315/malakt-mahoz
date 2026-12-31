@@ -2789,4 +2789,9 @@ mod tests {
         assert_eq!(wsl_refusal_tries(&text), Some(2), "{text}");
         assert_eq!(fake.started(), 2);
     }
+
+    #[test]
+    fn a_shell_unlike_bash_is_named_in_its_guide() {
+        assert!(unlike_bash("fish").contains("fish syntax"));
+    }
 }

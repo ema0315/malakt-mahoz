@@ -865,4 +865,59 @@ input = { type = "string" }
         assert!(Manifest::parse(&GOOD.replace("on = \"task\"", "on = \"menu\"")).is_err());
         assert!(Manifest::parse(&GOOD.replace("\"read\", \"read\"", "\"net\"")).is_err());
     }
+
+    #[test]
+    fn a_command_place_is_named_by_its_code() {
+        assert_eq!(
+            [Place::Task.code(), Place::Workspace.code()],
+            ["task", "workspace"]
+        );
+    }
+
+    #[test]
+    fn a_version_and_an_option_take_as_many_characters_as_a_name() {
+        let versioned = |length: usize| {
+            let version = "7".repeat(length);
+            Manifest::parse(&format!(
+                "id = \"a1\"\nname = \"b2\"\nversion = \"{version}\"\napi = 1\n"
+            ))
+        };
+        assert!(versioned(MAX_NAME_CHARS).is_ok());
+        assert!(versioned(MAX_NAME_CHARS + 1).is_err());
+        let optioned = |length: usize| {
+            let option = "k".repeat(length);
+            Manifest::parse(&format!(
+                "{GOOD}\n[[settings]]\nid = \"q7\"\ntitle = \"x2\"\ntype = \"select\"\noptions = [\"{option}\"]\n"
+            ))
+        };
+        assert!(optioned(MAX_NAME_CHARS).is_ok());
+        assert!(optioned(MAX_NAME_CHARS + 1).is_err());
+    }
+
+    #[test]
+    fn each_host_is_listed_and_the_ones_added_by_an_update_are_marked() {
+        let parse = |hosts: &str| {
+            Manifest::parse(&format!(
+                "id = \"a1\"\nname = \"b2\"\nversion = \"1\"\napi = 1\nhosts = [{hosts}]\n"
+            ))
+            .unwrap()
+        };
+        let old = parse("\"k3vn8rtc.example\"");
+        let new = parse("\"k3vn8rtc.example\", \"q7xk2mvp.example\"");
+        let line = |host: &'static str, added| (host, format!("{host} に接続する"), added);
+        assert_eq!(
+            new.host_lines(Some(&old)).collect::<Vec<_>>(),
+            [
+                line("k3vn8rtc.example", false),
+                line("q7xk2mvp.example", true)
+            ]
+        );
+        assert_eq!(
+            new.host_lines(None).collect::<Vec<_>>(),
+            [
+                line("k3vn8rtc.example", false),
+                line("q7xk2mvp.example", false)
+            ]
+        );
+    }
 }

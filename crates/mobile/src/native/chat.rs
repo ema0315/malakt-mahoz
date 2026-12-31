@@ -2148,4 +2148,13 @@ mod tests {
         .unwrap();
         assert_eq!(told(&s), "");
     }
+
+    #[test]
+    fn a_short_chat_is_saved_with_nothing_squeezed_out() {
+        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let chat = respond(&mut s, chat, values, |_, _| Ok("名前はまだ無い。".into())).unwrap();
+        let saved = saved(&s, chat["id"].as_str().unwrap());
+        assert!(saved["turns"].is_array());
+        assert_eq!(saved.get("sq"), None);
+    }
 }

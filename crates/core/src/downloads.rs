@@ -123,4 +123,32 @@ mod tests {
         };
         assert_eq!(item.ratio(), Some(0.25));
     }
+
+    #[test]
+    fn only_the_finished_download_that_was_chosen_is_removed() {
+        let item = |id, state| Item {
+            id,
+            url: "https://q7xk2mvp.example/a".into(),
+            path: "w4n9zt".into(),
+            kind: Kind::File,
+            state,
+            received: 0,
+            total: None,
+            started_at: 0,
+            seen: false,
+            place: None,
+            missing: false,
+            waiting: false,
+        };
+        let mut items = vec![
+            item(1, State::Done),
+            item(2, State::Done),
+            item(3, State::Running),
+        ];
+        let ids = |items: &[Item]| items.iter().map(|item| item.id).collect::<Vec<_>>();
+        remove(&mut items, 1);
+        assert_eq!(ids(&items), [2, 3]);
+        remove(&mut items, 3);
+        assert_eq!(ids(&items), [2, 3]);
+    }
 }

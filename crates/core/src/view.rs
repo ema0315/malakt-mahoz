@@ -2643,4 +2643,31 @@ mod tests {
     fn one_line_joins_words_with_single_spaces() {
         assert_eq!(one_line("  q7 \n\t k9 "), "q7 k9");
     }
+
+    #[test]
+    fn a_relative_due_date_says_expired_only_on_the_day_itself() {
+        let mut store = crate::Store::open_in_memory().unwrap();
+        let mut task = store.create_task(None, &TaskDraft::titled("q8")).unwrap();
+        for (due, ending) in [("2026-11-26", ""), ("2026-11-27 09:00", "（期限切れ）")] {
+            task.due = Some(due.into());
+            let text = format_due(None, due, "2026-11-27", DueFormat::Relative);
+            assert_eq!(
+                due_look(&task, "2026-11-27 10:00", DueFormat::Relative),
+                (format!("{text}{ending}"), DueTone::Late),
+                "{due}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_takes_the_icon_of_its_extension() {
+        for (name, icon) in [
+            ("q7xk2mvp.PNG", "file-image"),
+            ("q7xk2mvp.jpg", "file-image"),
+            ("q7xk2mvp.zip", "file-archive"),
+            ("q7xk2mvp", "file"),
+        ] {
+            assert_eq!(file_icon(name), icon, "{name}");
+        }
+    }
 }

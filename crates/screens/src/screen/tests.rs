@@ -2487,3 +2487,11 @@ fn all_tasks_are_narrowed_to_a_workspace_and_those_below_it() {
     assert_eq!(texts(&inside["rows"], "title"), ["吾輩は猫である。"]);
     assert!(!texts(&inside["filters"], "id").contains(&"workspace".to_owned()));
 }
+
+#[test]
+fn a_person_is_called_by_their_name() {
+    let mut s = store();
+    let person = s.create_person("q7xk2mvp", false).unwrap();
+    let ctx = super::Ctx::new(&s).unwrap();
+    assert_eq!(ctx.person_name(&person.id), "q7xk2mvp");
+}

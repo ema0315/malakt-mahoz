@@ -1314,4 +1314,21 @@ pub(crate) mod tests {
         assert!(offered.iter().all(|t| !tools::in_app_only(&t.name)));
         assert!(offered.len() > 2);
     }
+
+    #[test]
+    fn a_message_is_found_again_by_the_time_it_was_said() {
+        let mut chat = Chat::new("c4", "b2");
+        chat.push("items", json!({"k": "user", "t": "k3", "at": 41}));
+        chat.push("items", json!({"k": "user", "t": "m8", "at": 57}));
+        assert_eq!(chat.seated(0, Some(57)), 1);
+        assert_eq!(chat.seated(0, None), 0);
+    }
+
+    #[test]
+    fn a_chat_has_its_own_ai_after_one_is_chosen() {
+        let mut chat = Chat::new("c4", "b2");
+        assert!(!chat.has_own_ai());
+        chat.choose(json!({"provider": "custom-3", "model": "k3v8"}));
+        assert!(chat.has_own_ai());
+    }
 }

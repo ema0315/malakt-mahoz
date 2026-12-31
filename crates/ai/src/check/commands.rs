@@ -252,4 +252,17 @@ mod tests {
         assert!(Shortfall::Unread("glab", "").shows(&why), "{why}");
         assert!(why.ends_with("p2syj7"), "{why}");
     }
+
+    #[test]
+    fn a_link_that_needs_a_sign_in_asks_for_it_with_its_own_command() {
+        let link =
+            forge::parse_link("https://bitbucket.org/h8mk45/w4n9zt/pull-requests/3").unwrap();
+        let by = Fake {
+            runs: Vec::new(),
+            fetched: Vec::new(),
+        };
+        let command = link.login_command();
+        assert!(command.is_some());
+        assert_eq!(by.login(&link), command);
+    }
 }

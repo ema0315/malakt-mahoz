@@ -363,4 +363,13 @@ mod tests {
         assert!(!own("ai.chats"));
         assert!(!own("theme"));
     }
+
+    #[test]
+    fn a_task_held_by_a_phone_is_not_rewritten() {
+        let s = held();
+        assert!(s
+            .conn
+            .execute("UPDATE tasks SET title = 'm5zx82'", [])
+            .is_err());
+    }
 }

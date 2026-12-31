@@ -477,4 +477,38 @@ mod tests {
         assert!(!table.room.store.catch_jobs().unwrap()[0].failed);
         assert_eq!(watched::last(&table.room.store), None);
     }
+
+    #[test]
+    fn the_app_opening_closes_the_ear() {
+        let mut errands = Errands {
+            ear: Ear::Opening,
+            ..Default::default()
+        };
+        errands.app_opened();
+        assert!(matches!(errands.ear, Ear::Closed));
+    }
+
+    #[test]
+    fn what_is_heard_while_the_app_is_closed_is_taken_in() {
+        let mut table = Table::new("http://q7xk2mvp.example/v1");
+        let rule = table.room.store.create_catch_rule("p2syj7").unwrap();
+        let patch = CatchPatch {
+            prompt: Some("吾輩は猫である。".into()),
+            ..Default::default()
+        };
+        let added = table.room.store.update_catch_rule(&rule.id, &patch);
+        added.unwrap();
+        table.errands.ear = Ear::Opening;
+        let heard = malakt_catch::Heard {
+            app: "v8kq3m".into(),
+            title: "m9z4q".into(),
+            body: "どこで生れたか".into(),
+        };
+        let db = table.room.db();
+        let store = &mut table.room.store;
+        let told = Told::Heard(Ok(heard));
+        let taken = table.errands.told(told, store, &table.minds, &db);
+        taken.unwrap();
+        assert_eq!(table.room.store.catch_jobs().unwrap().len(), 1);
+    }
 }

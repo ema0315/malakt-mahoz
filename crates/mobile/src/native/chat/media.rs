@@ -176,4 +176,11 @@ mod tests {
         let why = make(GENERATE_IMAGE, &args, &Values::new(), dir.path(), &web);
         assert_eq!(why.err().unwrap(), tell(NEEDS_KEY));
     }
+
+    #[test]
+    fn the_tools_that_make_a_picture_or_speech_are_told_apart() {
+        assert!(makes(GENERATE_IMAGE));
+        assert!(makes(GENERATE_SPEECH));
+        assert!(!makes("q7xk2mvp"));
+    }
 }

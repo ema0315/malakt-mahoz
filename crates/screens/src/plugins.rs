@@ -1149,4 +1149,61 @@ mod folder_tests {
         let said = manage(&mut first, "keep", values_of(&[("id", &token)])).unwrap();
         assert_eq!(said["notice"], "プラグイン「t4hz9w」を追加しました");
     }
+
+    struct Watching(Plugins);
+
+    impl crate::native::Ties for Watching {
+        fn discover(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<malakt_caldav::http::Discovery, String> {
+            Err("k3vn8rtc".into())
+        }
+        fn secret(&self, _: &str, _: &str) -> Result<String, String> {
+            Err("k3vn8rtc".into())
+        }
+        fn keep(&self, _: &str, _: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn password(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn keep_password(&self, _: &str, _: Option<&str>) -> Result<(), String> {
+            Ok(())
+        }
+        fn shelf(&self, _: &Store) -> Result<Plugins, String> {
+            Ok(self.0.clone())
+        }
+        fn change_shelf(&self, _: &mut Store, _: ShelfChange) -> Result<(), String> {
+            Ok(())
+        }
+        fn run_plugin(&self, _: &mut Store, _: &str, _: &str, _: &Value) -> Result<String, String> {
+            Ok(r#"{"state":"w5hk8d"}"#.into())
+        }
+    }
+
+    #[test]
+    fn the_state_a_watch_of_a_plugin_tells_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let body = "id = \"q7xk2mvp\"\nname = \"t4hz9w\"\nversion = \"1\"\napi = 1\n[[watches]]\nid = \"k3vn8rtc\"\ntitle = \"b8nq3v\"\n";
+        fs::write(root.join(FILE), body).unwrap();
+        fs::write(
+            root.join("plugin.wasm"),
+            include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
+        )
+        .unwrap();
+        let mut s = Store::open(root.join("m5zx82")).unwrap();
+        let path = Values::from([("path".into(), root.display().to_string())]);
+        manage(&mut s, "install", path).unwrap();
+        let hash = kept(&s);
+        manage(&mut s, "enable", values_of(&[("id", &hash)])).unwrap();
+        let shelf = Watching(plugins(&s).unwrap());
+        let told = crate::native::tied(std::sync::Arc::new(shelf), || {
+            watched(&mut s, "q7xk2mvp/k3vn8rtc")
+        });
+        assert_eq!(told.unwrap().as_deref(), Some("w5hk8d"));
+    }
 }

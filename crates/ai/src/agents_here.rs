@@ -343,4 +343,28 @@ mod tests {
         assert!(script
             .contains("grep -q '\"oauthAccount\"' \"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json\""));
     }
+
+    #[test]
+    fn a_sign_in_tells_when_it_changed_only_with_its_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp");
+        std::fs::write(&path, "zr4n8wdc").unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(4096))
+            .unwrap();
+        let folder: &'static str =
+            Box::leak(dir.path().to_string_lossy().into_owned().into_boxed_str());
+        assert_eq!(at("", folder, "q7xk2mvp").changed(), Some(4096));
+        assert_eq!(
+            marked("", folder, "q7xk2mvp", "zr4n8wdc").changed(),
+            Some(4096)
+        );
+        assert_eq!(marked("", folder, "q7xk2mvp", "h5tq9bsm").changed(), None);
+        assert_eq!(at("", folder, "y3fj6ukd").changed(), None);
+    }
+
+    #[test]
+    fn a_search_outside_wsl_always_answers() {
+        assert!(find(&Shell::Cmd).is_some());
+    }
 }

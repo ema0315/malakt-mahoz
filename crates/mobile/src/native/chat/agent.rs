@@ -328,4 +328,10 @@ mod tests {
         let refused = models(&s, &Values::new()).unwrap_err();
         assert_eq!(refused.to_string(), NEEDS_PC);
     }
+
+    #[test]
+    fn the_settings_of_an_agent_are_kept_for_each_service_and_model() {
+        assert_eq!(param_key("q7xk2m", " t4hz9w "), "q7xk2m:t4hz9w");
+        assert_eq!(param_key("q7xk2m", "default"), "q7xk2m:");
+    }
 }

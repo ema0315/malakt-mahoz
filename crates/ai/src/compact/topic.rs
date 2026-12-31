@@ -477,4 +477,22 @@ mod tests {
         assert_eq!(next[..first.len()], first);
         assert_eq!(next.len(), first.len() + 2);
     }
+
+    #[test]
+    fn earlier_talk_is_dropped_once_it_saves_enough() {
+        let first = asked("q7xk2mvp zr4n8wdc", "09:00");
+        let talked = |pad: u64| {
+            let answer = Turn::Assistant {
+                text: "q7xk".repeat(pad as usize),
+                calls: Vec::new(),
+                raw: None,
+            };
+            vec![first.clone(), answer, asked("w8cn3rya d2mk7tqe", "10:00")]
+        };
+        let before = &talked(1)[..2];
+        let head = digest_of(before, &topics(before), u64::MAX / 10, u64::MAX / 4);
+        let enough = tokens_of(&head) + WORTH_DROPPING - turns_tokens(&before[..1]) - 4;
+        assert!(super::view(&talked(enough), 0, u64::MAX).is_some());
+        assert_eq!(super::view(&talked(enough - 1), 0, u64::MAX), None);
+    }
 }

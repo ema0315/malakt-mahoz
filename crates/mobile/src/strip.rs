@@ -456,4 +456,22 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_closed_tab_gives_way_to_the_pane_beside_it_while_the_pc_shows_none() {
+        let input = json!({
+            "follow": {
+                "tabs": [{"tab": 11, "kind": "terminal", "name": "q7"}],
+                "behind": [], "groups": [], "active": null,
+            },
+            "panes": [
+                {"id": "a", "tab": 11, "led": true}, {"id": "b", "tab": 13, "led": true},
+                {"id": "c"}
+            ],
+            "active": "b", "told": null, "busy": false,
+        });
+        let said: Value = serde_json::from_str(&crate::request("", &input.to_string())).unwrap();
+        assert_eq!(ids(&said), ["a", "c"]);
+        assert_eq!(said["active"], "c");
+    }
 }

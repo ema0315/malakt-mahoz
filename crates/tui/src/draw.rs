@@ -3137,4 +3137,42 @@ mod tests {
         let line = lines.iter().find(|line| line.at.is_some()).unwrap();
         assert_eq!(line.left.width() + 1 + line.right.width(), 40);
     }
+
+    #[test]
+    fn only_the_chosen_field_of_the_filter_panel_is_highlighted() {
+        let (_dir, app) = open_app();
+        let list = TaskList::of(crate::app::Place::All);
+        let backend = ratatui::backend::TestBackend::new(40, 20);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen
+            .draw(|frame| filters_of(&app, frame, frame.area(), &list, 1))
+            .unwrap();
+        let cells = screen.backend().buffer();
+        assert_eq!(
+            [1, 2, 3].map(|y| cells[(2, y)].bg == CHOSEN),
+            [false, true, false]
+        );
+    }
+
+    #[test]
+    fn the_spent_amount_is_written_into_the_lower_edge_of_the_input() {
+        let (_dir, mut app) = open_app();
+        dock(&mut app);
+        app.docked = true;
+        app.meters.keep("c4", Some("q7xk2mvp".into()));
+        let backend = ratatui::backend::TestBackend::new(100, 40);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen.draw(|frame| all(&mut app, frame)).unwrap();
+        let cells = screen.backend().buffer();
+        let row = |y: u16| -> Vec<&str> { (0..100).map(|x| cells[(x, y)].symbol()).collect() };
+        let (label, edge) = (0..40)
+            .find_map(|y| {
+                let row = row(y);
+                let label = row.windows(3).position(|w| w == ["q", "7", "x"])?;
+                let edge = row[..label].iter().rposition(|c| *c == "╰" || *c == "└")?;
+                Some((label, edge))
+            })
+            .unwrap();
+        assert_eq!(label - edge, 3);
+    }
 }

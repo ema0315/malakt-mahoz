@@ -205,4 +205,20 @@ mod tests {
         assert_eq!(seer("q7xk2mvp"), None);
         assert_eq!(seer("rsv9ct"), None);
     }
+
+    #[test]
+    fn the_price_of_a_model_is_what_goes_in_and_comes_out_together() {
+        let model = |input: f64, output: f64| json!({"modalities": {"input": ["image"]}, "cost": {"input": input, "output": output}});
+        let catalog = read(&json!({
+            "opencode-go": {"models": {
+                "q7xk2mvp": model(1.0, 9.0),
+                "z3pw9rtc": model(4.0, 4.0),
+                "h4nd8sfa": {"modalities": {"input": ["text"]}},
+            }},
+        }));
+        assert_eq!(
+            cheapest_seeing(&catalog, Provider::OpenCodeGo, "h4nd8sfa").as_deref(),
+            Some("z3pw9rtc")
+        );
+    }
 }

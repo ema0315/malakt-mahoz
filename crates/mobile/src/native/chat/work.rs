@@ -818,4 +818,23 @@ mod tests {
             serde_json::json!({"id": "q7xk", "icon": "w4n9", "name": "k3vn"})
         );
     }
+
+    #[test]
+    fn a_second_question_waits_while_the_first_is_on_the_screen() {
+        let at = "v8kq3mzt";
+        let turn = super::super::Turn::begin(at);
+        let ask = |tool: &str| permitted(&turn, at, ("m3kq9z", ""), tool, "t4hz9w", true);
+        let asked = std::thread::scope(|scope| {
+            scope.spawn(|| ask("k3vn8rtc"));
+            while watch(at, 0)["asks"].is_null() {
+                std::thread::sleep(STEP);
+            }
+            scope.spawn(|| ask("b8nq3vhd"));
+            std::thread::sleep(STEP * 3);
+            let asked = watch(at, 0)["asks"]["tool"].clone();
+            super::super::Turn::begin(at);
+            asked
+        });
+        assert_eq!(asked, "k3vn8rtc");
+    }
 }

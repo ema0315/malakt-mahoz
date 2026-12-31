@@ -673,4 +673,11 @@ mod tests {
         );
         assert_eq!(watch_label(30), "30 分");
     }
+
+    #[test]
+    fn every_arrangement_reads_back_from_its_code() {
+        for arrange in Arrange::ALL {
+            assert_eq!(Arrange::from_code(arrange.code()), arrange);
+        }
+    }
 }

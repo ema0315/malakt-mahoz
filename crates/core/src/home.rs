@@ -448,4 +448,11 @@ mod tests {
         assert_eq!(read(&old), None);
         assert_eq!(read(&new).as_deref(), Some("w4n9zt"));
     }
+
+    #[test]
+    fn an_empty_profile_id_names_the_usual_profile() {
+        let mut args = vec![ARG.to_owned(), String::new()];
+        assert_eq!(take_arg(&mut args), Ok(Some(String::new())));
+        assert!(args.is_empty());
+    }
 }

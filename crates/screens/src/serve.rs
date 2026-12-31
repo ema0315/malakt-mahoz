@@ -314,7 +314,7 @@ impl Drop for Scratch {
 
 #[cfg(test)]
 mod tests {
-    use super::{copies, plain, work, Worker, COPIED};
+    use super::{copies, plain, stamp_scene, work, Worker, COPIED, OWN_SCENE};
     use crate::native::{tied, ties, Ties};
     use base64::prelude::{Engine, BASE64_STANDARD};
     use malakt_caldav::http::Discovery;
@@ -477,5 +477,29 @@ mod tests {
             next["size"].as_u64() < first["size"].as_u64(),
             "{first} {next}"
         );
+    }
+
+    #[test]
+    fn a_long_file_is_got_in_one_piece() {
+        let mut worker = worker(PathBuf::from("k3vn8rtc"));
+        let data = BASE64_STANDARD.encode([7_u8; 6000]);
+        worker
+            .run(&json!({"do":"put","file":"t4hz9w","data":data}), true)
+            .unwrap();
+        let got = worker
+            .run(&json!({"do":"get","file":"t4hz9w"}), true)
+            .unwrap();
+        assert_eq!(got["data"], data);
+    }
+
+    #[test]
+    fn a_picture_of_the_user_as_the_scene_is_stamped_with_its_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = dir.path().join("q7xk2mvp");
+        std::fs::write(&picture, "k3vn8rtc").unwrap();
+        let scene = format!("{OWN_SCENE}{}", picture.display());
+        let mut look = json!({ "scene": scene });
+        stamp_scene(&mut look);
+        assert!(look["sceneAt"].as_str().unwrap().ends_with("-8"), "{look}");
     }
 }

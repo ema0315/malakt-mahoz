@@ -192,4 +192,12 @@ mod tests {
         let told = known("q7xk2mvp", "provider.content-filter").unwrap();
         assert!(Snag::ContentFilter.shows("q7xk2mvp", &told), "{told}");
     }
+
+    #[test]
+    fn a_retry_says_what_it_is_waiting_out() {
+        assert_eq!(
+            retrying("provider.rate-limit"),
+            say!("再試行中: 送る回数の制限")
+        );
+    }
 }

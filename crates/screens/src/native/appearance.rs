@@ -430,4 +430,40 @@ mod tests {
         s.set_setting(settings::DENSITY, Some("roomy")).unwrap();
         assert_eq!(chosen(&s), None);
     }
+
+    #[test]
+    fn a_saved_theme_takes_the_new_name() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_own_themes(&[Preset {
+            name: "q7xk2m".into(),
+            mode: None,
+            scene: Scene::from_key(""),
+            look: Look {
+                fonts: parse_fonts(""),
+                accent: None,
+                light: None,
+                dark: None,
+            },
+            clear: CLEAR.of(None),
+            blur: BLUR.of(None),
+            cards: false,
+            floating: false,
+            density: Density::from_key(None),
+            feel: Feel::from_key(None),
+        }])
+        .unwrap();
+        let mut values = Values::from([("rename.saved-0".into(), "t4hz9w".into())]);
+        save_presets(&mut s, &mut values, &Values::new()).unwrap();
+        assert_eq!(s.own_themes().unwrap()[0].name, "t4hz9w");
+    }
+
+    #[test]
+    fn the_phone_is_told_the_row_height_and_the_chosen_name() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting(malakt_core::settings::APP_NAME, Some("q7xk2mvp"))
+            .unwrap();
+        let look = crate::screen::look::look(&s).unwrap();
+        assert_eq!(look["rows"], serde_json::json!(1.0));
+        assert_eq!(look["appName"], "q7xk2mvp");
+    }
 }

@@ -526,4 +526,13 @@ mod tests {
         let here = std::env::current_exe().unwrap();
         assert_eq!(serving_exe().unwrap().extension(), here.extension());
     }
+
+    #[test]
+    fn the_copy_made_before_is_used_while_it_cannot_be_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("q7xk2mvp");
+        std::fs::write(&copy, "k3vn8rtc").unwrap();
+        let exe = dir.path().join("t4hz9w");
+        assert_eq!(replaced_whole(&exe, copy.clone()).unwrap(), copy);
+    }
 }

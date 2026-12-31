@@ -2786,4 +2786,9 @@ mod tests {
         );
         assert_eq!(agent.ended(), [1]);
     }
+
+    #[test]
+    fn a_tool_that_edits_is_told_apart() {
+        assert_eq!(kind_of(&json!({"kind": "edit"})), Some(Kind::Edit));
+    }
 }

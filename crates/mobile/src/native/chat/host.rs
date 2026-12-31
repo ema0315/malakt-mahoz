@@ -889,4 +889,40 @@ mod tests {
             ("k3vn8rtc".to_owned(), None)
         );
     }
+
+    #[test]
+    fn a_command_is_summed_up_by_what_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h2m9xw");
+        let phone = Phone::new(path, ureq::Agent::new_with_defaults()).unwrap();
+        let call = ToolCall {
+            id: "w4n9zt".into(),
+            name: malakt_ai::tools::RUN_SHELL.into(),
+            args: json!({"command": "q7xk2m"}),
+        };
+        assert_eq!(phone.summary(&call), "コマンドを実行: q7xk2m");
+    }
+
+    #[test]
+    fn a_talk_with_no_service_has_no_model_to_see_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path().join("h2m9xw")).unwrap();
+        let desk = Desk::of(&s, &ureq::Agent::new_with_defaults()).unwrap();
+        let voice = Voice {
+            phone: Phoned {
+                store: desk.phone.store,
+                web: ureq::Agent::new_with_defaults(),
+            },
+            chat: "k3vn8rtc".into(),
+            seat: Seat {
+                values: Values::new(),
+                place: None,
+            },
+            model: "t4hz9w".into(),
+            effort: Effort::Default,
+            turn: None,
+            turns: Vec::new(),
+        };
+        assert_eq!(voice.seer(), None);
+    }
 }

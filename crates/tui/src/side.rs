@@ -256,4 +256,23 @@ mod tests {
         entered(&mut app, "v8r");
         assert_eq!(app.store.ai_bot(&id).unwrap().name, "q7kv8r");
     }
+
+    #[test]
+    fn a_name_left_as_it_was_opened_does_not_undo_a_rename_made_elsewhere() {
+        let (_dir, mut app) = open_app();
+        let bot = app.bots[0].clone();
+        app.naming = Some(Naming {
+            subject: Named::Bot(bot.id.clone()),
+            editor: Editor::with(&bot.name),
+        });
+        let patch = BotPatch {
+            name: Some("q7xk2mvp".into()),
+            ..BotPatch::default()
+        };
+        app.store.update_ai_bot(&bot.id, &patch).unwrap();
+        app.key_naming(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let bots = app.store.ai_bots().unwrap();
+        let now = bots.iter().find(|one| one.id == bot.id).unwrap();
+        assert_eq!(now.name, "q7xk2mvp");
+    }
 }

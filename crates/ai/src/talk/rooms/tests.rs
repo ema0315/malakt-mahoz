@@ -1894,3 +1894,43 @@ fn asking_again_and_failing_the_same_way_adds_a_row() {
         .filter(|(kind, _)| *kind == "error");
     assert_eq!(errors.count(), 2);
 }
+
+#[test]
+fn a_rewritten_row_is_found_where_it_is_unless_its_words_moved() {
+    let row = |text: &str| json!({"k": "user", "at": 4096, "t": text});
+    let olds = [row(FIRST)];
+    assert_eq!(seat_of(&[row(SECOND), row(FIRST)], &olds, 0), Some(1));
+    assert_eq!(seat_of(&[row(SECOND)], &olds, 0), Some(0));
+}
+
+#[test]
+fn the_list_of_chats_keeps_how_long_the_last_answer_took() {
+    let (rooms, mock, store) = rooms();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    let chat = saved(&store, CHAT);
+    let elapsed = &chat["items"][1]["elapsed"];
+    assert!(elapsed.is_i64());
+    let index = chats::index(&open(&store)).unwrap();
+    assert_eq!(index.chats[0].rest.get("elapsed"), Some(elapsed));
+}
+
+#[test]
+fn a_follow_up_is_read_with_the_row_it_takes_after_the_tools() {
+    let (rooms, mock, _) = rooms();
+    mock.answers(FIRST, reply(REPLY, &[]));
+    say(&rooms, FIRST);
+    ended(&rooms);
+    say(&rooms, SECOND);
+    until(&rooms, |state| state.writing == "m9z4q");
+    follow(&rooms, THIRD);
+    mock.answers(SECOND, reply("", &[("list_tasks", json!({}))]));
+    mock.answers(THIRD, reply(REPLY, &[]));
+    ended(&rooms);
+    let rows: Vec<Option<usize>> = mock.with(|world| {
+        let read = world.read.iter().filter(|(_, text)| text == THIRD);
+        read.map(|(row, _)| *row).collect()
+    });
+    assert_eq!(rows, [Some(4)]);
+}
