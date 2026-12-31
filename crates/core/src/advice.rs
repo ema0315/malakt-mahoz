@@ -1,0 +1,222 @@
+use serde::{Deserialize, Serialize};
+
+use crate::routine::Routine;
+use crate::{Id, Result, Store};
+
+const KEY: &str = "ai.routine.advice.";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Kept {
+    of: String,
+    #[serde(default)]
+    asked: bool,
+    #[serde(default)]
+    risk: String,
+    #[serde(default)]
+    fix: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Advice {
+    pub risk: String,
+    pub fix: String,
+}
+
+fn basis(r: &Routine) -> Result<String> {
+    Ok(serde_json::to_string(&(
+        &r.prompt,
+        &r.bot_id,
+        &r.workspace_id,
+    ))?)
+}
+
+fn key(id: &str) -> String {
+    format!("{KEY}{id}")
+}
+
+impl Store {
+    fn kept_advice(&self, id: &str) -> Result<Option<Kept>> {
+        Ok(self
+            .setting(&key(id))?
+            .and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    fn keep_advice(&mut self, id: &str, kept: &Kept) -> Result<()> {
+        self.set_setting(&key(id), Some(&serde_json::to_string(kept)?))
+    }
+
+    pub fn want_advice(&mut self, r: &Routine) -> Result<()> {
+        if !r.hook || r.prompt.is_empty() {
+            return Ok(());
+        }
+        let of = basis(r)?;
+        if self.kept_advice(&r.id)?.is_some_and(|kept| kept.of == of) {
+            return Ok(());
+        }
+        let wanted = Kept {
+            of,
+            ..Kept::default()
+        };
+        self.keep_advice(&r.id, &wanted)
+    }
+
+    pub fn claim_advice(&mut self) -> Result<Option<Routine>> {
+        for found in self.setting_keys(&format!("{KEY}*"))? {
+            let id: Id = found[KEY.len()..].to_owned();
+            let Some(kept) = self.kept_advice(&id)?.filter(|kept| !kept.asked) else {
+                continue;
+            };
+            let Ok(routine) = self.routine(&id) else {
+                continue;
+            };
+            if !routine.hook || kept.of != basis(&routine)? {
+                continue;
+            }
+            self.keep_advice(
+                &id,
+                &Kept {
+                    asked: true,
+                    ..kept
+                },
+            )?;
+            return Ok(Some(routine));
+        }
+        Ok(None)
+    }
+
+    pub fn advised(&mut self, asked: &Routine, found: Option<Advice>) -> Result<bool> {
+        let of = basis(asked)?;
+        let same = basis(&self.routine(&asked.id)?)? == of;
+        let Some(found) = found.filter(|_| same) else {
+            return Ok(false);
+        };
+        self.keep_advice(
+            &asked.id,
+            &Kept {
+                of,
+                asked: true,
+                risk: found.risk,
+                fix: found.fix,
+            },
+        )?;
+        Ok(true)
+    }
+
+    pub fn advice(&self, r: &Routine) -> Result<Option<Advice>> {
+        if !r.hook {
+            return Ok(None);
+        }
+        let of = basis(r)?;
+        Ok(self
+            .kept_advice(&r.id)?
+            .filter(|kept| kept.of == of && !kept.risk.is_empty())
+            .map(|kept| Advice {
+                risk: kept.risk,
+                fix: kept.fix,
+            }))
+    }
+
+    pub fn close_advice(&mut self, id: &str) -> Result<()> {
+        let of = basis(&self.routine(id)?)?;
+        self.keep_advice(
+            id,
+            &Kept {
+                of,
+                asked: true,
+                ..Kept::default()
+            },
+        )
+    }
+
+    pub fn take_advice(&mut self, id: &str, now: &str) -> Result<()> {
+        let Some(advice) = self.advice(&self.routine(id)?)? else {
+            return Ok(());
+        };
+        let patch = crate::routine::RoutinePatch {
+            prompt: Some(advice.fix),
+            ..Default::default()
+        };
+        self.update_routine(id, &patch, now)?;
+        self.close_advice(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routine::RoutinePatch;
+
+    const NOW: &str = "2030-07-11 09:00";
+
+    fn hooked(s: &mut Store) -> Routine {
+        let made = s.create_routine(None, None, "q7xk2mvp", None, NOW).unwrap();
+        let patch = RoutinePatch {
+            hook: Some(true),
+            prompt: Some("吾輩は猫である。".into()),
+            ..RoutinePatch::default()
+        };
+        let r = s.update_routine(&made.id, &patch, NOW).unwrap();
+        s.want_advice(&r).unwrap();
+        r
+    }
+
+    fn found() -> Option<Advice> {
+        Some(Advice {
+            risk: "名前はまだ無い。".into(),
+            fix: "どこで生れたか".into(),
+        })
+    }
+
+    fn prompted(s: &mut Store, id: &str, prompt: &str) {
+        let patch = RoutinePatch {
+            prompt: Some(prompt.into()),
+            ..RoutinePatch::default()
+        };
+        let r = s.update_routine(id, &patch, NOW).unwrap();
+        s.want_advice(&r).unwrap();
+    }
+
+    #[test]
+    fn a_webhook_routine_is_judged_once_until_its_content_changes() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = hooked(&mut s);
+        assert_eq!(s.claim_advice().unwrap().unwrap().id, r.id);
+        assert!(s.claim_advice().unwrap().is_none());
+        assert!(s.advised(&r, found()).unwrap());
+        assert_eq!(s.advice(&r).unwrap(), found());
+        s.close_advice(&r.id).unwrap();
+        let patch = RoutinePatch {
+            name: Some("y9fz3wqd".into()),
+            ..RoutinePatch::default()
+        };
+        let renamed = s.update_routine(&r.id, &patch, NOW).unwrap();
+        s.want_advice(&renamed).unwrap();
+        assert!(s.claim_advice().unwrap().is_none());
+        assert!(s.advice(&s.routine(&r.id).unwrap()).unwrap().is_none());
+        prompted(&mut s, &r.id, "とんと見当がつかぬ。");
+        assert_eq!(s.claim_advice().unwrap().unwrap().id, r.id);
+    }
+
+    #[test]
+    fn taking_the_advice_rewrites_the_instruction_and_asks_nothing_more() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = hooked(&mut s);
+        s.claim_advice().unwrap();
+        s.advised(&r, found()).unwrap();
+        s.take_advice(&r.id, NOW).unwrap();
+        let now = s.routine(&r.id).unwrap();
+        assert_eq!(now.prompt, "どこで生れたか");
+        assert!(s.advice(&now).unwrap().is_none());
+        assert!(s.claim_advice().unwrap().is_none());
+    }
+
+    #[test]
+    fn advice_on_content_that_has_since_changed_is_dropped() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = hooked(&mut s);
+        s.claim_advice().unwrap();
+        prompted(&mut s, &r.id, "とんと見当がつかぬ。");
+        assert!(!s.advised(&r, found()).unwrap());
+        assert!(s.advice(&s.routine(&r.id).unwrap()).unwrap().is_none());
+    }
+}

@@ -2994,7 +2994,10 @@ fn execute_built_in(
                 ..patch
             };
             match store.update_routine(&made.id, &rest, &now) {
-                Ok(r) => routine_json(store, &r)?,
+                Ok(r) => {
+                    store.want_advice(&r).map_err(core)?;
+                    routine_json(store, &r)?
+                }
                 Err(e) => {
                     store.delete_routine(&made.id).map_err(core)?;
                     return Err(core(e));
@@ -3007,6 +3010,7 @@ fn execute_built_in(
             let now = malakt_core::view::now();
             let patch = routine_patch(args, &old.rule.from)?;
             let r = store.update_routine(id, &patch, &now).map_err(core)?;
+            store.want_advice(&r).map_err(core)?;
             routine_json(store, &r)?
         }
         "run_routine" => {

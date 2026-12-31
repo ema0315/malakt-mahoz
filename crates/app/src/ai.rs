@@ -2554,6 +2554,7 @@ impl Session {
                 this.comment_calls(cx);
                 this.repeat_jobs(cx);
                 this.catch_jobs(cx);
+                this.advise_routines(cx);
             }),
             cx.observe_self(|this, cx| this.persist(cx)),
             cx.observe_self(|this, cx| {
@@ -6922,6 +6923,76 @@ impl Session {
                     .set_workspace_icon(workspace, Some(icon), current.color.as_deref())
                     .map_err(|e| e.to_string())?;
                 cx.notify();
+                Ok(())
+            })
+        })
+        .map_err(gone)?
+    }
+
+    fn advise_routines(&mut self, cx: &mut Context<Self>) {
+        if self.worker || self.is_mirror() || !self.db.read(cx).unlocked {
+            return;
+        }
+        let claimed = self.db.update(cx, |db, _| db.store.claim_advice());
+        let Ok(Some(routine)) = claimed else {
+            return;
+        };
+        let config = self.config.clone();
+        cx.spawn(async move |this, cx| {
+            let this = Live::front(this);
+            let _ = Self::advice_run(&this, &config, routine, cx).await;
+        })
+        .detach();
+    }
+
+    async fn advice_run(
+        this: &Live,
+        config: &AiConfig,
+        routine: malakt_core::routine::Routine,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let (provider, model) = this
+            .read_with(cx, |s, _| (s.provider, s.model().to_owned()))
+            .map_err(gone)?;
+        let found = {
+            let config = config.clone();
+            cx.background_executor()
+                .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
+                .await?
+        };
+        let Some((key, _)) = found else {
+            return Ok(());
+        };
+        let language = malakt_words::shown().code();
+        let turns = [Turn::User(malakt_ai::advice::question(
+            &routine.name,
+            &routine.prompt,
+            language,
+        ))];
+        let request = wire::Request {
+            model: &model,
+            effort: Effort::Default,
+            system: malakt_ai::advice::PROMPT,
+            turns: &turns,
+            tools: &[],
+            fallbacks: false,
+            prefix_ttl: None,
+            media: Media::All,
+            plan: false,
+        };
+        let conversation = malakt_core::new_id();
+        let (_, reply) =
+            Self::request(this, config, provider, &key, &conversation, request, cx).await?;
+        let advice = malakt_ai::advice::read(&reply.text);
+        this.update(cx, |s, cx| {
+            s.db.update(cx, |db, cx| {
+                if db
+                    .store
+                    .advised(&routine, advice)
+                    .map_err(|e| e.to_string())?
+                {
+                    cx.notify();
+                }
                 Ok(())
             })
         })

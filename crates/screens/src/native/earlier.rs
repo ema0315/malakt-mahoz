@@ -317,6 +317,12 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
             };
             s.update_ai_skill(&id, &patch)?;
         }
+        "routine" if v.get("advice").is_some_and(|v| v == "take") => {
+            s.take_advice(&id, &now)?;
+        }
+        "routine" if v.get("advice").is_some_and(|v| v == "close") => {
+            s.close_advice(&id)?;
+        }
         "routine" => {
             let patch = RoutinePatch {
                 name: get("name"),
@@ -330,7 +336,8 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 rule,
                 enabled,
             };
-            s.update_routine(&id, &patch, &now)?;
+            let changed = s.update_routine(&id, &patch, &now)?;
+            s.want_advice(&changed)?;
         }
         "schedule" => {
             let before = s.schedule(&id)?;
