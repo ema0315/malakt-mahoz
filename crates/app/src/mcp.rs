@@ -107,6 +107,27 @@ pub fn call_tool_checked(
     malakt_words::built_in(|| call_tool_checked_built_in(store, now, key, name, args))
 }
 
+pub(crate) fn write_refused(key: Option<&str>, name: &str) -> String {
+    match key {
+        Some(key) => say!(
+            "アクセスキー「{key}」は読み取りのみです。{name} は使えません。",
+            key,
+            name
+        ),
+        None => say!(
+            "アクセスキーなしの接続は読み取りのみです。{name} は使えません。",
+            name
+        ),
+    }
+}
+
+fn plugin_write_refused(key: Option<&str>, name: &str) -> String {
+    match key {
+        Some(key) => say!("アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。", key, name),
+        None => say!("アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。", name),
+    }
+}
+
 fn call_tool_checked_built_in(
     store: &mut Store,
     now: i64,
@@ -121,26 +142,19 @@ fn call_tool_checked_built_in(
     if let Some(result) = crate::plugins::mcp_call(store, name, args, grant.read_only) {
         use crate::plugins::McpRefused;
         return result.map_err(|refused| match refused {
-            McpRefused::ReadOnly => Refused::Denied(match &grant.key {
-                Some(key) => say!("アクセスキー「{key}」は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。", key = key.name, name),
-                None => say!("アクセスキーなしの接続は読み取りのみです。{name} は書き込みの権限があるプラグインのツールなので使えません。", name),
-            }),
+            McpRefused::ReadOnly => Refused::Denied(plugin_write_refused(
+                grant.key.as_ref().map(|key| key.name.as_str()),
+                name,
+            )),
             McpRefused::Failed(text) => Refused::Failed(text),
         });
     }
     if grant.read_only {
         if !reads(name) {
-            return Err(Refused::Denied(match &grant.key {
-                Some(key) => say!(
-                    "アクセスキー「{key}」は読み取りのみです。{name} は使えません。",
-                    key = key.name,
-                    name
-                ),
-                None => say!(
-                    "アクセスキーなしの接続は読み取りのみです。{name} は使えません。",
-                    name
-                ),
-            }));
+            return Err(Refused::Denied(write_refused(
+                grant.key.as_ref().map(|key| key.name.as_str()),
+                name,
+            )));
         }
         return store
             .read_only(|store| run_tool(store, name, args))
@@ -1024,7 +1038,7 @@ mod tests {
             } else {
                 let text = failure(&mut s, name, args);
                 assert!(
-                    text.contains("「られてぷ」は読み取りのみ"),
+                    text.contains(&write_refused(Some("られてぷ"), name)),
                     "{name}: {text}"
                 );
             }
@@ -1147,8 +1161,8 @@ mod tests {
             "task-markdown-w__checklist",
             json!({"task_id": task.id}),
         );
-        assert!(denied.contains("「られてぷ」は読み取りのみ"), "{denied}");
-        assert!(denied.contains("書き込みの権限がある"), "{denied}");
+        let refused = plugin_write_refused(Some("られてぷ"), "task-markdown-w__checklist");
+        assert!(denied.contains(&refused), "{denied}");
         let mut full = server(&path);
         let result = tool(
             &mut full,
@@ -1207,10 +1221,7 @@ mod tests {
         let mut s = server(&path);
         tool(&mut s, "list_tasks", json!({}));
         let text = failure(&mut s, "create_task", json!({"title": "x"}));
-        assert!(
-            text.contains("アクセスキーなしの接続は読み取りのみ"),
-            "{text}"
-        );
+        assert!(text.contains(&write_refused(None, "create_task")), "{text}");
         let mut s = keyed(&path, "mmak_nope");
         assert_eq!(failure(&mut s, "list_tasks", json!({})), BAD_KEY);
     }

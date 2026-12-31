@@ -7364,7 +7364,7 @@ fn the_browser_tool_says_it_cannot_open_a_page_while_locked(cx: &mut TestAppCont
     let mut reveal = false;
     let args = json!({"action": "open", "url": "ij8nrifm.example/q7xk2mvp"});
     let refused = cx.update(|cx| browser::run_tool(&args, &mut reveal, cx));
-    assert_eq!(refused.unwrap_err(), "ロック中はページを開けません");
+    assert_eq!(refused.unwrap_err(), browser::locked_page());
 }
 
 #[gpui_kit::test]

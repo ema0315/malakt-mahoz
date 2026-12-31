@@ -699,7 +699,13 @@ mod tests {
             &["call", "create_task", r#"{"title":"x"}"#],
         );
         assert_eq!(code, 3);
-        assert!(err.contains("読み取りのみ"), "{err}");
+        assert!(
+            err.contains(&crate::mcp::write_refused(
+                Some("感じがあっ"),
+                "create_task"
+            )),
+            "{err}"
+        );
         let (code, _, err) = call_with_key(&path, Some("mmak_nope"), &["tasks"]);
         assert_eq!(code, 3);
         assert_eq!(err.trim(), crate::mcp::BAD_KEY);

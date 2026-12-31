@@ -749,6 +749,33 @@ pub const UNSENT_EMPTY: &str = mark!("未入力");
 pub const UNSENT_LOCKED: &str = mark!("ロック中");
 pub const UNSENT_AT_PHONE: &str = mark!("スマホでアプリを開くと送れます");
 pub const UNSENT_LOADING: &str = mark!("ファイルの読み込み中");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoKey {
+    Notice,
+    Instruction,
+}
+
+impl NoKey {
+    pub fn text(self, provider: Provider) -> String {
+        let service = provider.label();
+        match self {
+            Self::Notice => say!(
+                "{service} の API キーが設定されていないので、通知を渡せませんでした",
+                service
+            ),
+            Self::Instruction => say!(
+                "{service} の API キーが設定されていないので、AI への指示を実行できませんでした",
+                service
+            ),
+        }
+    }
+}
+
+pub fn no_folder(dir: &str) -> String {
+    say!("フォルダーが見つかりません: {dir}", dir)
+}
+
 pub const UNSENT_NO_KEY: &str = mark!("API キーなし");
 pub const UNSENT_SIGNED_OUT: &str = mark!("ChatGPT にサインインしていません");
 pub const UNSENT_BOT_GONE: &str = mark!("bot が削除されました");
@@ -7050,10 +7077,7 @@ impl Session {
         let missing = match &key {
             KeyState::Present { .. } => None,
             KeyState::Failed(e) => Some(say!("API キーを読めませんでした: {e}", e)),
-            _ => Some(say!(
-                "{service} の API キーが設定されていないので、通知を渡せませんでした",
-                service = provider.label()
-            )),
+            _ => Some(NoKey::Notice.text(provider)),
         };
         if let Some(error) = missing {
             self.catch_failed(&job, error);
@@ -7152,10 +7176,7 @@ impl Session {
         let missing = match &key {
             KeyState::Present { .. } => None,
             KeyState::Failed(e) => Some(say!("API キーを読めませんでした: {e}", e)),
-            _ => Some(say!(
-                "{service} の API キーが設定されていないので、AI への指示を実行できませんでした",
-                service = provider.label()
-            )),
+            _ => Some(NoKey::Instruction.text(provider)),
         };
         if let Some(error) = missing {
             self.repeat_failed(&job, error, cx);
@@ -11013,7 +11034,7 @@ impl Session {
             Some(dir) if shell.is_wsl() => (cwd, Some(malakt_term::drop::wsl_path(dir))),
             Some(dir) => match resolve_dir(&cwd, dir) {
                 Ok(path) if path.is_dir() => (path, None),
-                _ => return Err(say!("フォルダーが見つかりません: {dir}", dir)),
+                _ => return Err(no_folder(dir)),
             },
             None => (cwd, before_inner),
         };

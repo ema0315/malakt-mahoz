@@ -11,14 +11,18 @@ use super::{Remote, CLOSED};
 use crate::ai::Output;
 use crate::term::bot::{self, Gate};
 
-const NOT_YOURS: &str =
+pub(super) const NOT_YOURS: &str =
     "ユーザーが開いたターミナルは使えません。open で自分のターミナルを開いてください";
 
-const STOPPED: &str = mark!("止めました");
-const ENDED: &str = mark!("PC で止められました");
-const LOST: &str = mark!("PC との接続が切れて、結果を確認できません");
+pub(super) const STOPPED: &str = mark!("止めました");
+pub(super) const ENDED: &str = mark!("PC で止められました");
+pub(super) const LOST: &str = mark!("PC との接続が切れて、結果を確認できません");
 
 pub(super) type Key = (String, String);
+
+pub(super) fn no_such_tool() -> &'static str {
+    say!("このツールは PC にありません")
+}
 
 #[derive(Default)]
 pub(super) struct Jobs {
@@ -231,7 +235,7 @@ impl Remote {
                 });
                 self.waits_for(&key, typing);
             }
-            _ => line.answer(&ask, Err(say!("このツールは PC にありません").into())),
+            _ => line.answer(&ask, Err(no_such_tool().into())),
         }
     }
 

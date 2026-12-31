@@ -20,6 +20,14 @@ use crate::state::{MainView, Nav};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::PopupMenuItem;
 
+pub fn kept_pane() -> &'static str {
+    say!("このペインは閉じられませんでした。ほかのペインが、答えている途中か、同じ会話を 2 つ出しているか、ターミナルだけです。")
+}
+
+pub fn name_taken(name: &str) -> String {
+    say!("「{name}」という配置はもうあります", name)
+}
+
 pub(crate) const KEYS_SETTING: &str = "panes.keys";
 const PRESETS_SETTING: &str = "panes.presets";
 
@@ -948,13 +956,7 @@ impl MainView {
             .cloned();
         let Some((heir, bot, chat)) = heir else {
             shared.update(cx, |s, cx| {
-                s.set_error(
-                    Some(
-                        say!("このペインは閉じられませんでした。ほかのペインが、答えている途中か、同じ会話を 2 つ出しているか、ターミナルだけです。")
-                            .into(),
-                    ),
-                    cx,
-                );
+                s.set_error(Some(kept_pane().into()), cx);
             });
             return false;
         };
@@ -2595,7 +2597,7 @@ fn pane_preset_name_free(
         .enumerate()
         .any(|(i, (n, _))| Some(i) != except && n == name);
     if builtin || taken {
-        Err(say!("「{name}」という配置はもうあります", name))
+        Err(name_taken(name))
     } else {
         Ok(())
     }
