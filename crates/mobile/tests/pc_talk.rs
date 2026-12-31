@@ -394,7 +394,9 @@ fn a_command_always_allowed_on_one_pc_is_asked_on_another() {
         });
         let replies = [shell("git status"), shell("git log"), json!("ok")];
         room.say_in(original, &replies);
-        assert_eq!(user.join().unwrap()[0]["text"], "git status");
+        let asked = user.join().unwrap();
+        let text = asked[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("q7xk2mvp") && text.ends_with("git status"));
     }
     assert_eq!((room.ran().len(), other.ran().len()), (2, 2));
 }
