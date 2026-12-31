@@ -375,6 +375,29 @@ fn part_json(slot: &str, part: &core::Artifact) -> serde_json::Value {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Barred<'a> {
+    NotPart,
+    Rewritten(&'a str),
+    Locked,
+    ArgsShape,
+}
+
+impl Barred<'_> {
+    pub fn headline(self) -> String {
+        match self {
+            Self::NotPart => say!("このページの部品ではないので、書けません").into(),
+            Self::Rewritten(title) => say!("「{title}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください", title),
+            Self::Locked => say!("アプリがロックされています").into(),
+            Self::ArgsShape => say!("args はオブジェクトにしてください").into(),
+        }
+    }
+
+    pub fn shows(self, error: &str) -> bool {
+        crate::brief(error) == self.headline()
+    }
+}
+
 fn save_part(
     args: &serde_json::Value,
     page: &str,
@@ -385,7 +408,7 @@ fn save_part(
     let id = text("id").ok_or(say!("id が必要です"))?;
     let content = text("content").ok_or(say!("content が必要です"))?;
     if !store.artifact_has_part(page, id).map_err(core)? {
-        return Err(say!("このページの部品ではないので、書けません").into());
+        return Err(Barred::NotPart.headline());
     }
     let part = store.artifact(id).map_err(core)?;
     if part.kind == core::Kind::Composed {
@@ -395,7 +418,7 @@ fn save_part(
         ));
     }
     if args.get("at").and_then(serde_json::Value::as_i64) != Some(part.updated_at) {
-        return Err(say!("「{title}」が、書いている間にほかの場所で書き換えられました。ページを読み直してください", title = part.title));
+        return Err(Barred::Rewritten(&part.title).headline());
     }
     let patch = core::Patch {
         body: Some(content.to_owned()),
@@ -425,7 +448,7 @@ fn data_call(
     unlocked: bool,
 ) -> Result<(serde_json::Value, Wrote), String> {
     if !unlocked {
-        return Err(say!("アプリがロックされています").into());
+        return Err(Barred::Locked.headline());
     }
     let name = asked
         .get("name")
@@ -434,7 +457,7 @@ fn data_call(
     let args = match asked.get("args") {
         None | Some(serde_json::Value::Null) => serde_json::json!({}),
         Some(args) if args.is_object() => args.clone(),
-        Some(_) => return Err(say!("args はオブジェクトにしてください").into()),
+        Some(_) => return Err(Barred::ArgsShape.headline()),
     };
     match name {
         PARTS => {
@@ -896,13 +919,9 @@ mod tests {
 
         let stale = serde_json::json!({"id": part, "content": "とんと見当がつかぬ。", "at": at});
         let (refused, wrote) = asked(&mut store, &page, SAVE_PART, stale);
-        assert!(
-            refused["error"]
-                .as_str()
-                .unwrap()
-                .contains("ほかの場所で書き換えられました"),
-            "{refused}"
-        );
+        let error = refused["error"].as_str().unwrap();
+        let title = store.artifact(&part).unwrap().title;
+        assert!(Barred::Rewritten(&title).shows(error), "{refused}");
         assert_eq!(wrote, Wrote::Nothing);
         assert_eq!(store.artifact(&part).unwrap().body, "# どこで生れたか");
         let (saved, wrote) = asked(
@@ -921,7 +940,7 @@ mod tests {
             "id": other_part, "content": "何でも薄暗い", "at": theirs.updated_at,
         });
         let (refused, _) = asked(&mut store, &page, SAVE_PART, elsewhere.clone());
-        assert_eq!(refused["error"], "このページの部品ではないので、書けません");
+        assert_eq!(refused["error"], Barred::NotPart.headline());
         assert_eq!(store.artifact(&other_part).unwrap(), theirs);
         let layout_at = store.artifact(&frame).unwrap().updated_at;
         let (refused, _) = asked(
@@ -930,14 +949,14 @@ mod tests {
             SAVE_PART,
             serde_json::json!({"id": frame, "content": "何でも薄暗い", "at": layout_at}),
         );
-        assert_eq!(refused["error"], "このページの部品ではないので、書けません");
+        assert_eq!(refused["error"], Barred::NotPart.headline());
         assert_eq!(store.artifact(&frame).unwrap().body, layout);
         let (saved, _) = asked(&mut store, &other_page, SAVE_PART, elsewhere);
         assert_eq!(saved["ok"]["html"], "<p>何でも薄暗い</p>");
 
         let locked = serde_json::json!({"id": 5, "name": PARTS}).to_string();
         let locked = answer(&locked, &page_url(&page), &mut store, false).unwrap();
-        assert!(locked.script.contains("アプリがロックされています"));
+        assert!(locked.script.contains(&Barred::Locked.headline()));
 
         store.undo().unwrap();
         assert_eq!(
@@ -1044,7 +1063,7 @@ mod tests {
             SAVE_PART,
             serde_json::json!({"id": made.id, "content": "{}", "at": at}),
         );
-        assert_eq!(refused["error"], "このページの部品ではないので、書けません");
+        assert_eq!(refused["error"], Barred::NotPart.headline());
     }
 
     #[test]
@@ -1352,13 +1371,13 @@ mod tests {
             serde_json::json!({"id": 7, "name": "list_tasks"}),
             false,
         );
-        assert_eq!(locked["error"], "アプリがロックされています");
+        assert_eq!(locked["error"], Barred::Locked.headline());
         let bad = reply(
             &mut store,
             serde_json::json!({"id": 7, "name": "list_tasks", "args": [1]}),
             true,
         );
-        assert_eq!(bad["error"], "args はオブジェクトにしてください");
+        assert_eq!(bad["error"], Barred::ArgsShape.headline());
         let missing = reply(
             &mut store,
             serde_json::json!({"id": 7, "name": "get_task", "args": {"id": "nosuch"}}),
